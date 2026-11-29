@@ -752,6 +752,71 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     expect(calls.some(c => c.method === 'DELETE' && c.path.startsWith('/api/v3/core/applications/'))).toBe(true);
   });
 
+  test('a 403 on the policy bindings (token lacks the permissions) fails with an actionable error and rolls back', async () => {
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'grp-finance' }] });
+      if (call.path.startsWith('/api/v3/policies/bindings/')) return json({ detail: 'permission denied' }, 403);
+      return undefined;
+    });
+    const svc = new RealAuthentikProvisionerService(CONFIG);
+
+    const error = await svc.provision({
+      deploymentId: 'dep-abcdef0123456789',
+      appName: 'grafana',
+      mode: 'forward-auth',
+      host: 'grafana.example.com',
+      forwardAuth: { allowedGroups: ['finance'] },
+    }).then(() => undefined, (e: Error) => e);
+
+    // The recorded job error says WHY: status, endpoint, account and the missing permissions.
+    expect(error).toBeDefined();
+    expect(error!.message).toContain('failed to apply forward-auth group restriction');
+    expect(error!.message).toContain('GET /api/v3/policies/bindings/');
+    expect(error!.message).toContain('403');
+    expect(error!.message).toContain('HOLA_AUTHENTIK_API_TOKEN');
+    for (const perm of ['view_policybinding', 'add_policybinding', 'delete_policybinding']) {
+      expect(error!.message).toContain(`authentik_policies.${perm}`);
+    }
+    // Still fails closed.
+    expect(calls.some(c => c.method === 'DELETE' && c.path === '/api/v3/providers/proxy/55/')).toBe(true);
+  });
+
+  test('a non-403 binding failure keeps the HTTP status and endpoint in the job error', async () => {
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'grp-finance' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/policies/bindings/?target=')) return json({ results: [] });
+      if (call.method === 'POST' && call.path === '/api/v3/policies/bindings/') return new Response('boom', { status: 500 });
+      return undefined;
+    });
+    const svc = new RealAuthentikProvisionerService(CONFIG);
+    await expect(svc.provision({
+      deploymentId: 'dep-abcdef0123456789',
+      appName: 'grafana',
+      mode: 'forward-auth',
+      host: 'grafana.example.com',
+      forwardAuth: { allowedGroups: ['finance'] },
+    })).rejects.toThrow('POST /api/v3/policies/bindings/ failed: 500');
+  });
+
+  test('a 403 unbinding a group no longer declared is also actionable', async () => {
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'grp-new' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/policies/bindings/?target=')) {
+        return json({ results: [{ pk: 'bind-old', group: 'grp-old' }, { pk: 'bind-new', group: 'grp-new' }] });
+      }
+      if (call.method === 'DELETE' && call.path === '/api/v3/policies/bindings/bind-old/') return json({ detail: 'denied' }, 403);
+      return undefined;
+    });
+    const svc = new RealAuthentikProvisionerService(CONFIG);
+    await expect(svc.provision({
+      deploymentId: 'dep-abcdef0123456789',
+      appName: 'grafana',
+      mode: 'forward-auth',
+      host: 'grafana.example.com',
+      forwardAuth: { allowedGroups: ['new'] },
+    })).rejects.toThrow('authentik_policies.delete_policybinding');
+  });
+
   test('forward-auth deprovision detaches the outpost then deletes app + provider', async () => {
     installFetch();
     const svc = new RealAuthentikProvisionerService(CONFIG);
@@ -915,6 +980,19 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     await svc.provision({ ...OIDC_INPUT, deploymentId: 'dep-second-0002' });
     expect(bootCalls.some(c => c.path === '/api/v3/core/users/service_account/')).toBe(false);
     expect(bootCalls.find(c => c.path === '/api/v3/providers/oauth2/')!.auth).toBe('Bearer scoped-key-xyz');
+  });
+
+  test('the assigned permission set covers every policy-binding call the group restriction makes', async () => {
+    const svc = new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG);
+    await svc.provision(OIDC_INPUT);
+    const assign = bootCalls.find(c => c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/')!;
+    const perms = assign.body!.permissions as string[];
+    // GET list, POST bind, DELETE unbind on /api/v3/policies/bindings/.
+    expect(perms).toContain('authentik_policies.view_policybinding');
+    expect(perms).toContain('authentik_policies.add_policybinding');
+    expect(perms).toContain('authentik_policies.delete_policybinding');
+    // Least privilege: bindings are never PATCHed.
+    expect(perms).not.toContain('authentik_policies.change_policybinding');
   });
 
   test('ensureAdminGroup creates the group and seeds all superusers', async () => {
@@ -1203,5 +1281,87 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     const result = await svc.ensureBootstrapAdmin('hola-admins');
     expect(result).toEqual({ created: false });
     expect(calls.some(c => c.path.endsWith('/recovery/'))).toBe(false);
+  });
+});
+
+describe('RealAuthentikProvisionerService — pinned API token permission reconcile', () => {
+  const PINNED_CONFIG: AuthConfig = { ...CONFIG, authentikApiToken: 'pinned-tok', authentikBootstrapToken: 'admin-tok' };
+  let seen: Array<{ method: string; path: string; auth?: string; body?: Record<string, unknown> }>;
+  let me: { user: { pk: number; is_superuser: boolean } } | undefined;
+  let assignStatus: number;
+
+  beforeEach(() => {
+    seen = [];
+    me = { user: { pk: 31, is_superuser: false } };
+    assignStatus = 200;
+    originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = new URL(typeof input === 'string' ? input : input.toString());
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      seen.push({ method, path: url.pathname, auth, body });
+      if (method === 'GET' && url.pathname === '/api/v3/core/users/me/') return json(me);
+      if (method === 'POST' && url.pathname === '/api/v3/rbac/permissions/assigned_by_users/31/assign/') return json({}, assignStatus);
+      if (method === 'GET' && url.pathname === '/api/v3/core/groups/') return json({ results: [] });
+      return json({ results: [] });
+    }) as typeof globalThis.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const assignCalls = () => seen.filter(c => c.path.includes('/rbac/permissions/'));
+
+  test('assigns the full set to the pinned token\'s account using the bootstrap token, once per process', async () => {
+    const svc = new RealAuthentikProvisionerService(PINNED_CONFIG);
+    await svc.ensureAdminGroup('hola-admins');
+    await svc.ensureAdminGroup('hola-admins');
+
+    // The account is resolved with the PINNED token (self-service endpoint)...
+    expect(seen.find(c => c.path === '/api/v3/core/users/me/')!.auth).toBe('Bearer pinned-tok');
+    // ...and the grant is made with the ADMIN token, exactly once.
+    expect(assignCalls().length).toBe(1);
+    expect(assignCalls()[0].auth).toBe('Bearer admin-tok');
+    expect(assignCalls()[0].body!.permissions as string[]).toEqual(
+      expect.arrayContaining(['authentik_policies.view_policybinding', 'authentik_policies.add_policybinding', 'authentik_policies.delete_policybinding']),
+    );
+    // Provisioning calls still use the pinned token, never the admin one.
+    expect(seen.filter(c => c.path === '/api/v3/core/groups/').every(c => c.auth === 'Bearer pinned-tok')).toBe(true);
+  });
+
+  test('skips a superuser pinned token (already holds every permission)', async () => {
+    me = { user: { pk: 31, is_superuser: true } };
+    const svc = new RealAuthentikProvisionerService(PINNED_CONFIG);
+    await svc.ensureAdminGroup('hola-admins');
+    expect(assignCalls().length).toBe(0);
+  });
+
+  test('without a bootstrap token nothing is self-granted (the 403 diagnostic covers it)', async () => {
+    const svc = new RealAuthentikProvisionerService({ ...PINNED_CONFIG, authentikBootstrapToken: undefined });
+    await svc.ensureAdminGroup('hola-admins');
+    expect(seen.some(c => c.path === '/api/v3/core/users/me/')).toBe(false);
+    expect(assignCalls().length).toBe(0);
+  });
+
+  test('a failed reconcile does not block provisioning and is retried only after a cooldown', async () => {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try {
+      assignStatus = 500;
+      const svc = new RealAuthentikProvisionerService(PINNED_CONFIG);
+      await svc.ensureAdminGroup('hola-admins'); // several api calls, one attempt
+      expect(assignCalls().length).toBe(1);
+      assignStatus = 200;
+      now += 31_000;
+      await svc.ensureAdminGroup('hola-admins');
+      expect(assignCalls().length).toBe(2);
+      await svc.ensureAdminGroup('hola-admins'); // succeeded: never again
+      expect(assignCalls().length).toBe(2);
+    } finally {
+      Date.now = realNow;
+    }
   });
 });
