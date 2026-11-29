@@ -175,7 +175,7 @@ re-check is mandatory, not optional.
 - **Branching.** Branch from `main`, open a PR, squash-merge. For stacked work,
   rebase onto `main` after the parent merges (`git rebase --onto`).
 - **Commit trailer.** Commit messages end with:
-  `Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>`.
+  `Co-Authored-By: Claude <noreply@anthropic.com>` (no model name).
 - **PR trailer.** PR bodies end with:
   `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 - **End-to-end verification.** For changes touching the install/deploy path,
