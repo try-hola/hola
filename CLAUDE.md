@@ -746,7 +746,7 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
 - **Branch + PR for changes** (don't push to `main`). PRs squash-merge; CI runs on
   PRs targeting `main` only. For stacked work, rebase each branch onto `main` after
   the parent merges (the repo squashes, so stacked branches need `git rebase --onto`).
-- Commit messages end with: `Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>`
+- Commit messages end with: `Co-Authored-By: Claude <noreply@anthropic.com>` (no model name)
 - PR bodies end with: `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
 - Versions across published packages are kept in sync (`web` is intentionally
   `0.0.0`/unversioned).

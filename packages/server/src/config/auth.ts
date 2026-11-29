@@ -37,6 +37,13 @@ export interface AuthConfig {
    * the superuser. Ignored when `authentikApiToken` is set.
    */
   authentikBootstrapToken?: string;
+  /**
+   * Opt-in (`HOLA_AUTHENTIK_RECONCILE_PINNED=1`): let Hola grant its permission set
+   * to the account behind a pinned `authentikApiToken` even when that account is not
+   * Hola's own `hola-provisioner` (requires `authentikBootstrapToken`). Off by default:
+   * the set includes `assign_user_permissions`, and Hola never takes a grant back.
+   */
+  reconcilePinnedAccount?: boolean;
   /** Network timeout for Authentik API calls. */
   fetchTimeoutMs: number;
   /** LDAP outpost service host apps bind to (compose DNS name). */
@@ -72,6 +79,7 @@ export const defaultAuthConfig: AuthConfig = {
     stripTrailingSlash(process.env.HOLA_AUTHENTIK_URL),
   authentikApiToken: process.env.HOLA_AUTHENTIK_API_TOKEN || undefined,
   authentikBootstrapToken: process.env.HOLA_AUTHENTIK_BOOTSTRAP_TOKEN || undefined,
+  reconcilePinnedAccount: ['1', 'true'].includes((process.env.HOLA_AUTHENTIK_RECONCILE_PINNED ?? '').trim().toLowerCase()),
   fetchTimeoutMs: Number(process.env.HOLA_AUTHENTIK_FETCH_TIMEOUT_MS) || 5000,
   ldapHost: process.env.HOLA_AUTHENTIK_LDAP_HOST || 'authentik-ldap',
   ldapPort: process.env.HOLA_AUTHENTIK_LDAP_PORT || '3389',

@@ -251,7 +251,19 @@ const PROVISIONER_PERMISSIONS = [
   // Read certificate-keypairs to pick a signing key for the dashboard and per-app
   // OIDC clients (RS256 id_tokens + a populated JWKS).
   'authentik_crypto.view_certificatekeypair',
+  // Forward-auth group restriction (reconcileForwardAuthGroups): list an
+  // application's bindings (GET), bind a group (POST) and unbind a group no longer
+  // declared (DELETE). Bindings are never PATCHed, so change_policybinding is
+  // deliberately not granted.
+  'authentik_policies.view_policybinding',
+  'authentik_policies.add_policybinding',
+  'authentik_policies.delete_policybinding',
 ];
+
+const PINNED_RECONCILE_RETRY_MS = 30_000;
+
+/** The subset of PROVISIONER_PERMISSIONS the group-binding calls need (named in diagnostics). */
+const POLICY_BINDING_PERMISSIONS = PROVISIONER_PERMISSIONS.filter((p) => p.startsWith('authentik_policies.'));
 
 /** Sanitize a string into an Authentik slug (lowercase, alnum + hyphen). */
 function slugify(s: string): string {
@@ -751,10 +763,13 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     try {
       await this.reconcileForwardAuthGroups(slug, input.forwardAuth?.allowedGroups ?? [], applicationPk);
     } catch (error) {
-      if (outpostPk != null) await this.removeProviderFromOutpost(outpostPk, provider.pk);
+      if (outpostPk != null) await this.removeProviderFromOutpost(outpostPk, provider.pk, { rollback: true });
       await this.apiDeleteIgnoreMissing(`/api/v3/core/applications/${encodeURIComponent(slug)}/`);
       await this.apiDeleteIgnoreMissing(`/api/v3/providers/proxy/${provider.pk}/`);
-      throw new ProvisioningError('failed to apply forward-auth group restriction', error);
+      // Carry the cause (HTTP status + endpoint, or the actionable 403 hint) in the
+      // message itself: that is what the job records and the operator reads.
+      const cause = error instanceof Error ? error.message : String(error);
+      throw new ProvisioningError(`failed to apply forward-auth group restriction: ${cause}`, error);
     }
 
     this.logger.info('Provisioned forward-auth provider', { deploymentId: input.deploymentId, providerPk: provider.pk, slug, outpostPk });
@@ -784,8 +799,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     // any authenticated user (the documented default). Return BEFORE querying
     // existing bindings. This matters on the reuse path (restart/redeploy), which
     // calls us WITHOUT an applicationPk: the binding lookup is
-    // `GET /api/v3/policies/bindings/`, which the least-privilege scoped provisioner
-    // token cannot read (403) — so the old `&& applicationPk` guard let a no-groups
+    // `GET /api/v3/policies/bindings/`, which a provisioner token that predates the
+    // policy-binding permissions cannot read (403) — so the old `&& applicationPk` guard let a no-groups
     // RESTART of a forward-auth app fail in provisionAuth (install worked because the
     // create path passes applicationPk and returned here). Skipping the lookup when
     // there are no desired groups also can't drop a real restriction: a forward-auth
@@ -802,7 +817,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
 
     // Existing group-type bindings on this application (ignore policy/user bindings).
     const bindings =
-      (await this.api<{ results: Array<{ pk: string; group: string | null }> }>(
+      (await this.bindingsApi<{ results: Array<{ pk: string; group: string | null }> }>(
         'GET',
         `/api/v3/policies/bindings/?target=${encodeURIComponent(appPk)}`,
       )).results ?? [];
@@ -812,7 +827,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     let order = bindings.length;
     for (const groupPk of desired) {
       if (!boundGroups.has(groupPk)) {
-        await this.api('POST', '/api/v3/policies/bindings/', {
+        await this.bindingsApi('POST', '/api/v3/policies/bindings/', {
           target: appPk,
           group: groupPk,
           order: order++,
@@ -822,13 +837,71 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     }
     for (const [groupPk, bindingPk] of boundGroups) {
       if (!desired.has(groupPk)) {
-        await this.apiDeleteIgnoreMissing(`/api/v3/policies/bindings/${bindingPk}/`);
+        try {
+          await this.apiDeleteIgnoreMissing(`/api/v3/policies/bindings/${bindingPk}/`);
+        } catch (error) {
+          throw this.explainBindingsError(error);
+        }
       }
     }
 
     if (desired.size > 0) {
       this.logger.info('Applied forward-auth group restriction', { slug, groups: names });
     }
+  }
+
+  /** `api()` for the policy-bindings endpoint, turning a 403 into an actionable error. */
+  private async bindingsApi<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+    try {
+      return await this.api<T>(method, path, body);
+    } catch (error) {
+      throw this.explainBindingsError(error);
+    }
+  }
+
+  /**
+   * A 403 on the bindings endpoint means the provisioner's Authentik account lacks
+   * the policy-binding permissions (a token created before they were added to
+   * PROVISIONER_PERMISSIONS and never reconciled). Say so, naming the permissions
+   * and the account, instead of surfacing a bare HTTP status. Other errors pass through.
+   */
+  private explainBindingsError(error: unknown): unknown {
+    const status = error instanceof ProvisioningError ? (error.details as { status?: number })?.status : undefined;
+    if (status !== 403) return error;
+    const pinned = !!this.config.authentikApiToken;
+    const account = pinned
+      ? `the Authentik account that owns HOLA_AUTHENTIK_API_TOKEN (${PROVISIONER_USERNAME} if Hola created it)`
+      : `the ${PROVISIONER_USERNAME} service account`;
+    const manual = 'Grant them in Authentik (Directory > Users > account > Permissions > Assign global permission)';
+    let remedy: string;
+    switch (pinned ? this.pinnedOutcome : undefined) {
+      case 'no-bootstrap':
+        remedy =
+          `${manual}, or set HOLA_AUTHENTIK_BOOTSTRAP_TOKEN and restart so Hola can grant them ` +
+          `(Hola only changes the ${PROVISIONER_USERNAME} account unless HOLA_AUTHENTIK_RECONCILE_PINNED=1)`;
+        break;
+      case 'other-account':
+        remedy =
+          `Hola did not change this account because it is not ${PROVISIONER_USERNAME}. ${manual}, ` +
+          `or set HOLA_AUTHENTIK_RECONCILE_PINNED=1 and restart to let Hola grant them`;
+        break;
+      case 'failed':
+        remedy =
+          `Hola tried to grant them with HOLA_AUTHENTIK_BOOTSTRAP_TOKEN and that failed (see the earlier ` +
+          `"Could not reconcile permissions" warning in the server log). Fix that token, or ${manual.charAt(0).toLowerCase()}${manual.slice(1)}`;
+        break;
+      case 'granted':
+        remedy =
+          `Hola granted them at start but Authentik still answers 403; check the account's permissions and roles in Authentik`;
+        break;
+      default:
+        remedy = manual;
+    }
+    // error.message already ends in "failed: 403"; do not repeat the status.
+    return new ProvisioningError(
+      `${(error as Error).message}: ${account} lacks ${POLICY_BINDING_PERMISSIONS.join(', ')}. ${remedy}, then retry.`,
+      (error as ProvisioningError).details,
+    );
   }
 
   /** Find a group by exact name, creating it (empty) if absent; returns its pk. */
@@ -1221,17 +1294,24 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     return outpost.pk;
   }
 
-  private async removeProviderFromOutpost(outpostPk: number, providerPk: number): Promise<void> {
+  private async removeProviderFromOutpost(
+    outpostPk: number,
+    providerPk: number,
+    opts: { rollback?: boolean } = {},
+  ): Promise<void> {
     try {
       const outpost = await this.api<{ providers: number[] }>('GET', `/api/v3/outposts/instances/${outpostPk}/`);
       const providers = (outpost.providers ?? []).filter(p => p !== providerPk);
       await this.api('PATCH', `/api/v3/outposts/instances/${outpostPk}/`, { providers });
     } catch (error) {
-      this.logger.warn('Failed to detach provider from outpost; continuing', {
-        outpostPk,
-        providerPk,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const detail = { outpostPk, providerPk, error: error instanceof Error ? error.message : String(error) };
+      if (opts.rollback) {
+        // Cleanup after an install already failed for another reason; the provider
+        // is deleted right after, which detaches it anyway. Not the cause.
+        this.logger.info('Rollback cleanup: could not detach provider from outpost (secondary to the install error)', detail);
+      } else {
+        this.logger.warn('Failed to detach provider from outpost; continuing', detail);
+      }
     }
   }
 
@@ -1605,7 +1685,10 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * provisioning never runs as the superuser.
    */
   private async getApiToken(): Promise<string> {
-    if (this.config.authentikApiToken) return this.config.authentikApiToken;
+    if (this.config.authentikApiToken) {
+      await this.reconcilePinnedTokenPermissions(this.config.authentikApiToken);
+      return this.config.authentikApiToken;
+    }
     if (this.config.authentikBootstrapToken) {
       this.scopedTokenPromise ??= this.bootstrapScopedToken(this.config.authentikBootstrapToken).catch(err => {
         // Don't cache a failed bootstrap — allow a later call to retry.
@@ -1617,13 +1700,88 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     throw new ProvisioningError('no Authentik token configured (set HOLA_AUTHENTIK_API_TOKEN or HOLA_AUTHENTIK_BOOTSTRAP_TOKEN)');
   }
   private scopedTokenPromise?: Promise<string>;
+  private pinnedReconcilePromise?: Promise<void>;
+  private pinnedReconcileFailedAt?: number;
+  /** What the pinned-token reconcile did; read only to word the bindings 403 diagnostic. */
+  private pinnedOutcome?: 'no-bootstrap' | 'superuser' | 'other-account' | 'granted' | 'failed';
+
+  /**
+   * Converge a PINNED token's account onto PROVISIONER_PERMISSIONS (once per
+   * process). The permission assignment otherwise lives only in
+   * bootstrapScopedToken, which a pinned HOLA_AUTHENTIK_API_TOKEN skips, so an
+   * install with a pinned token never received permissions added in a later
+   * release. When an admin bootstrap token is ALSO configured (the compose stack
+   * passes both), the account that owns the pinned token is found via the
+   * self-service users/me endpoint (no permission needed) and, ONLY if it is
+   * Hola's own provisioner account, granted the full set with the bootstrap token.
+   * Any other account (a human admin, a deliberately scoped account) is left alone
+   * unless the operator opts in with HOLA_AUTHENTIK_RECONCILE_PINNED=1: this grant
+   * includes assign_user_permissions and is never taken back. Superusers already
+   * hold everything. A failure only warns (retried on a later call, at most every
+   * 30 s); the 403 diagnostic on the bindings path then tells the operator what to do.
+   */
+  private reconcilePinnedTokenPermissions(pinnedToken: string): Promise<void> {
+    const bootstrapToken = this.config.authentikBootstrapToken;
+    if (!bootstrapToken) {
+      this.pinnedOutcome = 'no-bootstrap';
+      return Promise.resolve();
+    }
+    if (
+      this.pinnedReconcileFailedAt != null &&
+      Date.now() - this.pinnedReconcileFailedAt >= PINNED_RECONCILE_RETRY_MS
+    ) {
+      this.pinnedReconcileFailedAt = undefined;
+      this.pinnedReconcilePromise = undefined;
+    }
+    this.pinnedReconcilePromise ??= (async () => {
+      try {
+        const me = await this.request<{ user?: { pk?: number; username?: string; is_superuser?: boolean } }>(
+          pinnedToken,
+          'GET',
+          '/api/v3/core/users/me/',
+        );
+        const user = me?.user;
+        if (user?.pk == null) throw new ProvisioningError('Authentik GET /api/v3/core/users/me/ returned no user');
+        if (user.is_superuser) {
+          this.pinnedOutcome = 'superuser';
+          return;
+        }
+        if (user.username !== PROVISIONER_USERNAME && !this.config.reconcilePinnedAccount) {
+          this.pinnedOutcome = 'other-account';
+          this.logger.info(
+            'Pinned Authentik API token belongs to an account other than the Hola provisioner; not changing its permissions (set HOLA_AUTHENTIK_RECONCILE_PINNED=1 to allow)',
+            { username: user.username },
+          );
+          return;
+        }
+        await this.assignProvisionerPermissions(bootstrapToken, user.pk);
+        this.pinnedOutcome = 'granted';
+        this.logger.info('Granted the provisioner permission set to the pinned Authentik API token account', {
+          username: user.username,
+          permissions: PROVISIONER_PERMISSIONS.length,
+        });
+      } catch (error) {
+        this.pinnedOutcome = 'failed';
+        this.pinnedReconcileFailedAt = Date.now();
+        this.logger.warn('Could not reconcile permissions of the pinned Authentik API token account; continuing', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    })();
+    return this.pinnedReconcilePromise;
+  }
+
+  /** Assign the full PROVISIONER_PERMISSIONS set to a user (idempotent). Shared by both token modes. */
+  private async assignProvisionerPermissions(token: string, userPk: number): Promise<void> {
+    await this.request(token, 'POST', `/api/v3/rbac/permissions/assigned_by_users/${userPk}/assign/`, {
+      permissions: PROVISIONER_PERMISSIONS,
+    });
+  }
 
   /** Idempotently ensure the provisioner service account + perms + API token. */
   private async bootstrapScopedToken(bootstrapToken: string): Promise<string> {
     const userPk = await this.ensureProvisionerUser(bootstrapToken);
-    await this.request(bootstrapToken, 'POST', `/api/v3/rbac/permissions/assigned_by_users/${userPk}/assign/`, {
-      permissions: PROVISIONER_PERMISSIONS,
-    });
+    await this.assignProvisionerPermissions(bootstrapToken, userPk);
     const key = await this.ensureProvisionerToken(bootstrapToken, userPk);
     this.logger.info('Bootstrapped scoped provisioning token', { userPk });
     return key;
