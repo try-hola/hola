@@ -147,6 +147,9 @@ services:
       # service account. Set HOLA_AUTHENTIK_API_TOKEN to pin a pre-made scoped token instead.
       - HOLA_AUTHENTIK_BOOTSTRAP_TOKEN=${AUTHENTIK_BOOTSTRAP_TOKEN:-}
       - HOLA_AUTHENTIK_API_TOKEN=${HOLA_AUTHENTIK_API_TOKEN:-}
+      # Opt-in: with a pinned API token whose account is NOT hola-provisioner, let Hola
+      # grant that account its permission set (needs the bootstrap token). Default off.
+      - HOLA_AUTHENTIK_RECONCILE_PINNED=${HOLA_AUTHENTIK_RECONCILE_PINNED:-}
       # Dashboard SSO: with HOLA_AUTH_MODE=authentik the server self-provisions a
       # public OIDC client for the dashboard and validates its access tokens. To
       # use an external IdP instead, set HOLA_OIDC_ISSUER + HOLA_OIDC_CLIENT_ID

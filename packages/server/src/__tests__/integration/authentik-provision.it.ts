@@ -305,6 +305,57 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     expect(users.body.results[0].is_superuser).toBe(false);
   }, 120_000);
 
+  test('forward-auth with allowedGroups through the scoped token: creates the group, binds it, then deprovisions (#621)', async () => {
+    // Scoped token only (minted from the admin token): the policy-binding calls need
+    // the view/add/delete_policybinding permissions in PROVISIONER_PERMISSIONS.
+    const svc = new RealAuthentikProvisionerService({ ...config, authentikApiToken: undefined, authentikBootstrapToken: BOOTSTRAP_TOKEN });
+    const result = await svc.provision({
+      deploymentId: 'dep-fwdgrp-0001abcd',
+      appName: 'grafana',
+      mode: 'forward-auth',
+      host: 'grafana-groups.example.com',
+      forwardAuth: { allowedGroups: ['hola-it-finance'] },
+    });
+    const slug = result.ref.applicationSlug as string;
+
+    const app = (await akGet(`/api/v3/core/applications/${slug}/`)) as { status: number; body: { pk: string } };
+    expect(app.status).toBe(200);
+    const group = (await akGet('/api/v3/core/groups/?name=hola-it-finance')) as {
+      body: { results: Array<{ pk: string }> };
+    };
+    expect(group.body.results.length).toBe(1);
+
+    // The binding really exists: this application is bound to that group.
+    const bindings = (await akGet(`/api/v3/policies/bindings/?target=${app.body.pk}`)) as {
+      status: number;
+      body: { results: Array<{ group: string | null }> };
+    };
+    expect(bindings.status).toBe(200);
+    expect(bindings.body.results.map(b => b.group)).toEqual([group.body.results[0].pk]);
+
+    // Reusing the saved ref (restart path) reconciles idempotently: still one binding.
+    await svc.provision({
+      deploymentId: 'dep-fwdgrp-0001abcd',
+      appName: 'grafana',
+      mode: 'forward-auth',
+      host: 'grafana-groups.example.com',
+      forwardAuth: { allowedGroups: ['hola-it-finance'] },
+      existingRef: result.ref,
+    });
+    const again = (await akGet(`/api/v3/policies/bindings/?target=${app.body.pk}`)) as {
+      body: { results: unknown[] };
+    };
+    expect(again.body.results.length).toBe(1);
+
+    await svc.deprovision({ deploymentId: 'dep-fwdgrp-0001abcd', ref: result.ref });
+    expect((await akGet(`/api/v3/core/applications/${slug}/`)).status).toBe(404);
+    // Remove the group this test created.
+    await fetch(`${BASE_URL}/api/v3/core/groups/${group.body.results[0].pk}/`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${BOOTSTRAP_TOKEN}` },
+    });
+  }, 120_000);
+
   test('native-ldap: provisions a real bind service account, then deletes it', async () => {
     const svc = new RealAuthentikProvisionerService(config);
     const result = await svc.provision({
