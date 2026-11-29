@@ -868,13 +868,38 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   private explainBindingsError(error: unknown): unknown {
     const status = error instanceof ProvisioningError ? (error.details as { status?: number })?.status : undefined;
     if (status !== 403) return error;
-    const account = this.config.authentikApiToken
+    const pinned = !!this.config.authentikApiToken;
+    const account = pinned
       ? `the Authentik account that owns HOLA_AUTHENTIK_API_TOKEN (${PROVISIONER_USERNAME} if Hola created it)`
       : `the ${PROVISIONER_USERNAME} service account`;
+    const manual = 'Grant them in Authentik (Directory > Users > account > Permissions > Assign global permission)';
+    let remedy: string;
+    switch (pinned ? this.pinnedOutcome : undefined) {
+      case 'no-bootstrap':
+        remedy =
+          `${manual}, or set HOLA_AUTHENTIK_BOOTSTRAP_TOKEN and restart so Hola can grant them ` +
+          `(Hola only changes the ${PROVISIONER_USERNAME} account unless HOLA_AUTHENTIK_RECONCILE_PINNED=1)`;
+        break;
+      case 'other-account':
+        remedy =
+          `Hola did not change this account because it is not ${PROVISIONER_USERNAME}. ${manual}, ` +
+          `or set HOLA_AUTHENTIK_RECONCILE_PINNED=1 and restart to let Hola grant them`;
+        break;
+      case 'failed':
+        remedy =
+          `Hola tried to grant them with HOLA_AUTHENTIK_BOOTSTRAP_TOKEN and that failed (see the earlier ` +
+          `"Could not reconcile permissions" warning in the server log). Fix that token, or ${manual.charAt(0).toLowerCase()}${manual.slice(1)}`;
+        break;
+      case 'granted':
+        remedy =
+          `Hola granted them at start but Authentik still answers 403; check the account's permissions and roles in Authentik`;
+        break;
+      default:
+        remedy = manual;
+    }
+    // error.message already ends in "failed: 403"; do not repeat the status.
     return new ProvisioningError(
-      `${(error as Error).message} (403 Forbidden): ${account} lacks ${POLICY_BINDING_PERMISSIONS.join(', ')}. ` +
-        `Grant them in Authentik (Directory > Users > account > Permissions > Assign global permission), ` +
-        `or set HOLA_AUTHENTIK_BOOTSTRAP_TOKEN so Hola can grant them on start, then retry.`,
+      `${(error as Error).message}: ${account} lacks ${POLICY_BINDING_PERMISSIONS.join(', ')}. ${remedy}, then retry.`,
       (error as ProvisioningError).details,
     );
   }
@@ -1677,6 +1702,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   private scopedTokenPromise?: Promise<string>;
   private pinnedReconcilePromise?: Promise<void>;
   private pinnedReconcileFailedAt?: number;
+  /** What the pinned-token reconcile did; read only to word the bindings 403 diagnostic. */
+  private pinnedOutcome?: 'no-bootstrap' | 'superuser' | 'other-account' | 'granted' | 'failed';
 
   /**
    * Converge a PINNED token's account onto PROVISIONER_PERMISSIONS (once per
@@ -1684,16 +1711,21 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * bootstrapScopedToken, which a pinned HOLA_AUTHENTIK_API_TOKEN skips, so an
    * install with a pinned token never received permissions added in a later
    * release. When an admin bootstrap token is ALSO configured (the compose stack
-   * passes both), use it to assign the full list to the account that owns the
-   * pinned token (found via the self-service users/me endpoint, which needs no
-   * permission). Superusers already hold everything and are skipped. Best effort:
-   * with no bootstrap token it cannot self-grant, and any failure only warns; the
-   * 403 diagnostic on the bindings path then tells the operator what to grant.
-   * A failed attempt is retried on a later call, at most once per 30 s.
+   * passes both), the account that owns the pinned token is found via the
+   * self-service users/me endpoint (no permission needed) and, ONLY if it is
+   * Hola's own provisioner account, granted the full set with the bootstrap token.
+   * Any other account (a human admin, a deliberately scoped account) is left alone
+   * unless the operator opts in with HOLA_AUTHENTIK_RECONCILE_PINNED=1: this grant
+   * includes assign_user_permissions and is never taken back. Superusers already
+   * hold everything. A failure only warns (retried on a later call, at most every
+   * 30 s); the 403 diagnostic on the bindings path then tells the operator what to do.
    */
   private reconcilePinnedTokenPermissions(pinnedToken: string): Promise<void> {
     const bootstrapToken = this.config.authentikBootstrapToken;
-    if (!bootstrapToken) return Promise.resolve();
+    if (!bootstrapToken) {
+      this.pinnedOutcome = 'no-bootstrap';
+      return Promise.resolve();
+    }
     if (
       this.pinnedReconcileFailedAt != null &&
       Date.now() - this.pinnedReconcileFailedAt >= PINNED_RECONCILE_RETRY_MS
@@ -1703,18 +1735,33 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     }
     this.pinnedReconcilePromise ??= (async () => {
       try {
-        const me = await this.request<{ user?: { pk?: number; is_superuser?: boolean } }>(
+        const me = await this.request<{ user?: { pk?: number; username?: string; is_superuser?: boolean } }>(
           pinnedToken,
           'GET',
           '/api/v3/core/users/me/',
         );
-        const userPk = me.user?.pk;
-        if (userPk == null || me.user?.is_superuser) return;
-        await this.request(bootstrapToken, 'POST', `/api/v3/rbac/permissions/assigned_by_users/${userPk}/assign/`, {
-          permissions: PROVISIONER_PERMISSIONS,
+        const user = me?.user;
+        if (user?.pk == null) throw new ProvisioningError('Authentik GET /api/v3/core/users/me/ returned no user');
+        if (user.is_superuser) {
+          this.pinnedOutcome = 'superuser';
+          return;
+        }
+        if (user.username !== PROVISIONER_USERNAME && !this.config.reconcilePinnedAccount) {
+          this.pinnedOutcome = 'other-account';
+          this.logger.info(
+            'Pinned Authentik API token belongs to an account other than the Hola provisioner; not changing its permissions (set HOLA_AUTHENTIK_RECONCILE_PINNED=1 to allow)',
+            { username: user.username },
+          );
+          return;
+        }
+        await this.assignProvisionerPermissions(bootstrapToken, user.pk);
+        this.pinnedOutcome = 'granted';
+        this.logger.info('Granted the provisioner permission set to the pinned Authentik API token account', {
+          username: user.username,
+          permissions: PROVISIONER_PERMISSIONS.length,
         });
-        this.logger.info('Reconciled permissions of the pinned Authentik API token account', { userPk });
       } catch (error) {
+        this.pinnedOutcome = 'failed';
         this.pinnedReconcileFailedAt = Date.now();
         this.logger.warn('Could not reconcile permissions of the pinned Authentik API token account; continuing', {
           error: error instanceof Error ? error.message : String(error),
@@ -1724,12 +1771,17 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     return this.pinnedReconcilePromise;
   }
 
+  /** Assign the full PROVISIONER_PERMISSIONS set to a user (idempotent). Shared by both token modes. */
+  private async assignProvisionerPermissions(token: string, userPk: number): Promise<void> {
+    await this.request(token, 'POST', `/api/v3/rbac/permissions/assigned_by_users/${userPk}/assign/`, {
+      permissions: PROVISIONER_PERMISSIONS,
+    });
+  }
+
   /** Idempotently ensure the provisioner service account + perms + API token. */
   private async bootstrapScopedToken(bootstrapToken: string): Promise<string> {
     const userPk = await this.ensureProvisionerUser(bootstrapToken);
-    await this.request(bootstrapToken, 'POST', `/api/v3/rbac/permissions/assigned_by_users/${userPk}/assign/`, {
-      permissions: PROVISIONER_PERMISSIONS,
-    });
+    await this.assignProvisionerPermissions(bootstrapToken, userPk);
     const key = await this.ensureProvisionerToken(bootstrapToken, userPk);
     this.logger.info('Bootstrapped scoped provisioning token', { userPk });
     return key;

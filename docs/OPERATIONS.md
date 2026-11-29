@@ -377,25 +377,32 @@ Setting `HOLA_AUTH_MODE=none` by hand opts out (apps deploy without auth wiring)
 an advanced/dev escape hatch, not offered by the installer. See the SSO notes in the
 compose [README](../packages/compose/README.md#authentication--sso).
 
-#### Pinned `HOLA_AUTHENTIK_API_TOKEN` and forward-auth group restrictions
+#### Upgrade note: Hola may add permissions to its own Authentik provisioner account
 
-Installing a forward-auth app whose manifest sets `forwardAuth.allowedGroups` needs
-the provisioner's Authentik account to hold `authentik_policies.view_policybinding`,
-`add_policybinding` and `delete_policybinding`. Releases before this one did not
-grant them, so such an install failed with `failed to apply forward-auth group
-restriction` (a 403 from Authentik). Apps without `allowedGroups` were never affected.
+**Behaviour change.** Installing a forward-auth app whose manifest sets
+`forwardAuth.allowedGroups` needs the provisioner's Authentik account to hold
+`authentik_policies.view_policybinding`, `add_policybinding` and `delete_policybinding`.
+Earlier releases did not grant them, so such installs failed with `failed to apply
+forward-auth group restriction` (a 403 from Authentik); apps without `allowedGroups`
+were never affected. From this release, **on start Hola may assign its permission set
+(now including those three) to Hola's own `hola-provisioner` account** when a
+`HOLA_AUTHENTIK_BOOTSTRAP_TOKEN` is present. It **never changes any other account**
+unless you opt in with `HOLA_AUTHENTIK_RECONCILE_PINNED=1`, and it never removes a
+permission.
 
-- **Default setup (no pinned token):** nothing to do. On start Hola re-assigns its full
-  permission set to the `hola-provisioner` service account.
-- **Pinned `HOLA_AUTHENTIK_API_TOKEN` and `HOLA_AUTHENTIK_BOOTSTRAP_TOKEN` also set**
-  (the compose stack passes both): nothing to do. Hola looks up the account that owns
-  the pinned token and grants it the same set with the bootstrap token (a superuser
-  token is left alone).
-- **Pinned token and no bootstrap token:** Hola cannot grant permissions to itself.
-  Grant the three permissions to the token's account in Authentik (Directory > Users >
-  the account > Permissions > Assign global permission, model "policy binding": view,
-  add, delete), or set `HOLA_AUTHENTIK_BOOTSTRAP_TOKEN` and restart. Until then the install
-  fails with an error that names the missing permissions and the account.
+| Setup | What you do |
+| --- | --- |
+| Default (no `HOLA_AUTHENTIK_API_TOKEN`) | Nothing. Hola re-assigns the set to `hola-provisioner` on every start. |
+| Pinned token owned by `hola-provisioner`, bootstrap token set (the compose stack passes both) | Nothing. Hola finds the token's account and grants it the set. |
+| Pinned token owned by a superuser | Nothing. A superuser already holds every permission. |
+| Pinned token owned by any other account, bootstrap token set | Grant the three permissions by hand (below), **or** set `HOLA_AUTHENTIK_RECONCILE_PINNED=1` and restart to let Hola grant that account its whole permission set. That set includes `assign_user_permissions`, `change_user` and `reset_user_password`, and Hola does not take it back. |
+| Pinned token, no bootstrap token | Grant the three permissions by hand. Hola cannot grant anything to itself. |
+
+By hand: in Authentik, Directory > Users > the token's account > Permissions > Assign
+global permission, model "policy binding": view, add, delete. Until then, an install with
+`allowedGroups` fails with an error naming the endpoint, the account and the missing
+permissions, and which of the options above applies to your configuration. The server log
+records an info line when Hola makes a grant, and a warning if a grant fails.
 
 ### Routing generation
 
