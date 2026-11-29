@@ -313,6 +313,29 @@ services:
       expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_SERVICE_NAME');
     });
 
+    test.each(['hola-server', 'hola-web', 'traefik', 'traefik-init', 'authentik-postgres', 'authentik-server', 'authentik-worker', 'authentik-ldap'])(
+      'a service named %s, an alias of a platform container on the shared network, is rejected (#622)',
+      (name) => {
+        const yaml = `
+services:
+  ${name}:
+    image: nginx:1.27
+`;
+        expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_SERVICE_NAME');
+      },
+    );
+
+    test('generic names that the platform also uses (server, web) stay valid for apps (#622)', () => {
+      const yaml = `
+services:
+  server:
+    image: nginx:1.27
+  web:
+    image: nginx:1.27
+`;
+      expect(codes(validateComposeDocument(yaml))).not.toContain('RESERVED_SERVICE_NAME');
+    });
+
     test.each(['hola-ts-backend', 'hola-ts-egress'])('a user-declared network %s is rejected (spec 010)', (net) => {
       const yaml = `
 services:

@@ -72,11 +72,42 @@ const SUPPORTED_TOP_LEVEL_KEYS = new Set([
 
 // Compose service names: start alphanumeric, then alphanumerics, `_`, `.`, `-`.
 const SERVICE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+/**
+ * DNS names the platform's own containers answer to on the shared `hola`
+ * network, enumerated from `packages/compose/docker-compose.yml` (service name
+ * and `container_name`, plus the dev overlay's `-dev` names). None is a name an
+ * app has a reason to use, so an app that declares one is refused (#622).
+ */
+export const PLATFORM_HOLA_ALIASES: readonly string[] = [
+  'hola-server',
+  'hola-server-dev',
+  'hola-web',
+  'hola-web-dev',
+  'traefik',
+  'traefik-init',
+  'authentik-postgres',
+  'authentik-server',
+  'authentik-worker',
+  'authentik-ldap',
+];
+/**
+ * Generic platform service names that are ALSO aliases on `hola` (`server`,
+ * `web`). They cannot be reserved: they are ordinary names for an app's own
+ * services. An app's internal sibling of the same name can be shadowed by the
+ * platform's (#622), so the install-time check reports it as a warning.
+ */
+export const PLATFORM_HOLA_GENERIC_ALIASES: readonly string[] = ['server', 'web'];
+
 // Service names reserved for platform-injected components (spec 004): a
 // user-authored service of this name is a validation error, never silently
 // shadowed or merged. Currently just the container-logs proxy sidecar.
 export const RESERVED_SERVICE_NAMES: ReadonlySet<string> = new Set([
   'hola-docker-proxy',
+  // Platform containers that sit on the shared `hola` network (#622). Every
+  // service name and `container_name` is a DNS alias on every network the
+  // container joins, so an app service called `hola-server` would be
+  // answered on `hola` alongside (or instead of) the real one.
+  ...PLATFORM_HOLA_ALIASES,
   // Opt-in private Tailscale ingress companion (spec 010): platform-injected
   // after validation, so an app-authored service of this name is refused.
   TAILSCALE_SERVICE,

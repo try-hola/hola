@@ -130,6 +130,7 @@ import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
 import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN } from '@hola/shared/compose-validate';
 import { attachToHolaNetwork, attachContractServicesToHolaNetwork, injectEnvironment } from './compose-network';
+import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
 import { APP_REGISTRY_CAPABILITY, REGISTRY_FILENAME, buildRegistry, type RegistryApp } from './app-registry';
@@ -1255,6 +1256,16 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     void appId;
   }
 
+  /**
+   * Refuse a new install whose service names, once joined to the shared `hola`
+   * network, would put its lookups at another app's container or another app's
+   * at its own (#622). Default no-op, like `assertProviderAllowed`.
+   */
+  protected async assertHolaNetworkNamesAvailable(artifacts: FinalizedArtifacts | null, appId: string): Promise<void> {
+    void artifacts;
+    void appId;
+  }
+
   /** Public URL the app is reachable at; the real service derives it from routing. */
   protected appUrl(deploymentId: string, app: string, subdomain: string): string | undefined {
     void deploymentId;
@@ -1702,6 +1713,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // `assertInstanceAllowed` above just counted (live, non-removed
       // deployments) — the two guards can never disagree about "installed".
       await this.assertProviderAllowed(artifacts?.manifest.provides, app);
+
+      // Service names that would collide on the shared `hola` network (#622),
+      // refused before any state exists, like the provider check above.
+      await this.assertHolaNetworkNamesAvailable(artifacts, app);
 
       // The retired ADR 0002 privilege route is refused outright on a new install
       // (F06). `consumes: apps-data` asked the platform for a read-only view of
@@ -2854,6 +2869,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
       });
     }
+
+    // Names this deployment now answers to on `hola` against everyone else's
+    // (#622). Log-only: a collision that already exists must not stop an
+    // installed app from restarting, upgrading or rolling back.
+    await this.warnHolaNameCollisions(deployment, raw, ingressService, Object.keys(contractEnv).length > 0);
 
     // Resolve the per-app data root: apps declare persistent storage under the
     // `${HOLA_APP_DATA}` token (enforced by the compose validator), which we
@@ -7337,6 +7357,124 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         }
       }
     }
+  }
+
+  private async warnHolaNameCollisions(
+    deployment: EnhancedDeploymentDetail,
+    rawCompose: string,
+    ingressService: string,
+    isProvider: boolean,
+  ): Promise<void> {
+    try {
+      const names = holaNetworkNames(rawCompose, {
+        ingressService,
+        ingressAttached: hasTraefikRoute(deployment.tailscaleIngress),
+        providerAttached: isProvider,
+        skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+      });
+      for (const c of findHolaAliasCollisions(names, await this.otherHolaNames(deployment.id))) {
+        this.logger.warn(describeAliasCollision(c, `'${deployment.name}' (deployment ${deployment.id})`), {
+          deploymentId: deployment.id,
+          name: c.name,
+          kind: c.kind,
+          severity: c.severity,
+        });
+      }
+    } catch (err) {
+      this.logger.warn('Could not check the hola network names', {
+        deploymentId: deployment.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * The names a deployment's ACTIVE release puts on `hola`, from its staged
+   * compose and manifest. `undefined` when there is no readable compose (a
+   * record that predates staging): an unreadable neighbour is never grounds to
+   * refuse an install.
+   */
+  private async holaNamesOf(deployment: EnhancedDeploymentDetail): Promise<HolaNetworkNames | undefined> {
+    const releaseId = deployment.currentReleaseId;
+    if (!releaseId) return undefined;
+    const path = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
+    try {
+      if (!(await this.storageService.fileExists(path))) return undefined;
+      const raw = await this.storageService.readFileAsString(path);
+      const manifest = await this.readActiveManifest(deployment);
+      const brokered = (await this.readActiveGrantedContracts(deployment)).some(
+        (ref) => parseContractRef(ref)?.shape === 'brokered',
+      );
+      return holaNetworkNames(raw, {
+        ingressService: manifest?.ingressService ?? deployment.app,
+        ingressAttached: hasTraefikRoute(deployment.tailscaleIngress),
+        providerAttached: brokered,
+        skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+      });
+    } catch (err) {
+      this.logger.warn('Cannot read the names this deployment puts on the hola network', {
+        deploymentId: deployment.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return undefined;
+    }
+  }
+
+  /** Every live deployment other than `exceptId`, with the names it puts on `hola`. */
+  private async otherHolaNames(exceptId?: string): Promise<OtherDeploymentNames[]> {
+    const others: OtherDeploymentNames[] = [];
+    for (const d of this.deployments.values()) {
+      if (d.id === exceptId) continue;
+      const names = await this.holaNamesOf(d);
+      if (names) others.push({ id: d.id, name: d.name, names });
+    }
+    return others;
+  }
+
+  /**
+   * Refuse a NEW install whose names collide on `hola` with the platform or with
+   * an installed app, in the two directions that put a lookup at the wrong
+   * container (#622). Creation-only, like `assertProviderAllowed`: a
+   * deployment that is already installed is never refused on restart,
+   * promote or rollback (those only log a warning, in `materializeCompose`),
+   * so a collision that predates this check cannot start failing a running app.
+   * Same-name front doors on both sides are not a refusal.
+   */
+  protected override async assertHolaNetworkNamesAvailable(artifacts: FinalizedArtifacts | null, appId: string): Promise<void> {
+    const compose = artifacts?.composeOverride;
+    if (!compose) return;
+    const manifest = artifacts?.manifest;
+    let names: HolaNetworkNames;
+    try {
+      names = holaNetworkNames(compose, {
+        ingressService: manifest?.ingressService ?? appId,
+        ingressAttached: true,
+        providerAttached: (manifest?.provides ?? []).some((ref) => parseContractRef(ref)?.shape === 'brokered'),
+        skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+      });
+    } catch {
+      return; // unparseable compose is refused by its own, earlier checks
+    }
+    const collisions = findHolaAliasCollisions(names, await this.otherHolaNames());
+    for (const c of collisions.filter((x) => x.severity === 'warn')) {
+      this.logger.warn(describeAliasCollision(c, `'${appId}'`), { appId, name: c.name, kind: c.kind });
+    }
+    const refused = collisions.filter((x) => x.severity === 'refuse');
+    if (refused.length === 0) return;
+    const first = refused[0];
+    const message =
+      `'${appId}' cannot be installed: ${describeAliasCollision(first, `'${appId}'`)} ` +
+      (first.with.type === 'platform'
+        ? `Rename the service in the package; '${first.name}' is reserved for the platform.`
+        : `Uninstall '${first.with.name}' or use a package that names its services differently.`);
+    throw new ConflictError(message, {
+      code: 'HOLA_NETWORK_NAME_COLLISION',
+      collisions: refused.map((c) => ({
+        name: c.name,
+        kind: c.kind,
+        with: c.with.type === 'platform' ? { type: 'platform' } : { type: 'deployment', id: c.with.id, name: c.with.name },
+      })),
+    });
   }
 
   protected override async onBeforeCreate(deploymentId: string, app: string, subdomain: string): Promise<void> {

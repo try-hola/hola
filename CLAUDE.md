@@ -68,6 +68,22 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   injections (`hola-docker-proxy`, apps-data, restore-staging) are added
   **after** validation, so validator rules never apply to them — the
   deploy-time gate allows them only when the matching grant was consented to.
+- **Service names collide on the shared `hola` network (#622).** Compose adds the
+  service name and `container_name` as a DNS alias on every network a container
+  joins, and cannot omit it per network; Docker resolves a name against a
+  container's networks in lexical order of NETWORK name and answers from the
+  first that has it (measured with real Docker, not documented), so an ingress
+  or provider container on both `<deploymentId>_default` and `hola` can resolve
+  its own sibling to another app's container. `hola-network-names.ts` computes
+  which names an app puts on `hola` (`holaNetworkNames`, kept in step with the
+  attach helpers) and `createFromDraft` refuses a NEW install whose names would
+  take over, or be taken over by, an installed app's internal service or a
+  reserved platform alias (`HOLA_NETWORK_NAME_COLLISION`, 409). Same-name front
+  doors only warn. It is creation-only: restart, promote and rollback only log
+  (`materializeCompose`), so a running app is never failed by it. Out-of-band
+  `docker network connect --alias` would drop the service-name alias but is lost
+  on every container recreation and would need re-applying after each `up`, so
+  the complete fix stays with per-app networks (#480).
 - **Deploy lifecycle is async.** `createFromDraft`/`promote`/`rollback` enqueue a
   job; the actual `docker compose up` runs later in `RealDeploymentService.runLifecycleJob`.
   Per-deploy work (auth provisioning, env injection) belongs there, not at create time.

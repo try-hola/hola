@@ -53,6 +53,34 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   the service named after the app id, else the first service. So a multi-service
   app whose web service is neither named after the app id nor listed first is
   routed correctly as long as its manifest declares `ingress.service`.
+- **Service names are visible on the shared `hola` network (package authors, #622).**
+  Docker Compose gives every container an alias equal to its compose **service
+  name** (and its `container_name`) on every network it joins, and Hola cannot
+  switch that off per network. The ingress service of every app, and every
+  service of a brokered-contract provider such as a backup tool, is joined to
+  `hola`, so those names are visible to every other app on the host. A
+  container that sits on both its own project network and `hola` and looks up a
+  sibling by service name can be answered by another app's container of the same
+  name, and Docker decides which one wins by the *network name*, which the
+  package author does not control. So:
+  - Do not rely on a generic service name (`db`, `redis`, `api`, `web`, `app`,
+    `server`) resolving to your own sibling when the container that uses it is
+    on `hola`. Use names that carry the app's own name (`<app>-db`) for internal
+    services, and for any service that holds credentials.
+  - **At install**, Hola refuses an app (HTTP 409, `details.code`
+    `HOLA_NETWORK_NAME_COLLISION`, naming both deployments and the name) when
+    its ingress/provider service names collide with an *internal* service name
+    of an installed app, or its internal service names collide with a name an
+    installed app puts on `hola`. Two apps that merely share an ingress service
+    name are allowed. The platform's own names (`hola-server`, `hola-web`,
+    `traefik`, `traefik-init`, `authentik-postgres`, `authentik-server`,
+    `authentik-worker`, `authentik-ldap`) are reserved; the compose validator
+    rejects them too. The generic platform names `server` and `web` are also on
+    `hola`: they are not refused, and an internal sibling of that name is logged.
+  - **Already-installed apps are never refused** on restart, upgrade or
+    rollback; a collision created later (for example by an upgrade that adds a
+    service) is logged as a warning at deploy time. The complete fix is a
+    network per app (#480).
 - **Apps run confined, and the policy is enforced twice.** The Compose validator
   refuses privilege-bearing service keys outright — host/foreign namespaces
   (`pid`, `ipc`, `uts`, `cgroup`, `network_mode: container:…`), host devices
