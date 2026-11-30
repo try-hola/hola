@@ -17,6 +17,14 @@
  *    recreated cleanly, and its old network is the one `legacyProjectNetworkNames`
  *    reports and can be removed.
  *
+ *  - the first `up` after the rename must RECREATE every container: Compose
+ *    recreates running ones but restarts exited one-shots (`restart: "no"`
+ *    init/migrate services) in place on the old network, so without
+ *    `--force-recreate` (what Hola passes for that one `up`) a migrate service
+ *    that needs the database fails and the app stays down, or the next `up` fails
+ *    once the old network is removed under the exited container. Named, anonymous
+ *    and bind-mounted data survive, and a half-failed migration is retried safely.
+ *
  * If one of the ordering tests fails after a Docker upgrade, the resolver order
  * changed: the install-time check (the second layer) is then the only defence.
  *
@@ -27,10 +35,11 @@
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { mkdtemp, rm, writeFile } from 'fs/promises';
+import { mkdtemp, rm, writeFile, mkdir, readFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
+import { RealDockerService } from '../../services/core/docker';
 import {
   attachToHolaNetwork,
   attachContractServicesToHolaNetwork,
@@ -82,6 +91,8 @@ interface App {
   yaml: string;
 }
 
+const docker = new RealDockerService();
+
 function app(letter: string, compose: string, ingress: string, opts: { provider?: boolean; isolate: boolean }): App {
   const id = `${RUN}-${letter}`;
   let yaml = attachToHolaNetwork(compose, { alias: id, ingressService: ingress, networkName: SHARED });
@@ -103,6 +114,45 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
     if (!projects.includes(a.project)) projects.push(a.project);
     return file;
   }
+  /** `docker compose down -v` plus the pre-rename network, tolerant of any of it being gone. */
+  async function teardown(...apps: App[]): Promise<void> {
+    for (const a of apps) {
+      const file = files.get(a.project);
+      if (file) await sh(`docker compose -p ${a.project} -f ${file} down -t 1 -v --remove-orphans`);
+      await sh(`docker network rm ${a.project}_default`);
+    }
+  }
+  /**
+   * What Hola does for one `up` of a project, with the real DockerService: while a
+   * pre-rename network exists the `up` recreates everything, and afterwards the
+   * old network is removed only if no container (in any state) references it.
+   */
+  async function holaUp(a: App, tag: string): Promise<{ ok: boolean; forced: boolean; removed: string[]; kept: string[]; output: string }> {
+    const appDir = join(dir!, `${a.id}-${tag}`);
+    await mkdir(appDir, { recursive: true });
+    await writeFile(join(appDir, 'docker-compose.yml'), a.yaml);
+    files.set(a.project, join(appDir, 'docker-compose.yml'));
+    if (!projects.includes(a.project)) projects.push(a.project);
+    const legacy: string[] = [];
+    for (const n of legacyProjectNetworkNames(a.yaml, a.id, a.project)) if (await docker.networkExists(n)) legacy.push(n);
+    const res = await docker.composeUp(appDir, a.project, undefined, undefined, { timeoutMs: 120_000, forceRecreate: legacy.length > 0 });
+    const removed: string[] = [];
+    const kept: string[] = [];
+    if (res.success) {
+      for (const n of legacy) {
+        if ((await docker.containersOnNetwork(n)).length > 0) { kept.push(n); continue; }
+        if ((await docker.removeNetwork(n)).success) removed.push(n);
+      }
+    }
+    return { ok: res.success, forced: legacy.length > 0, removed, kept, output: res.output };
+  }
+  const states = async (a: App) =>
+    Object.fromEntries(
+      (await sh(`docker ps -a --filter label=com.docker.compose.project=${a.project} --format '{{.Label "com.docker.compose.service"}}={{.State}}:{{.Status}}'`)).stdout
+        .trim().split('\n').filter(Boolean).map((l) => l.split('=') as [string, string]),
+    ) as Record<string, string>;
+  const netsOf = async (a: App, service: string) =>
+    (await sh(`docker inspect ${ctr(a, service)} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`)).stdout.trim().split(/\s+/);
   const up = async (a: App, tag = 'compose', extra = '') => {
     const file = await write(a, tag);
     return sh(`docker compose -p ${a.project} -f ${file} up -d ${extra}`);
@@ -130,7 +180,7 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
   afterAll(async () => {
     for (const project of projects) {
       const file = files.get(project);
-      if (file) await sh(`docker compose -p ${project} -f ${file} down -t 1 --remove-orphans`);
+      if (file) await sh(`docker compose -p ${project} -f ${file} down -t 1 -v --remove-orphans`);
     }
     // The pre-rename networks of the tests that start from old names.
     for (const project of projects) await sh(`docker network rm ${project}_default`);
@@ -146,6 +196,7 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
       expect((await up(A)).ok).toBe(true);
       expect((await up(B)).ok).toBe(true);
     }, 240_000);
+    afterAll(() => teardown(A, B), 120_000);
 
     test('an attached service answers to its service name and routing alias; an internal one is not on it', async () => {
       const web = await aliasesOnShared(A, 'web');
@@ -163,7 +214,12 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
         const held = await aliasesOnShared(x, svcName);
         for (const n of [...names.attached, names.routingAlias!]) expect(held).toContain(n);
       }
+      // A is on renamed networks (a warning); the same app still on its old network is refused.
       expect(findHolaAliasCollisions(b, [{ id: A.id, name: 'a', names: a }])).toEqual([
+        expect.objectContaining({ name: 'omnigraph', kind: 'shadows-internal', severity: 'warn' }),
+      ]);
+      const aLegacy = holaNetworkNames(COMPOSE_A, { ingressService: 'web', ingressAttached: true, providerAttached: false, onLegacyNetwork: true });
+      expect(findHolaAliasCollisions(b, [{ id: A.id, name: 'a', names: aLegacy }])).toEqual([
         expect.objectContaining({ name: 'omnigraph', kind: 'shadows-internal', severity: 'refuse' }),
       ]);
     });
@@ -172,6 +228,8 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
   describe("the bug, under Hola's old network names (the project network sorts after the shared one)", () => {
     const A = app('c', COMPOSE_A, 'web', { isolate: false });
     const B = app('d', COMPOSE_B, 'omnigraph', { isolate: false });
+
+    afterAll(() => teardown(A, B), 120_000);
 
     test("A's ingress resolves its own sibling 'omnigraph' to B's container", async () => {
       expect((await up(A)).ok).toBe(true);
@@ -195,6 +253,7 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
     beforeAll(async () => {
       for (const x of [A, B, C, D, E]) expect((await up(x)).ok).toBe(true);
     }, 300_000);
+    afterAll(() => teardown(A, B, C, D, E), 180_000);
 
     test('the project networks Hola names sort before the shared one', () => {
       expect(`app-${A.id}` < SHARED).toBe(true);
@@ -225,41 +284,222 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
       await own(A, 'web', 'omnigraph', `app-${A.id}`);
       expect((await up(A, 'recreate', '--force-recreate')).ok).toBe(true);
       await own(A, 'web', 'omnigraph', `app-${A.id}`);
-      expect(
-        findHolaAliasCollisions(
-          holaNetworkNames(COMPOSE_C, { ingressService: 'console', ingressAttached: true, providerAttached: true }),
-          [{ id: E.id, name: 'e', names: holaNetworkNames(COMPOSE_E, { ingressService: 'api', ingressAttached: true, providerAttached: false }) }],
-        ),
-      ).toEqual([expect.objectContaining({ name: 'api', kind: 'both-attached', severity: 'refuse' })]);
+      // The second layer: a warning once both apps are on renamed networks, a refusal while one is exposed.
+      const e = holaNetworkNames(COMPOSE_E, { ingressService: 'api', ingressAttached: true, providerAttached: false });
+      const c = (onLegacyNetwork: boolean) =>
+        holaNetworkNames(COMPOSE_C, { ingressService: 'console', ingressAttached: true, providerAttached: true, onLegacyNetwork });
+      expect(findHolaAliasCollisions(c(false), [{ id: E.id, name: 'e', names: e }])).toEqual([
+        expect.objectContaining({ name: 'api', kind: 'both-attached', severity: 'warn' }),
+      ]);
+      expect(findHolaAliasCollisions(c(true), [{ id: E.id, name: 'e', names: e }])).toEqual([
+        expect.objectContaining({ name: 'api', kind: 'both-attached', severity: 'refuse' }),
+      ]);
     }, 240_000);
   });
 
-  describe('an app that predates the rename is recreated cleanly on its next up', () => {
-    const legacy = app('j', COMPOSE_A, 'web', { isolate: false });
-    const renamed = app('j', COMPOSE_A, 'web', { isolate: true });
-    const B = app('k', COMPOSE_B, 'omnigraph', { isolate: true });
+  // The transition for an app that is already running under the old names, run
+  // the way Hola runs it: `docker compose -p hola-<id> up -d` from a materialized
+  // compose, with `--force-recreate` for the one `up` that moves the project.
+  describe('an app that predates the rename moves to the renamed networks', () => {
+    const pair = (letter: string, compose: string, ingress: string, provider = false) => ({
+      legacy: app(letter, compose, ingress, { isolate: false, provider }),
+      renamed: app(letter, compose, ingress, { isolate: true, provider }),
+    });
+    const pathTo = (letter: string) => join(dir!, `bind-${letter}`);
 
-    test('the old network is replaced, lookups become the own sibling, the old network is removable', async () => {
-      expect((await up(legacy, 'old')).ok).toBe(true);
-      expect((await up(B)).ok).toBe(true);
-      expect(await resolve(legacy, 'web', 'omnigraph')).toBe(await ip(B, 'omnigraph', SHARED)); // the bug
-      const before = (await sh(`docker inspect ${ctr(legacy, 'web')} --format '{{.Id}}'`)).stdout.trim();
+    // (a) a migrate one-shot that NEEDS the database, gating the app.
+    const migrateCompose = (bind: string) => `services:
+${svc('db', `    volumes: ["${bind}:/bind"]\n`)}  migrate:
+    image: ${IMG}
+    restart: "no"
+    command: ["sh", "-c", "if [ -f /bind/fail ]; then exit 1; fi; getent hosts db && echo ran >> /bind/migrate-runs"]
+    volumes: ["${bind}:/bind"]
+    depends_on: { db: { condition: service_started } }
+  web:
+    image: ${IMG}
+    command: ["sleep", "600"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+`;
+    // (b) a one-shot that needs no network at all.
+    const quietCompose = `services:
+${svc('web', '    depends_on: { init: { condition: service_completed_successfully } }\n')}  init:
+    image: ${IMG}
+    restart: "no"
+    command: ["true"]
+`;
 
-      expect((await up(renamed, 'new')).ok).toBe(true);
-      const after = (await sh(`docker inspect ${ctr(renamed, 'web')} --format '{{.Id}}'`)).stdout.trim();
-      expect(after).not.toBe(before); // recreated, as for any network change
-      expect(await resolve(renamed, 'web', 'omnigraph')).toBe(await ip(renamed, 'omnigraph', `app-${renamed.id}`));
+    test('(a) without --force-recreate the migrate one-shot stays on the old network and the app stays down (why Hola forces it)', async () => {
+      const bind = pathTo('m1');
+      await mkdir(bind, { recursive: true });
+      const { legacy, renamed } = pair('m1', migrateCompose(bind), 'web');
+      try {
+        expect((await up(legacy, 'old')).ok).toBe(true);
+        expect((await states(legacy)).migrate).toContain('exited');
+        const plain = await up(renamed, 'new'); // what the code did before the fix
+        expect(plain.ok).toBe(false);
+        expect((await states(renamed)).web).toContain('created');
+      } finally {
+        await teardown(renamed);
+      }
+    }, 240_000);
 
-      // `up` leaves the pre-rename network behind; the names the server removes are exactly it.
-      const stale = legacyProjectNetworkNames(renamed.yaml, renamed.id, renamed.project);
-      expect(stale).toEqual([`${renamed.project}_default`]);
-      expect((await sh(`docker network ls --format '{{.Name}}'`)).stdout.split('\n')).toContain(stale[0]);
-      expect((await sh(`docker network rm ${stale[0]}`)).ok).toBe(true);
-      expect(await resolve(renamed, 'web', 'omnigraph')).toBe(await ip(renamed, 'omnigraph', `app-${renamed.id}`));
+    test('(a) with it: the migrate one-shot re-runs on the new network, the app comes up, the old network is removed, and later ups are plain', async () => {
+      const bind = pathTo('m2');
+      await mkdir(bind, { recursive: true });
+      const { legacy, renamed } = pair('m2', migrateCompose(bind), 'web');
+      try {
+        expect((await up(legacy, 'old')).ok).toBe(true);
+        const r = await holaUp(renamed, 'new');
+        expect(r).toMatchObject({ ok: true, forced: true, kept: [] });
+        expect(r.removed).toEqual([`${renamed.project}_default`]);
+        const st = await states(renamed);
+        expect(st.web).toContain('running');
+        expect(st.migrate).toContain('Exited (0)');
+        expect(await netsOf(renamed, 'migrate')).toContain(`app-${renamed.id}`);
+        expect((await readFile(join(bind, 'migrate-runs'), 'utf8')).trim().split('\n')).toHaveLength(2); // old + new
+        // next up: no old network, no forcing, and the one-shot's container is not on a missing network
+        const again = await holaUp(renamed, 'again');
+        expect(again).toMatchObject({ ok: true, forced: false });
+        expect((await states(renamed)).web).toContain('running');
+      } finally {
+        await teardown(renamed);
+      }
+    }, 300_000);
 
-      // `down` with the new compose removes the new network.
-      expect((await sh(`docker compose -p ${renamed.project} -f ${files.get(renamed.project)} down -t 1`)).ok).toBe(true);
-      expect((await sh(`docker network ls --format '{{.Name}}'`)).stdout.split('\n')).not.toContain(`app-${renamed.id}`);
+    test('(a) a migrating up that fails midway is retried safely: the old network is kept until it succeeds', async () => {
+      const bind = pathTo('m3');
+      await mkdir(bind, { recursive: true });
+      const { legacy, renamed } = pair('m3', migrateCompose(bind), 'web');
+      try {
+        expect((await up(legacy, 'old')).ok).toBe(true);
+        await writeFile(join(bind, 'fail'), '');
+        const first = await holaUp(renamed, 'first');
+        expect(first).toMatchObject({ ok: false, forced: true, removed: [] });
+        expect(await docker.networkExists(`${renamed.project}_default`)).toBe(true); // still there
+        await rm(join(bind, 'fail'));
+        const retry = await holaUp(renamed, 'retry');
+        expect(retry).toMatchObject({ ok: true, forced: true, kept: [] });
+        expect(retry.removed).toEqual([`${renamed.project}_default`]);
+        expect((await states(renamed)).web).toContain('running');
+      } finally {
+        await teardown(renamed);
+      }
+    }, 300_000);
+
+    test('(b) a no-network one-shot: without the fix the NEXT up fails once the old network is removed; with it, both ups work', async () => {
+      const { legacy, renamed } = pair('q1', quietCompose, 'web');
+      const { legacy: legacy2, renamed: renamed2 } = pair('q2', quietCompose, 'web');
+      try {
+        // Before: plain up, then remove the old network (Docker allows it: the exited init holds no endpoint).
+        expect((await up(legacy, 'old')).ok).toBe(true);
+        expect((await up(renamed, 'new')).ok).toBe(true);
+        expect((await docker.containersOnNetwork(`${renamed.project}_default`)).length).toBeGreaterThan(0); // the init still references it
+        expect((await sh(`docker network rm ${renamed.project}_default`)).ok).toBe(true);
+        expect((await up(renamed, 'next')).ok).toBe(false);
+
+        // After: the same transition through the fix.
+        expect((await up(legacy2, 'old')).ok).toBe(true);
+        const r = await holaUp(renamed2, 'new');
+        expect(r).toMatchObject({ ok: true, forced: true, kept: [] });
+        expect(await netsOf(renamed2, 'init')).toEqual([`app-${renamed2.id}`]);
+        expect((await holaUp(renamed2, 'next')).ok).toBe(true);
+        expect((await states(renamed2)).web).toContain('running');
+      } finally {
+        await teardown(renamed, renamed2);
+      }
+    }, 300_000);
+
+    test('a legacy network that a container still references is not removed', async () => {
+      const { legacy, renamed } = pair('q3', quietCompose, 'web');
+      try {
+        expect((await up(legacy, 'old')).ok).toBe(true);
+        // A foreign container (not part of the project) holds the old network.
+        const holder = `${RUN}-holder`;
+        expect((await sh(`docker run -d --name ${holder} --network ${legacy.project}_default ${IMG} sleep 600`)).ok).toBe(true);
+        try {
+          const r = await holaUp(renamed, 'new');
+          expect(r).toMatchObject({ ok: true, removed: [], kept: [`${renamed.project}_default`] });
+        } finally {
+          await sh(`docker rm -f ${holder}`);
+        }
+      } finally {
+        await teardown(renamed);
+      }
+    }, 240_000);
+
+    test('a multi-service app keeps its named volume, anonymous volume and bind mount, and its healthcheck gates the new containers', async () => {
+      const bind = pathTo('v1');
+      await mkdir(bind, { recursive: true });
+      const nv = `${RUN}-nv`;
+      const compose = `services:
+  db:
+    image: ${IMG}
+    command: ["sh", "-c", "[ -f /named/marker ] || echo named-marker > /named/marker; sleep 600"]
+    volumes: ["${nv}:/named", "${bind}:/bind"]
+    healthcheck: { test: ["CMD", "test", "-f", "/named/marker"], interval: 1s, retries: 30 }
+  job:
+    image: ${IMG}
+    restart: "no"
+    command: ["sh", "-c", "getent hosts db && { [ -f /anon/marker ] || echo anon-marker > /anon/marker; echo bind-marker > /bind/marker; }"]
+    volumes: ["/anon", "${bind}:/bind"]
+    depends_on: { db: { condition: service_healthy } }
+  web:
+    image: ${IMG}
+    command: ["sleep", "600"]
+    depends_on: { job: { condition: service_completed_successfully } }
+volumes:
+  ${nv}: {}
+`;
+      const { legacy, renamed } = pair('v1', compose, 'web');
+      try {
+        expect((await up(legacy, 'old')).ok).toBe(true);
+        // Data written by the OLD containers, and a marker only they could have left.
+        expect((await sh(`docker exec ${ctr(legacy, 'db')} sh -c 'echo before-rename > /named/before'`)).ok).toBe(true);
+        expect((await sh(`docker run --rm --volumes-from ${ctr(legacy, 'job')} ${IMG} sh -c 'echo anon-before > /anon/before'`)).ok).toBe(true);
+        await writeFile(join(bind, 'before'), 'bind-before');
+
+        const r = await holaUp(renamed, 'new');
+        expect(r).toMatchObject({ ok: true, forced: true, kept: [] });
+        const st = await states(renamed);
+        expect(st.db).toContain('healthy');
+        expect(st.web).toContain('running');
+
+        const read = async (cmd: string) => (await sh(cmd)).stdout.trim();
+        expect(await read(`docker exec ${ctr(renamed, 'db')} cat /named/before`)).toBe('before-rename');
+        expect(await read(`docker exec ${ctr(renamed, 'db')} cat /named/marker`)).toBe('named-marker');
+        expect(await read(`docker run --rm --volumes-from ${ctr(renamed, 'job')} ${IMG} cat /anon/before`)).toBe('anon-before');
+        expect(await read(`docker run --rm --volumes-from ${ctr(renamed, 'job')} ${IMG} cat /anon/marker`)).toBe('anon-marker');
+        expect((await readFile(join(bind, 'before'), 'utf8')).trim()).toBe('bind-before');
+        expect((await readFile(join(bind, 'marker'), 'utf8')).trim()).toBe('bind-marker');
+      } finally {
+        // `down -v` leaves the job's anonymous volume behind once the job has exited.
+        const anon = (await sh(`docker inspect ${ctr(renamed, 'job')} --format '{{range .Mounts}}{{if eq .Destination "/anon"}}{{.Name}}{{end}}{{end}}'`)).stdout.trim();
+        await teardown(renamed);
+        if (anon) await sh(`docker volume rm ${anon}`);
+      }
+    }, 300_000);
+
+    test('a contract-provider-shaped app (every service on the shared network, with a one-shot) moves and resolves its own siblings', async () => {
+      const compose = `services:
+${svc('console')}${svc('api')}  setup:
+    image: ${IMG}
+    restart: "no"
+    command: ["sh", "-c", "getent hosts api"]
+    depends_on: { api: { condition: service_started } }
+`;
+      const { legacy, renamed } = pair('p1', compose, 'console', true);
+      const foreign = app('p2', `services:\n${svc('api')}`, 'api', { isolate: true });
+      try {
+        expect((await up(foreign)).ok).toBe(true);
+        expect((await up(legacy, 'old')).ok).toBe(true);
+        expect((await holaUp(renamed, 'new'))).toMatchObject({ ok: true, forced: true, kept: [] });
+        expect(await aliasesOnShared(renamed, 'api')).toContain('api'); // really attached to the shared network
+        expect(await netsOf(renamed, 'setup')).toContain(`app-${renamed.id}`);
+        expect(await resolve(renamed, 'console', 'api')).toBe(await ip(renamed, 'api', `app-${renamed.id}`));
+        expect((await states(renamed)).setup).toContain('Exited (0)');
+      } finally {
+        await teardown(renamed, foreign);
+      }
     }, 300_000);
   });
 });

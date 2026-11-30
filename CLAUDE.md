@@ -80,12 +80,18 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   declared one `app-<id>_<net>`, which sort before `hola`, so an app's own
   names always win. Keep any new network Hola creates for an app under that
   prefix, and anything an app must be able to resolve ahead of `hola` too.
-  Existing apps are recreated on their next `up`; `removeLegacyProjectNetworks`
-  then removes the old `hola-<id>_<net>`. The second layer is
+  Networks with `external`, `name:` or an ipam `subnet` are not renamed
+  (`networkNotRenamedReason`). Existing apps move on their next `up`, which runs
+  with `--force-recreate` (Compose recreates running containers on a network
+  rename but restarts exited `restart: "no"` one-shots in place, on the old
+  network); `removeLegacyProjectNetworks` then removes the old `hola-<id>_<net>`
+  only when no container in any state references it. The second layer is
   `hola-network-names.ts` (`holaNetworkNames`, kept in step with the attach
-  helpers): `createFromDraft` refuses a NEW install whose names would take over,
-  or be taken over by, an installed app's names, a reserved platform alias or
-  another deployment's id (`HOLA_NETWORK_NAME_COLLISION`, 409); restart, promote
+  helpers): `createFromDraft` refuses a NEW install for a reserved platform alias
+  or another deployment's id, and for names that would take over, or be taken
+  over by, an installed app's while that app is still `exposed` (legacy network,
+  or a network Hola does not rename; otherwise only a warning)
+  (`HOLA_NETWORK_NAME_COLLISION`, 409); restart, promote
   and rollback only log and write to the job log, so a running app is never
   failed by it. The validator reserves the platform aliases (service name,
   `container_name`, `networks.*.aliases`) and the network name `hola`.

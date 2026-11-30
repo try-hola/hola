@@ -85,7 +85,7 @@ describe('holaNetworkNames', () => {
 
   test('a document with no services yields nothing', () => {
     expect(holaNetworkNames('services: {}\n', { ingressAttached: true, providerAttached: true })).toEqual({
-      attached: [], internal: [], provider: true,
+      attached: [], internal: [], provider: true, exposed: false,
     });
   });
 
@@ -179,6 +179,52 @@ describe('findHolaAliasCollisions', () => {
     );
     expect(asOther).toEqual([expect.objectContaining({ name: 'api', kind: 'both-attached', severity: 'refuse' })]);
     expect(describeAliasCollision(asOther[0], "'new'")).toContain('contract provider');
+  });
+
+  test('once the harmed app has moved to renamed networks, name collisions are warnings; reserved names and deployment ids still refuse', () => {
+    const moved = (attached: string[], internal: string[], provider = false) =>
+      ({ id: 'o-1', name: 'o', names: { attached, internal, provider, exposed: false, routingAlias: 'o-1' } });
+    // candidate attached vs other's internal: harms the OTHER app.
+    expect(findHolaAliasCollisions({ attached: ['db'], internal: [], exposed: false }, [moved(['web'], ['db'])])).toEqual([
+      expect.objectContaining({ kind: 'shadows-internal', severity: 'warn' }),
+    ]);
+    expect(findHolaAliasCollisions({ attached: ['db'], internal: [], exposed: false }, [{ ...moved(['web'], ['db']), names: { attached: ['web'], internal: ['db'], exposed: true } }])).toEqual([
+      expect.objectContaining({ kind: 'shadows-internal', severity: 'refuse' }),
+    ]);
+    // candidate internal vs other's attached: harms the CANDIDATE.
+    expect(findHolaAliasCollisions({ attached: ['web'], internal: ['api'], exposed: false }, [moved(['api'], [])])).toEqual([
+      expect.objectContaining({ kind: 'internal-shadowed', severity: 'warn' }),
+    ]);
+    expect(findHolaAliasCollisions({ attached: ['web'], internal: ['api'], exposed: true }, [moved(['api'], [])])).toEqual([
+      expect.objectContaining({ kind: 'internal-shadowed', severity: 'refuse' }),
+    ]);
+    // provider both-attached: refuse only if an EXPOSED provider is involved.
+    expect(findHolaAliasCollisions({ attached: ['api'], internal: [], provider: true, exposed: false }, [moved(['api'], [])])).toEqual([
+      expect.objectContaining({ kind: 'both-attached', severity: 'warn' }),
+    ]);
+    expect(findHolaAliasCollisions({ attached: ['api'], internal: [], provider: true, exposed: true }, [moved(['api'], [])])).toEqual([
+      expect.objectContaining({ kind: 'both-attached', severity: 'refuse' }),
+    ]);
+    expect(findHolaAliasCollisions({ attached: ['api'], internal: [], exposed: false }, [moved(['api'], [], true)])).toEqual([
+      expect.objectContaining({ kind: 'both-attached', severity: 'warn' }),
+    ]);
+    expect(findHolaAliasCollisions({ attached: ['api'], internal: [], exposed: false }, [{ ...moved(['api'], [], true), names: { attached: ['api'], internal: [], provider: true, exposed: true } }])).toEqual([
+      expect.objectContaining({ kind: 'both-attached', severity: 'refuse' }),
+    ]);
+    // never downgraded
+    expect(findHolaAliasCollisions({ attached: ['traefik'], internal: [], exposed: false }, [])).toEqual([expect.objectContaining({ severity: 'refuse' })]);
+    expect(findHolaAliasCollisions({ attached: ['o-1'], internal: [], exposed: false }, [moved(['web'], [])])).toEqual([expect.objectContaining({ kind: 'deployment-id', severity: 'refuse' })]);
+  });
+
+  test('exposed: a network Hola does not rename (external, package-named, ipam-pinned) or a legacy network', () => {
+    const base = 'services:\n  web:\n    image: a:1\n';
+    const o = { ingressService: 'web', ingressAttached: true, providerAttached: false };
+    expect(holaNetworkNames(base, o).exposed).toBe(false);
+    expect(holaNetworkNames(base, { ...o, onLegacyNetwork: true }).exposed).toBe(true);
+    expect(holaNetworkNames(`${base}networks:\n  a:\n    external: true\n`, o).exposed).toBe(true);
+    expect(holaNetworkNames(`${base}networks:\n  a:\n    name: mine\n`, o).exposed).toBe(true);
+    expect(holaNetworkNames(`${base}networks:\n  a:\n    ipam:\n      config:\n        - subnet: 10.9.0.0/24\n`, o).exposed).toBe(true);
+    expect(holaNetworkNames(`${base}networks:\n  a:\n    driver: bridge\n`, o).exposed).toBe(false);
   });
 
   test('names compare case-insensitively, whatever the casing of the caller\'s sets', () => {

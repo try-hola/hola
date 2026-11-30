@@ -31,9 +31,7 @@ import type { AppBackupConfig, AppBackupDeclaration, AppBackupParticipation } fr
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
 type ValidationArg = ConstructorParameters<typeof RealDraftService>[2];
 
-// One service per app, named after it: apps that share a service name on the shared
-// `hola` network are refused (#622), and these tests are about contracts.
-const composeFor = (appId: string) => `services:\n  ${appId}:\n    image: nginx:1.27\n`;
+const COMPOSE = 'services:\n  app:\n    image: nginx:1.27\n';
 
 const PG_BACKUP: AppBackupConfig = {
   preHook: { service: 'db', command: ['sh', '-c', 'pg_dump -U app app > /backups/app.sql'] },
@@ -187,7 +185,7 @@ describe('capability contract broker: backup@1', () => {
     const provider = () => {
       providerId ??= (async () => {
         const { draftId } = await drafts.createDraft({ appId: BROKER_PROVIDER_APP, version: '1.0.0' });
-        await drafts.updateDraft(draftId, { composeOverride: composeFor(BROKER_PROVIDER_APP) });
+        await drafts.updateDraft(draftId, { composeOverride: COMPOSE });
         await drafts.finalizeDraft(draftId);
         const created = await deployments.createFromDraft({
           draftId, name: BROKER_PROVIDER_APP, grants: ['backup@1'],
@@ -209,7 +207,7 @@ describe('capability contract broker: backup@1', () => {
 
   async function install(sys: ReturnType<typeof makeSystem>, appId: string, grants?: string[]): Promise<string> {
     const { draftId } = await sys.drafts.createDraft({ appId, version: '1.0.0' });
-    await sys.drafts.updateDraft(draftId, { composeOverride: composeFor(appId) });
+    await sys.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
     await sys.drafts.finalizeDraft(draftId);
     const created = await sys.deployments.createFromDraft({ draftId, name: appId, grants });
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');

@@ -124,8 +124,28 @@ describe('isolateProjectNetworks (#622)', () => {
     const out = isolateProjectNetworks('services:\n  web:\n    image: a:1\nnetworks:\n  backend: {}\n', ID);
     for (const def of Object.values(names(out))) expect((def.name as string) < 'hola').toBe(true);
     expect(legacyProjectNetworkNames(out, ID, `hola-${ID}`).sort()).toEqual([`hola-${ID}_backend`, `hola-${ID}_default`]);
-    expect(legacyProjectNetworkNames('services:\n  web:\n    image: a:1\n', ID, `hola-${ID}`)).toEqual([]);
+    // Before the rename (no networks declared) the legacy name is still the default one.
+    expect(legacyProjectNetworkNames('services:\n  web:\n    image: a:1\n', ID, `hola-${ID}`)).toEqual([`hola-${ID}_default`]);
     expect(projectNetworkName(ID, 'default')).toBe(`app-${ID}`);
+  });
+
+  test('a network with a fixed ipam subnet keeps its name (the old one would still hold the subnet), and says why', () => {
+    const yaml = [
+      'services:', '  web:', '    image: a:1', '    networks: [pinned, free]',
+      'networks:',
+      '  pinned:', '    ipam:', '      config:', '        - subnet: 10.9.0.0/24',
+      '  free:', '    driver: bridge',
+      '  default:', '    ipam:', '      config:', '        - subnet: 10.8.0.0/24', '',
+    ].join('\n');
+    const skipped: Array<[string, string]> = [];
+    const out = parse(isolateProjectNetworks(yaml, ID, (n, r) => skipped.push([n, r])));
+    expect(out.networks.pinned.name).toBeUndefined();
+    expect(out.networks.default.name).toBeUndefined();
+    expect(out.networks.free.name).toBe(`app-${ID}_free`);
+    expect(skipped.map(([n]) => n).sort()).toEqual(['default', 'pinned']);
+    expect(skipped[0][1]).toContain('ipam');
+    // Only the renamed ones are legacy-cleaned.
+    expect(legacyProjectNetworkNames(isolateProjectNetworks(yaml, ID), ID, `hola-${ID}`)).toEqual([`hola-${ID}_free`]);
   });
 
   test('a compose with no services is returned as is', () => {

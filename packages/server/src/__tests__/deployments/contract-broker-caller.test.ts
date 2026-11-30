@@ -42,9 +42,7 @@ import type { RestoreRequestRecord } from '../../services/core/restore-broker-st
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
 type ValidationArg = ConstructorParameters<typeof RealDraftService>[2];
 
-// One service per app, named after it: apps that share a service name on the shared
-// `hola` network are refused (#622), and these tests are about contracts.
-const composeFor = (appId: string) => `services:\n  ${appId}:\n    image: nginx:1.27\n`;
+const COMPOSE = 'services:\n  app:\n    image: nginx:1.27\n';
 const RESTORE_STORE = 'config/restore-broker.json';
 
 /** A provider of both brokered contracts, and a plain acceptor to call as a non-provider. */
@@ -157,7 +155,7 @@ describe('brokered-contract calls act as their caller (#501)', () => {
     opts: { grants?: string[]; version?: string; name?: string } = {},
   ): Promise<string> {
     const { draftId } = await sys.drafts.createDraft({ appId, version: opts.version ?? '1.0.0' });
-    await sys.drafts.updateDraft(draftId, { composeOverride: composeFor(appId) });
+    await sys.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
     await sys.drafts.finalizeDraft(draftId);
     const created = await sys.deployments.createFromDraft({
       draftId, name: opts.name ?? appId, grants: opts.grants, options: { autoStart: true }, allowMultiple: true,
@@ -169,7 +167,7 @@ describe('brokered-contract calls act as their caller (#501)', () => {
   /** Promote an install onto a version whose manifest declares more roles. No new consent. */
   async function promote(sys: System, deploymentId: string, appId: string, version: string): Promise<void> {
     const { draftId } = await sys.drafts.createDraft({ appId, version });
-    await sys.drafts.updateDraft(draftId, { composeOverride: composeFor(appId) });
+    await sys.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
     await sys.drafts.finalizeDraft(draftId);
     const result = await sys.deployments.promote(deploymentId, { draftId, options: { autoStart: true } });
     expect((await waitForJob(sys.jobs, result.jobId!)).status).toBe('completed');

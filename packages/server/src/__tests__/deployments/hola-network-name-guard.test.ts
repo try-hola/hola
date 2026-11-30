@@ -43,6 +43,16 @@ const APPS: Record<string, AppDef> = {
   'uses-platform-name': { ingress: 'web', compose: compose('web', 'hola-server') },
   // Same name as the catalog app's ingress, different case: DNS does not care.
   'pkg-uses-omnigraph-cased': { ingress: 'web', compose: compose('web', 'OmniGraph') },
+  // Internal sibling `omnigraph`, but on a network Hola does not rename (named by the package).
+  'pkg-unrenamed-network': {
+    ingress: 'web',
+    compose: [
+      'services:',
+      '  web:', '    image: nginx:1.27', '    networks: [custom]',
+      '  omnigraph:', '    image: nginx:1.27', '    networks: [custom]',
+      'networks:', '  custom:', '    name: fixed-by-the-package', '',
+    ].join('\n'),
+  },
   'uses-generic-platform-name': { ingress: 'web', compose: compose('web', 'server') },
 };
 
@@ -106,6 +116,11 @@ describe('shared-network name guard (#622)', () => {
     return created;
   }
 
+  /** The deployment still has its pre-rename network (it has not been `up`ed since the upgrade). */
+  function onLegacyNetwork(sys: ReturnType<typeof makeSystem>, deploymentId: string): void {
+    sys.docker.existingNetworks.set(`hola-${deploymentId}_default`, []);
+  }
+
   async function refusal(sys: ReturnType<typeof makeSystem>, appId: string) {
     const list = async () => (await readdir(join(dataRoot, 'deployments')).catch(() => [] as string[])).sort();
     const before = await list();
@@ -121,31 +136,46 @@ describe('shared-network name guard (#622)', () => {
     return caught as InstanceType<typeof ConflictError>;
   }
 
-  test('a package whose internal sibling is named like an installed app\'s ingress is refused, naming both', async () => {
+  test("a package whose internal sibling is named like an installed app's ingress installs: its own networks sort before hola, so it is a warning", async () => {
     const sys = makeSystem();
-    const catalog = await install(sys, 'catalog-graph');
-    const err = await refusal(sys, 'pkg-uses-omnigraph');
-
-    const details = err.details as { code?: string; collisions?: Array<{ name: string; kind: string; with: { id?: string } }> };
-    expect(details.code).toBe('HOLA_NETWORK_NAME_COLLISION');
-    expect(details.collisions?.[0]).toMatchObject({ name: 'omnigraph', kind: 'internal-shadowed', with: { id: catalog.deploymentId } });
-    expect(err.message).toContain("'omnigraph'");
-    expect(err.message).toContain(catalog.deploymentId);
+    await install(sys, 'catalog-graph');
+    expect((await install(sys, 'pkg-uses-omnigraph')).deploymentId).toBeTruthy();
   });
 
-  test('the reverse order is refused too: a new ingress named like an installed app\'s internal sibling', async () => {
+  test('...and is refused, naming both, when the package keeps a network Hola does not rename', async () => {
+    const sys = makeSystem();
+    const catalog = await install(sys, 'catalog-graph');
+    // `omnigraph` is the package's internal sibling AND its service is on a package-named network.
+    {
+      const err = await refusal(sys, 'pkg-unrenamed-network');
+      const details = err.details as { code?: string; collisions?: Array<{ name: string; kind: string; with: { id?: string } }> };
+      expect(details.code).toBe('HOLA_NETWORK_NAME_COLLISION');
+      expect(details.collisions?.[0]).toMatchObject({ name: 'omnigraph', kind: 'internal-shadowed', with: { id: catalog.deploymentId } });
+      expect(err.message).toContain("'omnigraph'");
+      expect(err.message).toContain(catalog.deploymentId);
+    }
+  });
+
+  test("a new ingress named like an installed app's internal sibling is refused while that app is still on its legacy network", async () => {
     const sys = makeSystem();
     const pkg = await install(sys, 'pkg-uses-omnigraph');
+    onLegacyNetwork(sys, pkg.deploymentId);
     const err = await refusal(sys, 'pkg-ingress-omnigraph');
-
     const details = err.details as { collisions?: Array<{ name: string; kind: string; with: { id?: string } }> };
     expect(details.collisions?.[0]).toMatchObject({ name: 'omnigraph', kind: 'shadows-internal', with: { id: pkg.deploymentId } });
   });
 
+  test('...and installs once that app has moved to the renamed networks', async () => {
+    const sys = makeSystem();
+    await install(sys, 'pkg-uses-omnigraph');
+    expect((await install(sys, 'pkg-ingress-omnigraph')).deploymentId).toBeTruthy();
+  });
+
   test('names are compared case-insensitively', async () => {
     const sys = makeSystem();
-    await install(sys, 'catalog-graph');
-    const err = await refusal(sys, 'pkg-uses-omnigraph-cased');
+    const pkg = await install(sys, 'pkg-uses-omnigraph-cased');
+    onLegacyNetwork(sys, pkg.deploymentId);
+    const err = await refusal(sys, 'pkg-ingress-omnigraph');
     expect((err.details as { collisions?: Array<{ name: string }> }).collisions?.[0].name).toBe('omnigraph');
   });
 
@@ -163,10 +193,11 @@ describe('shared-network name guard (#622)', () => {
 
   test('once the other app is uninstalled the same install succeeds', async () => {
     const sys = makeSystem();
-    const catalog = await install(sys, 'catalog-graph');
-    await refusal(sys, 'pkg-uses-omnigraph');
-    await sys.deployments.deleteDeployment(catalog.deploymentId);
-    expect((await install(sys, 'pkg-uses-omnigraph')).deploymentId).toBeTruthy();
+    const pkg = await install(sys, 'pkg-uses-omnigraph');
+    onLegacyNetwork(sys, pkg.deploymentId);
+    await refusal(sys, 'pkg-ingress-omnigraph');
+    await sys.deployments.deleteDeployment(pkg.deploymentId);
+    expect((await install(sys, 'pkg-ingress-omnigraph')).deploymentId).toBeTruthy();
   });
 
   test('two apps with the same ingress name and no shared internal names both install', async () => {
@@ -202,12 +233,43 @@ describe('shared-network name guard (#622)', () => {
     expect(catalog.deploymentId).toBeTruthy();
   });
 
-  test('a start names the app\'s networks ahead of hola and removes the one it used to have (#622)', async () => {
+  test("a start names the app's networks ahead of hola (#622)", async () => {
     const sys = makeSystem();
     const app = await install(sys, 'plain-a');
     const runtime = await Bun.file(join(dataRoot, 'deployments', app.deploymentId, 'runtime', 'docker-compose.yml')).text();
     expect(runtime).toContain(`name: app-${app.deploymentId}`);
-    // Compose never removes the network an app used before the rename.
-    expect(sys.docker.removalCalls).toContainEqual({ kind: 'network', name: `hola-${app.deploymentId}_default` });
+    // A fresh install has no old network: a plain `up`, nothing removed.
+    expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBeFalsy();
+    expect(sys.docker.removalCalls.filter((c) => c.kind === 'network')).toEqual([]);
+  });
+
+  test('the first up after the upgrade recreates every container once, then removes the old network (idempotent)', async () => {
+    const sys = makeSystem();
+    const app = await install(sys, 'plain-a');
+    const legacy = `hola-${app.deploymentId}_default`;
+    onLegacyNetwork(sys, app.deploymentId);
+
+    const restart = async () => waitForJob(sys.jobs, (await sys.deployments.executeAction(app.deploymentId, { action: 'restart' })).jobId);
+    expect((await restart())?.status).toBe('completed');
+    expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBe(true);
+    expect(sys.docker.removalCalls).toContainEqual({ kind: 'network', name: legacy });
+
+    expect((await restart())?.status).toBe('completed');
+    expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBeFalsy();
+  });
+
+  test('an old network that a container (in any state) still references is never removed', async () => {
+    const sys = makeSystem();
+    const app = await install(sys, 'plain-a');
+    const legacy = `hola-${app.deploymentId}_default`;
+    sys.docker.existingNetworks.set(legacy, ['exited-one-shot']);
+    const { jobId } = await sys.deployments.executeAction(app.deploymentId, { action: 'restart' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    expect(sys.docker.removalCalls).not.toContainEqual({ kind: 'network', name: legacy });
+    // Still there, so the next up recreates again until it is empty.
+    sys.docker.existingNetworks.set(legacy, []);
+    const second = await sys.deployments.executeAction(app.deploymentId, { action: 'restart' });
+    await waitForJob(sys.jobs, second.jobId);
+    expect(sys.docker.removalCalls).toContainEqual({ kind: 'network', name: legacy });
   });
 });

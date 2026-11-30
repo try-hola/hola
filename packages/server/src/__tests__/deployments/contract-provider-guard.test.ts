@@ -27,9 +27,7 @@ import { ConflictError } from '../../middleware/error-mapping';
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
 type ValidationArg = ConstructorParameters<typeof RealDraftService>[2];
 
-// One service per app, named after it: apps that share a service name on the shared
-// `hola` network are refused (#622), and these tests are about contracts.
-const composeFor = (appId: string) => `services:\n  ${appId}:\n    image: nginx:1.27\n`;
+const COMPOSE = 'services:\n  app:\n    image: nginx:1.27\n';
 
 /** Per-appId provides, so two distinct apps can be given the same/different contracts. */
 function makeCatalog(providesByApp: Record<string, string[] | undefined>): CatalogArg {
@@ -91,7 +89,7 @@ describe('provider cardinality guard (spec 004, US3)', () => {
     opts: { grants?: string[] } = {},
   ) {
     const { draftId } = await sys.drafts.createDraft({ appId, version: '1.0.0' });
-    await sys.drafts.updateDraft(draftId, { composeOverride: composeFor(appId) });
+    await sys.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
     await sys.drafts.finalizeDraft(draftId);
     const created = await sys.deployments.createFromDraft({ draftId, name: appId, grants: opts.grants });
     await waitForJob(sys.jobs, created.jobId);
@@ -171,7 +169,7 @@ describe('provider cardinality guard (spec 004, US3)', () => {
     const created = await install(sys, 'backrest', { grants: ['backup@1'] });
 
     const { draftId } = await sys.drafts.createDraft({ appId: 'backrest', version: '1.0.0' });
-    await sys.drafts.updateDraft(draftId, { composeOverride: composeFor('backrest') });
+    await sys.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
     await sys.drafts.finalizeDraft(draftId);
 
     await expect(sys.deployments.promote(created.deploymentId, { draftId })).resolves.toBeDefined();

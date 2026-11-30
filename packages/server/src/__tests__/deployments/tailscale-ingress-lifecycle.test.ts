@@ -227,8 +227,6 @@ describe('disable and uninstall', () => {
     expect((await sys.runningJob(res.jobId!)).status).toBe('completed');
     expect(sys.events).toEqual([
       'ts:withdraw', 'ts:signOut', 'rm:hola-tailscale', 'up',
-      // The pre-rename project network (#622), removed after every successful `up`.
-      `rmnetwork:hola-${deploymentId}_default`,
       vol(deploymentId),
       `rmnetwork:hola-${deploymentId}_hola-ts-backend`, `rmnetwork:hola-${deploymentId}_hola-ts-egress`,
     ]);
@@ -329,7 +327,7 @@ describe('disable and uninstall', () => {
     sys.events.length = 0;
     const out = await sys.deployments.deleteDeployment(deploymentId);
     expect(out).toBeUndefined();
-    expect(sys.events.filter((e) => e.startsWith('rmvolume') || (e.startsWith('rmnetwork') && !e.endsWith('_default')) || e.startsWith('ts:'))).toEqual([]);
+    expect(sys.events.filter((e) => e.startsWith('rmvolume') || e.startsWith('rmnetwork') || e.startsWith('ts:'))).toEqual([]);
   });
 });
 

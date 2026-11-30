@@ -888,6 +888,43 @@ command that talks to the server (both read one cached server-side check against
 the newest published release). Run `hola update --check` for the discrete report,
 or set `HOLA_NO_UPDATE_NOTICE=1` to silence the per-command notice.
 
+### Upgrade note: each app's Docker network is renamed (#622)
+
+Compose's default network for an app is `hola-<deploymentId>_default`, which
+sorts after the shared `hola` network, so Docker could answer an app's lookup of
+its own internal service (`db`, `api`) with another app's container of the same
+name. From this version Hola names the networks it creates for an app
+`app-<deploymentId>` (and `app-<deploymentId>_<name>` for networks the package
+declares), which sort before `hola`.
+
+What happens when you upgrade Hola:
+
+- **Nothing at boot.** Running apps keep running on their old network. There is
+  no mass recreate.
+- **Each app is recreated once, on its next `up`:** a restart, start, upgrade or
+  rollback. That `up` recreates every container of the app (the same cost as any
+  network change, with no other downtime, and your volumes and bind mounts are
+  kept), then removes the app's old `hola-<deploymentId>_*` network. The job log
+  says "Moving this app to renamed networks". Until then the app is as exposed
+  as it was before, and the install check treats it that way.
+- **One-shot init or migrate services** (`restart: "no"` containers that the app
+  waits on with `service_completed_successfully`) run again on that first `up`.
+  Compose alone would restart them in place on the old network; Hola forces the
+  recreate for that one `up` so they land on the new network. A failed first `up`
+  is safe to retry: the old network is kept until an `up` succeeds, and is never
+  removed while any container, running or exited, still uses it.
+- **Left under their own names** (so not covered, and still guarded only by the
+  install-time check): networks a package marks `external`, names with `name:`,
+  or pins with an `ipam` `subnet` (renaming the latter would make the old and new
+  network claim the same subnet).
+- **Downgrading Hola** leaves the `app-<deploymentId>` networks behind: the older
+  version names the network `hola-<deploymentId>_default` again and starts the app
+  there. After the downgrade and one restart of each app, remove the leftovers
+  that no container uses: `docker network ls --filter name=app-` and
+  `docker network rm <name>` for each one with no containers
+  (`docker ps -a --filter network=<name>` is empty). Upgrading again repeats the
+  move above.
+
 ### Trying pre-release versions of apps
 
 Per-app releases (distinct from the *platform* upgrade above) can follow a

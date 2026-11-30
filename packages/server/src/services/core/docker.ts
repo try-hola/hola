@@ -93,7 +93,7 @@ export interface DockerService {
     projectName: string,
     registryAuth?: PullCredentials[],
     profiles?: string[],
-    options?: { services?: string[]; wait?: boolean; timeoutMs?: number },
+    options?: { services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean },
   ): Promise<{ success: boolean; output: string }>;
   composeDown(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string }>;
   /**
@@ -127,6 +127,14 @@ export interface DockerService {
   removeVolume(name: string): Promise<{ success: boolean; output: string }>;
   /** Remove a network. Succeeds when it is already absent. */
   removeNetwork(name: string): Promise<{ success: boolean; output: string }>;
+  /** Whether a network with exactly this name exists. */
+  networkExists(name: string): Promise<boolean>;
+  /**
+   * Ids of every container, in ANY state, that references the network. An exited
+   * container holds no endpoint, so Docker lets the network be removed under it
+   * and the container then fails to start (#622): callers check this first.
+   */
+  containersOnNetwork(name: string): Promise<string[]>;
 
   // Log operations
   getContainerLogs(containerName: string, since?: string, tail?: number): Promise<DockerLogs>;
@@ -345,7 +353,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     projectName: string,
     registryAuth?: PullCredentials[],
     profiles?: string[],
-    options?: { services?: string[]; wait?: boolean; timeoutMs?: number },
+    options?: { services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean },
   ): Promise<{ success: boolean; output: string }> {
     const { dir } = this.makeRegistryAuthDir(registryAuth);
     const env = appComposeEnv({ dockerConfigDir: dir, profiles });
@@ -375,6 +383,10 @@ export class RealDockerService implements DockerService, HealthCheckable {
       // `"`/`;`/`$(`/backtick in a service name run arbitrary commands as the
       // server. Nothing here is shell-quoted because nothing here reaches a shell.
       const args = ['compose', '-f', composeFile, '-p', projectName, 'up', '-d'];
+      // `--force-recreate` only for the one `up` that moves a project onto renamed
+      // networks (#622): Compose recreates the RUNNING containers on a network
+      // rename but restarts exited one-shots in place, on the old network.
+      if (options?.forceRecreate) args.push('--force-recreate');
       if (options?.wait) args.push('--wait');
       if (options?.services?.length) args.push(...options.services);
       const timeout = options?.timeoutMs ?? 300000; // 5 minute fallback (see above)
@@ -613,6 +625,23 @@ export class RealDockerService implements DockerService, HealthCheckable {
 
   async removeNetwork(name: string): Promise<{ success: boolean; output: string }> {
     return this.removeDockerObject('network', name);
+  }
+
+  async networkExists(name: string): Promise<boolean> {
+    try {
+      // Exact match: `network ls --filter name=` is a substring match.
+      const { stdout } = await execFileAsync('docker', ['network', 'ls', '--filter', `name=${name}`, '--format', '{{.Name}}'], { timeout: 30000, env: appComposeEnv({}) });
+      return stdout.split('\n').some((n) => n.trim() === name);
+    } catch {
+      return false;
+    }
+  }
+
+  async containersOnNetwork(name: string): Promise<string[]> {
+    // Throws on failure: a caller deciding whether a network is safe to remove
+    // must not read "could not ask" as "nothing there".
+    const { stdout } = await execFileAsync('docker', ['ps', '-aq', '--filter', `network=${name}`], { timeout: 30000, env: appComposeEnv({}) });
+    return stdout.split('\n').map((l) => l.trim()).filter(Boolean);
   }
 
   /** `docker <kind> rm <name>`, treating "no such object" as success (idempotent cleanup). */
@@ -926,7 +955,9 @@ export class MockDockerService implements DockerService {
    * would let a suite go green over a restore that started the wrong
    * containers (plan.md's "Known trap", Constitution IV).
    */
-  readonly composeUpCalls: Array<{ projectName: string; services?: string[]; wait?: boolean; timeoutMs?: number }> = [];
+  readonly composeUpCalls: Array<{ projectName: string; services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean }> = [];
+  /** Networks that exist, and the containers referencing them, for the network-migration paths. */
+  readonly existingNetworks = new Map<string, string[]>();
 
   /**
    * Every app-directed lifecycle call, in order, with the project DIRECTORY —
@@ -965,10 +996,10 @@ export class MockDockerService implements DockerService {
     projectName: string,
     registryAuth?: PullCredentials[],
     profiles?: string[],
-    options?: { services?: string[]; wait?: boolean; timeoutMs?: number },
+    options?: { services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean },
   ): Promise<{ success: boolean; output: string }> {
     this.logger.debug('Mock compose up', { projectPath, projectName, authenticated: Boolean(registryAuth?.length), profiles, services: options?.services, wait: options?.wait });
-    this.composeUpCalls.push({ projectName, services: options?.services, wait: options?.wait, timeoutMs: options?.timeoutMs });
+    this.composeUpCalls.push({ projectName, services: options?.services, wait: options?.wait, timeoutMs: options?.timeoutMs, forceRecreate: options?.forceRecreate });
     this.composeCalls.push({ command: 'up', projectPath, projectName, profiles });
     return { success: true, output: `[mock] Project ${projectName} created and started` };
   }
@@ -1063,7 +1094,16 @@ export class MockDockerService implements DockerService {
   async removeNetwork(name: string): Promise<{ success: boolean; output: string }> {
     this.removalCalls.push({ kind: 'network', name });
     if (this.failRemoval?.('network', name)) return { success: false, output: '[mock] network rm failed' };
+    this.existingNetworks.delete(name);
     return { success: true, output: `[mock] removed network ${name}` };
+  }
+
+  async networkExists(name: string): Promise<boolean> {
+    return this.existingNetworks.has(name);
+  }
+
+  async containersOnNetwork(name: string): Promise<string[]> {
+    return this.existingNetworks.get(name) ?? [];
   }
 
   async getContainerLogs(containerName: string): Promise<DockerLogs> {
