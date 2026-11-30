@@ -129,7 +129,8 @@ import type { RoutingService } from './routing';
 import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
 import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN } from '@hola/shared/compose-validate';
-import { attachToHolaNetwork, attachContractServicesToHolaNetwork, injectEnvironment, isolateProjectNetworks, legacyProjectNetworkNames } from './compose-network';
+import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
+import { attachToHolaNetwork, attachContractServicesToHolaNetwork, injectEnvironment, isolateProjectNetworks } from './compose-network';
 import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
@@ -6906,17 +6907,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // restarts an exited one-shot (`restart: "no"` init/migrate) in place, on the
         // old network, where `db` no longer resolves or which is then removed under it.
         // Idempotent: while the old network exists, so does the need.
-        const migrating = await this.existingLegacyProjectNetworks(deploymentId);
-        if (migrating.length > 0) {
-          await logBoth('info', `Moving this app to renamed networks (${migrating.join(', ')}): recreating all of its containers once.`);
+        const migrating = await this.planLegacyMove(deploymentId);
+        if (migrating.migrating) {
+          await logBoth('info', migrating.unknown
+            ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
+            : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
         }
         const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, deployment.selectedProfiles, {
           timeoutMs: COMPOSE_UP_TIMEOUT_MS,
-          forceRecreate: migrating.length > 0,
+          forceRecreate: migrating.migrating,
         });
         output = res.output;
         if (!res.success) throw new Error(res.output);
-        await this.removeLegacyProjectNetworks(deploymentId);
+        await this.removeLegacyProjectNetworks(deploymentId, logBoth);
         const restarted = await this.restartUntouchedServices(composeDir, projectName, before, deployment.selectedProfiles, logBoth);
         if (restarted.length > 0) output = `${output}\nRestarted: ${restarted.join(', ')}`;
         await this.tsSyncRoute(deployment);
@@ -7015,17 +7018,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // expensive part, and the part five minutes does not reliably cover.
         // A rollback that just restored a data snapshot, and a restore that
         // just extracted one, reach this line equally cold.
-        const migrating = await this.existingLegacyProjectNetworks(deploymentId);
-        if (migrating.length > 0) {
-          await logBoth('info', `Moving this app to renamed networks (${migrating.join(', ')}): recreating all of its containers once.`);
+        const migrating = await this.planLegacyMove(deploymentId);
+        if (migrating.migrating) {
+          await logBoth('info', migrating.unknown
+            ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
+            : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
         }
         const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, deployment.selectedProfiles, {
           timeoutMs: COMPOSE_UP_TIMEOUT_MS,
-          forceRecreate: migrating.length > 0,
+          forceRecreate: migrating.migrating,
         });
         output = res.output;
         if (!res.success) throw new Error(res.output);
-        await this.removeLegacyProjectNetworks(deploymentId);
+        await this.removeLegacyProjectNetworks(deploymentId, logBoth);
         await this.tsSyncRoute(deployment);
         if (provisioned) await this.completeAuthWiring(deployment, provisioned, projectName, logBoth);
         // Private ingress after-up hook (spec 010). Never fails the job.
@@ -7388,53 +7393,63 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
   }
 
-  /** The pre-rename `<project>_<net>` networks of a deployment that still exist, read from its materialized or release compose. */
-  private async existingLegacyProjectNetworks(deploymentId: string, composePath?: string): Promise<string[]> {
+  /** The materialized compose of a deployment, or `undefined` when it has none yet. */
+  private async readRuntimeCompose(deploymentId: string): Promise<string | undefined> {
+    const path = `deployments/${deploymentId}/runtime/docker-compose.yml`;
+    if (!(await this.storageService.fileExists(path))) return undefined;
+    return this.storageService.readFileAsString(path);
+  }
+
+  /**
+   * Does the next `up` have to move this app off its pre-rename networks? Only
+   * while a container of a CURRENT service is still attached to one (or when
+   * Docker cannot be asked); leftovers of removed services and foreign containers
+   * never force a recreate (see `legacy-networks.ts`).
+   */
+  private async planLegacyMove(deploymentId: string): Promise<{ migrating: boolean; unknown: boolean; networks: string[] }> {
     try {
-      const path = composePath ?? `deployments/${deploymentId}/runtime/docker-compose.yml`;
-      if (!(await this.storageService.fileExists(path))) return [];
-      const compose = await this.storageService.readFileAsString(path);
-      const found: string[] = [];
-      for (const net of legacyProjectNetworkNames(compose, deploymentId, this.projectName(deploymentId))) {
-        if (await this.dockerService.networkExists(net)) found.push(net);
-      }
-      return found;
+      const compose = await this.readRuntimeCompose(deploymentId);
+      if (!compose) return { migrating: false, unknown: false, networks: [] };
+      return await planLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId));
     } catch (error) {
-      this.logger.warn('Could not look for legacy project networks', {
+      this.logger.warn('Could not plan the move to renamed networks; assuming it is needed', {
         deploymentId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return [];
+      return { migrating: true, unknown: true, networks: [] };
     }
   }
 
   /**
    * Remove the `<project>_<net>` networks an app used before its networks were
    * renamed to sort ahead of `hola` (`isolateProjectNetworks`, #622). Compose
-   * creates the renamed network on the next `up` and never removes the old one,
-   * which would otherwise stay behind for the life of the host, holding an
-   * address-pool slot. Only reached after a successful `up` or `down`. A network
-   * is NEVER removed while any container, in any state, still references it: an
-   * exited container holds no endpoint, so Docker would allow it and the container
-   * would then fail to start. Never fails the caller.
+   * creates the renamed network on the next `up` and never removes the old one.
+   * Only reached after a successful `up` or `down`. NEVER removes a network while
+   * any container, in any state, still references it, and removes nothing when
+   * Docker cannot be asked. A network kept for leftover containers is reported
+   * in the job log with their names and how to clear them (Hola does not remove
+   * them: they are the operator's, and removing a container can orphan its
+   * anonymous volumes). Never fails the caller.
    */
-  private async removeLegacyProjectNetworks(deploymentId: string): Promise<void> {
-    for (const net of await this.existingLegacyProjectNetworks(deploymentId)) {
-      try {
-        const holders = await this.dockerService.containersOnNetwork(net);
-        if (holders.length > 0) {
-          this.logger.warn('Keeping a legacy project network: containers still reference it', { deploymentId, network: net, containers: holders.length });
-          continue;
-        }
-        const r = await this.dockerService.removeNetwork(net);
-        if (!r.success) this.logger.warn('Could not remove a legacy project network', { deploymentId, network: net });
-      } catch (error) {
-        this.logger.warn('Could not remove a legacy project network', {
-          deploymentId,
-          network: net,
-          error: error instanceof Error ? error.message : String(error),
-        });
+  private async removeLegacyProjectNetworks(
+    deploymentId: string,
+    jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    try {
+      const compose = await this.readRuntimeCompose(deploymentId);
+      if (!compose) return;
+      const r = await cleanupLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId));
+      if (r.unknown) this.logger.warn('Could not check the old project networks; removed none', { deploymentId });
+      for (const k of r.kept) {
+        const message = describeKeptNetwork(k);
+        this.logger.warn(message, { deploymentId, network: k.network });
+        await jobLog?.('warn', message).catch(() => undefined);
       }
+    } catch (error) {
+      this.logger.warn('Could not remove legacy project networks', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -7452,7 +7467,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         providerAttached: isProvider,
         skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
         routingAlias: deployment.id,
-        onLegacyNetwork: (await this.existingLegacyProjectNetworks(deployment.id)).length > 0,
+        onLegacyNetwork: (await this.planLegacyMove(deployment.id)).migrating,
       });
       for (const c of findHolaAliasCollisions(names, await this.otherHolaNames(deployment.id))) {
         const message = describeAliasCollision(c, `'${deployment.name}' (deployment ${deployment.id})`);
@@ -7492,7 +7507,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         providerAttached: brokered,
         skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
         routingAlias: deployment.id,
-        onLegacyNetwork: (await this.existingLegacyProjectNetworks(deployment.id)).length > 0,
+        onLegacyNetwork: (await this.planLegacyMove(deployment.id)).migrating,
       });
     } catch (err) {
       this.logger.warn('Cannot read the names this deployment puts on the hola network', {

@@ -82,7 +82,9 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   prefix, and anything an app must be able to resolve ahead of `hola` too.
   Networks with `external`, `name:` or an ipam `subnet` are not renamed
   (`networkNotRenamedReason`). Existing apps move on their next `up`, which runs
-  with `--force-recreate` (Compose recreates running containers on a network
+  with `--force-recreate` only while a container of a CURRENT service is still on
+  the old network, or Docker cannot be asked (`legacy-networks.ts`; orphans and
+  foreign containers never force it, they are named in the job log) (Compose recreates running containers on a network
   rename but restarts exited `restart: "no"` one-shots in place, on the old
   network); `removeLegacyProjectNetworks` then removes the old `hola-<id>_<net>`
   only when no container in any state references it. The second layer is

@@ -7,6 +7,9 @@ name: CLI Release
 # (2) and (3) are attached to the GitHub Release; the host downloads (2) and
 # `docker compose up` pulls the pinned images from (1) — no build on the host.
 #
+# BEFORE tagging: run `bun --cwd packages/server run test:integration` against a real
+# Docker daemon (no workflow runs the `*.it.ts` suites; see CONTRIBUTING.md).
+#
 # Trigger by pushing a tag like `cli-v0.1.0`:
 #   git tag cli-v0.1.0 && git push origin cli-v0.1.0
 #

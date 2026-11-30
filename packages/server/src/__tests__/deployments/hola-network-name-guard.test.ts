@@ -104,7 +104,7 @@ describe('shared-network name guard (#622)', () => {
     const deployments = new RealDeploymentService(
       storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(),
     );
-    return { storage, jobs, drafts, deployments, docker };
+    return { storage, jobs, drafts, deployments, docker, logging };
   }
 
   async function install(sys: ReturnType<typeof makeSystem>, appId: string) {
@@ -117,9 +117,14 @@ describe('shared-network name guard (#622)', () => {
   }
 
   /** The deployment still has its pre-rename network (it has not been `up`ed since the upgrade). */
-  function onLegacyNetwork(sys: ReturnType<typeof makeSystem>, deploymentId: string): void {
-    sys.docker.existingNetworks.set(`hola-${deploymentId}_default`, []);
+  function onLegacyNetwork(sys: ReturnType<typeof makeSystem>, deploymentId: string, service = 'web'): void {
+    sys.docker.existingNetworks.set(`hola-${deploymentId}_default`, [holder(deploymentId, service)]);
   }
+  const holder = (deploymentId: string, service: string, over: Partial<{ project: string; name: string; state: string }> = {}) => ({
+    id: `${service}-id`, name: over.name ?? `hola-${deploymentId}-${service}-1`, project: over.project ?? `hola-${deploymentId}`, service, state: over.state ?? 'running',
+  });
+  const logLines = (sys: ReturnType<typeof makeSystem>, deploymentId: string) =>
+    sys.logging.recentLogs({ kind: 'deployment', id: deploymentId }, 200).map((l) => l.message);
 
   async function refusal(sys: ReturnType<typeof makeSystem>, appId: string) {
     const list = async () => (await readdir(join(dataRoot, 'deployments')).catch(() => [] as string[])).sort();
@@ -243,33 +248,68 @@ describe('shared-network name guard (#622)', () => {
     expect(sys.docker.removalCalls.filter((c) => c.kind === 'network')).toEqual([]);
   });
 
+  const restartOf = async (sys: ReturnType<typeof makeSystem>, id: string) =>
+    waitForJob(sys.jobs, (await sys.deployments.executeAction(id, { action: 'restart' })).jobId);
+
   test('the first up after the upgrade recreates every container once, then removes the old network (idempotent)', async () => {
     const sys = makeSystem();
     const app = await install(sys, 'plain-a');
     const legacy = `hola-${app.deploymentId}_default`;
-    onLegacyNetwork(sys, app.deploymentId);
+    onLegacyNetwork(sys, app.deploymentId, 'app');
 
-    const restart = async () => waitForJob(sys.jobs, (await sys.deployments.executeAction(app.deploymentId, { action: 'restart' })).jobId);
-    expect((await restart())?.status).toBe('completed');
+    expect((await restartOf(sys, app.deploymentId))?.status).toBe('completed');
     expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBe(true);
     expect(sys.docker.removalCalls).toContainEqual({ kind: 'network', name: legacy });
+    expect(logLines(sys, app.deploymentId).some((m) => m.includes('Moving this app to renamed networks'))).toBe(true);
 
-    expect((await restart())?.status).toBe('completed');
+    expect((await restartOf(sys, app.deploymentId))?.status).toBe('completed');
     expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBeFalsy();
   });
 
-  test('an old network that a container (in any state) still references is never removed', async () => {
+  test('an orphan or foreign container holding the old network keeps it, is named in the job log, and never forces a recreate', async () => {
     const sys = makeSystem();
     const app = await install(sys, 'plain-a');
     const legacy = `hola-${app.deploymentId}_default`;
-    sys.docker.existingNetworks.set(legacy, ['exited-one-shot']);
-    const { jobId } = await sys.deployments.executeAction(app.deploymentId, { action: 'restart' });
-    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    sys.docker.existingNetworks.set(legacy, [
+      holder(app.deploymentId, 'removed-service', { state: 'exited' }), // project container of a service the release no longer has
+      { id: 'f1', name: 'someone-elses', project: '', service: '', state: 'running' },
+    ]);
+    for (let i = 0; i < 3; i++) {
+      expect((await restartOf(sys, app.deploymentId))?.status).toBe('completed');
+      expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBeFalsy(); // not 3 of 3 forced
+    }
     expect(sys.docker.removalCalls).not.toContainEqual({ kind: 'network', name: legacy });
-    // Still there, so the next up recreates again until it is empty.
+    const line = logLines(sys, app.deploymentId).find((m) => m.includes('was kept'));
+    expect(line).toContain(`hola-${app.deploymentId}-removed-service-1`);
+    expect(line).toContain('someone-elses');
+    expect(line).toContain('docker rm');
+    // Cleared by the operator: the next restart removes it, still without forcing.
     sys.docker.existingNetworks.set(legacy, []);
-    const second = await sys.deployments.executeAction(app.deploymentId, { action: 'restart' });
-    await waitForJob(sys.jobs, second.jobId);
+    await restartOf(sys, app.deploymentId);
     expect(sys.docker.removalCalls).toContainEqual({ kind: 'network', name: legacy });
+  });
+
+  test('a current service still on the old network forces the recreate even beside an orphan; the orphan keeps the network', async () => {
+    const sys = makeSystem();
+    const app = await install(sys, 'plain-a');
+    const legacy = `hola-${app.deploymentId}_default`;
+    sys.docker.existingNetworks.set(legacy, [holder(app.deploymentId, 'app'), holder(app.deploymentId, 'gone', { state: 'exited', name: 'the-orphan' })]);
+    await restartOf(sys, app.deploymentId);
+    expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBe(true);
+    expect(sys.docker.removalCalls).not.toContainEqual({ kind: 'network', name: legacy });
+    expect(logLines(sys, app.deploymentId).find((m) => m.includes('was kept'))).toContain('the-orphan');
+    await restartOf(sys, app.deploymentId);
+    expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBeFalsy(); // recreated once, not forever
+  });
+
+  test('when Docker cannot be asked the state is unknown: recreate to be safe, remove nothing', async () => {
+    const sys = makeSystem();
+    const app = await install(sys, 'plain-a');
+    sys.docker.existingNetworks.set(`hola-${app.deploymentId}_default`, []);
+    sys.docker.failNetworkChecks = true;
+    expect((await restartOf(sys, app.deploymentId))?.status).toBe('completed');
+    expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBe(true);
+    expect(sys.docker.removalCalls.filter((c) => c.kind === 'network')).toEqual([]);
+    expect(logLines(sys, app.deploymentId).some((m) => m.includes('Could not tell'))).toBe(true);
   });
 });
