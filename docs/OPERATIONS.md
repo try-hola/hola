@@ -888,7 +888,7 @@ command that talks to the server (both read one cached server-side check against
 the newest published release). Run `hola update --check` for the discrete report,
 or set `HOLA_NO_UPDATE_NOTICE=1` to silence the per-command notice.
 
-### Upgrade note: each app's Docker network is renamed (#622)
+### Upgrade note: each app's Docker network is renamed (issue #622, fixed in #626)
 
 Compose's default network for an app is `hola-<deploymentId>_default`, which
 sorts after the shared `hola` network, so Docker could answer an app's lookup of
