@@ -99,13 +99,17 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
     on `hola`; they are not refused, and an internal sibling of that name is
     logged at install.
   - **Existing apps** are never refused on restart, upgrade or rollback. Their
-    networks are renamed the next time they are brought up: that one `up` runs
-    with `--force-recreate`, because Compose recreates running containers on a
+    networks are renamed the next time they are brought up: while a container
+    of an active service (no `profiles:`, or a selected profile) is still on the old
+    network, or Docker cannot be asked, that one `up` runs with
+    `--force-recreate`, because Compose recreates running containers on a
     rename but restarts exited one-shot init services in place on the old
     network. A collision the check would refuse for a new install is logged and
     written to the job's log. The pre-rename `hola-<deploymentId>_*` network is
     removed after that `up` succeeds, only when no container in any state still
-    references it, and on uninstall. See the upgrade note in `OPERATIONS.md`.
+    references it, and on uninstall. Leftover containers (orphans of
+    dropped services, services in unselected profiles, foreign containers) keep it,
+    never force a recreate, and are named in the job log. See the upgrade note in `OPERATIONS.md`.
   - **Still your responsibility:** a package that joins an `external` network,
     names its own network with `name:`, or pins an `ipam` subnet is outside the
     guarantee and guarded only by the install-time check; keep the

@@ -906,9 +906,11 @@ declares), which sort before `hola`.
   downtime; volumes and bind mounts are kept) and the job log says "Moving this
   app to renamed networks". Afterwards Hola removes the app's old
   `hola-<deploymentId>_*` network.
-- **"Once" means: until no container of a service in the current release is on
-  the old network.** A leftover container of a service the release no longer has
-  (Hola never passes `--remove-orphans`), or a container started outside Hola,
+- **"Once" means: until no container of a service `up` starts (in the current
+  release, with the profiles the app selects) is on the old network.** A leftover
+  container of a service the release no longer has (Hola never passes
+  `--remove-orphans`), of a service whose profile is not enabled, or a container
+  started outside Hola,
   can keep the old network alive. That does not make later `up`s recreate
   everything. The job log then says "The old network ... was kept" and names the
   containers; remove them (`docker rm -f <names>`; add `-v` only if their
@@ -931,8 +933,10 @@ whenever an app next restarts.
 
 1. *Before upgrading,* list each app's containers
    (`docker ps -a --filter label=com.docker.compose.project=hola-<deploymentId>`)
-   and remove the stopped orphans of services the app's current release no longer
-   has.
+   and remove the leftovers, **stopped or running**: containers of services the
+   app's current release no longer has, and containers of services in profiles
+   the app no longer selects (`up` never moves those, so they would keep the old
+   network).
 2. Upgrade Hola.
 3. *After upgrading,* restart the apps one at a time, at a quiet moment, starting
    with the apps that have one-shot services (they are the ones that fail if

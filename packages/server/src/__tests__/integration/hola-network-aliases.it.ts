@@ -118,7 +118,7 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
   async function teardown(...apps: App[]): Promise<void> {
     for (const a of apps) {
       const file = files.get(a.project);
-      if (file) await sh(`docker compose -p ${a.project} -f ${file} down -t 1 -v --remove-orphans`);
+      if (file) await sh(`docker compose --profile '*' -p ${a.project} -f ${file} down -t 1 -v --remove-orphans`);
       await sh(`docker network rm ${a.project}_default`);
     }
   }
@@ -132,19 +132,20 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
     a: App,
     tag: string,
     dockerLike: Pick<DockerService, 'networkExists' | 'containersOnNetwork' | 'removeNetwork'> = docker,
+    profiles?: string[],
   ): Promise<{ ok: boolean; forced: boolean; unknown: boolean; removed: string[]; kept: string[]; notes: string[]; output: string }> {
     const appDir = join(dir!, `${a.id}-${tag}`);
     await mkdir(appDir, { recursive: true });
     await writeFile(join(appDir, 'docker-compose.yml'), a.yaml);
     files.set(a.project, join(appDir, 'docker-compose.yml'));
     if (!projects.includes(a.project)) projects.push(a.project);
-    const plan = await planLegacyNetworks(dockerLike, a.yaml, a.id, a.project);
-    const res = await docker.composeUp(appDir, a.project, undefined, undefined, { timeoutMs: 120_000, forceRecreate: plan.migrating });
+    const plan = await planLegacyNetworks(dockerLike, a.yaml, a.id, a.project, profiles);
+    const res = await docker.composeUp(appDir, a.project, undefined, profiles, { timeoutMs: 120_000, forceRecreate: plan.migrating });
     let removed: string[] = [];
     let kept: string[] = [];
     let notes: string[] = [];
     if (res.success) {
-      const c = await cleanupLegacyNetworks(dockerLike, a.yaml, a.id, a.project);
+      const c = await cleanupLegacyNetworks(dockerLike, a.yaml, a.id, a.project, profiles);
       removed = c.removed;
       kept = c.kept.map((k) => k.network);
       notes = c.kept.map(describeKeptNetwork);
@@ -185,7 +186,7 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
   afterAll(async () => {
     for (const project of projects) {
       const file = files.get(project);
-      if (file) await sh(`docker compose -p ${project} -f ${file} down -t 1 -v --remove-orphans`);
+      if (file) await sh(`docker compose --profile '*' -p ${project} -f ${file} down -t 1 -v --remove-orphans`);
     }
     // The pre-rename networks of the tests that start from old names.
     for (const project of projects) await sh(`docker network rm ${project}_default`);
@@ -459,6 +460,35 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
         // The operator removes the orphan; the next up removes the network, still without forcing.
         expect((await sh(`docker rm -f ${ctr(renamed, 'gone')}`)).ok).toBe(true);
         expect(await holaUp(renamed, 'fourth')).toMatchObject({ ok: true, forced: false, removed: [`${renamed.project}_default`] });
+      } finally {
+        await teardown(renamed);
+      }
+    }, 300_000);
+
+    test('a container of a service whose profile is no longer selected holds the old network without forcing every up', async () => {
+      const compose = `services:\n${svc('web')}  extra:\n    image: ${IMG}\n    command: ["sleep", "600"]\n    profiles: [extras]\n`;
+      const { legacy, renamed } = pair('r1', compose, 'web');
+      try {
+        // Started once with the profile on, as an app that had it enabled would have been.
+        const file = await write(legacy, 'old');
+        expect((await sh(`COMPOSE_PROFILES=extras docker compose -p ${legacy.project} -f ${file} up -d`)).ok).toBe(true);
+        expect((await states(legacy)).extra).toContain('running');
+
+        const first = await holaUp(renamed, 'first', docker, []);
+        expect(first).toMatchObject({ ok: true, forced: true, removed: [], kept: [`${renamed.project}_default`] });
+        expect(first.notes[0]).toContain('profile is not enabled');
+        expect(first.notes[0]).toContain(ctr(renamed, 'extra'));
+        expect(first.notes[0]).not.toContain('no longer has');
+        // `up` never moves it: it is still running, on the old network.
+        expect((await states(renamed)).extra).toContain('running');
+        expect(await netsOf(renamed, 'extra')).toContain(`${renamed.project}_default`);
+        // ...and it does not make every later up recreate everything (it did: 3 of 3 forced).
+        for (const tag of ['second', 'third', 'fourth']) {
+          expect(await holaUp(renamed, tag, docker, [])).toMatchObject({ ok: true, forced: false, removed: [] });
+        }
+        // Once the operator enables the profile the next up moves it, and the old network goes.
+        expect(await holaUp(renamed, 'enabled', docker, ['extras'])).toMatchObject({ ok: true, forced: true, removed: [`${renamed.project}_default`] });
+        expect(await netsOf(renamed, 'extra')).toContain(`app-${renamed.id}`);
       } finally {
         await teardown(renamed);
       }

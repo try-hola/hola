@@ -7410,7 +7410,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     try {
       const compose = await this.readRuntimeCompose(deploymentId);
       if (!compose) return { migrating: false, unknown: false, networks: [] };
-      return await planLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId));
+      return await planLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId), this.deployments.get(deploymentId)?.selectedProfiles);
     } catch (error) {
       this.logger.warn('Could not plan the move to renamed networks; assuming it is needed', {
         deploymentId,
@@ -7438,7 +7438,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     try {
       const compose = await this.readRuntimeCompose(deploymentId);
       if (!compose) return;
-      const r = await cleanupLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId));
+      const r = await cleanupLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId), this.deployments.get(deploymentId)?.selectedProfiles);
       if (r.unknown) this.logger.warn('Could not check the old project networks; removed none', { deploymentId });
       for (const k of r.kept) {
         const message = describeKeptNetwork(k);

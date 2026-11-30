@@ -30,9 +30,25 @@ export interface LegacyNetworkPlan {
   unknown: boolean;
 }
 
-function serviceNames(composeYaml: string): Set<string> {
-  const doc = (parse(composeYaml) ?? {}) as { services?: unknown };
-  return new Set(doc.services && typeof doc.services === 'object' ? Object.keys(doc.services) : []);
+interface ComposeServices {
+  /** Every service the compose declares. */
+  all: Set<string>;
+  /** The ones `up` actually starts: no `profiles:`, or a profile that is selected. */
+  active: Set<string>;
+}
+
+function composeServices(composeYaml: string, selectedProfiles: readonly string[] = []): ComposeServices {
+  const doc = (parse(composeYaml) ?? {}) as { services?: Record<string, { profiles?: unknown } | null> };
+  const all = new Set<string>();
+  const active = new Set<string>();
+  const selected = new Set(selectedProfiles);
+  for (const [name, svc] of Object.entries(doc.services && typeof doc.services === 'object' ? doc.services : {})) {
+    all.add(name);
+    const profiles = Array.isArray(svc?.profiles) ? (svc.profiles as unknown[]).filter((p): p is string => typeof p === 'string') : [];
+    // `up` never starts, and so never moves, a service whose profile is not selected.
+    if (profiles.length === 0 || profiles.some((p) => selected.has(p))) active.add(name);
+  }
+  return { all, active };
 }
 
 export async function planLegacyNetworks(
@@ -40,8 +56,9 @@ export async function planLegacyNetworks(
   composeYaml: string,
   deploymentId: string,
   projectName: string,
+  selectedProfiles?: readonly string[],
 ): Promise<LegacyNetworkPlan> {
-  const services = serviceNames(composeYaml);
+  const services = composeServices(composeYaml, selectedProfiles).active;
   const networks: string[] = [];
   let migrating = false;
   try {
@@ -61,6 +78,8 @@ export interface KeptNetwork {
   network: string;
   /** Containers of the project whose service is not in the current compose. */
   orphans: NetworkContainer[];
+  /** Containers of the project whose service is declared but in a profile that is not selected: `up` never moves them. */
+  inactive: NetworkContainer[];
   /** Containers that are not part of the project at all. */
   foreign: NetworkContainer[];
 }
@@ -82,7 +101,9 @@ export async function cleanupLegacyNetworks(
   composeYaml: string,
   deploymentId: string,
   projectName: string,
+  selectedProfiles?: readonly string[],
 ): Promise<LegacyCleanup> {
+  const { all } = composeServices(composeYaml, selectedProfiles);
   const out: LegacyCleanup = { removed: [], kept: [], unknown: false };
   try {
     for (const net of legacyProjectNetworkNames(composeYaml, deploymentId, projectName)) {
@@ -95,9 +116,10 @@ export async function cleanupLegacyNetworks(
       const inProject = (h: NetworkContainer) => h.project === projectName;
       out.kept.push({
         network: net,
-        // After a successful move no container of a current service is left here, so what remains of the
-        // project is leftovers of services the release no longer has.
-        orphans: holders.filter((h) => inProject(h)),
+        // After a successful move no container of an ACTIVE service is left here, so what remains of the
+        // project is leftovers of removed services, or of services whose profile is not selected.
+        orphans: holders.filter((h) => inProject(h) && !all.has(h.service)),
+        inactive: holders.filter((h) => inProject(h) && all.has(h.service)),
         foreign: holders.filter((h) => !inProject(h)),
       });
     }
@@ -112,11 +134,13 @@ export function describeKeptNetwork(k: KeptNetwork): string {
   const names = (cs: NetworkContainer[]) => cs.map((c) => `${c.name} (${c.state})`).join(', ');
   const parts: string[] = [];
   if (k.orphans.length > 0) parts.push(`leftover containers of this app (a service the current release no longer has): ${names(k.orphans)}`);
+  if (k.inactive.length > 0) parts.push(`containers of this app's services whose profile is not enabled (a plain up never touches them): ${names(k.inactive)}`);
   if (k.foreign.length > 0) parts.push(`containers that are not part of this app: ${names(k.foreign)}`);
-  const all = [...k.orphans, ...k.foreign].map((c) => c.name).join(' ');
+  const all = [...k.orphans, ...k.inactive, ...k.foreign].map((c) => c.name).join(' ');
   return (
     `The old network ${k.network} was kept because these still use it: ${parts.join('; ')}. ` +
-    `It is harmless and nothing was recreated for it. To clear it, stop and remove them (docker rm -f ${all}; ` +
-    `add -v only if their anonymous volumes are not needed). Hola removes the network on the next restart.`
+    `It is harmless and nothing was recreated for it. To clear it, stop and remove them, running or not (docker rm -f ${all}; ` +
+    `add -v only if their anonymous volumes are not needed), or enable the profile so the next restart moves them. ` +
+    `Hola removes the network on the next restart.`
   );
 }
