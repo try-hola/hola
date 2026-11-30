@@ -53,6 +53,69 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   the service named after the app id, else the first service. So a multi-service
   app whose web service is neither named after the app id nor listed first is
   routed correctly as long as its manifest declares `ingress.service`.
+- **Service names on the shared `hola` network (package authors, #622).**
+  Docker Compose gives every container an alias equal to its compose **service
+  name** (and its `container_name`) on every network it joins, and Hola cannot
+  switch that off per network. The ingress service of every app, and every
+  service of a brokered-contract provider such as a backup tool, is joined to
+  `hola`, so those names are visible to every other app on the host.
+  - **How Hola keeps an app's own names its own.** Docker's embedded DNS answers
+    a name from the first network, in *lexical order of the network name*, that
+    has it. Compose's default network is `hola-<deploymentId>_default`, which
+    sorts *after* `hola`, so an ingress container that looked up its own
+    internal sibling by service name could be answered by another app's
+    container of the same name on `hola`. Hola therefore names the networks it
+    creates for an app `app-<deploymentId>` (the default network) and
+    `app-<deploymentId>_<name>` (each network the package declares), which sort
+    before `hola`. Left alone: `external` networks, a network the package named
+    itself with `name:`, a network with a fixed `ipam` `subnet` (the renamed
+    network would be created while the old one still holds the subnet, and `up`
+    would fail with "Pool overlaps"), and the private-ingress networks (which
+    hold only the app's own backend and the companion). This relies on the resolver's order,
+    which Docker does not document: it was measured with Docker 29 / Compose 2.40
+    and is pinned by the integration test `hola-network-aliases.it.ts`, run
+    locally with `bun run test:integration`.
+  - **Second layer, at install.** Because of that, Hola also checks every NEW
+    install against the installed apps (HTTP 409, `details.code`
+    `HOLA_NETWORK_NAME_COLLISION`, naming both deployments and the name),
+    comparing names case-insensitively. A "name" is a service name, a
+    `container_name` or a `networks.<net>.aliases` entry. Always refused: a name
+    equal to another deployment's id (the alias Traefik routes by), and a
+    platform-reserved name. Refused only while the app that would be harmed is
+    *exposed*, otherwise logged as a warning: its ingress/provider names equal an
+    *internal* name of an installed app, the new app's internal names equal a name
+    an installed app puts on `hola`, or both attach the same name and one is a
+    contract provider. An app is exposed when it still has its pre-rename
+    network (an installed app before its next restart or upgrade), or uses a
+    network Hola does not rename (`external`, `name:`, ipam subnet). Two plain apps
+    that merely share an ingress service name are allowed.
+  - **Reserved.** The platform's own names (`hola-server`, `hola-server-dev`,
+    `hola-web`, `hola-web-dev`, `traefik`, `traefik-init`, `authentik-postgres`,
+    `authentik-server`, `authentik-worker`, `authentik-ldap`) may not be used as
+    a service name, a `container_name` or an alias, and a package may not
+    declare a network named `hola`: the compose validator rejects each, matching
+    case-insensitively. (The validator checks service keys, `container_name`,
+    aliases and the network name; the collision rules above are the install check's.) The generic platform names `server` and `web` are also
+    on `hola`; they are not refused, and an internal sibling of that name is
+    logged at install.
+  - **Existing apps** are never refused on restart, upgrade or rollback. Their
+    networks are renamed the next time they are brought up: while a container
+    of an active service (no `profiles:`, or a selected profile) is still on the old
+    network, or Docker cannot be asked, that one `up` runs with
+    `--force-recreate`, because Compose recreates running containers on a
+    rename but restarts exited one-shot init services in place on the old
+    network. A collision the check would refuse for a new install is logged and
+    written to the job's log. The pre-rename `hola-<deploymentId>_*` network is
+    removed after that `up` succeeds, only when no container in any state still
+    references it, and on uninstall. Leftover containers (orphans of
+    dropped services, services in unselected profiles, foreign containers) keep it,
+    never force a recreate, and are named in the job log. See the upgrade note in `OPERATIONS.md`.
+  - **Still your responsibility:** a package that joins an `external` network,
+    names its own network with `name:`, or pins an `ipam` subnet is outside the
+    guarantee and guarded only by the install-time check; keep the
+    names of services that hold credentials specific (`<app>-db`, not `db`).
+    Reaching another app by its deployment id is the broader isolation problem
+    tracked in #480.
 - **Apps run confined, and the policy is enforced twice.** The Compose validator
   refuses privilege-bearing service keys outright — host/foreign namespaces
   (`pid`, `ipc`, `uts`, `cgroup`, `network_mode: container:…`), host devices

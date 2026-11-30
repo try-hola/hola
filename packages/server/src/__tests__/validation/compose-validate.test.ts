@@ -313,6 +313,47 @@ services:
       expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_SERVICE_NAME');
     });
 
+    test.each(['hola-server', 'hola-web', 'traefik', 'traefik-init', 'authentik-postgres', 'authentik-server', 'authentik-worker', 'authentik-ldap'])(
+      'a service named %s, an alias of a platform container on the shared network, is rejected (#622)',
+      (name) => {
+        const yaml = `
+services:
+  ${name}:
+    image: nginx:1.27
+`;
+        expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_SERVICE_NAME');
+      },
+    );
+
+    test('platform names are matched case-insensitively (DNS is)', () => {
+      expect(codes(validateComposeDocument('services:\n  Traefik:\n    image: nginx:1.27\n'))).toContain('RESERVED_SERVICE_NAME');
+    });
+
+    test('a container_name or an alias that is a platform name is rejected, on any network (#622)', () => {
+      const cn = 'services:\n  web:\n    image: nginx:1.27\n    container_name: Hola-Server\n';
+      expect(codes(validateComposeDocument(cn))).toContain('RESERVED_SERVICE_NAME');
+      const alias = 'services:\n  web:\n    image: nginx:1.27\n    networks:\n      default:\n        aliases: [traefik]\n';
+      expect(codes(validateComposeDocument(alias))).toContain('RESERVED_SERVICE_NAME');
+      const ok = 'services:\n  web:\n    image: nginx:1.27\n    container_name: my-web\n    networks:\n      default:\n        aliases: [front]\n';
+      expect(codes(validateComposeDocument(ok))).not.toContain('RESERVED_SERVICE_NAME');
+    });
+
+    test('a package cannot declare the shared hola network itself (#622)', () => {
+      const yaml = 'services:\n  web:\n    image: nginx:1.27\n    networks: [hola]\nnetworks:\n  hola:\n    external: true\n';
+      expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_NETWORK_NAME');
+    });
+
+    test('generic names that the platform also uses (server, web) stay valid for apps (#622)', () => {
+      const yaml = `
+services:
+  server:
+    image: nginx:1.27
+  web:
+    image: nginx:1.27
+`;
+      expect(codes(validateComposeDocument(yaml))).not.toContain('RESERVED_SERVICE_NAME');
+    });
+
     test.each(['hola-ts-backend', 'hola-ts-egress'])('a user-declared network %s is rejected (spec 010)', (net) => {
       const yaml = `
 services:

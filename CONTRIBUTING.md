@@ -72,6 +72,13 @@ bun --cwd packages/server test path/to/file.test.ts   # a single server file
 bun --cwd packages/server run test:integration
 ```
 
+**Required before a release, and for any change to network naming or the compose
+lifecycle:** run `bun --cwd packages/server run test:integration` (at least
+`hola-network-aliases.it.ts`) against a real Docker daemon. No workflow runs
+`*.it.ts`: a job would add roughly four minutes and a Docker image pull to every
+pull request, so it is a manual gate, not a CI one. The CLI release is a `cli-v*`
+tag (`cli-release.yml`); run the gate before tagging.
+
 Tests are organized by domain under `packages/server/src/__tests__/`
 (`auth/`, `deployments/`, `drafts/`, `jobs/`, `routing/`, `contract/`,
 `smoke/`, `integration/`, …). Integration tests are named `*.it.ts` and are

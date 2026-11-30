@@ -10,6 +10,7 @@
  */
 
 import { parse, stringify } from 'yaml';
+import { RESERVED_NETWORK_NAMES } from '@hola/shared/compose-validate';
 
 export interface AttachOptions {
   /** Network alias Traefik resolves (the routing service name). */
@@ -102,6 +103,126 @@ export function attachToHolaNetwork(composeYaml: string, opts: AttachOptions): s
   service.networks = serviceNetworks;
 
   return stringify(doc);
+}
+
+/**
+ * Prefix of the Docker network names Hola gives an app's OWN networks (#622).
+ *
+ * Why a prefix at all: Compose adds a container's service name (and
+ * `container_name`) as a DNS alias on every network it joins and cannot omit it
+ * per network, so an ingress container on both its project network and the
+ * shared `hola` network is also known there by its service name, and so is any
+ * other app's container of the same name. When such a container looks up a
+ * sibling by name, Docker's embedded DNS answers from the FIRST network, in
+ * LEXICAL ORDER OF NETWORK NAME, that has the name (measured with Docker 29 /
+ * Compose 2.40; this is NOT documented behaviour, only observed, and
+ * `hola-network-aliases.it.ts` pins it). Compose's default project network is
+ * `hola-<deploymentId>_default`, which sorts AFTER `hola` ('hola' is a prefix of
+ * it), so on a shared host the other app's container used to win.
+ *
+ * `app-` sorts before `hola` whatever follows it ('a' < 'h' decides on the first
+ * character), so an app's own names always resolve to its own containers
+ * first. Nothing else Hola creates for an app sorts before `app-`: the
+ * private-ingress networks are `hola-<id>_hola-ts-*` and hold only the app's own
+ * backend and the companion.
+ */
+export const PROJECT_NETWORK_PREFIX = 'app-';
+
+/** The Docker name of an app's own network `key` (`default` is the implicit one). */
+export function projectNetworkName(deploymentId: string, key: string): string {
+  return key === 'default' ? `${PROJECT_NETWORK_PREFIX}${deploymentId}` : `${PROJECT_NETWORK_PREFIX}${deploymentId}_${key}`;
+}
+
+/**
+ * Why Hola leaves a declared network under the name Compose would give it, or
+ * `undefined` when it renames it. `default` is renamed unless declared otherwise.
+ *
+ *  - `external`: not created here (this includes `hola`), so not Hola's to name.
+ *  - `name:`: the package named it itself.
+ *  - `ipam` with a `subnet`: the renamed network is created BEFORE the old one
+ *    is removed, so both would claim the same fixed subnet and `up` fails with
+ *    "Pool overlaps", for every later action too. Such a network keeps its name.
+ *  - the private-ingress networks (platform-owned, never shared).
+ *
+ * Every network left alone is outside the sort-before-`hola` guarantee, which is
+ * why the install-time check still treats an app that has one as exposed.
+ */
+export function networkNotRenamedReason(key: string, def: unknown): string | undefined {
+  if (key === 'hola') return 'external routing network';
+  if (RESERVED_NETWORK_NAMES.has(key)) return 'platform-owned network';
+  if (def === null || def === undefined) return undefined;
+  if (typeof def !== 'object' || Array.isArray(def)) return 'not a mapping';
+  const d = def as Record<string, unknown>;
+  if (d.external !== undefined && d.external !== false) return 'external network';
+  if (d.name !== undefined) return 'named by the package';
+  const config = (d.ipam as { config?: unknown } | undefined)?.config;
+  if (Array.isArray(config) && config.some((c) => c && typeof c === 'object' && 'subnet' in (c as object))) {
+    return 'fixed ipam subnet (the old network would still hold it during the rename)';
+  }
+  return undefined;
+}
+
+/**
+ * Give every network Hola creates for this app a name that sorts before the
+ * shared `hola` network (see `PROJECT_NETWORK_PREFIX`): the implicit `default`
+ * network (always declared, so a service that names no network is covered) and
+ * each declared network that Compose would create. A network for which
+ * `networkNotRenamedReason` gives a reason is left alone, and reported to
+ * `onSkipped`.
+ */
+export function isolateProjectNetworks(
+  composeYaml: string,
+  deploymentId: string,
+  onSkipped?: (network: string, reason: string) => void,
+): string {
+  const doc = (parse(composeYaml) ?? {}) as ComposeDoc;
+  const services = doc.services;
+  if (!services || typeof services !== 'object' || Object.keys(services).length === 0) return composeYaml;
+
+  const networks = (doc.networks && typeof doc.networks === 'object' ? doc.networks : {}) as Record<string, unknown>;
+  if (!('default' in networks)) networks.default = {};
+  for (const key of Object.keys(networks)) {
+    const reason = networkNotRenamedReason(key, networks[key]);
+    if (reason) {
+      if (key !== 'hola' && !RESERVED_NETWORK_NAMES.has(key)) onSkipped?.(key, reason);
+      continue;
+    }
+    networks[key] = { ...((networks[key] as object | null) ?? {}), name: projectNetworkName(deploymentId, key) };
+  }
+  doc.networks = networks;
+  return stringify(doc);
+}
+
+/**
+ * Whether the compose declares a network Hola will NOT rename, i.e. one the
+ * sort-before-`hola` guarantee does not cover (`networkNotRenamedReason`).
+ */
+export function hasUnrenamedNetwork(composeYaml: string): boolean {
+  const doc = (parse(composeYaml) ?? {}) as ComposeDoc;
+  return Object.entries(doc.networks ?? {}).some(([key, def]) => key !== 'hola' && !RESERVED_NETWORK_NAMES.has(key) && networkNotRenamedReason(key, def) !== undefined);
+}
+
+/**
+ * The Docker names the networks `isolateProjectNetworks` renames (or renamed)
+ * used to have (`<project>_<key>`), from the compose BEFORE or AFTER it ran:
+ * `default` and every declared network it renames. They are orphaned once an app
+ * that predates the rename is brought up again: Compose creates the new network
+ * and never removes the old one, so the caller removes them (when empty).
+ */
+export function legacyProjectNetworkNames(composeYaml: string, deploymentId: string, projectName: string): string[] {
+  const doc = (parse(composeYaml) ?? {}) as ComposeDoc;
+  const keys = new Set<string>(['default']);
+  for (const [key, def] of Object.entries(doc.networks ?? {})) {
+    const name = def && typeof def === 'object' ? (def as Record<string, unknown>).name : undefined;
+    if (networkNotRenamedReason(key, def) === undefined || name === projectNetworkName(deploymentId, key)) keys.add(key);
+  }
+  // `default` declared with a reason to keep its name stays out.
+  const dflt = (doc.networks ?? {}).default;
+  if (dflt !== undefined) {
+    const name = dflt && typeof dflt === 'object' ? (dflt as Record<string, unknown>).name : undefined;
+    if (networkNotRenamedReason('default', dflt) !== undefined && name !== projectNetworkName(deploymentId, 'default')) keys.delete('default');
+  }
+  return [...keys].map((key) => `${projectName}_${key}`);
 }
 
 /**

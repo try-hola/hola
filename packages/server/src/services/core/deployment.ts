@@ -129,7 +129,9 @@ import type { RoutingService } from './routing';
 import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
 import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN } from '@hola/shared/compose-validate';
-import { attachToHolaNetwork, attachContractServicesToHolaNetwork, injectEnvironment } from './compose-network';
+import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
+import { attachToHolaNetwork, attachContractServicesToHolaNetwork, injectEnvironment, isolateProjectNetworks } from './compose-network';
+import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
 import { APP_REGISTRY_CAPABILITY, REGISTRY_FILENAME, buildRegistry, type RegistryApp } from './app-registry';
@@ -1255,6 +1257,16 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     void appId;
   }
 
+  /**
+   * Refuse a new install whose service names, once joined to the shared `hola`
+   * network, would put its lookups at another app's container or another app's
+   * at its own (#622). Default no-op, like `assertProviderAllowed`.
+   */
+  protected async assertHolaNetworkNamesAvailable(artifacts: FinalizedArtifacts | null, appId: string): Promise<void> {
+    void artifacts;
+    void appId;
+  }
+
   /** Public URL the app is reachable at; the real service derives it from routing. */
   protected appUrl(deploymentId: string, app: string, subdomain: string): string | undefined {
     void deploymentId;
@@ -1702,6 +1714,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // `assertInstanceAllowed` above just counted (live, non-removed
       // deployments) — the two guards can never disagree about "installed".
       await this.assertProviderAllowed(artifacts?.manifest.provides, app);
+
+      // Service names that would collide on the shared `hola` network (#622),
+      // refused before any state exists, like the provider check above.
+      await this.assertHolaNetworkNamesAvailable(artifacts, app);
 
       // The retired ADR 0002 privilege route is refused outright on a new install
       // (F06). `consumes: apps-data` asked the platform for a read-only view of
@@ -2768,7 +2784,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /** Write the active release's compose file into the deployment runtime dir. */
   private async materializeCompose(
     deployment: EnhancedDeploymentDetail,
-    injectedEnv: Record<string, string> = {}
+    injectedEnv: Record<string, string> = {},
+    jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<string> {
     const releaseId = deployment.currentReleaseId;
     if (!releaseId) {
@@ -2854,6 +2871,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
       });
     }
+
+    // Names this deployment now answers to on `hola` against everyone else's
+    // (#622). Log-only: a collision that already exists must not stop an
+    // installed app from restarting, upgrading or rolling back.
+    await this.warnHolaNameCollisions(deployment, raw, ingressService, Object.keys(contractEnv).length > 0, jobLog);
 
     // Resolve the per-app data root: apps declare persistent storage under the
     // `${HOLA_APP_DATA}` token (enforced by the compose validator), which we
@@ -3048,6 +3070,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         });
       }
     }
+
+    // Name the app's own networks so they sort BEFORE the shared `hola` network
+    // (#622): Docker answers a name from the first network, in lexical order of
+    // network name, that has it, so this is what makes an app's lookups of its
+    // own siblings land on its own containers rather than on another app's
+    // container of the same service name on `hola`. LAST, so it covers the
+    // networks every injection above declared (the private-ingress networks are
+    // left alone). See `PROJECT_NETWORK_PREFIX`.
+    content = isolateProjectNetworks(content, deployment.id, (network, reason) =>
+      this.logger.info('Leaving a network under its own name', { deploymentId: deployment.id, network, reason }),
+    );
 
     // The runtime compose may hold a client secret in cleartext; restrict it.
     await this.storageService.writeFile(
@@ -6842,7 +6875,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
         const provisioned = await this.provisionAuth(deployment);
-        const composeDir = await this.materializeCompose(deployment, provisioned?.env ?? {});
+        const composeDir = await this.materializeCompose(deployment, provisioned?.env ?? {}, logBoth);
         if (provisioned) await this.writeOidcCredentialsFile(deployment, provisioned, logBoth);
         // Use `up -d` (recreate) rather than `docker compose restart`: restart
         // restarts the existing containers in place and would NOT re-read the
@@ -6869,11 +6902,24 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // must fetch a missing image (a pruned host) still authenticates, and
         // that pull would otherwise run under a cap six times tighter than the
         // one `composePull` was given for the very same reason.
+        // The ONE `up` that moves a project onto renamed networks recreates every
+        // container (#622): Compose recreates the running ones on its own but
+        // restarts an exited one-shot (`restart: "no"` init/migrate) in place, on the
+        // old network, where `db` no longer resolves or which is then removed under it.
+        // Idempotent: while the old network exists, so does the need.
+        const migrating = await this.planLegacyMove(deploymentId);
+        if (migrating.migrating) {
+          await logBoth('info', migrating.unknown
+            ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
+            : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
+        }
         const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, deployment.selectedProfiles, {
           timeoutMs: COMPOSE_UP_TIMEOUT_MS,
+          forceRecreate: migrating.migrating,
         });
         output = res.output;
         if (!res.success) throw new Error(res.output);
+        await this.removeLegacyProjectNetworks(deploymentId, logBoth);
         const restarted = await this.restartUntouchedServices(composeDir, projectName, before, deployment.selectedProfiles, logBoth);
         if (restarted.length > 0) output = `${output}\nRestarted: ${restarted.join(', ')}`;
         await this.tsSyncRoute(deployment);
@@ -6926,7 +6972,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
         const provisioned = await this.provisionAuth(deployment);
-        const composeDir = await this.materializeCompose(deployment, provisioned?.env ?? {});
+        const composeDir = await this.materializeCompose(deployment, provisioned?.env ?? {}, logBoth);
         // Drop the provisioned OIDC creds file into the data root before `up` so a
         // bundle sidecar can render the app's SSO config for first boot (e.g. Immich).
         // Restore-on-install (FR-019, research R10): a restore's OWN extraction
@@ -6972,11 +7018,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // expensive part, and the part five minutes does not reliably cover.
         // A rollback that just restored a data snapshot, and a restore that
         // just extracted one, reach this line equally cold.
+        const migrating = await this.planLegacyMove(deploymentId);
+        if (migrating.migrating) {
+          await logBoth('info', migrating.unknown
+            ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
+            : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
+        }
         const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, deployment.selectedProfiles, {
           timeoutMs: COMPOSE_UP_TIMEOUT_MS,
+          forceRecreate: migrating.migrating,
         });
         output = res.output;
         if (!res.success) throw new Error(res.output);
+        await this.removeLegacyProjectNetworks(deploymentId, logBoth);
         await this.tsSyncRoute(deployment);
         if (provisioned) await this.completeAuthWiring(deployment, provisioned, projectName, logBoth);
         // Private ingress after-up hook (spec 010). Never fails the job.
@@ -7339,6 +7393,188 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
   }
 
+  /** The materialized compose of a deployment, or `undefined` when it has none yet. */
+  private async readRuntimeCompose(deploymentId: string): Promise<string | undefined> {
+    const path = `deployments/${deploymentId}/runtime/docker-compose.yml`;
+    if (!(await this.storageService.fileExists(path))) return undefined;
+    return this.storageService.readFileAsString(path);
+  }
+
+  /**
+   * Does the next `up` have to move this app off its pre-rename networks? Only
+   * while a container of a CURRENT service is still attached to one (or when
+   * Docker cannot be asked); leftovers of removed services and foreign containers
+   * never force a recreate (see `legacy-networks.ts`).
+   */
+  private async planLegacyMove(deploymentId: string): Promise<{ migrating: boolean; unknown: boolean; networks: string[] }> {
+    try {
+      const compose = await this.readRuntimeCompose(deploymentId);
+      if (!compose) return { migrating: false, unknown: false, networks: [] };
+      return await planLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId), this.deployments.get(deploymentId)?.selectedProfiles);
+    } catch (error) {
+      this.logger.warn('Could not plan the move to renamed networks; assuming it is needed', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { migrating: true, unknown: true, networks: [] };
+    }
+  }
+
+  /**
+   * Remove the `<project>_<net>` networks an app used before its networks were
+   * renamed to sort ahead of `hola` (`isolateProjectNetworks`, #622). Compose
+   * creates the renamed network on the next `up` and never removes the old one.
+   * Only reached after a successful `up` or `down`. NEVER removes a network while
+   * any container, in any state, still references it, and removes nothing when
+   * Docker cannot be asked. A network kept for leftover containers is reported
+   * in the job log with their names and how to clear them (Hola does not remove
+   * them: they are the operator's, and removing a container can orphan its
+   * anonymous volumes). Never fails the caller.
+   */
+  private async removeLegacyProjectNetworks(
+    deploymentId: string,
+    jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    try {
+      const compose = await this.readRuntimeCompose(deploymentId);
+      if (!compose) return;
+      const r = await cleanupLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId), this.deployments.get(deploymentId)?.selectedProfiles);
+      if (r.unknown) this.logger.warn('Could not check the old project networks; removed none', { deploymentId });
+      for (const k of r.kept) {
+        const message = describeKeptNetwork(k);
+        this.logger.warn(message, { deploymentId, network: k.network });
+        await jobLog?.('warn', message).catch(() => undefined);
+      }
+    } catch (error) {
+      this.logger.warn('Could not remove legacy project networks', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async warnHolaNameCollisions(
+    deployment: EnhancedDeploymentDetail,
+    rawCompose: string,
+    ingressService: string,
+    isProvider: boolean,
+    jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    try {
+      const names = holaNetworkNames(rawCompose, {
+        ingressService,
+        ingressAttached: hasTraefikRoute(deployment.tailscaleIngress),
+        providerAttached: isProvider,
+        skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+        routingAlias: deployment.id,
+        onLegacyNetwork: (await this.planLegacyMove(deployment.id)).migrating,
+      });
+      for (const c of findHolaAliasCollisions(names, await this.otherHolaNames(deployment.id))) {
+        const message = describeAliasCollision(c, `'${deployment.name}' (deployment ${deployment.id})`);
+        this.logger.warn(message, { deploymentId: deployment.id, name: c.name, kind: c.kind, severity: c.severity });
+        // Also into the job's own log, where the operator watching the
+        // upgrade or restart sees it. Never fails the job.
+        await jobLog?.('warn', message).catch(() => undefined);
+      }
+    } catch (err) {
+      this.logger.warn('Could not check the hola network names', {
+        deploymentId: deployment.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * The names a deployment's ACTIVE release puts on `hola`, from its staged
+   * compose and manifest. `undefined` when there is no readable compose (a
+   * record that predates staging): an unreadable neighbour is never grounds to
+   * refuse an install.
+   */
+  private async holaNamesOf(deployment: EnhancedDeploymentDetail): Promise<HolaNetworkNames | undefined> {
+    const releaseId = deployment.currentReleaseId;
+    if (!releaseId) return undefined;
+    const path = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
+    try {
+      if (!(await this.storageService.fileExists(path))) return undefined;
+      const raw = await this.storageService.readFileAsString(path);
+      const manifest = await this.readActiveManifest(deployment);
+      const brokered = (await this.readActiveGrantedContracts(deployment)).some(
+        (ref) => parseContractRef(ref)?.shape === 'brokered',
+      );
+      return holaNetworkNames(raw, {
+        ingressService: manifest?.ingressService ?? deployment.app,
+        ingressAttached: hasTraefikRoute(deployment.tailscaleIngress),
+        providerAttached: brokered,
+        skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+        routingAlias: deployment.id,
+        onLegacyNetwork: (await this.planLegacyMove(deployment.id)).migrating,
+      });
+    } catch (err) {
+      this.logger.warn('Cannot read the names this deployment puts on the hola network', {
+        deploymentId: deployment.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return undefined;
+    }
+  }
+
+  /** Every live deployment other than `exceptId`, with the names it puts on `hola`. */
+  private async otherHolaNames(exceptId?: string): Promise<OtherDeploymentNames[]> {
+    const others: OtherDeploymentNames[] = [];
+    for (const d of this.deployments.values()) {
+      if (d.id === exceptId) continue;
+      const names = await this.holaNamesOf(d);
+      if (names) others.push({ id: d.id, name: d.name, names });
+    }
+    return others;
+  }
+
+  /**
+   * Refuse a NEW install whose names collide on `hola` with the platform or with
+   * an installed app, in the two directions that put a lookup at the wrong
+   * container (#622). Creation-only, like `assertProviderAllowed`: a
+   * deployment that is already installed is never refused on restart,
+   * promote or rollback (those only log a warning, in `materializeCompose`),
+   * so a collision that predates this check cannot start failing a running app.
+   * Same-name front doors on both sides are not a refusal.
+   */
+  protected override async assertHolaNetworkNamesAvailable(artifacts: FinalizedArtifacts | null, appId: string): Promise<void> {
+    const compose = artifacts?.composeOverride;
+    if (!compose) return;
+    const manifest = artifacts?.manifest;
+    let names: HolaNetworkNames;
+    try {
+      names = holaNetworkNames(compose, {
+        ingressService: manifest?.ingressService ?? appId,
+        ingressAttached: true,
+        providerAttached: (manifest?.provides ?? []).some((ref) => parseContractRef(ref)?.shape === 'brokered'),
+        skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+      });
+    } catch {
+      return; // unparseable compose is refused by its own, earlier checks
+    }
+    const collisions = findHolaAliasCollisions(names, await this.otherHolaNames());
+    for (const c of collisions.filter((x) => x.severity === 'warn')) {
+      this.logger.warn(describeAliasCollision(c, `'${appId}'`), { appId, name: c.name, kind: c.kind });
+    }
+    const refused = collisions.filter((x) => x.severity === 'refuse');
+    if (refused.length === 0) return;
+    const first = refused[0];
+    const message =
+      `'${appId}' cannot be installed: ${describeAliasCollision(first, `'${appId}'`)} ` +
+      (first.with.type === 'platform'
+        ? `Rename the service in the package; '${first.name}' is reserved for the platform.`
+        : `Uninstall '${first.with.name}' or use a package that names its services differently.`);
+    throw new ConflictError(message, {
+      code: 'HOLA_NETWORK_NAME_COLLISION',
+      collisions: refused.map((c) => ({
+        name: c.name,
+        kind: c.kind,
+        with: c.with.type === 'platform' ? { type: 'platform' } : { type: 'deployment', id: c.with.id, name: c.with.name },
+      })),
+    });
+  }
+
   protected override async onBeforeCreate(deploymentId: string, app: string, subdomain: string): Promise<void> {
     // Reject a reserved (core route) or malformed subdomain up front. The `taken`
     // case falls through to validateRule below, whose conflict message names the
@@ -7426,7 +7662,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // services too rather than orphaning them.
     const profiles = this.deployments.get(deploymentId)?.selectedProfiles;
     const res = await this.dockerService.composeDown(runtimeDir, this.projectName(deploymentId), profiles);
-    if (res.success) return;
+    if (res.success) {
+      await this.removeLegacyProjectNetworks(deploymentId);
+      return;
+    }
     if (options?.force) {
       this.logger.warn('compose down failed during a FORCED delete; removing anyway (containers may be orphaned)', {
         deploymentId,

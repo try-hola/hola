@@ -888,6 +888,74 @@ command that talks to the server (both read one cached server-side check against
 the newest published release). Run `hola update --check` for the discrete report,
 or set `HOLA_NO_UPDATE_NOTICE=1` to silence the per-command notice.
 
+### Upgrade note: each app's Docker network is renamed (#622)
+
+Compose's default network for an app is `hola-<deploymentId>_default`, which
+sorts after the shared `hola` network, so Docker could answer an app's lookup of
+its own internal service (`db`, `api`) with another app's container of the same
+name. From this version Hola names the networks it creates for an app
+`app-<deploymentId>` (and `app-<deploymentId>_<name>` for networks the package
+declares), which sort before `hola`.
+
+**What happens when you upgrade Hola**
+
+- **Nothing at boot.** Running apps keep running on their old network. There is
+  no mass recreate, and until an app moves it is as exposed as it was before.
+- **An app moves on its next `up`:** a restart, start, upgrade or rollback. That
+  one `up` recreates every container of the app (a normal recreate, no other
+  downtime; volumes and bind mounts are kept) and the job log says "Moving this
+  app to renamed networks". Afterwards Hola removes the app's old
+  `hola-<deploymentId>_*` network.
+- **"Once" means: until no container of a service `up` starts (in the current
+  release, with the profiles the app selects) is on the old network.** A leftover
+  container of a service the release no longer has (Hola never passes
+  `--remove-orphans`), of a service whose profile is not enabled, or a container
+  started outside Hola,
+  can keep the old network alive. That does not make later `up`s recreate
+  everything. The job log then says "The old network ... was kept" and names the
+  containers; remove them (`docker rm -f <names>`; add `-v` only if their
+  anonymous volumes are not needed) and the next restart removes the network.
+  Hola does not remove them itself.
+- **If Docker cannot be asked** whether the app is still on its old network, the
+  `up` recreates everything to be safe and removes nothing.
+- **One-shot services** (`restart: "no"` init or migrate containers that the app
+  waits on with `service_completed_successfully`). A plain `up -d` already runs
+  such a service again on every `up`; this change adds no new re-run. What it
+  adds is that on the moving `up` they are recreated too: Compose alone would
+  restart them in place on the old network, where a migrate that needs the
+  database fails.
+- **Left under their own names** (so not covered, and still guarded only by the
+  install-time check): networks a package marks `external`, names with `name:`,
+  or pins with an `ipam` `subnet`.
+
+**Moving a host with many apps, deliberately.** Do not leave the move to happen
+whenever an app next restarts.
+
+1. *Before upgrading,* list each app's containers
+   (`docker ps -a --filter label=com.docker.compose.project=hola-<deploymentId>`)
+   and remove the leftovers, **stopped or running**: containers of services the
+   app's current release no longer has, and containers of services in profiles
+   the app no longer selects (`up` never moves those, so they would keep the old
+   network).
+2. Upgrade Hola.
+3. *After upgrading,* restart the apps one at a time, at a quiet moment, starting
+   with the apps that have one-shot services (they are the ones that fail if
+   something is wrong, so you learn early).
+4. For each, check the job log shows "Moving this app to renamed networks" once
+   and no "was kept" line, and that `docker network ls --filter name=hola-<deploymentId>`
+   shows the old network gone.
+
+**Do not downgrade Hola after apps have moved.** The older version does not know
+the new names. For an app already on `app-<deploymentId>`, its exited one-shot
+containers are restarted in place there, a migrate service that needs the
+database fails, and the app stays down; retrying fails the same way. If you must
+downgrade, stop then start each affected app: that brings it up on the old
+network name again, but it also recreates the containers, and **data kept only
+in anonymous volumes is lost** (named volumes and bind mounts are kept). Then
+remove the leftover `app-<deploymentId>*` networks that no container uses
+(`docker ps -a --filter network=<name>` is empty). Upgrading again repeats the
+move.
+
 ### Trying pre-release versions of apps
 
 Per-app releases (distinct from the *platform* upgrade above) can follow a
