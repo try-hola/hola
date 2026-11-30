@@ -8,7 +8,7 @@
 import { describe, test, expect } from 'bun:test';
 import { parse } from 'yaml';
 
-import { attachToHolaNetwork, injectEnvironment } from '../../services/core/compose-network';
+import { attachToHolaNetwork, injectEnvironment, isolateProjectNetworks, legacyProjectNetworkNames, projectNetworkName } from '../../services/core/compose-network';
 
 describe('attachToHolaNetwork', () => {
   test('attaches a single-service app to the hola network with the alias and keeps default', () => {
@@ -72,5 +72,63 @@ describe('injectEnvironment', () => {
     const once = injectEnvironment('services:\n  app:\n    image: app:1\n    environment:\n      - FOO\n', { A: '1' }, {});
     const twice = injectEnvironment(once, { B: '2' }, {});
     expect(parse(twice).services.app.environment).toEqual({ FOO: null, A: '1', B: '2' });
+  });
+});
+
+describe('isolateProjectNetworks (#622)', () => {
+  const ID = 'app-1a2b3c4d';
+  const names = (yaml: string): Record<string, Record<string, unknown>> => parse(yaml).networks;
+
+  test('names the implicit default network so it sorts before hola', () => {
+    const out = isolateProjectNetworks('services:\n  web:\n    image: a:1\n', ID);
+    expect(names(out).default.name).toBe(`app-${ID}`);
+    expect((names(out).default.name as string) < 'hola').toBe(true);
+  });
+
+  test('composes with the attach helper: hola stays external and untouched', () => {
+    const attached = attachToHolaNetwork('services:\n  web:\n    image: a:1\n', { alias: ID, ingressService: 'web' });
+    const out = parse(isolateProjectNetworks(attached, ID));
+    expect(out.networks.hola).toEqual({ external: true });
+    expect(out.networks.default.name).toBe(`app-${ID}`);
+    expect(out.services.web.networks.default).toEqual({});
+  });
+
+  test('renames declared networks too, keeping their settings; leaves external, self-named and platform ones', () => {
+    const yaml = [
+      'services:',
+      '  web:',
+      '    image: a:1',
+      '    networks: [backend]',
+      'networks:',
+      '  backend:',
+      '    driver: bridge',
+      '  other:',
+      '    external: true',
+      '  named:',
+      '    name: my-own-net',
+      '  hola-ts-backend:',
+      '    internal: true',
+      '  default:',
+      '    driver: bridge',
+      '',
+    ].join('\n');
+    const n = names(isolateProjectNetworks(yaml, ID));
+    expect(n.backend).toEqual({ driver: 'bridge', name: `app-${ID}_backend` });
+    expect(n.other).toEqual({ external: true });
+    expect(n.named).toEqual({ name: 'my-own-net' });
+    expect(n['hola-ts-backend']).toEqual({ internal: true });
+    expect(n.default).toEqual({ driver: 'bridge', name: `app-${ID}` });
+  });
+
+  test('every network it names sorts before hola; the legacy names are recoverable for cleanup', () => {
+    const out = isolateProjectNetworks('services:\n  web:\n    image: a:1\nnetworks:\n  backend: {}\n', ID);
+    for (const def of Object.values(names(out))) expect((def.name as string) < 'hola').toBe(true);
+    expect(legacyProjectNetworkNames(out, ID, `hola-${ID}`).sort()).toEqual([`hola-${ID}_backend`, `hola-${ID}_default`]);
+    expect(legacyProjectNetworkNames('services:\n  web:\n    image: a:1\n', ID, `hola-${ID}`)).toEqual([]);
+    expect(projectNetworkName(ID, 'default')).toBe(`app-${ID}`);
+  });
+
+  test('a compose with no services is returned as is', () => {
+    expect(isolateProjectNetworks('services: {}\n', ID)).toBe('services: {}\n');
   });
 });

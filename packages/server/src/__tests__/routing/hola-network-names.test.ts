@@ -85,8 +85,56 @@ describe('holaNetworkNames', () => {
 
   test('a document with no services yields nothing', () => {
     expect(holaNetworkNames('services: {}\n', { ingressAttached: true, providerAttached: true })).toEqual({
-      attached: [], internal: [],
+      attached: [], internal: [], provider: true,
     });
+  });
+
+  test('names are lowercased: Docker DNS is case-insensitive', () => {
+    const n = holaNetworkNames('services:\n  Web:\n    image: a:1\n    container_name: Store\n  DB:\n    image: b:1\n', {
+      ingressService: 'Web', ingressAttached: true, providerAttached: false,
+    });
+    expect(n.attached.sort()).toEqual(['store', 'web']);
+    expect(n.internal).toEqual(['db']);
+  });
+
+  test('aliases count: those on hola are attached, those on other networks are internal names', () => {
+    const yaml = [
+      'services:',
+      '  web:',
+      '    image: a:1',
+      '    networks:',
+      '      default:',
+      '        aliases: [Backend-Alias]',
+      '      hola:',
+      '        aliases: [front-door]',
+      '  db:',
+      '    image: b:1',
+      '    networks:',
+      '      default:',
+      '        aliases: [database]',
+      '',
+    ].join('\n');
+    const n = holaNetworkNames(yaml, { ingressService: 'web', ingressAttached: true, providerAttached: false });
+    expect(n.attached.sort()).toEqual(['front-door', 'web']);
+    expect(n.internal.sort()).toEqual(['backend-alias', 'database', 'db']);
+  });
+
+  test('an explicit hola membership attaches a service the helpers would leave internal (list or map form)', () => {
+    const list = holaNetworkNames('services:\n  web:\n    image: a:1\n  api:\n    image: b:1\n    networks: [default, hola]\n', {
+      ingressService: 'web', ingressAttached: true, providerAttached: false,
+    });
+    expect(list.attached.sort()).toEqual(['api', 'web']);
+    const map = holaNetworkNames('services:\n  web:\n    image: a:1\n  api:\n    image: b:1\n    networks:\n      hola: {}\n', {
+      ingressService: 'web', ingressAttached: false, providerAttached: false,
+    });
+    expect(map.attached).toEqual(['api']);
+  });
+
+  test('the routing alias is reported only when the ingress is attached', () => {
+    const on = holaNetworkNames(COMPOSE, { ingressService: 'web', ingressAttached: true, providerAttached: false, routingAlias: 'App-1a2b3c4d' });
+    const off = holaNetworkNames(COMPOSE, { ingressService: 'web', ingressAttached: false, providerAttached: false, routingAlias: 'App-1a2b3c4d' });
+    expect(on.routingAlias).toBe('app-1a2b3c4d');
+    expect(off.routingAlias).toBeUndefined();
   });
 });
 
@@ -114,9 +162,43 @@ describe('findHolaAliasCollisions', () => {
     expect(found[0].with).toEqual({ type: 'deployment', id: 'catalog-1', name: 'catalog-1-name' });
   });
 
-  test('two front doors with the same service name only warn', () => {
+  test('two plain front doors with the same service name only warn', () => {
     const found = findHolaAliasCollisions({ attached: ['app'], internal: [] }, [other('a-1', ['app'], [])]);
     expect(found).toEqual([expect.objectContaining({ kind: 'both-attached', severity: 'warn' })]);
+  });
+
+  test('the same attached name is refused when either side is a contract provider', () => {
+    const asCandidate = findHolaAliasCollisions(
+      { attached: ['api', 'worker'], internal: [], provider: true },
+      [other('a-1', ['api'], [])],
+    );
+    expect(asCandidate).toEqual([expect.objectContaining({ name: 'api', kind: 'both-attached', severity: 'refuse' })]);
+    const asOther = findHolaAliasCollisions(
+      { attached: ['api'], internal: [] },
+      [{ id: 'p-1', name: 'p', names: { attached: ['api', 'worker'], internal: [], provider: true } }],
+    );
+    expect(asOther).toEqual([expect.objectContaining({ name: 'api', kind: 'both-attached', severity: 'refuse' })]);
+    expect(describeAliasCollision(asOther[0], "'new'")).toContain('contract provider');
+  });
+
+  test('names compare case-insensitively, whatever the casing of the caller\'s sets', () => {
+    expect(findHolaAliasCollisions({ attached: ['OmniGraph'], internal: [] }, [other('pkg-1', ['web'], ['omnigraph'])])).toEqual([
+      expect.objectContaining({ name: 'omnigraph', kind: 'shadows-internal', severity: 'refuse' }),
+    ]);
+    expect(findHolaAliasCollisions({ attached: ['Hola-Server'], internal: [] }, [])).toEqual([
+      expect.objectContaining({ severity: 'refuse', with: { type: 'platform' } }),
+    ]);
+  });
+
+  test("a name equal to another deployment's id (the Traefik routing alias) is refused, attached or internal", () => {
+    const owner = { id: 'app-1a2b3c4d', name: 'o', names: { attached: ['web'], internal: [], routingAlias: 'app-1a2b3c4d' } };
+    expect(findHolaAliasCollisions({ attached: ['App-1a2b3c4d'], internal: [] }, [owner])).toEqual([
+      expect.objectContaining({ name: 'app-1a2b3c4d', kind: 'deployment-id', severity: 'refuse' }),
+    ]);
+    expect(findHolaAliasCollisions({ attached: ['front'], internal: ['app-1a2b3c4d'] }, [owner])).toEqual([
+      expect.objectContaining({ name: 'app-1a2b3c4d', kind: 'deployment-id', severity: 'refuse' }),
+    ]);
+    expect(describeAliasCollision(findHolaAliasCollisions({ attached: ['app-1a2b3c4d'], internal: [] }, [owner])[0], "'n'")).toContain('routing alias');
   });
 
   test('an app with nothing on hola (private ingress only) is neither a victim nor a source', () => {

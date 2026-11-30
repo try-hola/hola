@@ -8,14 +8,18 @@
  * name there as well as to the deployment-id alias Hola adds for Traefik.
  * Docker's embedded DNS resolves a name against a container's networks in
  * lexical order of the NETWORK NAME and answers from the first network that has
- * a match, so for a container on both `<deploymentId>_default` and `hola` a name
- * held by another app on `hola` can win over the container's own sibling,
- * depending on whether `hola` sorts before the project network. That is
- * decided by the deployment id, not by anything the package author controls.
+ * a match (observed, not documented). Hola names an app's own networks
+ * `app-<deploymentId>[_<net>]` (`isolateProjectNetworks`), which sort before
+ * `hola`, so an app's lookups of its own siblings land on its own containers.
  *
- * This module does not change what is attached. It answers, from compose
- * text, which names ARE attached, so the install path can refuse the
- * combinations that put one app's lookups at another app's container.
+ * This module is the SECOND layer, for the day that ordering stops holding and
+ * for apps whose networks Hola did not name (a package-named network, an
+ * `external` one, a deployment not yet recreated since the rename). It does not
+ * change what is attached. It answers, from compose text, which names ARE
+ * attached, so the install path can refuse the combinations that would put one
+ * app's lookups at another app's container if the ordering failed.
+ *
+ * Every name is compared lowercased: Docker's DNS is case-insensitive.
  *
  * Pure: no I/O, no Docker. Keep `holaNetworkNames` in step with
  * `compose-network.ts` (the attach helpers); the unit tests run the real
@@ -26,10 +30,14 @@ import { parse } from 'yaml';
 import { PLATFORM_HOLA_ALIASES, PLATFORM_HOLA_GENERIC_ALIASES } from '@hola/shared/compose-validate';
 
 export interface HolaNetworkNames {
-  /** Names (service names and `container_name`s) of services joined to `hola`. */
+  /** Lowercased names (service names, `container_name`s, `hola` aliases) joined to `hola`. */
   attached: string[];
-  /** Names of services that stay on the project network only. */
+  /** Lowercased names of services, and their aliases, that stay on the project networks only. */
   internal: string[];
+  /** Every service of the app is joined (a brokered-contract provider): each carries a contract token. */
+  provider?: boolean;
+  /** The deployment-id alias Traefik resolves to the ingress container (`routing.ts`), lowercased. */
+  routingAlias?: string;
 }
 
 export interface HolaNetworkNameOptions {
@@ -41,18 +49,51 @@ export interface HolaNetworkNameOptions {
   providerAttached: boolean;
   /** Services never joined by the provider helper. */
   skipServices?: string[];
+  /**
+   * The routing alias the ingress service carries on `hola` (the deployment id).
+   * Omit for a candidate whose id is not minted yet.
+   */
+  routingAlias?: string;
 }
+
+const HOLA = 'hola';
+
+const lc = (s: string): string => s.toLowerCase();
 
 interface RawService {
   container_name?: unknown;
+  networks?: unknown;
   [key: string]: unknown;
 }
 
-function namesOf(serviceName: string, service: unknown): string[] {
-  const names = [serviceName];
-  const cn = (service as RawService | null)?.container_name;
-  if (typeof cn === 'string' && cn.length > 0 && cn !== serviceName) names.push(cn);
-  return names;
+interface ServiceNames {
+  /** The service name and `container_name`: visible on every network the container joins. */
+  own: string[];
+  /** Aliases declared under `networks.hola`. */
+  holaAliases: string[];
+  /** Aliases declared under any other network. */
+  otherAliases: string[];
+  /** The service lists `hola` itself (a package cannot after the validator, but older ones may). */
+  declaresHola: boolean;
+}
+
+function serviceNames(serviceName: string, service: unknown): ServiceNames {
+  const svc = (service ?? {}) as RawService;
+  const own = [lc(serviceName)];
+  if (typeof svc.container_name === 'string' && svc.container_name.length > 0) own.push(lc(svc.container_name));
+  const out: ServiceNames = { own, holaAliases: [], otherAliases: [], declaresHola: false };
+  const nets = svc.networks;
+  if (Array.isArray(nets)) {
+    out.declaresHola = nets.includes(HOLA);
+  } else if (nets && typeof nets === 'object') {
+    for (const [net, cfg] of Object.entries(nets as Record<string, unknown>)) {
+      if (net === HOLA) out.declaresHola = true;
+      const aliases = (cfg as { aliases?: unknown } | null)?.aliases;
+      if (!Array.isArray(aliases)) continue;
+      for (const a of aliases) if (typeof a === 'string' && a.length > 0) (net === HOLA ? out.holaAliases : out.otherAliases).push(lc(a));
+    }
+  }
+  return out;
 }
 
 /** The services of a compose document, or `undefined` when there are none. */
@@ -66,28 +107,41 @@ function servicesOf(composeYaml: string): Record<string, unknown> | undefined {
 /**
  * The names `composeYaml` puts on `hola` once the attach helpers have run, split
  * into attached and internal. Throws on unparseable YAML, like the helpers.
+ *
+ * Counts every way a name reaches `hola`: the service name, `container_name`,
+ * aliases declared under `networks.hola`, and an explicit `hola` membership
+ * (which attaches a service the helpers would have left alone). Aliases on any
+ * other network are names a sibling can be looked up by, so they are internal.
  */
 export function holaNetworkNames(composeYaml: string, opts: HolaNetworkNameOptions): HolaNetworkNames {
   const services = servicesOf(composeYaml);
-  if (!services) return { attached: [], internal: [] };
+  if (!services) return { attached: [], internal: [], provider: opts.providerAttached };
 
-  const serviceNames = Object.keys(services);
+  const serviceKeys = Object.keys(services);
   // Same fallback as `attachToHolaNetwork`: the declared ingress service if it
   // exists, otherwise the first service.
-  const ingress = opts.ingressService && services[opts.ingressService] ? opts.ingressService : serviceNames[0];
+  const ingress = opts.ingressService && services[opts.ingressService] ? opts.ingressService : serviceKeys[0];
   const skip = new Set(opts.skipServices ?? []);
 
   const attached = new Set<string>();
   const internal = new Set<string>();
-  for (const name of serviceNames) {
+  for (const key of serviceKeys) {
+    const n = serviceNames(key, services[key]);
     const joined =
-      (opts.ingressAttached && name === ingress) || (opts.providerAttached && !skip.has(name));
-    for (const n of namesOf(name, services[name])) (joined ? attached : internal).add(n);
+      (opts.ingressAttached && key === ingress) || (opts.providerAttached && !skip.has(key)) || n.declaresHola;
+    for (const name of n.own) (joined ? attached : internal).add(name);
+    for (const name of n.holaAliases) attached.add(name);
+    for (const name of n.otherAliases) internal.add(name);
   }
   // A name can be both (e.g. a `container_name` equal to another service's
   // name); attached wins, because that is the one visible on `hola`.
   for (const n of attached) internal.delete(n);
-  return { attached: [...attached], internal: [...internal] };
+  return {
+    attached: [...attached],
+    internal: [...internal],
+    provider: opts.providerAttached,
+    routingAlias: opts.ingressAttached && opts.routingAlias ? lc(opts.routingAlias) : undefined,
+  };
 }
 
 export type AliasCollisionKind =
@@ -95,8 +149,15 @@ export type AliasCollisionKind =
   | 'shadows-internal'
   /** The new app's INTERNAL sibling name is attached by another app. */
   | 'internal-shadowed'
-  /** Both attach the same name (two front doors, usually harmless). */
-  | 'both-attached';
+  /**
+   * Both attach the same name. Two plain front doors never look each other up
+   * (warning); when either app is a contract provider, EVERY service of it is on
+   * `hola` and carries a contract token, so one of its siblings can be answered
+   * by the other app's front door (refused).
+   */
+  | 'both-attached'
+  /** The new app uses the other deployment's id, the alias Traefik resolves to its ingress container. */
+  | 'deployment-id';
 
 export interface AliasCollision {
   name: string;
@@ -122,8 +183,11 @@ export interface OtherDeploymentNames {
  *    app's sibling name (existing app harmed).
  *  - candidate internal, other attached: the candidate's own sibling name is
  *    answered by the other app (new app harmed, internal credentials leak).
- * Both of those refuse. Both attached is reported as a warning: two front
- * doors with the same service name do not look each other up.
+ * Both of those refuse. Both attached refuses when either app is a contract
+ * provider (all its services are on `hola`, each holding a contract token) and
+ * is otherwise a warning: two plain front doors do not look each other up.
+ * A name equal to another deployment's id refuses: that is the alias Traefik
+ * resolves to the other app's ingress container.
  *
  * Platform names: `PLATFORM_HOLA_ALIASES` are never valid for an app, so any
  * use refuses. The generic `server`/`web` only warn: refusing would block most
@@ -135,11 +199,11 @@ export function findHolaAliasCollisions(
 ): AliasCollision[] {
   const out: AliasCollision[] = [];
   const cand = {
-    attached: new Set(candidate.attached),
-    internal: new Set(candidate.internal),
+    attached: new Set(candidate.attached.map(lc)),
+    internal: new Set(candidate.internal.map(lc)),
   };
 
-  const reserved = new Set(PLATFORM_HOLA_ALIASES);
+  const reserved = new Set(PLATFORM_HOLA_ALIASES.map(lc));
   for (const name of [...cand.attached, ...cand.internal]) {
     if (reserved.has(name)) {
       out.push({
@@ -150,7 +214,7 @@ export function findHolaAliasCollisions(
       });
     }
   }
-  for (const name of PLATFORM_HOLA_GENERIC_ALIASES) {
+  for (const name of PLATFORM_HOLA_GENERIC_ALIASES.map(lc)) {
     // An app's own front door called `web` is harmless: nothing on the platform
     // looks it up. Only an INTERNAL sibling of that name can be answered by it.
     if (cand.internal.has(name)) {
@@ -159,19 +223,24 @@ export function findHolaAliasCollisions(
   }
 
   for (const other of others) {
-    const oa = new Set(other.names.attached);
-    const oi = new Set(other.names.internal);
+    const oa = new Set(other.names.attached.map(lc));
+    const oi = new Set(other.names.internal.map(lc));
     const who = { type: 'deployment' as const, id: other.id, name: other.name };
     // An app with nothing on `hola` (private-ingress only) has no container that
     // could do the lookup, so its internal names are not at risk, and it holds
     // no name that could answer ours.
     if (oa.size === 0) continue;
+    const eitherProvider = Boolean(candidate.provider || other.names.provider);
+    const routing = other.names.routingAlias ? lc(other.names.routingAlias) : undefined;
     for (const name of cand.attached) {
-      if (oi.has(name)) out.push({ name, kind: 'shadows-internal', severity: 'refuse', with: who });
-      else if (oa.has(name)) out.push({ name, kind: 'both-attached', severity: 'warn', with: who });
+      if (routing === name) out.push({ name, kind: 'deployment-id', severity: 'refuse', with: who });
+      else if (oi.has(name)) out.push({ name, kind: 'shadows-internal', severity: 'refuse', with: who });
+      else if (oa.has(name)) out.push({ name, kind: 'both-attached', severity: eitherProvider ? 'refuse' : 'warn', with: who });
     }
     for (const name of cand.internal) {
-      if (cand.attached.size > 0 && oa.has(name)) out.push({ name, kind: 'internal-shadowed', severity: 'refuse', with: who });
+      if (cand.attached.size === 0) continue;
+      if (routing === name) out.push({ name, kind: 'deployment-id', severity: 'refuse', with: who });
+      else if (oa.has(name)) out.push({ name, kind: 'internal-shadowed', severity: 'refuse', with: who });
     }
   }
   return out;
@@ -186,6 +255,9 @@ export function describeAliasCollision(c: AliasCollision, subject: string): stri
     case 'internal-shadowed':
       return `${subject}'s internal service '${c.name}' could be answered by ${other}, which holds the name '${c.name}' on the shared 'hola' network, so ${subject}'s lookups of '${c.name}' could reach it.`;
     case 'both-attached':
-      return `${subject} and ${other} both answer to '${c.name}' on the shared 'hola' network.`;
+      return `${subject} and ${other} both answer to '${c.name}' on the shared 'hola' network` +
+        (c.severity === 'refuse' ? `, and at least one is a contract provider whose every service is on that network, so a sibling lookup of '${c.name}' could reach the other app.` : '.');
+    case 'deployment-id':
+      return `${subject} uses the name '${c.name}', which is the routing alias Traefik resolves to the ingress container of ${other}.`;
   }
 }

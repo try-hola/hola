@@ -117,6 +117,11 @@ export const RESERVED_SERVICE_NAMES: ReadonlySet<string> = new Set([
 export const RESERVED_NETWORK_NAMES: ReadonlySet<string> = new Set([
   TAILSCALE_BACKEND_NETWORK,
   TAILSCALE_EGRESS_NETWORK,
+  // The shared routing network. Hola joins an app to it (the ingress service,
+  // and every service of a contract provider) after validation; a package that
+  // declares it could put any service on it, with any alias (#622). No catalog
+  // package declares it.
+  'hola',
 ]);
 // Permissive image reference: optional registry[:port]/, path, optional :tag, optional @sha256:digest.
 const IMAGE_REF_RE =
@@ -407,6 +412,31 @@ function validateVolumes(
       }
     }
   });
+}
+
+/**
+ * The other two ways a service gets a DNS name besides its key: `container_name`
+ * and `networks.<net>.aliases`. Both are answered on every network that carries
+ * them, including the shared `hola` network, so a platform name here is as bad
+ * as a service called that (#622). Only the platform's names are checked; the
+ * install-time check (hola-network-names.ts) compares the rest against the apps
+ * already installed.
+ */
+function validateDnsNames(svc: RawService, serviceName: string, issues: ValidationIssue[]): void {
+  const check = (value: unknown, path: string): void => {
+    if (typeof value !== 'string') return;
+    if (RESERVED_SERVICE_NAMES.has(value.toLowerCase())) {
+      issues.push(issue('RESERVED_SERVICE_NAME', 'error', `Name '${value}' is reserved for a platform component`, path));
+    }
+  };
+  const base = `services.${serviceName}`;
+  check(svc.container_name, `${base}.container_name`);
+  if (isPlainObject(svc.networks)) {
+    for (const [net, cfg] of Object.entries(svc.networks)) {
+      const aliases = isPlainObject(cfg) ? cfg.aliases : undefined;
+      if (Array.isArray(aliases)) aliases.forEach((a, i) => check(a, `${base}.networks.${net}.aliases[${i}]`));
+    }
+  }
 }
 
 function validateNetworks(
@@ -711,7 +741,7 @@ export function validateComposeObject(parsed: unknown): ValidationIssue[] {
 
   // Reserved platform network names (spec 010): declared only by the injection.
   for (const netName of networkNames) {
-    if (RESERVED_NETWORK_NAMES.has(netName)) {
+    if (RESERVED_NETWORK_NAMES.has(netName.toLowerCase())) {
       issues.push(issue('RESERVED_NETWORK_NAME', 'error', `Network name '${netName}' is reserved for a platform-injected component`, `networks.${netName}`));
     }
   }
@@ -720,7 +750,8 @@ export function validateComposeObject(parsed: unknown): ValidationIssue[] {
     if (!SERVICE_NAME_RE.test(name)) {
       issues.push(issue('INVALID_SERVICE_NAME', 'error', `Invalid service name '${name}'`, `services.${name}`));
     }
-    if (RESERVED_SERVICE_NAMES.has(name)) {
+    // DNS names are case-insensitive, so `Traefik` answers as `traefik`.
+    if (RESERVED_SERVICE_NAMES.has(name.toLowerCase())) {
       // The container-logs proxy sidecar (spec 004) is the platform's own
       // post-validation injection; a user-authored service under this name
       // would either collide with it or spoof its identity to a collector.
@@ -731,6 +762,7 @@ export function validateComposeObject(parsed: unknown): ValidationIssue[] {
       continue;
     }
     const svc = rawSvc as RawService;
+    validateDnsNames(svc, name, issues);
     validateImage(svc, name, issues);
     validatePorts(svc, name, issues);
     validateNetworkMode(svc, name, issues);

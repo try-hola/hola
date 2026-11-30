@@ -325,6 +325,24 @@ services:
       },
     );
 
+    test('platform names are matched case-insensitively (DNS is)', () => {
+      expect(codes(validateComposeDocument('services:\n  Traefik:\n    image: nginx:1.27\n'))).toContain('RESERVED_SERVICE_NAME');
+    });
+
+    test('a container_name or an alias that is a platform name is rejected, on any network (#622)', () => {
+      const cn = 'services:\n  web:\n    image: nginx:1.27\n    container_name: Hola-Server\n';
+      expect(codes(validateComposeDocument(cn))).toContain('RESERVED_SERVICE_NAME');
+      const alias = 'services:\n  web:\n    image: nginx:1.27\n    networks:\n      default:\n        aliases: [traefik]\n';
+      expect(codes(validateComposeDocument(alias))).toContain('RESERVED_SERVICE_NAME');
+      const ok = 'services:\n  web:\n    image: nginx:1.27\n    container_name: my-web\n    networks:\n      default:\n        aliases: [front]\n';
+      expect(codes(validateComposeDocument(ok))).not.toContain('RESERVED_SERVICE_NAME');
+    });
+
+    test('a package cannot declare the shared hola network itself (#622)', () => {
+      const yaml = 'services:\n  web:\n    image: nginx:1.27\n    networks: [hola]\nnetworks:\n  hola:\n    external: true\n';
+      expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_NETWORK_NAME');
+    });
+
     test('generic names that the platform also uses (server, web) stay valid for apps (#622)', () => {
       const yaml = `
 services:

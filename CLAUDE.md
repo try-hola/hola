@@ -70,20 +70,25 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   deploy-time gate allows them only when the matching grant was consented to.
 - **Service names collide on the shared `hola` network (#622).** Compose adds the
   service name and `container_name` as a DNS alias on every network a container
-  joins, and cannot omit it per network; Docker resolves a name against a
-  container's networks in lexical order of NETWORK name and answers from the
-  first that has it (measured with real Docker, not documented), so an ingress
-  or provider container on both `<deploymentId>_default` and `hola` can resolve
-  its own sibling to another app's container. `hola-network-names.ts` computes
-  which names an app puts on `hola` (`holaNetworkNames`, kept in step with the
-  attach helpers) and `createFromDraft` refuses a NEW install whose names would
-  take over, or be taken over by, an installed app's internal service or a
-  reserved platform alias (`HOLA_NETWORK_NAME_COLLISION`, 409). Same-name front
-  doors only warn. It is creation-only: restart, promote and rollback only log
-  (`materializeCompose`), so a running app is never failed by it. Out-of-band
-  `docker network connect --alias` would drop the service-name alias but is lost
-  on every container recreation and would need re-applying after each `up`, so
-  the complete fix stays with per-app networks (#480).
+  joins and cannot omit it per network; Docker answers a name from the first
+  network, in lexical order of NETWORK name, that has it (measured with real
+  Docker, not documented; `hola-network-aliases.it.ts` pins it). Compose's
+  default network `hola-<id>_default` sorts AFTER `hola`, so an ingress or
+  provider container's own internal sibling could resolve to another app's
+  container. `materializeCompose` therefore ends with `isolateProjectNetworks`
+  (`compose-network.ts`): the default network becomes `app-<id>` and each
+  declared one `app-<id>_<net>`, which sort before `hola`, so an app's own
+  names always win. Keep any new network Hola creates for an app under that
+  prefix, and anything an app must be able to resolve ahead of `hola` too.
+  Existing apps are recreated on their next `up`; `removeLegacyProjectNetworks`
+  then removes the old `hola-<id>_<net>`. The second layer is
+  `hola-network-names.ts` (`holaNetworkNames`, kept in step with the attach
+  helpers): `createFromDraft` refuses a NEW install whose names would take over,
+  or be taken over by, an installed app's names, a reserved platform alias or
+  another deployment's id (`HOLA_NETWORK_NAME_COLLISION`, 409); restart, promote
+  and rollback only log and write to the job log, so a running app is never
+  failed by it. The validator reserves the platform aliases (service name,
+  `container_name`, `networks.*.aliases`) and the network name `hola`.
 - **Deploy lifecycle is async.** `createFromDraft`/`promote`/`rollback` enqueue a
   job; the actual `docker compose up` runs later in `RealDeploymentService.runLifecycleJob`.
   Per-deploy work (auth provisioning, env injection) belongs there, not at create time.

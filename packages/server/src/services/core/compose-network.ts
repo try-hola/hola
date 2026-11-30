@@ -10,6 +10,7 @@
  */
 
 import { parse, stringify } from 'yaml';
+import { RESERVED_NETWORK_NAMES } from '@hola/shared/compose-validate';
 
 export interface AttachOptions {
   /** Network alias Traefik resolves (the routing service name). */
@@ -102,6 +103,78 @@ export function attachToHolaNetwork(composeYaml: string, opts: AttachOptions): s
   service.networks = serviceNetworks;
 
   return stringify(doc);
+}
+
+/**
+ * Prefix of the Docker network names Hola gives an app's OWN networks (#622).
+ *
+ * Why a prefix at all: Compose adds a container's service name (and
+ * `container_name`) as a DNS alias on every network it joins and cannot omit it
+ * per network, so an ingress container on both its project network and the
+ * shared `hola` network is also known there by its service name, and so is any
+ * other app's container of the same name. When such a container looks up a
+ * sibling by name, Docker's embedded DNS answers from the FIRST network, in
+ * LEXICAL ORDER OF NETWORK NAME, that has the name (measured with Docker 29 /
+ * Compose 2.40; this is NOT documented behaviour, only observed, and
+ * `hola-network-aliases.it.ts` pins it). Compose's default project network is
+ * `hola-<deploymentId>_default`, which sorts AFTER `hola` ('hola' is a prefix of
+ * it), so on a shared host the other app's container used to win.
+ *
+ * `app-` sorts before `hola` whatever follows it ('a' < 'h' decides on the first
+ * character), so an app's own names always resolve to its own containers
+ * first. Nothing else Hola creates for an app sorts before `app-`: the
+ * private-ingress networks are `hola-<id>_hola-ts-*` and hold only the app's own
+ * backend and the companion.
+ */
+export const PROJECT_NETWORK_PREFIX = 'app-';
+
+/** The Docker name of an app's own network `key` (`default` is the implicit one). */
+export function projectNetworkName(deploymentId: string, key: string): string {
+  return key === 'default' ? `${PROJECT_NETWORK_PREFIX}${deploymentId}` : `${PROJECT_NETWORK_PREFIX}${deploymentId}_${key}`;
+}
+
+/**
+ * Give every network Hola creates for this app a name that sorts before the
+ * shared `hola` network (see `PROJECT_NETWORK_PREFIX`): the implicit `default`
+ * network (always declared, so a service that names no network is covered) and
+ * each declared network that Compose would create. Left alone: `external`
+ * networks (not created here, including `hola`), a network the package named
+ * itself with `name:`, and the platform's private-ingress networks.
+ */
+export function isolateProjectNetworks(composeYaml: string, deploymentId: string): string {
+  const doc = (parse(composeYaml) ?? {}) as ComposeDoc;
+  const services = doc.services;
+  if (!services || typeof services !== 'object' || Object.keys(services).length === 0) return composeYaml;
+
+  const networks = (doc.networks && typeof doc.networks === 'object' ? doc.networks : {}) as Record<string, unknown>;
+  if (!('default' in networks)) networks.default = {};
+  for (const key of Object.keys(networks)) {
+    if (key === 'hola' || RESERVED_NETWORK_NAMES.has(key)) continue;
+    const def = networks[key] ?? {};
+    if (typeof def !== 'object' || Array.isArray(def)) continue;
+    const d = def as Record<string, unknown>;
+    if (d.external !== undefined && d.external !== false) continue;
+    if (d.name !== undefined) continue;
+    networks[key] = { ...d, name: projectNetworkName(deploymentId, key) };
+  }
+  doc.networks = networks;
+  return stringify(doc);
+}
+
+/**
+ * The Docker names the networks `isolateProjectNetworks` renamed used to have
+ * (`<project>_<key>`), read from the materialized compose. They are orphaned
+ * once an app that predates the rename is brought up again: Compose creates the
+ * new network and never removes the old one, so the caller removes them.
+ */
+export function legacyProjectNetworkNames(composeYaml: string, deploymentId: string, projectName: string): string[] {
+  const doc = (parse(composeYaml) ?? {}) as ComposeDoc;
+  const out: string[] = [];
+  for (const [key, def] of Object.entries(doc.networks ?? {})) {
+    const name = def && typeof def === 'object' ? (def as Record<string, unknown>).name : undefined;
+    if (name === projectNetworkName(deploymentId, key)) out.push(`${projectName}_${key}`);
+  }
+  return out;
 }
 
 /**
