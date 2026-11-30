@@ -75,7 +75,7 @@ describe.skipIf(!dockerOk)('Smoke: full workflow + restart recovery (real Docker
       const ids = await sh(`docker ps -aq --filter "label=com.docker.compose.project=${project}"`);
       const list = ids.stdout.trim().split('\n').filter(Boolean);
       if (list.length) await sh(`docker rm -fv ${list.join(' ')}`);
-      const nets = await sh(`docker network ls -q --filter "name=${project}_default"`);
+      const nets = await sh(`docker network ls -q --filter "label=com.docker.compose.project=${project}"`);
       const netList = nets.stdout.trim().split('\n').filter(Boolean);
       if (netList.length) await sh(`docker network rm ${netList.join(' ')}`);
     }
@@ -95,7 +95,8 @@ describe.skipIf(!dockerOk)('Smoke: full workflow + restart recovery (real Docker
       expect(report.ok).toBe(true);
 
       const created = await sys.deployments.createFromDraft({ draftId, name: 'smoke' });
-      projects.push(`hola-${created.deploymentId.slice(0, 12)}`);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      projects.push((sys.deployments as any).projectName(created.deploymentId));
       expect((await waitForJob(sys.jobs, created.jobId!, 120_000)).status).toBe('completed');
 
       // Detail/list/history are consistent from one state source.

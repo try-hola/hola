@@ -148,7 +148,7 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
     for (const project of allProjects) {
       const containers = await sh(`docker ps -aq --filter "label=com.docker.compose.project=${project}"`);
       expect(containers.stdout.trim()).toBe('');
-      const nets = await sh(`docker network ls -q --filter "name=${project}_default"`);
+      const nets = await sh(`docker network ls -q --filter "label=com.docker.compose.project=${project}"`);
       expect(nets.stdout.trim()).toBe('');
     }
   });
@@ -165,7 +165,7 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
       const ids = await sh(`docker ps -aq --filter "label=com.docker.compose.project=${project}"`);
       const list = ids.stdout.trim().split('\n').filter(Boolean);
       if (list.length) await sh(`docker rm -fv ${list.join(' ')}`);
-      const nets = await sh(`docker network ls -q --filter "name=${project}_default"`);
+      const nets = await sh(`docker network ls -q --filter "label=com.docker.compose.project=${project}"`);
       const netList = nets.stdout.trim().split('\n').filter(Boolean);
       if (netList.length) await sh(`docker network rm ${netList.join(' ')}`);
     }
@@ -206,8 +206,8 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
         draftId: await finalizedFixtureDraft(drafts),
         name: 'fixture',
       });
-      const shortId = created.deploymentId.slice(0, 12);
-      const project = `hola-${shortId}`;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const project: string = (deployments as any).projectName(created.deploymentId);
       projects.push(project);
       allProjects.push(project);
 
@@ -235,7 +235,7 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
       expect(published).toHaveLength(0);
 
       // --- Isolated network membership with the routing alias --------------
-      const expectedAlias = `fixture-${shortId}`;
+      const expectedAlias = created.deploymentId;
       const netsJson = await inspect(cid, '{{json .NetworkSettings.Networks}}');
       const nets = JSON.parse(netsJson) as Record<string, { Aliases?: string[] }>;
       expect(Object.keys(nets)).toContain('hola');

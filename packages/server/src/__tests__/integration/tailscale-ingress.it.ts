@@ -29,6 +29,7 @@ import { RealDatabaseService } from '../../services/core/database';
 import { RealLoggingService } from '../../services/core/logging';
 import { RealJobService } from '../../services/core/jobs';
 import { RealDockerService } from '../../services/core/docker';
+import { projectNetworkName } from '../../services/core/compose-network';
 
 const execAsync = promisify(exec);
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
@@ -99,7 +100,9 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
       const ids = await sh(`docker ps -aq --filter "label=com.docker.compose.project=${project}"`);
       const list = ids.stdout.trim().split('\n').filter(Boolean);
       if (list.length) await sh(`docker rm -fv ${list.join(' ')}`);
-      for (const n of ['default', 'hola-ts-backend', 'hola-ts-egress']) await sh(`docker network rm ${project}_${n}`);
+      const nets = await sh(`docker network ls -q --filter "label=com.docker.compose.project=${project}"`);
+      const netList = nets.stdout.trim().split('\n').filter(Boolean);
+      if (netList.length) await sh(`docker network rm ${netList.join(' ')}`);
       await sh(`docker volume rm ${project}_hola-ts-state`);
     }
     await sh(`docker rm -f ${OTHER}`);
@@ -143,6 +146,7 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
     const created = await deployments.createFromDraft({ draftId, name: 'fixture', options: { autoStart: false } });
     const id = created.deploymentId;
     project = `hola-${id}`;
+    const appNet = projectNetworkName(id, 'default');
     // The PUT route refuses a first enable without a credential, so write the setting onto the record directly.
     const rec = (deployments as any).deployments.get(id);
     rec.tailscaleIngress = {
@@ -180,9 +184,12 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
 
     // The web container still sits on hola and default (and now the backend network).
     const webNets = Object.keys(JSON.parse((await sh(`docker inspect -f '{{json .NetworkSettings.Networks}}' ${web}`)).stdout)).sort();
-    expect(webNets).toContain('hola');
-    expect(webNets).toContain(`${project}_default`);
-    expect(webNets).toContain(`${project}_hola-ts-backend`);
+    // Exactly these three: the app's own network (#626 names it `app-<id>`; the companion's networks keep
+    // `<project>_hola-ts-*`), the shared routing network, and the backend network it shares with the companion.
+    expect(webNets).toEqual([appNet, 'hola', `${project}_hola-ts-backend`].sort());
+    // The companion shares NO network with the rest of the app except that backend one.
+    expect(nets.filter((n) => webNets.includes(n))).toEqual([`${project}_hola-ts-backend`]);
+    expect(Object.keys(JSON.parse((await sh(`docker inspect -f '{{json .NetworkSettings.Networks}}' ${await cid(project, 'db')}`)).stdout))).toEqual([appNet]);
 
     // Unauthenticated status via the real driver.
     const status = await deployments.getTailscaleIngress(id, { refresh: true });
@@ -193,7 +200,7 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
     expect(await nc('hola-ts-backend', 8080)).toBe(true);
     // db is on the project's default network only: unresolvable and unreachable from the companion.
     expect(await nc('db', 5432)).toBe(false);
-    const dbIp = (await sh(`docker inspect -f '{{(index .NetworkSettings.Networks "${project}_default").IPAddress}}' ${await cid(project, 'db')}`)).stdout.trim();
+    const dbIp = (await sh(`docker inspect -f '{{(index .NetworkSettings.Networks "${appNet}").IPAddress}}' ${await cid(project, 'db')}`)).stdout.trim();
     expect(dbIp).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
     expect(await nc(dbIp, 5432)).toBe(false);
     // another project's container on the hola network
@@ -235,9 +242,8 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
     const netsOf = async (service: string) =>
       Object.keys(JSON.parse((await sh(`docker inspect -f '{{json .NetworkSettings.Networks}}' ${await cid(project, service)}`)).stdout)).sort();
     const webNets = await netsOf('web');
-    expect(webNets).not.toContain('hola');
-    expect(webNets).toContain(`${project}_default`);
-    expect(webNets).toContain(`${project}_hola-ts-backend`);
+    // Off `hola`: only the app's own network (#626 name) and the backend network shared with the companion.
+    expect(webNets).toEqual([projectNetworkName(id, 'default'), `${project}_hola-ts-backend`].sort());
     const dynamicYml = join(dataRoot, 'runtime', 'traefik', 'dynamic.yml');
     const routed = async () => (existsSync(dynamicYml) ? (await readFile(dynamicYml, 'utf8')).includes(id) : false);
     expect(await routed()).toBe(false);
