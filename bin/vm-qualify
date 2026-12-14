@@ -26,9 +26,12 @@
 # SKIP, so a run without the CA can never qualify a candidate. A teardown outcome is
 # recorded but never changes the verdict. Unresolved access is a blocker, not a pass.
 #
-# Exit codes: 0 QUALIFIED, 1 NOT QUALIFIED, 3 blocked (a PROXMOX_*/VM_TEMPLATE_ID
-# prerequisite is missing: nothing ran, the report says why). --dry-run fakes every step
-# (no VM, no network), still emits the full catalogue, and is for harness checks only.
+# Exit codes: 0 QUALIFIED, 1 NOT QUALIFIED, 3 blocked before any VM exists (nothing ran,
+# the report's blockedReason says why): a PROXMOX_*/VM_TEMPLATE_ID prerequisite is missing;
+# trusted TLS was requested (VM_TRUSTED_TLS=1) but there is no test CA; or the candidate
+# tag is not on origin, or origin could not be asked (git ls-remote, so a clone without
+# local tags is not blocked). --dry-run fakes every step (no VM, no network, none of
+# these checks), still emits the full catalogue, and is for harness checks only.
 #
 # Output: STDOUT is the per-case line and the verdict. STDERR is the [vm] trace.
 # FILES: logs/vm-qualify/<phase>/... and the report (default logs/vm-qualify/report.json),
@@ -56,8 +59,11 @@ source "$BIN_DIR/lib/qualify-report.sh"
 FRESH_CASES=(create ssh bootstrap stack-health authentik-ready trusted-tls browser-login catalog-browse install reach stop start restart stack-restart post-stack-restart-reach uninstall)
 UPDATE_CASES=(from-bootstrap trusted-tls from-install seed-sentinels update post-update-health post-update-reach data-preserved env-preserved acme-preserved deployment-preserved)
 # .env keys the installer legitimately rewrites on an update (FR-017a); anything else must
-# keep its value, and a blank value that gets filled is the installer's ensure_secret.
+# keep its value. The one other exception, a blank value filled by the installer's
+# ensure_secret, is limited to the keys INSTALL_SH itself passes to ensure_secret
+# (q_installer_keys), so the list cannot drift from the installer.
 ENV_INSTALLER_MANAGED=(COMPOSE_FILE COMPOSE_PROFILES HOLA_AUTHENTIK_PUBLIC_URL)
+INSTALL_SH=packages/compose/scripts/install.sh   # repo-relative; the VM runs it as scripts/install.sh
 
 # --- result recording --------------------------------------------------------
 Q_REASON=""; Q_QUIET=0; Q_QFAIL=""; Q_ABORTED=0
@@ -437,17 +443,43 @@ q_update() {
     bun --cwd "$ROOT_DIR/packages/cli" src/index.ts update --host "$ALIAS" --ref "$CANDIDATE" --no-self-update --keep-auth-mode \
     > "$LOG_DIR/$UPD_DIR/update.log" 2>&1 || { Q_REASON="hola update --ref $CANDIDATE failed (see logs/vm-qualify/$UPD_DIR/update.log)"; return 1; }
 }
-# q_env_diff <before> <after> — prints one line per VIOLATION (key name only, never a value).
+# q_ensure_secret_keys < install.sh — the keys the installer fills via ensure_secret, one
+# per line, sorted. Only real calls count: not the function definition, not a comment.
+q_ensure_secret_keys() {
+  awk '{ sub(/^[ \t]+/, "") } /^ensure_secret[ \t]+[A-Za-z_][A-Za-z0-9_]*([ \t;]|$)/ { k = $2; sub(/;.*/, "", k); print k }' | sort -u
+}
+# q_installer_keys — sets Q_ENSURE_KEYS (space-separated) and Q_ENSURE_FROM from INSTALL_SH
+# at the candidate tag when this clone has it, else from the working tree (the harness's own
+# checkout). Fails when neither yields a key, so the exemption is never silently empty.
+Q_ENSURE_KEYS=""; Q_ENSURE_FROM=""
+q_installer_keys() {
+  local text=""
+  Q_ENSURE_KEYS=""; Q_ENSURE_FROM=""
+  if [[ -n "${CANDIDATE:-}" ]] && text=$(git -C "$ROOT_DIR" show "refs/tags/$CANDIDATE:$INSTALL_SH" 2>/dev/null) && [[ -n "$text" ]]; then
+    Q_ENSURE_FROM="$INSTALL_SH at $CANDIDATE"
+  elif [[ -r "$ROOT_DIR/$INSTALL_SH" ]]; then
+    text=$(<"$ROOT_DIR/$INSTALL_SH"); Q_ENSURE_FROM="$INSTALL_SH (working tree)"
+  else
+    return 1
+  fi
+  Q_ENSURE_KEYS=$(q_ensure_secret_keys <<<"$text" | paste -sd' ' -)
+  [[ -n "$Q_ENSURE_KEYS" ]]
+}
+# q_env_diff <before> <after> [ensure-secret-keys] — prints one line per VIOLATION (key name
+# only, never a value). The optional third argument is the space-separated ensure_secret key
+# list; without it the list is derived from the installer (q_installer_keys).
 # Every pre-existing key must keep its value, except (FR-017a):
-#   * a blank value the installer filled (ensure_secret);
+#   * a blank value the installer filled, for a key install.sh fills via ensure_secret;
 #   * an installer-managed key, which may change only to its installer-computed value and
 #     is never removed: HOLA_AUTHENTIK_PUBLIC_URL is https://<HOLA_AUTHENTIK_DOMAIN>
 #     (install.sh's default domain auth.local.hola), COMPOSE_PROFILES keeps every profile it
 #     had (bar authentik-ldap, which install.sh stages out until its token exists), and
 #     COMPOSE_FILE is the candidate's own overlay set, so only its presence is checked.
 q_env_diff() {
-  local managed; managed=" ${ENV_INSTALLER_MANAGED[*]} "
-  awk -v managed="$managed" '
+  local managed ensure; managed=" ${ENV_INSTALLER_MANAGED[*]} "
+  if (( $# >= 3 )); then ensure=$3; else q_installer_keys || true; ensure=$Q_ENSURE_KEYS; fi
+  ensure=" $ensure "
+  awk -v managed="$managed" -v ensure="$ensure" '
     function parse(line,   k) { sub(/\r$/, "", line); if (line !~ /^[A-Za-z_][A-Za-z0-9_]*=/) return ""; k = line; sub(/=.*/, "", k); return k }
     function trim(s) { gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", s); return s }
     FILENAME == ARGV[1] { k = parse($0); if (k != "") { v = $0; sub(/^[^=]*=/, "", v); b[k] = v } next }
@@ -468,7 +500,7 @@ q_env_diff() {
           continue
         }
         if (a[k] == bv) continue
-        if (bv == "") continue
+        if (bv == "" && index(ensure, " " k " ")) continue
         print k " changed"
       }
     }' "$1" "$2" | sort
@@ -490,8 +522,10 @@ q_env_preserved() {
   local after="$LOG_DIR/$UPD_DIR/env.after" bad
   at_ssh 'cat /opt/hola/.env' > "$after" || { Q_REASON="could not read /opt/hola/.env after update"; return 1; }
   chmod 600 "$after"
-  bad=$(q_env_diff "$LOG_DIR/$UPD_DIR/env.before" "$after" | paste -sd, - || true)
+  q_installer_keys || { Q_REASON="could not derive the ensure_secret keys from $INSTALL_SH"; return 1; }
+  bad=$(q_env_diff "$LOG_DIR/$UPD_DIR/env.before" "$after" "$Q_ENSURE_KEYS" | paste -sd, - || true)
   [[ -z "$bad" ]] || { Q_REASON="operator values changed by the update: $bad"; return 1; }
+  Q_REASON="every pre-existing key kept (blank fills allowed only for ensure_secret keys in $Q_ENSURE_FROM)"
 }
 q_acme_preserved() {
   if is_dry; then return 0; fi
@@ -551,6 +585,36 @@ run_prerelease_phase() {
   q_teardown_phase
 }
 
+# --- blockers (exit 3: checked before any VM exists) -------------------------------------
+# q_block <reason> — write the blocked report and the verdict line. The caller returns 3.
+q_block() {
+  err "blocked: $1 — nothing ran"
+  qr_blocked "$1" >/dev/null
+  echo "VERDICT: NOT QUALIFIED (blocked: $1)"
+  Q_FINISHED=1
+}
+# q_tls_blocker — prints a reason when trusted TLS was explicitly requested (VM_TRUSTED_TLS=1,
+# from the environment or mcp.env) but tt_enabled is false because the test CA is absent.
+# Unset VM_TRUSTED_TLS keeps the default (trusted when the CA exists, a critical
+# `trusted-tls` SKIP otherwise); VM_TRUSTED_TLS=0 forces untrusted.
+q_tls_blocker() {
+  [[ "${VM_TRUSTED_TLS:-}" == 1 ]] || return 0
+  tt_enabled && return 0
+  printf 'trusted TLS requested (VM_TRUSTED_TLS=1) but no test CA at %s/ca.pem (run bin/vm-test-ca init)' "$CA_DIR"
+}
+# q_tag_blocker — prints a reason unless origin has refs/tags/<candidate>. Asks the REMOTE,
+# so a clone without local tags is not blocked; an unreachable origin is a block, not a pass.
+q_tag_blocker() {
+  local ref="refs/tags/$CANDIDATE" out rc=0
+  out=$(GIT_TERMINAL_PROMPT=0 timeout "${QUALIFY_LS_REMOTE_TIMEOUT:-60}" \
+    git -C "$ROOT_DIR" ls-remote --tags --exit-code origin "$ref" 2>/dev/null) || rc=$?
+  if (( rc == 0 || rc == 2 )); then
+    awk -v r="$ref" '$2 == r { f = 1 } END { exit !f }' <<<"$out" && return 0
+    printf 'candidate tag %s does not exist on origin' "$CANDIDATE"; return 0
+  fi
+  printf 'could not verify candidate tag %s against origin (git ls-remote exit %s)' "$CANDIDATE" "$rc"
+}
+
 # --- main ------------------------------------------------------------------------------
 # An unfinished run (a signal, or a step that crashed the shell, e.g. an unbound variable)
 # tears its VM down AND still writes a report — one that can only be NOT QUALIFIED: the
@@ -604,6 +668,9 @@ qualify_main() {
       Q_FINISHED=1; return 3
     fi
     [[ -n "${PROXMOX_TOKEN_SECRET:-}" ]] && qr_add_secret PROXMOX_TOKEN_SECRET "$PROXMOX_TOKEN_SECRET"
+    local why
+    why=$(q_tls_blocker); [[ -z "$why" ]] || { q_block "$why"; return 3; }
+    why=$(q_tag_blocker); [[ -z "$why" ]] || { q_block "$why"; return 3; }
   fi
   trap q_on_exit EXIT
   tt_mode_line >&2 || true

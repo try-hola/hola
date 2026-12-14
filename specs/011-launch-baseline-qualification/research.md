@@ -76,10 +76,10 @@ All anchors below were verified against `ebe5cfb` on 2026-12-14. Each entry reco
 
   | Control | Endpoint / probe | `present` when |
   |---|---|---|
-  | Branch protection on the default branch | `repos/{r}/branches/{default}/protection` | 200 |
-  | Required status checks | same endpoint, `.required_status_checks.contexts` | non-empty; the names are recorded |
-  | Required reviews | same endpoint, `.required_pull_request_reviews.required_approving_review_count` | ≥1. A value of 0 is recorded as observed 0 → `absent` |
-  | Force-push and deletion blocked | same endpoint | both `enabled:false` |
+  | Branch protection on the default branch | `repos/{r}/branches/{default}/protection`, and `repos/{r}/rules/branches/{default}` (active rulesets) | 200, or at least one active rule |
+  | Required status checks | same endpoints, `.required_status_checks.contexts` / `required_status_checks` rule | non-empty in either; the names are recorded |
+  | Required reviews | same endpoints, `.required_pull_request_reviews.required_approving_review_count` / `pull_request` rule | ≥1 in either. A value of 0 is recorded as observed 0 → `absent` |
+  | Force-push and deletion blocked | same endpoints, `enabled:false` / `non_fast_forward` and `deletion` rules | each blocked by either source |
   | Secret scanning | `repos/{r}` `.security_and_analysis.secret_scanning.status` | `enabled` |
   | Push protection | `repos/{r}` `.security_and_analysis.secret_scanning_push_protection.status` | `enabled` |
   | Dependabot alerts / dependency graph | `repos/{r}/vulnerability-alerts` | 204 |
@@ -88,7 +88,7 @@ All anchors below were verified against `ebe5cfb` on 2026-12-14. Each entry reco
   | SECURITY.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md | `repos/{r}/community/profile` `.files.*` | non-null |
   | Dependency updates | contents `.github/dependabot.yml` or `renovate.json` / `.github/renovate.json` | 200 |
 
-  A 403 or 404 on a settings endpoint that needs admin means `unverifiable`. A 404 on a file probe means `absent`. A 404 on branch protection is ambiguous: it can mean "not protected" or "no access". It is `absent` only if the repository's `permissions.admin` is true, and otherwise `unverifiable`.
+  A 403 or 404 on a settings endpoint that needs admin means `unverifiable`. A 404 on a file probe means `absent`. A 404 on branch protection is ambiguous: it can mean "not protected" or "no access". It is `absent` only if the repository's `permissions.admin` is true, and otherwise `unverifiable`. Branch protection can also come from rulesets, so the family reads both sources: a control is `present` when either shows it, `absent` only when both were read and neither does, and `unverifiable` otherwise (an unreadable rules endpoint never yields `absent`). With no active rules, the output is the classic-only result.
 - **Rationale**: FR-033, FR-034 and SC-006. With the access this session now has, most controls become readable. The tri-state result keeps the check honest for anyone running it without admin.
 - **Alternatives**: The Hangar policy tool referenced in hola#375. It was not available here, and the plan of record calls for "Hangar governance checks". The control list above mirrors what hola#375 enumerates, and the ledger records that the Hangar run itself is still a manual check.
 

@@ -102,6 +102,85 @@ async function fileExists(run: GhRunner, repo: string, paths: string[]): Promise
   return { found: null, probe: paths.map((x) => `repos/${repo}/contents/${x}`).join(' | '), status: last };
 }
 
+interface Rule {
+  type: string;
+  parameters: Record<string, unknown>;
+}
+
+/** One source's verdict on a control: `undefined` when that source could not be read. */
+interface Evidence {
+  present: boolean | undefined;
+  observed: string;
+}
+
+/**
+ * The branch protection family, from BOTH places GitHub keeps it: classic branch protection
+ * (`branches/{b}/protection`) and the rulesets active on the branch (`rules/branches/{b}`,
+ * readable without admin). A control is `present` when either source shows it, `absent` only
+ * when both sources were read and neither does, and `unverifiable` otherwise. When the branch
+ * has no active rules the output is exactly the classic-only result.
+ */
+async function branchProtection(run: GhRunner, repo: string, branch: string, admin: boolean): Promise<Control[]> {
+  const protPath = `repos/${repo}/branches/${branch}/protection`;
+  const rulesPath = `repos/${repo}/rules/branches/${branch}`;
+  const prot = await ghGet(run, protPath);
+  const rulesRes = await ghGet(run, rulesPath);
+
+  // Classic: read (200), known not configured (404 with admin), or unknown.
+  const classicRead = prot.status === 200;
+  const m = missing(prot.status, admin);
+  const classicKnown = classicRead || m.outcome === 'absent';
+  const classic = (present: boolean, observed: string): Evidence => (classicRead ? { present, observed } : { present: classicKnown ? false : undefined, observed: m.observed });
+
+  const rules: Rule[] | null =
+    rulesRes.status === 200 && Array.isArray(rulesRes.body)
+      ? rulesRes.body.map((r) => ({ type: String(obj(r).type ?? ''), parameters: obj(obj(r).parameters) }))
+      : null;
+  const ofType = (t: string) => (rules ?? []).filter((r) => r.type === t);
+  const fromRules = (present: boolean, observed: string): Evidence | null =>
+    rules === null ? { present: undefined, observed: `rulesets: HTTP ${rulesRes.status}` } : rules.length === 0 ? null : { present, observed: `rulesets: ${observed}` };
+  const probe = rules !== null && rules.length === 0 ? protPath : `${protPath} | ${rulesPath}`;
+
+  const decide = (id: ControlId, title: string, c: Evidence, r: Evidence | null): Control => {
+    const rulesKnown = rules !== null;
+    const outcome: Outcome = c.present || r?.present ? 'present' : classicKnown && rulesKnown ? 'absent' : 'unverifiable';
+    return ctl(id, title, outcome, r ? `${c.observed}; ${r.observed}` : c.observed, probe);
+  };
+
+  const p = obj(prot.body);
+  const contexts = (obj(p.required_status_checks).contexts as string[] | undefined) ?? [];
+  const checks = ((obj(p.required_status_checks).checks as { context: string }[] | undefined) ?? []).map((c) => c.context);
+  const names = [...new Set([...contexts, ...checks])];
+  const count = obj(p.required_pull_request_reviews).required_approving_review_count;
+  const reviewCount = typeof count === 'number' ? count : 0;
+  const noForce = obj(p.allow_force_pushes).enabled === false;
+  const noDelete = obj(p.allow_deletions).enabled === false;
+
+  const ruleTypes = [...new Set((rules ?? []).map((r) => r.type))].sort();
+  const ruleChecks = [
+    ...new Set(
+      ofType('required_status_checks').flatMap((r) =>
+        ((r.parameters.required_status_checks as unknown[] | undefined) ?? []).map((c) => obj(c).context).filter((c): c is string => typeof c === 'string'),
+      ),
+    ),
+  ];
+  const ruleReviews = Math.max(0, ...ofType('pull_request').map((r) => (typeof r.parameters.required_approving_review_count === 'number' ? r.parameters.required_approving_review_count : 0)));
+  const ruleNoForce = ofType('non_fast_forward').length > 0;
+  const ruleNoDelete = ofType('deletion').length > 0;
+
+  // Force-push and deletion combine per flag: each may be blocked by either source.
+  const forceC = classic(noForce && noDelete, `allow_force_pushes: ${!noForce}, allow_deletions: ${!noDelete}`);
+  const forceR = fromRules(ruleNoForce && ruleNoDelete, `blocks force-push: ${ruleNoForce}, blocks deletion: ${ruleNoDelete}`);
+  const forceBoth = classicRead && (noForce || ruleNoForce) && (noDelete || ruleNoDelete);
+
+  return [
+    decide('branch-protection', `Branch protection on ${branch}`, classic(true, `protected: ${branch}`), fromRules(ruleTypes.length > 0, ruleTypes.join(', '))),
+    decide('required-checks', 'Required status checks', classic(names.length > 0, names.length > 0 ? names.join(', ') : 'none required'), fromRules(ruleChecks.length > 0, ruleChecks.length > 0 ? ruleChecks.join(', ') : 'none required')),
+    decide('required-reviews', 'Required approving reviews', classic(reviewCount >= 1, `required_approving_review_count: ${reviewCount}`), fromRules(ruleReviews >= 1, `required_approving_review_count: ${ruleReviews}`)),
+    decide('force-push-blocked', 'Force-push and deletion blocked', forceBoth ? { ...forceC, present: true } : forceC, forceR),
+  ];
+}
+
 export async function probeRepo(run: GhRunner, repo: string): Promise<RepoGovernance> {
   const repoRes = await ghGet(run, `repos/${repo}`);
   if (repoRes.status !== 200) throw new Error(`repos/${repo}: HTTP ${repoRes.status}`);
@@ -110,30 +189,7 @@ export async function probeRepo(run: GhRunner, repo: string): Promise<RepoGovern
   const branch = typeof r.default_branch === 'string' ? r.default_branch : 'main';
   const controls: Control[] = [];
 
-  // Branch protection family.
-  const protPath = `repos/${repo}/branches/${branch}/protection`;
-  const prot = await ghGet(run, protPath);
-  if (prot.status === 200) {
-    const p = obj(prot.body);
-    const contexts = (obj(p.required_status_checks).contexts as string[] | undefined) ?? [];
-    const checks = ((obj(p.required_status_checks).checks as { context: string }[] | undefined) ?? []).map((c) => c.context);
-    const names = [...new Set([...contexts, ...checks])];
-    const count = obj(p.required_pull_request_reviews).required_approving_review_count;
-    const reviewCount = typeof count === 'number' ? count : 0;
-    const noForce = obj(p.allow_force_pushes).enabled === false;
-    const noDelete = obj(p.allow_deletions).enabled === false;
-    controls.push(ctl('branch-protection', `Branch protection on ${branch}`, 'present', `protected: ${branch}`, protPath));
-    controls.push(ctl('required-checks', 'Required status checks', names.length > 0 ? 'present' : 'absent', names.length > 0 ? names.join(', ') : 'none required', protPath));
-    controls.push(ctl('required-reviews', 'Required approving reviews', reviewCount >= 1 ? 'present' : 'absent', `required_approving_review_count: ${reviewCount}`, protPath));
-    controls.push(ctl('force-push-blocked', 'Force-push and deletion blocked', noForce && noDelete ? 'present' : 'absent', `allow_force_pushes: ${!noForce}, allow_deletions: ${!noDelete}`, protPath));
-  } else {
-    const m = missing(prot.status, admin);
-    const title = (id: ControlId, t: string) => ctl(id, t, m.outcome, m.observed, protPath);
-    controls.push(title('branch-protection', `Branch protection on ${branch}`));
-    controls.push(title('required-checks', 'Required status checks'));
-    controls.push(title('required-reviews', 'Required approving reviews'));
-    controls.push(title('force-push-blocked', 'Force-push and deletion blocked'));
-  }
+  controls.push(...(await branchProtection(run, repo, branch, admin)));
 
   // Repo security_and_analysis (visible to admins only).
   const sa = obj(r.security_and_analysis);
