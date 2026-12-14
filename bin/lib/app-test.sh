@@ -3,9 +3,10 @@
 #
 # This is the single source of truth for "install one catalog app against an
 # already-bootstrapped Hola server, verify it comes up, optionally exercise its
-# lifecycle, then uninstall it." Both the single-app suite (bin/vm-e2e-suite) and
-# the catalog sweep (bin/vm-catalog-test) source this so they run the EXACT same
-# per-app checks — the catalog sweep is just this test in a loop over the catalog.
+# lifecycle, then uninstall it." The catalog sweep (bin/vm-catalog-test) and the release
+# qualification (bin/vm-qualify) source this so they run the EXACT same per-app checks —
+# the catalog sweep is just this test in a loop over the catalog. (bin/vm-e2e-suite has
+# its own step functions and does not source this file.)
 #
 # It is auth-mode-agnostic: the front-door check accepts the healthy response of
 # any mode — 200 (auth.mode:none / native-oidc apps serve directly) OR a 30x/401

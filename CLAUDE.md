@@ -784,6 +784,9 @@ cover everything. Use them like this:
   runs the whole loop: create VM → `hola bootstrap --host hola-vm-<id>` (the CLI's
   own SSH installer) → verify the stack → `bin/vm-web-check` →
   snapshot-on-fail / destroy-on-pass. Prefer it over hand-stitching the steps.
+- **Release qualification** — `bin/vm-qualify --candidate cli-vX.Y.Z` runs the fresh
+  and update phases on disposable VMs and writes one verdict report; see
+  `docs/MCP_VM_TESTING.md` ("Release qualification") and `docs/release/README.md`.
 - **Deterministic regression suites** — `bin/vm-e2e-suite` asserts the whole
   single-app product flow on a `mode=none` VM. `bin/vm-catalog-test` installs
   **every** catalog app on one Authentik VM and verifies each comes up, using the

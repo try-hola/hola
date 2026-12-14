@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import type { CreateDeploymentFromDraftRequest, CreateDraftRequest, CreateDraftResponse, Draft, ListRestoreCandidatesResponse } from '@hola/shared';
 import { globalCache } from '../../utils/cache';
+import { clickNext as wizardNext } from '../helpers/wizard';
 
 // Restore-on-install (spec 007). Covers quickstart.md scenarios 44-48 (mode
 // "W"): the restore step renders first, changing the choice re-creates the
@@ -99,12 +100,10 @@ function renderWizard(query = '') {
   );
 }
 
-/** Advance one step past Configuration or later, using the pre-advance draft
- *  save as the transition signal. */
-async function clickNext() {
-  const before = draftsApi.update.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: /next/i }));
-  await waitFor(() => expect(draftsApi.update.mock.calls.length).toBeGreaterThan(before));
+/** Advance one step and wait for `expectStep` to render before asserting the pre-advance draft
+ *  save (shared helper, hola#543). */
+async function clickNext(expectStep: string) {
+  await wizardNext({ draftsApi, expectStep });
 }
 
 /** Leave the restore step specifically — there's no draft yet to save, so the
@@ -177,11 +176,11 @@ describe('InstallWizard restore-on-install (spec 007)', () => {
     await waitFor(() => expect(screen.getByText(/Demo \(original\)/)).toBeInTheDocument());
     await leaveRestoreStep(); // restore -> env, creates the draft
 
-    await clickNext(); // env -> compose
-    await clickNext(); // compose -> files
-    await clickNext(); // files -> advanced
-    await clickNext(); // advanced -> validate
-    await clickNext(); // validate -> summary
+    await clickNext('Compose Override'); // env -> compose
+    await clickNext('Additional Files'); // compose -> files
+    await clickNext('Advanced Options'); // files -> advanced
+    await clickNext('Validate & Preflight'); // advanced -> validate
+    await clickNext('Summary & Confirm'); // validate -> summary
 
     await waitFor(() => expect(screen.getByText('Summary & confirm')).toBeInTheDocument());
     expect(screen.getByText(/restores data/i)).toBeInTheDocument();

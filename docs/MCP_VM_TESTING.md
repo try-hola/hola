@@ -263,6 +263,46 @@ VM if any app failed (default: always destroy so reruns stay cheap).
 
 ---
 
+## Release qualification (`bin/vm-qualify`)
+
+`bin/vm-qualify` qualifies a **candidate** release (a `cli-v*` tag) on real disposable VMs
+and emits ONE report and ONE verdict. It reuses the helpers above (`vm-create`,
+`vm-wait-ssh`, `bin/lib/app-test.sh`, `vm-web-check`, the test CA) and is the machine
+the release ledger's evidence links to (`docs/release/README.md`).
+
+```bash
+bin/vm-qualify --candidate cli-v0.11.0-rc.18                 # fresh + update phases
+bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase fresh   # one phase
+bin/vm-qualify --candidate cli-v0.11.0-rc.18 --dry-run       # harness check, no VM
+```
+
+- **fresh**: bootstrap the candidate, core stack health, Authentik ready, trusted TLS,
+  OIDC dashboard login in a headless browser, catalog browse, then install, reach, stop,
+  start, restart, a whole-stack restart, reach again and uninstall of one app
+  (`--app`, default `vaultwarden`).
+- **update**: bootstrap the previous release (`--from`, default `cli-v0.10.0`) with its
+  own downloaded CLI, install the app, seed sentinels (a data-root file; for vaultwarden
+  a real account), `hola update --ref <candidate>`, then require health, reach and that
+  the sentinels, the `.env` values, `acme.json` and the deployment all survived.
+  `--also-from-prerelease` adds a non-critical update from the latest `-rc` tag.
+- **Verdict**: `QUALIFIED` only if at least one critical case exists and every critical
+  case is PASS. A critical FAIL or SKIP is `NOT QUALIFIED`, so a run with **no test CA**
+  (`trusted-tls` is critical in both phases) can never qualify a candidate. Exit codes:
+  0 qualified, 1 not qualified, 3 blocked (a `PROXMOX_*` or `VM_TEMPLATE_ID` variable is
+  missing: the report carries `blockedReason`).
+- **Output**: `logs/vm-qualify/report.json` (schema in
+  `specs/011-launch-baseline-qualification/contracts/qualification-report.schema.json`)
+  and per-phase logs, both scrubbed of known secret values. The VM is destroyed afterwards
+  (`--keep-on-fail` snapshots a failed one); a teardown failure is recorded and never
+  changes the verdict. Commit a verdict-bearing report as
+  `docs/release/qualification/<YYYY-MM-DD>-<candidate>-<verdict>.json`.
+- **Offline checks**: `bash bin/vm-qualify.selftest.sh` and
+  `bash bin/lib/qualify-report.selftest.sh` stub the VM and run in seconds (they run in
+  the `Harness selftests` workflow). The real run is the manual `Qualify` workflow on a
+  self-hosted runner labelled `hola-qualify`.
+
+---
+
 ## Helper command reference
 
 | Command           | What it does                                              | Destructive |

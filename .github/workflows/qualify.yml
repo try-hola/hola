@@ -1,0 +1,122 @@
+# Release qualification (`bin/vm-qualify`): a candidate build on real disposable Proxmox
+# VMs, producing one report and one verdict (spec 011).
+#
+# MANUAL ONLY. It needs Proxmox credentials, a VM template and a self-hosted runner
+# labelled `hola-qualify` that can reach the Proxmox host and the VMs it creates. None of
+# that is available to GitHub-hosted runners, so the `preflight` job checks the secrets
+# first and fails with `blocked: missing <names>`: a run without its prerequisites can
+# never look like a pass.
+#
+# The schedule below is commented out on purpose. Enable it only after the owner has
+# provisioned the runner and a test CA (docs/release/README.md, "Owner-provided
+# infrastructure"); a nightly run that cannot run is noise.
+name: Qualify
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: 'Candidate release tag, e.g. cli-v0.11.0-rc.18'
+        required: true
+        type: string
+      phase:
+        description: 'Which phase to run'
+        required: false
+        default: all
+        type: choice
+        options: [ all, fresh, update ]
+  # schedule:
+  #   - cron: '17 3 * * 1'   # weekly, after the owner provisions the runner
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check prerequisites
+        env:
+          PROXMOX_API_URL: ${{ secrets.PROXMOX_API_URL }}
+          PROXMOX_NODE: ${{ secrets.PROXMOX_NODE }}
+          PROXMOX_TOKEN_ID: ${{ secrets.PROXMOX_TOKEN_ID }}
+          PROXMOX_TOKEN_SECRET: ${{ secrets.PROXMOX_TOKEN_SECRET }}
+          VM_TEMPLATE_ID: ${{ vars.VM_TEMPLATE_ID }}
+        run: |
+          missing=()
+          for v in PROXMOX_API_URL PROXMOX_NODE PROXMOX_TOKEN_ID PROXMOX_TOKEN_SECRET VM_TEMPLATE_ID; do
+            [ -n "${!v}" ] || missing+=("$v")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "### Qualification blocked" >> "$GITHUB_STEP_SUMMARY"
+            echo "blocked: missing ${missing[*]}" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+  qualify:
+    needs: preflight
+    runs-on: [ self-hosted, hola-qualify ]
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Write harness credentials
+        env:
+          PROXMOX_API_URL: ${{ secrets.PROXMOX_API_URL }}
+          PROXMOX_NODE: ${{ secrets.PROXMOX_NODE }}
+          PROXMOX_TOKEN_ID: ${{ secrets.PROXMOX_TOKEN_ID }}
+          PROXMOX_TOKEN_SECRET: ${{ secrets.PROXMOX_TOKEN_SECRET }}
+          VM_TEMPLATE_ID: ${{ vars.VM_TEMPLATE_ID }}
+        run: |
+          umask 077
+          mkdir -p .devcontainer
+          {
+            echo "PROXMOX_API_URL=$PROXMOX_API_URL"
+            echo "PROXMOX_NODE=$PROXMOX_NODE"
+            echo "PROXMOX_TOKEN_ID=$PROXMOX_TOKEN_ID"
+            echo "PROXMOX_TOKEN_SECRET=$PROXMOX_TOKEN_SECRET"
+            echo "VM_TEMPLATE_ID=$VM_TEMPLATE_ID"
+          } > .devcontainer/mcp.env
+
+      - name: Qualify
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          PHASE: ${{ inputs.phase }}
+        run: bin/vm-qualify --candidate "$CANDIDATE" --phase "${PHASE:-all}" --report logs/vm-qualify/report.json
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-report
+          path: logs/vm-qualify/report.json
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-logs
+          path: |
+            logs/vm-qualify/
+            !logs/vm-qualify/report.json
+            !logs/vm-qualify/bin/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Remove harness credentials
+        if: always()
+        run: rm -f .devcontainer/mcp.env

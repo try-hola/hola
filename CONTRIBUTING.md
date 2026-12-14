@@ -74,10 +74,14 @@ bun --cwd packages/server run test:integration
 
 **Required before a release, and for any change to network naming or the compose
 lifecycle:** run `bun --cwd packages/server run test:integration` (at least
-`hola-network-aliases.it.ts`) against a real Docker daemon. No workflow runs
-`*.it.ts`: a job would add roughly four minutes and a Docker image pull to every
-pull request, so it is a manual gate, not a CI one. The CLI release is a `cli-v*`
-tag (`cli-release.yml`); run the gate before tagging.
+`hola-network-aliases.it.ts`) against a real Docker daemon. The `Integration`
+workflow (`.github/workflows/integration.yml`) now runs `*.it.ts` on PRs and
+pushes to `main`, but it is a **non-required** check (it needs a Docker daemon and
+image pulls, and a registry outage must not block merges), so the manual gate
+before tagging still applies. The CLI release is a `cli-v*` tag
+(`cli-release.yml`); run the gate before tagging. Release qualification on real
+VMs (`bin/vm-qualify`), the evidence ledger and the launch baseline are described
+in [`docs/release/README.md`](docs/release/README.md).
 
 Tests are organized by domain under `packages/server/src/__tests__/`
 (`auth/`, `deployments/`, `drafts/`, `jobs/`, `routing/`, `contract/`,

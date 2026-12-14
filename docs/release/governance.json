@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-14T22:10:31.770Z",
+  "checker": {
+    "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps"
+  },
+  "repos": [
+    {
+      "repo": "try-hola/hola",
+      "adminAccess": true,
+      "controls": [
+        {
+          "id": "branch-protection",
+          "title": "Branch protection on main",
+          "outcome": "present",
+          "observed": "protected: main",
+          "probe": "repos/try-hola/hola/branches/main/protection"
+        },
+        {
+          "id": "required-checks",
+          "title": "Required status checks",
+          "outcome": "present",
+          "observed": "build",
+          "probe": "repos/try-hola/hola/branches/main/protection"
+        },
+        {
+          "id": "required-reviews",
+          "title": "Required approving reviews",
+          "outcome": "absent",
+          "observed": "required_approving_review_count: 0",
+          "probe": "repos/try-hola/hola/branches/main/protection"
+        },
+        {
+          "id": "force-push-blocked",
+          "title": "Force-push and deletion blocked",
+          "outcome": "present",
+          "observed": "allow_force_pushes: false, allow_deletions: false",
+          "probe": "repos/try-hola/hola/branches/main/protection"
+        },
+        {
+          "id": "secret-scanning",
+          "title": "Secret scanning",
+          "outcome": "present",
+          "observed": "enabled",
+          "probe": "repos/try-hola/hola .security_and_analysis.secret_scanning.status"
+        },
+        {
+          "id": "push-protection",
+          "title": "Push protection",
+          "outcome": "present",
+          "observed": "enabled",
+          "probe": "repos/try-hola/hola .security_and_analysis.secret_scanning_push_protection.status"
+        },
+        {
+          "id": "dependabot-alerts",
+          "title": "Dependabot alerts",
+          "outcome": "unverifiable",
+          "observed": "HTTP 403 (needs admin access)",
+          "probe": "repos/try-hola/hola/vulnerability-alerts"
+        },
+        {
+          "id": "private-vuln-reporting",
+          "title": "Private vulnerability reporting",
+          "outcome": "absent",
+          "observed": "enabled: false",
+          "probe": "repos/try-hola/hola/private-vulnerability-reporting"
+        },
+        {
+          "id": "codeowners",
+          "title": "CODEOWNERS",
+          "outcome": "present",
+          "observed": ".github/CODEOWNERS",
+          "probe": "repos/try-hola/hola/contents/.github/CODEOWNERS | repos/try-hola/hola/contents/CODEOWNERS | repos/try-hola/hola/contents/docs/CODEOWNERS"
+        },
+        {
+          "id": "security-policy",
+          "title": "Security policy",
+          "outcome": "present",
+          "observed": "SECURITY.md",
+          "probe": "repos/try-hola/hola/contents/SECURITY.md | repos/try-hola/hola/contents/.github/SECURITY.md | repos/try-hola/hola/contents/docs/SECURITY.md"
+        },
+        {
+          "id": "contributing",
+          "title": "CONTRIBUTING",
+          "outcome": "present",
+          "observed": "present in community profile",
+          "probe": "repos/try-hola/hola/community/profile"
+        },
+        {
+          "id": "code-of-conduct",
+          "title": "Code of conduct",
+          "outcome": "absent",
+          "observed": "files.code_of_conduct is null",
+          "probe": "repos/try-hola/hola/community/profile"
+        },
+        {
+          "id": "dependency-updates",
+          "title": "Dependency update automation",
+          "outcome": "present",
+          "observed": ".github/dependabot.yml",
+          "probe": "repos/try-hola/hola/contents/.github/dependabot.yml | repos/try-hola/hola/contents/renovate.json | repos/try-hola/hola/contents/.github/renovate.json"
+        },
+        {
+          "id": "hangar-run",
+          "title": "Hangar governance run",
+          "outcome": "unverifiable",
+          "observed": "not performed by this check",
+          "probe": "n/a (manual)",
+          "note": "Run the Hangar policy check (hola#375) manually and record the result in ledger task 38."
+        }
+      ]
+    },
+    {
+      "repo": "try-hola/apps",
+      "adminAccess": true,
+      "controls": [
+        {
+          "id": "branch-protection",
+          "title": "Branch protection on main",
+          "outcome": "absent",
+          "observed": "HTTP 404 (not configured)",
+          "probe": "repos/try-hola/apps/branches/main/protection"
+        },
+        {
+          "id": "required-checks",
+          "title": "Required status checks",
+          "outcome": "absent",
+          "observed": "HTTP 404 (not configured)",
+          "probe": "repos/try-hola/apps/branches/main/protection"
+        },
+        {
+          "id": "required-reviews",
+          "title": "Required approving reviews",
+          "outcome": "absent",
+          "observed": "HTTP 404 (not configured)",
+          "probe": "repos/try-hola/apps/branches/main/protection"
+        },
+        {
+          "id": "force-push-blocked",
+          "title": "Force-push and deletion blocked",
+          "outcome": "absent",
+          "observed": "HTTP 404 (not configured)",
+          "probe": "repos/try-hola/apps/branches/main/protection"
+        },
+        {
+          "id": "secret-scanning",
+          "title": "Secret scanning",
+          "outcome": "absent",
+          "observed": "disabled",
+          "probe": "repos/try-hola/apps .security_and_analysis.secret_scanning.status"
+        },
+        {
+          "id": "push-protection",
+          "title": "Push protection",
+          "outcome": "absent",
+          "observed": "disabled",
+          "probe": "repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status"
+        },
+        {
+          "id": "dependabot-alerts",
+          "title": "Dependabot alerts",
+          "outcome": "unverifiable",
+          "observed": "HTTP 403 (needs admin access)",
+          "probe": "repos/try-hola/apps/vulnerability-alerts"
+        },
+        {
+          "id": "private-vuln-reporting",
+          "title": "Private vulnerability reporting",
+          "outcome": "absent",
+          "observed": "enabled: false",
+          "probe": "repos/try-hola/apps/private-vulnerability-reporting"
+        },
+        {
+          "id": "codeowners",
+          "title": "CODEOWNERS",
+          "outcome": "absent",
+          "observed": "no CODEOWNERS file",
+          "probe": "repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS"
+        },
+        {
+          "id": "security-policy",
+          "title": "Security policy",
+          "outcome": "absent",
+          "observed": "no SECURITY.md",
+          "probe": "repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md"
+        },
+        {
+          "id": "contributing",
+          "title": "CONTRIBUTING",
+          "outcome": "absent",
+          "observed": "files.contributing is null",
+          "probe": "repos/try-hola/apps/community/profile"
+        },
+        {
+          "id": "code-of-conduct",
+          "title": "Code of conduct",
+          "outcome": "absent",
+          "observed": "files.code_of_conduct is null",
+          "probe": "repos/try-hola/apps/community/profile"
+        },
+        {
+          "id": "dependency-updates",
+          "title": "Dependency update automation",
+          "outcome": "present",
+          "observed": "renovate.json",
+          "probe": "repos/try-hola/apps/contents/.github/dependabot.yml | repos/try-hola/apps/contents/renovate.json | repos/try-hola/apps/contents/.github/renovate.json"
+        },
+        {
+          "id": "hangar-run",
+          "title": "Hangar governance run",
+          "outcome": "unverifiable",
+          "observed": "not performed by this check",
+          "probe": "n/a (manual)",
+          "note": "Run the Hangar policy check (hola#375) manually and record the result in ledger task 38."
+        }
+      ]
+    }
+  ]
+}

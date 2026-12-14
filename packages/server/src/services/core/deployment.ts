@@ -2699,6 +2699,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private readonly tsLastUp = new Map<string, number>();
   private readonly tsRemovalReports = new Map<string, TailscaleRemovalReport>();
   private readonly tsPendingSignedOut = new Map<string, boolean>();
+  /**
+   * Schedules the backup-prepare expiry callback. Overridable in tests so the expiry can be
+   * captured and fired deterministically instead of racing a wall-clock timer (hola#532).
+   */
+  public prepareExpiryScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
+
   /** After-up hook tuning (overridable in tests to avoid real waits). */
   tsPollIntervalMs = 2000;
   tsHookBudgetMs = 60_000;
@@ -5344,7 +5350,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     clearTimeout(this.prepareExpiryTimer);
     const timeout = prepareTimeoutMs();
-    this.prepareExpiryTimer = setTimeout(() => {
+    this.prepareExpiryTimer = this.prepareExpiryScheduler(() => {
       void this.expireOpenPrepareIfStale('the provider never finalized').catch((err) => {
         this.logger.error(
           'Backup prepare expiry failed',
@@ -5402,19 +5408,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // started (which would strand the real provider mid-capture).
     await this.requireConsentedProvider(callerDeploymentId, BACKUP_CONTRACT_REF);
 
-    const participants = await this.backupParticipants();
-    const results = await this.runPostHooks(participants, 'backup');
-
-    // Disarm the expiry: the provider came back, so nothing is stranded. Recorded
-    // even when a postHook failed — the run is over either way, and leaving the
-    // prepare "open" would have the server re-run these same hooks half an hour
-    // later for no reason.
+    // Take ownership of the open prepare BEFORE the postHooks run (hola#532). The expiry timer
+    // and `expireOpenPrepareIfStale` both treat "openSince is set" as "nobody finalized", so
+    // closing it only after the hooks leaves a window in which an expiry that fires mid-finalize
+    // runs the same postHooks a second time. Disarm the timer and persist the cleared state
+    // first, so the prepare is owned exactly once.
     clearTimeout(this.prepareExpiryTimer);
     this.prepareExpiryTimer = undefined;
     await this.brokerState.update((state) => ({
       ...state,
       openSince: undefined,
       openJobId: undefined,
+    }));
+
+    const participants = await this.backupParticipants();
+    const results = await this.runPostHooks(participants, 'backup');
+
+    // Recorded even when a postHook failed — the run is over either way, and the prepare is
+    // already closed, so nothing re-runs these hooks half an hour later for no reason.
+    await this.brokerState.update((state) => ({
+      ...state,
       lastFinalizeAt: new Date().toISOString(),
       lastFinalizeWasExpiry: false,
     }));

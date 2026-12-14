@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import type { CreateDeploymentFromDraftRequest, CreateDraftResponse, Draft } from '@hola/shared';
 import { globalCache } from '../../utils/cache';
+import { clickNext as wizardNext } from '../helpers/wizard';
 
 // #162: an app that declares optional Compose profiles must render them as
 // checkboxes on the summary step (pre-checked per `default`), and the enabled
@@ -81,13 +82,10 @@ async function renderWizard() {
   return utils;
 }
 
-// Advance one step: click Next and wait for handleNext's pre-advance draft
-// save to fire (a reliable per-transition signal that avoids matching the
-// step heading, which the header row duplicates).
-async function clickNext() {
-  const before = draftsApi.update.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: /next/i }));
-  await waitFor(() => expect(draftsApi.update.mock.calls.length).toBeGreaterThan(before));
+/** Advance one step and wait for `expectStep` to render before asserting the pre-advance draft
+ *  save (shared helper, hola#543). */
+async function clickNext(expectStep: string) {
+  await wizardNext({ draftsApi, expectStep });
 }
 
 beforeEach(() => {
@@ -108,11 +106,11 @@ describe('InstallWizard optional Compose profiles (#162)', () => {
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalled());
 
     // Walk from Configuration (0) through to Summary (5): five Next clicks.
-    await clickNext();
-    await clickNext();
-    await clickNext();
-    await clickNext();
-    await clickNext();
+    await clickNext('Compose Override');
+    await clickNext('Additional Files');
+    await clickNext('Advanced Options');
+    await clickNext('Validate & Preflight');
+    await clickNext('Summary & Confirm');
     await waitFor(() => expect(screen.getByText('Optional services')).toBeInTheDocument());
 
     // Both declared profiles render; `metrics` is pre-checked (default), the

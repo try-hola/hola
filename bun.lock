@@ -39,6 +39,17 @@
       "name": "@hola/compose",
       "version": "0.11.0-rc.18",
     },
+    "packages/release": {
+      "name": "@hola/release",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@types/bun": "^1.3.14",
+        "eslint": "^10.5.0",
+        "typescript": "^6.0.3",
+        "typescript-eslint": "^8.61.0",
+      },
+    },
     "packages/sdk": {
       "name": "@hola/sdk",
       "version": "0.11.0-rc.18",
@@ -219,6 +230,8 @@
     "@hola/cli": ["@hola/cli@workspace:packages/cli"],
 
     "@hola/compose": ["@hola/compose@workspace:packages/compose"],
+
+    "@hola/release": ["@hola/release@workspace:packages/release"],
 
     "@hola/sdk": ["@hola/sdk@workspace:packages/sdk"],
 
