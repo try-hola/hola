@@ -815,5 +815,5 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/010-tailscale-ingress/plan.md`
+`specs/011-launch-baseline-qualification/plan.md`
 <!-- SPECKIT END -->

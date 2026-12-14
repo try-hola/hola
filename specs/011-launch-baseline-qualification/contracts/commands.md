@@ -1,0 +1,51 @@
+# Command Contracts — 011
+
+Every command is run from the repository root. Exit codes are part of the contract.
+
+## `packages/release` (`bun run --cwd packages/release <script>`)
+
+| Script | Purpose | Network | Writes | Exit codes |
+|---|---|---|---|---|
+| `ledger check` | Validates `docs/release/ledger.json` (research R3) and that `LEDGER.md` matches `render(ledger.json)` | none | nothing | 0 ok · 1 violations, one per line: `path: rule: message` |
+| `ledger render` | Regenerates `docs/release/LEDGER.md` | none | `LEDGER.md` | 0 · 1 if the ledger is invalid (it refuses to render an invalid ledger) |
+| `baseline generate [--out docs/release]` | Builds `baseline.json` + `BASELINE.md` | git, `gh` (optional), raw.githubusercontent.com (optional) | both files | 0 · 3 shallow or missing refs (message names the `git fetch`) · 1 other error. Unreachable optional sources become `unverified` sections, not failures |
+| `governance check --repo <owner/name>… [--out docs/release/governance.json]` | Read-only control probe (research R7) | `gh api -X GET` only | `governance.json` | 0 · 1 if `gh` is not authenticated (message says so; writes nothing) |
+| `test` | `bun test src` — hermetic | none | nothing | bun test |
+
+Root `package.json` gains `"test:release": "bun --cwd packages/release test"`, and `test` becomes `… && bun run test:cli && bun run test:release`.
+
+## `bin/vm-qualify`
+
+```
+bin/vm-qualify --candidate <cli-vX.Y.Z[-rc.N]> [--from <cli-vX.Y.Z>] [--phase fresh|update|all]
+               [--also-from-prerelease] [--app <id>] [--keep-on-fail] [--report <path>]
+               [--dry-run] [-h]
+```
+
+- Requires the same `.devcontainer/mcp.env` / environment variables as `vm-catalog-test` (`load_env`, `require_vars`).
+- Runs with `HOLA_AUTH_MODE=authentik`. Trusted TLS is used when the test CA exists (`tt_enabled`). Each phase has a critical `trusted-tls` case: `PASS` only when `tt_enabled` and `auth.<base>` verifies against the test CA, `FAIL` when enabled but unverified, `SKIP` (reason `test CA not configured`) otherwise — so a run without the test CA is always NOT QUALIFIED. `browser-login` still runs without it (the report sets `trustedTls:false`), so the remaining cases produce evidence.
+- Writes the report to `--report`, default `logs/vm-qualify/report.json`. Scrubbed logs go to `logs/vm-qualify/<phase>/`.
+- Exit codes: **0** `QUALIFIED` · **1** `NOT QUALIFIED` · **3** blocked before any case (missing var, CA requested but absent, unknown candidate tag). With exit 3, the report is still written with `blockedReason`.
+- `--dry-run` runs every step with fake values (like `vm-e2e-suite`) and produces a report whose verdict is computed normally. Selftests use this mode together with stubs.
+
+## `bin/lib/qualify-report.sh` (sourced)
+
+| Function | Contract |
+|---|---|
+| `qr_init <report-path> <candidate> [from]` | Creates the working files; idempotent per run |
+| `qr_phase <name> <vmid>` | Starts a phase |
+| `qr_case <id> <critical 0/1> <PASS/FAIL/SKIP> <reason> <secs>` | Appends one case (built with `jq --arg`, never string-built) |
+| `qr_not_reached <case-id>…` | Records each listed critical case as `SKIP` with reason `not reached: <id>` |
+| `qr_teardown <action> <detail>` | Records the teardown for the current phase (not a case) |
+| `qr_finish` | Assembles the report and prints the verdict line `VERDICT: QUALIFIED` or `VERDICT: NOT QUALIFIED` |
+| `qr_verdict <report>` | Pure function: prints the verdict computed from the cases |
+| `qr_scrub <file>…` | In-place redaction of known secret values (research R9) |
+
+## Workflows
+
+| Workflow | Trigger | Required? | Must never |
+|---|---|---|---|
+| `ci-bun.yml` | unchanged | yes (`build`) | change |
+| `integration.yml` | PR/push to `main`, dispatch | **no** | pass when Docker is absent |
+| `qualify.yml` | `workflow_dispatch` (`candidate`, `phase`) | no | report success without its secrets: the preflight fails with `blocked: missing …` |
+| `harness-selftest.yml` | unchanged | no | — (picks up `vm-qualify.selftest.sh` automatically) |
