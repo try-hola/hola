@@ -652,6 +652,66 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.grantHistory?.at(-1)?.note).not.toContain('revoked after');
   });
 
+  // ---- A promote racing a grant change (#669) --------------------------------
+  //
+  // `promote` computed the delta before taking any lock, and grant changes took
+  // none: a revoke landing before the answers were recorded was overwritten by
+  // the stale delta, which carried the revoked grant back.
+
+  test('a grant revoked after the upgrade was checked is not carried back: the upgrade asks again', async () => {
+    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] }, 'backrest@2.0.0': { provides: ['backup@1'] } });
+    const created = await install(sys, 'backrest', { grants: ['backup@1'] });
+    await waitForJob(sys.jobs, created.jobId!);
+    const id = created.deploymentId;
+
+    // The revoke lands after the promote's up-front check, before it records anything.
+    const runExclusive = sys.jobs.runExclusive.bind(sys.jobs);
+    sys.jobs.runExclusive = (async <T>(key: string, fn: () => Promise<T>) => {
+      await sys.deployments.revokeGrant(id, 'backup@1', 'admin@example.test');
+      return runExclusive(key, fn);
+    }) as typeof sys.jobs.runExclusive;
+
+    const refused = await rejection(promote(sys, id, 'backrest', '2.0.0'));
+    expect(codeOf(refused)).toBe('GRANT_CONSENT_REQUIRED');
+    expect((refused as Error).message).toContain('changed while this upgrade was being prepared');
+    expect((refused as { details: { unanswered: Array<{ id: string }> } }).details.unanswered.map((g) => g.id)).toEqual(['backup@1']);
+
+    const detail = await sys.deployments.getDeployment(id);
+    expect(detail.version).toBe('1.0.0');
+    expect(detail.contracts?.granted).toBeUndefined();
+    expect(grantFields(await record(sys, id))).toEqual({});
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual(['consented:backup@1', 'revoked:backup@1']);
+  });
+
+  test('a grant revoked while the upgrade records its answers waits, then applies: it stays revoked', async () => {
+    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] }, 'backrest@2.0.0': { provides: ['backup@1'] } });
+    const created = await install(sys, 'backrest', { grants: ['backup@1'] });
+    await waitForJob(sys.jobs, created.jobId!);
+    const id = created.deploymentId;
+
+    // The revoke is issued while the promote is moving the pointer, after it computed its delta.
+    const svc = sys.deployments as unknown as { promoteRelease: (d: string, r: string) => Promise<void> };
+    const promoteRelease = svc.promoteRelease.bind(sys.deployments);
+    let revoking: Promise<{ jobId?: string }> | undefined;
+    svc.promoteRelease = async (d: string, r: string) => {
+      if (!revoking) revoking = sys.deployments.revokeGrant(id, 'backup@1', 'admin@example.test');
+      await new Promise((res) => setTimeout(res, 20));
+      return promoteRelease(d, r);
+    };
+
+    const ok = await promote(sys, id, 'backrest', '2.0.0');
+    expect(revoking).toBeDefined();
+    const revoked = await revoking!;
+    expect((await waitForJob(sys.jobs, ok.jobId!)).status).toBe('completed');
+    if (revoked.jobId) await waitForJob(sys.jobs, revoked.jobId);
+
+    const detail = await sys.deployments.getDeployment(id);
+    expect(detail.version).toBe('2.0.0');
+    expect(detail.contracts?.granted).toBeUndefined();
+    expect(grantFields(await record(sys, id))).toEqual({});
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual(['consented:backup@1', 'carried:backup@1', 'revoked:backup@1']);
+  });
+
   test('a malformed grant snapshot in the job payload is not restored, and the operator is told', async () => {
     const sys = makeSystem({ 'backrest@1.0.0': {}, 'backrest@2.0.0': { provides: ['backup@1'] } });
     const created = await install(sys, 'backrest');

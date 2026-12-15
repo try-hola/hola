@@ -142,7 +142,7 @@ import { rm, chmod } from 'node:fs/promises';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
 import type { JobService, JobContext } from './jobs';
-import { JobCancelledError } from './jobs';
+import { JobCancelledError, DeploymentLocks } from './jobs';
 import type { DockerService } from './docker';
 import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draft';
 import { mergeAppEnv } from './draft';
@@ -1044,6 +1044,32 @@ function mapActionToJobType(action: DeploymentAction): Job['type'] {
  * All authoritative state lives in the `deployments` and `releases` maps so that
  * every route reads and writes the same source of truth.
  */
+/**
+ * Refuse an upgrade whose grant answers do not match its delta (spec 012, US3):
+ * an answer naming a grant the upgrade does not add, or an added grant left
+ * unanswered. `changedSinceRequest`: the delta was recomputed under the grant
+ * lock (#669) after the record changed under the request, which the message says.
+ */
+function assertUpgradeAnswered(deploymentId: string, delta: GrantDelta, request: PromoteRequest, opts: { changedSinceRequest?: boolean } = {}): void {
+  const changed = opts.changedSinceRequest ? ` The deployment's grants changed while this upgrade was being prepared; review them and answer again.` : '';
+  const unknown = unknownAnswers(delta, request);
+  if (unknown.length > 0) {
+    throw new ValidationError(`This upgrade does not add ${unknown.join(', ')}; an answer can only address a grant the upgrade adds.${changed}`, {
+      code: 'GRANT_ANSWER_UNKNOWN',
+      grants: unknown,
+      delta,
+    });
+  }
+  const unanswered = unansweredAdded(delta, request);
+  if (unanswered.length > 0) {
+    throw new ConflictError(
+      `Upgrading ${deploymentId} adds privileges that need an answer: ${unanswered.map((g) => g.id).join(', ')}. ` +
+        `Consent or decline each one (wizard, or --grant/--decline-grant/--accept-elevated/--decline-elevated on the CLI).${changed}`,
+      { code: 'GRANT_CONSENT_REQUIRED', delta, unanswered },
+    );
+  }
+}
+
 abstract class InMemoryDeploymentService implements DeploymentService {
   protected logger = getLogger().child({ service: 'DeploymentService' });
   protected deployments = new Map<string, EnhancedDeploymentDetail>();
@@ -1059,6 +1085,21 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * process. Never reassigned outside tests.
    */
   contractTable: readonly ContractDefinition[] = CONTRACTS;
+
+  /**
+   * Serializes every change to a deployment's grants (#669): `addGrants`,
+   * `revokeGrant`, and the part of `promote` that computes the upgrade's grant
+   * delta, moves the pointer and records the answers. Without it a revoke that
+   * landed between a promote's delta and its record was overwritten — the
+   * stale delta re-granted the revoked grant as `carried`.
+   *
+   * Separate from the lifecycle lock on purpose: that one is held by a running
+   * job for as long as a pull or an `up` takes, and an operator's revoke must
+   * not wait behind it. Lock order is lifecycle, then grants (`promote`); a
+   * grant change never takes the lifecycle lock (it only enqueues a restart),
+   * so the two cannot deadlock.
+   */
+  private readonly grantLocks = new DeploymentLocks();
 
   constructor(protected jobService: JobService) {}
 
@@ -2129,23 +2170,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // drops. An added grant must be answered — consented or declined — before
     // anything is staged; nothing is silently gained or lost.
     const target = { provides: artifacts?.manifest.provides, security: artifacts?.manifest.security, ingressService: artifacts?.manifest.ingressService ?? app };
-    const grantDelta = computeGrantDelta(deployment, target);
-    const unknown = unknownAnswers(grantDelta, request);
-    if (unknown.length > 0) {
-      throw new ValidationError(`This upgrade does not add ${unknown.join(', ')}; an answer can only address a grant the upgrade adds.`, {
-        code: 'GRANT_ANSWER_UNKNOWN',
-        grants: unknown,
-        delta: grantDelta,
-      });
-    }
-    const unanswered = unansweredAdded(grantDelta, request);
-    if (unanswered.length > 0) {
-      throw new ConflictError(
-        `Upgrading ${deploymentId} adds privileges that need an answer: ${unanswered.map((g) => g.id).join(', ')}. ` +
-          `Consent or decline each one (wizard, or --grant/--decline-grant/--accept-elevated/--decline-elevated on the CLI).`,
-        { code: 'GRANT_CONSENT_REQUIRED', delta: grantDelta, unanswered },
-      );
-    }
+    // Checked here so the common case fails before anything is staged, and
+    // again under the grant lock right before it is recorded (#669).
+    assertUpgradeAnswered(deploymentId, computeGrantDelta(deployment, target), request);
 
     this.releases.set(releaseId, release);
 
@@ -2209,40 +2236,51 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         }
       }
 
-      // What a deploy job that fails before `up` must put back (spec 014
-      // FR-003, #647): the release being left, the rollback pointer as it
-      // stood before this promote, and the grants held before its answers are
-      // recorded (spec 012). Read under the lock, right before the move — and
-      // copied, because `before` is the live record the next lines mutate.
-      const before = this.requireDeployment(deploymentId);
-      const revertBase =
-        before.currentReleaseId && before.currentReleaseId !== releaseId
-          ? {
-              revertToReleaseId: before.currentReleaseId,
-              revertPreviousReleaseId: before.previousReleaseId ?? null,
-              held: captureGrantState(before),
-              historyStart: before.grantHistory?.length ?? 0,
-            }
-          : undefined;
+      // Grants are changed by one caller at a time (#669): the delta is
+      // computed from the record as it stands NOW, under the grant lock, and
+      // recorded before the lock is let go. A grant added or revoked since the
+      // check above is part of this delta, and the answers must still cover it
+      // (a revoked grant the target needs is asked for again rather than
+      // carried back); one that arrives while this runs waits and applies after.
+      return this.grantLocks.runExclusive(deploymentId, async () => {
+        const grantDelta = computeGrantDelta(this.requireDeployment(deploymentId), target);
+        assertUpgradeAnswered(deploymentId, grantDelta, request, { changedSinceRequest: true });
 
-      // Atomically switch the active release to the new one.
-      await this.promoteRelease(deploymentId, releaseId);
+        // What a deploy job that fails before `up` must put back (spec 014
+        // FR-003, #647): the release being left, the rollback pointer as it
+        // stood before this promote, and the grants held before its answers are
+        // recorded (spec 012). Read under the lock, right before the move — and
+        // copied, because `before` is the live record the next lines mutate.
+        const before = this.requireDeployment(deploymentId);
+        const revertBase =
+          before.currentReleaseId && before.currentReleaseId !== releaseId
+            ? {
+                revertToReleaseId: before.currentReleaseId,
+                revertPreviousReleaseId: before.previousReleaseId ?? null,
+                held: captureGrantState(before),
+                historyStart: before.grantHistory?.length ?? 0,
+              }
+            : undefined;
 
-      // Record the answered delta on the install (spec 012, US3) — after the
-      // switch, so a promote that fails earlier leaves the grants untouched.
-      // A deploy job that fails before `up` undoes it (`revertUnstartedPromote`).
-      const historyMark = await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
-      const revert: PromoteRevert | undefined = revertBase && {
-        revertToReleaseId: revertBase.revertToReleaseId,
-        revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
-        revertGrants: { held: revertBase.held, historyStart: revertBase.historyStart, historyMark },
-      };
+        // Atomically switch the active release to the new one.
+        await this.promoteRelease(deploymentId, releaseId);
 
-      // Sync the deployment's catalog-derived display fields to the promoted
-      // release (see `syncReleaseDisplayFields`).
-      await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
+        // Record the answered delta on the install (spec 012, US3) — after the
+        // switch, so a promote that fails earlier leaves the grants untouched.
+        // A deploy job that fails before `up` undoes it (`revertUnstartedPromote`).
+        const historyMark = await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
+        const revert: PromoteRevert | undefined = revertBase && {
+          revertToReleaseId: revertBase.revertToReleaseId,
+          revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
+          revertGrants: { held: revertBase.held, historyStart: revertBase.historyStart, historyMark },
+        };
 
-      return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert);
+        // Sync the deployment's catalog-derived display fields to the promoted
+        // release (see `syncReleaseDisplayFields`).
+        await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
+
+        return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert);
+      });
     });
 
     return { deploymentId, releaseId, jobId };
@@ -2316,6 +2354,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    */
   async addGrants(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse> {
     await this.ensureLoaded();
+    this.requireDeployment(deploymentId);
+    return this.grantLocks.runExclusive(deploymentId, () => this.addGrantsLocked(deploymentId, request, principal));
+  }
+
+  private async addGrantsLocked(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse> {
     const deployment = this.requireDeployment(deploymentId);
     const target = await this.readActiveDeclaration(deployment);
     const grants = [...new Set(request.grants ?? [])];
@@ -2392,6 +2435,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    */
   async revokeGrant(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse> {
     await this.ensureLoaded();
+    this.requireDeployment(deploymentId);
+    return this.grantLocks.runExclusive(deploymentId, () => this.revokeGrantLocked(deploymentId, grantId, principal));
+  }
+
+  private async revokeGrantLocked(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse> {
     const deployment = this.requireDeployment(deploymentId);
     const at = new Date().toISOString();
     const releaseId = deployment.currentReleaseId;
