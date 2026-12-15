@@ -15,7 +15,7 @@ import {
   type ReleaseVerifier,
 } from '../../lib/release-verify';
 
-import { evaluateHostPreflight, formatCheckProblems, hostRequirementsProbe } from '../../lib/host-preflight';
+import { evaluateHostPreflight, formatCheckProblems, hostRequirementsProbe, publishedPorts } from '../../lib/host-preflight';
 import { remoteFailureMessage } from '../../lib/remote-failure';
 import { credentialsDir } from '../../lib/saved-credentials';
 import { systemRunner, type Runner } from '../../lib/runner';
@@ -266,7 +266,7 @@ export async function runBootstrap(
       `[ -f ${qEnvPath} ] && echo existing_env=present || echo existing_env=absent; ` +
       "docker volume ls -q 2>/dev/null | grep -qE '^hola(_|-)' && echo existing_vol=present || echo existing_vol=absent; " +
       // Host requirements (spec 016): memory, disk, arch, OS, ports 80/443.
-      hostRequirementsProbe(qdir);
+      hostRequirementsProbe(qdir, Object.values(publishedPorts(config)));
     if (opts.dryRun) {
       await ssh('Preflight host', probe);
       // Can't probe under --dry-run, so surface the reset step only when the
@@ -314,6 +314,7 @@ export async function runBootstrap(
         authMode: config.HOLA_AUTH_MODE === 'authentik' ? 'sso' : 'none',
         freshInstall: !existing,
         dir,
+        ports: publishedPorts(config),
       });
       const problems = formatCheckProblems(requirements);
       if (problems.length) out(problems.join('\n'));

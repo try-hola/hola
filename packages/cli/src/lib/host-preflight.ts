@@ -25,7 +25,9 @@ const KIB_PER_GIB = 1024 * 1024;
  * degrades to `unknown` rather than failing the probe.
  * `dir` must already be shell-quoted.
  */
-export function hostRequirementsProbe(qdir: string): string {
+export function hostRequirementsProbe(qdir: string, ports: readonly number[] = [80, 443]): string {
+  // Only integers reach the shell (they come from .env, which is operator text).
+  const portList = ports.filter((p) => Number.isInteger(p) && p > 0 && p < 65536).join(' ') || '80 443';
   return [
     "m=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null); echo \"mem_kb=${m:-unknown}\"",
     // Free space on the nearest existing ancestor of the install dir.
@@ -33,7 +35,7 @@ export function hostRequirementsProbe(qdir: string): string {
       "f=$(df -Pk \"$d\" 2>/dev/null | awk 'NR==2{print $4}'); echo \"disk_kb=${f:-unknown}\"",
     'echo "arch=$(uname -m 2>/dev/null || echo unknown)"',
     "o=$(. /etc/os-release 2>/dev/null && echo \"$ID-$VERSION_ID\"); echo \"os=${o:-unknown}\"",
-    'for p in 80 443; do if command -v ss >/dev/null 2>&1; then ' +
+    `for p in ${portList}; do if command -v ss >/dev/null 2>&1; then ` +
       "if [ -n \"$(ss -Hltn \"sport = :$p\" 2>/dev/null)\" ]; then echo \"port$p=busy\"; else echo \"port$p=free\"; fi; " +
       'else echo "port$p=unknown"; fi; done',
     "i=$(hostname -I 2>/dev/null | awk '{print $1}'); echo \"ip=${i:-unknown}\"",
@@ -59,6 +61,22 @@ export interface HostPreflightOptions {
   freshInstall: boolean;
   /** Install dir, for messages. */
   dir: string;
+  /**
+   * Host ports the proxy will publish (TRAEFIK_HTTP_PORT / TRAEFIK_HTTPS_PORT,
+   * default 80/443). Only these must be free.
+   */
+  ports?: { http: number; https: number };
+}
+
+/** The host ports a config publishes the proxy on (docker-compose.yml defaults 80/443). */
+export function publishedPorts(config: Record<string, string | undefined>): { http: number; https: number } {
+  const port = (v: string | undefined, dflt: number) => {
+    const t = v?.trim();
+    if (!t || !/^\d+$/.test(t)) return dflt;
+    const n = Number(t);
+    return n > 0 && n < 65536 ? n : dflt;
+  };
+  return { http: port(config.TRAEFIK_HTTP_PORT, 80), https: port(config.TRAEFIK_HTTPS_PORT, 443) };
 }
 
 function kib(v: string | undefined): number | null {
@@ -181,16 +199,17 @@ export function evaluateHostPreflight(probe: HostProbe, opts: HostPreflightOptio
     results.push({ name: 'CPU architecture', status: 'pass', detail: arch });
   }
 
-  // Ports 80/443 (fresh install only).
+  // The proxy's host ports (fresh install only; 80/443 unless configured).
   if (opts.freshInstall) {
-    for (const port of ['80', '443'] as const) {
+    const ports = opts.ports ?? { http: 80, https: 443 };
+    for (const port of [...new Set([ports.http, ports.https])]) {
       const v = probe[`port${port}`];
       if (v === 'busy') {
         results.push({
           name: `Port ${port}`,
           status: 'fail',
           detail: 'already in use on the host',
-          action: `Stop whatever listens on ${port} (sudo ss -ltnp 'sport = :${port}' shows it); Hola's proxy needs it`,
+          action: `Stop whatever listens on ${port} (sudo ss -ltnp 'sport = :${port}' shows it), or publish Hola's proxy on another port with TRAEFIK_HTTP_PORT / TRAEFIK_HTTPS_PORT`,
         });
       } else if (v === 'free') {
         results.push({ name: `Port ${port}`, status: 'pass' });

@@ -252,6 +252,25 @@ describe('hola bootstrap', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('checks the ports the config publishes on, not 80/443 (review of spec 016)', async () => {
+    // 80/443 are taken by something else; the operator moved Hola's proxy off them.
+    const probeOut = OK_PREFLIGHT + `mem_kb=${8 * 1024 * 1024}\ndisk_kb=${50 * 1024 * 1024}\narch=x86_64\nport80=busy\nport443=busy\nport8080=free\nport8443=free\n`;
+    const tmp = await mkdtemp(join(tmpdir(), 'hola-boot-ports-'));
+    const envPath = join(tmp, '.env');
+    await writeFile(envPath, 'HOLA_DOMAIN=apps.example.com\nHOLA_AUTH_MODE=none\nHOLA_API_KEY=pinned\nTRAEFIK_HTTP_PORT=8080\nTRAEFIK_HTTPS_PORT=8443\n');
+    try {
+      const runner = makeRunner(probeOut);
+      const res = await runBootstrap(
+        { host: 'me@vm', envFile: envPath, skipChecks: true, json: true, ref: 'cli-v0.2.0' },
+        { prompter: scriptedPrompter({}), runner, credsDir: tmp },
+      );
+      expect(res?.steps).toContain('Run install.sh');
+      expect(runner.calls[0].cmd).toContain('for p in 8080 8443;');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   // --- Credential handoff (interactive runs) ---------------------------------
 
   async function withEnv(content: string, run: (tmp: string, envPath: string) => Promise<void>) {

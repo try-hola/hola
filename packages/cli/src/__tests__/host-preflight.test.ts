@@ -5,6 +5,7 @@ import {
   formatCheckProblems,
   hostRequirementsProbe,
   parseHostProbe,
+  publishedPorts,
 } from '../lib/host-preflight';
 
 const GIB = 1024 * 1024;
@@ -17,6 +18,24 @@ const opts = { authMode: 'sso' as const, freshInstall: true, dir: '/opt/hola' };
 const byName = (r: ReturnType<typeof evaluateHostPreflight>, n: string) => r.find((c) => c.name === n);
 
 describe('evaluateHostPreflight (spec 016, US1)', () => {
+  it('checks the configured proxy ports, not 80/443 (review of spec 016)', () => {
+    const ports = { http: 8080, https: 8443 };
+    const ok = evaluateHostPreflight({ ...GOOD, port80: 'busy', port443: 'busy', port8080: 'free', port8443: 'free' }, { ...opts, ports });
+    expect(ok.every((c) => c.status === 'pass')).toBe(true);
+    expect(byName(ok, 'Port 8443')?.status).toBe('pass');
+    const busy = evaluateHostPreflight({ ...GOOD, port8080: 'free', port8443: 'busy' }, { ...opts, ports });
+    expect(byName(busy, 'Port 8443')?.status).toBe('fail');
+    expect(byName(busy, 'Port 8443')?.action).toMatch(/TRAEFIK_HTTPS_PORT/);
+  });
+
+  it('reads the published ports from the config; anything but a port number is the default', () => {
+    expect(publishedPorts({})).toEqual({ http: 80, https: 443 });
+    expect(publishedPorts({ TRAEFIK_HTTP_PORT: ' 8080 ', TRAEFIK_HTTPS_PORT: '8443' })).toEqual({ http: 8080, https: 8443 });
+    expect(publishedPorts({ TRAEFIK_HTTP_PORT: '80; rm -rf /', TRAEFIK_HTTPS_PORT: '70000' })).toEqual({ http: 80, https: 443 });
+    expect(hostRequirementsProbe("'/opt/hola'", [8080, 8443])).toContain('for p in 8080 8443;');
+    expect(hostRequirementsProbe("'/opt/hola'", [Number.NaN, 1.5])).toContain('for p in 80 443;');
+  });
+
   it('passes a host that meets every requirement', () => {
     const r = evaluateHostPreflight(GOOD, opts);
     expect(r.every((c) => c.status === 'pass')).toBe(true);
