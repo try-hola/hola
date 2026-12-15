@@ -30,6 +30,7 @@ import { useDeploymentsApi } from '../hooks/useDeploymentsApi';
 import { useTheme, type ThemePref } from '../hooks/useTheme';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../utils/api-hybrid';
+import { SignatureSummaryCard } from '../components/SignatureSummary';
 
 // Large enough to cover every installed deployment on a single host (#428/005)
 // — the count line below just needs the whole set to filter over, not a page.
@@ -1077,6 +1078,9 @@ export const Settings: React.FC = () => {
             </div>
           </div>
         ) : null}
+
+        {/* Security: host-wide signature summary (spec 013, #650). */}
+        <SignatureSummaryCard />
 
         {/* Registry credentials for private OCI pulls (multi-catalog) */}
         <RegistryCredentialsCard inputClass={inputClass} labelClass={labelClass} />
