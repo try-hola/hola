@@ -23,7 +23,9 @@ tcp:
   routers:
     <svc>-upload-lane: { rule: "HostSNI(`<host>`)", entryPoints: [websecure], service: hola-upload-lane, tls: { passthrough: true } }
   services:
-    hola-upload-lane: { loadBalancer: { proxyProtocol: { version: 2 }, servers: [ { address: "127.0.0.1:8443" } ] } }
+    hola-upload-lane: { loadBalancer: { serversTransport: hola-upload-lane, servers: [ { address: "127.0.0.1:8443" } ] } }
+  serversTransports:
+    hola-upload-lane: { proxyProtocol: { version: 2 } }   # Traefik >= v3.5.2; the compose stack pins traefik:v3.5.6 (#649)
 ```
 
 - When no rule qualifies, no `tcp` key is emitted, so the output is byte-identical to today.

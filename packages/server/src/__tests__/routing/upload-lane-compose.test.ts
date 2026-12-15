@@ -45,6 +45,28 @@ describe('platform compose: upload lane', () => {
     });
   }
 
+  test('Traefik is pinned to a patch that has the TCP serversTransport proxyProtocol option (#649)', () => {
+    // The lane's PROXY protocol rides `tcp.serversTransports.<n>.proxyProtocol`,
+    // which Traefik first accepts in v3.5.2. An older Traefik refuses the whole
+    // dynamic.yml ("field not found"), taking every app route down, and a
+    // floating `v3.5` tag already cached on a host is never re-pulled by
+    // `compose up`. So the tag must be an exact patch at or above v3.5.2.
+    const doc = parseYAML(readFileSync(join(COMPOSE_DIR, 'docker-compose.yml'), 'utf8'));
+    for (const name of ['traefik', 'traefik-init']) {
+      const image = String(doc.services[name].image);
+      const m = /^traefik:v(\d+)\.(\d+)\.(\d+)$/.exec(image);
+      expect(m, `${name} image ${image} is not an exact traefik patch tag`).not.toBeNull();
+      const [major, minor, patch] = m!.slice(1).map(Number);
+      expect(major).toBe(3);
+      expect(minor > 5 || (minor === 5 && patch >= 2), `${name} image ${image} predates v3.5.2`).toBe(true);
+    }
+    // No overlay swaps the image back to a floating tag.
+    for (const file of ['docker-compose.dns01.yml', 'docker-compose.dev.yml', 'docker-compose.build.yml']) {
+      const overlay = parseYAML(readFileSync(join(COMPOSE_DIR, file), 'utf8'));
+      for (const name of ['traefik', 'traefik-init']) expect(overlay.services?.[name]?.image).toBeUndefined();
+    }
+  });
+
   test('the lane is never published on a host port', () => {
     const doc = parseYAML(readFileSync(join(COMPOSE_DIR, 'docker-compose.yml'), 'utf8'));
     const ports = (doc.services.traefik.ports ?? []) as string[];

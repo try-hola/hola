@@ -54,9 +54,13 @@ describe('upload lane', () => {
       service: UPLOAD_LANE_SERVICE,
       tls: { passthrough: true },
     });
+    // PROXY protocol v2 rides a TCP serversTransport, not the deprecated
+    // service-level `loadBalancer.proxyProtocol` (#649).
     expect(dynamic.tcp.services[UPLOAD_LANE_SERVICE]).toEqual({
-      loadBalancer: { proxyProtocol: { version: 2 }, servers: [{ address: UPLOAD_LANE_ADDRESS }] },
+      loadBalancer: { serversTransport: UPLOAD_LANE_SERVICE, servers: [{ address: UPLOAD_LANE_ADDRESS }] },
     });
+    expect(dynamic.tcp.services[UPLOAD_LANE_SERVICE].loadBalancer.proxyProtocol).toBeUndefined();
+    expect(dynamic.tcp.serversTransports).toEqual({ [UPLOAD_LANE_SERVICE]: { proxyProtocol: { version: 2 } } });
   });
 
   test('lane on: every router of a gated declaring host moves together (outpost and bypasses)', async () => {

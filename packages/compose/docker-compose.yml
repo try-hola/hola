@@ -23,7 +23,7 @@ services:
   # 404 every host until manually restarted. This oneshot creates the dir read-write
   # and exits; it reuses the traefik image so it adds no extra pull.
   traefik-init:
-    image: traefik:v3.5
+    image: traefik:v3.5.6
     container_name: traefik-init
     entrypoint: ["/bin/sh", "-c", "mkdir -p /data/runtime/traefik"]
     restart: "no"
@@ -31,7 +31,11 @@ services:
       - hola-data:/data
 
   traefik:
-    image: traefik:v3.5
+    # An exact patch, not the floating `v3.5`: `compose up` never re-pulls a tag
+    # already cached on the host, and the upload lane's TCP serversTransport
+    # `proxyProtocol` (routing.ts) needs Traefik v3.5.2 or newer — an older one
+    # rejects the whole dynamic.yml. Keep traefik-init on the same tag (one pull).
+    image: traefik:v3.5.6
     container_name: traefik
     restart: unless-stopped
     depends_on:

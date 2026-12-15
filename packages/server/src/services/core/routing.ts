@@ -551,12 +551,21 @@ function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certRes
   // No qualifying host ⇒ no `tcp` key, so the output is byte-identical to a
   // stack without the lane.
   if (Object.keys(tcpRouters).length === 0) return stringifyYAML({ http });
+  // PROXY protocol v2 toward the lane rides a TCP serversTransport (#649):
+  // the service-level `loadBalancer.proxyProtocol` is deprecated since Traefik
+  // v3.5.2, which is also the first release that has the transport option —
+  // so the compose files pin Traefik to a patch at or above it. An older
+  // Traefik rejects this file outright (unknown field), taking every route
+  // with it; `upload-lane-compose.test.ts` guards the pin.
   const tcp = {
     routers: tcpRouters,
     services: {
       [UPLOAD_LANE_SERVICE]: {
-        loadBalancer: { proxyProtocol: { version: 2 }, servers: [{ address: UPLOAD_LANE_ADDRESS }] },
+        loadBalancer: { serversTransport: UPLOAD_LANE_SERVICE, servers: [{ address: UPLOAD_LANE_ADDRESS }] },
       },
+    },
+    serversTransports: {
+      [UPLOAD_LANE_SERVICE]: { proxyProtocol: { version: 2 } },
     },
   };
   return stringifyYAML({ http, tcp });
