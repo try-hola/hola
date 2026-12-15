@@ -212,6 +212,37 @@ describe('network isolation lifecycle', () => {
     expect(docker.containerAttachments.get('traefik')!.has(`app-${moved}`)).toBe(true);
   });
 
+  test('a stop accepted while the start-up migration restart waits for the lock wins: the restart starts nothing (#712)', async () => {
+    const first = makeSystem();
+    const onHola = await install(first);
+
+    const docker = new MockDockerService();
+    docker.existingNetworks.set('hola', [
+      { id: 'c1', name: `hola-${onHola}-web-1`, project: `hola-${onHola}`, service: 'web', state: 'running' },
+    ]);
+    const second = makeSystem(docker);
+    // Held from before the boot pass, which runs as the records load.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const held = second.jobs.runExclusive(onHola, () => gate);
+    await second.deployments.listDeployments({});
+    await second.deployments.networkIsolationStarted();
+    const migration = (await second.jobs.listJobs({ deploymentId: onHola })).find((j) => j.status === 'queued' || j.status === 'running');
+    expect(migration).toBeDefined();
+    const stop = await second.deployments.executeAction(onHola, { action: 'stop' });
+    release();
+    await held;
+
+    expect((await waitForJob(second.jobs, migration!.id)).status).toBe('completed');
+    expect((await waitForJob(second.jobs, stop.jobId!)).status).toBe('completed');
+    expect(docker.composeCalls.map((c) => c.command)).toEqual(['down']);
+    expect((await second.deployments.getDeployment(onHola)).status).toBe('stopped');
+    const logging = (second.deployments as unknown as { loggingService: RealLoggingService }).loggingService;
+    expect(logging.recentLogs({ kind: 'deployment', id: onHola }).map((l) => l.message)).toContain(
+      'The network isolation move was not run: the app was stopped after it was queued. It applies the next time the app starts.',
+    );
+  });
+
   // #667: a pre-012 package that joins `hola` through its own compose stays
   // there after any render, so the boot pass found it on `hola` and queued a
   // restart on EVERY boot. Only what a restart actually moves counts.

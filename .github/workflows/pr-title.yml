@@ -1,20 +1,33 @@
 name: PR Title
 
 # Enforce Conventional Commit PR titles. The repo squash-merges, so the PR title
-# becomes the commit subject on `main` — keeping it conventional keeps history and
+# becomes the commit subject on `main`: keeping it conventional keeps history and
 # any generated changelog clean. See https://www.conventionalcommits.org/
+#
+# This used to call a third-party action on `pull_request_target`, and it ended
+# in `startup_failure` on every PR (#713). It now runs a script from this repo on
+# plain `pull_request`. It needs no third-party action. On `pull_request` a fork's
+# run gets a read-only token and no secrets, so running the PR's own checkout is
+# safe. The title is untrusted: it reaches the script through an env var, never
+# through `${{ }}` inside `run:`.
 on:
-  pull_request_target:
+  pull_request:
     types: [ opened, edited, synchronize, reopened ]
 
 permissions:
-  pull-requests: read
+  contents: read
 
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
+      - name: Check out the checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: bin/check-pr-title
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Validate PR title
-        uses: amannn/action-semantic-pull-request@c5e23b7e584519ee15caa684cf60d056aa9f035f # v6.1.3
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bin/check-pr-title

@@ -328,6 +328,35 @@ describe('boot health pass (host reboot)', () => {
     expect(lines.some((l) => l.includes('Boot health check'))).toBe(true);
   });
 
+  it('a stop accepted while the heal restart waits for the lock wins: the restart starts nothing (#712)', async () => {
+    const docker = new ControlledDocker();
+    const sys = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} }, docker });
+    const sick = await installApp(sys, '1.0.0', { appId: 'postiz', name: 'postiz' });
+    const id = sick.deploymentId;
+    docker.healthByProject.set(`hola-${id}`, [unhealthy]);
+
+    const gate = deferred<void>();
+    const held = sys.jobs.runExclusive(id, () => gate.promise);
+    // The pass skips a busy deployment; this one looked idle when it was checked.
+    const busy = sys.jobs.isDeploymentBusy.bind(sys.jobs);
+    sys.jobs.isDeploymentBusy = (d: string) => (d === id ? false : busy(d));
+    expect(await sys.deployments.bootHealthPass()).toEqual([id]);
+    sys.jobs.isDeploymentBusy = busy;
+    const heal = (await sys.jobs.listJobs({ deploymentId: id })).find((j) => j.status === 'queued' || j.status === 'running');
+    expect(heal).toBeDefined();
+    const stop = await sys.deployments.executeAction(id, { action: 'stop' });
+    const upsBefore = docker.composeCalls.filter((c) => c.command === 'up').length;
+    gate.resolve();
+    await held;
+
+    expect((await waitForJob(sys.jobs, heal!.id)).status).toBe('completed');
+    expect((await waitForJob(sys.jobs, stop.jobId!)).status).toBe('completed');
+    expect(docker.composeCalls.filter((c) => c.command === 'up').length).toBe(upsBefore);
+    expect((await sys.deployments.getDeployment(id)).status).toBe('stopped');
+    const lines = sys.logging.recentLogs({ kind: 'deployment', id }).map((l) => l.message);
+    expect(lines).toContain('The boot health restart was not run: the app was stopped after it was queued.');
+  });
+
   it('is scheduled once per process, after the grace delay, and not at all when HOLA_BOOT_HEAL=off', async () => {
     await installApp(makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} } }), '1.0.0');
     const capture = (sys: LifecycleSystem) => {

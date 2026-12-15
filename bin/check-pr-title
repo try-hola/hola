@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Check that a pull request title is a Conventional Commit header
+# (https://www.conventionalcommits.org/): `type(scope)!: subject`, where the
+# scope and `!` are optional. The repo squash-merges, so the PR title becomes
+# the commit subject on main.
+#
+# The allowed types are the ones the earlier amannn/action-semantic-pull-request
+# step accepted by default.
+#
+# Usage: bin/check-pr-title "<title>"     (or PR_TITLE=... bin/check-pr-title)
+# Exit 0 if the title is valid, 1 if it is not, 2 on a usage error.
+# The title is untrusted text: it is only ever matched, never evaluated.
+set -euo pipefail
+
+TYPES='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+
+title=${1-${PR_TITLE-}}
+if [[ $# -gt 1 ]]; then
+  echo "usage: check-pr-title \"<title>\"" >&2
+  exit 2
+fi
+if [[ -z "$title" ]]; then
+  echo "PR title is empty" >&2
+  exit 1
+fi
+
+re="^(${TYPES})(\([a-z0-9][a-z0-9._/-]*\))?!?: [^[:space:]].*$"
+if [[ "$title" =~ $re ]]; then
+  echo "PR title OK: $title"
+  exit 0
+fi
+
+{
+  echo "PR title is not a Conventional Commit header: $title"
+  echo "Expected: <type>(<optional scope>)<optional !>: <subject>"
+  echo "Allowed types: ${TYPES//|/, }"
+  echo "Example: fix(server): keep the stop when a queued job runs"
+} >&2
+exit 1

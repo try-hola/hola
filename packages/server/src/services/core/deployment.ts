@@ -147,7 +147,13 @@ import type { StorageService } from './storage';
 import type { JobService, JobContext } from './jobs';
 import { JobCancelledError, DeploymentLocks } from './jobs';
 import type { ComposeProfileSet, ComposeProfiles, DockerService } from './docker';
-import { planProfileChange, servicesLeavingProfiles } from './profile-change';
+import {
+  composeServiceProfiles,
+  planProfileChange,
+  resolveProfilesForRelease,
+  servicesDepartedWithRelease,
+  servicesLeavingProfiles,
+} from './profile-change';
 import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draft';
 import { mergeAppEnv } from './draft';
 import type { RegistryCredentialService } from './registry-credentials';
@@ -209,6 +215,42 @@ const CONTRACT_BACKUP_PREPARE_ACTION = 'contract-backup-prepare';
  * cycle the rest of the app.
  */
 const PROFILES_ACTION = 'profiles';
+
+/**
+ * Why a lifecycle job that only re-applies something to a RUNNING app was
+ * queued (#712). None of these is an operator asking for the app to run:
+ *
+ *  - `profiles`, `tailscale-ingress`, `grants`: a configuration change, saved
+ *    before its job is queued, and saved WITHOUT a job on an app that is
+ *    already stopped (it applies at the next start);
+ *  - `isolation-migration`: the boot-time restart that moves a running app
+ *    onto its own networks, which every start also does (`planLegacyMove`);
+ *  - `boot-heal`: the boot-time restart of a running app found unhealthy.
+ *
+ * So when the app was stopped after such a job was queued, the job must not
+ * run `up`: that would undo the operator's stop. A `restart` job carries the
+ * reason as `payload.restartFor`; the profile job is told apart by its action.
+ */
+type DeferrableReason = 'profiles' | 'tailscale-ingress' | 'grants' | 'isolation-migration' | 'boot-heal';
+type RestartReason = Exclude<DeferrableReason, 'profiles'>;
+
+const RESTART_REASONS: readonly RestartReason[] = ['tailscale-ingress', 'grants', 'isolation-migration', 'boot-heal'];
+
+/** The deployment-log line of a job that found its app stopped and did not start it. */
+const DEFERRED_ON_STOP_MESSAGES: Record<DeferrableReason, string> = {
+  profiles: 'The Compose profile change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  'tailscale-ingress': 'The private ingress change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  grants: 'The grant change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  'isolation-migration': 'The network isolation move was not run: the app was stopped after it was queued. It applies the next time the app starts.',
+  'boot-heal': 'The boot health restart was not run: the app was stopped after it was queued.',
+};
+
+/** The {@link DeferrableReason} of a lifecycle job, if it has one. */
+function deferrableReasonOf(action: string, payload: Record<string, unknown>): DeferrableReason | undefined {
+  if (action === PROFILES_ACTION) return 'profiles';
+  if (action !== 'restart') return undefined;
+  return RESTART_REASONS.find((r) => r === payload.restartFor);
+}
 
 /**
  * One `backup@1` participation, flattened onto the deployment it belongs to
@@ -549,6 +591,39 @@ interface PromoteRevert {
   revertToReleaseId: string;
   revertPreviousReleaseId: string | null;
   revertGrants: PromoteGrantRevert;
+}
+
+/**
+ * Carried in a promote's or rollback's job payload (#711): the release being
+ * left and the profile selection it ran with, so the job can find the services
+ * the previous release ran through a profile that the new one no longer runs,
+ * and a promote that fails before `up` can put the selection back.
+ */
+interface ReleaseProfileSwitch {
+  fromReleaseId: string;
+  previousProfiles: string[];
+}
+
+/** The {@link ReleaseProfileSwitch} a job payload carries, or undefined. */
+function releaseProfileSwitchOf(payload: Record<string, unknown>): ReleaseProfileSwitch | undefined {
+  if (typeof payload.fromReleaseId !== 'string' || !Array.isArray(payload.previousProfiles)) return undefined;
+  return {
+    fromReleaseId: payload.fromReleaseId,
+    previousProfiles: (payload.previousProfiles as unknown[]).filter((p): p is string => typeof p === 'string'),
+  };
+}
+
+/**
+ * Put back the selection a promote or rollback replaced (#711) when the
+ * pointer goes back to the release it left (`restoredReleaseId`). Returns
+ * whether it did; the caller persists.
+ */
+function restoreSwitchedProfiles(deployment: EnhancedDeploymentDetail, payload: Record<string, unknown>, restoredReleaseId: string): boolean {
+  const sw = releaseProfileSwitchOf(payload);
+  if (!sw || sw.fromReleaseId !== restoredReleaseId) return false;
+  if (sw.previousProfiles.length) deployment.selectedProfiles = sw.previousProfiles;
+  else delete deployment.selectedProfiles;
+  return true;
 }
 
 /** Promote a new release built from a finalized draft onto an existing deployment. */
@@ -1035,6 +1110,15 @@ function paginateHistory(
   }));
 
   return { items, page, limit, total: jobs.length };
+}
+
+/**
+ * Whether the record reads `stopped` NOW. A call rather than an inline
+ * comparison so a re-read after an `await` is not narrowed away by a check
+ * made before it: a stop can be accepted in between (#712).
+ */
+function isStopped(deployment: EnhancedDeploymentDetail): boolean {
+  return deployment.status === 'stopped';
 }
 
 /** Apply a lifecycle action's effect to the in-memory deployment record. */
@@ -1715,6 +1799,20 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   /**
+   * Re-resolve the install's selected Compose profiles against the release a
+   * promote or rollback just made active (#711), persist the result and log it.
+   * Returns the selection from before the switch, which the job needs to find
+   * what the previous release ran and a failed promote puts back. Called right
+   * after `promoteRelease`, under the same lock, by both callers. Base: the
+   * in-memory service keeps no manifests, so the selection is left as it is.
+   */
+  protected async applyReleaseProfiles(deploymentId: string, fromReleaseId: string | undefined, toReleaseId: string): Promise<string[]> {
+    void fromReleaseId;
+    void toReleaseId;
+    return [...(this.requireDeployment(deploymentId).selectedProfiles ?? [])];
+  }
+
+  /**
    * What an existing release's finalized manifest says about it: its version,
    * icon, and `upgrade` metadata. Undefined when unknown. Base: always unknown —
    * the in-memory service keeps no manifests; RealDeploymentService reads the
@@ -2357,8 +2455,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
               }
             : undefined;
 
-        // Atomically switch the active release to the new one.
+        // Atomically switch the active release to the new one, and fit the
+        // selected profiles to what it declares (#711).
+        const fromReleaseId = before.currentReleaseId !== releaseId ? before.currentReleaseId : undefined;
         await this.promoteRelease(deploymentId, releaseId);
+        const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, releaseId);
 
         // Record the answered delta on the install (spec 012, US3) — after the
         // switch, so a promote that fails earlier leaves the grants untouched.
@@ -2374,7 +2475,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         // release (see `syncReleaseDisplayFields`).
         await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
 
-        return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert);
+        return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert, fromReleaseId ? { fromReleaseId, previousProfiles } : undefined);
       });
     });
 
@@ -2603,19 +2704,25 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // a revoked privilege would keep running indefinitely. Jobs serialize per
     // deployment, so this restart runs after the one in flight.
     if (deployment.status === 'stopped' || !deployment.currentReleaseId) return { deploymentId: deployment.id };
-    const { jobId } = await this.executeAction(deployment.id, { action: 'restart' });
+    const { jobId } = await this.queueAction(deployment, 'restart', 'grants');
     return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}) };
   }
 
   /** Create a start job for a (re)deployment unless autoStart was disabled. */
-  private async maybeStartJob(deploymentId: string, releaseId: string, autoStart?: boolean, revert?: PromoteRevert): Promise<string | undefined> {
+  private async maybeStartJob(
+    deploymentId: string,
+    releaseId: string,
+    autoStart?: boolean,
+    revert?: PromoteRevert,
+    profileSwitch?: ReleaseProfileSwitch,
+  ): Promise<string | undefined> {
     if (autoStart === false) {
       return undefined;
     }
     const job = await this.jobService.createJob({
       type: 'start',
       deploymentId,
-      payload: { releaseId, action: 'deploy', ...(revert ?? {}) },
+      payload: { releaseId, action: 'deploy', ...(revert ?? {}), ...(profileSwitch ?? {}) },
     });
     this.logger.info('Deployment job created', { deploymentId, releaseId, jobId: job.id });
     return job.id;
@@ -3053,22 +3160,38 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     await this.ensureLoaded();
     const deployment = this.requireDeployment(deploymentId);
 
-    this.logger.info('Executing deployment action', { deploymentId, action: request.action });
+    return this.queueAction(deployment, request.action);
+  }
+
+  /**
+   * Queue a lifecycle job for `action` and apply its effect to the record.
+   * `restartFor` marks a `restart` the platform queued to re-apply something
+   * to a running app (#712), so the job can tell it from an operator's restart.
+   */
+  protected async queueAction(
+    deployment: EnhancedDeploymentDetail,
+    action: PostDeploymentActionRequest['action'],
+    restartFor?: RestartReason,
+  ): Promise<PostDeploymentActionResponse> {
+    const deploymentId = deployment.id;
+    this.logger.info('Executing deployment action', { deploymentId, action });
 
     try {
       const job = await this.jobService.createJob({
-        type: mapActionToJobType(request.action),
+        type: mapActionToJobType(action),
         deploymentId,
-        payload: { action: request.action },
+        payload: { action, ...(restartFor ? { restartFor } : {}) },
       });
 
-      applyActionStatus(deployment, request.action);
+      // A stop accepted while this job was being created is not overwritten:
+      // the job finds the app stopped and does not start it (#712).
+      if (!(restartFor && isStopped(deployment))) applyActionStatus(deployment, action);
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
 
       return { ok: true, jobId: job.id };
     } catch (error) {
-      this.logger.error('Failed to execute deployment action', error as Error, { deploymentId, action: request.action });
+      this.logger.error('Failed to execute deployment action', error as Error, { deploymentId, action });
       throw error;
     }
   }
@@ -3163,7 +3286,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // Pointer move, display sync and job creation under one hold of the
     // deployment's lifecycle lock (spec 014 FR-019, #538), as in `promote`.
     const job = await this.jobService.runExclusive(deploymentId, async () => {
+      const fromReleaseId = this.requireDeployment(deploymentId).currentReleaseId;
       await this.promoteRelease(deploymentId, targetReleaseId);
+      // The selection follows the release rolled back TO (#711), as on promote.
+      const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, targetReleaseId);
 
       // The record now reports the release rolled back TO (#585), synced at the
       // same point `promote` syncs it — see `syncReleaseDisplayFields` for why
@@ -3182,6 +3308,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
           // snapshot taken when this target was last active, so the old image isn't
           // booted against a forward-migrated schema. Handled in runLifecycleJob.
           restoreData: request.restoreData === true,
+          ...(fromReleaseId && fromReleaseId !== targetReleaseId ? { fromReleaseId, previousProfiles } : {}),
         },
       });
 
@@ -4797,6 +4924,83 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return { declared, selected: declared.filter((p) => on.has(p.key)).map((p) => p.key) };
   }
 
+  /** A release's stored compose text, or undefined when there is none or it cannot be read. Never throws. */
+  private async readReleaseCompose(deploymentId: string, releaseId: string | undefined): Promise<string | undefined> {
+    if (!releaseId) return undefined;
+    const path = `deployments/${deploymentId}/releases/${releaseId}/compose-override.yml`;
+    try {
+      if (!(await this.storageService.fileExists(path))) return undefined;
+      return await this.storageService.readFileAsString(path);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Fit the selection to the release a promote or rollback just made active
+   * (#711, {@link resolveProfilesForRelease}): keys it no longer declares are
+   * dropped, each with a deployment-log line; profiles it adds stay off and are
+   * named in one line with how to enable them; a new profile that now gates a
+   * service the previous release ran is turned on and logged. A target manifest
+   * that is missing or unreadable leaves the selection alone: the deploy job
+   * refuses a corrupt manifest on its own, and this runs after the pointer has
+   * moved, where a throw would leave a switched release with no job.
+   */
+  protected override async applyReleaseProfiles(deploymentId: string, fromReleaseId: string | undefined, toReleaseId: string): Promise<string[]> {
+    const deployment = this.requireDeployment(deploymentId);
+    const previous = [...(deployment.selectedProfiles ?? [])];
+    const readManifest = async (releaseId: string | undefined) => {
+      try {
+        return await this.readReleaseManifest(deploymentId, releaseId);
+      } catch {
+        return undefined;
+      }
+    };
+    const next = await readManifest(toReleaseId);
+    if (!next) return previous;
+    const before = fromReleaseId ? await readManifest(fromReleaseId) : undefined;
+    const declared = next.profiles ?? [];
+    const resolution = resolveProfilesForRelease({
+      previousSelected: previous,
+      previousDeclared: before ? (before.profiles ?? []).map((p) => p.key) : undefined,
+      nextDeclared: declared,
+      previousCompose: composeServiceProfiles(await this.readReleaseCompose(deploymentId, fromReleaseId)),
+      nextCompose: composeServiceProfiles(await this.readReleaseCompose(deploymentId, toReleaseId)),
+    });
+
+    const changed = resolution.selected.length !== previous.length || resolution.selected.some((k, i) => k !== previous[i]);
+    if (changed) {
+      if (resolution.selected.length) deployment.selectedProfiles = resolution.selected;
+      else delete deployment.selectedProfiles;
+      deployment.lastUpdated = new Date().toISOString();
+      this.deployments.set(deploymentId, deployment);
+      await this.persistDeployment(deployment);
+    }
+
+    const version = next.version ? `version ${next.version}` : 'this release';
+    const log = (message: string) => this.loggingService.logDeployment(deploymentId, 'info', message);
+    for (const key of resolution.dropped) {
+      await log(`Compose profile '${key}' is not declared by ${version}; it was turned off. Its containers are removed when the release is deployed; its data is kept.`);
+    }
+    for (const key of resolution.carried) {
+      await log(`Compose profile '${key}' is new in ${version} and was turned on: it runs a service the previous release ran, which would otherwise stop.`);
+    }
+    if (resolution.offered.length) {
+      const named = resolution.offered.map((key) => {
+        const label = declared.find((p) => p.key === key)?.label;
+        return label && label !== key ? `${key} (${label})` : key;
+      });
+      await log(
+        `New optional profile${named.length === 1 ? '' : 's'} in ${version}, left off: ${named.join(', ')}. ` +
+          `Turn one on with: hola profiles ${deploymentId} --enable <key>`,
+      );
+    }
+    if (resolution.dropped.length || resolution.carried.length || resolution.offered.length) {
+      this.logger.info('Compose profiles re-resolved for a release switch', { deploymentId, toReleaseId, ...resolution });
+    }
+    return previous;
+  }
+
   /**
    * Change which optional Compose profiles an installed app runs (#702). The
    * selection is validated against the ACTIVE release's manifest and persisted
@@ -4858,7 +5062,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         payload: { action: PROFILES_ACTION, previousProfiles: previous, selectedProfiles: plan.selected },
       });
       jobId = job.id;
-      applyActionStatus(deployment, 'restart');
+      // A stop accepted while the job was being created is not overwritten:
+      // the job finds the app stopped and only keeps the saved change (#712).
+      if (!isStopped(deployment)) applyActionStatus(deployment, 'restart');
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
     }
@@ -4891,9 +5097,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     previous: readonly string[],
     composeDir: string,
     log: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    releaseSwitch?: { previousCompose: ReadonlyMap<string, readonly string[]> | undefined; beforeRemoval: () => void },
   ): Promise<void> {
     const projectName = this.projectName(deployment.id);
     const next = await this.composeProfiles(deployment.id);
+    // A release switch of an app with no profiles on either side has nothing
+    // a profile ran, so it asks Docker nothing (#711).
+    if (releaseSwitch && previous.length === 0 && next.declared.length === 0) return;
     const widest: ComposeProfileSet = {
       selected: [...new Set([...next.declared, ...previous, ...next.selected])],
       declared: next.declared,
@@ -4908,15 +5118,30 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
     const existing = (await this.dockerService.composeHealth(projectName)).map((c) => c.name);
     const leaving = servicesLeavingProfiles(renderedWidest.config, renderedNext.config, existing);
-    if (leaving.length === 0) {
-      await log('info', 'No service of a profile turned off is running; nothing to remove.');
+    // On a release switch, also the services the previous release ran for a
+    // selected profile that the new compose no longer has at all (#711).
+    const departed = releaseSwitch
+      ? servicesDepartedWithRelease(releaseSwitch.previousCompose, previous, renderedWidest.config, existing)
+      : [];
+    if (leaving.length === 0 && departed.length === 0) {
+      if (!releaseSwitch) await log('info', 'No service of a profile turned off is running; nothing to remove.');
       return;
     }
+    releaseSwitch?.beforeRemoval();
     for (const service of leaving) {
-      await log('info', `Stopping and removing ${service} (profile turned off). Its data is kept.`);
+      await log('info', releaseSwitch
+        ? `Stopping and removing ${service} (no selected profile runs it in this release). Its data is kept.`
+        : `Stopping and removing ${service} (profile turned off). Its data is kept.`);
       const rm = await this.dockerService.composeRemoveService(composeDir, projectName, service, widest);
       if (!rm.success) {
         throw new Error(`Could not stop and remove ${service} for the disabled profile: ${rm.output}`);
+      }
+    }
+    for (const service of departed) {
+      await log('info', `Stopping and removing ${service} (the previous release ran it for a selected profile; this release no longer has it). Its data is kept.`);
+      const rm = await this.dockerService.removeServiceContainers(projectName, service);
+      if (!rm.success) {
+        throw new Error(`Could not stop and remove ${service}, which this release no longer has: ${rm.output}`);
       }
     }
   }
@@ -5320,7 +5545,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     let jobId: string | undefined;
     if (deployment.status === 'running') {
-      ({ jobId } = await this.executeAction(deploymentId, { action: 'restart' }));
+      ({ jobId } = await this.queueAction(deployment, 'restart', 'tailscale-ingress'));
     } else {
       warnings.push('The app is not running; private ingress takes effect the next time it starts.');
       // Saved only: no job will run. Keep the routing map agreeing with the
@@ -5399,7 +5624,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await this.persistDeployment(deployment);
         this.tsInvalidate(deploymentId);
       }
-      const { jobId } = await this.executeAction(deploymentId, { action: 'restart' });
+      const { jobId } = await this.queueAction(deployment, 'restart', 'tailscale-ingress');
       return { ok: true, jobId, removal: { nodeName: setting.nodeName, signedOut: null, message: this.tsRemovalMessage(setting.nodeName, null) } };
     }
 
@@ -5411,34 +5636,52 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // still signed in and still serving the Service. When it is genuinely gone
     // (a stopped app), the device cannot be signed out; clean up locally.
     return this.jobService.runExclusive(deploymentId, async () => {
-      let signedOut = false;
-      if (await this.tsCompanionRunning(deploymentId)) {
-        signedOut = await this.tsOffboard(deploymentId, setting);
-        const rm = await this.dockerService.composeRemoveService(
-          this.runtimeDir(deploymentId), this.projectName(deploymentId), TAILSCALE_SERVICE, await this.composeProfiles(deploymentId),
-        );
-        if (!rm.success) {
-          this.tsInvalidate(deploymentId);
-          throw new ServiceError(
-            'Could not remove the private-ingress companion container, so private ingress was left in place rather than half-removed. Retry, or stop the app and retry.',
-          );
-        }
-      }
-      await this.tsRemoveLocalState(deploymentId);
-      delete deployment.tailscaleIngress;
-      deployment.lastUpdated = new Date().toISOString();
-      this.deployments.set(deploymentId, deployment);
-      await this.persistDeployment(deployment);
-      // No job runs for a stopped app, so the route a `tailscale-only` setting
-      // withheld is restored here (#596): disabling never leaves the app without a way in.
-      if (setting.exposure === 'tailscale-only' && deployment.currentReleaseId) {
-        await this.routingService.activateRoute(this.routingRuleFor(deployment));
-      }
-      this.tsInvalidate(deploymentId);
-      const removal: TailscaleRemovalReport = { nodeName: setting.nodeName, signedOut, message: this.tsRemovalMessage(setting.nodeName, signedOut) };
-      this.tsRemovalReports.set(deploymentId, removal);
+      const removal = await this.tsRemoveWhileNotRunning(deployment, setting);
       return { ok: true as const, removal };
     });
+  }
+
+  /**
+   * Remove private ingress from an app that is not running, under the
+   * per-deployment lock: the request on a stopped app, and a private-ingress
+   * job that found its app stopped (#712). A companion still running is signed
+   * out and removed first; then the local state and the setting go, and the
+   * route a `tailscale-only` setting withheld is restored. Throws, leaving the
+   * setting in place, when the companion cannot be removed.
+   */
+  private async tsRemoveWhileNotRunning(
+    deployment: EnhancedDeploymentDetail,
+    setting: TailscaleIngressSetting,
+  ): Promise<TailscaleRemovalReport> {
+    const deploymentId = deployment.id;
+    let signedOut = false;
+    if (await this.tsCompanionRunning(deploymentId)) {
+      signedOut = await this.tsOffboard(deploymentId, setting);
+      const rm = await this.dockerService.composeRemoveService(
+        this.runtimeDir(deploymentId), this.projectName(deploymentId), TAILSCALE_SERVICE, await this.composeProfiles(deploymentId),
+      );
+      if (!rm.success) {
+        this.tsInvalidate(deploymentId);
+        throw new ServiceError(
+          'Could not remove the private-ingress companion container, so private ingress was left in place rather than half-removed. Retry, or stop the app and retry.',
+        );
+      }
+    }
+    await this.tsRemoveLocalState(deploymentId);
+    this.tsPendingSignedOut.delete(deploymentId);
+    delete deployment.tailscaleIngress;
+    deployment.lastUpdated = new Date().toISOString();
+    this.deployments.set(deploymentId, deployment);
+    await this.persistDeployment(deployment);
+    // No job brings the app up, so the route a `tailscale-only` setting
+    // withheld is restored here (#596): disabling never leaves the app without a way in.
+    if (setting.exposure === 'tailscale-only' && deployment.currentReleaseId) {
+      await this.routingService.activateRoute(this.routingRuleFor(deployment));
+    }
+    this.tsInvalidate(deploymentId);
+    const removal: TailscaleRemovalReport = { nodeName: setting.nodeName, signedOut, message: this.tsRemovalMessage(setting.nodeName, signedOut) };
+    this.tsRemovalReports.set(deploymentId, removal);
+    return removal;
   }
 
   /** The volume, both networks and any held credential. Every step tolerates "already gone". */
@@ -5738,6 +5981,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // The grants go back with the pointer, BEFORE the restored release is
       // re-rendered below: its deploy-time gate must judge it by its own grants.
       const grantOutcome = this.revertPromoteGrants(deployment, payload.revertGrants, failed, failedVersion);
+      // And the profile selection the promote re-resolved (#711).
+      restoreSwitchedProfiles(deployment, payload, previous);
       this.deployments.set(deployment.id, deployment);
       await this.persistDeployment(deployment);
       if (grantOutcome) await logBoth(grantOutcome.level, grantOutcome.message);
@@ -6764,6 +7009,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     } else {
       try {
         await this.promoteRelease(deployment.id, target);
+        // An interrupted rollback re-resolved the selection for the release it
+        // moved to (#711); going back to the running release takes it back.
+        if (payload && restoreSwitchedProfiles(deployment, payload, target)) {
+          this.deployments.set(deployment.id, deployment);
+          await this.persistDeployment(deployment);
+        }
         const facts = await this.readReleaseFacts(deployment.id, target);
         await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
         const restored = this.requireDeployment(deployment.id);
@@ -6819,7 +7070,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.loggingService
         .logDeployment(id, 'warn', 'Boot health check: a service is unhealthy or crashed after startup; restarting the app once.')
         .catch(() => undefined);
-      await this.executeAction(id, { action: 'restart' });
+      await this.queueAction(this.requireDeployment(id), 'restart', 'boot-heal');
     }
     return targets;
   }
@@ -8541,6 +8792,64 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     await logBoth('info', 'Restore complete.');
   }
 
+  /**
+   * The start-of-job re-check of #712, run under the per-deployment lock.
+   * A job that only re-applies something to a running app
+   * ({@link DeferrableReason}) is queued after an advisory busy check, so an
+   * operator's stop can be accepted between the request and the job: before
+   * it (the stop job ran first) or after it (the stop job waits behind this
+   * one). Either way the record reads `stopped` now — accepting a stop sets it
+   * at once — and running `up` would undo the stop. The job then does what
+   * the request does on an app that was already stopped: the change stays
+   * saved, nothing is started, and the job completes. `error` and `degraded`
+   * are not stopped: as in the requests, the change applies to them at once.
+   * A start accepted after the stop reads `installing`, so the job applies.
+   * Returns whether the job is done.
+   */
+  private async deferOnStoppedApp(
+    deployment: EnhancedDeploymentDetail,
+    action: string,
+    payload: Record<string, unknown>,
+    log: (level: 'info' | 'warn', message: string) => Promise<void>,
+  ): Promise<boolean> {
+    const reason = deferrableReasonOf(action, payload);
+    if (!reason || deployment.status !== 'stopped') return false;
+    if (reason === 'tailscale-ingress') await this.tsSettleOnStoppedApp(deployment, log);
+    await log('info', DEFERRED_ON_STOP_MESSAGES[reason]);
+    return true;
+  }
+
+  /**
+   * What a private-ingress request does on an app that is not running, done
+   * by a private-ingress job that found its app stopped (#712). A removal is
+   * finished now ({@link tsRemoveWhileNotRunning}): the companion the stop has
+   * not yet taken down is signed out first, which a `down` would not do. A
+   * removal that fails is left pending, for the next start to finish
+   * (`tsBeforeUp`). Otherwise the routing map is made to agree with the saved
+   * setting, as `setTailscaleIngress` does for a stopped app.
+   */
+  private async tsSettleOnStoppedApp(
+    deployment: EnhancedDeploymentDetail,
+    log: (level: 'info' | 'warn', message: string) => Promise<void>,
+  ): Promise<void> {
+    const setting = deployment.tailscaleIngress;
+    if (setting?.removalPending) {
+      try {
+        const removal = await this.tsRemoveWhileNotRunning(deployment, setting);
+        await log('info', `Private ingress disabled. ${removal.message}`);
+      } catch (error) {
+        this.logger.warn('Could not finish the private-ingress removal on a stopped app', {
+          deploymentId: deployment.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        await log('warn', 'Could not remove the private-ingress companion now; the removal finishes the next time the app starts.');
+      }
+      return;
+    }
+    if (deployment.currentReleaseId) await this.routingService.activateRoute(this.routingRuleFor(deployment));
+    this.tsInvalidate(deployment.id);
+  }
+
   private jobTypeToAction(type: Job['type']): string {
     switch (type) {
       case 'stop': return 'stop';
@@ -8596,6 +8905,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await logBoth('error', refusal);
       throw new Error(refusal);
     }
+
+    if (await this.deferOnStoppedApp(deployment, action, ctx.payload, logBoth)) return true;
 
     await logBoth('info', `Starting deployment action: ${action}`);
     await ctx.setProgress(10);
@@ -8783,6 +9094,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Cooperative cancellation: bail out before recreating containers (the
         // irreversible step) if the job was cancelled during the long pull.
         if (ctx.isCancelled()) throw new JobCancelledError();
+
+        // A promote or rollback re-resolved the profile selection (#711): with
+        // the new release's images present, take out what the previous release
+        // ran for a profile that this one no longer runs. Containers are
+        // touched from the first removal on, so a promote is not reverted after it.
+        const profileSwitch = releaseProfileSwitchOf(ctx.payload);
+        if (profileSwitch && (action === 'deploy' || action === 'rollback')) {
+          await this.removeDeselectedProfileServices(deployment, profileSwitch.previousProfiles, composeDir, logBoth, {
+            previousCompose: composeServiceProfiles(await this.readReleaseCompose(deploymentId, profileSwitch.fromReleaseId)),
+            beforeRemoval: () => { reachedUp = true; },
+          });
+        }
 
         // Restore-on-install (spec 007, research R8): between the pull and the
         // final `composeUp` — the cheaper failure (a bad pull) happens first,
@@ -9049,7 +9372,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
       if (!needsMove) continue;
       try {
-        await this.executeAction(deployment.id, { action: 'restart' });
+        await this.queueAction(deployment, 'restart', 'isolation-migration');
         this.logger.info('Queued a restart to apply the network isolation mode', { deploymentId: deployment.id, mode: this.isolation.mode });
       } catch (error) {
         this.logger.warn('Could not queue the isolation migration restart', { deploymentId: deployment.id, error: error instanceof Error ? error.message : String(error) });
