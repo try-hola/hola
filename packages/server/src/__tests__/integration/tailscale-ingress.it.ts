@@ -10,6 +10,11 @@
  * companion's own network namespace the backend is the only reachable thing, and
  * that disabling leaves no container, volume or network behind.
  *
+ * Under app network isolation (spec 012) the app is never on the shared `hola`
+ * network; a routed app is reached by Traefik, which the platform attaches to
+ * the app's own network (a stand-in here, `PlatformStandIns`), and a
+ * `tailscale-only` app has no Traefik attachment at all.
+ *
  * Gated like the other `*.it.ts` files: skipped, visibly, when no daemon answers.
  */
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
@@ -30,6 +35,7 @@ import { RealLoggingService } from '../../services/core/logging';
 import { RealJobService } from '../../services/core/jobs';
 import { RealDockerService } from '../../services/core/docker';
 import { projectNetworkName } from '../../services/core/compose-network';
+import { PlatformStandIns } from '../helpers/platform-stand-ins';
 
 const execAsync = promisify(exec);
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
@@ -82,11 +88,14 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
   let createdHola = false;
   let project = '';
   const OTHER = 'hola-ts-it-other';
+  const platform = new PlatformStandIns(`it010${Date.now().toString(36)}`);
 
   beforeAll(async () => {
     if (!(await sh('docker network inspect hola')).ok) createdHola = (await sh('docker network create hola')).ok;
+    await platform.start();
   });
   afterAll(async () => {
+    await platform.stop();
     if (createdHola) await sh('docker network rm hola');
   });
   beforeEach(async () => {
@@ -96,6 +105,8 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
     process.env.HOLA_APPS_BIND_ROOT = appsRoot;
   });
   afterEach(async () => {
+    // Traefik first: Docker will not remove a network it is still attached to.
+    await platform.detachFromApps();
     if (project) {
       const ids = await sh(`docker ps -aq --filter "label=com.docker.compose.project=${project}"`);
       const list = ids.stdout.trim().split('\n').filter(Boolean);
@@ -145,6 +156,7 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
     await drafts.finalizeDraft(draftId);
     const created = await deployments.createFromDraft({ draftId, name: 'fixture', options: { autoStart: false } });
     const id = created.deploymentId;
+    await deployments.networkIsolationStarted(); // the boot-time attachment pass (spec 012) has run
     project = `hola-${id}`;
     const appNet = projectNetworkName(id, 'default');
     // The PUT route refuses a first enable without a credential, so write the setting onto the record directly.
@@ -182,11 +194,16 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
     const nets = Object.keys(JSON.parse(await insp('{{json .NetworkSettings.Networks}}'))).sort();
     expect(nets).toEqual([`${project}_hola-ts-backend`, `${project}_hola-ts-egress`]);
 
-    // The web container still sits on hola and default (and now the backend network).
-    const webNets = Object.keys(JSON.parse((await sh(`docker inspect -f '{{json .NetworkSettings.Networks}}' ${web}`)).stdout)).sort();
-    // Exactly these three: the app's own network (#626 names it `app-<id>`; the companion's networks keep
-    // `<project>_hola-ts-*`), the shared routing network, and the backend network it shares with the companion.
-    expect(webNets).toEqual([appNet, 'hola', `${project}_hola-ts-backend`].sort());
+    // The web container sits on the app's own network (and now the backend network), never on `hola` (spec 012).
+    const webNetworks = JSON.parse((await sh(`docker inspect -f '{{json .NetworkSettings.Networks}}' ${web}`)).stdout) as Record<string, { Aliases?: string[] }>;
+    const webNets = Object.keys(webNetworks).sort();
+    // Exactly these two: the app's own network (#626 names it `app-<id>`; the companion's networks keep
+    // `<project>_hola-ts-*`), and the backend network it shares with the companion.
+    expect(webNets).toEqual([appNet, `${project}_hola-ts-backend`].sort());
+    // Still routed: it answers to its routing name on its own network, and Traefik is attached
+    // there (spec 012 FR-002) — to that network only, none of the companion's.
+    expect(webNetworks[appNet].Aliases ?? []).toContain(id);
+    expect(await platform.traefikNetworks()).toEqual(['hola', appNet].sort());
     // The companion shares NO network with the rest of the app except that backend one.
     expect(nets.filter((n) => webNets.includes(n))).toEqual([`${project}_hola-ts-backend`]);
     expect(Object.keys(JSON.parse((await sh(`docker inspect -f '{{json .NetworkSettings.Networks}}' ${await cid(project, 'db')}`)).stdout))).toEqual([appNet]);
@@ -219,16 +236,18 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
     expect((await sh(`docker exec ${await cid(project, 'web')} wget -qO- http://localhost:8080/`)).stdout).toContain('HOLA_WEB_OK');
     expect((deployments as any).deployments.get(id).tailscaleIngress).toBeUndefined();
   }, 600_000);
-  // #596: with exposure `tailscale-only` the ingress service is NOT joined to the
-  // shared `hola` network and the routing file holds no router for the app; disabling
-  // restores both in the same job.
-  test('tailscale-only: ingress service is off the hola network and unrouted; disable restores both', async () => {
+  // #596: with exposure `tailscale-only` the ingress service carries no routing name,
+  // Traefik is not attached to the app's network (spec 012 FR-002; the app is never on
+  // `hola`) and the routing file holds no router for the app; disabling restores both
+  // in the same job.
+  test('tailscale-only: ingress service is unreachable by Traefik and unrouted; disable restores both', async () => {
     const { jobs, drafts, deployments } = stack();
     const { draftId } = await drafts.createDraft({ appId: 'fixture', version: '1.0.0' });
     await drafts.updateDraft(draftId, { composeOverride: COMPOSE, ports: [{ container: 8080, protocol: 'tcp' }] });
     await drafts.finalizeDraft(draftId);
     const created = await deployments.createFromDraft({ draftId, name: 'fixture', options: { autoStart: false } });
     const id = created.deploymentId;
+    await deployments.networkIsolationStarted(); // the boot-time attachment pass (spec 012) has run
     project = `hola-${id}`;
     const rec = (deployments as any).deployments.get(id);
     rec.tailscaleIngress = {
@@ -239,18 +258,29 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
     expect(job.error ?? '').toBe('');
     expect(job.status).toBe('completed');
 
-    const netsOf = async (service: string) =>
-      Object.keys(JSON.parse((await sh(`docker inspect -f '{{json .NetworkSettings.Networks}}' ${await cid(project, service)}`)).stdout)).sort();
+    const networksOf = async (service: string) =>
+      JSON.parse((await sh(`docker inspect -f '{{json .NetworkSettings.Networks}}' ${await cid(project, service)}`)).stdout) as Record<string, { Aliases?: string[]; IPAddress?: string }>;
+    const netsOf = async (service: string) => Object.keys(await networksOf(service)).sort();
+    const aliasesOn = async (service: string, network: string) => (await networksOf(service))[network]?.Aliases ?? [];
+    const appNet = projectNetworkName(id, 'default');
     const webNets = await netsOf('web');
     // Off `hola`: only the app's own network (#626 name) and the backend network shared with the companion.
-    expect(webNets).toEqual([projectNetworkName(id, 'default'), `${project}_hola-ts-backend`].sort());
+    expect(webNets).toEqual([appNet, `${project}_hola-ts-backend`].sort());
+    // Unrouted under spec 012: no routing name on its network and no Traefik attached to it (FR-002).
+    expect(await aliasesOn('web', appNet)).not.toContain(id);
+    expect(await platform.traefikNetworks()).toEqual(['hola']);
     const dynamicYml = join(dataRoot, 'runtime', 'traefik', 'dynamic.yml');
     const routed = async () => (existsSync(dynamicYml) ? (await readFile(dynamicYml, 'utf8')).includes(id) : false);
     expect(await routed()).toBe(false);
 
     const dis = await deployments.disableTailscaleIngress(id);
     expect((await waitForJob(jobs, dis.jobId!)).status).toBe('completed');
-    expect(await netsOf('web')).toContain('hola');
+    // Routed again, the spec 012 way: still only on its own network (the companion's backend network is
+    // gone), answering to its routing name there, with Traefik attached and resolving it.
+    expect(await netsOf('web')).toEqual([appNet]);
+    expect(await aliasesOn('web', appNet)).toContain(id);
+    expect(await platform.traefikNetworks()).toEqual(['hola', appNet].sort());
+    expect(await platform.traefikResolves(id)).toEqual([(await networksOf('web'))[appNet]?.IPAddress ?? '']);
     expect(await routed()).toBe(true);
   }, 600_000);
 });
