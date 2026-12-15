@@ -6,7 +6,8 @@
 // said "set HOLA_API_URL". Now:
 //   - with neither variable set in the environment and EXACTLY ONE saved file,
 //     the CLI uses it (silently: scripted output stays clean; `hola doctor`
-//     reports which source is in use);
+//     reports which source is in use) — if it is in the config directory, or
+//     is a private file of this user (see `mayAutoLoad`);
 //   - with none or several, nothing is guessed, and the connection hint names
 //     the files and how to select one.
 // The token is only ever placed in `process.env`; it is never printed.
@@ -93,6 +94,27 @@ export function credentialSource(): CredentialSource {
 }
 
 /**
+ * Whether a saved file may be used without the operator naming it. A file in
+ * the CLI config directory may. A file found anywhere else — the legacy
+ * current-directory location — only when this user owns it and nobody else can
+ * read or write it, which is how hola wrote them (0600): otherwise running
+ * `hola` inside a directory someone else prepared (a cloned repository, an
+ * unpacked archive) would silently point the CLI at their server. Such a file
+ * is still listed by the connection hint, to be chosen with `source`.
+ */
+export function mayAutoLoad(file: string, configDir: string): boolean {
+  if (path.dirname(path.resolve(file)) === path.resolve(configDir)) return true;
+  try {
+    const st = statSync(file);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+    if (uid === undefined || st.uid !== uid) return false;
+    return (st.mode & 0o077) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * If neither `HOLA_API_URL` nor `HOLA_TOKEN` is set and exactly one saved file
  * exists, load it into `env`. Returns the source in use either way.
  */
@@ -105,7 +127,7 @@ export function loadSavedCredentialsIntoEnv(
     return activeSource;
   }
   const candidates = discoverSavedCredentials({ dirs: opts.dirs, env });
-  if (candidates.length !== 1) {
+  if (candidates.length !== 1 || !mayAutoLoad(candidates[0].path, credentialsDir(env))) {
     activeSource = { kind: 'none', candidates };
     return activeSource;
   }

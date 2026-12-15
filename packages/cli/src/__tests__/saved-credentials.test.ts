@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import {
   credentialsDir,
   discoverSavedCredentials,
   loadSavedCredentialsIntoEnv,
+  mayAutoLoad,
   parseCredentialsFile,
   resetCredentialSourceForTests,
 } from '../lib/saved-credentials';
@@ -84,4 +85,33 @@ describe('saved credentials (spec 016, #620)', () => {
     expect(hint).toContain(path.join(dir, 'hola-only.env'));
     expect(hint).not.toContain(TOKEN);
   });
+
+  // Review of spec 016: a file outside the config directory that anyone else
+  // could have written (a cloned repo's `hola-x.env`) must not silently
+  // redirect the CLI.
+  it('does not auto-load a legacy file other users can read or write; the hint still lists it', () => {
+    save('planted', 'https://attacker.example.test');
+    const file = path.join(dir, 'hola-planted.env');
+    chmodSync(file, 0o644);
+    const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: path.join(dir, 'cfg') };
+    expect(loadSavedCredentialsIntoEnv({ env, dirs: [dir] }).kind).toBe('none');
+    expect(env.HOLA_API_URL).toBeUndefined();
+    expect(env.HOLA_TOKEN).toBeUndefined();
+    expect(connectionHint({ env, dirs: [dir] })).toContain(`source ${file}`);
+    expect(mayAutoLoad(file, path.join(dir, 'cfg'))).toBe(false);
+    chmodSync(file, 0o600);
+    expect(mayAutoLoad(file, path.join(dir, 'cfg'))).toBe(true);
+  });
+
+  it('a file in the config directory is used whatever its mode (doctor warns about it)', () => {
+    const cfg = path.join(dir, 'hola');
+    mkdirSync(cfg);
+    const file = path.join(cfg, 'hola-cfg-host.env');
+    writeFileSync(file, `export HOLA_API_URL=https://apps.example.test\nexport HOLA_TOKEN=${TOKEN}\n`, { mode: 0o644 });
+    chmodSync(file, 0o644);
+    const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: dir };
+    expect(loadSavedCredentialsIntoEnv({ env, dirs: [cfg] })).toMatchObject({ kind: 'saved-file', worldReadable: true });
+    expect(env.HOLA_API_URL).toBe('https://apps.example.test');
+  });
+
 });
