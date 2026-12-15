@@ -29,6 +29,9 @@ Run unattended; each answer is the recommended option, accepted by the pipeline.
 - Q: When an upgrade adds a privilege, what happens if the operator does not respond to the consent prompt? → A: The upgrade is **refused**, naming the added grants, until the operator either consents or explicitly declines each one. Declining is recorded and the upgrade proceeds without that privilege. Nothing is silently gained or lost.
 - Q: How long do browser sessions last? → A: **12 hours idle, 30 days absolute**, both server-enforced; the existing cookie lifetime (30 days) is unchanged.
 - Q: Which principals may see raw (unredacted) app and job logs? → A: Only principals that may read secrets (the admin key, an OIDC administrator). Everyone else sees logs with the deployment's known secret values replaced.
+- Q: Who may grant, revoke or decline privileges, and list or revoke browser sessions? → A: Only administrators (the admin key or an OIDC administrator). A new dedicated capability is held only by administrators; read-only SSO users can view grants and consent history but never change them.
+- Q: Does log redaction also apply to live (streamed) app and job logs, not just fetched ones? → A: Yes — every log surface returned to a principal that may not read secrets, fetched or streamed, is redacted line by line.
+- Q: Can the shared-network rollback be applied to a single app rather than the whole host? → A: No — it is host-wide only. A per-app exception would be a way to re-open lateral reach for one app without the review a host setting gets; a host-wide switch is also what an emergency rollback needs.
 - Q: What about the environment record (`env.json`) that holds each app's generated secrets? → A: Keep its current location (outside every app's own data mount since #479), prove app-facing surfaces cannot reach it, document the one remaining reader (a consented backup provider, operator-only), and defer encryption at rest to a design shared with spec 014, which owns disaster recovery.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -145,7 +148,7 @@ Signing in to the dashboard with the admin key creates a server-side session tha
 - **FR-007**: The validator MUST refuse a package network declared external, a package network given an explicit name, and a service using the container engine's default bridge network mode. Platform names (service names, container names, aliases, the shared network name) remain reserved.
 - **FR-008**: An install MUST be refused before anything is created when any of the package's service names or aliases equals another installed deployment's routing name or a platform service name; restarts, upgrades and rollbacks of existing installs MUST only report such a collision.
 - **FR-009**: At start-up, the platform MUST enqueue one restart per deployment whose containers are still attached to the shared network, recording the migration reason in the job log; the existing per-deployment job serialization applies.
-- **FR-010**: A host setting MUST restore the pre-feature shared-network attachment on each app's next restart (rollback). While set, the system status, the deployment detail and the command line MUST say that isolation is off; it MUST be logged as a warning at start-up.
+- **FR-010**: A host-wide setting (never per app) MUST restore the pre-feature shared-network attachment on each app's next restart (rollback). While set, the system status, the deployment detail and the command line MUST say that isolation is off; it MUST be logged as a warning at start-up.
 - **FR-011**: Downgrading the platform to the previous release MUST leave every app reachable after its next restart (the reverse proxy stays on the shared network, so the previous release's attachment still resolves).
 - **FR-012**: Migration MUST NOT change any app's public address, routing rule, data or stored configuration.
 - **FR-013**: A failure to attach the reverse proxy after a deployment MUST be reported on the deployment's job and status (the route is named as unreachable), not swallowed.
@@ -172,16 +175,17 @@ Signing in to the dashboard with the admin key creates a server-side session tha
 - **FR-035**: Every grant change MUST append to an append-only per-deployment consent history: action (consented, declined, revoked, carried, dropped, legacy-migrated), grant, privilege kind, principal, release, time. History MUST survive revocation and upgrade, and MUST be returned on the deployment detail.
 - **FR-036**: A deployment that declares a provider role or elevated permission it does not hold MUST show that state (declared, not granted) and the way to grant it, on the deployment detail and in the command line, instead of failing silently.
 - **FR-037**: The API, SDK, command line and browser MUST all expose upgrade consent, decline, revoke, grant and history.
+- **FR-038**: Granting, revoking and declining grants MUST require an administrator-only capability; non-admin principals MAY read held grants, legacy grants and consent history.
 
 #### Credential boundaries (User Story 4, task 04)
 
 - **FR-040**: Admin-key browser sign-in MUST create a server-side session identified by a random opaque value of at least 256 bits; the server MUST store only a one-way digest of it with its principal, creation time, last use and client description.
 - **FR-041**: The session cookie MUST carry only the opaque value and keep the existing attributes (host-only prefix, HttpOnly, Secure, SameSite=Strict, path `/`).
-- **FR-042**: Sessions MUST expire after 12 hours idle and 30 days absolute; sign-out MUST delete the session; an administrator MUST be able to list sessions and revoke one or all; rotating the admin key MUST revoke all sessions.
+- **FR-042**: Sessions MUST expire after 12 hours idle and 30 days absolute; sign-out MUST delete the session; an administrator (only) MUST be able to list sessions and revoke one or all; rotating the admin key MUST revoke all sessions.
 - **FR-043**: A cookie that does not name a live session (including a pre-feature cookie holding the raw key) MUST be rejected; a cookie MUST never be interpreted as a key.
 - **FR-044**: Sign-in MUST accept only the admin API key and MUST be rate-limited per client (default 10 failures per 5 minutes, then refused with a retry-after).
 - **FR-045**: The existing same-origin rule for cookie-authenticated mutations MUST keep applying unchanged to session cookies; header-credential (CLI/SDK/contract) and OIDC bearer behaviour MUST be unchanged.
-- **FR-046**: App logs and job logs returned to a principal that may not read secrets MUST have every known secret value of that deployment (secret app settings, provisioned auth credentials, the contract credential) replaced by a fixed placeholder; values shorter than 8 characters are not used as redaction keys.
+- **FR-046**: App logs and job logs returned to a principal that may not read secrets MUST have every known secret value of that deployment (secret app settings, provisioned auth credentials, the contract credential) replaced by a fixed placeholder; values shorter than 8 characters are not used as redaction keys. This applies to fetched and streamed logs alike.
 - **FR-047**: Unauthenticated endpoints (health, readiness, metrics, system status, auth configuration) and job error messages MUST contain no secret value; this MUST be proven by tests with fixture secrets.
 - **FR-048**: A test MUST sweep every read endpoint as a non-admin principal against fixture deployments carrying known secrets and fail if any secret appears; a new read endpoint MUST be covered by the sweep (the sweep enumerates routes rather than listing them by hand).
 - **FR-049**: The environment record holding each app's resolved settings MUST stay outside every app's own data mount; a test MUST prove no app data root contains it after install, upgrade, restore and rollback.
@@ -225,7 +229,7 @@ Signing in to the dashboard with the admin key creates a server-side session tha
 - The platform's shared network keeps its name and keeps the platform services on it, so a platform downgrade remains a working rollback.
 - Contract credentials stay scoped to contract endpoints (existing behaviour) — the contract channel exposes the platform API host to a provider, not new authority.
 - The OIDC dashboard flow (bearer tokens in the browser) is unchanged; moving its token storage is out of scope.
-- Sessions are stored in the platform's existing database, which survives restarts.
+- Sessions are stored in the platform's own configuration state on its data volume (owner-only file permissions), which survives restarts; an unreadable store fails closed.
 - Docker, a disposable VM and a tailnet are unavailable in the authoring environment; real-host tests are written and gated, and recorded as blockers.
 
 ## Dependencies
