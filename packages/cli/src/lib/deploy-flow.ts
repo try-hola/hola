@@ -26,7 +26,7 @@ export interface DeployResult {
 export async function finalizeAndDeploy(
   sdk: HolaSdk,
   draftId: string,
-  opts: { name?: string; strict?: boolean; noStream?: boolean; allowMultiple?: boolean; profiles?: string[]; grants?: string[] },
+  opts: { name?: string; strict?: boolean; noStream?: boolean; allowMultiple?: boolean; profiles?: string[]; grants?: string[]; elevatedConsents?: string[] },
   out: (msg: string) => void
 ): Promise<DeployResult> {
   out('Validating…');
@@ -72,7 +72,7 @@ export async function finalizeAndDeploy(
   if (host) out(`Host: ${host}`);
 
   out('Creating deployment…');
-  const dep = (await sdk.deployments.create({ draftId, name: opts.name, allowMultiple: opts.allowMultiple, profiles: opts.profiles, grants: opts.grants })) as CreateDeploymentFromDraftResponse;
+  const dep = (await sdk.deployments.create({ draftId, name: opts.name, allowMultiple: opts.allowMultiple, profiles: opts.profiles, grants: opts.grants, elevatedConsents: opts.elevatedConsents })) as CreateDeploymentFromDraftResponse;
   out(`Deployment ${dep.deploymentId} created (release ${dep.releaseId}).`);
 
   let status = 'created';
@@ -216,6 +216,9 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
         // TAILSCALE_ONLY_UNSUPPORTED_AUTH / TAILSCALE_ONLY_NOT_CONNECTED (#596).
         authMode?: string;
         state?: string;
+        // GRANT_CONSENT_REQUIRED / ELEVATED_CONSENT_REQUIRED (spec 012).
+        unanswered?: Array<{ id: string; kind: string; impact?: string }>;
+        elevated?: Array<{ id: string; reason?: string; impact?: string }>;
       } | undefined)
     : undefined;
   // Spec 010: the 400 codes are top-level, the 409 ones ride `details.code`
@@ -283,6 +286,21 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
         `${details.subdomain ? `'${details.subdomain}'` : 'that address'}. Give the restored copy its own address ` +
         `with --name (e.g. --name ${details.subdomain ? `${details.subdomain}-restored` : 'myapp-restored'}).`,
     );
+  }
+  // Spec 012: an upgrade that adds privileges, or an install declaring an
+  // elevated permission, needs an explicit answer per grant. The flags are
+  // built from `details`, one per id, so nothing is answered wholesale.
+  else if (details?.code === 'GRANT_CONSENT_REQUIRED' && details.unanswered?.length) {
+    for (const g of details.unanswered) hint(`Hint: ${g.id} — ${g.impact ?? 'needs an answer'}`);
+    const flag = (g: { id: string; kind: string }, yes: boolean) =>
+      g.kind === 'elevated' ? `--${yes ? 'accept' : 'decline'}-elevated ${g.id}` : `--${yes ? 'grant' : 'decline-grant'} ${g.id}`;
+    hint(
+      `Hint: answer each one: consent with ${details.unanswered.map((g) => flag(g, true)).join(' ')}, ` +
+        `or decline with ${details.unanswered.map((g) => flag(g, false)).join(' ')}.`,
+    );
+  } else if (details?.code === 'ELEVATED_CONSENT_REQUIRED' && details.elevated?.length) {
+    for (const g of details.elevated) hint(`Hint: ${g.id} — ${g.reason ?? ''}${g.impact ? ` (${g.impact})` : ''}`);
+    hint(`Hint: after reviewing the host impact, add ${details.elevated.map((g) => `--accept-elevated ${g.id}`).join(' ')}.`);
   }
   // #584: an image-only rollback across a one-way (data-migrating) upgrade.
   // Built from `details`, like the codes above: whether a snapshot exists

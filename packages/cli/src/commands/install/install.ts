@@ -54,6 +54,13 @@ export interface InstallOptions {
    */
   grant?: string | string[];
   /**
+   * From `--accept-elevated <type:service>` (repeatable, spec 012): consent to
+   * an elevated container permission the app declares, e.g.
+   * `privileged:gitea-runner`. Required for every declared one — the server
+   * refuses the install otherwise, naming the ids to pass.
+   */
+  acceptElevated?: string | string[];
+  /**
    * From `--channel <name>` (#428): the release channel to follow. `latest`
    * (the default when no version is pinned) resolves to the newest version
    * eligible on this channel. Default: `stable`, or the pinned version's own
@@ -405,7 +412,7 @@ export async function runInstall(
       return undefined;
     }
 
-    const result = await finalizeAndDeploy(sdk, draftId, { name, strict: opts.strict, noStream: opts.noStream, allowMultiple: opts.allowMultiple, profiles: parseProfiles(opts.profile), grants: parseGrants(opts.grant) }, out);
+    const result = await finalizeAndDeploy(sdk, draftId, { name, strict: opts.strict, noStream: opts.noStream, allowMultiple: opts.allowMultiple, profiles: parseProfiles(opts.profile), grants: parseGrants(opts.grant), elevatedConsents: parseGrants(opts.acceptElevated) }, out);
 
     if (opts.json) console.log(JSON.stringify(result, null, 2));
     else {

@@ -369,6 +369,8 @@ export const CAPABILITIES = {
   // Management operations
   MANAGE_SYSTEM: 'manage:system',
   MANAGE_USERS: 'manage:users',
+  // Granting, declining and revoking privileges on a deployment (spec 012).
+  MANAGE_GRANTS: 'manage:grants',
   
   // Capability contract endpoints (ADR 0004 §6). Held ONLY by a provider app's
   // contract-scoped token: it authorizes announcing a backup so the server can run

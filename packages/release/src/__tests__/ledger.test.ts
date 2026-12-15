@@ -9,6 +9,19 @@ import { errorsOf, validate } from '../ledger/validate';
 const ledgerFile = resolve(import.meta.dir, '../../../../docs/release/ledger.json');
 const committed = (): Ledger => JSON.parse(readFileSync(ledgerFile, 'utf8')) as Ledger;
 const clone = (): Ledger => structuredClone(committed());
+/**
+ * The SC-001 variants mutate task 01 and assert on what it then lacks, so they start
+ * from task 01 as a bare, unworked entry rather than from whatever state the committed
+ * ledger records for it today (recording evidence or blockers for task 01 must not
+ * change what these variants test).
+ */
+const bareFirstTask = (): Ledger => {
+  const l = clone();
+  l.tasks[0]!.status = 'Not started';
+  l.tasks[0]!.evidence = [];
+  l.tasks[0]!.blockers = [];
+  return l;
+};
 
 const goodEvidence = {
   ref: 'abcdef1',
@@ -68,7 +81,7 @@ describe('broken variants (SC-001)', () => {
 
   for (const [name, mutate, rule, path] of variants) {
     test(`fails: ${name}`, () => {
-      const l = clone();
+      const l = bareFirstTask();
       mutate(l);
       const hit = errorsOf(validate(l)).find((v) => v.rule === rule && v.path === path);
       expect(hit, `expected ${rule} at ${path}; got ${JSON.stringify(rules(l))}`).toBeDefined();
@@ -76,7 +89,7 @@ describe('broken variants (SC-001)', () => {
   }
 
   test('In review without evidence is a warning, not an error', () => {
-    const l = clone();
+    const l = bareFirstTask();
     l.tasks[0]!.status = 'In review';
     const vs = validate(l).filter((v) => v.path === 'tasks[01].evidence');
     expect(vs.map((v) => v.severity)).toEqual(['warning']);
@@ -84,7 +97,7 @@ describe('broken variants (SC-001)', () => {
   });
 
   test('a fully evidenced, unblocked Verified entry passes', () => {
-    const l = clone();
+    const l = bareFirstTask();
     l.tasks[0]!.status = 'Verified';
     l.tasks[0]!.evidence = [goodEvidence];
     expect(errorsOf(validate(l))).toEqual([]);

@@ -15,6 +15,7 @@ import {
   GetTailscaleIngressResponse, SetTailscaleIngressRequest, SetTailscaleIngressResponse, DisableTailscaleIngressResponse,
   RollbackRequest, RollbackResponse, GetDeploymentHistoryResponse,
   PromoteDeploymentRequest, PromoteDeploymentResponse,
+  AddDeploymentGrantsRequest, DeploymentGrantChangeResponse,
   GetDeploymentConfigResponse,
   GetDeploymentUpdateCheckResponse,
   GetDeploymentPushTargetsResponse,
@@ -40,7 +41,9 @@ import {
   // System types
   GetUpdateCheckResponse,
   // Restore-on-install (spec 007)
-  ListRestoreCandidatesResponse
+  ListRestoreCandidatesResponse,
+  // Browser sessions (spec 012)
+  AUTH_API, ListSessionsResponse
 } from '@hola/shared';
 
 export type SdkInitOptions = {
@@ -253,6 +256,16 @@ export class HolaSdk {
     action: (deploymentId: string, action: PostDeploymentActionRequest) => this.post<PostDeploymentActionResponse>(API.deployments.actions(deploymentId), action),
     rollback: (deploymentId: string, rollback: RollbackRequest) => this.post<RollbackResponse>(API.deployments.rollback(deploymentId), rollback),
     promote: (deploymentId: string, promote: PromoteDeploymentRequest = {}) => this.post<PromoteDeploymentResponse>(API.deployments.promote(deploymentId), promote),
+    // Grant lifecycle on a running deployment (spec 012): grant what the active
+    // release declares, or revoke one held grant by id (`backup@1`,
+    // `privileged:<svc>`, `legacy:apps-data`, `legacy:<type>:<svc>`). Both
+    // need the administrator-only `manage:grants` capability.
+    grants: {
+      add: (deploymentId: string, body: AddDeploymentGrantsRequest) =>
+        this.post<DeploymentGrantChangeResponse>(API.deployments.grants(deploymentId), body),
+      revoke: (deploymentId: string, grantId: string) =>
+        this.delete<DeploymentGrantChangeResponse>(API.deployments.grant(deploymentId, grantId)),
+    },
     logs: (deploymentId: string, qs?: Record<string, string | number | boolean | undefined>) => this.get<GetLogsResponse>(`${API.deployments.logs(deploymentId)}${buildQuery(qs)}`),
     config: (deploymentId: string) => this.get<GetDeploymentConfigResponse>(API.deployments.config(deploymentId)),
     // On-demand richer update check for one deployment (#299): safe-bump vs.
@@ -265,6 +278,13 @@ export class HolaSdk {
     // Run a push target's manifest-declared postHook after the push (#409).
     pushHook: (deploymentId: string, data: PostDeploymentPushHookRequest) =>
       this.post<PostDeploymentPushHookResponse>(API.deployments.pushHook(deploymentId), data),
+  };
+
+  // Browser sessions (spec 012): list, revoke one, revoke all. Administrator only.
+  sessions = {
+    list: () => this.get<ListSessionsResponse>(AUTH_API.sessions),
+    revoke: (sessionId: string) => this.delete<{ ok: true }>(AUTH_API.session(sessionId)),
+    revokeAll: () => this.delete<{ ok: true; revoked?: number }>(AUTH_API.sessions),
   };
 
   jobs = {

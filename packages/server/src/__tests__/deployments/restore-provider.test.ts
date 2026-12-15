@@ -154,12 +154,12 @@ describe('restore@1 provider half (spec 008) — real filesystem harness', () =>
    * ORIGINAL install is what still governs materialisation, which is exactly
    * the "declared but not yet consented" shape FR-014 tests.
    */
-  async function promoteProvider(system: ReturnType<typeof makeSystem>, deploymentId: string, version: string) {
+  async function promoteProvider(system: ReturnType<typeof makeSystem>, deploymentId: string, version: string, answers: { declinedGrants?: string[] } = {}) {
     const { drafts, deployments, jobs } = system;
     const { draftId } = await drafts.createDraft({ appId: PROVIDER_APP, version });
     await drafts.updateDraft(draftId, { composeOverride: PROVIDER_COMPOSE });
     await drafts.finalizeDraft(draftId);
-    const result = await deployments.promote(deploymentId, { draftId, options: { autoStart: true } });
+    const result = await deployments.promote(deploymentId, { draftId, options: { autoStart: true }, ...answers });
     await waitForJob(jobs, result.jobId!);
   }
 
@@ -503,10 +503,11 @@ describe('restore@1 provider half (spec 008) — real filesystem harness', () =>
     });
 
     // Install consented to backup@1 only, then UPGRADE to a manifest that
-    // also declares restore@1 — promote() never asks for new grants, so the
-    // persisted consent (backup@1 only) is what still governs materialisation.
+    // also declares restore@1. Since spec 012 the upgrade must answer the added
+    // role; DECLINING it is the only way to proceed without consent, and then
+    // the persisted consent (backup@1 only) is what still governs materialisation.
     const upgradedId = await installProvider(system, { provides: ['backup@1'] });
-    await promoteProvider(system, upgradedId, '2.0.0');
+    await promoteProvider(system, upgradedId, '2.0.0', { declinedGrants: ['restore@1'] });
     const rawUnconsented = await system.storage.readFileAsString(`deployments/${upgradedId}/runtime/docker-compose.yml`);
     const docUnconsented = parse(rawUnconsented) as { services: Record<string, { volumes?: string[] }> };
     // Its pre-existing apps-data mount is untouched (FR-017)...

@@ -144,9 +144,13 @@ const SESSION_COOKIE_ATTRIBUTES = 'HttpOnly; Secure; SameSite=Strict; Path=/';
 /** Thirty days, in seconds — the session cookie's lifetime. */
 const SESSION_COOKIE_MAX_AGE = 2592000;
 
-/** The `Set-Cookie` value that establishes an admin-key session. */
-export function sessionCookieHeader(key: string): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(key)}; ${SESSION_COOKIE_ATTRIBUTES}; Max-Age=${SESSION_COOKIE_MAX_AGE}`;
+/**
+ * The `Set-Cookie` value that establishes an admin-key session. The value is
+ * the opaque session token from `SessionService.create` — never the key
+ * (spec 012).
+ */
+export function sessionCookieHeader(sessionToken: string): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(sessionToken)}; ${SESSION_COOKIE_ATTRIBUTES}; Max-Age=${SESSION_COOKIE_MAX_AGE}`;
 }
 
 /** The `Set-Cookie` value that clears the session cookie. */
@@ -219,6 +223,19 @@ export function getRequiredCapability(path: string, method: string): Capability 
     { pattern: /^\/api\/settings/, method: 'PATCH', capability: 'write:settings' },
     { pattern: /^\/api\/settings/, method: 'PUT', capability: 'write:settings' },
     
+    // Privilege grants on a deployment (spec 012): consenting to, adding and
+    // revoking grants is an administrator's decision, not an operator's — a
+    // principal that can deploy must not be able to hand an app host access.
+    // Listed before the generic deployment rules, which would match first.
+    { pattern: /^\/api\/deployments\/[^/]+\/grants/, method: 'POST', capability: 'manage:grants' },
+    { pattern: /^\/api\/deployments\/[^/]+\/grants/, method: 'DELETE', capability: 'manage:grants' },
+
+    // Browser sessions (spec 012): listing them shows who is signed in from
+    // where, and revoking them signs people out — both administrator-only,
+    // reads included (a read that names no capability is open to every key).
+    { pattern: /^\/api\/auth\/sessions/, method: 'GET', capability: 'manage:users' },
+    { pattern: /^\/api\/auth\/sessions/, method: 'DELETE', capability: 'manage:users' },
+
     // Deployment operations
     { pattern: /^\/api\/deployments\/[^/]+\/actions/, method: 'POST', capability: 'write:deployments' },
     { pattern: /^\/api\/deployments/, method: 'POST', capability: 'write:deployments' },
@@ -436,12 +453,20 @@ export function createAuthMiddleware() {
     
     // Get auth service and authenticate
     try {
-      const { auth } = getServices();
-      const authResult = await auth.authenticate(token, {
-        path,
-        method,
-        userAgent: req.headers.get('user-agent') || undefined,
-      });
+      const { auth, sessions } = getServices();
+      // The session cookie is an opaque server-side session id (spec 012), NEVER
+      // a credential to hand to `authenticate()`: a cookie holding an API key or
+      // a token is not a session and authenticates nobody.
+      const authResult: Awaited<ReturnType<typeof auth.authenticate>> =
+        credential?.source === 'cookie'
+          ? await sessions.resolve(token).then((principal) =>
+              principal ? { success: true, principal } : { success: false, error: 'Session expired or revoked; sign in again' },
+            )
+          : await auth.authenticate(token, {
+              path,
+              method,
+              userAgent: req.headers.get('user-agent') || undefined,
+            });
       
       if (!authResult.success || !authResult.principal) {
         logger.warn('Authentication failed', { 

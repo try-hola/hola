@@ -49,8 +49,9 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
 ## Architecture notes that matter
 
 - **Traefik is the default ingress.** Apps have **no host ports**; the server emits Traefik
-  file-provider config (`/data/runtime/traefik/dynamic.yml`) and joins each app's
-  ingress service to the external `hola` network. The compose **validator rejects
+  file-provider config (`/data/runtime/traefik/dynamic.yml`) and attaches Traefik to
+  each routed app's own default network (spec 012; `legacy` isolation mode joins the
+  ingress service to `hola` instead). The compose **validator rejects
   host ports** and requires pinned image tags. The one exception is the opt-in,
   platform-injected private Tailscale companion (spec 010, below).
 - **Compose policy is enforced twice (F02).** The validator refuses
@@ -794,6 +795,31 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   at materialize. `ingress.largeUploads` rides `release.metadata` into
   `routingRuleFor`; routing emits the loopback `uploads` lane only when
   `HOLA_INGRESS_UPLOAD_LANE=on`. See `docs/ARCHITECTURE.md`.
+- **App network isolation (spec 012, ADR 0008 — Proposed).** No app joins `hola`
+  under `HOLA_APP_NETWORK_ISOLATION=enforce` (default). `platform-attachments.ts`
+  `desiredAttachments` is the ONLY place platform containers get onto an app network
+  (Traefik if routed; `hola-server` for a brokered grant; `authentik-ldap`/`-server` by
+  auth mode); the reconciler runs after every `composeUp`, at boot and every 60 s.
+  **Any new `composeDown` site must call `detachPlatformAttachments` first**, or Docker
+  refuses to remove the app network. Authentik's Postgres is on internal `hola-identity`.
+- **Elevated permissions are declared, consented grants (spec 012, #522).**
+  `security.elevated[]` declares `privileged` (with `services`) or escalation; each
+  `<type>:<service>` needs its own consent (`elevatedConsents` on create,
+  `grantedElevated` on the record). `materializeCompose` → `assertElevatedGranted`
+  refuses a privileged service not declared AND held. Pre-012 use was migrated once
+  (`config/legacy-elevated-migration.json` fence) as `legacyElevated`, valid only for
+  its release. Upgrades compute a grant delta (`grant-lifecycle.ts`); an added grant
+  must be answered (`GRANT_CONSENT_REQUIRED`); legacy grants are never carried; every
+  change appends to `grantHistory`. Grant/decline/revoke need `manage:grants`.
+- **Draft PATCH is an allowlist (#648).** `operatorDraftPatch` keeps only
+  `systemOverrides`/`appEnv`/`ports`/`composeOverride`; every manifest-seeded field
+  (`security`, `provides`, `auth`, …) is read-only, because the consent model reads it.
+- **Browser sessions are opaque (spec 012, #525).** The cookie holds a random token;
+  `config/sessions.json` (0600) stores only its sha256, bound to the admin key's
+  fingerprint (rotating the key ends every session). Idle 12 h / absolute 30 d; login
+  is admin-key-only and throttled (10 per 5 min per client → 429). The middleware never
+  passes a cookie to `authenticate()`. Logs (deployment + job, snapshot and SSE) are
+  redacted by value for principals without `read:secrets` (`secret-redaction.ts`).
 
 ## Conventions
 
@@ -859,5 +885,5 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/013-artifact-trust-publishing/plan.md`
+`specs/012-app-isolation-grants/plan.md`
 <!-- SPECKIT END -->

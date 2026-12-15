@@ -195,6 +195,19 @@ export interface DockerService {
    * THROWS when Docker cannot be asked.
    */
   containersOnNetwork(name: string): Promise<NetworkContainer[]>;
+  /**
+   * Attach an EXISTING container (a platform service: Traefik, the API server)
+   * to a network (spec 012). Idempotent: an already-attached container is a
+   * success. Never throws; `success: false` carries Docker's output.
+   */
+  connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }>;
+  /** Detach a container from a network (spec 012). Idempotent: not attached / absent is a success. */
+  disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }>;
+  /**
+   * The networks a container is attached to, or `null` when the container does
+   * not exist. THROWS when Docker cannot be asked: "unknown" is not "absent".
+   */
+  containerNetworks(container: string): Promise<string[] | null>;
 
   // Log operations
   getContainerLogs(containerName: string, since?: string, tail?: number): Promise<DockerLogs>;
@@ -748,6 +761,50 @@ export class RealDockerService implements DockerService, HealthCheckable {
       });
   }
 
+  async connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', ['network', 'connect', network, container], { timeout: 30000, env: appComposeEnv({}) });
+      return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      // Docker phrases an existing endpoint differently across versions.
+      if (/already exists in network|endpoint with name .* already exists|is already attached/i.test(output)) return { success: true, output };
+      this.logger.warn('Failed to connect container to network', { network, container, output: output.substring(0, 500) });
+      return { success: false, output };
+    }
+  }
+
+  async disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', ['network', 'disconnect', network, container], { timeout: 30000, env: appComposeEnv({}) });
+      return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      if (/is not connected|no such (network|container)|not found/i.test(output)) return { success: true, output };
+      this.logger.warn('Failed to disconnect container from network', { network, container, output: output.substring(0, 500) });
+      return { success: false, output };
+    }
+  }
+
+  async containerNetworks(container: string): Promise<string[] | null> {
+    try {
+      const { stdout } = await execFileAsync(
+        'docker',
+        ['inspect', '--type', 'container', '--format', '{{json .NetworkSettings.Networks}}', container],
+        { timeout: 30000, env: appComposeEnv({}) },
+      );
+      const parsed = JSON.parse(stdout.trim() || '{}') as Record<string, unknown> | null;
+      return Object.keys(parsed ?? {});
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      if (/no such (object|container)/i.test(output)) return null;
+      throw error;
+    }
+  }
+
   /** `docker <kind> rm <name>`, treating "no such object" as success (idempotent cleanup). */
   private async removeDockerObject(kind: 'volume' | 'network', name: string): Promise<{ success: boolean; output: string }> {
     try {
@@ -1064,6 +1121,15 @@ export class MockDockerService implements DockerService {
   readonly existingNetworks = new Map<string, NetworkContainer[]>();
   /** Make `networkExists` / `containersOnNetwork` fail, as when the daemon cannot be asked. */
   failNetworkChecks = false;
+  /**
+   * Platform-container network attachments (spec 012): container → networks.
+   * A container absent from the map does not exist (`containerNetworks` → null).
+   */
+  readonly containerAttachments = new Map<string, Set<string>>();
+  /** Every connect/disconnect, in order. */
+  readonly networkAttachCalls: Array<{ op: 'connect' | 'disconnect'; network: string; container: string }> = [];
+  /** Make a connect/disconnect fail for a (network, container) pair. */
+  failAttach?: (op: 'connect' | 'disconnect', network: string, container: string) => boolean;
 
   /**
    * Every app-directed lifecycle call, in order, with the project DIRECTORY —
@@ -1237,6 +1303,28 @@ export class MockDockerService implements DockerService {
   async containersOnNetwork(name: string): Promise<NetworkContainer[]> {
     if (this.failNetworkChecks) throw new Error('[mock] docker unavailable');
     return this.existingNetworks.get(name) ?? [];
+  }
+
+  async connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+    this.networkAttachCalls.push({ op: 'connect', network, container });
+    if (this.failAttach?.('connect', network, container)) return { success: false, output: '[mock] connect failed' };
+    const set = this.containerAttachments.get(container) ?? new Set<string>();
+    set.add(network);
+    this.containerAttachments.set(container, set);
+    return { success: true, output: `[mock] connected ${container} to ${network}` };
+  }
+
+  async disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+    this.networkAttachCalls.push({ op: 'disconnect', network, container });
+    if (this.failAttach?.('disconnect', network, container)) return { success: false, output: '[mock] disconnect failed' };
+    this.containerAttachments.get(container)?.delete(network);
+    return { success: true, output: `[mock] disconnected ${container} from ${network}` };
+  }
+
+  async containerNetworks(container: string): Promise<string[] | null> {
+    if (this.failNetworkChecks) throw new Error('[mock] docker unavailable');
+    const set = this.containerAttachments.get(container);
+    return set ? [...set] : null;
   }
 
   async getContainerLogs(containerName: string): Promise<DockerLogs> {

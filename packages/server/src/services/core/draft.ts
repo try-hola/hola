@@ -812,6 +812,9 @@ export class RealDraftService implements DraftService {
         // Surface any elevated permissions the app requested so the wizard can
         // prompt for consent before install.
         security: defaults.security,
+        // The service an escalation grant without named services applies to, so
+        // the wizard consents to the same `<type>:<service>` ids the server checks (spec 012).
+        ...(defaults.ingressService ? { ingressService: defaults.ingressService } : {}),
         // Surface any optional Compose profiles so the wizard can render an opt-in
         // checkbox per profile (#162).
         profiles: defaults.profiles,
@@ -931,6 +934,7 @@ export class RealDraftService implements DraftService {
         appEnv,
         defaults: detail.defaults,
         security: detail.security,
+        ...(detail.ingressService ? { ingressService: detail.ingressService } : {}),
         provides: detail.provides,
       };
     } catch (error) {
@@ -948,6 +952,8 @@ export class RealDraftService implements DraftService {
   async updateDraft(draftId: string, patch: PatchDraftRequest): Promise<PatchDraftResponse> {
     await this.ensureLoaded();
     const record = this.requireRecord(draftId);
+    // Only operator-editable fields survive a PATCH (spec 012, #648).
+    patch = operatorDraftPatch(patch, (dropped) => this.logger.warn('Ignoring read-only draft fields in PATCH', { draftId, dropped }));
 
     // Avoid logging secret env values; log which fields changed instead.
     this.logger.info('Updating draft', { draftId, fields: Object.keys(patch) });
@@ -1430,6 +1436,7 @@ export class MockDraftService implements DraftService {
   }
 
   async updateDraft(draftId: string, patch: PatchDraftRequest): Promise<PatchDraftResponse> {
+    patch = operatorDraftPatch(patch);
     this.logger.info('Mock: Updating draft', { draftId, patch });
     const existing = this.drafts.get(draftId);
     if (!existing) throw new Error(`Draft not found: ${draftId}`);
@@ -1540,4 +1547,29 @@ export class MockDraftService implements DraftService {
       },
     };
   }
+}
+
+/**
+ * The draft fields an operator may change with PATCH /api/drafts/:id (spec 012,
+ * #648). Everything else on a draft — `security`, `auth`, `consumes`,
+ * `provides`, `accepts`, `ingressService`, `backup`/`restore`, … — is seeded
+ * from the catalog bundle's manifest and is what the consent model reads: a
+ * client that could overwrite `security` or `provides` before finalize could
+ * grant itself a privilege, or hide one from the consent step. An allowlist, so
+ * a field added to the draft later is read-only until someone decides it isn't.
+ */
+export const OPERATOR_EDITABLE_DRAFT_KEYS = ['systemOverrides', 'appEnv', 'ports', 'composeOverride'] as const satisfies ReadonlyArray<keyof PatchDraftRequest>;
+
+/** `patch` reduced to the operator-editable keys; `onDropped` hears what was removed. */
+export function operatorDraftPatch(patch: PatchDraftRequest, onDropped?: (keys: string[]) => void): PatchDraftRequest {
+  const raw = (patch ?? {}) as Record<string, unknown>;
+  const allowed = new Set<string>(OPERATOR_EDITABLE_DRAFT_KEYS);
+  const kept: Record<string, unknown> = {};
+  const dropped: string[] = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (allowed.has(key)) kept[key] = value;
+    else dropped.push(key);
+  }
+  if (dropped.length && onDropped) onDropped(dropped);
+  return kept as PatchDraftRequest;
 }

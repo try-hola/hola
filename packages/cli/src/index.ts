@@ -164,6 +164,7 @@ prog
   .option('--set', 'Override an env var, KEY=VALUE (repeatable)')
   .option('--profile', 'Enable an optional Compose profile the app declares, e.g. elasticsearch (repeatable, or comma-separated)')
   .option('--grant', 'Consent to a privileged capability contract the app declares, e.g. backup@1 (repeatable, or comma-separated)')
+  .option('--accept-elevated', 'Consent to an elevated container permission the app declares, e.g. privileged:gitea-runner (repeatable, or comma-separated)')
   .option('--restore-from', 'Restore from an existing deployment of this app: a deployment id, or "latest" (refuses across two+ unrelated lineages)')
   .option('--no-restore', 'Explicitly install with no restore (the default when no restore flag is given at all)', false)
   .option('--restore-list', 'List restore candidates for this app and exit — installs nothing', false)
@@ -294,11 +295,29 @@ prog
   .example('upgrade guacamole-ab12cd34 --app-version 2.0.0')
   .option('--app-version', 'Target catalog version (default: the latest available)')
   .option('--snapshot', 'Force a pre-upgrade data snapshot even if the target does not require one', false)
+  .option('--grant', 'Consent to a provider role the new version adds, e.g. backup@1 (repeatable, or comma-separated)')
+  .option('--decline-grant', 'Decline a provider role the new version adds (repeatable, or comma-separated)')
+  .option('--accept-elevated', 'Consent to an elevated permission the new version adds, e.g. privileged:runner (repeatable)')
+  .option('--decline-elevated', 'Decline an elevated permission the new version adds (repeatable)')
   .option('--no-stream', 'Do not watch the upgrade job', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (deploymentId, opts) => {
     const { runUpgrade } = await load(import('./commands/deployments/actions'));
     await runUpgrade(deploymentId, streamOpts(opts));
+  });
+
+// grants — what a deployment holds, and administrator-only grant/revoke (spec 012)
+prog
+  .command('grants <action> <deploymentId> [grantId]')
+  .describe("Show, grant or revoke a deployment's privileges: list | add | revoke")
+  .example('grants list gitea-ab12cd34')
+  .example('grants add gitea-ab12cd34 privileged:gitea-runner')
+  .example('grants revoke backrest-ab12cd34 backup@1')
+  .option('--no-stream', 'Do not watch the restart job', false)
+  .option('--json', 'Print the result as JSON', false)
+  .action(async (action, deploymentId, grantId, opts) => {
+    const { runGrants } = await load(import('./commands/deployments/grants'));
+    await runGrants(action, deploymentId, grantId, streamOpts(opts));
   });
 
 // config — view or edit a deployment's environment variables. Merge-by-key:

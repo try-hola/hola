@@ -50,12 +50,34 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   [TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md).) Apps are reachable through Traefik routing, not
   by publishing host ports. There is no host-port registry; the Compose
   validator rejects `ports:` exposure (use `expose:` for container-internal
-  ports). The server attaches one **ingress service** to the `hola` network and
-  injects auth env into it; it uses the bundle manifest's `ingress.service`, else
+  ports). The server gives one **ingress service** the routing alias
+  `<deploymentId>` on the app's own default network, attaches Traefik to that network,
+  and injects auth env into it; it uses the bundle manifest's `ingress.service`, else
   the service named after the app id, else the first service. So a multi-service
   app whose web service is neither named after the app id nor listed first is
   routed correctly as long as its manifest declares `ingress.service`.
-- **Service names on the shared `hola` network (package authors, #622).**
+- **App network isolation (spec 012, ADR 0008 — Proposed).** With
+  `HOLA_APP_NETWORK_ISOLATION=enforce` (the default) no app container joins `hola`.
+  Each app keeps its own `app-<deploymentId>` network(s); the server attaches
+  platform containers to an app's default network only through declared channels:
+  Traefik (the app is routed), `hola-server` (the app holds a brokered-contract
+  grant), `authentik-ldap` (`native-ldap`), `authentik-server` (`native-oidc` with no
+  public issuer URL). A reconciler (`platform-attachments.ts`) applies that table after
+  every `compose up`, at start-up and every 60 s, detaches before every `compose down`,
+  and refuses to attach to a network that carries another project's container or a
+  container named like a platform service. Authentik's Postgres is only on the internal
+  `hola-identity` network. `legacy` restores the pre-012 topology (below) on each app's
+  next restart. Residual trust: a contract provider reaches the whole API on the network
+  level (its token is what limits it to contract routes), and Traefik itself sits on every
+  routed app's network.
+- **Container-logs collectors discover by identity (#438).** A `container-logs@1`
+  collector talks to the platform's redacting Docker proxy, which rebuilds container
+  list, inspect and event bodies from field allowlists (no environment, mounts or
+  network settings). Collectors must find containers by id and `sh.hola.*` labels and
+  read logs through the proxy; address-based discovery (scraping containers by IP, e.g.
+  Prometheus-style `docker_sd_configs` targets) is unsupported by design — under
+  isolation the collector cannot reach those addresses anyway.
+- **Service names on the shared `hola` network (package authors, #622; `legacy` mode).**
   Docker Compose gives every container an alias equal to its compose **service
   name** (and its `container_name`) on every network it joins, and Hola cannot
   switch that off per network. The ingress service of every app, and every
@@ -189,8 +211,9 @@ catalog ─▶ draft ─▶ configure ─▶ validate ─▶ preflight ─▶ fi
    and lifecycle `active`; on failure it lands in a truthful `error` state
    without corrupting the record.
 6. **Routing** — the deployment's release is given a Traefik router/service
-   written to `/data/runtime/traefik/dynamic.yml`; the app joins the external
-   `hola` network so Traefik can reach it.
+   written to `/data/runtime/traefik/dynamic.yml`; the server attaches Traefik to
+   the app's own network so Traefik can reach it (the app joins the external `hola`
+   network only in `legacy` isolation mode; ADR 0008).
 
 Lifecycle actions (start/stop/restart/delete) and rollback run as jobs through
 the same Deployment service, so list, detail, and history always read one

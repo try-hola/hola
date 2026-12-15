@@ -1,0 +1,313 @@
+/**
+ * Platform attachments to per-app networks (spec 012, ADR 0008).
+ *
+ * Apps no longer share the platform's `hola` network: each app runs on its own
+ * `app-<id>` network(s), and a shared Docker bridge has no intra-network policy
+ * — membership IS reachability. So the only way a platform service reaches an
+ * app (and the only way an app reaches a platform service) is for the platform
+ * to attach that service's container to the app's default network.
+ *
+ * This module decides WHICH attachments a deployment is entitled to
+ * (`desiredAttachments`, pure) and makes Docker match (`PlatformAttachmentReconciler`):
+ *
+ *  - `routing`   — Traefik, for every deployment with a Traefik route. Traefik is
+ *                  the only platform member attached to every routed app.
+ *  - `contract`  — the API server, for a consented brokered-contract provider
+ *                  (it holds a contract token and calls `/api/contracts/*`).
+ *  - `directory` — the LDAP outpost, for a `native-ldap` app.
+ *  - `identity`  — the identity provider, for a `native-oidc` app ONLY when no
+ *                  public identity-provider URL is configured (the issuer then
+ *                  falls back to the internal address).
+ *
+ * Nothing else is ever attached, and nothing here reads a manifest line an app
+ * could write to grant itself a channel: every input is the operator's consent or
+ * the app's provisioned auth mode.
+ */
+
+import type { DockerService } from './docker';
+import type { NetworkIsolationMode } from '@hola/shared';
+import { PLATFORM_HOLA_ALIASES } from '@hola/shared/compose-validate';
+import { getLogger } from '../../lib/logger';
+
+export type IsolationMode = NetworkIsolationMode;
+
+/**
+ * Resolve `HOLA_APP_NETWORK_ISOLATION`. Unset → `enforce`. An unrecognised value
+ * resolves to `enforce` with a warning — fail closed, like an unknown signature
+ * policy: a typo must never silently re-open lateral reach.
+ */
+export function resolveIsolationMode(raw: string | undefined = process.env.HOLA_APP_NETWORK_ISOLATION): { mode: IsolationMode; warning?: string } {
+  const v = raw?.trim().toLowerCase();
+  if (!v || v === 'enforce') return { mode: 'enforce' };
+  if (v === 'legacy') return { mode: 'legacy' };
+  return {
+    mode: 'enforce',
+    warning: `HOLA_APP_NETWORK_ISOLATION='${raw}' is not 'enforce' or 'legacy'; isolation stays enforced.`,
+  };
+}
+
+/** The platform containers a deployment may be attached to, by their Docker names. */
+export interface PlatformContainers {
+  traefik: string;
+  server: string;
+  ldap: string;
+  identity: string;
+}
+
+/**
+ * Production `container_name`s, overridable for the dev overlay. The channel
+ * hosts apps are configured with (`hola-server`, `authentik-ldap`,
+ * `authentik-server`) ARE these names, so an attachment makes them resolve with
+ * no extra alias.
+ */
+export function platformContainers(env: Record<string, string | undefined> = process.env): PlatformContainers {
+  const pick = (key: string, dflt: string) => env[key]?.trim() || dflt;
+  return {
+    traefik: pick('HOLA_TRAEFIK_CONTAINER', 'traefik'),
+    server: pick('HOLA_SERVER_CONTAINER', 'hola-server'),
+    ldap: pick('HOLA_AUTHENTIK_LDAP_CONTAINER', 'authentik-ldap'),
+    identity: pick('HOLA_AUTHENTIK_SERVER_CONTAINER', 'authentik-server'),
+  };
+}
+
+export type AttachmentReason = 'routing' | 'contract' | 'directory' | 'identity';
+
+export interface DesiredAttachment {
+  container: string;
+  network: string;
+  reason: AttachmentReason;
+}
+
+export interface AttachmentInput {
+  /** The app's default network (the one platform services join). */
+  network: string;
+  /** The deployment has a Traefik route (not `tailscale-only`). */
+  traefikRoute: boolean;
+  /** The deployment holds a brokered-contract grant (it is minted a contract token). */
+  contractChannel: boolean;
+  /** The active release's auth mode. */
+  authMode?: string;
+  /** SSO is on for this host (`HOLA_AUTH_MODE` is not `none`). */
+  ssoEnabled: boolean;
+  /** `HOLA_AUTHENTIK_PUBLIC_URL` is set (OIDC back-channel goes via the public address). */
+  identityPublicUrlSet: boolean;
+}
+
+/** What a deployment is entitled to (pure; see the module comment for the table). */
+export function desiredAttachments(input: AttachmentInput, containers: PlatformContainers): DesiredAttachment[] {
+  const out: DesiredAttachment[] = [];
+  const add = (container: string, reason: AttachmentReason) => out.push({ container, network: input.network, reason });
+  if (input.traefikRoute) add(containers.traefik, 'routing');
+  if (input.contractChannel) add(containers.server, 'contract');
+  if (input.ssoEnabled && input.authMode === 'native-ldap') add(containers.ldap, 'directory');
+  if (input.ssoEnabled && input.authMode === 'native-oidc' && !input.identityPublicUrlSet) add(containers.identity, 'identity');
+  return out;
+}
+
+/** One deployment's reconcile input. */
+export interface ReconcileTarget {
+  deploymentId: string;
+  /** Compose project name (`hola-<id>`); containers of any other project on the network are foreign. */
+  projectName: string;
+  /** The app's default network. */
+  network: string;
+  attachments: DesiredAttachment[];
+}
+
+export interface ReconcileResult {
+  connected: DesiredAttachment[];
+  disconnected: Array<{ container: string; network: string }>;
+  /** Set when attaching was refused (FR-014); every platform container was detached instead. */
+  refused?: string;
+  /** Per-container failures (Docker refused, container missing). Reported, never thrown. */
+  errors: string[];
+}
+
+/** Networks owned by an app (`app-<id>…`, or Compose's legacy `hola-<id>_…`), never the platform's own. */
+export function isAppNetwork(name: string): boolean {
+  return name.startsWith('app-') || /^hola-.+_/.test(name);
+}
+
+/**
+ * The platform's own networks and Docker's built-in ones: never an app's
+ * network, whatever an app's compose says. An install that predates spec 012
+ * could name its default network `hola` (`name: hola` / `external: true`), and
+ * `defaultNetworkName` then answers `hola`; treating that as "the app's
+ * network" would detach every platform container from `hola` on the app's
+ * `down` (or on a refusal), taking the dashboard, the API and SSO off the
+ * network they serve each other on.
+ */
+export const PLATFORM_NETWORKS: ReadonlySet<string> = new Set(['hola', 'hola-identity', 'bridge', 'host', 'none', 'default']);
+
+export function isPlatformNetwork(name: string): boolean {
+  return PLATFORM_NETWORKS.has(name.trim().toLowerCase());
+}
+
+export class PlatformAttachmentReconciler {
+  private readonly logger = getLogger().child({ service: 'PlatformAttachmentReconciler' });
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private running: Promise<void> | undefined;
+
+  constructor(
+    private readonly docker: DockerService,
+    private readonly containers: PlatformContainers = platformContainers(),
+  ) {}
+
+  private managed(): string[] {
+    return [...new Set([this.containers.traefik, this.containers.server, this.containers.ldap, this.containers.identity])];
+  }
+
+  /**
+   * Why attaching platform containers to `network` would be unsafe, or
+   * undefined (FR-014). A container from another compose project on an app's
+   * network is something that was not supposed to be there; a container of the
+   * app itself named like a platform service would answer for that name to the
+   * attached platform container (Docker resolves the first network in lexical
+   * order, and `app-*` sorts before `hola`). Either way, attaching would let an
+   * app intercept traffic meant for the platform.
+   */
+  private async refusalReason(target: ReconcileTarget): Promise<string | undefined> {
+    const platform = new Set(this.managed());
+    // Every name a platform container is reached by (lowercased: Docker's DNS is
+    // case-insensitive). A Compose SERVICE name is a DNS alias on the network
+    // too, so an app container whose service is called `authentik-server` would
+    // answer for that name as surely as one whose container is.
+    const platformNames = new Set([...platform, ...PLATFORM_HOLA_ALIASES].map((n) => n.toLowerCase()));
+    const members = await this.docker.containersOnNetwork(target.network);
+    for (const c of members) {
+      if (platform.has(c.name) && c.project !== target.projectName) continue; // the real platform container
+      if (platformNames.has(c.name.toLowerCase())) return `container '${c.name}' of this app is named like a platform service`;
+      if (c.service && platformNames.has(c.service.toLowerCase())) return `service '${c.service}' of this app is named like a platform service`;
+      if (c.project && c.project !== target.projectName) return `container '${c.name}' of another project (${c.project}) is on this app's network`;
+      if (!c.project) return `container '${c.name}', not created by this app, is on this app's network`;
+    }
+    return undefined;
+  }
+
+  /** Make Docker match one deployment's desired attachments. Never throws. */
+  async reconcileDeployment(target: ReconcileTarget): Promise<ReconcileResult> {
+    const result: ReconcileResult = { connected: [], disconnected: [], errors: [] };
+    if (isPlatformNetwork(target.network)) {
+      // Neither attach nor detach: the platform is meant to be on it.
+      result.refused = `'${target.network}' is a platform network, not this app's own; the app's compose must not use it as its default network`;
+      return result;
+    }
+    let refused: string | undefined;
+    try {
+      refused = await this.refusalReason(target);
+    } catch (err) {
+      result.errors.push(`could not list containers on ${target.network}: ${err instanceof Error ? err.message : String(err)}`);
+      return result;
+    }
+    const desired = refused ? [] : target.attachments;
+    if (refused) result.refused = refused;
+
+    for (const container of this.managed()) {
+      let current: string[] | null;
+      try {
+        current = await this.docker.containerNetworks(container);
+      } catch (err) {
+        result.errors.push(`could not inspect ${container}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      const want = desired.find((a) => a.container === container);
+      const attached = current?.includes(target.network) ?? false;
+      if (want && !attached) {
+        if (current === null) {
+          result.errors.push(`platform container '${container}' does not exist; cannot attach it to ${target.network} (${want.reason})`);
+          continue;
+        }
+        const res = await this.docker.connectNetwork(target.network, container);
+        if (res.success) result.connected.push(want);
+        else result.errors.push(`could not attach ${container} to ${target.network}: ${res.output}`);
+      } else if (!want && attached) {
+        const res = await this.docker.disconnectNetwork(target.network, container);
+        if (res.success) result.disconnected.push({ container, network: target.network });
+        else result.errors.push(`could not detach ${container} from ${target.network}: ${res.output}`);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Detach every platform container from the given app networks (FR-005).
+   * Docker refuses to remove a network with active endpoints, so this runs
+   * before every `compose down`. Returns failures; never throws.
+   */
+  async detachAll(networks: string[]): Promise<string[]> {
+    const errors: string[] = [];
+    networks = networks.filter((n) => !isPlatformNetwork(n));
+    if (networks.length === 0) return errors;
+    for (const container of this.managed()) {
+      let current: string[] | null;
+      try {
+        current = await this.docker.containerNetworks(container);
+      } catch (err) {
+        errors.push(`could not inspect ${container}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      for (const network of networks) {
+        if (!current?.includes(network)) continue;
+        const res = await this.docker.disconnectNetwork(network, container);
+        if (!res.success) errors.push(`could not detach ${container} from ${network}: ${res.output}`);
+      }
+    }
+    return errors;
+  }
+
+  /**
+   * Reconcile every deployment, then detach platform containers from app
+   * networks no target claims (an uninstalled app's network). Serialized: a
+   * pass already running is awaited rather than doubled.
+   */
+  async reconcileAll(targets: ReconcileTarget[]): Promise<Map<string, ReconcileResult>> {
+    const results = new Map<string, ReconcileResult>();
+    const run = async () => {
+      for (const t of targets) results.set(t.deploymentId, await this.reconcileDeployment(t));
+      const claimed = new Set(targets.map((t) => t.network));
+      for (const container of this.managed()) {
+        let current: string[] | null;
+        try {
+          current = await this.docker.containerNetworks(container);
+        } catch {
+          continue;
+        }
+        for (const network of current ?? []) {
+          if (isAppNetwork(network) && !claimed.has(network)) await this.docker.disconnectNetwork(network, container);
+        }
+      }
+    };
+    while (this.running) await this.running;
+    this.running = run().finally(() => {
+      this.running = undefined;
+    });
+    await this.running;
+    for (const [deploymentId, r] of results) {
+      if (r.refused) this.logger.warn('Refused to attach platform services to an app network', { deploymentId, reason: r.refused });
+      if (r.errors.length) this.logger.warn('Platform attachment problems', { deploymentId, errors: r.errors });
+    }
+    return results;
+  }
+
+  /** Re-run `reconcileAll` every `intervalMs` (heals a recreated Traefik, SC-004). */
+  start(intervalMs: number, targets: () => Promise<ReconcileTarget[]>): void {
+    if (this.timer || intervalMs <= 0) return;
+    this.timer = setInterval(() => {
+      targets()
+        .then((t) => this.reconcileAll(t))
+        .catch((err) => this.logger.warn('Periodic platform attachment reconcile failed', { error: err instanceof Error ? err.message : String(err) }));
+    }, intervalMs);
+    (this.timer as { unref?: () => void }).unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+}
+
+/** Default periodic interval (60 s), overridable by `HOLA_PLATFORM_ATTACH_INTERVAL_MS` (0 disables). */
+export function attachIntervalMs(raw: string | undefined = process.env.HOLA_PLATFORM_ATTACH_INTERVAL_MS): number {
+  const n = Number(raw);
+  return raw !== undefined && raw.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : 60_000;
+}

@@ -165,11 +165,11 @@ describe('brokered-contract calls act as their caller (#501)', () => {
   }
 
   /** Promote an install onto a version whose manifest declares more roles. No new consent. */
-  async function promote(sys: System, deploymentId: string, appId: string, version: string): Promise<void> {
+  async function promote(sys: System, deploymentId: string, appId: string, version: string, answers: { declinedGrants?: string[] } = {}): Promise<void> {
     const { draftId } = await sys.drafts.createDraft({ appId, version });
     await sys.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
     await sys.drafts.finalizeDraft(draftId);
-    const result = await sys.deployments.promote(deploymentId, { draftId, options: { autoStart: true } });
+    const result = await sys.deployments.promote(deploymentId, { draftId, options: { autoStart: true }, ...answers });
     expect((await waitForJob(sys.jobs, result.jobId!)).status).toBe('completed');
   }
 
@@ -255,16 +255,18 @@ describe('brokered-contract calls act as their caller (#501)', () => {
     });
 
     test('a provider role an upgrade declared but nobody consented to grants no broker access', async () => {
-      // `promote` never asks for consent, so the persisted `grantedContracts`
-      // from the original install still governs. The broker reads consent the
-      // same way the data mount does, so a declared-only role is refused here
-      // too — it would otherwise be privilege an operator never approved.
+      // Since spec 012 `promote` asks for consent to an added role, and an
+      // explicit DECLINE (the only way the upgrade proceeds without consent)
+      // leaves the persisted `grantedContracts` from the original install
+      // governing. The broker reads consent the same way the data mount does,
+      // so a declared-only role is refused here too — it would otherwise be
+      // privilege an operator never approved.
       const sys = makeSystem({
         [PROVIDER_A]: { provides: ['backup@1'] },
         [`${PROVIDER_A}@2.0.0`]: { provides: ['backup@1', 'restore@1'] },
       });
       const provider = await install(sys, PROVIDER_A, { grants: ['backup@1'] });
-      await promote(sys, provider, PROVIDER_A, '2.0.0');
+      await promote(sys, provider, PROVIDER_A, '2.0.0', { declinedGrants: ['restore@1'] });
 
       await expect(sys.deployments.pollRestoreRequests(provider)).rejects.toMatchObject(FORBIDDEN);
       // backup@1 was consented at install, so that half still works.

@@ -60,6 +60,17 @@ export interface UpgradeOptions extends ActionOptions {
   appVersion?: string;
   /** Force a pre-upgrade snapshot even when the target doesn't require one. */
   snapshot?: boolean;
+  /** Answers to the upgrade's grant delta (spec 012): repeatable or comma-separated ids. */
+  grant?: string | string[];
+  declineGrant?: string | string[];
+  acceptElevated?: string | string[];
+  declineElevated?: string | string[];
+}
+
+/** One grant-answer field for the promote body, omitted when the flag was not given. */
+function answerList<K extends string>(key: K, value?: string | string[]): Partial<Record<K, string[]>> {
+  const ids = value === undefined ? [] : [...new Set((Array.isArray(value) ? value : [value]).flatMap((v) => String(v).split(',')).map((v) => v.trim()).filter(Boolean))];
+  return ids.length ? ({ [key]: ids } as Partial<Record<K, string[]>>) : {};
 }
 
 /** Upgrade a deployment to a newer catalog version via POST /api/deployments/:id/promote.
@@ -77,6 +88,10 @@ export async function runUpgrade(
     const res = (await sdk.deployments.promote(deploymentId, {
       ...(opts.appVersion ? { version: opts.appVersion } : {}),
       ...(opts.snapshot ? { snapshot: true } : {}),
+      ...answerList('grants', opts.grant),
+      ...answerList('declinedGrants', opts.declineGrant),
+      ...answerList('elevatedConsents', opts.acceptElevated),
+      ...answerList('declinedElevated', opts.declineElevated),
     })) as PromoteDeploymentResponse;
 
     let status: string | undefined;

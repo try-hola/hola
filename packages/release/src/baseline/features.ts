@@ -47,7 +47,7 @@ export const FEATURES: readonly FeatureProbe[] = Object.freeze([
   sym('#524', 'A snapshot never taken is a refusal', 'packages/server/src/services/core/deployment.ts', 'writeSnapshotMeta'),
   sym('#584', 'Rollback says how it treats the data', 'packages/cli/src/commands/deployments/actions.ts', 'restoreData'),
   sym('#596', 'Tailscale-only exposure removes the Traefik route', 'packages/shared/src/tailscale-ingress.ts', 'hasTraefikRoute'),
-  sym('#622', 'Per-app network isolation', 'packages/server/src/services/core/compose-network.ts', 'isolateProjectNetworks'),
+  sym('#622', 'Per-app network names (no cross-app DNS alias collision)', 'packages/server/src/services/core/compose-network.ts', 'isolateProjectNetworks'),
 ]);
 
 export class DeadProbeError extends Error {

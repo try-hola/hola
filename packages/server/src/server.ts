@@ -2,6 +2,7 @@ import {
   API,
   AUTH_API,
   type GetAuthMeResponse,
+  type ListSessionsResponse,
   type AuthConfigResponse,
   type AuthLoginResponse,
   type HealthResponse,
@@ -42,6 +43,8 @@ import {
   type RollbackRequest,
   type RollbackResponse,
   type PromoteDeploymentRequest,
+  type AddDeploymentGrantsRequest,
+  type DeploymentGrantChangeResponse,
   type PromoteDeploymentResponse,
   type AddRegistryCredentialRequest,
   type ListRegistryCredentialsResponse,
@@ -95,7 +98,12 @@ import {
   sessionCookieHeader,
   expiredSessionCookieHeader,
   expiredLegacySessionCookieHeader,
+  readCookie,
+  SESSION_COOKIE,
 } from './middleware/auth';
+import { loginClientKey } from './services/auth/session-store';
+import { knownSecretValues, redactKnownSecrets } from './services/core/secret-redaction';
+import { ADMIN_KEY_PROVIDER } from './services/auth/installer-identity';
 import { createOriginGuardMiddleware } from './middleware/origin-guard';
 import { resolveOidcConfig, setProvisionedOidc } from './config/oidc';
 import { ldapOutpostTokenPath, persistLdapOutpostToken } from './services/auth/ldap-outpost-config';
@@ -308,6 +316,126 @@ function canReadSecrets(req: Request): boolean {
 }
 
 /**
+ * Granting, declining and revoking privileges is administrator-only (spec 012,
+ * FR-038). The dedicated grants routes are gated by the middleware; the install
+ * and upgrade routes carry consent answers in their bodies, so they check here,
+ * and only when the request actually answers something — an install that asks
+ * for no privilege needs no grant capability.
+ */
+function requireGrantCapability(req: Request, answers: Array<unknown>): void {
+  // Anything present that is not an empty list counts as an answer, so a malformed
+  // (non-list) answer cannot slip past the capability check.
+  const answered = answers.some((a) => a !== undefined && a !== null && !(Array.isArray(a) && a.length === 0));
+  if (!answered) return;
+  const principal = getPrincipal(req);
+  if (principal && principalHasCapability(principal, CAPABILITIES.MANAGE_GRANTS)) return;
+  throw new ForbiddenError(`Granting or declining privileges requires the '${CAPABILITIES.MANAGE_GRANTS}' capability (administrators only).`);
+}
+
+/** A request field that must be a list of strings; anything else is a 400, never coerced. */
+function stringList(value: unknown, field = 'grants'): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) {
+    throw new ValidationError(`'${field}' must be a list of strings.`);
+  }
+  return value as string[];
+}
+
+/** Who a grant-history entry names: the installer identity, else the principal itself. */
+function grantActor(req: Request): string | undefined {
+  const principal = getPrincipal(req);
+  if (!principal) return undefined;
+  const named = resolveInstalledBy(principal);
+  if (named?.email || named?.username) return named.email ?? named.username;
+  if (principal.metadata?.provider === ADMIN_KEY_PROVIDER) return 'admin-key';
+  return principal.email ?? principal.username ?? principal.name ?? principal.id;
+}
+
+/**
+ * How log text is shown to this caller (spec 012): verbatim to a principal
+ * holding `read:secrets`, and with every secret Hola knows for the deployment
+ * replaced by `[REDACTED]` to anyone else. Logs are the app's own output, so
+ * this is the only place its echoed credentials can be withheld.
+ */
+async function logRedactor(req: Request, deploymentId: string | undefined): Promise<(message: string) => string> {
+  if (canReadSecrets(req)) return (m) => m;
+  if (!deploymentId) return (m) => m;
+  const services = getServices();
+  const appSecrets = await services.deployments
+    .getConfig(deploymentId)
+    .then((config) => (config.appEnv ?? []).filter((e) => e.isSecret && typeof e.value === 'string').map((e) => e.value as string))
+    .catch(() => [] as string[]);
+  const secrets = await knownSecretValues(services.storage, deploymentId, appSecrets);
+  return (m) => redactKnownSecrets(m, secrets);
+}
+
+/**
+ * Log redaction for a long-lived stream (SSE). The secret set is read once up
+ * front, then re-read every `LOG_REDACTION_REFRESH_MS` while the stream is open:
+ * a restart re-mints the contract token and a first deploy provisions auth
+ * credentials AFTER the stream subscribed, and a snapshot taken at subscribe
+ * time would pass those new values through verbatim. `stop` ends the refresh.
+ */
+const LOG_REDACTION_REFRESH_MS = 2000;
+async function streamLogRedactor(
+  req: Request,
+  deploymentId: string | undefined,
+): Promise<{ redact: (message: string) => string; start: () => void; stop: () => void }> {
+  let current = await logRedactor(req, deploymentId);
+  if (canReadSecrets(req) || !deploymentId) return { redact: current, start: () => undefined, stop: () => undefined };
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let stopped = false;
+  return {
+    redact: (m) => current(m),
+    start: () => {
+      if (timer || stopped) return;
+      timer = setInterval(() => {
+        logRedactor(req, deploymentId)
+          .then((next) => {
+            if (!stopped) current = next;
+          })
+          .catch(() => undefined);
+      }, LOG_REDACTION_REFRESH_MS);
+      (timer as { unref?: () => void }).unref?.();
+    },
+    stop: () => {
+      stopped = true;
+      if (timer) clearInterval(timer);
+      timer = undefined;
+    },
+  };
+}
+
+/**
+ * A job as shown to this caller: its failure text (`error`, which carries
+ * Compose and lifecycle output) redacted like the job's logs for a principal
+ * without `read:secrets` (spec 012, FR-047). `cache` shares one secret read per
+ * deployment across a listing.
+ */
+async function jobForReader<T extends { deploymentId?: string; error?: string }>(
+  req: Request,
+  job: T,
+  cache: Map<string, (m: string) => string> = new Map(),
+): Promise<T> {
+  if (!job.error || !job.deploymentId || canReadSecrets(req)) return job;
+  let redact = cache.get(job.deploymentId);
+  if (!redact) {
+    redact = await logRedactor(req, job.deploymentId);
+    cache.set(job.deploymentId, redact);
+  }
+  return { ...job, error: redact(job.error) };
+}
+
+/** The deployment a job belongs to, for log redaction. */
+async function jobDeploymentId(jobId: string): Promise<string | undefined> {
+  try {
+    return (await getServices().jobs.getJob(jobId))?.deploymentId ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The deployment a brokered-contract call is being made BY (#501): the id the
  * presented `hct_*` token was minted for, carried on the authenticated
  * principal's metadata (`services/auth/contract-tokens.ts`).
@@ -490,13 +618,36 @@ export async function route(url: URL, req: Request): Promise<Response> {
     if (!key) {
       return json({ error: { code: 'BAD_REQUEST', message: 'key is required' } }, { status: 400 });
     }
-    const { auth } = getServices();
+    const { auth, sessions, loginLimiter } = getServices();
+    // Failed-login throttle (spec 012): a guessing client is told when to come back.
+    const client = loginClientKey(req);
+    const wait = loginLimiter.retryAfter(client);
+    if (wait > 0) {
+      return json(
+        { error: { code: 'RATE_LIMITED', message: `Too many failed sign-in attempts; try again in ${wait}s` } },
+        { status: 429, headers: { 'retry-after': String(wait) } },
+      );
+    }
     const result = await auth.authenticate(key, { path: pathname, method: req.method });
-    if (!result.success || !result.principal) {
+    // Only the ADMIN KEY opens a browser session (spec 012). Any other credential
+    // the API accepts — a contract token minted into an app container, an IdP
+    // access token — is refused here, so a leaked app credential can never be
+    // turned into a dashboard session.
+    if (!result.success || !result.principal || result.principal.metadata?.provider !== ADMIN_KEY_PROVIDER) {
+      loginLimiter.fail(client);
       return json({ error: { code: 'UNAUTHORIZED', message: 'Invalid key' } }, { status: 401 });
     }
-    // Session cookie carries the key itself. `HttpOnly` keeps it out of JS, and
-    // `Secure` off plaintext.
+    loginLimiter.succeed(client);
+    let session: Awaited<ReturnType<typeof sessions.create>>;
+    try {
+      session = await sessions.create(result.principal, { userAgent: req.headers.get('user-agent') ?? undefined, ip: client });
+    } catch (error) {
+      // Fail closed: no session we cannot record (and so cannot revoke).
+      logger.error('Could not record a browser session', error as Error);
+      return json({ error: { code: 'SESSION_STORE_UNAVAILABLE', message: 'Could not start a session; try again' } }, { status: 503 });
+    }
+    // The cookie carries an opaque session id (spec 012) — never the key.
+    // `HttpOnly` keeps it out of JS, and `Secure` off plaintext.
     //
     // `SameSite=Strict` is NOT a same-origin control and never was (F04): Hola
     // apps live at `<app>.<HOLA_BASE_DOMAIN>` and the dashboard at
@@ -506,19 +657,52 @@ export async function route(url: URL, req: Request): Promise<Response> {
     // *setting* this cookie is the `__Host-` prefix in `SESSION_COOKIE`. Keep
     // `Strict` anyway — it still closes genuinely cross-site requests.
     return jsonWithCookies({ ok: true, principal: result.principal } satisfies AuthLoginResponse, [
-      sessionCookieHeader(key),
+      sessionCookieHeader(session.token),
       // Retire any pre-F04, domain-scoped `hola_session` this browser still
       // holds, so an upgraded install stops sending a cookie we ignore.
       expiredLegacySessionCookieHeader(),
     ]);
   }
 
-  // Public: clear the admin-key session cookie.
+  // Public: end the admin-key session (server-side too, spec 012) and clear the cookie.
   if (pathname === AUTH_API.logout && req.method === 'POST') {
+    const cookie = readCookie(req, SESSION_COOKIE);
+    if (cookie) {
+      const { sessions } = getServices();
+      const id = await sessions.idFor(cookie).catch(() => null);
+      if (id) await sessions.revoke(id).catch(() => false);
+    }
     return jsonWithCookies({ ok: true }, [
       expiredSessionCookieHeader(),
       expiredLegacySessionCookieHeader(),
     ]);
+  }
+
+  // Browser sessions (spec 012): list, revoke all, revoke one. `manage:users`
+  // (enforced by the capability table in middleware/auth.ts).
+  if (pathname === AUTH_API.sessions && req.method === 'GET') {
+    const { sessions } = getServices();
+    const cookie = readCookie(req, SESSION_COOKIE);
+    const currentId = cookie ? await sessions.idFor(cookie).catch(() => null) : null;
+    try {
+      const items = (await sessions.list()).map((s) => ({ ...s, current: s.id === currentId }));
+      return json({ items } satisfies ListSessionsResponse);
+    } catch (error) {
+      logger.error('Could not read the session store', error as Error);
+      return json({ error: { code: 'SESSION_STORE_UNAVAILABLE', message: 'Could not read sessions' } }, { status: 503 });
+    }
+  }
+  if (pathname === AUTH_API.sessions && req.method === 'DELETE') {
+    const revoked = await getServices().sessions.revokeAll();
+    return json({ ok: true, revoked });
+  }
+  {
+    const m = req.method === 'DELETE' ? pathname.match(/^\/api\/auth\/sessions\/([^/]+)$/) : null;
+    if (m) {
+      const ok = await getServices().sessions.revoke(decodeURIComponent(m[1]));
+      if (!ok) return json({ error: { code: 'NOT_FOUND', message: 'No such session' } }, { status: 404 });
+      return json({ ok: true });
+    }
   }
 
   // Summary — computed from real deployments, jobs, and system status.
@@ -1288,8 +1472,13 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // and `${HOLA_USER_USERNAME}`. An SSO user is themselves; the admin key is
       // attributed to the host's named admin (see installer-identity). Server-
       // supplied — we ignore any client-sent installedBy.
+      requireGrantCapability(req, [body.grants, body.elevatedConsents]);
+      // Consent answers are lists of ids, never coerced: a bare string would be
+      // read character by character (or substring-matched) further down.
+      const grants = stringList(body.grants, 'grants');
+      const elevatedConsents = stringList(body.elevatedConsents, 'elevatedConsents');
       const installedBy = resolveInstalledBy(getPrincipal(req));
-      const payload = await services.deployments.createFromDraft({ ...body, installedBy });
+      const payload = await services.deployments.createFromDraft({ ...body, grants, elevatedConsents, installedBy });
       return json(payload);
     } catch (err) {
       return errorResponse(req, err);
@@ -1449,6 +1638,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const deploymentId = deploymentPromoteMatch[1];
     try {
       const body = (await req.json().catch(() => ({}))) as PromoteDeploymentRequest;
+      requireGrantCapability(req, [body.grants, body.declinedGrants, body.elevatedConsents, body.declinedElevated]);
       const context = getRequestContext(req);
       const services = getServices();
       const detail = await services.deployments.getDeployment(deploymentId);
@@ -1550,6 +1740,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
         const payload: PromoteDeploymentResponse = await services.deployments.promote(deploymentId, {
           draftId: draft.draftId,
           snapshot: body.snapshot,
+          // Grant answers for what this upgrade adds (spec 012, US3, #531).
+          grants: stringList(body.grants, 'grants'),
+          declinedGrants: stringList(body.declinedGrants, 'declinedGrants'),
+          elevatedConsents: stringList(body.elevatedConsents, 'elevatedConsents'),
+          declinedElevated: stringList(body.declinedElevated, 'declinedElevated'),
+          principal: grantActor(req),
         });
         return json(payload);
       } catch (err) {
@@ -1558,6 +1754,36 @@ export async function route(url: URL, req: Request): Promise<Response> {
         await services.drafts.deleteDraft(draft.draftId).catch(() => {});
         throw err;
       }
+    } catch (err) {
+      return errorResponse(req, err);
+    }
+  }
+
+  // Grant lifecycle on a running deployment (spec 012, US3, FR-034). Both are
+  // `manage:grants` (administrators only) via the auth middleware.
+  const deploymentGrantsMatch = pathname.match(/^\/api\/deployments\/([^/]+)\/grants$/);
+  if (deploymentGrantsMatch && req.method === 'POST') {
+    try {
+      const body = (await req.json().catch(() => ({}))) as AddDeploymentGrantsRequest;
+      const payload: DeploymentGrantChangeResponse = await getServices().deployments.addGrants(
+        deploymentGrantsMatch[1],
+        { grants: stringList(body.grants, 'grants'), elevatedConsents: stringList(body.elevatedConsents, 'elevatedConsents') },
+        grantActor(req),
+      );
+      return json(payload);
+    } catch (err) {
+      return errorResponse(req, err);
+    }
+  }
+  const deploymentGrantMatch = pathname.match(/^\/api\/deployments\/([^/]+)\/grants\/([^/]+)$/);
+  if (deploymentGrantMatch && req.method === 'DELETE') {
+    try {
+      const payload: DeploymentGrantChangeResponse = await getServices().deployments.revokeGrant(
+        deploymentGrantMatch[1],
+        decodeURIComponent(deploymentGrantMatch[2]),
+        grantActor(req),
+      );
+      return json(payload);
     } catch (err) {
       return errorResponse(req, err);
     }
@@ -1608,7 +1834,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const services = getServices();
       const payload = await services.deployments.getDeploymentLogs(deploymentId, { tail });
-      return json(payload);
+      const redact = await logRedactor(req, deploymentId);
+      return json({ ...payload, items: payload.items.map((e) => ({ ...e, message: redact(e.message) })) });
     } catch (err) {
       return errorResponse(req, err);
     }
@@ -1619,10 +1846,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (deploymentLogsStreamMatch && req.method === 'GET') {
     const deploymentId = deploymentLogsStreamMatch[1];
     const services = getServices();
+    const { redact, start: startRedaction, stop: stopRedaction } = await streamLogRedactor(req, deploymentId);
     const stream = createSSEStream({
       logger,
       onSubscribe(controller) {
         controller.heartbeat();
+        startRedaction();
         // Two sources, merged: (1) Hola lifecycle/Compose events (deploy,
         // provision) from the logging bus, and (2) the app's real container
         // stdout via `docker compose logs -f`, so the tab shows what the app
@@ -1634,7 +1863,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
               timestamp: entry.timestamp,
               service: entry.service,
               level: entry.level,
-              message: entry.message,
+              message: redact(entry.message),
             },
           });
         });
@@ -1653,7 +1882,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
                 timestamp: entry.timestamp,
                 service: entry.service,
                 level: entry.level,
-                message: entry.message,
+                message: redact(entry.message),
               },
             });
           })
@@ -1669,6 +1898,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
           closed = true;
           sub.unsubscribe();
           containerStop();
+          stopRedaction();
         };
       },
     });
@@ -1729,8 +1959,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const startIndex = (page - 1) * limit;
     const paginatedJobs = jobs.slice(startIndex, startIndex + limit);
 
+    const redactions = new Map<string, (m: string) => string>();
     const payload: GetJobsResponse = {
-      items: paginatedJobs,
+      items: await Promise.all(paginatedJobs.map((j) => jobForReader(req, j, redactions))),
       page,
       limit,
       total,
@@ -1747,7 +1978,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       if (!payload) {
         return notFound();
       }
-      return json(payload);
+      return json(await jobForReader(req, payload));
     } catch (error) {
       return errorResponse(req, error);
     }
@@ -1759,13 +1990,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
   const jobLogsMatch = pathname.match(/^\/api\/jobs\/([^/]+)\/logs$/);
   if (jobLogsMatch && req.method === 'GET') {
     const jobId = jobLogsMatch[1];
+    const redact = await logRedactor(req, await jobDeploymentId(jobId));
     const items = getServices().logging
       .recentLogs({ kind: 'job', id: jobId })
       .map(entry => ({
         timestamp: entry.timestamp,
         service: entry.service,
         level: entry.level,
-        message: entry.message,
+        message: redact(entry.message),
       }));
     return json({ items });
   }
@@ -1776,10 +2008,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const jobId = jobLogsStreamMatch[1];
     try {
       const services = getServices();
+      const { redact, start: startRedaction, stop: stopRedaction } = await streamLogRedactor(req, await jobDeploymentId(jobId));
       const stream = createSSEStream({
         logger,
         onSubscribe(controller) {
           controller.heartbeat();
+          startRedaction();
           // Replay buffered history first so a tab opened mid/post-run sees the
           // prior lines (incl. the failure) before live lines start flowing.
           for (const entry of services.logging.recentLogs({ kind: 'job', id: jobId })) {
@@ -1789,7 +2023,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
                 timestamp: entry.timestamp,
                 service: entry.service,
                 level: entry.level,
-                message: entry.message,
+                message: redact(entry.message),
               },
             });
           }
@@ -1800,7 +2034,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
                 timestamp: entry.timestamp,
                 service: entry.service,
                 level: entry.level,
-                message: entry.message,
+                message: redact(entry.message),
               },
             });
           });
@@ -1820,6 +2054,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
           return () => {
             sub.unsubscribe();
             upd.unsubscribe();
+            stopRedaction();
           };
         },
       });
