@@ -22,40 +22,16 @@
 import { parse } from 'yaml';
 
 import {
-  ELEVATED_IMPACT,
+  declaredElevatedGrants,
   elevatedGrantId,
-  type AppSecurityConfig,
+  type DeclaredElevatedGrant,
   type ElevatedGrantRecord,
-  type ElevatedPermissionType,
   type LegacyElevatedGrants,
 } from '@hola/shared';
 
-export interface DeclaredElevatedGrant {
-  id: string;
-  type: ElevatedPermissionType;
-  service: string;
-  reason: string;
-  impact: string;
-}
-
-/**
- * Every (type, service) grant a manifest declares. Escalation with no services
- * applies to the ingress service (the pre-012 meaning).
- */
-export function declaredElevatedGrants(security: AppSecurityConfig | undefined, ingressService: string): DeclaredElevatedGrant[] {
-  const out: DeclaredElevatedGrant[] = [];
-  const seen = new Set<string>();
-  for (const e of security?.elevated ?? []) {
-    const services = e.services?.length ? e.services : e.type === 'allow-privilege-escalation' ? [ingressService] : [];
-    for (const service of services) {
-      const id = elevatedGrantId(e.type, service);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      out.push({ id, type: e.type, service, reason: e.reason, impact: ELEVATED_IMPACT[e.type] });
-    }
-  }
-  return out;
-}
+// The declaration expansion lives in @hola/shared so the install wizard asks
+// about exactly the ids the server checks.
+export { declaredElevatedGrants, type DeclaredElevatedGrant };
 
 /** Declared ids the operator has not consented to. */
 export function missingElevatedConsents(declared: readonly DeclaredElevatedGrant[], consents: readonly string[]): string[] {

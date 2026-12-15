@@ -1610,9 +1610,6 @@ export type ElevatedPermission = {
   // non-empty for `privileged`; for `allow-privilege-escalation` it defaults to
   // the ingress service when absent (the pre-012 behaviour).
   services?: string[];
-  // Host-impact warning shown before consent (`ELEVATED_IMPACT`), attached by
-  // the server to draft responses; never read from a manifest.
-  impact?: string;
 };
 
 /**
@@ -1630,6 +1627,37 @@ export const ELEVATED_IMPACT: Record<ElevatedPermissionType, string> = {
 /** The id one (type, service) elevated grant is consented, recorded and revoked by: `<type>:<service>`. */
 export function elevatedGrantId(type: ElevatedPermissionType, service: string): string {
   return `${type}:${service}`;
+}
+
+/** One (type, service) grant a manifest declares, with what it means for the host. */
+export type DeclaredElevatedGrant = {
+  id: string;
+  type: ElevatedPermissionType;
+  service: string;
+  reason: string;
+  impact: string;
+};
+
+/**
+ * Every (type, service) grant a manifest's `security` block declares — the
+ * list the server checks consent against and the wizard asks about, so both
+ * name the same ids. Escalation with no services applies to the ingress
+ * service (the pre-012 meaning); `privileged` applies only to the services it
+ * names.
+ */
+export function declaredElevatedGrants(security: AppSecurityConfig | undefined, ingressService: string): DeclaredElevatedGrant[] {
+  const out: DeclaredElevatedGrant[] = [];
+  const seen = new Set<string>();
+  for (const e of security?.elevated ?? []) {
+    const services = e.services?.length ? e.services : e.type === 'allow-privilege-escalation' ? [ingressService] : [];
+    for (const service of services) {
+      const id = elevatedGrantId(e.type, service);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, type: e.type, service, reason: e.reason, impact: ELEVATED_IMPACT[e.type] });
+    }
+  }
+  return out;
 }
 
 /** An elevated permission the operator consented to for one service (spec 012). */
@@ -1824,6 +1852,9 @@ export type CreateDraftResponse = {
   // manifest), so the install wizard can surface each for explicit operator
   // consent. Absent when the app requests none (the fully-hardened default).
   security?: AppSecurityConfig;
+  // The compose service an escalation grant with no named services applies to
+  // (spec 012), so the wizard names the same grant ids the server checks.
+  ingressService?: string;
   // Optional Compose profiles the app declares (#162), so the install wizard can
   // render one opt-in checkbox per profile. Absent when the app has none.
   profiles?: AppProfileConfig[];

@@ -787,6 +787,9 @@ export class RealDraftService implements DraftService {
         // Surface any elevated permissions the app requested so the wizard can
         // prompt for consent before install.
         security: defaults.security,
+        // The service an escalation grant without named services applies to, so
+        // the wizard consents to the same `<type>:<service>` ids the server checks (spec 012).
+        ...(defaults.ingressService ? { ingressService: defaults.ingressService } : {}),
         // Surface any optional Compose profiles so the wizard can render an opt-in
         // checkbox per profile (#162).
         profiles: defaults.profiles,
@@ -903,6 +906,7 @@ export class RealDraftService implements DraftService {
         appEnv,
         defaults: detail.defaults,
         security: detail.security,
+        ...(detail.ingressService ? { ingressService: detail.ingressService } : {}),
         provides: detail.provides,
       };
     } catch (error) {
