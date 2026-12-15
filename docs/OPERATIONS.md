@@ -409,13 +409,39 @@ records an info line when Hola makes a grant, and a warning if a grant fails.
 When an app is deployed, the server writes a Traefik router/service for it into
 `/data/runtime/traefik/dynamic.yml` (and records canonical state in
 `routing-map.json`). Traefik watches that file and picks up the route
-automatically. For Traefik to reach the app, the app's Compose services join the
-external `hola` network under the service name Hola expects. Traefik is the
+automatically. For Traefik to reach the app, the server attaches Traefik to the
+app's own network (`app-<deploymentId>`), where the ingress service answers to the
+deployment id; apps never join the shared `hola` network (spec 012, see
+[App network isolation](#app-network-isolation-spec-012) below). Traefik is the
 default ingress — apps do not publish host ports; the only other path is the
 opt-in private Tailscale address below.
 
 An app can also be given an opt-in, per-app *private* address on your Tailscale network,
 beside its normal one; see [Private Tailscale ingress](TAILSCALE_INGRESS.md).
+
+### App network isolation (spec 012)
+
+Each app runs on its own Docker network. An app cannot reach another app, the Hola
+API, the dashboard or Authentik's database directly — only through its public URL,
+where single sign-on applies. The server connects platform containers to an app's
+network only when the app needs them: Traefik for routing, `hola-server` for a
+consented backup/restore provider, `authentik-ldap`/`authentik-server` for LDAP or
+OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
+
+- **Upgrading.** On the first start of this version every running app that is still
+  on the shared `hola` network gets a restart job (`Moving <id> off the shared
+  network`). Data and routes are untouched; each app is briefly restarted.
+- **Rolling back.** Set `HOLA_APP_NETWORK_ISOLATION=legacy` in `.env` and run
+  `docker compose up -d`; each app returns to the shared network on its next restart.
+  Any other value than `enforce`/`legacy` is treated as `enforce`, with a warning.
+  `GET /api/system/status` reports the mode in effect (`networkIsolation.mode`).
+- **Re-attachment.** Attachments are re-checked every 60 s
+  (`HOLA_PLATFORM_ATTACH_INTERVAL_MS`; `0` disables the periodic pass), so a recreated
+  Traefik is re-attached without restarting apps. A refused attachment (another
+  project's container, or a container named like a platform service, on the app's
+  network) is logged on the deployment.
+- **Package authors.** A compose may not declare an `external` network, a network
+  `name:` or `network_mode: bridge`.
 
 ### The Traefik dashboard requires a credential
 
@@ -1092,8 +1118,10 @@ list. Common cases:
   port 80. For private/homelab hosts use DNS-01 instead (set `ACME_DNS_PROVIDER` +
   provider credentials in `.env` for a wildcard cert — see the
   [compose README](../packages/compose/README.md#private--homelab-tls-dns-01)).
-- **Deployed app not routable** — confirm its Compose joined the `hola` network
-  and that `/data/runtime/traefik/dynamic.yml` contains its router.
+- **Deployed app not routable** — confirm Traefik is attached to the app's network
+  (`docker network inspect app-<deploymentId>` lists `traefik`; the deployment log
+  names any refused attachment) and that `/data/runtime/traefik/dynamic.yml`
+  contains its router. In `legacy` mode, confirm the app joined the `hola` network.
 - **Validate config** — `docker compose config` validates the merged `.env`.
 
 ## Security note

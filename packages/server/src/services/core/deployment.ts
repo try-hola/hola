@@ -7696,6 +7696,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private async startNetworkIsolation(): Promise<void> {
     const { mode, warning } = this.isolation;
     if (warning) this.logger.warn(warning);
+    if (mode === 'legacy') {
+      this.logger.warn(
+        'HOLA_APP_NETWORK_ISOLATION=legacy: apps join the shared hola network and can reach each other and the platform directly. ' +
+          'Use it only to roll back spec 012 network isolation.',
+      );
+    }
     this.logger.info('App network isolation', { mode });
     try {
       // Under `legacy` the targets are empty, so this detaches the platform from

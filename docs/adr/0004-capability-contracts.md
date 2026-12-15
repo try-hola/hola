@@ -170,6 +170,12 @@ The rule: **broker if the interaction is an operation; provision if it is a conn
 contract declares its shape in the registry (§3), and the choice is made per contract at
 design time, not per call.
 
+> **Note (December 2026, spec 012 / ADR 0008 — Proposed).** "Join networks" in the
+> provisioned row used to mean the shared `hola` network, which gave every provider (and every
+> other app) ambient reach to the platform. Under ADR 0008 apps never join `hola`; the server
+> attaches the one platform container a channel needs (`hola-server` for a brokered grant,
+> `authentik-ldap`/`authentik-server` for auth) to the app's own network instead.
+
 What holds in **both** shapes is the actual invariant, and it is the one thing this ADR
 refuses to relax:
 
@@ -364,14 +370,23 @@ The chosen mechanism is a **platform-managed, redacting Docker API proxy** (`hol
 since the image is already pulled on every host and already has the socket-group access the
 server itself needs. On consent, materialisation injects the sidecar into the provider's compose
 (read-only socket bind, no published ports, and only the provider project's own networks — never the external `hola` network) and points every *other* service at it via
-`DOCKER_HOST=tcp://hola-docker-proxy:2375`. The proxy forwards `GET /containers/json`,
-`GET /containers/{id}/logs` and `GET /events` unchanged; rebuilds `GET /containers/{id}/json`
+`DOCKER_HOST=tcp://hola-docker-proxy:2375`. The proxy forwards `GET /containers/{id}/logs`
+unchanged; rebuilds `GET /containers/json` and `GET /events` bodies from field allowlists
+(F08 — these were first forwarded unchanged); rebuilds `GET /containers/{id}/json`
 from an explicit field allowlist (`Id`, `Name`, `Created`, `State`, `Image`,
 `Config.{Tty,Labels,Image,Hostname}` — dropping `Config.Env`, `Config.Cmd`, `Config.Entrypoint`,
 `HostConfig`, `Mounts`, `NetworkSettings`); and denies everything else, including any non-`GET`
 verb, with `403`. The allowlist is chosen against the fields real collectors (Alloy, Promtail,
 Vector) actually read (TTY and labels for formatting, name/image for grouping); extending it is
 a one-line, reviewed change, not a redesign.
+
+**Discovery is by identity, not by address (#438, December 2026).** A collector finds
+containers by id and `sh.hola.*` labels (§13) and reads their logs through the proxy. The list
+endpoint stays allowed — collectors need it to enumerate — but it is redacted like inspect, so
+it carries no environment, mounts or network settings. Address-based discovery (scraping a
+container by its IP, as Prometheus-style `docker_sd_configs` does) is unsupported by design:
+the redacted list carries no addresses, and under ADR 0008 the collector cannot reach other
+apps' networks anyway.
 
 Revocation follows the existing path: nothing the grant issues persists beyond the compose
 project, so `docker compose down` on uninstall removes the sidecar and its env. A provisioned
