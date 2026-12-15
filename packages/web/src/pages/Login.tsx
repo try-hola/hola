@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { KeyRound, ShieldCheck, LogIn, Loader2 } from 'lucide-react';
 
 import { useAuth, SSO_ATTEMPTED_KEY, SSO_SIGNED_OUT_KEY } from '../hooks/useAuth';
+import { clearSsoRejection, mayAutoRedirect, noteAutoRedirect, ssoRejectedAt } from '../utils/sso-guard';
 
 /** Read and clear a sessionStorage marker; false if absent or storage is blocked. */
 function takeFlag(key: string): boolean {
@@ -30,6 +31,7 @@ export const Login: React.FC = () => {
   // flash); the effect flips this off if we fall back to the manual button.
   const [autoRedirecting, setAutoRedirecting] = useState(mode === 'oidc');
   const decided = useRef(false);
+  const rejected = ssoRejectedAt() !== undefined;
 
   // OIDC: auto-start the redirect once. We skip (showing the manual button) when
   // the user just logged out, or when a prior attempt bounced us back here still
@@ -39,10 +41,13 @@ export const Login: React.FC = () => {
     decided.current = true;
     const justSignedOut = takeFlag(SSO_SIGNED_OUT_KEY);
     const priorAttemptFailed = takeFlag(SSO_ATTEMPTED_KEY);
-    if (justSignedOut || priorAttemptFailed) {
+    // hola#452: never auto-redirect after the server rejected a fresh sign-in,
+    // and at most once per back-off window for any other reason.
+    if (justSignedOut || priorAttemptFailed || !mayAutoRedirect()) {
       setAutoRedirecting(false); // fall through to the manual button
       return;
     }
+    noteAutoRedirect();
     setAutoRedirecting(true);
     void login();
   }, [mode, status, login]);
@@ -79,6 +84,8 @@ export const Login: React.FC = () => {
   };
 
   const onSso = async () => {
+    // An explicit click is the operator's decision to retry.
+    clearSsoRejection();
     setSubmitting(true);
     try {
       await login();
@@ -105,6 +112,16 @@ export const Login: React.FC = () => {
               : 'Enter the admin API key for this deployment.'}
           </p>
 
+          {mode === 'oidc' && rejected && (
+            <div role="alert" className="mb-4 rounded-[10px] border border-warning/40 bg-warning/10 p-3 text-[13px] text-text-strong">
+              <p className="font-semibold mb-1">The Hola server did not accept your sign-in.</p>
+              <p className="text-text-muted">
+                Your identity provider signed you in, but the server could not verify the token —
+                usually because it cannot fetch the provider&apos;s keys (for example over a certificate it
+                does not trust). Run <code>hola doctor</code> on your machine to see why, then try again.
+              </p>
+            </div>
+          )}
           {mode === 'oidc' ? (
             <button
               onClick={onSso}
@@ -112,7 +129,7 @@ export const Login: React.FC = () => {
               className="w-full flex items-center justify-center gap-2 h-11 px-4 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition disabled:opacity-60"
             >
               <LogIn className="w-[18px] h-[18px]" />
-              {submitting ? 'Redirecting…' : 'Sign in with SSO'}
+              {submitting ? 'Redirecting…' : rejected ? 'Try again' : 'Sign in with SSO'}
             </button>
           ) : (
             <form onSubmit={onSubmit} className="flex flex-col gap-3">

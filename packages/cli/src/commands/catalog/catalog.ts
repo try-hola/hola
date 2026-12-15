@@ -3,6 +3,7 @@ import { STABLE_CHANNEL } from '@hola/shared';
 import type { GetCatalogAppsResponse } from '@hola/shared';
 
 import { maybeNotifyUpdate } from '../../lib/update-notice';
+import { connectionHint } from '../../lib/saved-credentials';
 
 export interface CatalogOptions {
   /** Force the server to re-fetch its catalog sources before listing (#464).
@@ -64,7 +65,7 @@ export async function runCatalog(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`Catalog list failed: ${msg}`);
-    if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) console.error('Hint: set HOLA_API_URL (default http://localhost:3001).');
+    if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) console.error(connectionHint());
     process.exitCode = 1;
   }
 }

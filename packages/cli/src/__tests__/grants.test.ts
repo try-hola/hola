@@ -111,9 +111,30 @@ describe('grants on the CLI', () => {
     const sdk = makeSdk();
     await runGrants('add', 'dep1', 'privileged:runner', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
     expect(sdk.deployments.grants.add).toHaveBeenCalledWith('dep1', { elevatedConsents: ['privileged:runner'] });
-    await runGrants('revoke', 'dep1', 'backup@1', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    // Revoking needs --yes without a terminal (spec 016, #616).
+    await runGrants('revoke', 'dep1', 'backup@1', { noStream: true, yes: true }, { sdk: sdk as unknown as HolaSdk });
     expect(sdk.deployments.grants.revoke).toHaveBeenCalledWith('dep1', 'backup@1');
     expect(process.exitCode).toBe(0);
+  });
+
+  it('grants revoke without a terminal and without --yes refuses and revokes nothing (#616)', async () => {
+    const sdk = makeSdk();
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    try {
+      await runGrants('revoke', 'dep1', 'backup@1', { noStream: true }, { sdk: sdk as unknown as HolaSdk, isTTY: false });
+      expect(sdk.deployments.grants.revoke).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      expect(errs).toContain('refusing to revoke grants on dep1 non-interactively; pass --yes');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('grants add needs no confirmation (it only widens access the operator asked for)', async () => {
+    const sdk = makeSdk();
+    await runGrants('add', 'dep1', 'backup@1', { noStream: true }, { sdk: sdk as unknown as HolaSdk, isTTY: false });
+    expect(sdk.deployments.grants.add).toHaveBeenCalled();
   });
 
   it('add / revoke without a grant id is a usage error', async () => {

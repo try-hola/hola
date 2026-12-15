@@ -19,6 +19,9 @@ export const isDomain: Validator = (v) => {
   return undefined;
 };
 
+/** A bare hostname, or blank for an opt-in setting left off (hola#546). */
+export const isDomainOrEmpty: Validator = (v, c) => (v.trim() ? isDomain(v, c) : undefined);
+
 export const isEmail: Validator = (v) => {
   const t = v.trim();
   if (!t) return 'An email is required';

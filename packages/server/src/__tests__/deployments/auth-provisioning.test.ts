@@ -969,6 +969,11 @@ describe('Auth provisioning lifecycle', () => {
     const logs = await sys.deployments.getDeploymentLogs(created.deploymentId);
     const text = logs.items.map(i => i.message).join('\n');
     expect(text).toMatch(/action '\w+' failed: simulated provisioning failure/i);
+    // Spec 016 (#618): the response also says no containers exist yet and names
+    // the failed job — which survives a restart, unlike the in-memory event log.
+    expect(logs.containers).toBe('none');
+    expect(logs.lastJobError?.jobId).toBe(created.jobId!);
+    expect(logs.lastJobError?.error).toMatch(/simulated provisioning failure/i);
   });
 
   test('delete of a failed-provisioning deployment cleans up orphaned auth objects by name (#346 Defect 2)', async () => {

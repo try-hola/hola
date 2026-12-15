@@ -82,4 +82,14 @@ describe('catalog', () => {
     expect(logs.join('\n')).toContain('Could not refresh pofallon: HTTP 404');
     expect(sdk.catalog.apps).toHaveBeenCalled();
   });
+
+  it('an unreachable server gets the saved-credentials hint, not just "set HOLA_API_URL" (#620)', async () => {
+    const errs: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    const sdk = { catalog: { apps: vi.fn(async () => { throw new Error('fetch failed'); }) } };
+    await runCatalog(undefined, {}, { sdk: sdk as unknown as HolaSdk });
+    expect(process.exitCode).toBe(1);
+    expect(errs.join('\n')).toContain('could not reach the Hola API');
+    expect(errs.join('\n')).toMatch(/hola credentials --host|source /);
+  });
 });

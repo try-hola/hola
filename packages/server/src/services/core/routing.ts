@@ -67,6 +67,32 @@ export interface CoreRoute {
    * its input, and bcrypt salts randomly.
    */
   basicAuthUsers?: string[];
+  /**
+   * Answer every request with a temporary redirect to this origin (path and
+   * query preserved) instead of proxying (hola#603). No upstream service.
+   */
+  redirectTo?: string;
+}
+
+/**
+ * Whether the bare base domain redirects to the dashboard (hola#603). On by
+ * default; `HOLA_ROOT_REDIRECT=off|false|0|no` opts out. Returns the base host
+ * to redirect, or undefined when there is nothing to do: no explicit base
+ * domain, no dashboard domain, the two are the same name, or another platform
+ * route (Authentik, the Traefik dashboard) is served on the bare name.
+ */
+export function rootRedirectHost(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const flag = env.HOLA_ROOT_REDIRECT?.trim().toLowerCase();
+  if (flag && ['off', 'false', '0', 'no'].includes(flag)) return undefined;
+  const base = env.HOLA_BASE_DOMAIN?.trim().toLowerCase();
+  const ui = env.HOLA_DOMAIN?.trim().toLowerCase();
+  if (!base || !ui || base === ui) return undefined;
+  // A platform service already answers on the bare name: a second router with
+  // the same Host rule would make Traefik pick one arbitrarily, so the redirect
+  // could shadow sign-in or the Traefik dashboard. Never emit it then.
+  const taken = [env.HOLA_AUTHENTIK_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN].map(h => h?.trim().toLowerCase());
+  if (taken.includes(base)) return undefined;
+  return base;
 }
 
 /** Default Basic-auth username for the Traefik dashboard (F07). */
@@ -138,7 +164,9 @@ export function traefikDashboardStatus(env: NodeJS.ProcessEnv = process.env): Da
  * no bcrypt work.
  */
 export function reservedCoreHosts(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  const hosts = [env.HOLA_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN, env.HOLA_AUTHENTIK_DOMAIN]
+  // The bare base domain is reserved whether or not the redirect is on
+  // (hola#603): no app may claim it, so opting back in never displaces one.
+  const hosts = [env.HOLA_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN, env.HOLA_AUTHENTIK_DOMAIN, env.HOLA_BASE_DOMAIN]
     .map(h => h?.trim())
     .filter((h): h is string => Boolean(h));
   return new Set(hosts);
@@ -172,6 +200,8 @@ export function coreRoutesFromEnv(env: NodeJS.ProcessEnv = process.env): CoreRou
     const authHost = env.HOLA_AUTHENTIK_DOMAIN?.trim();
     if (authHost) routes.push({ name: 'authentik', host: authHost, url: 'http://authentik-server:9000' });
   }
+  const rootHost = rootRedirectHost(env);
+  if (rootHost && uiHost) routes.push({ name: 'hola-root-redirect', host: rootHost, redirectTo: `https://${uiHost}` });
   return routes;
 }
 
@@ -537,7 +567,7 @@ function renderCoreConfig(routes: CoreRoute[], baseDomain: string, certResolver?
       rule: `Host(\`${route.host}\`)`,
       // Built-in services (api@internal) are referenced directly; everything else
       // gets a load balancer pointing at the upstream URL below.
-      service: route.service ?? route.name,
+      service: route.redirectTo ? 'noop@internal' : (route.service ?? route.name),
       entryPoints: ['websecure'],
       // `tls: {}` inherits the entrypoint default resolver (on-demand per-host);
       // in wildcard mode each router carries the wildcard domains. See routerTlsBlock.
@@ -561,8 +591,17 @@ function renderCoreConfig(routes: CoreRoute[], baseDomain: string, certResolver?
         },
       };
     }
+    if (route.redirectTo) {
+      // Temporary (302) so a later change of dashboard domain is not cached
+      // by browsers forever; path and query ride along in `$1`.
+      const mwName = `${route.name}-to-dashboard`;
+      router.middlewares = [...((router.middlewares as string[] | undefined) ?? []), mwName];
+      middlewares[mwName] = {
+        redirectRegex: { regex: '^https?://[^/]+/?(.*)$', replacement: `${route.redirectTo}/\${1}`, permanent: false },
+      };
+    }
     routers[route.name] = router;
-    if (!route.service) {
+    if (!route.service && !route.redirectTo) {
       services[route.name] = { loadBalancer: { servers: [{ url: route.url }] } };
     }
   }

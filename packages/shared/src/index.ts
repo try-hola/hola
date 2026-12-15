@@ -167,6 +167,8 @@ export const API = {
     status: '/api/system/status',
     health: '/api/system/health',
     updateCheck: '/api/system/update-check',
+    /** Admin-only measured diagnostics (spec 016); see `./diagnostics`. */
+    diagnostics: '/api/system/diagnostics',
     healthz: '/healthz',
     readyz: '/readyz',
     metrics: '/metrics',
@@ -2413,6 +2415,14 @@ export type LogEntry = {
 export type GetLogsResponse = {
   items: LogEntry[];
   nextSince?: string;
+  /**
+   * Deployment logs only (spec 016, #618): whether the compose project has any
+   * container output. `none` means no containers exist (never started, or
+   * removed), so `items` holds lifecycle events instead.
+   */
+  containers?: 'none' | 'present';
+  /** The newest failed lifecycle job for the deployment, when there are no containers. */
+  lastJobError?: { jobId: string; type?: string; error: string; at?: string };
 };
 
 // SSE Events for real-time logs
@@ -2616,6 +2626,8 @@ export type MetricsResponse = {
 // ------------------------------------------------------
 export * from './docs';
 export * from './tailscale-ingress';
+export * from './diagnostics';
+export * from './redact';
 import type { TailscaleIngressSetting, TailscaleIngressSummary } from './tailscale-ingress';
 
 // ------------------------------------------------------
