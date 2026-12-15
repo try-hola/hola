@@ -60,6 +60,8 @@ const M = {
   tailscaleAuthKey: 'tskey-auth-sweep-6e2a9b4d1c',
   bypassAuthSecret: 'sweep-bypass-basic-auth-3a7e0c5f',
   identitySecret: 'sweep-identity-header-secret-8c2b6d1e',
+  // Not a secret, but server-internal on every response (spec 013, hola#665).
+  trustFingerprint: 'sha256:sweep-trust-fingerprint-5d9a0b3c',
 } as const;
 const ALL_MARKERS = Object.entries(M);
 
@@ -224,6 +226,10 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
       ...(draft ?? {}),
       id,
       appEnv: [secretRow('ADMIN_PASSWORD', M.draftEnv), plainRow('TZ', 'UTC')],
+      bundleSignature: {
+        status: 'verified', reason: 'ok', trustSource: 'official', trustFingerprint: M.trustFingerprint,
+        policy: 'optional', fromCache: false, checkedAt: 't',
+      },
     }));
     const settings = await s.config.getSystemSettings();
     stub(s.config, 'getSystemSettings', async () => ({

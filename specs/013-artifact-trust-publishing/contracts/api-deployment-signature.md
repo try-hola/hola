@@ -18,7 +18,7 @@
 { "status": "not-recorded" }   // release created before spec 013
 ```
 
-- `trustFingerprint` is NOT exposed; it is internal.
+- `trustFingerprint` is NOT exposed; it is internal. That holds for every response, not only this one: the catalog version detail, a draft (read and PATCH echo) and the finalize echo serve their `bundleSignature` without it (hola#665). The stored records keep it — it is what `trustChanged` compares.
 - The verdict always describes the active release (`currentReleaseId`). After a rollback it describes the target release's recorded verdict. It is never re-verified on read.
 - The verdict has no write path. `PATCH /api/deployments/:id` ignores the field.
 

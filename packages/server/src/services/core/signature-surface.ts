@@ -48,15 +48,32 @@ export function trustChangedSince(record: BundleSignatureRecord, now: CurrentTru
   }
 }
 
+/** A recorded verdict as any API response carries it: without the internal fingerprint. */
+export function servedBundleSignature(record: BundleSignatureRecord): Omit<BundleSignatureRecord, 'trustFingerprint'> {
+  const { trustFingerprint: _fp, ...served } = record;
+  void _fp;
+  return served;
+}
+
+/**
+ * A response that carries a `bundleSignature` (the catalog version detail, a
+ * draft, a finalized manifest), with that verdict served. The fingerprint is
+ * server-internal everywhere (contracts/api-deployment-signature.md), not only
+ * on the deployment API; the stored records keep it, which is what
+ * `trustChanged` compares against (hola#665).
+ */
+export function withServedBundleSignature<T extends { bundleSignature?: BundleSignatureRecord }>(holder: T): T {
+  if (!holder.bundleSignature) return holder;
+  return { ...holder, bundleSignature: servedBundleSignature(holder.bundleSignature) };
+}
+
 /** The API shape for a release's recorded verdict (or `not-recorded`). */
 export function toDeploymentSignature(
   record: BundleSignatureRecord | undefined,
   now: CurrentTrust = currentTrust(),
 ): DeploymentSignature {
   if (!record) return { status: 'not-recorded' };
-  const { trustFingerprint: _fp, ...served } = record;
-  void _fp;
-  return { ...served, trustChanged: trustChangedSince(record, now) };
+  return { ...servedBundleSignature(record), trustChanged: trustChangedSince(record, now) };
 }
 
 /** Which trust root applies to a catalog source's bundles (catalog-source surface). */
