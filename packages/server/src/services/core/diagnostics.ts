@@ -36,7 +36,7 @@ export const DISK_FAIL_FREE_RATIO = 0.05;
 export const CATALOG_REFRESH_TIMEOUT_MS = 15_000;
 const FAILED_JOB_WINDOW_MS = 24 * 3_600_000;
 
-const LAN_GUIDE = 'See docs/GETTING_STARTED.md#lan-only-install-trusted-tls-without-a-public-ip';
+const LAN_GUIDE = 'See docs/GETTING_STARTED.md#lan-only-without-a-public-ip-or-port-forwarding';
 
 export interface BrandingStatusLike {
   state: 'applied' | 'unchanged' | 'failed' | 'pending' | 'skipped';

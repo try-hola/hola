@@ -1,7 +1,6 @@
 // Spec 016 US8: the operations overview shows only measured state — nothing
 // before a run, Unknown for what the server could not measure — and is
 // keyboard-operable.
-import React from 'react';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

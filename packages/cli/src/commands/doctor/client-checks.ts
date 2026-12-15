@@ -10,7 +10,7 @@ import type { DiagnosticCheck, DiagnosticStatus } from '@hola/shared';
 import type { CheckResult } from '../../install/checks';
 import { connectionHint, credentialSource, type CredentialSource } from '../../lib/saved-credentials';
 
-export const LAN_GUIDE = 'See docs/GETTING_STARTED.md#lan-only-install-trusted-tls-without-a-public-ip';
+export const LAN_GUIDE = 'See docs/GETTING_STARTED.md#lan-only-without-a-public-ip-or-port-forwarding';
 
 const TLS_ERROR_RE = /certificate|self[- ]signed|UNABLE_TO_VERIFY|CERT_|DEPTH_ZERO|unable to get local issuer|SSL|TLS/i;
 

@@ -91,7 +91,10 @@ What does **not** work for SSO:
   reports the certificate as the cause;
 - your own CA, unless every browser that opens Hola trusts it. If you use one,
   set `HOLA_OIDC_ISSUER` only when the issuer is outside this host, and give the
-  server container your CA with `NODE_EXTRA_CA_CERTS`.
+  server container your CA: mount the CA file into the `server` service with a
+  `docker-compose.override.yml` and set `NODE_EXTRA_CA_CERTS` to its path there.
+  (A self-provisioned Authentik needs none of this: the server reaches it over
+  the internal network.)
 
 The base domain itself (`home.example.com`) redirects to the dashboard; see
 [OPERATIONS.md](OPERATIONS.md#base-domain-redirect).
