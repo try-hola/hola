@@ -212,6 +212,52 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.grantHistory?.[1].kinds).toEqual(['apps-data']);
   });
 
+  // Review finding: a grant change on a deployment mid-job (status `installing`)
+  // used to queue no restart, so the job in flight — already materialized WITH
+  // the privilege — left it running indefinitely after the revocation.
+  test('revoking while a job is in flight still queues the restart that removes the privilege', async () => {
+    const sys = makeSystem({ 'gitea@1.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER } });
+    const created = await install(sys, 'gitea', { elevatedConsents: ['privileged:runner'] });
+    expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
+    const id = created.deploymentId;
+
+    // Hold the next `compose up` so the restart job is genuinely in flight.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const up = sys.docker.composeUp.bind(sys.docker);
+    let held = false;
+    sys.docker.composeUp = (async (...args: Parameters<typeof up>) => {
+      if (!held) {
+        held = true;
+        await gate;
+      }
+      return up(...args);
+    }) as typeof sys.docker.composeUp;
+    const inFlight = await sys.deployments.executeAction(id, { action: 'restart' });
+    for (let i = 0; i < 200 && !held; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(held).toBe(true);
+    expect((await sys.deployments.getDeployment(id)).status).toBe('installing');
+
+    const revoked = await sys.deployments.revokeGrant(id, 'privileged:runner', 'admin@example.test');
+    expect(revoked.jobId).toBeDefined();
+    const downsBefore = sys.docker.composeCalls.filter((c) => c.command === 'down').length;
+    release();
+    expect((await waitForJob(sys.jobs, inFlight.jobId!)).status).toBe('completed');
+    // The queued restart refuses the ungranted privilege and takes the app down.
+    expect((await waitForJob(sys.jobs, revoked.jobId!)).status).toBe('failed');
+    expect(sys.docker.composeCalls.filter((c) => c.command === 'down').length).toBe(downsBefore + 1);
+  });
+
+  test('a grant change on a stopped deployment queues nothing; it applies at the next start', async () => {
+    const sys = makeSystem({ 'gitea@1.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER } });
+    const created = await install(sys, 'gitea', { elevatedConsents: ['privileged:runner'] });
+    await waitForJob(sys.jobs, created.jobId!);
+    const stop = await sys.deployments.executeAction(created.deploymentId, { action: 'stop' });
+    await waitForJob(sys.jobs, stop.jobId!);
+    const revoked = await sys.deployments.revokeGrant(created.deploymentId, 'privileged:runner');
+    expect(revoked.jobId).toBeUndefined();
+  });
+
   // ---- US3: upgrade delta ---------------------------------------------------
 
   test('an upgrade that adds a provider role is refused until answered, then records the answer', async () => {
@@ -295,5 +341,38 @@ describe('grant lifecycle (spec 012)', () => {
     detail = await third.deployments.getDeployment(id);
     expect(detail.contracts?.legacyElevated).toBeUndefined();
     expect(detail.contracts?.declaredNotGranted).toEqual(['privileged:runner']);
+  });
+
+  // Review finding: the legacy record was keyed only on its release id and was
+  // never removed by an upgrade, so rolling back to that release revived it —
+  // and with it a privilege the operator had just DECLINED on the upgrade.
+  test('a legacy elevated grant ends at the first upgrade: a rollback to its release does not revive it', async () => {
+    const versions = {
+      'gitea@1.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER },
+      'gitea@2.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER },
+    };
+    const sys = makeSystem(versions);
+    const created = await install(sys, 'gitea', { elevatedConsents: ['privileged:runner'] });
+    await waitForJob(sys.jobs, created.jobId!);
+    const id = created.deploymentId;
+    const path = `deployments/${id}/metadata.json`;
+    const record = JSON.parse((await sys.storage.readFile(path)).toString('utf-8'));
+    delete record.grantedElevated;
+    delete record.grantHistory;
+    await sys.storage.writeFile(path, JSON.stringify(record));
+    await sys.storage.deleteFile('config/legacy-elevated-migration.json');
+
+    const after = makeSystem(versions);
+    expect((await after.deployments.getDeployment(id)).contracts?.legacyElevated).toEqual([{ type: 'privileged', service: 'runner' }]);
+
+    const up = await promote(after, id, 'gitea', '2.0.0', { declinedElevated: ['privileged:runner'] });
+    expect((await waitForJob(after.jobs, up.jobId!)).status).toBe('failed');
+
+    const back = await after.deployments.rollback(id, {});
+    expect((await waitForJob(after.jobs, back.jobId!)).status).toBe('failed');
+    const detail = await after.deployments.getDeployment(id);
+    expect(detail.version).toBe('1.0.0');
+    expect(detail.contracts?.legacyElevated).toBeUndefined();
+    expect(detail.contracts?.elevated).toBeUndefined();
   });
 });

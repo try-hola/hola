@@ -74,6 +74,33 @@ describe('MockSessionService (the shared semantics)', () => {
     expect(await s.list()).toEqual([]);
   });
 
+  // Review finding: `resolve` wrote back the whole list it had read to record
+  // activity, so a request in flight across a sign-out or revocation restored
+  // the revoked session.
+  test('a request in flight across a revocation does not bring the session back', async () => {
+    class GatedSessions extends MockSessionService {
+      gate?: Promise<void>;
+      protected override async load() {
+        const g = this.gate;
+        this.gate = undefined;
+        const records = await super.load();
+        if (g) await g; // hand back a snapshot taken BEFORE the revocation
+        return records;
+      }
+    }
+    const s = new GatedSessions();
+    const { token, session } = await s.create(ADMIN);
+    let release!: () => void;
+    s.gate = new Promise<void>((r) => (release = r));
+    const inFlight = s.resolve(token);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await s.revoke(session.id)).toBe(true);
+    release();
+    await inFlight;
+    expect(await s.resolve(token)).toBeNull();
+    expect(await s.list()).toEqual([]);
+  });
+
   test('an unreadable store authenticates nobody and issues nothing (fail closed)', async () => {
     const s = new MockSessionService();
     const { token } = await s.create(ADMIN);

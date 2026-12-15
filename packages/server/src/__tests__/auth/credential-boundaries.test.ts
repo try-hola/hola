@@ -195,6 +195,62 @@ describe('credential boundaries', () => {
       expect(await read(ADMIN)).toContain(SECRET);
     });
 
+    // Review finding: a job's `error` carries Compose and lifecycle output and
+    // was returned verbatim by the job routes (FR-047).
+    test('a failed job\'s error is redacted on the job and job-list routes', async () => {
+      stubSecrets();
+      const failed = { id: 'job-1', type: 'start', status: 'failed', startedAt: 't', deploymentId: 'dep-1', error: `compose failed: DB_PASSWORD=${SECRET}` };
+      stub(getServices().jobs, 'getJob', async () => failed);
+      stub(getServices().jobs, 'listJobs', async () => [failed]);
+      for (const path of ['/api/jobs/job-1', '/api/jobs']) {
+        const req = withPrincipal(new Request(`${TEST_BASE_URL}${path}`), READONLY);
+        const body = JSON.stringify(await (await route(new URL(req.url), req)).json());
+        expect(body).not.toContain(SECRET);
+        expect(body).toContain(REDACTED);
+        const adminReq = withPrincipal(new Request(`${TEST_BASE_URL}${path}`), ADMIN);
+        expect(JSON.stringify(await (await route(new URL(adminReq.url), adminReq)).json())).toContain(SECRET);
+      }
+    });
+
+    // Review finding: the stream's secret set was read once, at subscribe; a
+    // credential minted after that (a restart re-mints the contract token) went
+    // out verbatim for the life of the stream.
+    test('a streamed log picks up a secret written after the stream opened', async () => {
+      stubSecrets();
+      const LATER = 'hct_minted_after_subscribe_123456';
+      let compose = 'services:\n  app:\n    image: a:1\n';
+      stub(getServices().storage, 'readFileAsString', async () => compose);
+      stub(getServices().jobs, 'getJob', async () => ({ id: 'job-1', deploymentId: 'dep-1' }));
+      stub(getServices().logging, 'recentLogs', () => []);
+      let emit: ((e: { timestamp: string; service: string; level: string; message: string }) => void) | undefined;
+      stub(getServices().logging, 'onLog', (_scope: unknown, cb: typeof emit) => {
+        emit = cb;
+        return { unsubscribe() {} };
+      });
+      stub(getServices().jobs, 'onJobUpdate', () => ({ unsubscribe() {} }));
+      const req = withPrincipal(new Request(`${TEST_BASE_URL}/api/jobs/job-1/logs/stream`), READONLY);
+      const res = await route(new URL(req.url), req);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      const pump = (async () => {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          text += decoder.decode(value, { stream: true });
+        }
+      })();
+      for (let i = 0; i < 100 && !emit; i++) await new Promise((r) => setTimeout(r, 5));
+      compose = `services:\n  app:\n    image: a:1\n    environment:\n      HOLA_CONTRACT_TOKEN: ${LATER}\n`;
+      await new Promise((r) => setTimeout(r, 2300));
+      emit!({ timestamp: 't', service: 's', level: 'info', message: `token ${LATER}` });
+      await new Promise((r) => setTimeout(r, 20));
+      await reader.cancel();
+      await pump.catch(() => undefined);
+      expect(text).toContain(REDACTED);
+      expect(text).not.toContain(LATER);
+    }, 10_000);
+
     test('job logs are redacted too', async () => {
       stubSecrets();
       stub(getServices().jobs, 'getJob', async () => ({ id: 'job-1', deploymentId: 'dep-1' }));
@@ -339,5 +395,15 @@ describe('consent answers in install and upgrade bodies need manage:grants', () 
     stubDeployments();
     const res = await post('/api/deployments/d1/grants', { grants: 'backup@1' }, ADMIN);
     expect(res.status).toBe(400);
+  });
+
+  // Review finding: the install route passed a bare-string answer straight
+  // through, where it was read character by character (a 500) or
+  // substring-matched against the declared refs.
+  test('install answers must be lists of strings too, even for the administrator', async () => {
+    stubDeployments();
+    expect((await post('/api/deployments', { draftId: 'x', elevatedConsents: 'privileged:runner' }, ADMIN)).status).toBe(400);
+    expect((await post('/api/deployments', { draftId: 'x', grants: 'backup@1,restore@1' }, ADMIN)).status).toBe(400);
+    expect(reached).toEqual([]);
   });
 });

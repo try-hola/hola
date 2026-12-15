@@ -191,6 +191,37 @@ describe('PlatformAttachmentReconciler', () => {
     expect([...docker.containerAttachments.get('traefik')!].sort()).toEqual(['app-x', 'hola']);
   });
 
+  // Review finding: a compose SERVICE name is a DNS alias on the network, so an
+  // app service called like a platform container answers for it even when the
+  // container itself has Compose's generated name.
+  test('refuses when an app SERVICE is named like a platform service (any case)', async () => {
+    const { docker, reconciler, target } = setup();
+    docker.existingNetworks.set('app-x', [{ id: '1', name: 'hola-x-authentik-server-1', project: 'hola-x', service: 'Authentik-Server', state: 'running' }]);
+    const r = await reconciler.reconcileDeployment(target([{ container: 'traefik', network: 'app-x', reason: 'routing' }]));
+    expect(r.refused).toContain('named like a platform service');
+    expect(r.connected).toEqual([]);
+  });
+
+  // Review finding: a pre-012 install whose compose named its default network
+  // `hola` made `defaultNetworkName` answer `hola`; a refusal (or the app's
+  // `down`) then detached every platform container from the platform network.
+  test('never attaches to or detaches from a platform network, even when a target names one', async () => {
+    const { docker, reconciler, target } = setup();
+    docker.existingNetworks.set('hola', [{ id: '2', name: 'other-app-1', project: 'hola-other', service: 'web', state: 'running' }]);
+    const r = await reconciler.reconcileDeployment(target([], 'hola'));
+    expect(r.refused).toContain('platform network');
+    expect(docker.networkAttachCalls).toEqual([]);
+    for (const c of Object.values(containers)) expect(docker.containerAttachments.get(c)!.has('hola')).toBe(true);
+  });
+
+  test('detachAll skips platform networks and still detaches the app network', async () => {
+    const { docker, reconciler } = setup();
+    docker.containerAttachments.get('traefik')!.add('app-x').add('hola-identity');
+    expect(await reconciler.detachAll(['hola', 'app-x', 'hola-identity', 'bridge'])).toEqual([]);
+    expect([...docker.containerAttachments.get('traefik')!].sort()).toEqual(['hola', 'hola-identity']);
+    expect(docker.networkAttachCalls).toEqual([{ op: 'disconnect', network: 'app-x', container: 'traefik' }]);
+  });
+
   test('a recreated Traefik (no app networks) is re-attached by the next pass (SC-004)', async () => {
     const { docker, reconciler, target } = setup();
     const t = target([{ container: 'traefik', network: 'app-x', reason: 'routing' }]);

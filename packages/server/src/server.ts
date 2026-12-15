@@ -367,6 +367,63 @@ async function logRedactor(req: Request, deploymentId: string | undefined): Prom
   return (m) => redactKnownSecrets(m, secrets);
 }
 
+/**
+ * Log redaction for a long-lived stream (SSE). The secret set is read once up
+ * front, then re-read every `LOG_REDACTION_REFRESH_MS` while the stream is open:
+ * a restart re-mints the contract token and a first deploy provisions auth
+ * credentials AFTER the stream subscribed, and a snapshot taken at subscribe
+ * time would pass those new values through verbatim. `stop` ends the refresh.
+ */
+const LOG_REDACTION_REFRESH_MS = 2000;
+async function streamLogRedactor(
+  req: Request,
+  deploymentId: string | undefined,
+): Promise<{ redact: (message: string) => string; start: () => void; stop: () => void }> {
+  let current = await logRedactor(req, deploymentId);
+  if (canReadSecrets(req) || !deploymentId) return { redact: current, start: () => undefined, stop: () => undefined };
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let stopped = false;
+  return {
+    redact: (m) => current(m),
+    start: () => {
+      if (timer || stopped) return;
+      timer = setInterval(() => {
+        logRedactor(req, deploymentId)
+          .then((next) => {
+            if (!stopped) current = next;
+          })
+          .catch(() => undefined);
+      }, LOG_REDACTION_REFRESH_MS);
+      (timer as { unref?: () => void }).unref?.();
+    },
+    stop: () => {
+      stopped = true;
+      if (timer) clearInterval(timer);
+      timer = undefined;
+    },
+  };
+}
+
+/**
+ * A job as shown to this caller: its failure text (`error`, which carries
+ * Compose and lifecycle output) redacted like the job's logs for a principal
+ * without `read:secrets` (spec 012, FR-047). `cache` shares one secret read per
+ * deployment across a listing.
+ */
+async function jobForReader<T extends { deploymentId?: string; error?: string }>(
+  req: Request,
+  job: T,
+  cache: Map<string, (m: string) => string> = new Map(),
+): Promise<T> {
+  if (!job.error || !job.deploymentId || canReadSecrets(req)) return job;
+  let redact = cache.get(job.deploymentId);
+  if (!redact) {
+    redact = await logRedactor(req, job.deploymentId);
+    cache.set(job.deploymentId, redact);
+  }
+  return { ...job, error: redact(job.error) };
+}
+
 /** The deployment a job belongs to, for log redaction. */
 async function jobDeploymentId(jobId: string): Promise<string | undefined> {
   try {
@@ -1403,8 +1460,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // attributed to the host's named admin (see installer-identity). Server-
       // supplied — we ignore any client-sent installedBy.
       requireGrantCapability(req, [body.grants, body.elevatedConsents]);
+      // Consent answers are lists of ids, never coerced: a bare string would be
+      // read character by character (or substring-matched) further down.
+      const grants = stringList(body.grants, 'grants');
+      const elevatedConsents = stringList(body.elevatedConsents, 'elevatedConsents');
       const installedBy = resolveInstalledBy(getPrincipal(req));
-      const payload = await services.deployments.createFromDraft({ ...body, installedBy });
+      const payload = await services.deployments.createFromDraft({ ...body, grants, elevatedConsents, installedBy });
       return json(payload);
     } catch (err) {
       return errorResponse(req, err);
@@ -1772,11 +1833,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (deploymentLogsStreamMatch && req.method === 'GET') {
     const deploymentId = deploymentLogsStreamMatch[1];
     const services = getServices();
-    const redact = await logRedactor(req, deploymentId);
+    const { redact, start: startRedaction, stop: stopRedaction } = await streamLogRedactor(req, deploymentId);
     const stream = createSSEStream({
       logger,
       onSubscribe(controller) {
         controller.heartbeat();
+        startRedaction();
         // Two sources, merged: (1) Hola lifecycle/Compose events (deploy,
         // provision) from the logging bus, and (2) the app's real container
         // stdout via `docker compose logs -f`, so the tab shows what the app
@@ -1823,6 +1885,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
           closed = true;
           sub.unsubscribe();
           containerStop();
+          stopRedaction();
         };
       },
     });
@@ -1883,8 +1946,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const startIndex = (page - 1) * limit;
     const paginatedJobs = jobs.slice(startIndex, startIndex + limit);
 
+    const redactions = new Map<string, (m: string) => string>();
     const payload: GetJobsResponse = {
-      items: paginatedJobs,
+      items: await Promise.all(paginatedJobs.map((j) => jobForReader(req, j, redactions))),
       page,
       limit,
       total,
@@ -1901,7 +1965,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       if (!payload) {
         return notFound();
       }
-      return json(payload);
+      return json(await jobForReader(req, payload));
     } catch (error) {
       return errorResponse(req, error);
     }
@@ -1931,11 +1995,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const jobId = jobLogsStreamMatch[1];
     try {
       const services = getServices();
-      const redact = await logRedactor(req, await jobDeploymentId(jobId));
+      const { redact, start: startRedaction, stop: stopRedaction } = await streamLogRedactor(req, await jobDeploymentId(jobId));
       const stream = createSSEStream({
         logger,
         onSubscribe(controller) {
           controller.heartbeat();
+          startRedaction();
           // Replay buffered history first so a tab opened mid/post-run sees the
           // prior lines (incl. the failure) before live lines start flowing.
           for (const entry of services.logging.recentLogs({ kind: 'job', id: jobId })) {
@@ -1976,6 +2041,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
           return () => {
             sub.unsubscribe();
             upd.unsubscribe();
+            stopRedaction();
           };
         },
       });

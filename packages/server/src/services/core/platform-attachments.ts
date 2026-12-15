@@ -26,6 +26,7 @@
 
 import type { DockerService } from './docker';
 import type { NetworkIsolationMode } from '@hola/shared';
+import { PLATFORM_HOLA_ALIASES } from '@hola/shared/compose-validate';
 import { getLogger } from '../../lib/logger';
 
 export type IsolationMode = NetworkIsolationMode;
@@ -127,6 +128,21 @@ export function isAppNetwork(name: string): boolean {
   return name.startsWith('app-') || /^hola-.+_/.test(name);
 }
 
+/**
+ * The platform's own networks and Docker's built-in ones: never an app's
+ * network, whatever an app's compose says. An install that predates spec 012
+ * could name its default network `hola` (`name: hola` / `external: true`), and
+ * `defaultNetworkName` then answers `hola`; treating that as "the app's
+ * network" would detach every platform container from `hola` on the app's
+ * `down` (or on a refusal), taking the dashboard, the API and SSO off the
+ * network they serve each other on.
+ */
+export const PLATFORM_NETWORKS: ReadonlySet<string> = new Set(['hola', 'hola-identity', 'bridge', 'host', 'none', 'default']);
+
+export function isPlatformNetwork(name: string): boolean {
+  return PLATFORM_NETWORKS.has(name.trim().toLowerCase());
+}
+
 export class PlatformAttachmentReconciler {
   private readonly logger = getLogger().child({ service: 'PlatformAttachmentReconciler' });
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -152,10 +168,16 @@ export class PlatformAttachmentReconciler {
    */
   private async refusalReason(target: ReconcileTarget): Promise<string | undefined> {
     const platform = new Set(this.managed());
+    // Every name a platform container is reached by (lowercased: Docker's DNS is
+    // case-insensitive). A Compose SERVICE name is a DNS alias on the network
+    // too, so an app container whose service is called `authentik-server` would
+    // answer for that name as surely as one whose container is.
+    const platformNames = new Set([...platform, ...PLATFORM_HOLA_ALIASES].map((n) => n.toLowerCase()));
     const members = await this.docker.containersOnNetwork(target.network);
     for (const c of members) {
       if (platform.has(c.name) && c.project !== target.projectName) continue; // the real platform container
-      if (platform.has(c.name)) return `container '${c.name}' of this app is named like a platform service`;
+      if (platformNames.has(c.name.toLowerCase())) return `container '${c.name}' of this app is named like a platform service`;
+      if (c.service && platformNames.has(c.service.toLowerCase())) return `service '${c.service}' of this app is named like a platform service`;
       if (c.project && c.project !== target.projectName) return `container '${c.name}' of another project (${c.project}) is on this app's network`;
       if (!c.project) return `container '${c.name}', not created by this app, is on this app's network`;
     }
@@ -165,6 +187,11 @@ export class PlatformAttachmentReconciler {
   /** Make Docker match one deployment's desired attachments. Never throws. */
   async reconcileDeployment(target: ReconcileTarget): Promise<ReconcileResult> {
     const result: ReconcileResult = { connected: [], disconnected: [], errors: [] };
+    if (isPlatformNetwork(target.network)) {
+      // Neither attach nor detach: the platform is meant to be on it.
+      result.refused = `'${target.network}' is a platform network, not this app's own; the app's compose must not use it as its default network`;
+      return result;
+    }
     let refused: string | undefined;
     try {
       refused = await this.refusalReason(target);
@@ -209,6 +236,8 @@ export class PlatformAttachmentReconciler {
    */
   async detachAll(networks: string[]): Promise<string[]> {
     const errors: string[] = [];
+    networks = networks.filter((n) => !isPlatformNetwork(n));
+    if (networks.length === 0) return errors;
     for (const container of this.managed()) {
       let current: string[] | null;
       try {

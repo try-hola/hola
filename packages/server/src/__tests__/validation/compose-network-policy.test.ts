@@ -34,6 +34,19 @@ describe('network isolation refusals', () => {
     expect(codes('services:\n  app:\n    image: a:1.0\n    network_mode: bridge\n')).toContain('NETWORK_MODE_NOT_ALLOWED');
   });
 
+  // Compose passes any other `network_mode` to the engine as the container's
+  // network BY NAME, so a bare network name is a way onto a network the app does
+  // not own that no `networks:` check ever sees.
+  test.each([
+    ['the platform network', 'hola'],
+    ['the identity database network', 'hola-identity'],
+    ["another app's network", 'app-gitea-3f9a2c7b'],
+    ["Docker's default (the bridge)", 'default'],
+    ['an interpolated value', '${NET_MODE}'],
+  ])('network_mode naming %s is refused', (_label, mode) => {
+    expect(codes(`services:\n  app:\n    image: a:1.0\n    network_mode: "${mode}"\n`)).toContain('NETWORK_MODE_NOT_ALLOWED');
+  });
+
   test('an app-owned network, network_mode none and service:<sibling> stay allowed', () => {
     const yaml = [
       'services:',

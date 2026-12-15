@@ -51,7 +51,10 @@ order, and every `app-*` network sorts before `hola`).
 
 ### 4. The validator closes the escape hatches
 
-A compose may not declare an `external` network, a network `name:`, or `network_mode: bridge`.
+A compose may not declare an `external` network, a network `name:`, or any `network_mode` but
+`none` and `service:<sibling>`: Compose passes any other value to the engine as a network NAME, so
+`network_mode: hola` (or `hola-identity`, or another app's `app-<id>`, or `bridge`) would join that
+network with no `networks:` entry for the other two rules to see.
 
 ### 5. Migration and rollback
 

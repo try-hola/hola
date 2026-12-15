@@ -98,6 +98,19 @@ function summary(r: SessionRecord): BrowserSessionSummary {
 abstract class BaseSessionService implements SessionService {
   protected readonly logger = getLogger().child({ service: 'SessionService' });
   private readonly lastPersisted = new Map<string, number>();
+  /**
+   * Every read-modify-write of the store runs one at a time. Without it a
+   * request touching `lastSeenAt` from a list it read BEFORE a concurrent
+   * sign-out or revocation would write that list back — and the revoked
+   * session with it.
+   */
+  private chain: Promise<unknown> = Promise.resolve();
+
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
 
   constructor(
     /** Fingerprint of the CURRENT admin key; sessions opened under another are dead. */
@@ -115,6 +128,10 @@ abstract class BaseSessionService implements SessionService {
   }
 
   async create(principal: Principal, meta: { userAgent?: string; ip?: string } = {}) {
+    return this.exclusive(() => this.createLocked(principal, meta));
+  }
+
+  private async createLocked(principal: Principal, meta: { userAgent?: string; ip?: string }) {
     const records = await this.load(); // throws → no session issued (fail closed)
     const at = this.now();
     const token = randomBytes(32).toString('base64url');
@@ -153,12 +170,20 @@ abstract class BaseSessionService implements SessionService {
     if (!found) return null;
     const at = this.now();
     if (!this.live(found.record, at)) return null;
-    found.record.lastSeenAt = new Date(at).toISOString();
-    const last = this.lastPersisted.get(found.record.id) ?? 0;
+    const id = found.record.id;
+    const last = this.lastPersisted.get(id) ?? 0;
     if (at - last >= TOUCH_PERSIST_MS) {
-      this.lastPersisted.set(found.record.id, at);
+      this.lastPersisted.set(id, at);
       try {
-        await this.save(found.records);
+        // Re-read under the lock and touch only a session that still exists:
+        // one revoked since `find` read the store stays revoked.
+        await this.exclusive(async () => {
+          const fresh = await this.load();
+          const current = fresh.find((r) => r.id === id);
+          if (!current) return;
+          current.lastSeenAt = new Date(at).toISOString();
+          await this.save(fresh);
+        });
       } catch (error) {
         // The session itself is valid; only the idle clock could not advance on disk.
         this.logger.warn('Could not persist session activity', { error: error instanceof Error ? error.message : String(error) });
@@ -178,19 +203,25 @@ abstract class BaseSessionService implements SessionService {
   }
 
   async revoke(id: string): Promise<boolean> {
-    const records = await this.load();
-    const kept = records.filter((r) => r.id !== id);
-    if (kept.length === records.length) return false;
-    await this.save(kept);
-    return true;
+    return this.exclusive(async () => {
+      const records = await this.load();
+      const kept = records.filter((r) => r.id !== id);
+      if (kept.length === records.length) return false;
+      this.lastPersisted.delete(id);
+      await this.save(kept);
+      return true;
+    });
   }
 
   async revokeAll(): Promise<number> {
-    const records = await this.load();
-    const at = this.now();
-    const count = records.filter((r) => this.live(r, at)).length;
-    await this.save([]);
-    return count;
+    return this.exclusive(async () => {
+      const records = await this.load();
+      const at = this.now();
+      const count = records.filter((r) => this.live(r, at)).length;
+      this.lastPersisted.clear();
+      await this.save([]);
+      return count;
+    });
   }
 }
 

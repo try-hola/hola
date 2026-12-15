@@ -2132,7 +2132,20 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     releaseId: string,
   ): Promise<void> {
     const deployment = this.requireDeployment(deploymentId);
-    if (!delta.carried.length && !delta.added.length && !delta.removed.length) return;
+    // The legacy elevated record ends at the first upgrade (FR-026) — for good.
+    // Keyed only on its release id, it would otherwise come back to life on a
+    // rollback to that release, overriding whatever this upgrade's answers were
+    // (a DECLINED privilege would run again). Every such grant is in `delta`
+    // as added (answered) or removed (dropped and recorded).
+    const hadLegacyElevated = deployment.legacyElevated !== undefined;
+    delete deployment.legacyElevated;
+    if (!delta.carried.length && !delta.added.length && !delta.removed.length) {
+      if (hadLegacyElevated) {
+        this.deployments.set(deploymentId, deployment);
+        await this.persistDeployment(deployment);
+      }
+      return;
+    }
     const applied = applyUpgradeGrants(deployment, target, delta, answers, { at: new Date().toISOString(), principal: answers.principal, releaseId });
     if (applied.grantedContracts.length) {
       deployment.grantedContracts = applied.grantedContracts;
@@ -2307,7 +2320,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     deployment.lastUpdated = new Date().toISOString();
     this.deployments.set(deployment.id, deployment);
     await this.persistDeployment(deployment);
-    if (deployment.status !== 'running') return { deploymentId: deployment.id };
+    // Re-apply whenever containers may be up — not only when `running`. A
+    // deployment mid-job (`installing`/`updating`) has already materialized
+    // with the OLD grants and will start containers holding them, and an
+    // `error` one can still have containers running; without a queued restart
+    // a revoked privilege would keep running indefinitely. Jobs serialize per
+    // deployment, so this restart runs after the one in flight.
+    if (deployment.status === 'stopped' || !deployment.currentReleaseId) return { deploymentId: deployment.id };
     const { jobId } = await this.executeAction(deployment.id, { action: 'restart' });
     return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}) };
   }
@@ -3047,7 +3066,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private async platformTarget(deploymentId: string): Promise<ReconcileTarget | undefined> {
     if (this.isolation.mode !== 'enforce') return undefined;
     const deployment = this.deployments.get(deploymentId);
-    if (!deployment) return undefined;
+    // A stopped app has no network to attach to (`compose down` removed it):
+    // trying would fail, and warn, on every periodic pass.
+    if (!deployment || deployment.status === 'stopped') return undefined;
     const compose = await this.readRuntimeCompose(deploymentId);
     if (!compose) return undefined;
     const projectName = this.projectName(deploymentId);
@@ -3188,7 +3209,6 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     );
   }
 
-  /** Write the active release's compose file into the deployment runtime dir. */
   /**
    * `materializeCompose`, except that a refusal for an elevated grant nobody
    * holds (spec 012) also takes the running containers down: a restart after a
@@ -3213,6 +3233,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
   }
 
+  /** Write the active release's compose file into the deployment runtime dir. */
   private async materializeCompose(
     deployment: EnhancedDeploymentDetail,
     injectedEnv: Record<string, string> = {},
@@ -7742,40 +7763,6 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
-   * Migrate pre-existing `consumes: apps-data` installs into an explicit,
-   * recorded legacy grant — once, ever, on this host (F06).
-   *
-   * **Why a migration and not a deletion.** Materialisation used to honour the
-   * ADR 0002 declaration straight off the active manifest. Deleting that outright
-   * is the safest thing for a host with no such install and the worst thing for a
-   * host with one: a backup tool would lose its view of every app's data on its
-   * next restart — not with an error, but by quietly capturing an empty set. A
-   * backup that stops covering things without saying so is the failure the whole
-   * contract model exists to prevent, so the access is carried forward. What is
-   * NOT carried forward is the ability to ask for it: the declaration stops being
-   * self-service and becomes a fact recorded about installs that already had it.
-   *
-   * **Why the marker, not just the per-record condition.** The record-level test
-   * ("no stamp, and the active manifest declares the capability") is not by
-   * itself sound across restarts: a deployment created by this server could
-   * *become* legacy-declaring later — `promote` switches the active release and
-   * has no consent step of its own — and the next boot would then stamp it,
-   * handing it the privilege with nobody asked. The marker makes the migration a
-   * single point in this host's history rather than a rule that keeps applying,
-   * which is precisely the difference between migrating and re-opening the hole.
-   *
-   * **Order: marker first, then stamps.** The marker is written *before* any
-   * record is touched, so a crash mid-migration can never produce a second pass.
-   * Failing that way costs an unmigrated install its mount (loudly logged,
-   * recoverable by re-installing under consent); failing the other way would hand
-   * out privilege. For a fix whose whole subject is unconsented privilege, the
-   * first is the acceptable failure.
-   *
-   * Idempotent three times over: the marker short-circuits before any manifest is
-   * read, a stamped record is skipped, and the stamp it writes is the same value
-   * it would compute again.
-   */
-  /**
    * Record, once ever on this host, the elevated permissions pre-existing
    * installs already use (spec 012, US2) — so the deploy-time gate does not
    * break a running Gitea runner on upgrade of the PLATFORM. Same fence as
@@ -7862,6 +7849,40 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
   }
 
+  /**
+   * Migrate pre-existing `consumes: apps-data` installs into an explicit,
+   * recorded legacy grant — once, ever, on this host (F06).
+   *
+   * **Why a migration and not a deletion.** Materialisation used to honour the
+   * ADR 0002 declaration straight off the active manifest. Deleting that outright
+   * is the safest thing for a host with no such install and the worst thing for a
+   * host with one: a backup tool would lose its view of every app's data on its
+   * next restart — not with an error, but by quietly capturing an empty set. A
+   * backup that stops covering things without saying so is the failure the whole
+   * contract model exists to prevent, so the access is carried forward. What is
+   * NOT carried forward is the ability to ask for it: the declaration stops being
+   * self-service and becomes a fact recorded about installs that already had it.
+   *
+   * **Why the marker, not just the per-record condition.** The record-level test
+   * ("no stamp, and the active manifest declares the capability") is not by
+   * itself sound across restarts: a deployment created by this server could
+   * *become* legacy-declaring later — `promote` switches the active release and
+   * has no consent step of its own — and the next boot would then stamp it,
+   * handing it the privilege with nobody asked. The marker makes the migration a
+   * single point in this host's history rather than a rule that keeps applying,
+   * which is precisely the difference between migrating and re-opening the hole.
+   *
+   * **Order: marker first, then stamps.** The marker is written *before* any
+   * record is touched, so a crash mid-migration can never produce a second pass.
+   * Failing that way costs an unmigrated install its mount (loudly logged,
+   * recoverable by re-installing under consent); failing the other way would hand
+   * out privilege. For a fix whose whole subject is unconsented privilege, the
+   * first is the acceptable failure.
+   *
+   * Idempotent three times over: the marker short-circuits before any manifest is
+   * read, a stamped record is skipped, and the stamp it writes is the same value
+   * it would compute again.
+   */
   private async migrateLegacyAppsDataGrants(): Promise<void> {
     const markerPath = `config/${LEGACY_GRANT_MIGRATION_FILE}`;
     // Cheap exit on every boot but the first: no manifest reads, no writes.

@@ -134,8 +134,8 @@ export interface AppliedUpgradeGrants {
 /**
  * The grant state after an upgrade whose added grants are all answered:
  * carried + consented-added, with every carried / consented / declined /
- * dropped decision appended to history. The legacy elevated record is left to
- * decay on its own (it names the outgoing release).
+ * dropped decision appended to history. The legacy elevated record is not
+ * carried; the caller deletes it (a rollback to its release must not revive it).
  */
 export function applyUpgradeGrants(
   held: HeldGrants,

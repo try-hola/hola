@@ -441,7 +441,9 @@ OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
   project's container, or a container named like a platform service, on the app's
   network) is logged on the deployment.
 - **Package authors.** A compose may not declare an `external` network, a network
-  `name:` or `network_mode: bridge`.
+  `name:`, or a `network_mode` other than `none` or `service:<sibling>` (a bare
+  network name — `hola`, `hola-identity`, another app's `app-<id>`, `bridge` —
+  would join that network directly).
 
 ### The Traefik dashboard requires a credential
 

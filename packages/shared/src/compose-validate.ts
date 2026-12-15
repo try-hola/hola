@@ -530,21 +530,23 @@ function validateNetworkMode(svc: RawService, name: string, issues: ValidationIs
   // `container:<id>` joins the network namespace of ANY container on the host —
   // including another app's, or the platform's own — reaching services that are
   // only bound to localhost inside it. The `service:<name>` form is confined to
-  // this app's own compose project and stays allowed, as do `none` and a named
-  // network (`bridge` is refused above, spec 012).
-  // `bridge` is Docker's default network (`docker0`), shared by every container
-  // started without a network — outside this app's isolated networks (spec 012).
-  if (mode === 'bridge') {
-    issues.push(issue('NETWORK_MODE_NOT_ALLOWED', 'error',
-      `Service '${name}' uses 'network_mode: bridge', which puts it on Docker's shared default network outside this app's isolated networks. Remove it; services join the app's own network by default.`,
-      `services.${name}.network_mode`));
-    return;
-  }
+  // this app's own compose project and stays allowed, as does `none`.
   if (mode.startsWith('container:')) {
     issues.push(issue('FOREIGN_NETWORK_MODE_NOT_ALLOWED', 'error',
       `Service '${name}' uses '${svc.network_mode}', joining the network namespace of a container outside this app. Use 'service:<name>' for a sibling service in this compose, or a shared network.`,
       `services.${name}.network_mode`));
+    return;
   }
+  if (mode === 'none' || mode.startsWith('service:')) return;
+  // Everything else is refused (spec 012): Compose hands any other value to the
+  // engine as the container's network, so `network_mode: hola` joins the
+  // platform's shared network, `hola-identity` the identity database's internal
+  // network and `app-<id>` another app's — with no `networks:` entry for the
+  // checks above to see. `bridge` (and `default`, its synonym) is Docker's
+  // shared `docker0` network, outside this app's isolated networks.
+  issues.push(issue('NETWORK_MODE_NOT_ALLOWED', 'error',
+    `Service '${name}' uses 'network_mode: ${svc.network_mode}', which puts it on a network this app does not own (Docker's shared bridge, the platform's network, or another app's). Remove it; services join the app's own network by default, and 'service:<name>' shares a sibling's.`,
+    `services.${name}.network_mode`));
 }
 
 /**

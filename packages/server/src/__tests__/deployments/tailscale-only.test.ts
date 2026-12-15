@@ -335,6 +335,37 @@ describe('enforce mode (spec 012): the same decisions on the app\'s own network'
     expect(doc.networks.hola).toBeUndefined();
     expect(await routers()).not.toContain(id);
   });
+
+  // The `never strand the app` cases above pin `legacy`; these are their
+  // `enforce` (default) counterparts, so the route-restoring behaviour is not
+  // covered by the rollback mode alone.
+  test('disabling restores the route and the default-network alias in the same restart job', async () => {
+    const id = await connected();
+    await goTailscaleOnly(id);
+    expect(await routers()).not.toContain(id);
+    const res = await sys.deployments.disableTailscaleIngress(id);
+    await sys.runningJob(res.jobId!);
+    expect(await routers()).toContain(id);
+    expect((await routingMap())['app.local.hola']?.held).toBeUndefined();
+    const doc = await sys.renderedDoc(id);
+    expect(doc.services.app.networks.default.aliases).toEqual([id]);
+    expect(doc.services.app.networks.hola).toBeUndefined();
+    expect(rec(id).tailscaleIngress).toBeUndefined();
+  });
+
+  test('switching back to both re-adds the route and the alias in one restart job', async () => {
+    const id = await connected();
+    await goTailscaleOnly(id);
+    const before = (await sys.jobs.listJobs({ deploymentId: id })).length;
+    const res = await sys.deployments.setTailscaleIngress(id, { ...BODY, authKey: undefined, exposure: 'both' });
+    await sys.runningJob(res.jobId!);
+    expect((await sys.jobs.listJobs({ deploymentId: id })).length).toBe(before + 1);
+    expect(await routers()).toContain(id);
+    const doc = await sys.renderedDoc(id);
+    expect(doc.services.app.networks.default.aliases).toEqual([id]);
+    expect(doc.networks.hola).toBeUndefined();
+    expect(rec(id).tailscaleIngress.exposure).toBe('both');
+  });
 });
 
 describe('other consumers of the route', () => {

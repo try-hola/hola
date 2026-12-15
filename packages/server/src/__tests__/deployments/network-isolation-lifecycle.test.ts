@@ -8,7 +8,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { mkdtemp, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -144,6 +144,38 @@ describe('network isolation lifecycle', () => {
     const { jobId } = await sys.deployments.executeAction(id, { action: 'stop' });
     expect((await waitForJob(sys.jobs, jobId!)).status).toBe('completed');
     expect(attachedAtDown).toBe(false);
+  });
+
+  // Review finding: a pre-012 install could name its default network `hola`;
+  // its `down` then detached Traefik, the API and SSO from the platform network.
+  test('stopping a pre-012 app whose default network IS hola leaves the platform on hola', async () => {
+    const sys = makeSystem();
+    const id = await install(sys);
+    const path = `deployments/${id}/runtime/docker-compose.yml`;
+    const doc = parse(await sys.storage.readFileAsString(path)) as { networks: Record<string, unknown> };
+    doc.networks.default = { name: 'hola', external: true };
+    await sys.storage.writeFile(path, stringify(doc));
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'stop' });
+    expect((await waitForJob(sys.jobs, jobId!)).status).toBe('completed');
+    for (const c of ['traefik', 'hola-server', 'authentik-ldap', 'authentik-server']) {
+      expect(sys.docker.containerAttachments.get(c)!.has('hola')).toBe(true);
+    }
+    expect(sys.docker.networkAttachCalls.some((c) => c.network === 'hola')).toBe(false);
+  });
+
+  // Review finding: the periodic / boot pass targeted stopped apps too, whose
+  // network `compose down` removed — a failed attach (and a warning) per pass.
+  test('the boot pass does not try to attach the platform to a stopped app', async () => {
+    const first = makeSystem();
+    const id = await install(first);
+    const { jobId } = await first.deployments.executeAction(id, { action: 'stop' });
+    expect((await waitForJob(first.jobs, jobId!)).status).toBe('completed');
+    const docker = new MockDockerService();
+    docker.existingNetworks.set('hola', []);
+    const second = makeSystem(docker);
+    await second.deployments.listDeployments({});
+    await second.deployments.networkIsolationStarted();
+    expect(docker.networkAttachCalls.filter((c) => c.op === 'connect')).toEqual([]);
   });
 
   test('a restart re-attaches a Traefik that lost the attachment', async () => {
