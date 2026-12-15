@@ -483,13 +483,16 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   `error` column on the same write as the status (`markCompleted`), stating the
   invariant "a completed job carries no failure reason" rather than patching the
   one case that broke it. The deployment-side half — a record left `installing`
-  by the crash, which only `runLifecycleJob` ever clears — is **not** here: the
+  by the crash, which only `runLifecycleJob` ever clears — cannot live here (the
   job service sits below the deployment service and cannot reach a deployment
-  record. That is #542.
+  record); it is the deployment service's startup reconciliation, next bullet
+  (spec 014, #542).
 - **Lifecycle safety (spec 014).** The deployment half of F11 lives in
   `startup-reconcile.ts` + `reconcileInterruptedDeployments`: a transient
   status with no queued/running job is decided from `composeHealth`, never
-  guessed. Pointer moves (promote/rollback) run inside the same `runExclusive`
+  guessed — so is one whose promote/rollback job the restart interrupted, and
+  the containers' `sh.hola.release` label decides which release the pointer
+  names (#655). Pointer moves (promote/rollback) run inside the same `runExclusive`
   hold as capture and job creation (#538). The backup broker never nests
   deployment locks: prepare try-acquires each participant (busy = skipped and
   reported), finalize/expiry wait at most `HOLA_BACKUP_HOOK_LOCK_WAIT_MS`, one
@@ -497,7 +500,8 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   after post-hooks (#539/#637). Job deadlines free the SLOT, not the
   deployment lock (`slotReleased` guards the double release). Child processes
   that can outlive their pipes go through `bounded-process.ts`, which settles
-  on exit, not stdio close (#573). `landDirInto`/`restoreTarGzInto` set the
+  on exit, not stdio close (#573), and signals the child's whole process group
+  (#655). `landDirInto`/`restoreTarGzInto` set the
   destination aside and remove it only after a verified, flushed landing (#540).
 - **The backup API is reads only, because that is all this host can do (F12).**
   `POST /api/backups` answered 200 with a freshly minted `jobId`/`backupId` and

@@ -627,5 +627,11 @@ export const PLATFORM_LABEL_APP = 'sh.hola.app';
 export const PLATFORM_LABEL_DEPLOYMENT = 'sh.hola.deployment';
 /** Reserved-namespace label naming the deployment's display name, on every app container. */
 export const PLATFORM_LABEL_NAME = 'sh.hola.name';
+/**
+ * Reserved-namespace label naming the release a container was created from
+ * (spec 014, #655). Startup reconciliation compares it with the active release
+ * to tell a promote that never reached `up` from one that did.
+ */
+export const PLATFORM_LABEL_RELEASE = 'sh.hola.release';
 /** The reserved namespace itself — a user-authored label under this prefix is overwritten. */
 export const PLATFORM_LABEL_PREFIX = 'sh.hola.';
