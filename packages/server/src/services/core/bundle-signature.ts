@@ -86,6 +86,27 @@ export function isTrustConfigured(trust: SignatureTrust): boolean {
   return Boolean((trust.identity || trust.identityRegexp) && trust.issuer);
 }
 
+/**
+ * Does a regular expression have a `|` outside every group? `^a|b$` passes a
+ * naive "starts with ^ and ends with $" check yet means `(^a)|(b$)`: each
+ * alternative is anchored at one end only. Escapes and character classes are
+ * skipped, since a `|` there is literal.
+ */
+export function hasTopLevelAlternation(re: string): boolean {
+  let depth = 0;
+  let inClass = false;
+  for (let i = 0; i < re.length; i++) {
+    const c = re[i];
+    if (c === '\\') { i++; continue; }
+    if (inClass) { if (c === ']') inClass = false; continue; }
+    if (c === '[') inClass = true;
+    else if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (c === '|' && depth === 0) return true;
+  }
+  return false;
+}
+
 /** Human-readable trust summary for logs/messages. Carries no secret material. */
 export function describeTrust(trust: SignatureTrust): string {
   if (trust.keyPath) return `key ${trust.keyPath}`;
@@ -136,9 +157,10 @@ export function evaluateSignatureConfig(
     return 'HOLA_SIGNATURE_TRUST_IDENTITY and HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP are both set; cosign accepts one ' +
       'or the other. Keep the exact identity unless you need a pattern.';
   }
-  if (trust.identityRegexp && !/^\^.*\$$/s.test(trust.identityRegexp)) {
-    return 'HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP must be anchored (start with ^ and end with $); an unanchored ' +
-      'pattern would accept any identity that merely contains it.';
+  if (trust.identityRegexp && (!/^\^.*\$$/s.test(trust.identityRegexp) || hasTopLevelAlternation(trust.identityRegexp))) {
+    return 'HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP must be anchored (start with ^ and end with $, with any `|` inside ' +
+      'a group, e.g. ^https://x@refs/(heads/main|tags/v.*)$); an unanchored pattern — or `^a|b$`, which anchors ' +
+      'each alternative at one end only — would accept any identity that merely contains it.';
   }
   if (trust.keyPath && (trust.identity || trust.identityRegexp || trust.issuer)) {
     return 'HOLA_SIGNATURE_TRUST_KEY is set together with keyless trust (HOLA_SIGNATURE_TRUST_IDENTITY/ISSUER); ' +

@@ -3,15 +3,19 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  defaultReleaseVerifier,
   enforceReleasePolicy,
+  exactIdentityPattern,
   expectedSha256,
   loadTrustedRoot,
   parseSha256Sums,
   sha256Hex,
   verifyAsset,
   verifyChecksumsBundle,
+  realReleaseVerifier,
   verifyReleaseChecksums,
   type ReleaseTrust,
+  type ReleaseVerifier,
 } from '../lib/release-verify';
 import { RELEASE_OIDC_ISSUER, releaseIdentity } from '../lib/trust/identities';
 
@@ -62,6 +66,32 @@ describe('verifyChecksumsBundle (real Sigstore fixture, offline)', () => {
     const r = verifyChecksumsBundle('0.12.0', SUMS, BUNDLE, trust({ identity: releaseIdentity('0.12.0') }));
     expect(r.status).toBe('failed');
     expect(r.reason).toContain(releaseIdentity('0.12.0'));
+  });
+
+  // @sigstore/verify treats the SAN policy as a JavaScript RegExp tested against the
+  // certificate identity. An unanchored identity would accept any SAN that merely
+  // CONTAINS it (e.g. the identity of cli-v1.2.3 accepting a cli-v1.2.3-rc.1 or a
+  // cli-v1.2.30 signature), and its `.` would match any character.
+  it('requires the EXACT identity: a prefix, a substring or a dot wildcard never matches', () => {
+    for (const identity of [
+      'keyless@projectsigstore', // prefix
+      'projectsigstore.iam.gserviceaccount', // substring
+      'keyless@projectsigstore.iam.gserviceaccount.co', // prefix of the full SAN
+      'keyless@projectsigstore.iam.gserviceaccount.com|x', // alternation
+      'keyless@projectsigstore.iam.gserviceaccount.c.m', // `.` as a wildcard
+    ]) {
+      const r = verifyChecksumsBundle('3.1.6', SUMS, BUNDLE, trust({ identity }));
+      expect({ identity, status: r.status }).toEqual({ identity, status: 'failed' });
+    }
+  });
+
+  it('exactIdentityPattern anchors and escapes the release identity', () => {
+    const re = new RegExp(exactIdentityPattern(releaseIdentity('1.2.3')));
+    expect(re.test(releaseIdentity('1.2.3'))).toBe(true);
+    expect(re.test(releaseIdentity('1.2.3-rc.1'))).toBe(false);
+    expect(re.test(releaseIdentity('1.2.30'))).toBe(false);
+    expect(re.test(releaseIdentity('1x2y3'))).toBe(false);
+    expect(re.test(`https://github.com/x/y/z?${releaseIdentity('1.2.3')}`)).toBe(false);
   });
 
   it('fails for an unexpected issuer', () => {
@@ -190,6 +220,20 @@ describe('enforceReleasePolicy', () => {
       expect(() => enforceReleasePolicy({ ...base, status }, 'x', false)).toThrow(/--allow-unverified/);
       expect(enforceReleasePolicy({ ...base, status }, 'x', true).warning).toMatch(/WITHOUT signature verification/);
     }
+  });
+});
+
+describe('defaultReleaseVerifier', () => {
+  it('prefers an injected verifier', () => {
+    const v = (async () => ({ status: 'verified', version: '1', reason: 'r' })) as ReleaseVerifier;
+    expect(defaultReleaseVerifier(v, {})).toBe(v);
+  });
+  it('is the real verifier outside vitest, even with NODE_ENV=test', () => {
+    expect(defaultReleaseVerifier(undefined, { NODE_ENV: 'test' })).toBe(realReleaseVerifier);
+    expect(defaultReleaseVerifier(undefined, {})).toBe(realReleaseVerifier);
+  });
+  it('is skipped only under the vitest runner', () => {
+    expect(defaultReleaseVerifier(undefined, { VITEST: 'true' })).toBeUndefined();
   });
 });
 

@@ -9,17 +9,12 @@ import { runWizard, WizardError } from '../../install/wizard';
 import type { CheckResult } from '../../install/checks';
 import { buildFetchBundleCommand, classifyFetch, fetchFailureMessage } from '../../lib/bundle-fetch';
 import {
-  realReleaseVerifier,
+  defaultReleaseVerifier,
   ReleaseVerificationError,
   verifyComposeArchive,
   type ReleaseVerifier,
 } from '../../lib/release-verify';
 
-// Release verification touches the network; under the test runner it runs only
-// when a verifier is injected (the same VITEST guard `hola update` uses).
-const IS_TEST =
-  typeof process !== 'undefined' &&
-  !!(process.env.VITEST || process.env.VITEST_WORKER_ID || process.env.NODE_ENV === 'test');
 import { remoteFailureMessage } from '../../lib/remote-failure';
 import { systemRunner, type Runner } from '../../lib/runner';
 import { shq } from '../../lib/shell-quote';
@@ -182,7 +177,7 @@ export async function runBootstrap(
 
     // Verify the release's signed SHA256SUMS locally before asking anything or
     // touching the host (spec 013); the archive hash is pinned into the fetch.
-    const verifyRelease = injected?.verifyRelease ?? (IS_TEST ? undefined : realReleaseVerifier);
+    const verifyRelease = defaultReleaseVerifier(injected?.verifyRelease);
     const archiveSha256 = verifyRelease
       ? await verifyComposeArchive({
           verifyRelease,

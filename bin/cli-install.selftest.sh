@@ -20,21 +20,38 @@ GOOD_SUM=$(sha256sum "$T/rel/$ASSET" | cut -d' ' -f1)
 
 cat > "$T/stub/curl" <<'STUB'
 #!/bin/sh
-# Usage forms: curl -fsSL URL [-o OUT] | curl -fSL URL -o OUT
-out=""; url=""
+# Usage forms: curl -fsSL URL [-o OUT] | curl -fSL URL -o OUT | curl -sSL -o OUT -w '%{http_code}' URL
+# Like real curl: with -f a missing file exits 22; without -f it exits 0 and -w
+# prints the status. STUB_FAIL=<name>:<code> answers that HTTP status for <name>.
+out=""; url=""; fail=0; wfmt=""
 while [ $# -gt 0 ]; do
-  case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) wfmt="$2"; shift 2 ;;
+    -*) case "$1" in *f*) fail=1 ;; esac; shift ;;
+    *) url="$1"; shift ;;
+  esac
 done
 echo "$url" >> "$STUB_LOG"
 name="${url##*/}"
 case "$url" in
   https://api.github.com/*)
-    printf '{"tag_name": "%s", "assets": [{"browser_download_url": "https://github.com/try-hola/hola/releases/download/%s/hola-linux-x64"}]}\n' "$STUB_TAG" "$STUB_TAG"
+    printf '{"tag_name": "%s", "assets": [{"browser_download_url": "%s"}]}\n' "$STUB_TAG" "${STUB_DL_URL:-https://github.com/try-hola/hola/releases/download/$STUB_TAG/hola-linux-x64}"
     exit 0 ;;
 esac
+code=200
 src="$STUB_REL/$name"
-[ -f "$src" ] || exit 22
+[ -f "$src" ] || code=404
+case "${STUB_FAIL:-}" in "$name:"*) code="${STUB_FAIL#*:}" ;; esac
+if [ "$code" != 200 ]; then
+  [ "$fail" = 1 ] && exit 22
+  [ -n "$out" ] && echo "error page" > "$out"
+  [ -n "$wfmt" ] && printf '%s' "$code"
+  exit 0
+fi
 if [ -n "$out" ]; then cp "$src" "$out"; else cat "$src"; fi
+[ -n "$wfmt" ] && printf '200'
+exit 0
 STUB
 cat > "$T/stub/uname" <<'STUB'
 #!/bin/sh
@@ -105,6 +122,20 @@ printf '%s  other\n' "$GOOD_SUM" > "$T/rel/SHA256SUMS"
 env -i PATH="$T/stub:$T/sys" HOME="$T/home-unlisted2" STUB_LOG="$T/log-u2" STUB_REL="$T/rel" STUB_TAG="$TAG" \
   HOLA_INSTALL_DIR="$T/home-unlisted2/bin" sh "$SCRIPT" > "$T/out-u2" 2>&1 && bad "unlisted asset installed" || {
   grep -q 'not listed' "$T/out-u2" && ok "asset missing from SHA256SUMS refuses" || { bad "unlisted message"; cat "$T/out-u2"; }; }
+
+# 9. a transport/server error fetching SHA256SUMS is NOT "unsigned", even with the opt-in
+if ! run sums503 good none HOLA_ALLOW_UNSIGNED=1 STUB_FAIL=SHA256SUMS:503 && ! installed sums503 && grep -q 'could not download' "$T/out-sums503"; then
+  ok "SHA256SUMS fetch error refuses, even with HOLA_ALLOW_UNSIGNED=1"; else bad "SHA256SUMS fetch error"; cat "$T/out-sums503"; fi
+# 10. strict mode never accepts a release without SHA256SUMS
+if ! run strictlegacy none ok HOLA_VERIFY=signature HOLA_ALLOW_UNSIGNED=1 && ! installed strictlegacy && grep -q 'HOLA_VERIFY=signature requires' "$T/out-strictlegacy"; then
+  ok "HOLA_VERIFY=signature refuses a release without SHA256SUMS, even with HOLA_ALLOW_UNSIGNED=1"; else bad "strict legacy"; cat "$T/out-strictlegacy"; fi
+# 11. a download URL elsewhere in the API response is never followed: assets come from the tag
+if run foreignurl good none STUB_DL_URL=https://evil.example/x/hola-linux-x64 && installed foreignurl \
+  && ! grep -q 'evil.example' "$T/log-foreignurl" && grep -q "releases/download/$TAG/$ASSET" "$T/log-foreignurl"; then
+  ok "assets are fetched from the tag's release URL, not a URL in the response"; else bad "foreign url"; cat "$T/out-foreignurl" "$T/log-foreignurl"; fi
+# 12. a tag that is not cli-v<semver> refuses (it names the signing identity)
+if ! run badtag good none STUB_TAG='cli-v1.0.0;x' && ! installed badtag && grep -q 'not cli-v<semver>' "$T/out-badtag"; then
+  ok "a malformed release tag refuses"; else bad "bad tag"; cat "$T/out-badtag"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "cli-install selftest: PASS"; else echo "cli-install selftest: $fails FAIL"; exit 1; fi

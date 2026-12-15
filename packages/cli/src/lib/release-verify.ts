@@ -93,6 +93,17 @@ export function parseSha256Sums(text: string): Map<string, string> {
   return out;
 }
 
+/**
+ * `@sigstore/verify` matches the certificate SAN with `String.prototype.match`,
+ * i.e. as an UNANCHORED regular expression. An identity passed verbatim would
+ * accept any SAN containing it (`…@refs/tags/cli-v1.2.3` would accept the
+ * signature of `cli-v1.2.3-rc.1` or `cli-v1.2.30`), and every `.` in it would
+ * match any character. Escape it and anchor both ends: exact equality.
+ */
+export function exactIdentityPattern(identity: string): string {
+  return `^${identity.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`;
+}
+
 export function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -124,10 +135,21 @@ export function verifyChecksumsBundle(
   let observedIdentity: string | undefined;
   try {
     const signer = verifier.verify(entity, {
-      subjectAlternativeName: trust.identity,
+      // @sigstore/verify tests `subjectAlternativeName` as a RegExp (unanchored),
+      // so pass the exact identity as an anchored, fully escaped pattern.
+      subjectAlternativeName: exactIdentityPattern(trust.identity),
       extensions: { issuer: trust.issuer },
     });
     observedIdentity = signer.identity?.subjectAlternativeName;
+    // Belt and braces: the policy above must have meant equality.
+    if (observedIdentity !== trust.identity) {
+      return {
+        status: 'failed',
+        version,
+        observedIdentity,
+        reason: `${CHECKSUMS_ASSET} is signed by ${observedIdentity ?? 'an unknown identity'}, not the expected identity ${trust.identity}`,
+      };
+    }
   } catch (err) {
     const code = (err as { code?: string }).code ?? '';
     const message = (err as Error).message;
@@ -269,6 +291,22 @@ export function enforceReleasePolicy(
 /** Injectable verifier seam (Real/Mock pair) for commands. */
 export type ReleaseVerifier = (opts: FetchReleaseOpts) => Promise<ReleaseVerifyResult>;
 export const realReleaseVerifier: ReleaseVerifier = verifyReleaseChecksums;
+
+/**
+ * The verifier `hola bootstrap` / `hola update` use: the injected one, else the
+ * real one. It is `undefined` (verification skipped) ONLY under the vitest
+ * runner, which sets `VITEST`, so unit runs never touch the network. It is
+ * deliberately NOT keyed on `NODE_ENV=test`: that is an ordinary setting in a
+ * developer's or CI shell, and it must never switch release verification off
+ * for a real `hola update`.
+ */
+export function defaultReleaseVerifier(
+  injected: ReleaseVerifier | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): ReleaseVerifier | undefined {
+  if (injected) return injected;
+  return env.VITEST ? undefined : realReleaseVerifier;
+}
 
 /**
  * Shared by `hola bootstrap` and `hola update`: verify the release's signed

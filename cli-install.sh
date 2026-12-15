@@ -17,8 +17,12 @@
 #     the release workflow identity for that exact tag; a failure is fatal. Without
 #     cosign only integrity (not origin) is checked, and the script says so.
 #     HOLA_VERIFY=signature makes the signature check mandatory.
-#   - A release without SHA256SUMS (legacy, before signing) is refused unless
-#     HOLA_ALLOW_UNSIGNED=1.
+#   - A release without SHA256SUMS (legacy, before signing; the server answers 404) is
+#     refused unless HOLA_ALLOW_UNSIGNED=1, and ALWAYS refused under
+#     HOLA_VERIFY=signature. Any other failure to fetch SHA256SUMS (network, 5xx,
+#     rate limit) is fatal: it is never treated as "this release is unsigned".
+#   - Every download URL is built from the resolved tag; the release tag must be
+#     cli-v<semver>, since it names the signing identity.
 #   - Building from source happens ONLY with --from-source, never as a fallback.
 #
 # Options:
@@ -158,14 +162,29 @@ else
 
   [ -n "${DL_URL:-}" ] || die "No prebuilt ${ASSET} in release ${TAG:-$VERSION}. Re-run with --from-source to build from the default branch instead (not a release artifact)."
   [ -n "${TAG:-}" ] || die "Could not determine the release tag for ${DL_URL}; refusing to install without knowing which signing identity to expect."
-  BASE_URL="${DL_URL%/*}"
+  # The tag names the signing identity and every URL below: it must be exactly
+  # cli-v<semver>, and the assets come from that tag's release, never from a URL
+  # found elsewhere in the API response.
+  printf '%s\n' "$TAG" | grep -Eq '^cli-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+    || die "release tag '${TAG}' is not cli-v<semver>; refusing to install."
+  BASE_URL="https://github.com/${REPO_SLUG}/releases/download/${TAG}"
+  DL_URL="${BASE_URL}/${ASSET}"
 
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   info "Downloading prebuilt ${ASSET} (${TAG})"
   curl -fSL "$DL_URL" -o "$work/$ASSET" || die "failed to download $DL_URL"
 
-  if curl -fsSL "$BASE_URL/SHA256SUMS" -o "$work/SHA256SUMS" 2>/dev/null; then
+  # 200: the list exists and is checked. 404: a legacy release with no list. Anything
+  # else (network, 5xx, rate limit): we cannot tell, so we stop rather than treat the
+  # release as unsigned.
+  sums_code="$(curl -sSL -o "$work/SHA256SUMS" -w '%{http_code}' "$BASE_URL/SHA256SUMS" 2>/dev/null || true)"
+  case "$sums_code" in
+    200) ;;
+    404) rm -f "$work/SHA256SUMS" ;;
+    *) die "could not download ${TAG}'s SHA256SUMS (HTTP ${sums_code:-error}); refusing to install without checking it. Retry later." ;;
+  esac
+  if [ "$sums_code" = 200 ]; then
     want="$(awk -v n="$ASSET" '($2 == n || $2 == "*" n) { print $1 }' "$work/SHA256SUMS" | head -1)"
     [ -n "$want" ] || die "${ASSET} is not listed in ${TAG}'s SHA256SUMS; refusing to install."
     got="$(sha256_of "$work/$ASSET")" || die "neither sha256sum nor shasum is available to verify the download."
@@ -186,6 +205,8 @@ else
       warn "Checked INTEGRITY only: ${ASSET} matches ${TAG}'s SHA256SUMS, but cosign is not installed,"
       warn "so the signature (who published it) was NOT verified. Install cosign, or set HOLA_VERIFY=signature, for origin verification."
     fi
+  elif [ "$VERIFY" = "signature" ]; then
+    die "${TAG} publishes no SHA256SUMS, so there is no signature to verify, and HOLA_VERIFY=signature requires one."
   elif [ "$ALLOW_UNSIGNED" = "1" ]; then
     warn "${TAG} publishes no SHA256SUMS (a legacy, unsigned release). Installing WITHOUT any verification because HOLA_ALLOW_UNSIGNED=1."
   else

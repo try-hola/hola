@@ -93,13 +93,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Fail CLOSED: only a definite "not found" means the version is free. Any other
+      # error (auth, rate limit, network) cannot prove the tag is absent.
       - name: Refuse an existing version (immutable tags)
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
+          set -euo pipefail
           for repo in server web; do
-            if docker buildx imagetools inspect "ghcr.io/try-hola/$repo:$VERSION" >/dev/null 2>&1; then
+            if out=$(docker buildx imagetools inspect "ghcr.io/try-hola/$repo:$VERSION" 2>&1); then
               echo "::error::ghcr.io/try-hola/$repo:$VERSION already exists; versions are immutable. Cut a new version."
+              exit 1
+            elif ! grep -qiE 'not found|manifest unknown|name unknown' <<<"$out"; then
+              echo "::error::cannot tell whether ghcr.io/try-hola/$repo:$VERSION exists: $out"
               exit 1
             fi
           done
@@ -230,9 +236,13 @@ jobs:
             repo=${pair%%=*}; digest=${pair#*=}
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::bad digest for $repo"; exit 1; }
             img="ghcr.io/try-hola/$repo"
-            # Re-check immediately before tagging: never move an existing version.
-            if docker buildx imagetools inspect "$img:$VERSION" >/dev/null 2>&1; then
+            # Re-check immediately before tagging: never move an existing version, and
+            # fail closed when the registry cannot say.
+            if out=$(docker buildx imagetools inspect "$img:$VERSION" 2>&1); then
               echo "::error::$img:$VERSION appeared since the build; refusing to overwrite it."
+              exit 1
+            elif ! grep -qiE 'not found|manifest unknown|name unknown' <<<"$out"; then
+              echo "::error::cannot tell whether $img:$VERSION exists: $out"
               exit 1
             fi
             tags=(-t "$img:$VERSION")
@@ -258,30 +268,20 @@ jobs:
           subject-digest: ${{ needs.images.outputs.web_digest }}
           push-to-registry: true
 
-  # 4) Binaries + compose bundle + SBOMs + signed SHA256SUMS, published ONCE. Runs
-  #    after the images are tagged so a Release only names images that exist.
-  release:
+  # 4a) Build the release files: binaries + compose bundle + SBOMs. This job runs the
+  #     project's dependency install and third-party build steps, so it holds NO
+  #     signing or write credential: it can neither mint the release workflow's OIDC
+  #     identity (id-token) nor write the release. Its only output is an artifact.
+  assets:
     needs: [images, publish-images]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Refuse a release that already has assets (immutable)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          n=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets | length' 2>/dev/null || echo 0)
-          if [[ "$n" != "0" ]]; then
-            echo "::error::release $GITHUB_REF_NAME already has $n asset(s); assets are never overwritten. Cut a new version."
-            exit 1
-          fi
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -290,11 +290,6 @@ jobs:
 
       - name: Install
         run: bun install --frozen-lockfile
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: ${{ env.COSIGN_VERSION }}
 
       - name: Compile binaries (cross-target)
         run: |
@@ -354,6 +349,57 @@ jobs:
           output-file: dist-bin/hola-compose-${{ needs.images.outputs.version }}.spdx.json
           upload-artifact: false
           upload-release-assets: false
+
+      - name: Hand the files to the signing job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-${{ needs.images.outputs.version }}
+          path: dist-bin/hola-*
+          if-no-files-found: error
+          retention-days: 7
+
+  # 4b) Checksum, sign, attest and publish the files ONCE. This is the only job that
+  #     holds the release's OIDC identity and contents:write, and it runs no project
+  #     code and installs no project dependency: it hashes and signs exactly the files
+  #     the assets job produced. Runs after the images are tagged so a Release only
+  #     names images that exist.
+  release:
+    needs: [images, assets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      # Fail CLOSED: only "release not found" means there is nothing to overwrite.
+      - name: Refuse a release that already has assets (immutable)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if out=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets | length' 2>&1); then
+            n="$out"
+          elif grep -qi 'not found' <<<"$out"; then
+            n=0
+          else
+            echo "::error::cannot tell whether release $GITHUB_REF_NAME already has assets: $out"
+            exit 1
+          fi
+          if [[ "$n" != "0" ]]; then
+            echo "::error::release $GITHUB_REF_NAME already has $n asset(s); assets are never overwritten. Cut a new version."
+            exit 1
+          fi
+
+      - name: Fetch the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-${{ needs.images.outputs.version }}
+          path: dist-bin
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
 
       - name: Checksums + keyless signature
         run: |

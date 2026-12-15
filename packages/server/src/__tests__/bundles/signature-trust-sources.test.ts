@@ -154,6 +154,13 @@ describe('cosign command for keyless patterns', () => {
 
   test('operator regexp must be anchored and exclusive with an exact identity', () => {
     expect(evaluateSignatureConfig('optional', { identityRegexp: 'acme', issuer: OFFICIAL_ISSUER })).toMatch(/anchored/);
+    // `^a|b$` is (^a)|(b$): textually anchored, each alternative only at one end.
+    expect(evaluateSignatureConfig('optional', { identityRegexp: '^https://github.com/acme/x|y$', issuer: OFFICIAL_ISSUER })).toMatch(/anchored/);
+    // Alternation inside a group, and a literal `|` (escaped or in a class), are fine.
+    expect(evaluateSignatureConfig('optional', { identityRegexp: '^x@refs/(heads/main|tags/v1)$', issuer: OFFICIAL_ISSUER })).toBeUndefined();
+    expect(evaluateSignatureConfig('optional', { identityRegexp: '^a\\|b[|]c$', issuer: OFFICIAL_ISSUER })).toBeUndefined();
+    // The built-in pre-release pattern itself passes the operator rule.
+    expect(evaluateSignatureConfig('optional', { identityRegexp: OFFICIAL_PRERELEASE_IDENTITY_REGEXP, issuer: OFFICIAL_ISSUER })).toBeUndefined();
     expect(evaluateSignatureConfig('optional', { identityRegexp: '^acme$', identity: 'x', issuer: OFFICIAL_ISSUER })).toMatch(/both set/);
     expect(evaluateSignatureConfig('optional', { identityRegexp: '^acme$' })).toMatch(/ISSUER/);
     expect(evaluateSignatureConfig('optional', { identityRegexp: '^acme$', issuer: OFFICIAL_ISSUER })).toBeUndefined();

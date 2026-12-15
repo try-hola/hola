@@ -11,7 +11,7 @@ import { buildAccessCommand, parseAccess, accessProblem } from './install-access
 import { remoteFailureMessage } from '../../lib/remote-failure';
 import { selfUpdateCli, type SelfUpdateArgs, type SelfUpdateOutcome } from './self-update';
 import {
-  realReleaseVerifier,
+  defaultReleaseVerifier,
   ReleaseVerificationError,
   verifyComposeArchive,
   type ReleaseVerifier,
@@ -400,7 +400,7 @@ export async function runUpdate(
     //     (spec 013). The expected archive hash is handed to the remote fetch, which
     //     compares it before extracting. `failed` always aborts; unsigned or
     //     unverifiable releases abort unless --allow-unverified.
-    const verifyRelease = injected?.verifyRelease ?? (IS_TEST ? undefined : realReleaseVerifier);
+    const verifyRelease = defaultReleaseVerifier(injected?.verifyRelease);
     const archiveSha256 = verifyRelease
       ? await verifyComposeArchive({
           verifyRelease,

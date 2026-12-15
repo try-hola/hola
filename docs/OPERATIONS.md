@@ -265,7 +265,8 @@ HOLA_SIGNATURE_TRUST_KEY=/etc/hola/cosign.pub
 HOLA_SIGNATURE_TRUST_IDENTITY=https://github.com/acme/catalog/.github/workflows/publish.yml@refs/heads/main
 HOLA_SIGNATURE_TRUST_ISSUER=https://token.actions.githubusercontent.com
 # ...or, instead of the exact identity, an ANCHORED pattern (must start with ^ and end
-# with $; setting both IDENTITY and IDENTITY_REGEXP is a configuration error):
+# with $, with any | inside a group, since ^a|b$ anchors each side at one end only;
+# setting both IDENTITY and IDENTITY_REGEXP is a configuration error):
 # HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP=^https://github\.com/acme/catalog/\.github/workflows/publish\.yml@refs/heads/main$
 ```
 

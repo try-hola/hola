@@ -87,10 +87,10 @@ The issuer is always `https://token.actions.githubusercontent.com`, exact.
    - Refuse when `ghcr.io/try-hola/<img>:<version>` already resolves (`docker buildx imagetools inspect`). Re-pushing is never allowed, because builds are not bit-reproducible.
    - Run `imagetools create -t :<version>`, plus `:latest` when the version has no `-`.
    - Run `cosign sign --yes <img>@<digest>`.
-4. **`release`**:
-   - Refuse when the GitHub release already exists with any asset.
-   - Compile the binaries.
-   - Build the archive with the `IMAGES` file and SBOM (`anchore/sbom-action`, SPDX JSON of the repository).
+4. **`assets`** (read-only token, no `id-token`): compile the binaries, build the archive with the `IMAGES` file and the SBOMs (`anchore/sbom-action`, SPDX JSON), and hand them on as a run artifact. This job runs `bun install` and third-party build steps, so it must not be able to mint the release identity (review finding, spec 013).
+5. **`release`** (the only job holding the release's OIDC identity and `contents: write`; it installs and runs no project code):
+   - Refuse when the GitHub release already exists with any asset (fail closed when the API cannot say).
+   - Download the `assets` artifact.
    - Write `SHA256SUMS`, then `sign-blob`, then attest.
    - Create the release (`--prerelease` for `-` versions) and upload once, without `--clobber`.
    - The release notes name the commit SHA and the image digests.
@@ -100,6 +100,7 @@ The issuer is always `https://token.actions.githubusercontent.com`, exact.
   - `images`: `packages: write`, `id-token: write`, `attestations: write`;
   - `scan`: `packages: read`;
   - `publish-images`: `packages: write`, `id-token: write`;
+  - `assets`: `contents: read`;
   - `release`: `contents: write`, `id-token: write`, `attestations: write`.
 - A `concurrency: cli-release-${{ github.ref }}` group with `cancel-in-progress: false` prevents two runs of the same tag from racing.
 - A stable tag must point at a commit contained in `origin/main` (`git merge-base --is-ancestor`); otherwise the workflow fails. A pre-release tag may be on a `release/*` branch.

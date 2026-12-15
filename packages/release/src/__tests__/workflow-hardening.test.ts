@@ -85,4 +85,26 @@ describe('this repository workflows (SC-005)', () => {
     // Images are scanned before they are tagged or signed.
     expect(doc.jobs['publish-images']?.needs).toEqual(['images', 'scan']);
   });
+
+  test('cli-release: the job that can sign runs no dependency install or project build', () => {
+    type Step = { uses?: string; run?: string };
+    const jobs = doc.jobs as Record<string, { permissions?: Record<string, string>; steps?: Step[] }>;
+    for (const [id, job] of Object.entries(jobs)) {
+      if (job.permissions?.['id-token'] !== 'write') continue;
+      for (const step of job.steps ?? []) {
+        expect({ id, run: /\bbun (install|build|run)\b|\bnpm (ci|install)\b/.test(step.run ?? '') }).toEqual({ id, run: false });
+        expect({ id, uses: (step.uses ?? '').startsWith('oven-sh/setup-bun') }).toEqual({ id, uses: false });
+      }
+    }
+    // The build lives in a job with a read-only token and no OIDC identity.
+    expect(doc.jobs.assets?.permissions).toEqual({ contents: 'read' });
+    expect(doc.jobs.release?.needs).toEqual(['images', 'assets']);
+  });
+
+  test('cli-release immutability checks fail closed on registry/API errors', () => {
+    expect(release).toContain('cannot tell whether ghcr.io/try-hola/$repo:$VERSION exists');
+    expect(release).toContain('cannot tell whether $img:$VERSION exists');
+    expect(release).toContain('cannot tell whether release $GITHUB_REF_NAME already has assets');
+    expect(release).not.toMatch(/imagetools inspect [^\n]*>\/dev\/null 2>&1; then/);
+  });
 });

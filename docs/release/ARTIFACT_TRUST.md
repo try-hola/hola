@@ -99,8 +99,11 @@ Commit the change in its own pull request; the diff is the review.
 **`cli-install.sh`**: the checksum is required whenever the release publishes
 `SHA256SUMS`. The signature is checked when cosign is installed (a failure is fatal);
 without cosign it says plainly that only integrity, not origin, was checked.
-`HOLA_VERIFY=signature` makes the signature mandatory. A legacy release is refused unless
-`HOLA_ALLOW_UNSIGNED=1`. Building from source happens only with `--from-source`, never as
+`HOLA_VERIFY=signature` makes the signature mandatory. A legacy release (`SHA256SUMS`
+answers 404) is refused unless `HOLA_ALLOW_UNSIGNED=1`, and always under
+`HOLA_VERIFY=signature`; any other failure to fetch `SHA256SUMS` is fatal, never read as
+"unsigned". The release tag must be `cli-v<semver>`, and every asset is fetched from that
+tag's release URL. Building from source happens only with `--from-source`, never as
 a fallback.
 
 **Server** (`HOLA_SIGNATURE_POLICY`): `none` attempts nothing and records `unverifiable`
