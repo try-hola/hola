@@ -359,6 +359,41 @@ export function uploadLaneEnabled(env: Record<string, string | undefined> = proc
   return env.HOLA_INGRESS_UPLOAD_LANE?.trim().toLowerCase() === 'on';
 }
 
+/**
+ * The lane's `readTimeout` (hola#641). The operator sets it with
+ * `HOLA_UPLOAD_LANE_READ_TIMEOUT`; both compose files pass the same value to
+ * Traefik's `uploads` entrypoint and to the server, defaulting to 3600s. It is
+ * bounded to 60s..6h: below that the lane is pointless, above it one slow
+ * client can hold a connection for most of a day. The accepted form is a whole
+ * number with an optional single unit (`s`, `m`, `h`; bare = seconds). An
+ * out-of-bounds or malformed value is refused, never clamped: `scripts/up.sh`
+ * will not start the stack with it, and a server started some other way (a
+ * bare `docker compose up`) does not route to a lane whose timeout it cannot
+ * vouch for. `scripts/_common.sh` (`upload_lane_read_timeout_error`) applies
+ * the same rule; keep the two in step.
+ */
+export const UPLOAD_LANE_READ_TIMEOUT_DEFAULT = '3600s';
+export const UPLOAD_LANE_READ_TIMEOUT_MIN_SECONDS = 60;
+export const UPLOAD_LANE_READ_TIMEOUT_MAX_SECONDS = 6 * 60 * 60;
+
+export type UploadLaneReadTimeout = { ok: true; seconds: number } | { ok: false; message: string };
+
+/** Judge a `HOLA_UPLOAD_LANE_READ_TIMEOUT` value (unset or blank ⇒ the default). */
+export function parseUploadLaneReadTimeout(raw: string | undefined): UploadLaneReadTimeout {
+  const value = raw?.trim() || UPLOAD_LANE_READ_TIMEOUT_DEFAULT;
+  const bounds = `between ${UPLOAD_LANE_READ_TIMEOUT_MIN_SECONDS}s and ${UPLOAD_LANE_READ_TIMEOUT_MAX_SECONDS / 3600}h`;
+  const match = /^([1-9][0-9]{0,5})([smh]?)$/.exec(value);
+  if (!match) {
+    return { ok: false, message: `HOLA_UPLOAD_LANE_READ_TIMEOUT='${value}' is not a duration like 3600s, 90m or 2h; it must be ${bounds}` };
+  }
+  const unit = match[2] === 'h' ? 3600 : match[2] === 'm' ? 60 : 1;
+  const seconds = Number(match[1]) * unit;
+  if (seconds < UPLOAD_LANE_READ_TIMEOUT_MIN_SECONDS || seconds > UPLOAD_LANE_READ_TIMEOUT_MAX_SECONDS) {
+    return { ok: false, message: `HOLA_UPLOAD_LANE_READ_TIMEOUT='${value}' is out of bounds; it must be ${bounds}` };
+  }
+  return { ok: true, seconds };
+}
+
 /** Render the Traefik file-provider dynamic config for a routing map (deterministic). */
 function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certResolver?: string, uploadLane = false): string {
   const routers: Record<string, unknown> = {};
@@ -577,11 +612,16 @@ export class RealRoutingService implements RoutingService {
   private domain: string;
   private certResolver?: string;
   private uploadLane: boolean;
+  /** Why an advertised lane is refused (its timeout is out of bounds), if it is. */
+  private uploadLaneRefusal?: string;
   private warnedLaneOff = new Set<string>();
   private map: TraefikRoutingMap = {};
   private loadPromise: Promise<void> | null = null;
 
-  constructor(private storageService: StorageService, options?: { baseDomain?: string; certResolver?: string; uploadLane?: boolean }) {
+  constructor(
+    private storageService: StorageService,
+    options?: { baseDomain?: string; certResolver?: string; uploadLane?: boolean; uploadLaneReadTimeout?: string },
+  ) {
     this.domain = options?.baseDomain || process.env.HOLA_BASE_DOMAIN?.trim() || DEFAULT_BASE_DOMAIN;
     // Set (to the resolver name, e.g. `le`) only in wildcard/DNS-01 mode — the
     // compose dns01 overlay injects HOLA_TLS_CERT_RESOLVER on the server. When
@@ -590,6 +630,16 @@ export class RealRoutingService implements RoutingService {
     // Set only by the compose file that also defines the `uploads` entrypoint,
     // so a server never routes to a lane its Traefik does not have.
     this.uploadLane = options?.uploadLane ?? uploadLaneEnabled();
+    if (this.uploadLane) {
+      // hola#641: the same bound scripts/up.sh enforces. Traefik cannot refuse
+      // the value itself, so a stack started around the script still never
+      // gets traffic on a lane with an unvetted timeout.
+      const timeout = parseUploadLaneReadTimeout(options?.uploadLaneReadTimeout ?? process.env.HOLA_UPLOAD_LANE_READ_TIMEOUT);
+      if (!timeout.ok) {
+        this.uploadLaneRefusal = timeout.message;
+        this.logger.error(`Upload lane refused: ${timeout.message}. Apps that declare ingress.largeUploads are served with the platform request timeout until it is fixed in .env and the stack is restarted`);
+      }
+    }
   }
 
   /**
@@ -603,7 +653,7 @@ export class RealRoutingService implements RoutingService {
    * coalesced, so the SNI split is sound there.
    */
   private laneUsable(): boolean {
-    return this.uploadLane && !this.certResolver;
+    return this.uploadLane && !this.uploadLaneRefusal && !this.certResolver;
   }
 
   async healthCheck(): Promise<ServiceHealth> {
@@ -719,9 +769,11 @@ export class RealRoutingService implements RoutingService {
       const declaring = Object.values(ordered).filter(r => r.largeUploads === true && !r.held && !this.warnedLaneOff.has(r.deploymentId));
       if (declaring.length > 0) {
         for (const r of declaring) this.warnedLaneOff.add(r.deploymentId);
-        const why = this.uploadLane
-          ? 'the upload lane is not used with a wildcard (DNS-01) certificate, where browsers share one connection across app hosts'
-          : 'this stack has no upload lane (HOLA_INGRESS_UPLOAD_LANE is not on)';
+        const why = !this.uploadLane
+          ? 'this stack has no upload lane (HOLA_INGRESS_UPLOAD_LANE is not on)'
+          : this.uploadLaneRefusal
+            ? `the upload lane is refused (${this.uploadLaneRefusal})`
+            : 'the upload lane is not used with a wildcard (DNS-01) certificate, where browsers share one connection across app hosts';
         this.logger.warn(`Apps declare ingress.largeUploads but ${why}; serving them with the platform request timeout`, {
           deployments: declaring.map(r => r.deploymentId),
         });

@@ -4,12 +4,12 @@
 
 ```
 --entrypoints.uploads.address=127.0.0.1:8443
---entrypoints.uploads.transport.respondingTimeouts.readTimeout=3600s
+--entrypoints.uploads.transport.respondingTimeouts.readTimeout=${HOLA_UPLOAD_LANE_READ_TIMEOUT:-3600s}
 --entrypoints.uploads.proxyProtocol.trustedIPs=127.0.0.1/32
 --entrypoints.uploads.http.tls.certresolver=le
 ```
 
-Server env: `HOLA_INGRESS_UPLOAD_LANE=on`. Not published on any host port. The `websecure`/`web` flags are unchanged.
+Server env: `HOLA_INGRESS_UPLOAD_LANE=on` and `HOLA_UPLOAD_LANE_READ_TIMEOUT=${HOLA_UPLOAD_LANE_READ_TIMEOUT:-3600s}`. The timeout is bounded to 60s..6h (a whole number with an optional `s`/`m`/`h` unit): `scripts/up.sh` refuses to start outside it, and the server treats the lane as off, with an error at startup, when it sees an out-of-bounds value (hola#641). Not published on any host port. The `websecure`/`web` flags are unchanged.
 
 ## Dynamic (`dynamic.yml`), per non-held rule with `largeUploads` while the lane is on
 

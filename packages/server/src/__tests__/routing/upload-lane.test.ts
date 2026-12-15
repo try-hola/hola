@@ -15,6 +15,7 @@ import {
   UPLOAD_LANE_ADDRESS,
   UPLOAD_LANE_ENTRYPOINT,
   UPLOAD_LANE_SERVICE,
+  parseUploadLaneReadTimeout,
   uploadLaneEnabled,
 } from '../../services/core/routing';
 import { MockStorageService } from '../../services/core/storage';
@@ -125,6 +126,37 @@ describe('upload lane', () => {
     const off = new RealRoutingService(other, { baseDomain: 'local.hola', uploadLane: false });
     await off.activateRoute(off.generateRule({ deploymentId: 'gitea-a', appName: 'gitea', port: 3000 }));
     expect(laneOn).toBe(await other.readFileAsString(DYNAMIC));
+  });
+
+  test('an out-of-bounds readTimeout refuses the lane: byte-identical to lane off (hola#641)', async () => {
+    const refused = new RealRoutingService(storage, { baseDomain: 'local.hola', uploadLane: true, uploadLaneReadTimeout: '7h' });
+    await refused.activateRoute({ ...refused.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    const laneRefused = await storage.readFileAsString(DYNAMIC);
+
+    const other = new MockStorageService();
+    const off = new RealRoutingService(other, { baseDomain: 'local.hola', uploadLane: false });
+    await off.activateRoute({ ...off.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    expect(laneRefused).toBe(await other.readFileAsString(DYNAMIC));
+    expect(parseYAML(laneRefused).tcp).toBeUndefined();
+  });
+
+  test('an in-bounds readTimeout keeps the lane', async () => {
+    const routing = new RealRoutingService(storage, { baseDomain: 'local.hola', uploadLane: true, uploadLaneReadTimeout: '2h' });
+    await routing.activateRoute({ ...routing.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    expect(parseYAML(await storage.readFileAsString(DYNAMIC)).tcp.routers['immich-a-upload-lane']).toBeDefined();
+  });
+
+  test('parseUploadLaneReadTimeout: 60s..6h, whole number with an optional s/m/h unit', () => {
+    for (const [value, seconds] of [['60s', 60], ['60', 60], ['1m', 60], ['3600s', 3600], [' 90m ', 5400], ['6h', 21600], ['21600', 21600]] as const) {
+      expect(parseUploadLaneReadTimeout(value)).toEqual({ ok: true, seconds });
+    }
+    expect(parseUploadLaneReadTimeout(undefined)).toEqual({ ok: true, seconds: 3600 });
+    expect(parseUploadLaneReadTimeout('')).toEqual({ ok: true, seconds: 3600 });
+    for (const value of ['59s', '0', '6h1s', '21601', '7h', '361m', '1d', '1h30m', '3600ms', '-60s', '1.5h', 'abc', '3600S', '0060s', '99999999']) {
+      const verdict = parseUploadLaneReadTimeout(value);
+      expect(verdict.ok).toBe(false);
+      if (!verdict.ok) expect(verdict.message).toContain('between 60s and 6h');
+    }
   });
 
   test('uploadLaneEnabled reads only an explicit "on"', () => {

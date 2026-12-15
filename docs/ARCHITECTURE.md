@@ -282,8 +282,10 @@ an optional/degradable one (`push`, `profiles`, `multiInstance`,
 
 Traefik's `readTimeout` covers a whole request body and exists per entrypoint
 only, so the platform-wide `websecure` default stays unchanged. The stack
-defines a second, loopback-only `uploads` entrypoint (bounded 1 h read
-timeout, PROXY protocol trusted from loopback only) and sets
+defines a second, loopback-only `uploads` entrypoint (read timeout
+`HOLA_UPLOAD_LANE_READ_TIMEOUT`, default 3600s, bounded to 60s..6h: `scripts/up.sh`
+refuses to start outside it and the server then refuses the lane; PROXY protocol
+trusted from loopback only) and sets
 `HOLA_INGRESS_UPLOAD_LANE=on` on the server. For an app whose active release
 declares `ingress.largeUploads`, the server emits a TLS-passthrough TCP router
 on that host's SNI to the lane, and the host's HTTP routers (same middlewares)

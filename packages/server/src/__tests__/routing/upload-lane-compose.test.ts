@@ -12,7 +12,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { parse as parseYAML } from 'yaml';
 
-import { UPLOAD_LANE_ADDRESS } from '../../services/core/routing';
+import { parseUploadLaneReadTimeout, UPLOAD_LANE_ADDRESS, UPLOAD_LANE_READ_TIMEOUT_DEFAULT } from '../../services/core/routing';
 
 const COMPOSE_DIR = join(import.meta.dir, '../../../../compose');
 
@@ -31,7 +31,8 @@ describe('platform compose: upload lane', () => {
     test(`${file} defines a loopback-only, bounded uploads entrypoint`, () => {
       const cmd = traefikCommand(file);
       expect(cmd).toContain(`--entrypoints.uploads.address=${UPLOAD_LANE_ADDRESS}`);
-      expect(cmd).toContain('--entrypoints.uploads.transport.respondingTimeouts.readTimeout=3600s');
+      // hola#641: operator-overridable through one env var, default 3600s.
+      expect(cmd).toContain('--entrypoints.uploads.transport.respondingTimeouts.readTimeout=${HOLA_UPLOAD_LANE_READ_TIMEOUT:-3600s}');
       expect(cmd).toContain('--entrypoints.uploads.proxyProtocol.trustedIPs=127.0.0.1/32');
       expect(cmd).toContain('--entrypoints.uploads.http.tls.certresolver=le');
       // The platform-wide entrypoints keep Traefik's defaults: no timeout,
@@ -52,5 +53,20 @@ describe('platform compose: upload lane', () => {
 
   test('the server is told the lane exists by the file that defines it', () => {
     expect(serverEnv('docker-compose.yml')).toContain('HOLA_INGRESS_UPLOAD_LANE=on');
+  });
+
+  test('the server sees the same readTimeout Traefik gets, with the same default (hola#641)', () => {
+    expect(serverEnv('docker-compose.yml')).toContain('HOLA_UPLOAD_LANE_READ_TIMEOUT=${HOLA_UPLOAD_LANE_READ_TIMEOUT:-3600s}');
+    // The default the compose files substitute is the one the server applies
+    // when the variable is unset, and it is inside the bound.
+    expect(UPLOAD_LANE_READ_TIMEOUT_DEFAULT).toBe('3600s');
+    expect(parseUploadLaneReadTimeout(undefined)).toEqual({ ok: true, seconds: 3600 });
+  });
+
+  test('the readTimeout substitution is the only lane flag that varies', () => {
+    for (const file of ['docker-compose.yml', 'docker-compose.dns01.yml']) {
+      const substituted = traefikCommand(file).filter(f => f.includes('${HOLA_UPLOAD_LANE_READ_TIMEOUT'));
+      expect(substituted).toEqual(['--entrypoints.uploads.transport.respondingTimeouts.readTimeout=${HOLA_UPLOAD_LANE_READ_TIMEOUT:-3600s}']);
+    }
   });
 });
