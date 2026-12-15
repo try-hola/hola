@@ -953,6 +953,11 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
    */
   private mapAppFromVersions(app: RemoteCatalog['apps'][number], source: CatalogSourceRecord, versions: CatalogVersionEntry[]): CatalogApp {
     const channels = distinctChannels(versions);
+    // Newest STABLE version (#428): a pre-release entry must never become the
+    // default anywhere. Absent when the app has no stable version at all — it
+    // is still listed, via `channels`, with no version shown (spec US1/US5).
+    // Spec 015: never advertise a version this host cannot install.
+    const version = newestEligibleVersion(compatibleOnly(versions), STABLE_CHANNEL)?.version;
     return {
       id: app.id,
       name: app.name,
@@ -965,13 +970,9 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       featured: !!app.featured,
       source: source.id,
       trust: source.trust as CatalogSourceTrust,
-      // Newest STABLE version (#428): a pre-release entry must never become the
-      // default anywhere. Absent when the app has no stable version at all — it
-      // is still listed, via `channels`, with no version shown (spec US1/US5).
-      // Spec 015: never advertise a version this host cannot install.
-      version: newestEligibleVersion(compatibleOnly(versions), STABLE_CHANNEL)?.version,
+      version,
       channels,
-      ...officialQualification(app, source),
+      ...officialQualification(app, source, version),
     };
   }
 }
@@ -980,13 +981,13 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
  * The qualification badge data (spec 017) — ONLY for the built-in official
  * source: a custom source's index cannot vouch for itself, so whatever it says
  * here is ignored. Coerced from the untrusted index and lowered (never raised)
- * for the Hola release this host runs. Display-only: nothing that installs,
+ * for the Hola release this host runs and the bundle version it offers. Display-only: nothing that installs,
  * upgrades or decides policy reads it (FR-012).
  */
-function officialQualification(app: RemoteCatalog['apps'][number], source: CatalogSourceRecord): { qualification?: CatalogQualification } {
+function officialQualification(app: RemoteCatalog['apps'][number], source: CatalogSourceRecord, offeredVersion: string | undefined): { qualification?: CatalogQualification } {
   if (source.id !== 'hola') return {};
   const q = coerceCatalogQualification(app.qualification);
-  return q ? { qualification: displayedQualification(q, runningHolaVersion()) } : {};
+  return q ? { qualification: displayedQualification(q, runningHolaVersion(), offeredVersion ?? null) } : {};
 }
 
 /**

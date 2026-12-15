@@ -17,7 +17,8 @@
 #   auth                 ← `fail` only when the sso-trust probe failed; a full SSO login
 #                          is bin/vm-sso-check, so otherwise `not-run`
 #   everything else      ← `not-run` ("not covered by vm-catalog-test")
-# A case after the first failing stage is `not-run` ("earlier stage … failed"). A
+# A case after the first failing stage is `not-run` ("earlier stage … failed"); a
+# failure at a stage the mapping does not know leaves every case `not-run`. A
 # dry run passes nothing. No `pass` is ever written for a case the harness skipped.
 #
 # The bundle digest is not known to the harness: `bundleDigest` is null with a
@@ -64,6 +65,9 @@ cq_write_row() {
     PASS|FAIL)
       if [[ "$result" == FAIL && "$stage" == install ]]; then
         st[install]=fail; rs[install]='install did not complete (see the per-app logs)'
+      elif [[ "$result" == FAIL ]] && (( failed_rank == 0 )); then
+        # A failure at a stage this mapping does not know decided nothing it can name.
+        rs[install]="failed at an unrecorded stage ($stage); see the per-app logs"
       else
         st[install]=pass; rs[install]=''
       fi

@@ -101,6 +101,29 @@ describe('displayedQualification (lowering only)', () => {
     }
   });
 
+  test('a blocking limitation always shows Experimental, whatever the entry declares', () => {
+    const blocking = [{ summary: 'Backend dies on host boot', severity: 'blocking' as const, issues: [] }];
+    for (const level of ['verified', 'community'] as const) {
+      const shown = displayedQualification({ ...VERIFIED, level, limitations: blocking }, '0.12.0', '2.1.4');
+      expect(shown.level).toBe('experimental');
+      expect(shown.declaredLevel).toBe(level);
+      expect(shown.invalidated).toMatch(/blocking limitation/);
+    }
+  });
+
+  test('Verified needs a run on a Hola host, for the bundle version this host offers', () => {
+    for (const assessedBy of ['registry-api', 'desk-review', 'local-docker', undefined]) {
+      const shown = displayedQualification({ ...VERIFIED, assessedBy }, '0.12.0', '2.1.4');
+      expect(shown).toMatchObject({ level: 'community', declaredLevel: 'verified' });
+      expect(shown.invalidated).toMatch(/not on a Hola host/);
+    }
+    const older = displayedQualification(VERIFIED, '0.12.0', '2.1.3');
+    expect(older).toMatchObject({ level: 'community', declaredLevel: 'verified' });
+    expect(older.invalidated).toMatch(/2\.1\.4.*2\.1\.3/);
+    expect(displayedQualification(VERIFIED, '0.12.0', null)).toMatchObject({ level: 'community' });
+    expect(displayedQualification(VERIFIED, '0.12.0', '2.1.4')).toEqual(VERIFIED);
+  });
+
   test('never raises: Community and Experimental pass through untouched', () => {
     const community: CatalogQualification = { ...VERIFIED, level: 'community', declaredLevel: 'verified', invalidated: 'Verified at 2.1.3; bundle 2.1.4 has not been qualified' };
     expect(displayedQualification(community, '0.12.0')).toEqual(community);
@@ -167,6 +190,26 @@ describe('RealCatalogService: qualification on the official source only', () => 
     expect(by.get('hola/junk')).not.toHaveProperty('qualification');
     expect(by.get('acme/cms')).toBeDefined();
     expect(by.get('acme/cms')).not.toHaveProperty('qualification');
+  });
+
+  test('a host offered an older bundle than the one verified (a platform floor) sees Community', async () => {
+    INDEXES['https://hola.test/catalog.json'] = structuredClone(INDEXES['https://hola.test/catalog.json']);
+    const index = INDEXES['https://hola.test/catalog.json'] as { apps: Array<{ id: string; versions: unknown[] }> };
+    const immich = index.apps.find(a => a.id === 'immich');
+    if (!immich) throw new Error('fixture');
+    const original = immich.versions;
+    immich.versions = [
+      { version: '2.1.3', refs: { oci: 'ghcr.io/try-hola/immich:2.1.3' } },
+      { version: '2.1.4', refs: { oci: 'ghcr.io/try-hola/immich:2.1.4' }, minHolaVersion: '0.12.5' },
+    ];
+    try {
+      const app = await (await service()).getApp('immich', 'hola');
+      expect(app.version).toBe('2.1.3');
+      expect(app.qualification).toMatchObject({ level: 'community', declaredLevel: 'verified' });
+      expect(app.qualification?.invalidated).toMatch(/offered 2\.1\.3/);
+    } finally {
+      immich.versions = original;
+    }
   });
 
   test('a host on another Hola release sees a Verified app as Community', async () => {

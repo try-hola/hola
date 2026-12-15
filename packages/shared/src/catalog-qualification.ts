@@ -137,13 +137,27 @@ export function holaMajorMinor(version: string | null | undefined): string | und
 }
 
 /**
- * The qualification to show on a host running `runningVersion`. Lowering only:
- * a `verified` entry is shown as `community` (keeping `declaredLevel` and a
- * reason) when its evidence is incomplete, when the running release cannot be
- * read, or when the run's Hola major.minor is not the running one. Every other
- * level is returned unchanged.
+ * The qualification to show on a host running `runningVersion` and offering
+ * bundle `offeredVersion` (the catalog's newest installable stable version;
+ * omit it where no version is in play). Lowering only:
+ *   - a listed `blocking` limitation shows the entry as `experimental`, whatever
+ *     it declared (a blocking limitation always means Experimental);
+ *   - a `verified` entry is shown as `community` (keeping `declaredLevel` and a
+ *     reason) when its evidence is incomplete, when the run was not on a Hola
+ *     host (`assessedBy` other than `vm`), when it was for another bundle version
+ *     than the one this host offers, when the running release cannot be read,
+ *     or when the run's Hola major.minor is not the running one.
+ * Every other entry is returned unchanged.
  */
-export function displayedQualification(q: CatalogQualification, runningVersion: string): CatalogQualification {
+export function displayedQualification(q: CatalogQualification, runningVersion: string, offeredVersion?: string | null): CatalogQualification {
+  if (q.level !== 'experimental' && q.limitations.some(l => l.severity === 'blocking')) {
+    return {
+      ...q,
+      level: 'experimental',
+      declaredLevel: q.declaredLevel ?? q.level,
+      invalidated: 'Declared a higher level, but it lists a blocking limitation.',
+    };
+  }
   if (q.level !== 'verified') return q;
   const lower = (invalidated: string): CatalogQualification => ({
     ...q,
@@ -153,6 +167,14 @@ export function displayedQualification(q: CatalogQualification, runningVersion: 
   });
   if (!q.assessedAt || !q.assessedVersion || !q.platform) {
     return lower('Declared Verified, but the index does not say which bundle, date and Hola release the run used.');
+  }
+  if (q.assessedBy !== 'vm') {
+    return lower('Declared Verified, but the run behind it was not on a Hola host.');
+  }
+  if (offeredVersion !== undefined && offeredVersion !== q.assessedVersion) {
+    return lower(offeredVersion
+      ? `Verified at bundle ${q.assessedVersion}; this host is offered ${offeredVersion}, which has not been qualified.`
+      : `Verified at bundle ${q.assessedVersion}; this host is offered no stable version of it.`);
   }
   const assessed = holaMajorMinor(q.platform);
   if (!assessed) return lower(`Verified on Hola "${q.platform}", which is not a release this host can compare.`);

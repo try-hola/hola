@@ -53,6 +53,11 @@ expect baduninstall ingress pass; expect baduninstall uninstall-reinstall fail
 cq_write_row "$OUT" badsso FAIL sso-trust - 10
 expect badsso auth fail; expect badsso ingress pass
 
+# FAIL at a stage the mapping does not know (AT_LAST_STAGE unset → "?"): nothing passes.
+AT_TEST_RESTART=1 cq_write_row "$OUT" badunknown FAIL '?' - 10
+for c in "${CQ_CASES[@]}"; do expect badunknown "$c" not-run; done
+[[ "$(reason badunknown install)" == *"unrecorded stage"* ]] || fail "unknown-stage reason"
+
 # SKIP (needs manual config).
 cq_write_row "$OUT" cfg SKIP skip "requires manual config: SOME_DOMAIN" 5
 expect cfg install skipped

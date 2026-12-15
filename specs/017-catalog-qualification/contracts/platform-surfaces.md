@@ -20,16 +20,16 @@ export type CatalogQualification = {
   invalidated?: string;
 };
 export function coerceCatalogQualification(raw: unknown): CatalogQualification | undefined;
-export function displayedQualification(q: CatalogQualification, runningVersion: string): CatalogQualification;
+export function displayedQualification(q: CatalogQualification, runningVersion: string, offeredVersion?: string | null): CatalogQualification;
 ```
 
 - `coerceCatalogQualification`: non-object or unknown `level` → `undefined`; unknown severity → `informational`; drops non-https issue/evidence URLs, empty summaries, malformed dates; caps limitation summaries at 500 chars and the list at 20.
-- `displayedQualification`: lowering only. `verified` → `community` (+ `declaredLevel`, `invalidated`) when `assessedAt`/`assessedVersion`/`platform` missing, when `runningVersion` is `unknown`/unparseable, or when `major.minor` differs. Platform strings accept `0.12.0`, `v0.12.0`, `cli-v0.12.0-rc.1`.
+- `displayedQualification`: lowering only. Any level with a `blocking` limitation → `experimental` (+ `declaredLevel`, `invalidated`). `verified` → `community` (+ `declaredLevel`, `invalidated`) when `assessedAt`/`assessedVersion`/`platform` missing, when `assessedBy` is not `vm`, when `offeredVersion` is given and differs from `assessedVersion` (null: no stable version offered), when `runningVersion` is `unknown`/unparseable, or when `major.minor` differs. Platform strings accept `0.12.0`, `v0.12.0`, `cli-v0.12.0-rc.1`.
 - `CatalogApp.qualification?: CatalogQualification` (one optional field in `index.ts`).
 
 ## Server — `services/core/catalog.ts`
 
-`RemoteCatalog.apps[].qualification?: unknown`; `mapAppFromVersions` adds `qualification` = `displayedQualification(coerce(raw), runningHolaVersion())` **only when `source.id === 'hola'`** (the built-in official source). Served by `GET /api/catalog/apps` and `GET /api/catalog/apps/:id` unchanged otherwise. Never read by drafts, deployments or lifecycle.
+`RemoteCatalog.apps[].qualification?: unknown`; `mapAppFromVersions` adds `qualification` = `displayedQualification(coerce(raw), runningHolaVersion(), <the version it advertises> ?? null)` **only when `source.id === 'hola'`** (the built-in official source). Served by `GET /api/catalog/apps` and `GET /api/catalog/apps/:id` unchanged otherwise. Never read by drafts, deployments or lifecycle.
 
 ## SDK
 

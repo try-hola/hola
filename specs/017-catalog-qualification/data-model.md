@@ -37,8 +37,10 @@ All entities below are files in try-hola/apps except **CatalogQualification**, w
 1. `verified` ⇒ a **qualifying run** exists: kind `vm`, digest present, platform release present, `os`/`arch` present, every case `pass` or `not-applicable`; every scenario `pass`; no `blocking` limitation; the latest run has no `fail`.
 2. Any `blocking` limitation ⇒ `experimental`.
 3. `experimental` ⇒ ≥ 1 limitation, or the latest run has a `fail`.
-4. Latest run (by date, ties → later in array) has a `fail` ⇒ not `verified`.
+4. Latest run (by date, ties → later in array) has a `fail` ⇒ `experimental` (neither `verified` nor `community`: the level is the weakest that applies).
 5. A `verified` whose qualifying run's `bundleVersion` ≠ current `package.json` version ⇒ warning (the generator publishes `community`, see CatalogQualification).
+6. A `registry-api` or `desk-review` run may `pass` only `anonymous-pull`, `image-pins`, `architecture` and `documentation`; a `dry-run` passes nothing. A qualifying run's `platform.release` names a Hola release (`0.12.0`, `v0.12.0`, `cli-v0.12.0-rc.1`).
+7. A `fail` scenario names a `limitation` or `issues`, like a `fail` case.
 
 ### State transitions
 
