@@ -889,5 +889,5 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/012-app-isolation-grants/plan.md`
+`specs/017-catalog-qualification/plan.md`
 <!-- SPECKIT END -->
