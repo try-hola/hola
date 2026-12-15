@@ -322,11 +322,16 @@ Control-plane auth is an admin API key (ADR 0001): enabled by default in
 production, disabled in development/test. Clients send
 `Authorization: Bearer <key>` or `X-API-Key: <key>`; the CLI/SDK read `HOLA_TOKEN`.
 Public endpoints (health/readiness/metrics) are exempt; invalid credentials →
-`401`, insufficient capability → `403`. Application SSO via an external IdP +
-Traefik forward-auth is **roadmap** (ADR 0001 pt.2).
+`401`, insufficient capability → `403`. Single sign-on (ADR 0001 part 2) is
+**implemented** and on by default (`HOLA_AUTH_MODE=authentik`). The dashboard is an OIDC
+client of a bundled Authentik, and each app is wired in as `native-oidc`, `forward-auth`
+or `native-ldap`, according to its manifest ([OPERATIONS.md](OPERATIONS.md#single-sign-on-sso)).
+*(Corrected 2026-12-15, spec 018: this paragraph used to call SSO and forward-auth "roadmap".)*
 
-The dashboard's admin-key login instead holds the key in a `__Host-`-prefixed
-`HttpOnly` cookie. That credential — and only that one — is attached ambiently
+The dashboard's admin-key login sets a `__Host-`-prefixed `HttpOnly` cookie. Since spec 012,
+that cookie holds an **opaque session token**, not the key: a random value stored server-side
+only as a hash, with a 12-hour idle and 30-day absolute expiry, bound to the admin key it was
+opened with, and revocable (`services/auth/session-store.ts`). That credential — and only that one — is attached ambiently
 by the browser, and Hola's apps are same-*site* with the dashboard, so a
 **mutating** request authenticated by the cookie must additionally prove a
 trusted `Origin`/`Sec-Fetch-Site` and an accepted `Content-Type`

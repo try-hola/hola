@@ -1,6 +1,11 @@
 # ADR 0001: Authentication architecture
 
 - **Status:** Accepted (June 2026)
+- **Note (2026-12-15, spec 018):** part 2 (application SSO) has since shipped. Authentik is
+  the default (`HOLA_AUTH_MODE=authentik`), with `native-oidc`, `forward-auth` and
+  `native-ldap` integrations ([OPERATIONS.md](../OPERATIONS.md#single-sign-on-sso)). Since
+  spec 012, the dashboard's admin-key cookie holds an opaque, revocable session token, not
+  the key. The status is unchanged; the text below is the decision as it was made.
 - **Context:** Recovery epic #21, issue #53. Supersedes the PRD's earlier "Authentik + OIDC + API keys" sketch where it implied all of it ships at once.
 
 ## Context

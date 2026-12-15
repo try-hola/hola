@@ -6,6 +6,9 @@
   `specs/012-app-isolation-grants/constitution-amendment.md` and has **not** been applied.
   Docker-backed verification (`app-network-isolation.it.ts`) and a real-host run are still
   outstanding; see "Open validation".
+- **Note (2026-12-15, spec 018):** the code is merged to `main` (untagged, unreleased). The
+  status is still Proposed, ratification is still pending, and the real-host validation
+  has still not been run.
 - **Context:** hola#480. Every installed app, the platform API, the dashboard, Traefik and
   Authentik (including its Postgres) shared the `hola` bridge network. Membership is
   reachability: any app could open a connection to any other app, to the API and to the

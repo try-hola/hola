@@ -1,6 +1,9 @@
 # ADR 0002: Cross-app integration via a registry feed + bundle bolt-ons
 
 - **Status:** Accepted (June 2026)
+- **Note (2026-12-15, spec 018):** the "backup consumer" listed under follow-on work arrived
+  as the `backup@1` capability contract ([ADR 0004](0004-capability-contracts.md)), not as a
+  `consumes` primitive. The status is unchanged.
 - **Context:** Discussion of a default dashboard (Homer/Homepage) and how apps like a
   dashboard or a backup tool should learn about other installed apps. Builds on the
   per-app data root (`${HOLA_APP_DATA}`) and install tokens (`${HOLA_APP_HOST}`).

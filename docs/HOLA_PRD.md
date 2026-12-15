@@ -1,5 +1,15 @@
 # HOLA Product Requirements & Architecture
 
+> **Status note (2026-12-15, spec 018).** The status block below dates from June 2026 and is
+> kept unchanged as history. It no longer describes Hola. Deployments run for real, single
+> sign-on through Authentik is the default, and app backup through a provider app and
+> restore-on-install have shipped. Hola is a single-host public beta; the latest stable
+> release is `cli-v0.10.0`, and later work merged to `main` is not yet tagged. For what is
+> true today, read [README.md](../README.md#what-hola-does),
+> [ARCHITECTURE.md](ARCHITECTURE.md), [the security model](security/threat-model.md) and the
+> release ledger ([LEDGER.md](release/LEDGER.md)). This PRD is still a statement of intent,
+> not a description of the current system.
+
 > **Status (June 2026):** Hola is in an active **recovery** phase after an idle period. This
 > document has been reconciled with the actual codebase — claims that were aspirational or
 > never built are now marked as such. The authoritative, dependency-ordered plan of record is

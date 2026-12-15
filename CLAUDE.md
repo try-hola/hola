@@ -893,6 +893,12 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 - `docs/TAILSCALE_INGRESS.md` — opt-in private Tailscale ingress: prerequisites, enable/disable,
   the tailnet-side steps, status meanings (ADR 0007).
 - `docs/adr/` — architecture decision records (e.g. authentication).
+- Public docs (spec 018): `docs/quickstart.md`, `docs/host-support.md`,
+  `docs/operator-handbook.md`, `docs/security/threat-model.md`, `docs/extending.md`,
+  `docs/release/POLICY.md`, `CHANGELOG.md`. `bun run --cwd packages/release docs check`
+  checks their links, anchors, `hola` commands and the Tailscale/MCP claim rules; the
+  documents it checks are listed in `packages/release/src/docs/check.ts`. Never mark a
+  real-host result passed from hermetic evidence (`docs/security/september-findings.md`).
 
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,

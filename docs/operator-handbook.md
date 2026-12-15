@@ -1,0 +1,136 @@
+# Operator handbook
+
+This handbook covers the tasks you do after the first install: install, update, back up,
+restore, move to a new host, rotate credentials, uninstall and troubleshoot. Each section
+gives the short procedure and links to the reference section that explains it fully. The
+reference sections are mostly in [OPERATIONS.md](OPERATIONS.md) and
+[DISASTER_RECOVERY.md](DISASTER_RECOVERY.md).
+
+It covers the code on `main` as of 2026-12-15. That code is merged but not tagged; the latest
+tagged stable release is `cli-v0.10.0`. Several procedures have **not been run end to end on
+a real host against this candidate**, and each one says so. Do not rely on an unverified
+procedure for data you cannot afford to lose without trying it on a spare host first.
+
+Commands with `--host user@host` run from your laptop over SSH. The other `hola` commands
+talk to the server's API with the key saved by `hola bootstrap` or `hola credentials`.
+
+## Install
+
+Follow [Getting started](GETTING_STARTED.md), or the one-page [quickstart](quickstart.md).
+In short:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh | sh
+hola bootstrap --host user@host
+```
+
+`hola bootstrap` installs a signed, version-pinned release. The one-line `install.sh` in
+OPERATIONS.md is a different path: it builds from source on the host and uses **no** signed
+artifact (see the `install.sh` header and [ARTIFACT_TRUST.md](release/ARTIFACT_TRUST.md)).
+Which host setups have been tested is in the [host support matrix](host-support.md).
+
+## Update
+
+```bash
+hola update --host user@host --check   # report versions, change nothing
+hola update --host user@host           # update the CLI, then the host to match
+```
+
+`hola update` keeps your `.env` and certificates. Before it changes anything, it takes a
+pre-upgrade snapshot of `.env`, the certificate store and the `hola-data` volume. App data
+is **not** in that snapshot unless you pass `--backup-app-data`. Details:
+[OPERATIONS.md → Upgrade](OPERATIONS.md#upgrade).
+
+To update a single app, use `hola upgrade <deploymentId>`. To go back, use
+`hola rollback <deploymentId>`; add `--restore-data` to restore the app's pre-upgrade data
+snapshot ([OPERATIONS.md](OPERATIONS.md#pre-upgrade-snapshots-and-data-aware-rollback)).
+
+## Backup
+
+Hola has **three different kinds of backup**. Do not confuse them:
+
+| What | Shipped? | How |
+|---|---|---|
+| **App data, through a backup provider** | Yes | Install the Backrest app from the catalog. It backs up apps that declare `backup@1`. The **Backups** page shows which apps are covered. See [App backups and coverage](OPERATIONS.md#app-backups-and-coverage). |
+| **The Hola platform itself** (control-plane state, `.env`, certificates) | Manual only | Archive the `hola-data` volume, `.env` and `traefik/acme/acme.json` yourself ([OPERATIONS.md → Backup & restore](OPERATIONS.md#backup--restore)). `hola update` also writes a pre-upgrade snapshot, but only when you update. |
+| **Scheduled platform backups, and restoring the platform from the dashboard** | **No** | Not implemented. |
+
+Keep the platform copies **off the host**. If they live on the same disk, they go with it
+([DISASTER_RECOVERY.md → Protecting the copies](DISASTER_RECOVERY.md#2-protecting-the-copies)).
+
+## Restore
+
+| Situation | Procedure |
+|---|---|
+| An app upgrade went wrong | `hola rollback <deploymentId> --restore-data` ([OPERATIONS.md](OPERATIONS.md#pre-upgrade-snapshots-and-data-aware-rollback)) |
+| Reinstall an app with its data from the backup provider, or from a live copy | Restore-on-install ([OPERATIONS.md → Restore-on-install](OPERATIONS.md#restore-on-install)) |
+| Rebuild the whole platform | The manual platform restore in [DISASTER_RECOVERY.md → Restoring the platform](DISASTER_RECOVERY.md#5-restoring-the-platform), then restore the apps ([§7](DISASTER_RECOVERY.md#7-restoring-the-apps)) |
+
+**Not verified:** the full disaster-recovery drill on a VM has not been run
+([DISASTER_RECOVERY.md §8](DISASTER_RECOVERY.md#8-verification-and-the-vm-drill-not-run)).
+
+## Migrate to a new host
+
+The CLI has no migrate command. Moving to a new host is the disaster-recovery procedure
+run on purpose:
+
+1. On the old host, make a platform backup (above) and confirm your backup provider holds
+   recent snapshots of every app.
+2. On the new host, install the **same Hola version** the backup came from. Pass
+   `--ref cli-v<version>` to `hola bootstrap`.
+3. Follow [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md) sections 3 to 7: configuration and
+   TLS, control-plane state, SSO, then the apps.
+4. Point DNS at the new host, then update to a newer version if you want one.
+
+**Not verified** end to end on a real host (see above).
+
+## Credential rotation
+
+| Credential | How to rotate | Verified? |
+|---|---|---|
+| Admin API key | Set a new `HOLA_API_KEY` in `.env` and restart the `server` container. If you never set `HOLA_API_KEY`, delete `/data/config/admin-api-key` in the `hola-data` volume and restart: the server generates a new one. Then run `hola credentials --host user@host` to save it on your laptop. Changing the key ends every browser session opened with the old one. | Derived from the code (`packages/server/src/services/auth/api-key-config.ts`, `session-store.ts`). Not documented elsewhere and **not tested on a host**. |
+| Browser sessions | List or revoke them through the API: `GET` and `DELETE /api/auth/sessions` (all sessions) or `/api/auth/sessions/<id>` (one). Changing the admin key also ends them. | Unit tests: `packages/server/src/__tests__/auth/credential-boundaries.test.ts` and the session-store tests. A dashboard page for this is not in `main` yet. |
+| SSO admin password | `hola credentials --host user@host` prints a new password-setup link ([OPERATIONS.md → Recovering access](OPERATIONS.md#recovering-access)). | Documented. |
+| Traefik dashboard password | Edit `TRAEFIK_DASHBOARD_PASSWORD` in `.env` and restart the `server` container ([OPERATIONS.md](OPERATIONS.md#the-traefik-dashboard-requires-a-credential)). | Documented. |
+| Private registry credentials | `hola registry-cred rm <id>`, then `hola registry-cred add`. | Documented in `hola registry-cred --help`. |
+| Tailscale credential (**experimental**) | `hola tailscale login <deploymentId>` ([TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md#supplying-a-new-credential)). | Never verified on a real tailnet. |
+| DNS-01 provider credentials | — | **No documented procedure.** Gap. The keys live in `.env` and are used by Traefik. |
+| Authentik bootstrap token and database password | — | **No documented procedure.** Gap. Do not change them by hand on a running install. |
+| Release signing | Keyless Sigstore. There is no key to rotate ([ARTIFACT_TRUST.md → Rotation](release/ARTIFACT_TRUST.md#rotation)). | Documented. |
+
+## Uninstall
+
+Remove one app:
+
+```bash
+hola uninstall <deploymentId>
+```
+
+If the app cannot be stopped, uninstall refuses and keeps everything. `--force` removes it
+anyway; read [OPERATIONS.md](OPERATIONS.md#uninstall-can-now-refuse--and-how-to-force-it)
+before you use it.
+
+Remove Hola from a host (**destructive**):
+
+```bash
+hola teardown --host user@host --dry-run      # see what would be removed
+hola teardown --host user@host --keep-data    # remove containers, keep volumes and data
+hola teardown --host user@host                # remove containers, volumes and data
+```
+
+`--images` also removes the Hola images. `--include-certs` also deletes the Let's Encrypt
+certificates; they are kept by default so a reinstall does not hit Let's Encrypt's issuance
+rate limits. Take a platform backup first.
+
+## Troubleshoot
+
+```bash
+hola doctor                          # this machine and the server
+hola doctor --host user@host         # also the host: memory, disk, ports, Docker
+hola logs <deploymentId>             # one app's logs
+hola doctor --export support.json    # a redacted support bundle, shown to you first
+```
+
+More: [Getting started → When something fails](GETTING_STARTED.md#when-something-fails),
+[OPERATIONS.md → Troubleshooting](OPERATIONS.md#troubleshooting),
+[restart recovery](OPERATIONS.md#restart-recovery). For help, see [SUPPORT.md](../SUPPORT.md).
