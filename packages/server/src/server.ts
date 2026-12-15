@@ -321,7 +321,9 @@ function canReadSecrets(req: Request): boolean {
  * for no privilege needs no grant capability.
  */
 function requireGrantCapability(req: Request, answers: Array<unknown>): void {
-  const answered = answers.some((a) => Array.isArray(a) && a.length > 0);
+  // Anything present that is not an empty list counts as an answer, so a malformed
+  // (non-list) answer cannot slip past the capability check.
+  const answered = answers.some((a) => a !== undefined && a !== null && !(Array.isArray(a) && a.length === 0));
   if (!answered) return;
   const principal = getPrincipal(req);
   if (principal && principalHasCapability(principal, CAPABILITIES.MANAGE_GRANTS)) return;

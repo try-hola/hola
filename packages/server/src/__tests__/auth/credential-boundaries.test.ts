@@ -314,6 +314,13 @@ describe('consent answers in install and upgrade bodies need manage:grants', () 
     expect(reached).toEqual([]);
   });
 
+  test('a malformed (non-list) answer is still an answer: the operator is refused', async () => {
+    stubDeployments();
+    expect((await post('/api/deployments', { draftId: 'x', elevatedConsents: 'privileged:runner' }, OPERATOR)).status).toBe(403);
+    expect((await post('/api/deployments/d1/promote', { grants: 'backup@1' }, OPERATOR)).status).toBe(403);
+    expect(reached).toEqual([]);
+  });
+
   test('an install that asks for nothing needs no grant capability', async () => {
     stubDeployments();
     expect((await post('/api/deployments', { draftId: 'x' }, OPERATOR)).status).toBe(200);

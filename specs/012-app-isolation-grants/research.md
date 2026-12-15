@@ -104,11 +104,11 @@ The read sweep (`secret-read-sweep.test.ts`) enumerates every `GET` in `@hola/sh
 
 | # | Item | Why deferred |
 |---|---|---|
-| D1 | Encrypt `env.json` at rest | needs spec 014's replacement-host key custody |
-| D2 | Safer runtimes for gitea runner / running-man (rootless dind, sysbox) | catalog + runtime research |
-| D3 | #478 item 3 (records describe attempted release; grants absent) | identity-record format change, spec 006 area |
-| D4 | Snapshot archives `0600` | `snapshot-fs.ts` is spec 014's file |
-| D5 | Path-scoped contract channel via a Traefik internal entrypoint | hardening beyond the token boundary |
-| D6 | Spec 002 MCP shared network must become a declared channel | spec 002 still draft |
-| D7 | Dashboard grants panel (revoke / grant / history) and sessions page | API, SDK and CLI ship them; the browser surface is UI-only work, deferred to keep this PR reviewable (FR-037 browser half) |
-| D8 | Response-body secret sweep over every GET as a read-only principal | the authorization sweep and the F03 `read:secrets` tests cover the known surfaces; a generic seeded-marker harness over every route is a test-infrastructure task |
+| D1 (hola#656) | Encrypt `env.json` at rest | needs spec 014's replacement-host key custody |
+| D2 (hola#657) | Safer runtimes for gitea runner / running-man (rootless dind, sysbox) | catalog + runtime research |
+| D3 (hola#658) | #478 item 3 (records describe attempted release; grants absent) | identity-record format change, spec 006 area |
+| D4 (hola#659) | Snapshot archives `0600` | `snapshot-fs.ts` is spec 014's file |
+| D5 (hola#660) | Path-scoped contract channel via a Traefik internal entrypoint | hardening beyond the token boundary |
+| D6 (hola#661) | Spec 002 MCP shared network must become a declared channel | spec 002 still draft |
+| D7 (hola#662) | Dashboard grants panel (revoke / grant / history) and sessions page | API, SDK and CLI ship them; the browser surface is UI-only work, deferred to keep this PR reviewable (FR-037 browser half) |
+| D8 (hola#663) | Response-body secret sweep over every GET as a read-only principal | the authorization sweep and the F03 `read:secrets` tests cover the known surfaces; a generic seeded-marker harness over every route is a test-infrastructure task |
