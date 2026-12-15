@@ -78,6 +78,7 @@ import { initializeMetrics } from './lib/metrics';
 import { createRequestMiddleware, createHealthMiddleware, getRequestContext, type RequestContext } from './middleware/request';
 import { getServices, resetServices } from './services/simple-factory';
 import { coreRoutesFromEnv, traefikDashboardStatus } from './services/core/routing';
+import { parsePreflightIntent } from './services/core/validation';
 import { mergeUpgradeAppEnv } from './services/core/upgrade-env';
 import { resolveUpgradeTargetFresh } from './services/core/upgrade-target';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
@@ -1163,8 +1164,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const context = getRequestContext(req);
       logger.info('Running preflight check for draft', { requestId: context?.requestId, draftId });
 
+      // Optional body (spec 015, hola#453): the intended name / override, so
+      // preflight judges the install create will perform.
+      const intended = parsePreflightIntent(await req.text().catch(() => ''));
       const services = getServices();
-      const payload = await services.drafts.preflightCheck(draftId);
+      const payload = await services.drafts.preflightCheck(draftId, intended);
       
       logger.info('Preflight check completed', { 
         requestId: context?.requestId, 
@@ -1207,6 +1211,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       });
       return json(payload);
     } catch (error) {
+      // A platform-floor refusal (spec 015, FR-003) is a 400 whose
+      // `details.code`/`required`/`running` clients act on; the blanket 500
+      // below would discard them. Other typed 400s gain their reason the same way.
+      if (error instanceof ValidationError) return errorResponse(req, error);
       const draftId = draftFinalizeMatch[1];
       const codeVal = (error as ServiceError)?.code;
       const status = codeVal === 'NOT_FOUND' ? 404 : codeVal === 'CONFLICT' ? 409 : 500;

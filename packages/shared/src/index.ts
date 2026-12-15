@@ -188,7 +188,13 @@ export const API = {
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
     const cleaned = v.trim().replace(/^cli-v/, '').replace(/^v/, '');
-    const [core, pre = ''] = cleaned.split('-', 2);
+    // Split at the FIRST hyphen only: a prerelease may itself contain hyphens
+    // (`1.0.0-rc-2`), and `split('-', 2)` would truncate it to `rc`, making
+    // rc-1 and rc-2 compare equal (a platform floor of 0.12.0-rc-2 would then
+    // pass on a 0.12.0-rc-1 host).
+    const dash = cleaned.indexOf('-');
+    const core = dash < 0 ? cleaned : cleaned.slice(0, dash);
+    const pre = dash < 0 ? '' : cleaned.slice(dash + 1);
     const nums = core.split('.').map((n) => parseInt(n, 10) || 0);
     return { nums, pre };
   };
@@ -772,6 +778,84 @@ export function checkUpgradePath(
 }
 
 // ------------------------------------------------------
+// Platform compatibility (spec 015, hola#417)
+// ------------------------------------------------------
+
+/**
+ * A Hola version string a bundle may name as its floor, and a running version
+ * the server may compare against: `MAJOR.MINOR.PATCH[-PRERELEASE]`, optionally
+ * with a leading `v`. Anything else (`latest`, `main`, `1.2`, `unknown`) is not a
+ * version. The try-hola/apps validator (`checkMinHolaVersion` in
+ * bin/validate-manifest.mjs) applies this same pattern — keep them in step.
+ */
+export const HOLA_VERSION_PATTERN = /^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
+export function isValidHolaVersion(v: unknown): v is string {
+  return typeof v === 'string' && HOLA_VERSION_PATTERN.test(v.trim());
+}
+
+/** Result of {@link checkPlatformCompat}. */
+export type PlatformCompatResult =
+  | { ok: true }
+  | {
+      ok: false;
+      code: 'hola-version-too-old' | 'min-hola-version-malformed' | 'hola-version-unknown';
+      message: string;
+      /** The floor as declared (verbatim, even when malformed). */
+      required: string;
+      /** The running Hola version, or `unknown`. */
+      running: string;
+    };
+
+/**
+ * Judge a bundle version's declared platform floor (`minHolaVersion`) against
+ * the running Hola version. Mirrors {@link checkUpgradePath}'s typed style.
+ *
+ * Fails CLOSED in both directions a requirement can be unreadable:
+ * - a malformed floor is refused, not treated as "no floor" — the author
+ *   declared a requirement this host cannot read, and ignoring it is exactly the
+ *   fail-open behaviour the field exists to end;
+ * - an unknown/unparseable running version is refused for any floored bundle —
+ *   "could not check" is never "compatible".
+ *
+ * No floor (absent/empty) is always compatible: existing bundles are untouched.
+ * Ordering is {@link compareVersions}: `0.11.0-rc.18` is OLDER than `0.11.0`.
+ */
+export function checkPlatformCompat(running: string | undefined, minHolaVersion: string | undefined): PlatformCompatResult {
+  if (minHolaVersion === undefined || minHolaVersion === null || minHolaVersion === '') return { ok: true };
+  const required = String(minHolaVersion);
+  const run = running && running.trim() ? running.trim() : 'unknown';
+  if (!isValidHolaVersion(required)) {
+    return {
+      ok: false,
+      code: 'min-hola-version-malformed',
+      message: `This app version declares an unreadable minimum Hola version ('${required}'), so this host cannot tell whether it can run it. The package must declare a version like 0.11.0.`,
+      required,
+      running: run,
+    };
+  }
+  if (!isValidHolaVersion(run)) {
+    return {
+      ok: false,
+      code: 'hola-version-unknown',
+      message: `This app version requires Hola ${required} or newer, but this host cannot determine its own Hola version ('${run}').`,
+      required,
+      running: run,
+    };
+  }
+  if (compareVersions(run, required) < 0) {
+    return {
+      ok: false,
+      code: 'hola-version-too-old',
+      message: `This app version requires Hola ${required} or newer; this host runs ${run}. Update Hola, or install an earlier version of the app.`,
+      required,
+      running: run,
+    };
+  }
+  return { ok: true };
+}
+
+// ------------------------------------------------------
 // Common helpers
 // ------------------------------------------------------
 export type PageRequest = {
@@ -1200,6 +1284,11 @@ export type CatalogAppVersion = {
   // catalog entry means `stable`. The server always emits it (resolved);
   // optional in the type only so pre-existing typed fixtures compile.
   channel?: string;
+  // Platform floor the catalog index advertises for this version (spec 015,
+  // `gatedVersions[]`), and whether the running host satisfies it. Both are
+  // present only for a floored entry; an unfloored entry is always compatible.
+  minHolaVersion?: string;
+  compatible?: boolean;
 };
 
 export type GetCatalogAppVersionsResponse = {
@@ -1401,6 +1490,15 @@ export type GetCatalogAppVersionDetailResponse = {
   // second install unless the operator opts in per-install. `true` (e.g. a browser
   // desktop) lets a user run N independent instances at distinct subdomains.
   multiInstance?: boolean;
+  // Oldest Hola release this bundle version runs on (spec 015, hola#417), read
+  // from the bundle manifest — the authoritative copy. `platformCompat` is the
+  // running host's verdict against it; both are absent when no floor is declared.
+  minHolaVersion?: string;
+  platformCompat?: PlatformCompatResult;
+  // The app accepts large, slow uploads (spec 015, hola#623): on a host whose
+  // stack advertises the upload lane its host gets the long request window.
+  // Optional/degradable. Only a literal `true` in the manifest sets it.
+  largeUploads?: true;
   // The compose service Traefik should route to and that receives injected auth
   // env, for multi-service apps whose web/ingress service isn't named after the
   // app id (the default heuristic). Sourced from the bundle manifest's
@@ -1668,6 +1766,11 @@ export type Draft = {
   // manifest and carried through finalize (read-only; not user-editable). Drives
   // the server's singleton-by-default guard at create time.
   multiInstance?: boolean;
+  // Platform floor and large-upload declaration (spec 015), seeded from the
+  // bundle manifest and carried through finalize (read-only). The floor is
+  // enforced at preflight, finalize, create and promote.
+  minHolaVersion?: string;
+  largeUploads?: boolean;
   // Elevated container permissions the app requests, seeded from the bundle
   // manifest and carried through finalize (read-only; not user-editable). The
   // install wizard surfaces each for consent; the deploy lifecycle relaxes the
@@ -2434,7 +2537,28 @@ export type DraftFile = {
 };
 
 // Enhanced validation responses
-export type PreflightCheckType = 'env' | 'docker' | 'disk' | 'ports' | 'images' | 'network' | 'permissions' | 'routing';
+export type PreflightCheckType = 'env' | 'docker' | 'disk' | 'ports' | 'images' | 'network' | 'permissions' | 'routing' | 'platform' | 'instance';
+
+/**
+ * Optional body of `POST /api/drafts/:id/preflight` (spec 015, hola#453): the
+ * install the operator intends, so preflight judges the host and the
+ * single-instance guard the way `createFromDraft` will. Absent ⇒ the default
+ * name (the app id), exactly as before.
+ */
+export type PreflightDraftRequest = {
+  name?: string;
+  allowMultiple?: boolean;
+};
+
+/**
+ * The single-instance guard's verdict for an intended install, computed
+ * without creating anything (spec 015): the same rule `createFromDraft`
+ * enforces, so preflight and create cannot disagree. `details` is the
+ * `ALREADY_INSTALLED` conflict shape create would return.
+ */
+export type InstanceCheckVerdict =
+  | { ok: true; reason?: InstanceReason }
+  | { ok: false; message: string; details?: unknown };
 export type PreflightCheckStatus = 'pass' | 'warn' | 'fail';
 
 export type EnhancedPreflightCheck = {
@@ -2970,6 +3094,9 @@ export type TraefikRoutingRule = {
   // (private ingress in `tailscale-only` exposure, #596). The host stays
   // unclaimable by another app; Traefik gets no route for it.
   held?: boolean;
+  // The active release declares `ingress.largeUploads` (spec 015): when the
+  // stack advertises the upload lane, this host's routers also listen on it.
+  largeUploads?: boolean;
 };
 
 export type RoutingConflict = {

@@ -6,7 +6,7 @@ import {
   CreateDraftRequest, CreateDraftResponse, GetDraftResponse,
   PatchDraftRequest, PatchDraftResponse,
   UploadDraftFileResponse, DeleteDraftFileResponse,
-  ValidateDraftResponse, EnhancedPreflightResponse, FinalizeDraftResponse,
+  ValidateDraftResponse, EnhancedPreflightResponse, FinalizeDraftResponse, PreflightDraftRequest,
   // Phase 7 Deployment types
   CreateDeploymentFromDraftRequest, CreateDeploymentFromDraftResponse,
   GetDeploymentsRequest, GetDeploymentsResponse, GetDeploymentResponse,
@@ -216,7 +216,10 @@ export class HolaSdk {
     removeFile: (draftId: string, uploadId: string) => 
       this.delete<DeleteDraftFileResponse>(API.drafts.uploadById(draftId, uploadId)),
     validate: (draftId: string) => this.post<ValidateDraftResponse>(API.drafts.validate(draftId)),
-    preflight: (draftId: string) => this.post<EnhancedPreflightResponse>(API.drafts.preflight(draftId)),
+    // `body` (spec 015): the intended install — name and multi-instance
+    // override — so preflight judges the host and instance guard create will.
+    preflight: (draftId: string, body?: PreflightDraftRequest) =>
+      this.post<EnhancedPreflightResponse>(API.drafts.preflight(draftId), body),
     finalize: (draftId: string) => this.post<FinalizeDraftResponse>(API.drafts.finalize(draftId)),
   };
 

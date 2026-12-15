@@ -1,5 +1,5 @@
 import { API } from '@hola/shared';
-import type { ErrorResponse } from '@hola/shared';
+import type { ErrorResponse, PreflightDraftRequest } from '@hola/shared';
 import { safeFetchEnhanced } from './error-enhanced';
 import { globalCache, CacheTTL } from './cache';
 import { nodeEnv, nodeProcess } from './runtime-env';
@@ -355,8 +355,8 @@ export const api = {
     validate: (draftId: string) => 
       apiClient.post(API.drafts.validate(draftId)),
     
-    preflight: (draftId: string) => 
-      apiClient.post(API.drafts.preflight(draftId)),
+    preflight: (draftId: string, body?: PreflightDraftRequest) =>
+      apiClient.post(API.drafts.preflight(draftId), body),
     
     finalize: (draftId: string) => 
       apiClient.post(API.drafts.finalize(draftId)),

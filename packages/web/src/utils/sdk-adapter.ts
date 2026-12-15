@@ -44,7 +44,8 @@ import type {
   ListRestoreCandidatesResponse,
   // Private Tailscale ingress (spec 010)
   GetTailscaleIngressResponse, SetTailscaleIngressRequest, SetTailscaleIngressResponse,
-  DisableTailscaleIngressResponse
+  DisableTailscaleIngressResponse,
+  PreflightDraftRequest,
 } from '@hola/shared';
 import { globalCache, CacheTTL } from './cache';
 import { safeFetchEnhanced, createEnhancedError, type EnhancedError } from './error-enhanced';
@@ -466,9 +467,11 @@ export class SdkAdapter {
     // reservationToken }), NOT a ValidateDraftResponse ({ ok, errors, warnings }).
     // This used to be declared as the latter, which promised callers `errors`
     // and `warnings` arrays that are never on the wire.
-    preflight: (draftId: string): Promise<EnhancedPreflightResponse> => {
+    // `body` (spec 015): the intended install, so preflight judges the host
+    // and instance guard create will apply.
+    preflight: (draftId: string, body?: PreflightDraftRequest): Promise<EnhancedPreflightResponse> => {
       const path = `/api/drafts/${draftId}/preflight`;
-      return this.enhancedRequest('POST', path, () => this.sdk.drafts.preflight(draftId), undefined, false);
+      return this.enhancedRequest('POST', path, () => this.sdk.drafts.preflight(draftId, body), body, false);
     },
     
     finalize: (draftId: string): Promise<FinalizeDraftResponse> => {

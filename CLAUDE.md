@@ -766,6 +766,17 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   acknowledgement and a FRESH `connected` status, so it is two steps (enable as
   `both`, then switch); it is refused for `native-oidc`/`forward-auth` releases, and
   disabling or switching back restores the route in the same job.
+  It is labelled **Experimental** in the card, CLI and docs
+  (`TAILSCALE_INGRESS_EXPERIMENTAL_NOTE`) until real-tailnet evidence exists (spec 015).
+- **Platform floor, gated catalog, upload lane (spec 015).** `minHolaVersion` is
+  judged only by `services/core/platform-compat.ts` (`assertPlatformCompat`),
+  called at finalize, `createFromDraft` and `promote`, never at start/restart.
+  Floored versions live in the catalog's `gatedVersions[]` (old servers never read
+  it); `catalog.ts` merges them and filters by floor, so `latest` is the newest
+  COMPATIBLE version. `${HOLA_APP_HOST}` stays literal in drafts and resolves only
+  at materialize. `ingress.largeUploads` rides `release.metadata` into
+  `routingRuleFor`; routing emits the loopback `uploads` lane only when
+  `HOLA_INGRESS_UPLOAD_LANE=on`. See `docs/ARCHITECTURE.md`.
 
 ## Conventions
 
@@ -831,5 +842,5 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/014-safe-lifecycle-recovery/plan.md`
+`specs/015-compat-ingress-tailscale/plan.md`
 <!-- SPECKIT END -->

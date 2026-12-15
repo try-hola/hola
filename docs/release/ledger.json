@@ -431,7 +431,7 @@
       "group": "reliability-release",
       "priority": "P0",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "05",
       "contributingPrompts": [],
       "anchors": [
@@ -440,8 +440,61 @@
       "gates": [
         "G08"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "08c7f6c",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "counts": {
+            "pass": 2945,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green: server 2040 pass / 0 fail, web 432 passed, cli 421 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "08c7f6c",
+          "command": "bun --cwd packages/server test src/__tests__/shared/platform-compat.test.ts src/__tests__/catalog/gated-versions.test.ts src/__tests__/deployments/platform-compat-enforcement.test.ts src/__tests__/deployments/update-info.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "specs/015-compat-ingress-tailscale/spec.md",
+            "docs/ARCHITECTURE.md"
+          ],
+          "summary": "Hermetic: checkPlatformCompat (semver incl. prerelease ordering, malformed floor and unknown running version fail closed); refusal at finalize, create (no deployment left behind) and promote, restart never refused; an old reader of versions[] never sees a floored version; latest/listing/update offers skip incompatible versions."
+        },
+        {
+          "ref": "try-hola/apps branch 015-compat-ingress-tailscale",
+          "command": "node bin/validate-manifest.mjs; node bin/validate-catalog.mjs; bash bin/build-catalog.selftest.sh; bash bin/validators.selftest.sh",
+          "environment": "devcontainer (Linux), Node, apps worktree off main 8e8a129",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "apps schema + validators accept minHolaVersion / gatedVersions and reject malformed floors; build-catalog moves floored versions into gatedVersions[] and carries the previous floor-free stable forward in versions[]; generated stable entries identical to the committed catalog.json."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "try-hola/apps#84 (switch Vaultwarden/Actual Budget defaults to ${HOLA_APP_HOST}, the first real minHolaVersion consumer) stays blocked until a Hola release containing spec 015 ships.",
+          "removableBy": "A tagged Hola release containing 08c7f6c, then apps#84 merged with minHolaVersion set to that release.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No real old-host/new-host pair has been run: that a pre-enforcement Hola keeps installing the carried-forward version and an enforcing Hola refuses an incompatible one is proven only hermetically.",
+          "removableBy": "A VM qualification run with one pre-015 and one 015+ host against a catalog containing gatedVersions[], recorded here.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Cross-repo manifest-field agreement between hola and try-hola/apps is not automated (try-hola/hola#642).",
+          "removableBy": "hola#642 resolved.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "13",
@@ -544,7 +597,7 @@
       "group": "reliability-release",
       "priority": "P0",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "05",
       "contributingPrompts": [],
       "anchors": [
@@ -553,8 +606,28 @@
       "gates": [
         "G09"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "08c7f6c",
+          "command": "bun run test (TailscaleIngressCard experimental badge in DeploymentDetail.test.tsx; cli tailscale.test.ts; existing FR-A1/FR-A3 routing and refusal tests)",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "specs/010-tailscale-ingress/validation.md",
+            "docs/TAILSCALE_INGRESS.md"
+          ],
+          "summary": "Tailscale private ingress is labelled Experimental in the web card, CLI help/output and docs; no supported claim is made. validation.md rebuilt: V1-V10, SC-001, SC-009, #596-A/B and P1-P9 each carry environment and exact steps, all NOT RUN."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No authorized disposable tailnet: every real-tailnet case in specs/010-tailscale-ingress/validation.md is NOT RUN. The feature stays Experimental and is excluded from supported claims.",
+          "removableBy": "Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "15",
@@ -672,7 +745,7 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "05",
       "contributingPrompts": [],
       "anchors": [
@@ -681,8 +754,37 @@
         "apps#148"
       ],
       "gates": [],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "08c7f6c",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "counts": {
+            "pass": 2945,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green: server 2040 pass / 0 fail, web 432 passed, cli 421 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "08c7f6c",
+          "command": "bun --cwd packages/server test src/__tests__/drafts/token-prefill.test.ts src/__tests__/deployments/named-install-host.test.ts src/__tests__/drafts/preflight-intended.test.ts; cd packages/web && npx vitest run src/__tests__/pages/InstallWizard.compat.test.tsx",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Hermetic: ${HOLA_APP_HOST} stays literal in the draft and resolves to the renamed/second instance host (budget.<base>, vault-family.<base>) in compose, .env and OIDC redirect URIs; preflight with {name, allowMultiple} checks the derived subdomain and the single-instance guard; wizard preview and CLI Host: line."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Renamed and second installs of Actual Budget and Vaultwarden, including the OIDC callback round-trip, are verified only hermetically; no real Docker/VM run exists.",
+          "removableBy": "A VM run installing both apps under a custom name and as a second instance, logging in through SSO, recorded here.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "21",
@@ -753,15 +855,37 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "05",
       "contributingPrompts": [],
       "anchors": [
         "hola#623"
       ],
       "gates": [],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "08c7f6c",
+          "command": "bun --cwd packages/server test src/__tests__/routing/upload-lane.test.ts src/__tests__/routing/upload-lane-compose.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Hermetic: a largeUploads host gets a TLS-passthrough TCP router (HostSNI, PROXY v2) to the loopback uploads entrypoint and HTTP routers on websecure+uploads; held hosts and lane-off servers get nothing; both compose files bind uploads to 127.0.0.1:8443 with readTimeout 3600s and leave the public entrypoints' timeouts unchanged."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No real large upload has been run: Immich and Paperless uploads over the upload lane are unverified (try-hola/hola#643).",
+          "removableBy": "hola#643 resolved with a recorded VM run.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "The upload-lane window is fixed at 3600s with no bounded operator override (try-hola/hola#641).",
+          "removableBy": "hola#641 resolved.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "26",

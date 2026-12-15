@@ -1,6 +1,6 @@
 import React from 'react';
 import { api } from '../utils/api-hybrid'; // Use hybrid API
-import type { ValidateDraftResponse, EnhancedPreflightResponse } from '@hola/shared';
+import type { ValidateDraftResponse, EnhancedPreflightResponse, PreflightDraftRequest } from '@hola/shared';
 
 // StrictMode-compatible hook for draft validation and preflight checks
 export function useDraftValidation() {
@@ -49,11 +49,13 @@ export function useDraftValidation() {
   }, []); // Empty dependency array for StrictMode compatibility
 
   // Run preflight checks
-  const runPreflight = React.useCallback(async (draftId: string) => {
+  // `intended` (spec 015): the name and multi-instance choice being made in
+  // the wizard, so preflight judges the install create will perform.
+  const runPreflight = React.useCallback(async (draftId: string, intended?: PreflightDraftRequest) => {
     setPreflightState(prev => ({ ...prev, loading: true, error: null }));
     
     try {
-      const result = await api.drafts.preflight(draftId);
+      const result = await api.drafts.preflight(draftId, intended);
       
       setPreflightState({
         data: result,
@@ -73,10 +75,10 @@ export function useDraftValidation() {
   }, []); // Empty dependency array for StrictMode compatibility
 
   // Run both validation and preflight in sequence
-  const runValidationAndPreflight = React.useCallback(async (draftId: string) => {
+  const runValidationAndPreflight = React.useCallback(async (draftId: string, intended?: PreflightDraftRequest) => {
     const validationResult = await validateDraft(draftId);
     if (validationResult.ok) {
-      const preflightResult = await runPreflight(draftId);
+      const preflightResult = await runPreflight(draftId, intended);
       return { validation: validationResult, preflight: preflightResult };
     }
     return { validation: validationResult, preflight: null };

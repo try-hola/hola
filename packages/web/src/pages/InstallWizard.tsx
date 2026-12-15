@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { ChevronRight, ChevronDown, Check, Upload, X, Plus, AlertTriangle, Eye, EyeOff, RotateCw, FileText, Code, Download, Wand2, ShieldCheck } from 'lucide-react';
 import { AppIcon } from '../components/ui/AppIcon';
 import { ParamField } from '../components/ui/fields/ParamField';
+import { previewAppHost } from '../utils/app-host-preview';
 import { RadioGroup } from '../components/ui/fields/RadioGroup';
 import type {
   AppEnvVar,
@@ -346,6 +347,9 @@ export const InstallWizard: React.FC = () => {
   const draftId = createDraftHook.data?.draftId || null;
   const validationResult = draftValidation.validation.data;
   const preflightResult = draftValidation.preflight.data;
+  // Spec 015 (hola#417): this app version needs a newer Hola than this host
+  // runs. Create would refuse it, so the wizard says so and blocks Install.
+  const platformRefusal = preflightResult?.checks.find((c) => c.name === 'platform-compat' && c.status === 'fail');
   
   // System-wide environment variables (loaded from draft creation)
   const [systemEnvVars, setSystemEnvVars] = useState<SystemEnvVar[]>([]);
@@ -768,7 +772,12 @@ export const InstallWizard: React.FC = () => {
     if (!draftId) return false;
     
     try {
-      const result = await draftValidation.runPreflight(draftId);
+      // Spec 015 (hola#453): preflight judges the install being configured —
+      // its name's host and the single-instance guard — as create will.
+      const result = await draftValidation.runPreflight(draftId, {
+        name: instanceName.trim() || undefined,
+        allowMultiple,
+      });
       return result.ok;
     } catch (err) {
       console.error('Failed to run preflight:', err);
@@ -1605,6 +1614,7 @@ services:
                       showSecret={showSecrets[env.key]}
                       onToggleSecret={() => toggleSecretVisibility(env.key)}
                       onGenerateSecret={env.isSecret ? () => generateSecret(index) : undefined}
+                      preview={previewAppHost(env.value, availability?.host)}
                     />
                   ))}
                 </div>
@@ -1636,6 +1646,7 @@ services:
                         showSecret={showSecrets[env.key]}
                         onToggleSecret={() => toggleSecretVisibility(env.key)}
                         onGenerateSecret={env.isSecret ? () => generateSecret(index) : undefined}
+                        preview={previewAppHost(env.value, availability?.host)}
                       />
                     ))}
                   </div>
@@ -2142,6 +2153,16 @@ services:
                 </div>
               )}
 
+              {platformRefusal && (
+                <div role="alert" data-testid="platform-compat-notice" className="flex items-start gap-2 px-3 py-2 rounded-[10px] bg-danger/10 text-[13px] text-text-strong">
+                  <AlertTriangle className="w-4 h-4 text-danger flex-none mt-px" />
+                  <span>
+                    {platformRefusal.detail ?? 'This app version needs a newer version of Hola.'}{' '}
+                    {platformRefusal.remediation}
+                  </span>
+                </div>
+              )}
+
               <div>
                 <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Deployment name &amp; address</h4>
                 <input
@@ -2450,7 +2471,7 @@ services:
               {isLastStep ? (
                 <button
                   onClick={() => void handleInstall()}
-                  disabled={isLoading || availability?.available === false}
+                  disabled={isLoading || availability?.available === false || Boolean(platformRefusal)}
                   className="h-[42px] px-[22px] flex items-center gap-2 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
                 >
                   {isLoading ? (
