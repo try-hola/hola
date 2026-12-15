@@ -60,6 +60,7 @@ import {
   type RestoreCandidate,
   type AppUpgradeMeta,
   type AppEnvVar,
+  type BundleSignatureRecord,
   type PublishRestoreIndexRequest,
   type CompleteRestoreRequestRequest,
   CAPABILITIES,
@@ -83,7 +84,7 @@ import { getServices, resetServices } from './services/simple-factory';
 import { coreRoutesFromEnv, traefikDashboardStatus } from './services/core/routing';
 import { parsePreflightIntent } from './services/core/validation';
 import { mergeUpgradeAppEnv } from './services/core/upgrade-env';
-import { sourceSignatureTrust } from './services/core/signature-surface';
+import { sourceSignatureTrust, withServedBundleSignature } from './services/core/signature-surface';
 import { resolveUpgradeTargetFresh } from './services/core/upgrade-target';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
 
@@ -101,7 +102,7 @@ import {
   readCookie,
   SESSION_COOKIE,
 } from './middleware/auth';
-import { loginClientKey } from './services/auth/session-store';
+import { recordPeerAddress } from './services/auth/client-address';
 import { knownSecretValues, redactKnownSecrets } from './services/core/secret-redaction';
 import { ADMIN_KEY_PROVIDER } from './services/auth/installer-identity';
 import { createOriginGuardMiddleware } from './middleware/origin-guard';
@@ -618,9 +619,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
     if (!key) {
       return json({ error: { code: 'BAD_REQUEST', message: 'key is required' } }, { status: 400 });
     }
-    const { auth, sessions, loginLimiter } = getServices();
+    const { auth, sessions, loginLimiter, clientAddresses } = getServices();
     // Failed-login throttle (spec 012): a guessing client is told when to come back.
-    const client = loginClientKey(req);
+    // The client is the TCP peer, or the hop Traefik appended when the peer is a
+    // platform proxy — never a client-written X-Forwarded-For entry (hola#666).
+    const client = await clientAddresses.of(req);
     const wait = loginLimiter.retryAfter(client);
     if (wait > 0) {
       return json(
@@ -821,7 +824,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const services = getServices();
       const catalog = services.catalog;
       const payload = await catalog.getVersionDetail(appId, version, source, channel);
-      return json(payload);
+      return json(withServedBundleSignature(payload));
     } catch (error) {
       logger.warn('Catalog version detail failed', { appId, version, error: error instanceof Error ? error.message : String(error) });
       // A blanket 404 told the operator the version doesn't exist when the real
@@ -1113,7 +1116,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       logger.info('Getting draft', { requestId: context?.requestId, draftId });
 
       const services = getServices();
-      const payload = await services.drafts.getDraft(draftId);
+      const payload = withServedBundleSignature(await services.drafts.getDraft(draftId));
       // F03: the same response policy as the deployment config read — a draft's
       // env rows hold the same secrets (including ones the wizard generated),
       // and this is an unmatched GET, so any authenticated principal reaches it.
@@ -1147,7 +1150,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
         requestId: context?.requestId, 
         draftId 
       });
-      return json(payload);
+      return json({ ...payload, draft: withServedBundleSignature(payload.draft) });
     } catch (error) {
       const draftId = draftMatch[1];
       const status = (error as ServiceError)?.code === 'NOT_FOUND' ? 404 : 500;
@@ -1404,7 +1407,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
         draftId,
         checksum: payload.checksum
       });
-      return json(payload);
+      // The manifest on disk keeps the fingerprint; the echo does not (hola#665).
+      const spec = payload.spec as { bundleSignature?: BundleSignatureRecord } | null;
+      return json(spec && typeof spec === 'object' ? { ...payload, spec: withServedBundleSignature(spec) } : payload);
     } catch (error) {
       // A platform-floor refusal (spec 015, FR-003) is a 400 whose
       // `details.code`/`required`/`running` clients act on; the blanket 500
@@ -2795,7 +2800,12 @@ if (shouldAutoStart) {
 
   const server = Bun.serve({
     port: PORT,
-    fetch: handleRequest,
+    // The TCP peer is the one client address nobody can forge; record it before
+    // anything reads X-Forwarded-For (hola#666, services/auth/client-address.ts).
+    fetch: (req, srv) => {
+      recordPeerAddress(req, srv.requestIP(req)?.address);
+      return handleRequest(req);
+    },
     development: true,
     // Bun's default idleTimeout is 10s — it closes any connection that sends no
     // bytes for that long. Our SSE log streams keep themselves alive with a

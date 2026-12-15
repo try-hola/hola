@@ -14,7 +14,6 @@ import {
   SESSION_IDLE_MS,
   hashToken,
   keyFingerprint,
-  loginClientKey,
 } from '../../services/auth/session-store';
 import type { Principal } from '../../services/auth/auth-service';
 
@@ -173,8 +172,42 @@ describe('LoginRateLimiter', () => {
     expect(l.retryAfter('a')).toBe(0);
   });
 
-  test('the client is the forwarded address', () => {
-    expect(loginClientKey(new Request('http://x', { headers: { 'x-forwarded-for': '1.2.3.4, 10.0.0.1' } }))).toBe('1.2.3.4');
-    expect(loginClientKey(new Request('http://x'))).toBe('unknown');
+  test('a client keeps only its last `max` failures', () => {
+    const c = clock();
+    const l = new LoginRateLimiter(3, 60_000, c.now);
+    for (let i = 0; i < 50; i++) {
+      l.fail('a');
+      c.t += 1000;
+    }
+    // Failures at 47s, 48s, 49s are the last three; it is now 50s, so the lock
+    // lifts when the 47s one leaves the 60s window.
+    expect(l.retryAfter('a')).toBe(57);
+  });
+
+  test('expired clients are swept, not kept until they return (hola#666)', () => {
+    const c = clock();
+    const l = new LoginRateLimiter(10, 60_000, c.now);
+    for (let i = 0; i < 100; i++) l.fail(`10.0.${i >> 8}.${i & 255}`);
+    expect(l.size).toBe(100);
+    c.t += 60_000;
+    l.fail('192.0.2.1');
+    expect(l.size).toBe(1);
+  });
+
+  test('distinct clients cannot grow the map past its bound; the least recently failed go first (hola#666)', () => {
+    const c = clock();
+    const l = new LoginRateLimiter(2, 60_000, c.now, 100);
+    l.fail('victim');
+    l.fail('victim');
+    for (let i = 0; i < 10_000; i++) {
+      c.t += 1;
+      l.fail(`rotating-${i}`);
+    }
+    expect(l.size).toBe(100);
+    expect(l.retryAfter('rotating-9999')).toBe(0); // one failure, max 2
+    expect(l.retryAfter('victim')).toBe(0); // evicted, not leaked
+    // A recently-failing client survives the churn.
+    l.fail('rotating-9999');
+    expect(l.retryAfter('rotating-9999')).toBeGreaterThan(0);
   });
 });
