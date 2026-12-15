@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-12-15T01:46:36.938Z",
+  "checkedAt": "2026-12-15T12:48:20.072Z",
   "checker": {
     "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps"
   },
@@ -104,7 +104,7 @@
           "id": "actions-pinned",
           "title": "Third-party actions pinned to commit SHAs",
           "outcome": "present",
-          "observed": "6 workflow(s), every uses: pinned",
+          "observed": "9 workflow(s), every uses: pinned",
           "probe": "repos/try-hola/hola/contents/.github/workflows + each file"
         },
         {
@@ -113,6 +113,28 @@
           "outcome": "unverifiable",
           "observed": "HTTP 403 (needs admin access)",
           "probe": "repos/try-hola/hola/actions/permissions/workflow"
+        },
+        {
+          "id": "issue-templates",
+          "title": "Issue and pull-request templates",
+          "outcome": "present",
+          "observed": "bug_report.yml, feature_request.yml; pull-request template: .github/PULL_REQUEST_TEMPLATE.md",
+          "probe": "repos/try-hola/hola/contents/.github/ISSUE_TEMPLATE | repos/try-hola/hola/contents/.github/PULL_REQUEST_TEMPLATE.md | repos/try-hola/hola/contents/.github/pull_request_template.md | repos/try-hola/hola/contents/PULL_REQUEST_TEMPLATE.md"
+        },
+        {
+          "id": "org-2fa",
+          "title": "Organization requires two-factor authentication",
+          "outcome": "unverifiable",
+          "observed": "HTTP 403 (needs organization owner access)",
+          "probe": "orgs/try-hola",
+          "note": "Organization owner checks Settings → Authentication security → \"Require two-factor authentication\" for try-hola."
+        },
+        {
+          "id": "support-policy",
+          "title": "Support statement",
+          "outcome": "absent",
+          "observed": "no SUPPORT.md",
+          "probe": "repos/try-hola/hola/contents/SUPPORT.md | repos/try-hola/hola/contents/.github/SUPPORT.md | repos/try-hola/hola/contents/docs/SUPPORT.md"
         },
         {
           "id": "hangar-run",
@@ -222,8 +244,8 @@
         {
           "id": "actions-pinned",
           "title": "Third-party actions pinned to commit SHAs",
-          "outcome": "absent",
-          "observed": "unpinned: build-and-publish.yml: actions/checkout@v7, build-and-publish.yml: docker/login-action@v4, build-and-publish.yml: oras-project/setup-oras@v2, build-and-publish.yml: actions/setup-node@v7, craft-apps-image.yml: actions/checkout@v7, craft-apps-image.yml: actions/setup-node@v7, craft-apps-image.yml: actions/upload-artifact@v7, craft-apps-image.yml: docker/login-action@v4, craft-apps-image.yml: docker/setup-buildx-action@v4, craft-apps-image.yml: docker/build-push-action@v7, craft-apps-image.yml: peter-evans/create-pull-request@v8, version-bump.yml: actions/checkout@v7, version-bump.yml: actions/setup-node@v7, version-bump.yml: peter-evans/create-pull-request@v8",
+          "outcome": "present",
+          "observed": "3 workflow(s), every uses: pinned",
           "probe": "repos/try-hola/apps/contents/.github/workflows + each file"
         },
         {
@@ -232,6 +254,28 @@
           "outcome": "unverifiable",
           "observed": "HTTP 403 (needs admin access)",
           "probe": "repos/try-hola/apps/actions/permissions/workflow"
+        },
+        {
+          "id": "issue-templates",
+          "title": "Issue and pull-request templates",
+          "outcome": "absent",
+          "observed": "no .github/ISSUE_TEMPLATE directory; no pull-request template",
+          "probe": "repos/try-hola/apps/contents/.github/ISSUE_TEMPLATE | repos/try-hola/apps/contents/.github/PULL_REQUEST_TEMPLATE.md | repos/try-hola/apps/contents/.github/pull_request_template.md | repos/try-hola/apps/contents/PULL_REQUEST_TEMPLATE.md"
+        },
+        {
+          "id": "org-2fa",
+          "title": "Organization requires two-factor authentication",
+          "outcome": "unverifiable",
+          "observed": "HTTP 403 (needs organization owner access)",
+          "probe": "orgs/try-hola",
+          "note": "Organization owner checks Settings → Authentication security → \"Require two-factor authentication\" for try-hola."
+        },
+        {
+          "id": "support-policy",
+          "title": "Support statement",
+          "outcome": "absent",
+          "observed": "no SUPPORT.md",
+          "probe": "repos/try-hola/apps/contents/SUPPORT.md | repos/try-hola/apps/contents/.github/SUPPORT.md | repos/try-hola/apps/contents/docs/SUPPORT.md"
         },
         {
           "id": "hangar-run",

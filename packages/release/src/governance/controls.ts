@@ -25,6 +25,9 @@ export const CONTROL_IDS = [
   'dependency-updates',
   'actions-pinned',
   'default-token-read-only',
+  'issue-templates',
+  'org-2fa',
+  'support-policy',
   'hangar-run',
 ] as const;
 export type ControlId = (typeof CONTROL_IDS)[number];
@@ -227,6 +230,59 @@ async function defaultTokenReadOnly(run: GhRunner, repo: string): Promise<Contro
   return ctl(id, title, 'unverifiable', `default_workflow_permissions: ${String(p)}`, path);
 }
 
+/**
+ * `issue-templates` (spec 018, Hangar `templates`): `.github/ISSUE_TEMPLATE` lists at least one
+ * template file other than `config.yml`. The observed string also says whether a pull-request
+ * template exists, which Hangar counts toward the same check.
+ */
+async function issueTemplates(run: GhRunner, repo: string): Promise<Control> {
+  const id = 'issue-templates';
+  const title = 'Issue and pull-request templates';
+  const dir = `repos/${repo}/contents/.github/ISSUE_TEMPLATE`;
+  const pr = await fileExists(run, repo, ['.github/PULL_REQUEST_TEMPLATE.md', '.github/pull_request_template.md', 'PULL_REQUEST_TEMPLATE.md']);
+  const probe = `${dir} | ${pr.probe}`;
+  const prNote = pr.found ? `pull-request template: ${pr.found}` : pr.status === 404 ? 'no pull-request template' : `pull-request template: HTTP ${pr.status}`;
+  const list = await ghGet(run, dir);
+  if (list.status === 404) return ctl(id, title, 'absent', `no .github/ISSUE_TEMPLATE directory; ${prNote}`, probe);
+  if (list.status !== 200 || !Array.isArray(list.body)) return ctl(id, title, 'unverifiable', `HTTP ${list.status}`, probe);
+  const names = list.body
+    .map((e) => obj(e))
+    .filter((e) => e.type === 'file' && typeof e.name === 'string')
+    .map((e) => e.name as string)
+    .filter((n) => /\.(md|ya?ml)$/i.test(n) && !/^config\.ya?ml$/i.test(n))
+    .sort();
+  if (names.length === 0) return ctl(id, title, 'absent', `.github/ISSUE_TEMPLATE has no template file; ${prNote}`, probe);
+  return ctl(id, title, 'present', `${names.join(', ')}; ${prNote}`, probe);
+}
+
+/**
+ * `org-2fa` (spec 018, Hangar `two_fa`): the owning organization requires two-factor
+ * authentication. GitHub returns `two_factor_requirement_enabled` only to organization owners,
+ * so a missing field is unverifiable, never absent.
+ */
+async function orgTwoFactor(run: GhRunner, repo: string, ownerType: unknown): Promise<Control> {
+  const id = 'org-2fa';
+  const title = 'Organization requires two-factor authentication';
+  const owner = repo.split('/')[0]!;
+  const path = `orgs/${owner}`;
+  const manual = `Organization owner checks Settings → Authentication security → "Require two-factor authentication" for ${owner}.`;
+  if (ownerType !== undefined && ownerType !== 'Organization') return ctl(id, title, 'unverifiable', `owner type is ${String(ownerType)}, not an organization`, path, manual);
+  const r = await ghGet(run, path);
+  if (r.status !== 200) return ctl(id, title, 'unverifiable', `HTTP ${r.status} (needs organization owner access)`, path, manual);
+  const v = obj(r.body).two_factor_requirement_enabled;
+  if (v === true) return ctl(id, title, 'present', 'two_factor_requirement_enabled: true', path);
+  if (v === false) return ctl(id, title, 'absent', 'two_factor_requirement_enabled: false', path);
+  return ctl(id, title, 'unverifiable', 'two_factor_requirement_enabled not visible to this token', path, manual);
+}
+
+/** `support-policy` (spec 018): a SUPPORT.md in one of the locations GitHub recognises. */
+async function supportPolicy(run: GhRunner, repo: string): Promise<Control> {
+  const s = await fileExists(run, repo, ['SUPPORT.md', '.github/SUPPORT.md', 'docs/SUPPORT.md']);
+  if (s.found) return ctl('support-policy', 'Support statement', 'present', s.found, s.probe);
+  if (s.status === 404) return ctl('support-policy', 'Support statement', 'absent', 'no SUPPORT.md', s.probe);
+  return ctl('support-policy', 'Support statement', 'unverifiable', `HTTP ${s.status}`, s.probe);
+}
+
 export async function probeRepo(run: GhRunner, repo: string): Promise<RepoGovernance> {
   const repoRes = await ghGet(run, `repos/${repo}`);
   if (repoRes.status !== 200) throw new Error(`repos/${repo}: HTTP ${repoRes.status}`);
@@ -315,6 +371,9 @@ export async function probeRepo(run: GhRunner, repo: string): Promise<RepoGovern
 
   controls.push(await actionsPinned(run, repo));
   controls.push(await defaultTokenReadOnly(run, repo));
+  controls.push(await issueTemplates(run, repo));
+  controls.push(await orgTwoFactor(run, repo, obj(r.owner).type));
+  controls.push(await supportPolicy(run, repo));
 
   controls.push(
     ctl('hangar-run', 'Hangar governance run', 'unverifiable', 'not performed by this check', 'n/a (manual)', 'Run the Hangar policy check (hola#375) manually and record the result in ledger task 38.'),
