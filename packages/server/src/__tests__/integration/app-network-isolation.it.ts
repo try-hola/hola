@@ -30,6 +30,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 import { RealDockerService } from '../../services/core/docker';
+import { resolvesFrom } from '../helpers/network-probes';
 import { attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, isolateProjectNetworks } from '../../services/core/compose-network';
 import { PlatformAttachmentReconciler, desiredAttachments, type PlatformContainers, type ReconcileTarget } from '../../services/core/platform-attachments';
 
@@ -103,10 +104,19 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
     ),
   });
   const ctr = (a: App, service: string) => `${a.project}-${service}-1`;
-  const resolves = async (container: string, name: string) => (await sh(`docker exec ${container} getent hosts ${name}`)).ok;
+  // Bounded, and throws when the probe cannot run (see network-probes.ts): an
+  // unknown single-label name otherwise costs 10 s of resolver retries.
+  const resolves = resolvesFrom;
+  /** Several lookups from one container at once, keyed by name so a failure names it. */
+  const resolution = async (container: string, names: string[]) =>
+    Object.fromEntries(await Promise.all(names.map(async (n) => [n, await resolves(container, n)] as const)));
   const pings = async (container: string, ip: string) => (await sh(`docker exec ${container} ping -c1 -W2 ${ip}`)).ok;
-  const ipOn = async (container: string, net: string) =>
-    (await sh(`docker inspect ${container} --format '{{(index .NetworkSettings.Networks "${net}").IPAddress}}'`)).stdout.trim();
+  const ipOn = async (container: string, net: string) => {
+    const ip = (await sh(`docker inspect ${container} --format '{{(index .NetworkSettings.Networks "${net}").IPAddress}}'`)).stdout.trim();
+    // An empty address would make a "cannot reach" ping pass without pinging anything.
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) throw new Error(`${container} has no IPv4 address on ${net}: '${ip}'`);
+    return ip;
+  };
   const standIn = (name: string, nets: string[]) =>
     sh(`docker run -d --name ${name} --network ${nets[0]} ${IMG} sleep 600`).then(async (r) => {
       for (const n of nets.slice(1)) await sh(`docker network connect ${n} ${name}`);
@@ -151,19 +161,17 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
 
   test('an ordinary app cannot resolve another app, the API, the dashboard, the IdP or its database', async () => {
     const from = ctr(A, 'web');
-    for (const name of [B.id, `${B.project}-web-1`, CONTAINERS.server, WEB, CONTAINERS.identity, PG, CONTAINERS.ldap]) {
-      expect(await resolves(from, name)).toBe(false);
-    }
-    // Its own sibling still resolves.
-    expect(await resolves(from, 'db')).toBe(true);
-  });
+    const others = [B.id, `${B.project}-web-1`, CONTAINERS.server, WEB, CONTAINERS.identity, PG, CONTAINERS.ldap];
+    // None of them resolves; its own sibling still does.
+    expect(await resolution(from, [...others, 'db'])).toEqual({ ...Object.fromEntries(others.map((n) => [n, false])), db: true });
+  }, 30_000);
 
   test('an ordinary app cannot reach another app or a platform service by IP either', async () => {
     const from = ctr(A, 'web');
-    expect(await pings(from, await ipOn(ctr(B, 'web'), B.network))).toBe(false);
-    expect(await pings(from, await ipOn(CONTAINERS.server, SHARED))).toBe(false);
-    expect(await pings(from, await ipOn(PG, IDENTITY))).toBe(false);
-  });
+    const ips = await Promise.all([ipOn(ctr(B, 'web'), B.network), ipOn(CONTAINERS.server, SHARED), ipOn(PG, IDENTITY)]);
+    // Each ping waits its full 2 s for a reply that never comes, so they run at once.
+    expect(await Promise.all(ips.map((ip) => pings(from, ip)))).toEqual([false, false, false]);
+  }, 30_000);
 
   test('Traefik resolves and reaches every routed app — the one cross-network path', async () => {
     for (const a of apps) {
@@ -179,10 +187,9 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
   });
 
   test('the identity database is reachable from the identity provider only', async () => {
-    expect(await resolves(CONTAINERS.identity, PG)).toBe(true);
-    expect(await resolves(CONTAINERS.server, PG)).toBe(false);
-    expect(await resolves(CONTAINERS.traefik, PG)).toBe(false);
-  });
+    const from = [CONTAINERS.identity, CONTAINERS.server, CONTAINERS.traefik];
+    expect(await Promise.all(from.map((c) => resolves(c, PG)))).toEqual([true, false, false]);
+  }, 30_000);
 
   test('a recreated Traefik is re-attached by the next reconcile pass', async () => {
     await sh(`docker rm -f ${CONTAINERS.traefik}`);
