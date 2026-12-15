@@ -64,7 +64,7 @@
 - [x] T026 [P] Add one paragraph to `docs/OPERATIONS.md` "Container logs" stating stats are not in `container-logs@1` today and Dozzle shows no CPU/memory graphs (hola#547 undecided); add one CLAUDE.md architecture bullet on catalog qualification
 - [x] T027 Run apps checks (quickstart.md apps block) and hola gate `bun run lint && bun run typecheck && bun run test && bun run build` + all `bin/**/*.selftest.sh`; `bun audit` = 0
 - [x] T028 Search for duplicates (`gh api -X GET search/issues -f q='repo:try-hola/<repo> …'`) then file deferred issues: real VM qualification sweep for all 22 apps (blocked: Proxmox), flagship scenario runs (blocked: VM/tailnet), upgrade-metadata gaps the audit found per bundle (apps), postiz Redis not hooked/backup gap if confirmed; reference hola#466/#547 instead of duplicating; record numbers in tasks.md notes
-- [ ] T029 Update `docs/release/ledger.json` tasks 26, 27, 28, 30 → `In progress` with evidence (commands, counts, date, refs) and blockers (no VM/Docker/tailnet; lscr.io blocked; apps PR unmerged; real runs pending); run `bun run --cwd packages/release ledger render` and `ledger check`
+- [x] T029 Update `docs/release/ledger.json` tasks 26, 27, 28, 30 → `In progress` with evidence (commands, counts, date, refs) and blockers (no VM/Docker/tailnet; lscr.io blocked; apps PR unmerged; real runs pending); run `bun run --cwd packages/release ledger render` and `ledger check`
 
 ## Implementation notes (2026-12-15)
 
@@ -75,7 +75,7 @@
 - T022: the sample omits `accepts: ["backup@1"]`. `traefik/whoami` is stateless, and the manifest schema reserves `accepts` for apps that hold data. The quickstart explains when to add it.
 - T024: `check-docs` compares the README table with the `src/` manifest titles rather than `catalog.json` ids, for the same reason as T006.
 - T028: issues filed after duplicate search: try-hola/apps#254 (VM sweep for all 22 apps), try-hola/apps#255 (flagship scenarios), try-hola/hola#679 (harness bundle digest). Not filed, because an anchor already covers them: the per-bundle upgrade-metadata gaps (apps#45), the stats decision (hola#547), the contract roll-up (hola#466) and the postiz boot race (apps#134).
-- T029: see the ledger commit.
+- T029: ledger tasks 26, 27, 28, 30 set to In progress in 54b754b (`ledger check` ok).
 
 ## Dependencies
 
