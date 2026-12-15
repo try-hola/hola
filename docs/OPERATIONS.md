@@ -107,6 +107,16 @@ refused.
 Upgrading to a build with this change **logs existing cookie sessions out once**
 (the cookie's name changed); sign in again with the admin key.
 
+**Admin-key sign-in is throttled per client:** ten failures within five minutes
+answer `429` with a `Retry-After` until the window slides. The client is the
+address Traefik accepted the connection from — never a value the browser writes.
+The server reads `X-Forwarded-For` only when the request reached it through a
+platform proxy (`hola-web`, `hola-web-dev` or `traefik`, re-resolved through
+Docker DNS), and then from the right, skipping those proxies; anything that calls
+`hola-server:3001` directly is counted as itself. `HOLA_TRUSTED_PROXIES`
+(hostnames or IPs, comma-separated) replaces that list; it is only needed if you
+put the dashboard behind a differently named proxy inside the stack.
+
 ### What a non-admin dashboard user can see
 
 A user who authenticates through SSO but is **not** in `HOLA_OIDC_ADMIN_GROUP`

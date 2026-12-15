@@ -101,7 +101,7 @@ import {
   readCookie,
   SESSION_COOKIE,
 } from './middleware/auth';
-import { loginClientKey } from './services/auth/session-store';
+import { recordPeerAddress } from './services/auth/client-address';
 import { knownSecretValues, redactKnownSecrets } from './services/core/secret-redaction';
 import { ADMIN_KEY_PROVIDER } from './services/auth/installer-identity';
 import { createOriginGuardMiddleware } from './middleware/origin-guard';
@@ -618,9 +618,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
     if (!key) {
       return json({ error: { code: 'BAD_REQUEST', message: 'key is required' } }, { status: 400 });
     }
-    const { auth, sessions, loginLimiter } = getServices();
+    const { auth, sessions, loginLimiter, clientAddresses } = getServices();
     // Failed-login throttle (spec 012): a guessing client is told when to come back.
-    const client = loginClientKey(req);
+    // The client is the TCP peer, or the hop Traefik appended when the peer is a
+    // platform proxy — never a client-written X-Forwarded-For entry (hola#666).
+    const client = await clientAddresses.of(req);
     const wait = loginLimiter.retryAfter(client);
     if (wait > 0) {
       return json(
@@ -2789,7 +2791,12 @@ if (shouldAutoStart) {
 
   const server = Bun.serve({
     port: PORT,
-    fetch: handleRequest,
+    // The TCP peer is the one client address nobody can forge; record it before
+    // anything reads X-Forwarded-For (hola#666, services/auth/client-address.ts).
+    fetch: (req, srv) => {
+      recordPeerAddress(req, srv.requestIP(req)?.address);
+      return handleRequest(req);
+    },
     development: true,
     // Bun's default idleTimeout is 10s — it closes any connection that sends no
     // bytes for that long. Our SSE log streams keep themselves alive with a
