@@ -96,7 +96,7 @@
       "group": "security-trust",
       "priority": "P0",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "03",
       "contributingPrompts": [],
       "anchors": [
@@ -108,8 +108,103 @@
       "gates": [
         "G05"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "ae1a57e",
+          "command": "cd packages/cli && npx vitest run",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 463,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "links": [
+            "packages/cli/src/__tests__/release-verify.test.ts",
+            "packages/cli/src/__tests__/self-update.test.ts",
+            "packages/cli/src/__tests__/bundle-fetch.test.ts"
+          ],
+          "summary": "CLI release verification against a real cosign v3.1.6 Sigstore bundle and a committed trusted root: genuine verifies; tampered list, wrong identity and wrong issuer fail (never overridable); legacy/unsigned and unverifiable refuse without --allow-unverified; self-update verifies before rename; bootstrap/update verify SHA256SUMS locally and the host checks the archive sha256 before tar x (exit 44/45)."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bash packages/cli/scripts/verify-compiled.sh",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 4
+          },
+          "date": "2026-12-15",
+          "links": [
+            "specs/013-artifact-trust-publishing/evidence/compiled-verify.md"
+          ],
+          "summary": "The same verification inside a `bun build --compile` binary (91 MB): genuine verified; +1 byte, unexpected identity and unexpected issuer all failed."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun --cwd packages/server test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 2016
+          },
+          "date": "2026-12-15",
+          "links": [
+            "packages/server/src/__tests__/bundles/signature-trust-sources.test.ts",
+            "packages/server/src/__tests__/deployments/deployment-signature.test.ts"
+          ],
+          "summary": "Server: official catalog source carries a built-in trust root (exact main identity for stable, anchored PR pattern only for a pre-release tag); custom sources and install-by-ref get operator trust or none; the verdict (status, trust source, fromCache, policy) is recorded on the release and served on detail/list with trustChanged, including cache hits and trust changes; draft PATCH cannot forge it."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bash packages/server/scripts/runtime-closure-check.sh",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "specs/013-artifact-trust-publishing/evidence/runtime-closure.md"
+          ],
+          "summary": "Reduced server runtime closure reproduced without Docker: production-only node_modules (2.0 MB: jose, yaml, @hola/shared link) vs 321 MB before, no devDependency or other workspace present, boots to /healthz 200."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/artifact-trust.json",
+            "specs/013-artifact-trust-publishing/evidence/ghcr-anonymous.md"
+          ],
+          "summary": "Anonymous read-only GHCR check: 26/26 references (every catalog ref + server/web :latest) pullable without credentials; 0/26 signed (no .sig tag, no referrer, no fallback tag). Expected before the first signed release and the apps backfill; recorded as a blocker, not a pass."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No artifact has been keyless-signed yet: the first signed cli-v* release and real verification of its SHA256SUMS, image digests and attestations (cosign verify-blob / cosign verify / gh attestation verify) against the produced artifacts are owed.",
+          "removableBy": "Owner cuts the first release containing spec 013 and runs the commands in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" (hola#652).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Official catalog bundles are unsigned until the apps hardening PR merges and the signing backfill (workflow_dispatch on main, empty package) runs; artifacts check reads 0/26 signed.",
+          "removableBy": "Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Reduced server image not built for real: docker build (amd64+arm64), HEALTHCHECK, final size, the Trivy scan result on the built images and a bin/vm-qualify pass need a Docker daemon and the Proxmox lane.",
+          "removableBy": "Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Server verification against the real signed catalog (official stable + pre-release verified, custom source unverifiable, warm-cache fromCache) has not run on a VM.",
+          "removableBy": "Owner installs on a qualification VM after the backfill and records the verdicts (hola#652).",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "06",
@@ -617,15 +712,83 @@
       "group": "catalog",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "03",
       "contributingPrompts": [],
       "anchors": [],
       "gates": [
         "G05"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 68
+          },
+          "date": "2026-12-15",
+          "links": [
+            "packages/release/src/__tests__/workflow-hardening.test.ts",
+            "packages/release/src/__tests__/governance.test.ts"
+          ],
+          "summary": "Workflow hardening is a hermetic test on every PR: every hola workflow SHA-pinned with a top-level read-only or empty permissions block, id-token only in cli-release jobs, no untrusted input in run:, cli-release never uses --clobber and moves :latest only for a stable version; governance controls actions-pinned and default-token-read-only unit-tested."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release workflows <apps>/.github/workflows --id-token build-and-publish.yml",
+          "environment": "devcontainer, Bun 1.3.14, try-hola/apps worktree branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "specs/013-artifact-trust-publishing/evidence/ghcr-anonymous.md"
+          ],
+          "summary": "try-hola/apps workflows on branch 013-artifact-trust-publishing: 28 findings before (tag-pinned actions, missing/writable top-level permissions, two script injections) and 0 after: SHA pins, permissions {}, inputs via env with a name grammar, fork PRs never publish, manual runs publish only from main, keyless sign + provenance per digest."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bash bin/push-oci-package.selftest.sh (try-hola/apps)",
+          "environment": "devcontainer, try-hola/apps worktree branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 8
+          },
+          "date": "2026-12-15",
+          "summary": "Immutable publish script against a stub registry: absent -> published; identical digest or identical files -> no push, published digest reported for signing; different bytes -> IMMUTABLE_VERSION exit 3; registry error -> exit 4; pre-release never moves :latest; never a direct registry push."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/governance.json"
+          ],
+          "summary": "actions-pinned present for try-hola/hola main and absent for try-hola/apps main (fixed by the apps PR, not yet merged); default-token-read-only unverifiable for both (HTTP 403, needs admin)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "try-hola/apps hardening (SHA pins, least privilege, immutable push script, fork guard, signing, Renovate notify-only) is in an open PR, not on main.",
+          "removableBy": "Maintainer reviews and merges the try-hola/apps PR for spec 013.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Settings-only items unverified: immutable releases on try-hola/hola; default workflow token read-only on both repos; an apps ruleset requiring review with a bypass for the catalog-regeneration bot; apps required reviews, secret scanning and push protection; GHCR package visibility public.",
+          "removableBy": "Maintainer verifies each in repository/org settings (checklist in docs/release/ARTIFACT_TRUST.md and the hola#375 comment).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "RC and stable publication, immutable re-runs and catalog regeneration have not been exercised in a disposable non-production namespace.",
+          "removableBy": "Owner authorises and runs the disposable fork test described in hola#652 step 2.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "30",
@@ -791,6 +954,18 @@
             "docs/release/governance.json"
           ],
           "summary": "Read-only GET measurement of both repositories; absent and unverifiable controls are listed as blockers below. The Hangar governance run was not performed."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/governance.json",
+            "packages/release/src/governance/controls.ts"
+          ],
+          "summary": "Contributor evidence (prompt 03): governance gains two supply-chain controls, actions-pinned (present for try-hola/hola, absent for try-hola/apps until its PR merges) and default-token-read-only (unverifiable for both without admin). The Hangar run itself is unchanged and still not performed by this tool."
         }
       ],
       "blockers": [
@@ -906,6 +1081,18 @@
           "what": "Hangar governance run not performed: the Hangar tooling is not available to this environment.",
           "removableBy": "Owner runs the Hangar governance checks across both repositories and records the result.",
           "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: actions-pinned is absent on main (14 tag-pinned uses across 3 workflows).",
+          "removableBy": "Maintainer merges the try-hola/apps PR for spec 013, then re-run governance check.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola and try-hola/apps: default-token-read-only is unverifiable (HTTP 403 (needs admin access)).",
+          "removableBy": "Owner verifies Settings -> Actions -> Workflow permissions = read, or re-runs governance check with an admin token.",
+          "since": "2026-12-15",
           "open": true
         }
       ]
