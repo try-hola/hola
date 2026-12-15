@@ -187,6 +187,13 @@ export interface DockerService {
    *  removes a service that was dropped from the file, so this is how a platform-injected
    *  companion is taken out (spec 010). Succeeds when the container is already absent. */
   composeRemoveService(projectPath: string, projectName: string, service: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
+  /**
+   * Stop and remove every container of the project's `service` by its Compose
+   * labels (`docker rm -f`), for a service the compose file no longer declares,
+   * which `compose rm` cannot name (#711). Anonymous and named volumes are kept,
+   * as with `compose rm -s -f`. Succeeds when there is no such container.
+   */
+  removeServiceContainers(projectName: string, service: string): Promise<{ success: boolean; output: string }>;
   /** Remove a named volume. Succeeds when it is already absent. */
   removeVolume(name: string): Promise<{ success: boolean; output: string }>;
   /** Remove a network. Succeeds when it is already absent. */
@@ -789,6 +796,29 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
+  async removeServiceContainers(projectName: string, service: string): Promise<{ success: boolean; output: string }> {
+    const env = appComposeEnv({});
+    try {
+      this.logger.info('Removing the containers of a service the compose file no longer declares', { projectName, service });
+      // argv, no shell: the service name comes from an app's compose file.
+      const { stdout } = await execFileAsync(
+        'docker',
+        ['ps', '-aq', '--filter', `label=com.docker.compose.project=${projectName}`, '--filter', `label=com.docker.compose.service=${service}`],
+        { timeout: 30000, env },
+      );
+      const ids = stdout.split('\n').map((id) => id.trim()).filter(Boolean);
+      if (ids.length === 0) return { success: true, output: '' };
+      // No `-v`: the service's volumes stay, as with `compose rm -s -f`.
+      const { stdout: out, stderr } = await execFileAsync('docker', ['rm', '-f', ...ids], { timeout: 60000, env });
+      return { success: true, output: [out, stderr].filter(Boolean).join('\n') };
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      this.logger.warn('Failed to remove the containers of a service', { projectName, service, output: output.substring(0, 1000) });
+      return { success: false, output };
+    }
+  }
+
   async removeVolume(name: string): Promise<{ success: boolean; output: string }> {
     return this.removeDockerObject('volume', name);
   }
@@ -1325,9 +1355,9 @@ export class MockDockerService implements DockerService {
   /** Optional scripted exec result; return undefined to fall through to the default success. */
   execHandler?: (call: { service: string; command: string[]; input?: string }) => { success: boolean; output: string } | undefined;
   /** Order-preserving log of the spec 010 removal calls. */
-  readonly removalCalls: Array<{ kind: 'service' | 'volume' | 'network'; name: string; projectName?: string }> = [];
+  readonly removalCalls: Array<{ kind: 'service' | 'container' | 'volume' | 'network'; name: string; projectName?: string }> = [];
   /** Optional failure injection for removals, by kind. */
-  failRemoval?: (kind: 'service' | 'volume' | 'network', name: string) => boolean;
+  failRemoval?: (kind: 'service' | 'container' | 'volume' | 'network', name: string) => boolean;
 
   async composeExec(
     projectPath: string,
@@ -1349,6 +1379,12 @@ export class MockDockerService implements DockerService {
     this.removalCalls.push({ kind: 'service', name: service, projectName });
     if (this.failRemoval?.('service', service)) return { success: false, output: '[mock] rm failed' };
     return { success: true, output: `[mock] removed ${service}` };
+  }
+
+  async removeServiceContainers(projectName: string, service: string): Promise<{ success: boolean; output: string }> {
+    this.removalCalls.push({ kind: 'container', name: service, projectName });
+    if (this.failRemoval?.('container', service)) return { success: false, output: '[mock] docker rm failed' };
+    return { success: true, output: `[mock] removed the containers of ${service}` };
   }
 
   async removeVolume(name: string): Promise<{ success: boolean; output: string }> {

@@ -48,6 +48,11 @@ To turn an app's optional services on or off after install, use
 `hola profiles <deploymentId> --enable <key>` or `--disable <key>` (or the "Optional services"
 card on the app's page). Turning one off stops and removes its containers and keeps its data
 ([ARCHITECTURE.md → Optional Compose profiles](ARCHITECTURE.md#optional-compose-profiles)).
+An upgrade or rollback keeps the profiles you chose that the new release still has, turns off
+(and removes the containers of) any it no longer has, and leaves profiles it adds **off**, even
+ones marked default; the app's deployment log names them and the `hola profiles` command that
+turns one on. The one exception: if the release moved a service that was already running behind
+a new profile, that profile is turned on so the service keeps running.
 
 To update a single app, use `hola upgrade <deploymentId>`. To go back, use
 `hola rollback <deploymentId>`; add `--restore-data` to restore the app's pre-upgrade data

@@ -147,7 +147,13 @@ import type { StorageService } from './storage';
 import type { JobService, JobContext } from './jobs';
 import { JobCancelledError, DeploymentLocks } from './jobs';
 import type { ComposeProfileSet, ComposeProfiles, DockerService } from './docker';
-import { planProfileChange, servicesLeavingProfiles } from './profile-change';
+import {
+  composeServiceProfiles,
+  planProfileChange,
+  resolveProfilesForRelease,
+  servicesDepartedWithRelease,
+  servicesLeavingProfiles,
+} from './profile-change';
 import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draft';
 import { mergeAppEnv } from './draft';
 import type { RegistryCredentialService } from './registry-credentials';
@@ -549,6 +555,39 @@ interface PromoteRevert {
   revertToReleaseId: string;
   revertPreviousReleaseId: string | null;
   revertGrants: PromoteGrantRevert;
+}
+
+/**
+ * Carried in a promote's or rollback's job payload (#711): the release being
+ * left and the profile selection it ran with, so the job can find the services
+ * the previous release ran through a profile that the new one no longer runs,
+ * and a promote that fails before `up` can put the selection back.
+ */
+interface ReleaseProfileSwitch {
+  fromReleaseId: string;
+  previousProfiles: string[];
+}
+
+/** The {@link ReleaseProfileSwitch} a job payload carries, or undefined. */
+function releaseProfileSwitchOf(payload: Record<string, unknown>): ReleaseProfileSwitch | undefined {
+  if (typeof payload.fromReleaseId !== 'string' || !Array.isArray(payload.previousProfiles)) return undefined;
+  return {
+    fromReleaseId: payload.fromReleaseId,
+    previousProfiles: (payload.previousProfiles as unknown[]).filter((p): p is string => typeof p === 'string'),
+  };
+}
+
+/**
+ * Put back the selection a promote or rollback replaced (#711) when the
+ * pointer goes back to the release it left (`restoredReleaseId`). Returns
+ * whether it did; the caller persists.
+ */
+function restoreSwitchedProfiles(deployment: EnhancedDeploymentDetail, payload: Record<string, unknown>, restoredReleaseId: string): boolean {
+  const sw = releaseProfileSwitchOf(payload);
+  if (!sw || sw.fromReleaseId !== restoredReleaseId) return false;
+  if (sw.previousProfiles.length) deployment.selectedProfiles = sw.previousProfiles;
+  else delete deployment.selectedProfiles;
+  return true;
 }
 
 /** Promote a new release built from a finalized draft onto an existing deployment. */
@@ -1715,6 +1754,20 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   /**
+   * Re-resolve the install's selected Compose profiles against the release a
+   * promote or rollback just made active (#711), persist the result and log it.
+   * Returns the selection from before the switch, which the job needs to find
+   * what the previous release ran and a failed promote puts back. Called right
+   * after `promoteRelease`, under the same lock, by both callers. Base: the
+   * in-memory service keeps no manifests, so the selection is left as it is.
+   */
+  protected async applyReleaseProfiles(deploymentId: string, fromReleaseId: string | undefined, toReleaseId: string): Promise<string[]> {
+    void fromReleaseId;
+    void toReleaseId;
+    return [...(this.requireDeployment(deploymentId).selectedProfiles ?? [])];
+  }
+
+  /**
    * What an existing release's finalized manifest says about it: its version,
    * icon, and `upgrade` metadata. Undefined when unknown. Base: always unknown —
    * the in-memory service keeps no manifests; RealDeploymentService reads the
@@ -2357,8 +2410,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
               }
             : undefined;
 
-        // Atomically switch the active release to the new one.
+        // Atomically switch the active release to the new one, and fit the
+        // selected profiles to what it declares (#711).
+        const fromReleaseId = before.currentReleaseId !== releaseId ? before.currentReleaseId : undefined;
         await this.promoteRelease(deploymentId, releaseId);
+        const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, releaseId);
 
         // Record the answered delta on the install (spec 012, US3) — after the
         // switch, so a promote that fails earlier leaves the grants untouched.
@@ -2374,7 +2430,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         // release (see `syncReleaseDisplayFields`).
         await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
 
-        return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert);
+        return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert, fromReleaseId ? { fromReleaseId, previousProfiles } : undefined);
       });
     });
 
@@ -2608,14 +2664,20 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   /** Create a start job for a (re)deployment unless autoStart was disabled. */
-  private async maybeStartJob(deploymentId: string, releaseId: string, autoStart?: boolean, revert?: PromoteRevert): Promise<string | undefined> {
+  private async maybeStartJob(
+    deploymentId: string,
+    releaseId: string,
+    autoStart?: boolean,
+    revert?: PromoteRevert,
+    profileSwitch?: ReleaseProfileSwitch,
+  ): Promise<string | undefined> {
     if (autoStart === false) {
       return undefined;
     }
     const job = await this.jobService.createJob({
       type: 'start',
       deploymentId,
-      payload: { releaseId, action: 'deploy', ...(revert ?? {}) },
+      payload: { releaseId, action: 'deploy', ...(revert ?? {}), ...(profileSwitch ?? {}) },
     });
     this.logger.info('Deployment job created', { deploymentId, releaseId, jobId: job.id });
     return job.id;
@@ -3163,7 +3225,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // Pointer move, display sync and job creation under one hold of the
     // deployment's lifecycle lock (spec 014 FR-019, #538), as in `promote`.
     const job = await this.jobService.runExclusive(deploymentId, async () => {
+      const fromReleaseId = this.requireDeployment(deploymentId).currentReleaseId;
       await this.promoteRelease(deploymentId, targetReleaseId);
+      // The selection follows the release rolled back TO (#711), as on promote.
+      const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, targetReleaseId);
 
       // The record now reports the release rolled back TO (#585), synced at the
       // same point `promote` syncs it — see `syncReleaseDisplayFields` for why
@@ -3182,6 +3247,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
           // snapshot taken when this target was last active, so the old image isn't
           // booted against a forward-migrated schema. Handled in runLifecycleJob.
           restoreData: request.restoreData === true,
+          ...(fromReleaseId && fromReleaseId !== targetReleaseId ? { fromReleaseId, previousProfiles } : {}),
         },
       });
 
@@ -4797,6 +4863,83 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return { declared, selected: declared.filter((p) => on.has(p.key)).map((p) => p.key) };
   }
 
+  /** A release's stored compose text, or undefined when there is none or it cannot be read. Never throws. */
+  private async readReleaseCompose(deploymentId: string, releaseId: string | undefined): Promise<string | undefined> {
+    if (!releaseId) return undefined;
+    const path = `deployments/${deploymentId}/releases/${releaseId}/compose-override.yml`;
+    try {
+      if (!(await this.storageService.fileExists(path))) return undefined;
+      return await this.storageService.readFileAsString(path);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Fit the selection to the release a promote or rollback just made active
+   * (#711, {@link resolveProfilesForRelease}): keys it no longer declares are
+   * dropped, each with a deployment-log line; profiles it adds stay off and are
+   * named in one line with how to enable them; a new profile that now gates a
+   * service the previous release ran is turned on and logged. A target manifest
+   * that is missing or unreadable leaves the selection alone: the deploy job
+   * refuses a corrupt manifest on its own, and this runs after the pointer has
+   * moved, where a throw would leave a switched release with no job.
+   */
+  protected override async applyReleaseProfiles(deploymentId: string, fromReleaseId: string | undefined, toReleaseId: string): Promise<string[]> {
+    const deployment = this.requireDeployment(deploymentId);
+    const previous = [...(deployment.selectedProfiles ?? [])];
+    const readManifest = async (releaseId: string | undefined) => {
+      try {
+        return await this.readReleaseManifest(deploymentId, releaseId);
+      } catch {
+        return undefined;
+      }
+    };
+    const next = await readManifest(toReleaseId);
+    if (!next) return previous;
+    const before = fromReleaseId ? await readManifest(fromReleaseId) : undefined;
+    const declared = next.profiles ?? [];
+    const resolution = resolveProfilesForRelease({
+      previousSelected: previous,
+      previousDeclared: before ? (before.profiles ?? []).map((p) => p.key) : undefined,
+      nextDeclared: declared,
+      previousCompose: composeServiceProfiles(await this.readReleaseCompose(deploymentId, fromReleaseId)),
+      nextCompose: composeServiceProfiles(await this.readReleaseCompose(deploymentId, toReleaseId)),
+    });
+
+    const changed = resolution.selected.length !== previous.length || resolution.selected.some((k, i) => k !== previous[i]);
+    if (changed) {
+      if (resolution.selected.length) deployment.selectedProfiles = resolution.selected;
+      else delete deployment.selectedProfiles;
+      deployment.lastUpdated = new Date().toISOString();
+      this.deployments.set(deploymentId, deployment);
+      await this.persistDeployment(deployment);
+    }
+
+    const version = next.version ? `version ${next.version}` : 'this release';
+    const log = (message: string) => this.loggingService.logDeployment(deploymentId, 'info', message);
+    for (const key of resolution.dropped) {
+      await log(`Compose profile '${key}' is not declared by ${version}; it was turned off. Its containers are removed when the release is deployed; its data is kept.`);
+    }
+    for (const key of resolution.carried) {
+      await log(`Compose profile '${key}' is new in ${version} and was turned on: it runs a service the previous release ran, which would otherwise stop.`);
+    }
+    if (resolution.offered.length) {
+      const named = resolution.offered.map((key) => {
+        const label = declared.find((p) => p.key === key)?.label;
+        return label && label !== key ? `${key} (${label})` : key;
+      });
+      await log(
+        `New optional profile${named.length === 1 ? '' : 's'} in ${version}, left off: ${named.join(', ')}. ` +
+          `Turn one on with: hola profiles ${deploymentId} --enable <key>`,
+      );
+    }
+    if (resolution.dropped.length || resolution.carried.length || resolution.offered.length) {
+      this.logger.info('Compose profiles re-resolved for a release switch', { deploymentId, toReleaseId, ...resolution });
+    }
+    return previous;
+  }
+
   /**
    * Change which optional Compose profiles an installed app runs (#702). The
    * selection is validated against the ACTIVE release's manifest and persisted
@@ -4891,9 +5034,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     previous: readonly string[],
     composeDir: string,
     log: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    releaseSwitch?: { previousCompose: ReadonlyMap<string, readonly string[]> | undefined; beforeRemoval: () => void },
   ): Promise<void> {
     const projectName = this.projectName(deployment.id);
     const next = await this.composeProfiles(deployment.id);
+    // A release switch of an app with no profiles on either side has nothing
+    // a profile ran, so it asks Docker nothing (#711).
+    if (releaseSwitch && previous.length === 0 && next.declared.length === 0) return;
     const widest: ComposeProfileSet = {
       selected: [...new Set([...next.declared, ...previous, ...next.selected])],
       declared: next.declared,
@@ -4908,15 +5055,30 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
     const existing = (await this.dockerService.composeHealth(projectName)).map((c) => c.name);
     const leaving = servicesLeavingProfiles(renderedWidest.config, renderedNext.config, existing);
-    if (leaving.length === 0) {
-      await log('info', 'No service of a profile turned off is running; nothing to remove.');
+    // On a release switch, also the services the previous release ran for a
+    // selected profile that the new compose no longer has at all (#711).
+    const departed = releaseSwitch
+      ? servicesDepartedWithRelease(releaseSwitch.previousCompose, previous, renderedWidest.config, existing)
+      : [];
+    if (leaving.length === 0 && departed.length === 0) {
+      if (!releaseSwitch) await log('info', 'No service of a profile turned off is running; nothing to remove.');
       return;
     }
+    releaseSwitch?.beforeRemoval();
     for (const service of leaving) {
-      await log('info', `Stopping and removing ${service} (profile turned off). Its data is kept.`);
+      await log('info', releaseSwitch
+        ? `Stopping and removing ${service} (no selected profile runs it in this release). Its data is kept.`
+        : `Stopping and removing ${service} (profile turned off). Its data is kept.`);
       const rm = await this.dockerService.composeRemoveService(composeDir, projectName, service, widest);
       if (!rm.success) {
         throw new Error(`Could not stop and remove ${service} for the disabled profile: ${rm.output}`);
+      }
+    }
+    for (const service of departed) {
+      await log('info', `Stopping and removing ${service} (the previous release ran it for a selected profile; this release no longer has it). Its data is kept.`);
+      const rm = await this.dockerService.removeServiceContainers(projectName, service);
+      if (!rm.success) {
+        throw new Error(`Could not stop and remove ${service}, which this release no longer has: ${rm.output}`);
       }
     }
   }
@@ -5738,6 +5900,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // The grants go back with the pointer, BEFORE the restored release is
       // re-rendered below: its deploy-time gate must judge it by its own grants.
       const grantOutcome = this.revertPromoteGrants(deployment, payload.revertGrants, failed, failedVersion);
+      // And the profile selection the promote re-resolved (#711).
+      restoreSwitchedProfiles(deployment, payload, previous);
       this.deployments.set(deployment.id, deployment);
       await this.persistDeployment(deployment);
       if (grantOutcome) await logBoth(grantOutcome.level, grantOutcome.message);
@@ -6764,6 +6928,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     } else {
       try {
         await this.promoteRelease(deployment.id, target);
+        // An interrupted rollback re-resolved the selection for the release it
+        // moved to (#711); going back to the running release takes it back.
+        if (payload && restoreSwitchedProfiles(deployment, payload, target)) {
+          this.deployments.set(deployment.id, deployment);
+          await this.persistDeployment(deployment);
+        }
         const facts = await this.readReleaseFacts(deployment.id, target);
         await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
         const restored = this.requireDeployment(deployment.id);
@@ -8783,6 +8953,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Cooperative cancellation: bail out before recreating containers (the
         // irreversible step) if the job was cancelled during the long pull.
         if (ctx.isCancelled()) throw new JobCancelledError();
+
+        // A promote or rollback re-resolved the profile selection (#711): with
+        // the new release's images present, take out what the previous release
+        // ran for a profile that this one no longer runs. Containers are
+        // touched from the first removal on, so a promote is not reverted after it.
+        const profileSwitch = releaseProfileSwitchOf(ctx.payload);
+        if (profileSwitch && (action === 'deploy' || action === 'rollback')) {
+          await this.removeDeselectedProfileServices(deployment, profileSwitch.previousProfiles, composeDir, logBoth, {
+            previousCompose: composeServiceProfiles(await this.readReleaseCompose(deploymentId, profileSwitch.fromReleaseId)),
+            beforeRemoval: () => { reachedUp = true; },
+          });
+        }
 
         // Restore-on-install (spec 007, research R8): between the pull and the
         // final `composeUp` — the cheaper failure (a bad pull) happens first,
