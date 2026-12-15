@@ -20,6 +20,16 @@ Hola is a single-host, single-operator platform. Every operation an operator run
 - a full disk makes an image pull hang forever while holding one of only two job slots (#573); superseded images accumulate without bound (#413);
 - replacement-host recovery has never been demonstrated end to end, and restoring the backup provider itself is circular (#499).
 
+## Clarifications
+
+### Session 2026-12-15
+
+- Q: When every backup participant is busy, should prepare fail or complete with all participants skipped? → A: Complete with all participants skipped; the job log names each, and finalize returns `ok: false`.
+- Q: Which service states should the post-boot health check treat as needing a restart? → A: `unhealthy`, `restarting`, and exited with a non-zero code; a clean `Exited (0)` is a finished one-shot and is left alone.
+- Q: Which lifecycle jobs mark a participant "disturbed" during an open prepare? → A: Any lifecycle job for that deployment that started after the prepare opened.
+- Q: What is the minimum retained-release count when image retention is enabled? → A: 2 (the active release and the rollback target); smaller values are raised to 2.
+- Q: Which filesystems does disk preflight check? → A: The Hola data directory and the apps bind root (the two Hola can see and write).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - An upgrade or install to a version that does not exist is refused and changes nothing (Priority: P1)
@@ -51,7 +61,7 @@ A backup provider (Backrest) calls prepare while an operator is upgrading `wiki`
 **Acceptance Scenarios**:
 
 1. **Given** apps A and B accept `backup@1` and A has a lifecycle job in flight, **When** the provider runs prepare, **Then** B's pre-hook runs, A's never runs, the prepare job log names A as skipped (busy), and finalize returns `ok: false` with A reported as skipped.
-2. **Given** a prepare job is executing A's pre-hook, **When** the operator uninstalls A, **Then** the uninstall is refused with `DEPLOYMENT_BUSY` (or waits for the hook to finish); the two never run concurrently.
+2. **Given** a prepare job is executing A's pre-hook, **When** the operator uninstalls A, **Then** the uninstall is refused with `DEPLOYMENT_BUSY`; once the hook has finished it may proceed. The two never run concurrently.
 3. **Given** a prepare whose second of three pre-hooks fails, **When** the job ends, **Then** it fails, the first two participations' post-hooks run (cleanup of started work only), the third never starts, and no prepare is recorded as open.
 4. **Given** an open prepare, **When** the server crashes during finalize's post-hooks and restarts, **Then** the prepare is still recorded open and the next expiry check (armed again at startup) runs cleanup; nothing is recorded closed until its post-hooks completed.
 5. **Given** an expiry has begun running post-hooks, **When** the provider's finalize arrives, **Then** the post-hooks are not run a second time and finalize returns the expiry's results; and when finalize has begun, a firing expiry does nothing.
@@ -138,7 +148,7 @@ When the original host is lost, the operator follows one runbook to bring a fres
 - Startup reconciliation runs while Docker is still starting: the deployment rests at `error` with retry advice; the post-boot health check, which runs later, does not restart a deployment in `error`.
 - Disk preflight cannot read free space (the path is missing or the call fails): the preflight reports `unverifiable` in the job log and does not block (it is a guard against a known failure, not a new hard dependency) — the bounded pull still fails the job if the disk is genuinely full.
 - Image retention cannot determine an image's references (a manifest is unreadable): that deployment is skipped for this pass.
-- A snapshot archive exists from before this change with 0644 permissions: permissions are tightened on the next capture's directory only; existing archives are tightened when retention next touches the directory listing (documented; not a migration).
+- A snapshot archive exists from before this change with 0644 permissions: the next capture's retention pass tightens every surviving snapshot directory to 0700 and archive to 0600 (best effort, logged on failure).
 
 ## Requirements *(mandatory)*
 
@@ -158,7 +168,7 @@ When the original host is lost, the operator follows one runbook to bring a fres
 - **FR-011**: The broker MUST never hold more than one deployment lock at a time (deadlock freedom by construction).
 - **FR-012**: Finalize and prepare-expiry MUST run each participant's post-hook while holding its lock, waiting at most a bounded time (default 60 s, configurable); a participant not reached within the bound MUST be reported (`ok: false`, reason `busy`).
 - **FR-013**: Finalize MUST return `ok: false` whenever any participation was skipped at prepare, not reached at finalize, removed, disturbed, or its post-hook failed; each such participation MUST carry its reason.
-- **FR-014**: The broker MUST record, for an open prepare, the participations that ran and those skipped, and finalize MUST report as `disturbed` any participant on which a lifecycle job started after the prepare opened.
+- **FR-014**: The broker MUST record, for an open prepare, the participations that ran and those skipped, and finalize MUST report as `disturbed` any participant on which any lifecycle job started after the prepare opened. A prepare whose participants are all busy completes (no pre-hook ran) and its finalize reports `ok: false`.
 - **FR-015**: Exactly one of finalize or expiry MUST own the post-hooks of an open prepare (claimed in-process before any asynchronous step); the other MUST NOT run them. A finalize arriving while expiry owns the run MUST return the expiry's results.
 - **FR-016**: The persisted open-prepare marker MUST be cleared only after the owner's post-hooks have completed, so a crash mid-cleanup leaves the prepare open for the next expiry check.
 - **FR-017**: On startup, an open prepare MUST have its expiry re-armed for the remaining time (immediately if already past).
@@ -173,14 +183,14 @@ When the original host is lost, the operator follows one runbook to bring a fres
 - **FR-030**: At rehydration, a deployment persisted with a transient status (`installing`, `updating`) and no queued job MUST be reconciled from Docker: any container of the project running → `running`/`active`; containers present but none running → `stopped`/`stopped`; no containers → `error`/`failed` with reason "interrupted by a server restart"; Docker unreachable → `error`/`failed` with reason telling the operator to retry once Docker is available.
 - **FR-031**: Each reconciliation MUST be written to the deployment log naming the observed state and the resulting status.
 - **FR-032**: A deployment with a queued job for it at rehydration MUST NOT be reconciled (the job settles it).
-- **FR-033**: After startup, once per process and after a configurable grace delay (default 180 s), the server MUST check each deployment recorded `running` and enqueue at most one `restart` job for any whose project has an unhealthy, exited or restarting non-one-shot service; deployments that are busy, stopped or in error MUST be skipped. The check MUST be disable-able (`HOLA_BOOT_HEAL=off`).
+- **FR-033**: After startup, once per process and after a configurable grace delay (default 180 s), the server MUST check each deployment recorded `running` and enqueue at most one `restart` job for any whose project has an unhealthy, exited or restarting non-one-shot service; deployments that are busy, stopped or in error MUST be skipped. "Needs restart" means a service reported `unhealthy`, `restarting`, or exited with a non-zero code; a service that exited 0 is a finished one-shot and does not count. The check MUST be disable-able (`HOLA_BOOT_HEAL=off`).
 
 **Full disk, bounded processes, queue recovery, retention (task 10)**
 
 - **FR-040**: The job queue MUST enforce a per-job wall-clock deadline (default 2 h, `HOLA_JOB_DEADLINE_MS`): on expiry the job is marked failed with a deadline reason and its concurrency slot is released; its deployment lock is released only when the executor settles; a late settle MUST NOT overwrite the failure.
 - **FR-041**: The image pull MUST settle on child process exit (draining output for a bounded grace), not on stdio close, and on timeout MUST escalate SIGTERM → SIGKILL and settle as failed with the captured output.
-- **FR-042**: Before an image pull and before a pre-upgrade snapshot, the server MUST check free space on the Hola data and apps filesystems against a configurable minimum (default 2048 MB, `HOLA_MIN_FREE_DISK_MB`, `0` disables) and refuse with `INSUFFICIENT_DISK`; an unreadable measurement MUST be logged as unverifiable and not block.
-- **FR-043**: Image retention MUST be opt-in (`HOLA_IMAGE_KEEP_RELEASES`, unset = disabled). When enabled, after a successful deploy it MUST remove only images referenced solely by this deployment's releases older than the newest N, never images of the active release, the rollback target, or any other deployment's retained releases, and never with force.
+- **FR-042**: Before an image pull and before a pre-upgrade snapshot, the server MUST check free space on the filesystems holding the Hola data directory and the apps bind root against a configurable minimum (default 2048 MB, `HOLA_MIN_FREE_DISK_MB`, `0` disables) and refuse with `INSUFFICIENT_DISK` (a failed job before the pull; a 422 refusal at promote, before anything moves); an unreadable measurement MUST be logged as unverifiable and not block.
+- **FR-043**: Image retention MUST be opt-in (`HOLA_IMAGE_KEEP_RELEASES`, unset = disabled). When enabled, after a successful deploy it MUST remove only images referenced solely by this deployment's releases older than the newest N (N below 2 is raised to 2), never images of the active release, the rollback target, or any other deployment's retained releases, and never with force.
 
 **Replacement-host disaster recovery (task 11)**
 
