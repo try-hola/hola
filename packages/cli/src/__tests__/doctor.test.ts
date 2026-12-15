@@ -2,7 +2,7 @@
 // catalog, redaction of everything printed and exported, and the export's
 // review-then-confirm rules.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, statSync, writeFileSync, existsSync } from 'fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -211,6 +211,23 @@ describe('hola doctor', () => {
       expect(existsSync(file)).toBe(false);
       expect(err.join('\n')).toContain('Aborted.');
       expect(process.exitCode).toBe(1);
+    });
+
+    it('--force replaces the file itself: never writes through a symlink or under the old mode (review of spec 016)', async () => {
+      const target = join(dir, 'elsewhere.txt');
+      writeFileSync(target, 'not yours');
+      const link = join(dir, 'link.json');
+      symlinkSync(target, link);
+      await runDoctor({ export: link, yes: true, force: true }, { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() });
+      expect(readFileSync(target, 'utf8')).toBe('not yours');
+      expect(lstatSync(link).isSymbolicLink()).toBe(false);
+      expect(statSync(link).mode & 0o777).toBe(0o600);
+
+      const loose = join(dir, 'loose.json');
+      writeFileSync(loose, 'old', { mode: 0o644 });
+      await runDoctor({ export: loose, yes: true, force: true }, { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() });
+      expect(statSync(loose).mode & 0o777).toBe(0o600);
+      expect(JSON.parse(readFileSync(loose, 'utf8')).kind).toBe('hola-support-bundle');
     });
 
     it('refuses to overwrite without --force', async () => {

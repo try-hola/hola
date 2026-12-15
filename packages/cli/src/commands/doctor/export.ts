@@ -91,7 +91,8 @@ export interface WriteBundleOptions {
  */
 export async function writeSupportBundle(bundle: SupportBundle, opts: WriteBundleOptions): Promise<void> {
   const out = opts.out ?? ((l: string) => console.error(l));
-  const exists = await fs.stat(opts.file).then(() => true, () => false);
+  // lstat: a dangling symlink still occupies the name.
+  const exists = await fs.lstat(opts.file).then(() => true, () => false);
   if (exists && !opts.force) {
     throw new ExportRefused(`${opts.file} already exists; pass --force to overwrite it`);
   }
@@ -108,8 +109,12 @@ export async function writeSupportBundle(bundle: SupportBundle, opts: WriteBundl
     prompter: opts.prompter,
     isTTY: opts.isTTY,
   });
-  // `wx` unless forced: never clobber a file that appeared after the check.
-  await fs.writeFile(opts.file, text, { mode: 0o600, flag: opts.force ? 'w' : 'wx' });
+  // A forced overwrite removes the old entry first: writing into an existing
+  // file keeps its mode (often 0644) while the bundle is written, and would
+  // follow a symlink to wherever it points. Then always create exclusively, so
+  // a file that appeared after the check is never clobbered.
+  if (exists) await fs.rm(opts.file, { force: true });
+  await fs.writeFile(opts.file, text, { mode: 0o600, flag: 'wx' });
   await fs.chmod(opts.file, 0o600);
   out(`Wrote ${opts.file} (mode 600).`);
 }
