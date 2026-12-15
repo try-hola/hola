@@ -3,6 +3,8 @@
 - **Status:** Accepted (November 2026, spec 010 — opt-in private Tailscale ingress). The
   Tailscale-side behaviour it depends on is **not yet verified on a real tailnet**; see
   "Open validation".
+- **Note (2026-12-15, spec 018):** still **experimental**. As of this date, no real-tailnet
+  run is on record, and public documentation labels the feature experimental everywhere.
 - **Context:** Every Hola app is reached at `<app>.<HOLA_BASE_DOMAIN>` through one shared
   Traefik on one shared address. Constitution Principle I (v1.0.0) said all app traffic
   enters through Traefik. A growing case does not fit: a **non-human client that should reach

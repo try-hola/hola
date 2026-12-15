@@ -1,0 +1,101 @@
+# Extending Hola
+
+This guide covers the ways to extend Hola: add your own catalog, package your own app,
+integrate apps through capability contracts, and drive Hola from scripts through the CLI,
+SDK or HTTP API. It describes the code on `main` as of 2026-12-15. That code is merged but
+not tagged; the latest tagged stable release is `cli-v0.10.0`.
+
+**Stability:** Hola is in public beta. None of the interfaces below has a compatibility
+promise yet. The proposed policy is in [release/POLICY.md](release/POLICY.md#breaking-changes);
+the owner has not yet approved it.
+
+## Apps are OCI bundles described by a manifest
+
+A catalog app is a **bundle**: a Docker Compose file plus a `manifest.json`, published as an
+OCI artifact in a container registry. The manifest declares the app's parameters, its
+routing, its single sign-on integration (`auth`), the capability contracts it provides or
+accepts, any elevated grants it needs, and the oldest Hola version it runs on
+(`minHolaVersion`).
+
+- **Manifest reference and the authoring guide** live in the catalog repository:
+  [manifest reference](https://github.com/try-hola/apps/blob/main/docs/contributing/manifest-reference.md),
+  [contributor quickstart](https://github.com/try-hola/apps/blob/main/docs/contributing/quickstart.md),
+  [review checklist](https://github.com/try-hola/apps/blob/main/docs/contributing/review-checklist.md).
+- **Compose rules.** Hola validates every Compose file against a policy, and checks it again
+  at deploy time. It refuses host ports, host namespaces, host devices, added capabilities,
+  and `env_file`/`extends`/`volumes_from`. Image tags must be pinned. Bind mounts must be
+  literal paths under `${HOLA_APP_DATA}`. A `privileged` service must be declared as an
+  elevated grant that the operator consents to
+  ([ARCHITECTURE.md](ARCHITECTURE.md#deployment-lifecycle), [security model](security/threat-model.md)).
+- **Version floors.** See [ARCHITECTURE.md → Platform compatibility](ARCHITECTURE.md#platform-compatibility-minholaversion).
+
+## Install from your own catalog, or by reference
+
+```bash
+# Add a catalog source (its catalog.json uses the same shape as the official one)
+hola source add myorg --url https://example.com/hola-apps/catalog.json --allow-registry 'ghcr.io/myorg/*'
+hola source list
+hola catalog
+
+# Or install one bundle directly by its OCI reference
+hola install ghcr.io/myorg/hola-apps/myapp:1.0.0
+```
+
+Each source has an allowlist of the registries its bundles may come from. A source added
+without `--allow-registry` refuses every install
+([OPERATIONS.md](OPERATIONS.md#fixing-ref_not_allowed-after-the-fact)). Private registries
+need a stored credential (`hola registry-cred add`, then `--registry` and `--cred` on
+`source add`).
+
+**Signatures.** Hola's own catalog has a built-in trust root. **A custom source has none**:
+its bundles are `unverifiable` until you configure `HOLA_SIGNATURE_TRUST_*`
+([OPERATIONS.md → Bundle signature verification](OPERATIONS.md#bundle-signature-verification)).
+Under the default policy, `optional`, unverified bundles still install, with a warning.
+
+## Capability contracts: how apps integrate
+
+Apps integrate with each other only through **capability contracts** that the server
+defines: `auth@1`, `backup@1`, `restore@1`, `push@1` and `container-logs@1`. An app declares
+that it **provides** a contract or **accepts** one. The operator consents at install time to
+any privilege a provider role brings.
+
+- Design and rules: [ADR 0004](adr/0004-capability-contracts.md), plus
+  [ADR 0006](adr/0006-restore-staging-grant.md) for `restore@1`.
+- Contracts are **server-defined, not open**
+  ([ADR 0004 §3](adr/0004-capability-contracts.md#3-the-server-owns-a-contract-registry-contracts-are-server-defined-not-open)).
+  A new contract needs a change to the Hola server; a manifest cannot invent one.
+- The registry feed that dashboards use: [ADR 0002](adr/0002-cross-app-integration.md).
+
+## Drive Hola from scripts
+
+**CLI.** `hola --help` lists every command. Add `--help` to any command to see its options.
+Many commands accept `--json` for machine-readable output. The CLI reads `HOLA_API_URL` and
+`HOLA_TOKEN`, or the file `hola credentials` saved.
+
+**HTTP API.** The server publishes an OpenAPI description at `/api/openapi.json` on your
+dashboard origin. Its interactive `/docs` and `/redoc` pages are served by the server
+container but are not reachable through the dashboard origin, which forwards only `/api/`
+to the server (`packages/web/nginx.conf`). Authenticate with
+`Authorization: Bearer <admin key>` or `X-API-Key: <admin key>`. Always send the key as a
+header: a cookie-authenticated mutation from outside the dashboard is refused
+([OPERATIONS.md → Dashboard session security](OPERATIONS.md#dashboard-session-security)).
+
+**TypeScript SDK.** `@hola/sdk` ([packages/sdk](../packages/sdk/README.md)) is a typed
+client that shares its types with the server. It is a **workspace package, not published to
+npm** (`"private": true`). Use it from a checkout of this repository.
+
+**Pushing data into an app.** `hola app data push` copies a local directory into a data
+directory that an app declares as pushable
+([OPERATIONS.md → Pushing bulk data into an app](OPERATIONS.md#pushing-bulk-data-into-an-app)).
+
+## MCP: what exists and what does not
+
+- **What exists:** some catalog apps run their own MCP server. Hola routes it like any other
+  app endpoint. Two examples are Hindsight (`/mcp/<bank>/` on the app's address) and
+  Omnigraph. See their manifests in the catalog repository, and the worked example in
+  [TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md#worked-example-an-agent-calling-omnigraphs-mcp-endpoint)
+  (Tailscale is **experimental**).
+- **What does not exist:** a platform-level MCP endpoint that aggregates every app's tools.
+  That is spec 002, a **draft with no implementation**. Hola does not ship it.
+- `docs/MCP_VM_TESTING.md` is about the maintainers' own test tooling (an MCP server for
+  driving Proxmox VMs). It is not a Hola feature.

@@ -1,0 +1,69 @@
+# Changelog
+
+All notable changes to Hola are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are the `cli-v*` release
+tags ([release policy](docs/release/POLICY.md), proposed). Full notes for every tag are on
+the [releases page](https://github.com/try-hola/hola/releases).
+
+## Unreleased
+
+Merged to `main` but **not in any release tag yet** (as of 2026-12-15). Every item is
+described in its spec under `specs/`. A feature listed here is not "released" until a tag
+contains it.
+
+### Added
+
+- **Release evidence and qualification** (spec 011): the readiness ledger
+  ([LEDGER.md](docs/release/LEDGER.md)), baseline, governance checks and qualification
+  tooling in `packages/release`.
+- **App isolation and consented grants** (spec 012): a network per app, with the reverse
+  proxy as the only shared member (`HOLA_APP_NETWORK_ISOLATION`, ADR 0008 still Proposed);
+  `privileged` declared as an elevated grant that needs operator consent; opaque, revocable
+  browser sessions with login throttling.
+- **Signed artifacts** (spec 013): `SHA256SUMS` signed with keyless Sigstore;
+  `hola bootstrap` and `cli-install.sh` verify it; bundle signature verdicts; an image scan
+  in CI ([ARTIFACT_TRUST.md](docs/release/ARTIFACT_TRUST.md)).
+- **Safe lifecycle and disaster recovery** (spec 014): backup and lifecycle work serialized
+  per deployment, and a replacement-host recovery procedure
+  ([DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md); the VM drill has not been run).
+- **Compatibility and ingress** (spec 015): `minHolaVersion` floors, named installs, the
+  scoped large-upload lane, and Tailscale ingress validation work. Tailscale is
+  **experimental**.
+- **Onboarding and operations** (spec 016): [Getting started](docs/GETTING_STARTED.md),
+  `hola doctor` (with a redacted support bundle), `hola refresh`, and bootstrap preflight
+  checks of memory, disk and ports.
+- **Catalog qualification** (spec 017): qualification levels for official catalog apps, and
+  contributor documentation in the catalog repository.
+- **Release documentation** (spec 018): [quickstart](docs/quickstart.md),
+  [host support matrix](docs/host-support.md),
+  [operator handbook](docs/operator-handbook.md),
+  [security model](docs/security/threat-model.md),
+  [extension guide](docs/extending.md), this changelog, and a documentation check
+  (`bun run --cwd packages/release docs check`).
+
+### Changed
+
+- The admin-key dashboard cookie now holds an opaque session token instead of the key
+  (spec 012). Existing browser sessions are signed out once.
+
+### Security
+
+- The September 2026 review findings F01–F16 are fixed and covered by hermetic regression
+  tests ([september-findings.md](docs/security/september-findings.md)). They have not been
+  re-verified on a real host against this candidate.
+
+## 0.11.0 pre-releases (`cli-v0.11.0-rc.1` to `cli-v0.11.0-rc.18`)
+
+Pre-releases up to 2026-11-30. They include release channels, restore-on-install, the
+restore provider, Tailscale ingress (**experimental**) and the September 2026 security
+fixes. Spec 002 (MCP aggregation) is a draft with no implementation, so it is in no
+release. See each tag's notes on the [releases page](https://github.com/try-hola/hola/releases).
+
+## 0.10.0 (`cli-v0.10.0`), 2026-08-16
+
+### Added
+
+- `hola app data push`: push a local directory into a data directory that an app declares
+  as pushable ([#410](https://github.com/try-hola/hola/issues/410)).
+
+Earlier releases: see the [releases page](https://github.com/try-hola/hola/releases).

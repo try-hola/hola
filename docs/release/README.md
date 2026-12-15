@@ -63,12 +63,40 @@ checks and reviews, force-push protection, secret scanning, push protection, Dep
 alerts, private vulnerability reporting, and the community files (CODEOWNERS,
 SECURITY.md, CONTRIBUTING.md, code of conduct, dependency-update config), plus two
 supply-chain controls from spec 013: every workflow action pinned to a commit SHA
-(`actions-pinned`) and a read-only default workflow token (`default-token-read-only`). Each control
+(`actions-pinned`) and a read-only default workflow token (`default-token-read-only`). Spec 018
+added three more: issue and pull-request templates (`issue-templates`), the organization's
+two-factor requirement (`org-2fa`) and a support statement (`support-policy`). Each control
 comes back `present`, `absent` or `unverifiable` (for example, a 403 the token cannot
 see through). It changes nothing in either repository. It needs `gh` authenticated with
 read access to the repository settings; with less, controls come back `unverifiable`,
 and each one is a blocker on ledger task 38. The Hangar-side governance run is not
 performed by this tool and is recorded as its own blocker.
+
+## Check the public documentation
+
+```bash
+bun run --cwd packages/release docs check          # exit 0 = no issues; 1 = issues; 2 = usage
+bun run --cwd packages/release docs check --json
+```
+
+This checks the public documents listed in `packages/release/src/docs/check.ts`. It looks
+at four things:
+
+- **Links and anchors:** every relative link and `#anchor` must resolve, using GitHub's
+  heading-slug rules.
+- **Commands:** every `hola <command>` in inline code or a shell block must be a command
+  registered in `packages/cli/src/index.ts`.
+- **Tailscale:** every mention of Tailscale must say "experimental" in the same paragraph,
+  list item or table row.
+- **MCP:** no sentence may claim platform MCP aggregation is shipped unless it also says it
+  is not.
+
+Historical documents (`docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`, the PRD, the ADRs) and
+`docs/GETTING_STARTED.md` are checked for links only. External `https://` links are listed but never fetched, so the
+check stays hermetic. `packages/release/src/__tests__/docs-check.test.ts` runs the check over
+the committed documents, so it runs in `bun run test`. The governance results and the owner
+checklist are in [GOVERNANCE.md](GOVERNANCE.md), and the September findings record is in
+[`docs/security/september-findings.md`](../security/september-findings.md).
 
 ## Artifact trust (signing, verification, GHCR)
 

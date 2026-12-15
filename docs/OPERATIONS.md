@@ -23,6 +23,10 @@ downloads a release bundle with `curl` and `tar`).
 curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/install.sh | sh
 ```
 
+> This is the **from-source** path: it builds the `main` branch on the host, and no signed
+> release artifact covers it. For a verified, version-pinned install, use `hola bootstrap`
+> ([Getting started](GETTING_STARTED.md)). *(Note added 2026-12-15, spec 018.)*
+
 This clones Hola (to `$HOLA_HOME`, default `/opt/hola` — created with `sudo` +
 `chown` to your user when needed), prompts for the domain settings (or reads
 `HOLA_DOMAIN` / `HOLA_BASE_DOMAIN` / `LETSENCRYPT_EMAIL` from the environment),
@@ -540,8 +544,10 @@ and **Hola's API authentication is not on that request path**. Setting
   domain as optional and leave it blank unless you type one (hola#546).
 
 Rotate the credential by editing `TRAEFIK_DASHBOARD_PASSWORD` in `.env` and
-restarting the `server` container (it hashes the password and re-emits
-`core.yml` at startup). The plaintext never reaches the file Traefik reads.
+running `docker compose up -d server` in the install directory (`/opt/hola` by
+default); a plain `docker restart` does not re-read `.env`. The server hashes the
+password and re-emits `core.yml` at startup. The plaintext never reaches the file
+Traefik reads.
 
 ### Base-domain redirect
 
@@ -687,8 +693,15 @@ docker run --rm -v hola-data:/data -v "$PWD":/backup alpine \
   tar czf /backup/hola-data-$(date +%F).tgz -C /data .
 ```
 
-> Scheduled/automatic backups and restore orchestration through the UI are
-> **roadmap**; today backup/restore is the manual volume snapshot above.
+> **Three different things are called "backup" (corrected 2026-12-15, spec 018).**
+> (1) **The platform itself**, meaning the `hola-data` volume, `.env` and certificates, is
+> backed up by the **manual** snapshot above, plus the automatic pre-upgrade snapshot
+> `hola update` takes. (2) **App data** is backed up through a backup provider app
+> (Backrest), and apps are restored with restore-on-install. Both are **implemented**; see
+> [App backups and coverage](#app-backups-and-coverage) and
+> [Restore-on-install](#restore-on-install) below. (3) **Scheduled platform backups, and
+> restoring the platform from the dashboard**, are **roadmap**: not implemented. The
+> [operator handbook](operator-handbook.md#backup) summarises all three.
 
 ### Pre-upgrade snapshots and data-aware rollback
 
@@ -1266,4 +1279,5 @@ Common cases:
 The server mounts `/var/run/docker.sock` to run `docker compose` for
 deployments. **This grants control of the host's Docker engine (effectively root
 on the host).** Run Hola only on a host you trust, keep the admin API key secret,
-and never expose the API without auth.
+and never expose the API without auth. The full security model, including what Hola trusts
+and its known limits, is in [security/threat-model.md](security/threat-model.md).

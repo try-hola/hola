@@ -2,6 +2,10 @@
 
 - **Status:** Proposed (September 2026); amended September 2026 (spec 005) to add §7, the
   operator model (enrolment, track, Join/Leave, `ALREADY_INSTALLED`).
+- **Note (2026-12-15, spec 018):** the decision is **implemented** (`hola channel`,
+  `hola settings prerelease`, the dashboard's channel controls) and has shipped in
+  `cli-v0.11.0` pre-releases, but its status is still Proposed. Ratifying it, or recording
+  why not, is the owner's decision. This note does not change the status.
 - **Context:** There is no supported path to run a pre-release version of a catalog app.
   Every bundle pins one version; the only way to try an upstream release candidate today is
   to edit and publish the catalog repository, which ships it to every operator. #428 proposes

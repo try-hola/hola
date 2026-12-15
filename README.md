@@ -15,10 +15,23 @@ draft → validate → finalize → deploy → manage — through real Docker Co
 orchestration and Traefik routing, with state that survives restarts. Some
 features remain on the roadmap (see [What Hola Does](#what-hola-does)).
 
+**Release status (2026-12-15):** public beta. The latest stable release is `cli-v0.10.0`,
+and the latest pre-release is `cli-v0.11.0-rc.18`. Work merged to `main` since then is not in
+any release tag yet; see [CHANGELOG.md](CHANGELOG.md).
+
+**New here? Start with the [quickstart](docs/quickstart.md).**
+
 ## Install the CLI
 
-Install the `hola` command with one line (downloads the prebuilt binary for your
-platform from the latest release; builds from source with Bun if none is published):
+Install the `hola` command with one line. It downloads the prebuilt binary for your
+platform from the latest release, and checks it against the release's `SHA256SUMS` (and, when
+`cosign` is installed, that file's signature). It builds from source only if you pass
+`--from-source`.
+
+> **Until the first signed release exists** ([#652](https://github.com/try-hola/hola/issues/652)),
+> no published release carries `SHA256SUMS`, so the installer stops and names
+> `HOLA_ALLOW_UNSIGNED=1` as the way to install an unverified release
+> ([#695](https://github.com/try-hola/hola/issues/695)).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh | sh
@@ -39,7 +52,13 @@ existing one (`HOLA_API_URL` + `HOLA_TOKEN`). See
 [CLI on another machine](#cli-on-another-machine) for details.
 
 Available documentation:
+- **Quickstart (one page):** [`docs/quickstart.md`](docs/quickstart.md)
 - **Getting started (first install, requirements, LAN-only TLS, first app):** [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md)
+- Operator handbook (update, backup, restore, migrate, rotate credentials, uninstall): [`docs/operator-handbook.md`](docs/operator-handbook.md)
+- Host support matrix (tested vs. untested): [`docs/host-support.md`](docs/host-support.md)
+- Security model: [`docs/security/threat-model.md`](docs/security/threat-model.md) · reporting: [`SECURITY.md`](SECURITY.md)
+- Extending Hola (custom catalogs, manifests, contracts, API): [`docs/extending.md`](docs/extending.md)
+- Release and support policy (proposed): [`docs/release/POLICY.md`](docs/release/POLICY.md) · [`CHANGELOG.md`](CHANGELOG.md) · help: [`SUPPORT.md`](SUPPORT.md)
 - Architecture overview: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Operations guide (install, deploy, recover): [`docs/OPERATIONS.md`](docs/OPERATIONS.md)
 - Authentication ADR: [`docs/adr/0001-authentication.md`](docs/adr/0001-authentication.md)
@@ -61,12 +80,23 @@ Hola streamlines self‑hosted app deployments for home lab hobbyists, tinkerers
 - Traefik-based routing for deployed apps (no host-port publishing)
 - Health, logs (live job/log streaming), and status views
 - Durable state: drafts, deployments, releases, and routing survive restarts
-- Control-plane authentication via an admin API key (see the auth ADR)
+- Single sign-on through a bundled Authentik, on by default. It covers the dashboard and
+  each app, which signs in through native OIDC, Traefik forward-auth or LDAP, depending on
+  what the app supports. The CLI and API use the admin API key (see the auth ADR).
+- App backups through a backup provider app (Backrest) with a coverage view;
+  restore-on-install; pre-upgrade snapshots with data-aware rollback
+- Per-app release channels (stable or pre-release)
+- Release signing and verification in `hola bootstrap` and the CLI installer (on `main`;
+  no published release is signed yet, [#652](https://github.com/try-hola/hola/issues/652))
+- Private Tailscale ingress (**experimental**: not yet verified on a real tailnet)
 
 **Roadmap (not yet implemented):**
 - Notifications for updates/errors/backups
-- Scheduled backups and UI-driven restores
-- Application SSO via an external identity provider (Traefik forward-auth)
+- Scheduled platform backups, and restoring the whole platform from the dashboard. Backing
+  up the platform itself is a manual procedure today; see the
+  [operator handbook](docs/operator-handbook.md#backup).
+- A platform-wide MCP endpoint that aggregates apps' tools (spec 002, a draft with no
+  implementation). Some catalog apps serve their own MCP endpoint.
 
 Non-goals (see full PRD for details):
 - Not a hosted SaaS; focuses on local/self-hosted environments
@@ -94,7 +124,7 @@ Key entry points:
 - Web app shell: [`packages/web/src/App.tsx`](packages/web/src/App.tsx)
 - Server entry: [`packages/server/src/server.ts`](packages/server/src/server.ts)
 - Shared types: [`packages/shared/src/index.ts`](packages/shared/src/index.ts)
-- CLI entry: [`packages/cli/src/index.tsx`](packages/cli/src/index.tsx)
+- CLI entry: [`packages/cli/src/index.ts`](packages/cli/src/index.ts)
 - SDK entry: [`packages/sdk/src/index.ts`](packages/sdk/src/index.ts)
 
 ## Packages Index
@@ -102,7 +132,7 @@ Key entry points:
 - **@hola/web**: React + TypeScript SPA dashboard for managing deployments, jobs/logs, catalog, and settings. See `packages/web` → [README](packages/web/README.md).
 - **@hola/server**: Bun-based HTTP API implementing the shared contract, health/readiness, SSE streams, and docs at `/docs`/`/redoc`. See `packages/server` → [README](packages/server/README.md).
 - **@hola/shared**: Centralized API route constants and TypeScript models used across server, web, CLI, and SDK. See `packages/shared` → [README](packages/shared/README.md).
-- **@hola/cli**: Developer-focused React + Ink CLI for common workflows (deployments, drafts, logs). See `packages/cli` → [README](packages/cli/README.md).
+- **@hola/cli**: The `hola` command: set up a host over SSH, browse the catalog, install and manage apps. See `packages/cli` → [README](packages/cli/README.md).
 - **@hola/sdk**: Lightweight typed client for programmatic access to the Hola API (Node/scripts/integrations). See `packages/sdk` → [README](packages/sdk/README.md).
 - **@hola/compose**: Docker Compose stack wiring Traefik, web, and server for local or single-host setups. See `packages/compose` → [README](packages/compose/README.md).
 
@@ -127,6 +157,11 @@ Server (Bun):
 - Base path: `/api`
 
 ## Install (production, single host)
+
+> **Prefer `hola bootstrap`.** It installs a version-pinned release, and verifies its
+> signature once signed releases exist ([#652](https://github.com/try-hola/hola/issues/652));
+> see [Getting started](docs/GETTING_STARTED.md). The `install.sh` below is the **from-source**
+> path: it builds `main` on the host, and no signed release artifact covers it.
 
 Run the server on a host with **Docker + Docker Compose v2 + git** (images build from
 source — no registry needed). One command:
@@ -154,8 +189,8 @@ origin (`https://<HOLA_DOMAIN>`); the server port is not published directly.
 
 ### CLI on another machine
 
-Install the `hola` command with one line (downloads a prebuilt binary, or builds one with
-Bun if no release is published yet):
+Install the `hola` command with one line (it downloads a prebuilt binary; see
+[Install the CLI](#install-the-cli) about verification):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh | sh

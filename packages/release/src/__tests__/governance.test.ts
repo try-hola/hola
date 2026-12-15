@@ -316,3 +316,72 @@ describe('supply-chain controls (spec 013)', () => {
     expect(f.observed).toBe('HTTP 403 (needs admin access)');
   });
 });
+
+describe('community and organization controls (spec 018)', () => {
+  /** Wraps the base stub with the issue-template directory, the PR template and the org endpoint. */
+  function community(o: { dir?: GhResponse; pr?: number; org?: GhResponse; ownerType?: string; support?: string[] }): { run: GhRunner; calls: string[][] } {
+    const calls: string[][] = [];
+    const { run: base } = stub({
+      admin: true,
+      protection: protectedBody,
+      repoExtra: o.ownerType ? { owner: { type: o.ownerType } } : {},
+      files: o.support ?? [],
+    });
+    const run: GhRunner = async (args) => {
+      calls.push(args);
+      const path = args[3]!;
+      if (path === 'repos/o/r/contents/.github/ISSUE_TEMPLATE') return o.dir ?? { status: 404, body: null };
+      if (path === 'repos/o/r/contents/.github/PULL_REQUEST_TEMPLATE.md') return { status: o.pr ?? 404, body: {} };
+      if (path === 'orgs/o') return o.org ?? { status: 403, body: null };
+      return base(args);
+    };
+    return { run, calls };
+  }
+  const tplDir = (names: string[]): GhResponse => ({ status: 200, body: names.map((name) => ({ type: 'file', name, path: `.github/ISSUE_TEMPLATE/${name}` })) });
+
+  test('control order puts the new controls before hangar-run', () => {
+    expect(CONTROL_IDS.slice(-4)).toEqual(['issue-templates', 'org-2fa', 'support-policy', 'hangar-run']);
+  });
+
+  test('issue-templates: templates present, config-only absent, missing dir absent, error unverifiable', async () => {
+    const present = byId((await probeRepo(community({ dir: tplDir(['bug_report.yml', 'config.yml', 'feature_request.yml']), pr: 200 }).run, 'o/r')).controls);
+    expect(present['issue-templates']).toMatchObject({ outcome: 'present', observed: 'bug_report.yml, feature_request.yml; pull-request template: .github/PULL_REQUEST_TEMPLATE.md' });
+    const configOnly = byId((await probeRepo(community({ dir: tplDir(['config.yml']) }).run, 'o/r')).controls);
+    expect(configOnly['issue-templates']!.outcome).toBe('absent');
+    const missing = byId((await probeRepo(community({}).run, 'o/r')).controls);
+    expect(missing['issue-templates']).toMatchObject({ outcome: 'absent', observed: 'no .github/ISSUE_TEMPLATE directory; no pull-request template' });
+    const err = byId((await probeRepo(community({ dir: { status: 500, body: null } }).run, 'o/r')).controls);
+    expect(err['issue-templates']!.outcome).toBe('unverifiable');
+  });
+
+  test('org-2fa: true present, false absent, hidden field or 403 unverifiable, user owner unverifiable', async () => {
+    const on = byId((await probeRepo(community({ org: { status: 200, body: { login: 'o', two_factor_requirement_enabled: true } } }).run, 'o/r')).controls);
+    expect(on['org-2fa']!.outcome).toBe('present');
+    const off = byId((await probeRepo(community({ org: { status: 200, body: { two_factor_requirement_enabled: false } } }).run, 'o/r')).controls);
+    expect(off['org-2fa']!.outcome).toBe('absent');
+    const hidden = byId((await probeRepo(community({ org: { status: 200, body: { login: 'o' } } }).run, 'o/r')).controls);
+    expect(hidden['org-2fa']!.outcome).toBe('unverifiable');
+    expect(hidden['org-2fa']!.note).toContain('Require two-factor authentication');
+    const forbidden = byId((await probeRepo(community({}).run, 'o/r')).controls);
+    expect(forbidden['org-2fa']).toMatchObject({ outcome: 'unverifiable', observed: 'HTTP 403 (needs organization owner access)' });
+    const { run, calls } = community({ ownerType: 'User', org: { status: 200, body: { two_factor_requirement_enabled: true } } });
+    const user = byId((await probeRepo(run, 'o/r')).controls);
+    expect(user['org-2fa']!.outcome).toBe('unverifiable');
+    expect(calls.some((a) => a[3] === 'orgs/o')).toBe(false);
+  });
+
+  test('support-policy: any recognised location present, none absent', async () => {
+    const found = byId((await probeRepo(community({ support: ['.github/SUPPORT.md'] }).run, 'o/r')).controls);
+    expect(found['support-policy']).toMatchObject({ outcome: 'present', observed: '.github/SUPPORT.md' });
+    const none = byId((await probeRepo(community({}).run, 'o/r')).controls);
+    expect(none['support-policy']).toMatchObject({ outcome: 'absent', observed: 'no SUPPORT.md' });
+  });
+
+  test('the new probes are GETs', async () => {
+    const { run, calls } = community({ dir: tplDir(['bug_report.yml']), org: { status: 200, body: {} } });
+    await probeRepo(run, 'o/r');
+    const newPaths = calls.filter((a) => /ISSUE_TEMPLATE|PULL_REQUEST_TEMPLATE|^orgs\/|SUPPORT\.md/.test(a[3]!));
+    expect(newPaths.length).toBeGreaterThanOrEqual(5);
+    for (const a of newPaths) expect(a.slice(0, 3)).toEqual(['api', '-X', 'GET']);
+  });
+});
