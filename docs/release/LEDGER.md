@@ -8,9 +8,9 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | Status | Tasks | Gates |
 | --- | --- | --- |
-| Not started | 6 | 10 |
-| In progress | 21 | 2 |
-| In review | 18 | 0 |
+| Not started | 2 | 10 |
+| In progress | 22 | 2 |
+| In review | 21 | 0 |
 | Verified | 0 | 0 |
 | Deferred | 0 | 0 |
 
@@ -86,11 +86,11 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 40 | Refresh positioning around consolidated and integrated home lab rather than a Compose wrapper; update September announcement. | TBD | Not started | 09 | G11 | - | 0 | 0 |
+| 40 | Refresh positioning around consolidated and integrated home lab rather than a Compose wrapper; update September announcement. | TBD | In review | 09 | G11 | - | 2 | 2 |
 | 41 | Finish minimal public website with release-specific install CTA, features, documentation, GitHub links and catalog preview generated from official catalog. | TBD | Not started | 09 | G11 | - | 0 | 0 |
-| 42 | Create sanitized current screenshots, architecture diagram, short install GIF, 2–3 minute workflow demo, social assets and announcement copy. | TBD | Not started | 09 | G11 | - | 0 | 0 |
-| 43 | Prepare article series: introduction, one front door, capability contracts, upgrade safety, agents/private MCP (conditional), app contribution. | TBD | Not started | 09 | - | - | 0 | 0 |
-| 44 | Establish GitHub Discussions or a documented community channel, support and moderation workflow; defer Discord until demand. | TBD | Not started | 09 | G12 | - | 0 | 0 |
+| 42 | Create sanitized current screenshots, architecture diagram, short install GIF, 2–3 minute workflow demo, social assets and announcement copy. | TBD | In progress | 09 | G11 | [hola#698](https://github.com/try-hola/hola/issues/698) | 4 | 3 |
+| 43 | Prepare article series: introduction, one front door, capability contracts, upgrade safety, agents/private MCP (conditional), app contribution. | TBD | In review | 09 | - | [hola#593](https://github.com/try-hola/hola/issues/593) | 1 | 2 |
+| 44 | Establish GitHub Discussions or a documented community channel, support and moderation workflow; defer Discord until demand. | TBD | In review | 09 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375), [hola#699](https://github.com/try-hola/hola/issues/699) | 2 | 2 |
 | 45 | Invitation-only preview with about 5–10 users across hardware/experience; observe unaided installation, collect feedback, fix blockers, requalify before announcing. | TBD | Not started | 10 | G01, G10 | - | 0 | 0 |
 
 ## Gates
@@ -569,6 +569,52 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - hola#694
 - Blocker (open) since 2026-12-15: 4 public-content audit findings await owner triage (any rotation or redaction is the owner's decision; no history rewrite without approval). Removable by: Owner triages the private findings referenced by hola#694.
 - Blocker (open) since 2026-12-15: Issue and pull-request comments, Actions logs and published image layers were not covered by the audit. Removable by: A follow-up audit of those surfaces by someone with access.
+
+#### Task 40: Refresh positioning around consolidated and integrated home lab rather than a Compose wrapper; update September announcement.
+
+- Evidence `pass` at `31dbfe4` on 2026-12-15: `bun run --cwd packages/release launch claims check` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - Launch claims registry (docs/launch/claims.json, rendered as docs/launch/CLAIMS.md, spec 019): 49 claims and 9 cut claims, every source path, heading and URL resolves, every capability and process claim rests on a ledger entry that is not Not started or Deferred. Positions Hola as a single-host integrated platform in public beta with its limits stated, not a Compose wrapper.
+- Evidence `pass` at `31dbfe4` on 2026-12-15: `bun run --cwd packages/release launch drafts <private drafts directory>` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - The announcement and the introduction (private drafts, not in the repository) cite only registered claims, quote current ledger statuses and pass the sanitization rules. The September announcement is superseded by them.
+- Blocker (open) since 2026-12-15: No release has passed qualification, so the announcement cannot yet describe a qualified product (gate G11). Removable by: A QUALIFIED report is committed for the release the announcement names (gate G02).
+- Blocker (open) since 2026-12-15: The owner has not reviewed or approved the announcement and introduction drafts. Removable by: Owner review of the private drafts; re-run the drafts validation on the day they are published.
+
+#### Task 41: Finish minimal public website with release-specific install CTA, features, documentation, GitHub links and catalog preview generated from official catalog.
+
+- Notes: Split to prompt 09 (website). Prompt 09a (spec 019) covers tasks 40, 42, 43 and 44 and writes no site code. Launch material refers to the landing page only through the HOLA_LANDING_URL placeholder, defined once in docs/launch/claims.json with no value until this task decides the site and its host.
+
+#### Task 42: Create sanitized current screenshots, architecture diagram, short install GIF, 2–3 minute workflow demo, social assets and announcement copy.
+
+- Evidence `pass` at `31dbfe4` on 2026-12-15: `bash bin/vm-capture.selftest.sh` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - Capture tooling bin/vm-capture + bin/lib/capture.mjs (spec 019) verified offline: every refusal path (inexact tag, tag not on origin, no committed QUALIFIED report, no test CA, missing Proxmox variables, missing tools) exits 3 before any VM; a dry run writes every output and runs the real sanitization; a failing scan exits 1 and marks the output UNSANITIZED; the known-secrets file stays outside the output and is removed. Tooling only: no capture.
+- Evidence `pass` at `31dbfe4` on 2026-12-15: `bin/vm-capture --release cli-v0.11.0-rc.18 --dry-run` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - Dry run: harness rehearsal with faked VM, CLI, browser and ffmpeg steps; launch sanitize PASS over its output. A dry run is never evidence of a capture.
+- Evidence `blocked` at `31dbfe4` on 2026-12-15: `bin/vm-capture --release <qualified tag>` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - The real capture (screenshots, install GIF, 2-3 minute demo) did not run: no release is qualified, there is no Proxmox host or test CA in this environment, and the CLI refuses unsigned releases (hola#652, hola#695).
+  - hola#698
+- Evidence `pass` at `31dbfe4` on 2026-12-15: `packages/release/src/__tests__/launch-diagram.test.ts (bun run test)` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - Text architecture diagram docs/architecture-diagram.md: every node has a legend row whose term appears in docs/ARCHITECTURE.md, and ARCHITECTURE.md links it.
+- Blocker (open) since 2026-12-15: No capture has run: no release is qualified (gate G02), and no release is signed (hola#652). Removable by: A committed QUALIFIED report for a signed release, then bin/vm-capture --release <that tag> exits 0 with SANITIZE.txt PASS (hola#698).
+- Blocker (open) since 2026-12-15: Proxmox infrastructure and a test CA are not available to the authoring environment. Removable by: Owner-provided infrastructure (docs/release/README.md, Owner-provided infrastructure).
+- Blocker (open) since 2026-12-15: Frame review and social assets are not done; the scan cannot read text drawn inside images. Removable by: A person reviews every captured frame and makes the social assets from reviewed media (hola#698).
+
+#### Task 43: Prepare article series: introduction, one front door, capability contracts, upgrade safety, agents/private MCP (conditional), app contribution.
+
+- Evidence `pass` at `31dbfe4` on 2026-12-15: `bun run --cwd packages/release launch drafts <private drafts directory>` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - Six article drafts (introduction, one front door, capability contracts, upgrades, agents and private MCP, packaging) and a six-part series plan, kept private: every claim identifier is registered and not cut, each claims table matches its text and the current ledger, no unlisted hosts, no sanitization findings. The agents and private MCP part is marked contingent on the real-tailnet validation.
+  - hola#593
+- Blocker (open) since 2026-12-15: The agents and private MCP article is contingent: private Tailscale ingress has never been verified on a real tailnet. Removable by: The real-tailnet validation passes (hola#593); until then the series runs with five parts.
+- Blocker (open) since 2026-12-15: The series depends on a qualified, signed release and on owner review of the drafts. Removable by: Gate G02 passes, hola#652 ships a signed release, and the owner approves each draft after re-running the drafts validation.
+
+#### Task 44: Establish GitHub Discussions or a documented community channel, support and moderation workflow; defer Discord until demand.
+
+- Evidence `pass` at `31dbfe4` on 2026-12-15: `bun run --cwd packages/release test (launch-community.test.ts) and docs check` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - Community entry point (spec 019): GitHub Discussions categories help, requests, showcase and announcements with one form each in .github/DISCUSSION_TEMPLATE/, docs/community/discussions.md (category plan, owner steps) and docs/community/guidelines.md (help, requests, showcase, contributing, moderation including vulnerabilities posted in public). Security stays private through SECURITY.md; no Discord or other chat prerequisite (Discord deferred). SUPPORT.md, CONTRIBUTING.md and the issue chooser point to it.
+- Evidence `pass` at `31dbfe4` on 2026-12-15: `gh api repos/try-hola/hola --jq .has_discussions` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
+  - Discussions is enabled on try-hola/hola. The categories themselves could not be listed or created (no GraphQL access and no settings access from this environment).
+  - hola#699
+- Blocker (open) since 2026-12-15: The four Discussions categories with the committed slugs do not exist yet, so the forms do not apply. Removable by: Owner creates the categories (docs/community/discussions.md, owner steps) and checks each form (hola#699).
+- Blocker (open) since 2026-12-15: Private vulnerability reporting is disabled, so the documented private route is the "Security contact request" fallback. Removable by: Owner enables private vulnerability reporting (hola#375, ledger task 38).
 
 #### Gate G02
 

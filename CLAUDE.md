@@ -908,9 +908,10 @@ Full guide: `docs/MCP_VM_TESTING.md`.
   checks their links, anchors, `hola` commands and the Tailscale/MCP claim rules; the
   documents it checks are listed in `packages/release/src/docs/check.ts`. Never mark a
   real-host result passed from hermetic evidence (`docs/security/september-findings.md`).
+- `docs/launch/README.md` — launch claims registry, private drafts check, `bin/vm-capture` and the sanitization gate (spec 019).
 
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/018-release-docs-governance/plan.md`
+`specs/019-launch-assets-community/plan.md`
 <!-- SPECKIT END -->

@@ -1,0 +1,34 @@
+title: "[Announcement] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Maintainers only: releases, breaking changes and published security advisories.
+        Never announce an unfixed vulnerability; security reports follow
+        [SECURITY.md](https://github.com/try-hola/hola/blob/main/SECURITY.md).
+  - type: input
+    id: release
+    attributes:
+      label: Release or advisory
+      description: The exact release tag or advisory identifier this announcement is about.
+      placeholder: cli-vX.Y.Z
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What changed
+      description: The user-visible changes, breaking changes first, each with its upgrade step.
+    validations:
+      required: true
+  - type: input
+    id: notes
+    attributes:
+      label: Release notes or CHANGELOG link
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: Known limits
+      description: What does not work yet, and what is experimental.

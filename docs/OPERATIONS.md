@@ -950,7 +950,7 @@ provider first, then the apps — is in [DISASTER_RECOVERY.md](DISASTER_RECOVERY
 ### Container logs
 
 `container-logs@1` is a **provisioned** contract: a log collector app from the
-catalog (once one ships) can read every container's logs and enumerate
+catalog (Dozzle today) can read every container's logs and enumerate
 containers on the host — nothing else. The install wizard's consent step
 spells out what that means before you approve it: the collector can read
 whatever every installed app writes to its logs (which routinely includes

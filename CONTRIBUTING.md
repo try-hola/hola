@@ -128,6 +128,11 @@ re-enabled, it auto-reviews PRs and can be summoned on demand with an
 ## Getting help
 
 - Check existing docs and code for patterns.
-- Open an issue for larger discussions or design questions.
+- Ask questions in [GitHub Discussions](https://github.com/try-hola/hola/discussions)
+  (**Help**), and propose a larger change in **Requests** before you build it. Which category
+  is for what: [docs/community/discussions.md](docs/community/discussions.md); how to take part:
+  [docs/community/guidelines.md](docs/community/guidelines.md).
+- Never report a security vulnerability in a discussion, issue or pull request: see
+  [SECURITY.md](SECURITY.md).
 
 Thank you for contributing to Hola!

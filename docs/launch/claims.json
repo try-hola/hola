@@ -1,0 +1,820 @@
+{
+  "schemaVersion": 1,
+  "placeholders": {
+    "HOLA_LANDING_URL": {
+      "value": null,
+      "owner": "prompt 09",
+      "note": "The landing page address. Undecided: the site and its host are prompt 09's decision (readiness task 41). Launch material writes {{HOLA_LANDING_URL}} and nothing else for it."
+    }
+  },
+  "allowedUrlPrefixes": [
+    "https://github.com/try-hola/",
+    "https://raw.githubusercontent.com/try-hola/"
+  ],
+  "claims": [
+    {
+      "id": "HC-001",
+      "statement": "Hola runs on one host you control, as Docker containers, for one trusted operator; it is not multi-tenant.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/security/threat-model.md",
+          "anchor": "scope-and-assumptions"
+        }
+      ],
+      "ledger": "task:35"
+    },
+    {
+      "id": "HC-002",
+      "statement": "Hola runs its supported workflow end to end (catalog, draft, validate, finalize, deploy, manage) through real Docker Compose and Traefik routing, with state that survives restarts.",
+      "kind": "capability",
+      "qualifier": "the real-Docker release gate is still open",
+      "sources": [
+        {
+          "path": "README.md"
+        },
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "anchor": "deployment-lifecycle"
+        }
+      ],
+      "ledger": "task:13"
+    },
+    {
+      "id": "HC-003",
+      "statement": "Every app is reached through one front door: Traefik terminates TLS and routes each app at `<app>.<base domain>`; apps publish no host ports.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "anchor": "request-topology-production-stack"
+        }
+      ],
+      "ledger": "task:01"
+    },
+    {
+      "id": "HC-004",
+      "statement": "Traefik runs no Docker provider and mounts no Docker socket; only the Hola server holds the socket.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "anchor": "request-topology-production-stack"
+        }
+      ],
+      "ledger": "task:01"
+    },
+    {
+      "id": "HC-005",
+      "statement": "The dashboard and its API share one origin: the web container serves the dashboard and forwards `/api` to the server.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "anchor": "request-topology-production-stack"
+        }
+      ],
+      "ledger": "task:01"
+    },
+    {
+      "id": "HC-006",
+      "statement": "By default each app runs on its own Docker network and no app container joins the platform network (`HOLA_APP_NETWORK_ISOLATION=enforce`).",
+      "kind": "capability",
+      "qualifier": "on `main`, not in any release tag yet; ADR 0008 is Proposed and its real-host validation is outstanding",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "anchor": "request-topology-production-stack"
+        },
+        {
+          "path": "docs/adr/0008-app-network-isolation.md"
+        }
+      ],
+      "ledger": "task:01"
+    },
+    {
+      "id": "HC-007",
+      "statement": "Single sign-on through a bundled Authentik is on by default; it covers the dashboard and each app through native OIDC, Traefik forward-auth or LDAP, depending on what the app supports.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "README.md",
+          "anchor": "what-hola-does"
+        },
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "anchor": "authentication"
+        }
+      ],
+      "ledger": "task:21"
+    },
+    {
+      "id": "HC-008",
+      "statement": "The CLI and the HTTP API authenticate with the admin API key, sent as a header.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "anchor": "authentication"
+        },
+        {
+          "path": "docs/extending.md",
+          "anchor": "drive-hola-from-scripts"
+        }
+      ],
+      "ledger": "task:21"
+    },
+    {
+      "id": "HC-009",
+      "statement": "Hola validates every Compose file against a policy and again at deploy time: it refuses host ports, host namespaces, host devices and added capabilities, requires pinned image tags, and a privileged service needs the operator's consent.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/extending.md",
+          "anchor": "apps-are-oci-bundles-described-by-a-manifest"
+        }
+      ],
+      "ledger": "task:02"
+    },
+    {
+      "id": "HC-010",
+      "statement": "Apps integrate with each other only through capability contracts the server defines: `auth@1`, `backup@1`, `restore@1`, `push@1` and `container-logs@1`. An app declares that it provides or accepts one.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/extending.md",
+          "anchor": "capability-contracts-how-apps-integrate"
+        },
+        {
+          "path": "docs/adr/0004-capability-contracts.md"
+        }
+      ],
+      "ledger": "task:03"
+    },
+    {
+      "id": "HC-011",
+      "statement": "A manifest cannot invent a contract: a new contract needs a change to the Hola server.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/adr/0004-capability-contracts.md",
+          "anchor": "3-the-server-owns-a-contract-registry-contracts-are-server-defined-not-open"
+        }
+      ],
+      "ledger": "task:03"
+    },
+    {
+      "id": "HC-012",
+      "statement": "The operator consents at install time to any privilege a provider role brings (for example `hola install backrest --grant backup@1`).",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/extending.md",
+          "anchor": "capability-contracts-how-apps-integrate"
+        },
+        {
+          "path": "docs/adr/0004-capability-contracts.md",
+          "anchor": "4-privilege-attaches-to-the-provider-role-gated-by-operator-consent-at-install"
+        }
+      ],
+      "ledger": "task:03"
+    },
+    {
+      "id": "HC-013",
+      "statement": "App data is backed up through a backup provider app from the catalog (Backrest, which provides `backup@1`); the Backups page shows which apps are covered, and a new install can restore from it.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/operator-handbook.md",
+          "anchor": "backup"
+        },
+        {
+          "path": "docs/OPERATIONS.md",
+          "anchor": "app-backups-and-coverage"
+        },
+        {
+          "path": "docs/OPERATIONS.md",
+          "anchor": "restore-on-install"
+        }
+      ],
+      "ledger": "task:08"
+    },
+    {
+      "id": "HC-014",
+      "statement": "A log collector such as Dozzle reads every app's logs through `container-logs@1`, via a read-only, redacting Docker proxy that withholds environment variables, command lines, host paths and port bindings; it never touches the Docker socket.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/OPERATIONS.md",
+          "anchor": "container-logs"
+        },
+        {
+          "path": "docs/adr/0004-capability-contracts.md",
+          "anchor": "12-container-logs1-the-first-app-provided-provisioned-contract"
+        }
+      ],
+      "ledger": "task:04"
+    },
+    {
+      "id": "HC-015",
+      "statement": "Dozzle shows no CPU or memory graphs under Hola: container stats are outside the `container-logs@1` envelope (hola#547).",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/OPERATIONS.md",
+          "anchor": "container-logs"
+        },
+        {
+          "url": "https://github.com/try-hola/hola/issues/547"
+        }
+      ],
+      "ledger": "task:28"
+    },
+    {
+      "id": "HC-016",
+      "statement": "`hola update` updates the CLI and then the host, keeps `.env` and certificates, and first takes a pre-upgrade snapshot of `.env`, the certificate store and the platform data volume; app data is included only with `--backup-app-data`.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/operator-handbook.md",
+          "anchor": "update"
+        },
+        {
+          "path": "docs/OPERATIONS.md",
+          "anchor": "upgrade"
+        }
+      ],
+      "ledger": "task:07"
+    },
+    {
+      "id": "HC-017",
+      "statement": "An app upgrade can capture a pre-upgrade snapshot of the app's data, and `hola rollback <deployment> --restore-data` puts the data back as well as the containers.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/operator-handbook.md",
+          "anchor": "update"
+        },
+        {
+          "path": "docs/OPERATIONS.md",
+          "anchor": "pre-upgrade-snapshots-and-data-aware-rollback"
+        }
+      ],
+      "ledger": "task:07"
+    },
+    {
+      "id": "HC-018",
+      "statement": "A rollback across a one-way (data-migrating) upgrade is refused unless the operator chooses how to handle the data.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/OPERATIONS.md",
+          "anchor": "pre-upgrade-snapshots-and-data-aware-rollback"
+        }
+      ],
+      "ledger": "task:07"
+    },
+    {
+      "id": "HC-019",
+      "statement": "Each app follows a release channel (stable or pre-release), chosen per app.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "README.md",
+          "anchor": "what-hola-does"
+        },
+        {
+          "path": "docs/adr/0005-release-channels.md"
+        }
+      ],
+      "ledger": "task:15"
+    },
+    {
+      "id": "HC-020",
+      "statement": "A catalog app is an OCI bundle: a Compose file plus a `manifest.json` that declares parameters, routing, sign-on, contracts, elevated grants and the oldest Hola version it runs on (`minHolaVersion`).",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/extending.md",
+          "anchor": "apps-are-oci-bundles-described-by-a-manifest"
+        },
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "anchor": "platform-compatibility-minholaversion"
+        }
+      ],
+      "ledger": "task:36"
+    },
+    {
+      "id": "HC-021",
+      "statement": "You can add your own catalog source, limited to an allowlist of registries, or install one bundle directly by its OCI reference.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/extending.md",
+          "anchor": "install-from-your-own-catalog-or-by-reference"
+        }
+      ],
+      "ledger": "task:36"
+    },
+    {
+      "id": "HC-022",
+      "statement": "Hola's own catalog has a built-in signature trust root; a custom source has none until you configure one, and its unverified bundles install with a warning under the default policy.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/extending.md",
+          "anchor": "install-from-your-own-catalog-or-by-reference"
+        }
+      ],
+      "ledger": "task:36"
+    },
+    {
+      "id": "HC-023",
+      "statement": "The manifest reference, contributor quickstart and review checklist for packaging an app live in the catalog repository.",
+      "kind": "process",
+      "sources": [
+        {
+          "url": "https://github.com/try-hola/apps/blob/main/docs/contributing/manifest-reference.md"
+        },
+        {
+          "url": "https://github.com/try-hola/apps/blob/main/docs/contributing/quickstart.md"
+        },
+        {
+          "url": "https://github.com/try-hola/apps/blob/main/docs/contributing/review-checklist.md"
+        }
+      ],
+      "ledger": "task:30"
+    },
+    {
+      "id": "HC-024",
+      "statement": "The official catalog lists 22 apps.",
+      "kind": "capability",
+      "qualifier": "at try-hola/apps `2c055b9`",
+      "sources": [
+        {
+          "url": "https://github.com/try-hola/apps/blob/2c055b98f3f03cca6ca62926238e80c37f568d1f/catalog.json"
+        }
+      ],
+      "ledger": "task:26"
+    },
+    {
+      "id": "HC-025",
+      "statement": "No catalog app is qualified `verified` yet: 21 are assessed `community` and 1 `experimental`.",
+      "kind": "limit",
+      "qualifier": "at try-hola/apps `2c055b9`",
+      "sources": [
+        {
+          "url": "https://github.com/try-hola/apps/blob/2c055b98f3f03cca6ca62926238e80c37f568d1f/catalog.json"
+        }
+      ],
+      "ledger": "task:27"
+    },
+    {
+      "id": "HC-026",
+      "statement": "Some catalog apps serve their own MCP endpoint (for example Hindsight and Omnigraph), which Hola routes like any other app endpoint.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/extending.md",
+          "anchor": "mcp-what-exists-and-what-does-not"
+        }
+      ],
+      "ledger": "task:36"
+    },
+    {
+      "id": "HC-027",
+      "statement": "Hola does not ship a platform-wide MCP endpoint that aggregates apps' tools; that design (spec 002) is a draft with no implementation.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "README.md",
+          "anchor": "what-hola-does"
+        },
+        {
+          "path": "docs/extending.md",
+          "anchor": "mcp-what-exists-and-what-does-not"
+        }
+      ],
+      "ledger": null
+    },
+    {
+      "id": "HC-028",
+      "statement": "Private Tailscale ingress is experimental: it has never been verified on a real tailnet (hola#593).",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/TAILSCALE_INGRESS.md"
+        },
+        {
+          "url": "https://github.com/try-hola/hola/issues/593"
+        }
+      ],
+      "ledger": "task:14"
+    },
+    {
+      "id": "HC-029",
+      "statement": "With experimental Tailscale ingress, an opted-in app becomes its own Tailscale Service with its own private name, so a tailnet policy grant can name that app alone; it is off by default.",
+      "kind": "capability",
+      "qualifier": "experimental; never verified on a real tailnet",
+      "sources": [
+        {
+          "path": "docs/TAILSCALE_INGRESS.md",
+          "anchor": "what-it-is-and-is-not"
+        }
+      ],
+      "ledger": "task:14"
+    },
+    {
+      "id": "HC-030",
+      "statement": "Tailscale ingress is not authentication, and Hola does not manage your tailnet: it never defines Services, approves hosts or edits policy.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/TAILSCALE_INGRESS.md",
+          "anchor": "what-it-is-and-is-not"
+        }
+      ],
+      "ledger": "task:14"
+    },
+    {
+      "id": "HC-031",
+      "statement": "Hola has no notifications.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "README.md",
+          "anchor": "what-hola-does"
+        },
+        {
+          "path": "docs/quickstart.md",
+          "anchor": "what-hola-does-not-do-yet"
+        }
+      ],
+      "ledger": null
+    },
+    {
+      "id": "HC-032",
+      "statement": "Hola has no scheduled platform backups and no platform restore from the dashboard; backing up Hola itself is a manual procedure.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/operator-handbook.md",
+          "anchor": "backup"
+        }
+      ],
+      "ledger": null
+    },
+    {
+      "id": "HC-033",
+      "statement": "The full disaster-recovery drill on a VM has not been run.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/operator-handbook.md",
+          "anchor": "restore"
+        }
+      ],
+      "ledger": "task:11"
+    },
+    {
+      "id": "HC-034",
+      "statement": "Hola is a public beta: the latest stable release is `cli-v0.10.0` and the latest pre-release is `cli-v0.11.0-rc.18`; work merged to `main` since then is in no release tag.",
+      "kind": "limit",
+      "qualifier": "as of 2026-12-15",
+      "sources": [
+        {
+          "path": "README.md"
+        },
+        {
+          "path": "CHANGELOG.md"
+        }
+      ],
+      "ledger": "task:15"
+    },
+    {
+      "id": "HC-035",
+      "statement": "No release has passed qualification yet.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/release/README.md",
+          "anchor": "run-qualification-locally-and-in-ci"
+        }
+      ],
+      "ledger": "gate:G02"
+    },
+    {
+      "id": "HC-036",
+      "statement": "Release signing and verification exist in `hola bootstrap` and the CLI installer, but no published release is signed yet (hola#652), so the installer stops on unsigned releases (hola#695).",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "README.md",
+          "anchor": "install-the-cli"
+        },
+        {
+          "url": "https://github.com/try-hola/hola/issues/652"
+        },
+        {
+          "url": "https://github.com/try-hola/hola/issues/695"
+        },
+        {
+          "path": "docs/quickstart.md"
+        }
+      ],
+      "ledger": "task:05",
+      "qualifier": "on `main`; the CLIs in cli-v0.10.0 and cli-v0.11.0-rc.18 predate it, and their `hola bootstrap` verifies nothing"
+    },
+    {
+      "id": "HC-037",
+      "statement": "The CLI installs with one line, `curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh | sh`, and `hola bootstrap --host user@host` sets up a server over SSH.",
+      "kind": "capability",
+      "qualifier": "today it stops on every published release, none of which is signed, unless HOLA_ALLOW_UNSIGNED=1 is set (hola#695; see the signing limit)",
+      "sources": [
+        {
+          "path": "README.md",
+          "anchor": "install-the-cli"
+        },
+        {
+          "path": "docs/quickstart.md"
+        }
+      ],
+      "ledger": "task:16"
+    },
+    {
+      "id": "HC-038",
+      "statement": "A LAN-only install works without a public IP or port forwarding: DNS-01 (Route 53 or Cloudflare) issues a certificate every browser on the LAN trusts.",
+      "kind": "capability",
+      "sources": [
+        {
+          "path": "docs/GETTING_STARTED.md",
+          "anchor": "lan-only-without-a-public-ip-or-port-forwarding"
+        }
+      ],
+      "ledger": "task:17"
+    },
+    {
+      "id": "HC-039",
+      "statement": "The interfaces (CLI, API, manifest) carry no compatibility promise yet; the release and support policy is proposed and not yet approved.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/extending.md"
+        },
+        {
+          "path": "docs/release/POLICY.md"
+        }
+      ],
+      "ledger": "task:37"
+    },
+    {
+      "id": "HC-040",
+      "statement": "Tested server hosts are Ubuntu 24.04 x86_64 VMs; arm64 hosts are expected but untested, and Windows or macOS cannot be the server host.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/host-support.md",
+          "anchor": "the-server-host"
+        }
+      ],
+      "ledger": "task:33"
+    },
+    {
+      "id": "HC-041",
+      "statement": "`hola doctor` checks a host and names a fix for each problem; `hola doctor --export` writes a redacted support bundle.",
+      "kind": "capability",
+      "qualifier": "on `main`, not in any release tag yet",
+      "sources": [
+        {
+          "path": "SUPPORT.md",
+          "anchor": "before-you-ask"
+        }
+      ],
+      "ledger": "task:22"
+    },
+    {
+      "id": "HC-042",
+      "statement": "Anyone with root on the host or access to its Docker daemon controls Hola and every app on it; catalog apps are semi-trusted.",
+      "kind": "limit",
+      "sources": [
+        {
+          "path": "docs/security/threat-model.md",
+          "anchor": "scope-and-assumptions"
+        }
+      ],
+      "ledger": "task:35"
+    },
+    {
+      "id": "HC-043",
+      "statement": "Questions, requests, showcases and announcements live in GitHub Discussions; no Discord or other chat account is needed.",
+      "kind": "process",
+      "sources": [
+        {
+          "path": "docs/community/discussions.md"
+        },
+        {
+          "path": "SUPPORT.md"
+        }
+      ],
+      "ledger": "task:44"
+    },
+    {
+      "id": "HC-044",
+      "statement": "Vulnerabilities are never reported in public. Private vulnerability reporting is not enabled yet; until it is, a reporter opens an issue titled \"Security contact request\" with no details.",
+      "kind": "process",
+      "sources": [
+        {
+          "path": "SECURITY.md",
+          "anchor": "reporting-a-vulnerability"
+        },
+        {
+          "path": "docs/release/GOVERNANCE.md"
+        }
+      ],
+      "ledger": "task:38"
+    },
+    {
+      "id": "HC-045",
+      "statement": "Hola is maintained by a small team with no support contract and no guaranteed response times; the latest release and `main` are supported.",
+      "kind": "process",
+      "sources": [
+        {
+          "path": "SUPPORT.md"
+        },
+        {
+          "path": "docs/release/POLICY.md",
+          "anchor": "supported-versions"
+        }
+      ],
+      "ledger": "task:37"
+    },
+    {
+      "id": "HC-046",
+      "statement": "Contributions follow CONTRIBUTING.md; community conduct and moderation follow the community guidelines.",
+      "kind": "process",
+      "sources": [
+        {
+          "path": "CONTRIBUTING.md"
+        },
+        {
+          "path": "docs/community/guidelines.md"
+        }
+      ],
+      "ledger": "task:44"
+    },
+    {
+      "id": "HC-047",
+      "statement": "Readiness for launch is tracked in a public evidence ledger, where an unresolved verification is a blocker, never a pass.",
+      "kind": "process",
+      "sources": [
+        {
+          "path": "docs/release/README.md"
+        },
+        {
+          "path": "docs/release/LEDGER.md"
+        }
+      ],
+      "ledger": "task:31"
+    },
+    {
+      "id": "HC-048",
+      "statement": "Hola is open source under the GNU Affero General Public License v3.",
+      "kind": "process",
+      "sources": [
+        {
+          "path": "LICENSE"
+        },
+        {
+          "path": "README.md",
+          "anchor": "license"
+        }
+      ],
+      "ledger": "task:39"
+    },
+    {
+      "id": "HC-049",
+      "statement": "Launch screenshots, the install GIF and the demo are captured by `bin/vm-capture` from an exact qualified release tag on a disposable VM, and pass the sanitization check before use.",
+      "kind": "process",
+      "qualifier": "no capture has run yet: no release is qualified",
+      "sources": [
+        {
+          "path": "bin/vm-capture"
+        },
+        {
+          "path": "docs/launch/README.md"
+        }
+      ],
+      "ledger": "task:42"
+    },
+    {
+      "id": "HC-090",
+      "statement": "Install requires OrbStack (or only works there).",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "A historical wireframe. The Hola server runs on a Linux Docker host; see docs/host-support.md.",
+      "forbid": [
+        "OrbStack"
+      ]
+    },
+    {
+      "id": "HC-091",
+      "statement": "A `get.hola.sh` one-line installer.",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "Never existed. The installer is `cli-install.sh` in this repository.",
+      "forbid": [
+        "get.hola.sh"
+      ]
+    },
+    {
+      "id": "HC-092",
+      "statement": "A Hola backups screen where you set backup schedules.",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "Never shipped. Backups run through the Backrest app; the platform has no scheduled backups.",
+      "forbid": [
+        "backup schedule",
+        "schedule your backups",
+        "schedule backups"
+      ]
+    },
+    {
+      "id": "HC-093",
+      "statement": "A notifications centre.",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "Never shipped (see the no-notifications limit).",
+      "forbid": [
+        "notification centre",
+        "notification center",
+        "notifications centre",
+        "notifications center"
+      ]
+    },
+    {
+      "id": "HC-094",
+      "statement": "One-click install.",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "Installing takes the CLI, a bootstrap over SSH and an install wizard with checks; it is not one click.",
+      "forbid": [
+        "one-click",
+        "one click",
+        "1-click"
+      ]
+    },
+    {
+      "id": "HC-095",
+      "statement": "Single sign-on as a future \"next act\".",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "Outdated: single sign-on ships on `main` and is on by default.",
+      "forbid": [
+        "next act"
+      ]
+    },
+    {
+      "id": "HC-096",
+      "statement": "Capability contracts or release channels as \"design only\" or \"proposed\".",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "Outdated: both are implemented on `main`.",
+      "forbid": [
+        "design-only",
+        "design only"
+      ]
+    },
+    {
+      "id": "HC-097",
+      "statement": "A platform-wide MCP endpoint, gateway or hub, as shipped.",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "Not implemented (spec 002 is a draft); state the limit instead.",
+      "forbid": [
+        "MCP gateway",
+        "MCP hub"
+      ]
+    },
+    {
+      "id": "HC-098",
+      "statement": "Tailscale ingress as supported, stable or verified.",
+      "kind": "cut",
+      "sources": [],
+      "ledger": null,
+      "reason": "Experimental until the real-tailnet validation runs (hola#593).",
+      "forbid": [
+        "Tailscale is supported",
+        "supported Tailscale"
+      ]
+    }
+  ]
+}

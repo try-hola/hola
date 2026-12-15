@@ -98,6 +98,23 @@ the committed documents, so it runs in `bun run test`. The governance results an
 checklist are in [GOVERNANCE.md](GOVERNANCE.md), and the September findings record is in
 [`docs/security/september-findings.md`](../security/september-findings.md).
 
+## Launch assets
+
+```bash
+bun run --cwd packages/release launch claims check       # the claims registry and its rendered view
+bun run --cwd packages/release launch claims render      # rewrites docs/launch/CLAIMS.md
+bun run --cwd packages/release launch sanitize <paths>   # personal data, hostnames, keys, tokens
+bun run --cwd packages/release launch drafts <dir>       # private drafts, outside the repository
+```
+
+Every factual statement in the announcement, the articles and the media is a claim in
+`docs/launch/claims.json`, with a source and the ledger row behind it. Drafts and media
+are never committed. Captures run only on a `QUALIFIED` release pinned by its exact tag
+(`bin/vm-capture`), and nothing leaves the capture directory until the sanitization check
+passes. How it all fits together, and what the owner still has to do, is in
+[`docs/launch/README.md`](../launch/README.md); the community entry point is
+[`docs/community/discussions.md`](../community/discussions.md).
+
 ## Artifact trust (signing, verification, GHCR)
 
 [`ARTIFACT_TRUST.md`](ARTIFACT_TRUST.md) is the reference for what each release and catalog

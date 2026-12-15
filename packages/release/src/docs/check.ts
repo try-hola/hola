@@ -41,6 +41,10 @@ export const OWNED_DOCS: readonly string[] = Object.freeze([
   'docs/security/september-findings.md',
   'docs/release/POLICY.md',
   'docs/release/GOVERNANCE.md',
+  'docs/community/discussions.md',
+  'docs/community/guidelines.md',
+  'docs/launch/README.md',
+  'docs/architecture-diagram.md',
 ]);
 
 /** Edited documents whose history is kept: only links and anchors are checked. */
