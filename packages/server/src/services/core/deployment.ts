@@ -107,13 +107,17 @@ import { RestoreIndexStore } from './restore-index';
 import { requestsPrivilegeEscalation } from './manifest-security';
 import { resolveContainedDir, isStrictlyInside } from './path-containment';
 import { getHolaVersion } from './system-monitoring';
+import { assertReleaseComplete } from './release-guards';
+import { checkFreeSpace, type DiskCheck, type StatfsFn } from './disk-preflight';
+import { composeImages, imageKeepReleases, planImageRetention, type ReleaseImages } from './image-retention';
+import { TRANSIENT_STATUSES, decideReconciledStatus, selectBootHealTargets, bootHealEnabled, bootHealDelayMs, type ObservedProject, type BootHealCandidate } from './startup-reconcile';
 import { validateParams } from '@hola/shared/param-validate';
 
 import { getLogger } from '../../lib/logger';
 import { NotFoundError, ConflictError, ForbiddenError, ValidationError, DraftValidationError, ServiceError, assertValidChannelName } from '../../middleware/error-mapping';
 import { isOrderedVersion, oneWayBoundaries, pickDefaultRollbackTarget, type VersionedUpgrade } from './rollback-boundary';
 import { dirHasContents, fileSize, tarGzipDir, restoreTarGzInto, locateAppRootInTree, landDirInto } from './snapshot-fs';
-import { rm } from 'node:fs/promises';
+import { rm, chmod } from 'node:fs/promises';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
 import type { JobService, JobContext } from './jobs';
@@ -155,7 +159,7 @@ import {
 } from '@hola/shared/contracts';
 import type { ContractDefinition, ProviderGrantKind } from '@hola/shared/contracts';
 import { acceptorBlocksPresent, buildContractRollup } from './contracts';
-import { BackupBrokerStateStore, isPrepareExpired, prepareTimeoutMs } from './backup-broker-state';
+import { BackupBrokerStateStore, isPrepareExpired, prepareTimeoutMs, hookLockWaitMs, type BrokerParticipationRef } from './backup-broker-state';
 import { parse as parseYaml } from 'yaml';
 import type { ContractTokenService } from '../auth/contract-tokens';
 
@@ -1157,6 +1161,15 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   /**
+   * Free-space preflight on the filesystems holding Hola's data and the apps'
+   * data roots (spec 014 FR-042). Default: always enough — the in-memory
+   * service writes nothing to disk. RealDeploymentService measures.
+   */
+  protected async checkDiskSpace(): Promise<DiskCheck> {
+    return { ok: true, unverifiable: [] };
+  }
+
+  /**
    * Restore-on-install (spec 007): load the filesystem-derived parts of a
    * candidate description for ONE deployment — its parsed identity record (or
    * `null`), whether its data root holds app data, and whether it carries an
@@ -1588,6 +1601,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // Build the release from the finalized draft FIRST so an unfinalized draft
       // fails before any deployment directory or record is created (no partial state).
       const artifacts = await this.loadFinalizedArtifacts(request.draftId);
+      assertReleaseComplete(artifacts);
       // Mint a human-readable id from the app slug now that we know it.
       deploymentId = makeDeploymentId(artifacts?.manifest.appId ?? 'app');
       this.logger.info('Creating deployment from draft', {
@@ -1933,6 +1947,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     this.logger.info('Promoting new release onto deployment', { deploymentId, releaseId, draftId: request.draftId });
 
     const artifacts = await this.loadFinalizedArtifacts(request.draftId);
+    assertReleaseComplete(artifacts);
 
     // Upgrade skip-guard (#284 Phase 0): reject an illegal version jump — below a
     // `minFromVersion` floor or past a required `waypoint` — BEFORE building or
@@ -1986,30 +2001,47 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // app's `backup@1` preHooks in its live containers and tars its data root,
     // which must not interleave with a job doing the same (F10).
     const backupRequired = artifacts?.manifest.upgrade?.preUpgradeBackup === 'required';
-    if ((backupRequired || request.snapshot === true) && deployment.currentReleaseId) {
-      const currentReleaseId = deployment.currentReleaseId;
-      try {
-        await this.jobService.runExclusive(deploymentId, () =>
-          this.capturePreUpgradeSnapshot(deploymentId, currentReleaseId, deployment.version),
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        throw new ValidationError(
-          backupRequired
-            ? `Pre-upgrade snapshot failed and this upgrade requires one (preUpgradeBackup: required): ${msg}`
-            : `Pre-upgrade snapshot failed and one was requested (snapshot: true): ${msg}`,
-        );
+    const wantsSnapshot = (backupRequired || request.snapshot === true) && Boolean(deployment.currentReleaseId);
+
+    // Disk preflight (spec 014 FR-042, #573): a snapshot that fills the disk
+    // half-way is the worst outcome — refuse before anything is written.
+    if (wantsSnapshot) {
+      const space = await this.checkDiskSpace();
+      if (!space.ok) {
+        throw new ValidationError(`${space.message} The upgrade was not started; nothing changed.`, { code: 'INSUFFICIENT_DISK', path: space.path });
       }
     }
 
-    // Atomically switch the active release to the new one.
-    await this.promoteRelease(deploymentId, releaseId);
+    // Capture, pointer move and job creation happen under ONE hold of the
+    // deployment's lifecycle lock (spec 014 FR-019, #538). Before, only the
+    // capture was locked: a job dispatched between the capture and the pointer
+    // write could start on one release and finish on another. Now no job for
+    // this deployment can run while the pointer moves, and the job enqueued
+    // here is dispatched only after the lock is released.
+    const jobId = await this.jobService.runExclusive(deploymentId, async () => {
+      if (wantsSnapshot && deployment.currentReleaseId) {
+        const currentReleaseId = deployment.currentReleaseId;
+        try {
+          await this.capturePreUpgradeSnapshot(deploymentId, currentReleaseId, deployment.version);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new ValidationError(
+            backupRequired
+              ? `Pre-upgrade snapshot failed and this upgrade requires one (preUpgradeBackup: required): ${msg}`
+              : `Pre-upgrade snapshot failed and one was requested (snapshot: true): ${msg}`,
+          );
+        }
+      }
 
-    // Sync the deployment's catalog-derived display fields to the promoted
-    // release (see `syncReleaseDisplayFields`).
-    await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
+      // Atomically switch the active release to the new one.
+      await this.promoteRelease(deploymentId, releaseId);
 
-    const jobId = await this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart);
+      // Sync the deployment's catalog-derived display fields to the promoted
+      // release (see `syncReleaseDisplayFields`).
+      await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
+
+      return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart);
+    });
 
     return { deploymentId, releaseId, jobId };
   }
@@ -2547,33 +2579,38 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // when the job's recorded target is not the active release — is the second,
     // independent line: if this ordering is ever reverted, that turns the silent
     // wrong-release materialization into a failed job rather than a lie.
-    await this.promoteRelease(deploymentId, targetReleaseId);
+    // Pointer move, display sync and job creation under one hold of the
+    // deployment's lifecycle lock (spec 014 FR-019, #538), as in `promote`.
+    const job = await this.jobService.runExclusive(deploymentId, async () => {
+      await this.promoteRelease(deploymentId, targetReleaseId);
 
-    // The record now reports the release rolled back TO (#585), synced at the
-    // same point `promote` syncs it — see `syncReleaseDisplayFields` for why
-    // that is request time, not job success.
-    const targetFacts = await this.readReleaseFacts(deploymentId, targetReleaseId);
-    await this.syncReleaseDisplayFields(deploymentId, { version: targetFacts?.version, icon: targetFacts?.icon });
+      // The record now reports the release rolled back TO (#585), synced at the
+      // same point `promote` syncs it — see `syncReleaseDisplayFields` for why
+      // that is request time, not job success.
+      const targetFacts = await this.readReleaseFacts(deploymentId, targetReleaseId);
+      await this.syncReleaseDisplayFields(deploymentId, { version: targetFacts?.version, icon: targetFacts?.icon });
 
-    const job = await this.jobService.createJob({
-      type: 'start',
-      deploymentId,
-      payload: {
-        action: 'rollback',
-        targetReleaseId,
-        reason: request.reason,
-        // Data-aware rollback (#284 Phase 1): also restore the pre-upgrade app-data
-        // snapshot taken when this target was last active, so the old image isn't
-        // booted against a forward-migrated schema. Handled in runLifecycleJob.
-        restoreData: request.restoreData === true,
-      },
+      const created = await this.jobService.createJob({
+        type: 'start',
+        deploymentId,
+        payload: {
+          action: 'rollback',
+          targetReleaseId,
+          reason: request.reason,
+          // Data-aware rollback (#284 Phase 1): also restore the pre-upgrade app-data
+          // snapshot taken when this target was last active, so the old image isn't
+          // booted against a forward-migrated schema. Handled in runLifecycleJob.
+          restoreData: request.restoreData === true,
+        },
+      });
+
+      deployment.status = 'installing';
+      deployment.lifecycleState = 'releasing';
+      deployment.lastUpdated = new Date().toISOString();
+      this.deployments.set(deploymentId, deployment);
+      await this.persistDeployment(deployment);
+      return created;
     });
-
-    deployment.status = 'installing';
-    deployment.lifecycleState = 'releasing';
-    deployment.lastUpdated = new Date().toISOString();
-    this.deployments.set(deploymentId, deployment);
-    await this.persistDeployment(deployment);
 
     return {
       jobId: job.id,
@@ -2704,6 +2741,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * captured and fired deterministically instead of racing a wall-clock timer (hola#532).
    */
   public prepareExpiryScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
+  /** Schedules the once-per-boot health pass (spec 014 FR-033); overridable in tests. */
+  public bootHealScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
+  private bootHealScheduled = false;
 
   /** After-up hook tuning (overridable in tests to avoid real waits). */
   tsPollIntervalMs = 2000;
@@ -2718,6 +2758,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private readonly restoreIndex: RestoreIndexStore;
   /** Armed when a prepare completes; disarmed by finalize. */
   private prepareExpiryTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * The one in-process owner of an open prepare's post-hooks — a finalize or an
+   * expiry (spec 014 FR-015, hola#637). Claimed synchronously, before any await,
+   * so the other path sees it and awaits the owner's result instead of running
+   * the same post-hooks a second time.
+   */
+  private prepareOwner?: Promise<ContractBackupFinalizeResponse>;
 
   /** Post-deploy auth-setup retry tuning (overridable in tests to avoid real waits). */
   authSetupMaxAttempts = 18;
@@ -4593,6 +4640,102 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
+   * Opt-in image retention after a successful upgrade (spec 014 FR-043, #413).
+   * Disabled unless `HOLA_IMAGE_KEEP_RELEASES` is set; never fails the job.
+   */
+  private async applyImageRetention(
+    deployment: EnhancedDeploymentDetail,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    const keep = imageKeepReleases();
+    if (keep === undefined) return;
+    try {
+      const imagesOf = async (deploymentId: string, releaseId: string): Promise<string[]> => {
+        const path = `deployments/${deploymentId}/releases/${releaseId}/compose-override.yml`;
+        return (await this.storageService.fileExists(path)) ? composeImages(await this.storageService.readFileAsString(path)) : [];
+      };
+      const own: ReleaseImages[] = [];
+      const others = new Set<string>();
+      for (const release of this.releases.values()) {
+        const images = await imagesOf(release.deploymentId, release.id);
+        if (release.deploymentId === deployment.id) own.push({ releaseId: release.id, createdAt: release.createdAt, images });
+        else images.forEach((i) => others.add(i));
+      }
+      const plan = planImageRetention({
+        releases: own,
+        activeReleaseId: deployment.currentReleaseId,
+        rollbackReleaseId: deployment.previousReleaseId,
+        otherDeploymentImages: others,
+        keep,
+      });
+      for (const image of plan) {
+        const res = await this.dockerService.removeImage(image);
+        await logBoth(res.success ? 'info' : 'warn', res.success ? `Image retention: removed ${image}` : `Image retention: kept ${image} (${res.output.split('\n')[0]})`);
+      }
+    } catch (err) {
+      await logBoth('warn', `Image retention skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** `statfs` used by the disk preflight; replaceable in tests (spec 014 FR-042). */
+  diskStatfs?: StatfsFn;
+
+  protected override async checkDiskSpace(): Promise<DiskCheck> {
+    const result = await checkFreeSpace([this.storageService.resolveHolaPath(), this.appsBindRoot()], { statfs: this.diskStatfs });
+    if (result.ok) {
+      for (const u of result.unverifiable) {
+        this.logger.warn('Free disk space could not be measured; continuing', { path: u.path, error: u.error });
+      }
+    }
+    return result;
+  }
+
+  /**
+   * A promote's deploy job that failed BEFORE `up` touched any container
+   * (preflight, pull, cancellation) leaves the previous release's containers
+   * running — so the record must say so (spec 014 FR-003/SC-002, #562).
+   * Without this the deployment pointed at a release that never ran while the
+   * old one served traffic, and the version shown was a lie. The pointer and
+   * display fields go back to the previous release; the status follows what
+   * Docker reports. Best effort: a failure here is logged, and the job's own
+   * failure stands.
+   */
+  private async revertUnstartedPromote(
+    deployment: EnhancedDeploymentDetail,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    const previous = deployment.previousReleaseId;
+    const failed = deployment.currentReleaseId;
+    if (!previous || !failed || previous === failed || !this.releases.has(previous)) return;
+    try {
+      await this.promoteRelease(deployment.id, previous);
+      const facts = await this.readReleaseFacts(deployment.id, previous);
+      await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
+      // The failed job already rendered the NEW release into the runtime
+      // project; a later stop/uninstall works from that file, so render the
+      // restored release back before anything else touches the project.
+      const restored = this.requireDeployment(deployment.id);
+      const provisioned = await this.provisionAuth(restored);
+      await this.materializeCompose(restored, provisioned?.env ?? {}, logBoth);
+      let observed: ObservedProject;
+      try {
+        observed = { kind: 'containers', containers: await this.dockerService.composeHealth(this.projectName(deployment.id)) };
+      } catch (err) {
+        observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
+      }
+      const running = observed.kind === 'containers' && observed.containers.some((c) => c.state === 'running');
+      deployment.status = running ? 'running' : 'error';
+      deployment.lifecycleState = running ? 'active' : 'failed';
+      deployment.lastUpdated = new Date().toISOString();
+      this.deployments.set(deployment.id, deployment);
+      await this.persistDeployment(deployment);
+      await logBoth('warn', `The upgrade did not start any container; release ${previous}${facts?.version ? ` (${facts.version})` : ''} is active again${running ? ' and still running' : ''}.`);
+    } catch (err) {
+      await logBoth('error', `Could not restore the previous release as active: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
    * Absolute host base for the restore@1 provider's staging mount (spec 008,
    * FR-011-FR-013, FR-020) — mirrors `appsBindRoot()` exactly: env override,
    * hardcoded default, trailing slashes trimmed, no `mkdir`/`ensureDir` call
@@ -4828,7 +4971,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const snapshotId = `${stamp}-${fromReleaseId.slice(0, 8)}`;
     const relDir = `${this.snapshotsDir(deploymentId)}/${snapshotId}`;
-    await this.storageService.ensureDir(relDir);
+    // 0700: the archive below holds the app's data root, secrets included
+    // (spec 014 FR-022); `tarGzipDir` creates the archive itself 0600.
+    await this.storageService.ensureDir(this.snapshotsDir(deploymentId), 0o700);
+    await this.storageService.ensureDir(relDir, 0o700);
 
     let sizeBytes = 0;
     if (opts.appRoot) {
@@ -5230,11 +5376,23 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return { jobId: job.id, apps, participations };
   }
 
-  /** Job body for {@link prepareContractBackup}. Throws to fail the job. */
+  /**
+   * Job body for {@link prepareContractBackup}. Throws to fail the job.
+   *
+   * Lock discipline (spec 014 FR-010/FR-011, #539): each participation's
+   * preHook runs while holding THAT deployment's lifecycle lock, taken WITHOUT
+   * waiting. A deployment that is busy — mid-upgrade, mid-restore, being
+   * uninstalled — is skipped and reported, never waited on, and never dumped
+   * while its containers are being replaced. Exactly one deployment lock is
+   * held at a time and none is held while waiting, so the broker can never be
+   * part of a lock-order cycle.
+   */
   private async runContractBackupPrepare(ctx: JobContext): Promise<void> {
     const participants = (await this.backupParticipants()).filter((p) => p.preHook);
     const total = participants.length;
     const started: BackupParticipant[] = [];
+    const ran: BrokerParticipationRef[] = [];
+    const skipped: Array<BrokerParticipationRef & { reason: 'busy' | 'removed' }> = [];
     let failure: { deploymentId: string; participationId: string; output?: string } | undefined;
 
     for (const [index, part] of participants.entries()) {
@@ -5244,12 +5402,29 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // the started set before unwinding, exactly as the failure branch does
         // (FR-007). Otherwise cancelling mid-prepare strands a dump in every app
         // that already ran.
-        await this.runPostHooks(started, 'backup');
+        await this.runPostHooksLocked(started, 'backup');
         throw new JobCancelledError();
       }
-      const res = await this.runParticipationHook(part.deploymentId, part.preHook!, 'preHook', 'backup', part.participationId);
+      const ref = { deploymentId: part.deploymentId, participationId: part.participationId };
+      const attempt = await this.jobService.tryRunExclusive(part.deploymentId, 0, async () => {
+        // Re-checked under the lock: an uninstall that won the lock first is gone now.
+        if (!this.deployments.has(part.deploymentId)) return undefined;
+        return this.runParticipationHook(part.deploymentId, part.preHook!, 'preHook', 'backup', part.participationId);
+      });
+      if (!attempt.ran || attempt.value === undefined) {
+        const reason = attempt.ran ? 'removed' : 'busy';
+        skipped.push({ ...ref, reason });
+        await ctx.log(
+          'warn',
+          `backup preHook skipped: ${part.deploymentId}/${part.participationId}: ${reason === 'busy' ? 'a lifecycle operation holds this app (it is not dumped mid-change; the backup will report it)' : 'the app was removed'}`,
+        );
+        await ctx.setProgress(Math.round(((index + 1) / total) * 100));
+        continue;
+      }
+      const res = attempt.value;
       started.push(part);
       if (res.ok) {
+        ran.push(ref);
         await ctx.log('info', `backup preHook ok: ${part.deploymentId}/${part.participationId}`);
       } else {
         failure = { deploymentId: part.deploymentId, participationId: part.participationId, output: res.output };
@@ -5263,20 +5438,65 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     if (failure) {
       // Cleanup runs the postHook of every participation whose preHook was
-      // STARTED (succeeded or failed) — never one that never ran (FR-007).
-      // `started` is exactly that set, in the same forward order.
-      await this.runPostHooks(started, 'backup');
+      // STARTED (succeeded or failed) — never one that never ran (FR-007) —
+      // each under its own lock (spec 014 FR-018).
+      const cleanup = await this.runPostHooksLocked(started, 'backup');
+      const unclean = cleanup.filter((r) => !r.ok);
+      if (unclean.length > 0) {
+        await ctx.log('error', `backup cleanup incomplete for ${unclean.map((r) => `${r.deploymentId}/${r.participationId} (${r.reason})`).join(', ')}`);
+      }
       throw new Error(
         `backup preHook failed for 1 of ${total} participation(s): ${failure.deploymentId}/${failure.participationId}`,
       );
     }
 
-    await ctx.log('info', `All ${started.length} preHook(s) completed; safe to capture`);
+    if (skipped.length > 0) {
+      await ctx.log('warn', `${skipped.length} participation(s) skipped; this backup will be reported incomplete at finalize`);
+    }
+    await ctx.log('info', `All ${ran.length} preHook(s) completed; safe to capture`);
 
     // From here until finalize, every acceptor is holding a dump. Record that,
     // and arm the timeout ADR 0004 §6 requires — the provider is now the only
     // thing that can release them, and it may never come back.
-    await this.openPrepare(ctx.job.id);
+    await this.openPrepare(ctx.job.id, ran, skipped);
+  }
+
+  /**
+   * {@link runPostHooks}, each participation under its deployment's lifecycle
+   * lock, waiting at most `HOLA_BACKUP_HOOK_LOCK_WAIT_MS` per participant
+   * (spec 014 FR-012/FR-018). One lock at a time, never nested. A participant
+   * that is gone is `removed`; one whose lock was not had in time is `busy`;
+   * a failed hook is `hook-failed`. Never throws.
+   */
+  private async runPostHooksLocked(
+    parts: BackupParticipant[],
+    vocabulary: HookVocabulary,
+  ): Promise<ContractBackupFinalizeResponse['results']> {
+    const results: ContractBackupFinalizeResponse['results'] = [];
+    const waitMs = hookLockWaitMs();
+    for (const part of parts) {
+      if (!part.postHook) continue;
+      const base = { deploymentId: part.deploymentId, participationId: part.participationId };
+      let attempt: Awaited<ReturnType<JobService['tryRunExclusive']>> & { value?: ContractBackupFinalizeResponse['results'] };
+      try {
+        attempt = await this.jobService.tryRunExclusive(part.deploymentId, waitMs, async () => {
+          if (!this.deployments.has(part.deploymentId)) return undefined;
+          return this.runPostHooks([part], vocabulary);
+        });
+      } catch (err) {
+        results.push({ ...base, ok: false, reason: 'hook-failed', output: err instanceof Error ? err.message : String(err) });
+        continue;
+      }
+      if (!attempt.ran) {
+        this.logger.warn(`${vocabulary} postHook not run: the app stayed busy`, { ...base, waitMs });
+        results.push({ ...base, ok: false, reason: 'busy', output: `the app was busy for ${Math.round(waitMs / 1000)} s; its postHook did not run` });
+      } else if (attempt.value === undefined) {
+        results.push({ ...base, ok: false, reason: 'removed', output: 'the app was removed since the prepare' });
+      } else {
+        for (const r of attempt.value) results.push(r.ok ? r : { ...r, reason: 'hook-failed' });
+      }
+    }
+    return results;
   }
 
   /** {@inheritDoc DeploymentService.brokerActivity} */
@@ -5339,17 +5559,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * minutes, and starting the clock earlier would shorten the provider's capture
    * window by however long its own quiesce took.
    */
-  private async openPrepare(jobId?: string): Promise<void> {
+  private async openPrepare(
+    jobId?: string,
+    ran?: BrokerParticipationRef[],
+    skipped?: Array<BrokerParticipationRef & { reason: 'busy' | 'removed' }>,
+  ): Promise<void> {
     const now = new Date().toISOString();
     await this.brokerState.update((state) => ({
       ...state,
       lastPrepareAt: now,
       openSince: now,
       openJobId: jobId,
+      ran,
+      skipped,
     }));
+    this.armPrepareExpiry(prepareTimeoutMs());
+  }
 
+  /** (Re)arm the expiry timer for an open prepare to fire in `ms`. */
+  private armPrepareExpiry(ms: number): void {
     clearTimeout(this.prepareExpiryTimer);
-    const timeout = prepareTimeoutMs();
     this.prepareExpiryTimer = this.prepareExpiryScheduler(() => {
       void this.expireOpenPrepareIfStale('the provider never finalized').catch((err) => {
         this.logger.error(
@@ -5357,18 +5586,119 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           err instanceof Error ? err : new Error(String(err)),
         );
       });
-    }, timeout);
+    }, Math.max(0, ms));
     // A backup is not a reason to hold the process open at shutdown.
     this.prepareExpiryTimer.unref?.();
+  }
+
+  /**
+   * Startup reconciliation (spec 014 FR-030..FR-032, #542). A deployment
+   * persisted `installing`/`updating` whose job did not survive the restart
+   * (F11 fails orphaned running jobs; it cannot touch the deployment record)
+   * would otherwise show "installing" forever. Each one with no queued or
+   * running job is settled from what Docker reports — never guessed — and the
+   * decision is written to its deployment log.
+   */
+  private async reconcileInterruptedDeployments(): Promise<void> {
+    for (const deployment of this.deployments.values()) {
+      if (!TRANSIENT_STATUSES.has(deployment.status)) continue;
+      const jobs = await this.jobService.listJobs({ deploymentId: deployment.id });
+      if (jobs.some((j) => j.status === 'queued' || j.status === 'running')) continue; // the job settles it (FR-032)
+
+      let observed: ObservedProject;
+      try {
+        observed = { kind: 'containers', containers: await this.dockerService.composeHealth(this.projectName(deployment.id)) };
+      } catch (err) {
+        observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
+      }
+      const previous = deployment.status;
+      const decision = decideReconciledStatus(previous, observed);
+      deployment.status = decision.status;
+      deployment.lifecycleState = decision.lifecycleState;
+      deployment.lastUpdated = new Date().toISOString();
+      await this.persistDeployment(deployment);
+      this.logger.warn('Reconciled an interrupted deployment at startup', { deploymentId: deployment.id, previous, status: decision.status });
+      await this.loggingService
+        .logDeployment(deployment.id, decision.status === 'error' ? 'error' : 'warn', `Startup reconciliation: ${decision.reason}`)
+        .catch(() => undefined);
+    }
+  }
+
+  /** Arm the once-per-process boot health pass (FR-033). */
+  private scheduleBootHealthPass(): void {
+    if (this.bootHealScheduled || !bootHealEnabled()) return;
+    this.bootHealScheduled = true;
+    const timer = this.bootHealScheduler(() => {
+      void this.bootHealthPass().catch((err) => {
+        this.logger.warn('Boot health pass failed', { error: err instanceof Error ? err.message : String(err) });
+      });
+    }, bootHealDelayMs());
+    timer.unref?.();
+  }
+
+  /**
+   * After a host reboot, Docker's restart policy brings containers back in an
+   * arbitrary order; an app whose web container raced its database (apps#134)
+   * comes up unhealthy or crash-looping and stays that way. One pass, once per
+   * boot: every deployment recorded `running`, not busy, whose project shows an
+   * unhealthy, restarting or crashed (non-zero exit) service gets exactly ONE
+   * `restart` job. Returns the deployments restarted.
+   */
+  async bootHealthPass(): Promise<string[]> {
+    await this.ensureLoaded();
+    if (!bootHealEnabled()) return [];
+    const candidates: BootHealCandidate[] = [];
+    for (const d of this.deployments.values()) {
+      if (d.status !== 'running') continue;
+      let observed: ObservedProject;
+      try {
+        observed = { kind: 'containers', containers: await this.dockerService.composeHealth(this.projectName(d.id)) };
+      } catch (err) {
+        observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
+      }
+      candidates.push({ deploymentId: d.id, status: d.status, busy: this.jobService.isDeploymentBusy(d.id), observed });
+    }
+    const targets = selectBootHealTargets(candidates);
+    for (const id of targets) {
+      await this.loggingService
+        .logDeployment(id, 'warn', 'Boot health check: a service is unhealthy or crashed after startup; restarting the app once.')
+        .catch(() => undefined);
+      await this.executeAction(id, { action: 'restart' });
+    }
+    return targets;
+  }
+
+  /**
+   * Startup (spec 014 FR-017): a prepare still open on disk had its timer
+   * disarmed by the restart — or the server died mid-finalize, which leaves the
+   * record open on purpose (FR-016). Re-arm it for the time remaining, or at
+   * once if already past, so the dumps are released without waiting for the
+   * provider's next prepare.
+   */
+  private async rearmOpenPrepare(): Promise<void> {
+    const state = await this.brokerState.read();
+    if (!state.openSince) return;
+    const openedAt = Date.parse(state.openSince);
+    const remaining = Number.isNaN(openedAt) ? 0 : prepareTimeoutMs() - (Date.now() - openedAt);
+    this.logger.info('Re-arming the expiry of a backup prepare left open before this start', {
+      openSince: state.openSince,
+      remainingMs: Math.max(0, remaining),
+    });
+    this.armPrepareExpiry(remaining);
   }
 
   /**
    * Run finalize on the provider's behalf if the open prepare has aged past the
    * timeout. A no-op when nothing is open or the provider is still within its
    * window — which is the common case on the armed timer too, since a healthy
-   * provider finalizes long before it fires.
+   * provider finalizes long before it fires. If a finalize already owns the
+   * open prepare, its run is awaited instead (FR-015).
    */
   private async expireOpenPrepareIfStale(reason: string): Promise<void> {
+    if (this.prepareOwner) {
+      await this.prepareOwner.catch(() => undefined);
+      return;
+    }
     const state = await this.brokerState.read();
     if (!isPrepareExpired(state, prepareTimeoutMs())) return;
 
@@ -5377,20 +5707,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       openSince: state.openSince,
       jobId: state.openJobId,
     });
-
-    // Same postHooks finalize would have run. They remove the dumps; a failed
-    // one is reported by runPostHooks and must not stop the rest.
-    const results = await this.runPostHooks(await this.backupParticipants(), 'backup');
-    await this.brokerState.update((current) => ({
-      ...current,
-      openSince: undefined,
-      openJobId: undefined,
-      lastFinalizeAt: new Date().toISOString(),
-      lastFinalizeWasExpiry: true,
-    }));
+    const result = await this.closeOpenPrepare('expiry');
     this.logger.info('Expired backup prepare finalized', {
-      participations: results.length,
-      failed: results.filter((r) => !r.ok).length,
+      participations: result.results.length,
+      failed: result.results.filter((r) => !r.ok).length,
     });
   }
 
@@ -5401,38 +5721,123 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * Synchronous, unlike prepare — a `postHook` removes a dump file, and the
    * provider has already finished reading. Never throws: the capture happened, so
    * a failed cleanup is something to report, not a reason to fail the caller.
+   *
+   * `ok` is true only when every participation was quiesced and released
+   * cleanly (spec 014 FR-013): a participation skipped at prepare, not reached
+   * now, removed, disturbed by a lifecycle job, or whose postHook failed makes
+   * the run `ok: false`, with a `reason` on that entry.
    */
   override async finalizeContractBackup(callerDeploymentId: string): Promise<ContractBackupFinalizeResponse> {
     // #501: same rule as prepare. Releasing every acceptor's dump is the
     // provider's act; a non-provider must not be able to end a run it never
     // started (which would strand the real provider mid-capture).
     await this.requireConsentedProvider(callerDeploymentId, BACKUP_CONTRACT_REF);
+    return this.closeOpenPrepare('finalize');
+  }
 
-    // Take ownership of the open prepare BEFORE the postHooks run (hola#532). The expiry timer
-    // and `expireOpenPrepareIfStale` both treat "openSince is set" as "nobody finalized", so
-    // closing it only after the hooks leaves a window in which an expiry that fires mid-finalize
-    // runs the same postHooks a second time. Disarm the timer and persist the cleared state
-    // first, so the prepare is owned exactly once.
+  /**
+   * The single owner of an open prepare's post-hooks (spec 014 FR-015/FR-016,
+   * hola#637). The claim is synchronous — `prepareOwner` is set before the first
+   * await — so a finalize and an expiry can never both run the hooks: whichever
+   * arrives second awaits the first and gets its result.
+   *
+   * The persisted `openSince` is cleared only AFTER the hooks complete. If the
+   * process dies mid-cleanup, the record is still open on the next start,
+   * `rearmOpenPrepare` re-arms the expiry, and the cleanup runs again — the
+   * previous order (clear first, hooks after) lost exactly that cleanup.
+   */
+  private closeOpenPrepare(kind: 'finalize' | 'expiry'): Promise<ContractBackupFinalizeResponse> {
+    if (this.prepareOwner) return this.prepareOwner;
     clearTimeout(this.prepareExpiryTimer);
     this.prepareExpiryTimer = undefined;
-    await this.brokerState.update((state) => ({
-      ...state,
+    const run = this.runCloseOpenPrepare(kind).finally(() => {
+      this.prepareOwner = undefined;
+    });
+    this.prepareOwner = run;
+    return run;
+  }
+
+  private async runCloseOpenPrepare(kind: 'finalize' | 'expiry'): Promise<ContractBackupFinalizeResponse> {
+    const state = await this.brokerState.read();
+    // An expiry whose prepare a finalize closed in the meantime has nothing to do.
+    if (kind === 'expiry' && !state.openSince) return { ok: true, results: [] };
+
+    const current = await this.backupParticipants();
+    const key = (r: BrokerParticipationRef) => `${r.deploymentId}\u0000${r.participationId}`;
+    const skippedKeys = new Set((state.skipped ?? []).map(key));
+    const results: ContractBackupFinalizeResponse['results'] = [];
+
+    let toRelease: BackupParticipant[];
+    if (state.openSince && state.ran) {
+      // Owe exactly the participations whose preHook ran, plus postHook-only ones
+      // (they have no preHook, so the prepare never iterated them).
+      const ranKeys = new Set(state.ran.map(key));
+      toRelease = current.filter((p) => ranKeys.has(key(p)) || (!p.preHook && !skippedKeys.has(key(p))));
+      const present = new Set(current.map(key));
+      for (const r of state.ran) {
+        if (!present.has(key(r))) {
+          results.push({ ...r, ok: false, reason: 'removed', output: 'the app was removed or stopped since the prepare; its dump may remain in its data root' });
+        }
+      }
+    } else {
+      // No open prepare, or a record from before spec 014: the previous behaviour.
+      toRelease = current.filter((p) => !skippedKeys.has(key(p)));
+    }
+
+    results.push(...(await this.runPostHooksLocked(toRelease, 'backup')));
+
+    // A lifecycle job that ran on a participant after its dump was taken means
+    // the dump no longer matches the app's data (FR-014).
+    if (state.openSince) {
+      const disturbed = await this.disturbedSince(state.openSince, [...new Set((state.ran ?? toRelease).map((r) => r.deploymentId))]);
+      for (const entry of results) {
+        if (entry.ok && disturbed.has(entry.deploymentId)) {
+          entry.ok = false;
+          entry.reason = 'disturbed';
+          entry.output = 'a lifecycle operation ran on this app while the backup was open; the captured dump may not match its data';
+        }
+      }
+    }
+    for (const s of state.skipped ?? []) {
+      results.push({
+        deploymentId: s.deploymentId,
+        participationId: s.participationId,
+        ok: false,
+        reason: 'skipped-at-prepare',
+        output: s.reason === 'busy' ? 'the app was busy at prepare; it was not quiesced and its data may be inconsistent in this backup' : 'the app was removed at prepare',
+      });
+    }
+
+    // Recorded even when a postHook failed — the run is over either way, and
+    // nothing re-runs these hooks half an hour later for no reason. Cleared only
+    // now, after the hooks (FR-016).
+    await this.brokerState.update((s) => ({
+      ...s,
       openSince: undefined,
       openJobId: undefined,
-    }));
-
-    const participants = await this.backupParticipants();
-    const results = await this.runPostHooks(participants, 'backup');
-
-    // Recorded even when a postHook failed — the run is over either way, and the prepare is
-    // already closed, so nothing re-runs these hooks half an hour later for no reason.
-    await this.brokerState.update((state) => ({
-      ...state,
+      ran: undefined,
+      skipped: undefined,
       lastFinalizeAt: new Date().toISOString(),
-      lastFinalizeWasExpiry: false,
+      lastFinalizeWasExpiry: kind === 'expiry',
     }));
 
     return { ok: results.every((r) => r.ok), results };
+  }
+
+  /** Deployments, among `ids`, on which a lifecycle job was created at or after `sinceIso`. */
+  private async disturbedSince(sinceIso: string, ids: string[]): Promise<Set<string>> {
+    const since = Date.parse(sinceIso);
+    const out = new Set<string>();
+    if (Number.isNaN(since)) return out;
+    for (const id of ids) {
+      try {
+        const jobs = await this.jobService.listJobs({ deploymentId: id });
+        if (jobs.some((j) => Date.parse(j.startedAt) >= since)) out.add(id);
+      } catch (err) {
+        this.logger.warn('Could not read jobs to judge whether a backup was disturbed', { deploymentId: id, error: String(err) });
+      }
+    }
+    return out;
   }
 
   // ---- restore@1 provider half (spec 008) — the four broker calls ---------
@@ -5650,10 +6055,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /** Drop the oldest snapshots beyond the retention bound. */
   private async pruneSnapshots(deploymentId: string): Promise<void> {
-    const excess = (await this.listSnapshots(deploymentId)).slice(SNAPSHOT_RETENTION);
-    for (const m of excess) {
+    const snapshots = await this.listSnapshots(deploymentId);
+    for (const m of snapshots.slice(SNAPSHOT_RETENTION)) {
       await this.storageService.deleteDir(`${this.snapshotsDir(deploymentId)}/${m.snapshotId}`, true);
     }
+    // Snapshots taken before spec 014 were written at the process umask
+    // (0755 dirs, 0644 archives): tighten the survivors. Best effort — a
+    // failure here must not fail the upgrade that triggered the prune.
+    for (const m of snapshots.slice(0, SNAPSHOT_RETENTION)) {
+      const dir = this.storageService.resolveHolaPath('deployments', deploymentId, 'snapshots', m.snapshotId);
+      await chmod(dir, 0o700).catch(() => undefined);
+      await chmod(`${dir}/data.tar.gz`, 0o600).catch(() => undefined);
+    }
+    await chmod(this.storageService.resolveHolaPath('deployments', deploymentId, 'snapshots'), 0o700).catch(() => undefined);
   }
 
   /**
@@ -6516,7 +6930,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // maintenance mode entered), so anything that can throw between the
         // preHooks and the capture must still reach the `postHook` cleanup
         // below, or the source is left quiesced with nothing to un-quiesce it.
-        await this.storageService.ensureDir(captureStagingRelDir);
+        await this.storageService.ensureDir(captureStagingRelDir, 0o700); // holds a data-root archive (spec 014 FR-022)
         await tarGzipDir(sourceAppRoot, captureStagingPath);
       } finally {
         // postHook (clean up the dump) always runs, mirroring capturePreUpgradeSnapshot.
@@ -6672,7 +7086,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
       // FR-040: rename when possible (same filesystem), falling back to a
       // recursive copy on EXDEV — the slower path is logged, never silent.
-      const { copied } = await landDirInto(located.path, targetAppRoot);
+      // Spec 014 FR-020: the existing root is set aside under the platform's
+      // own staging dir (never an app-reachable path) and discarded only once
+      // the delivered data has durably landed.
+      const { copied } = await landDirInto(located.path, targetAppRoot, this.restoreStagingDir());
       await logBoth(
         'info',
         copied
@@ -6873,6 +7290,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     await logBoth('info', `Starting deployment action: ${action}`);
     await ctx.setProgress(10);
 
+    // Set just before the deploy branch's `composeUp`: until then no container
+    // of this deployment has been touched (spec 014, revertUnstartedPromote).
+    // Restore-on-install and a data-aware rollback run before it too, but
+    // neither applies to a promote's `deploy` action.
+    let reachedUp = false;
     try {
       let output: string;
       let nextStatus: EnhancedDeploymentDetail['status'];
@@ -6997,6 +7419,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // large stacks like Postiz used to be SIGKILLed mid-pull by up's 2-min cap.
         // Resolve any private-registry credential once for both pull and up.
         const registryAuth = await this.resolveRegistryAuth(deployment);
+        // Disk preflight (spec 014 FR-042, #573): a pull that fills the disk does
+        // not fail cleanly; refuse it before it starts.
+        const space = await this.checkDiskSpace();
+        if (!space.ok) throw new Error(`INSUFFICIENT_DISK: ${space.message}`);
         await logBoth('info', 'Pulling images (first install can take several minutes)…');
         const pull = await this.dockerService.composePull(composeDir, projectName, registryAuth, deployment.selectedProfiles);
         if (!pull.success) {
@@ -7037,6 +7463,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
             ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
             : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
         }
+        reachedUp = true;
         const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, deployment.selectedProfiles, {
           timeoutMs: COMPOSE_UP_TIMEOUT_MS,
           forceRecreate: migrating.migrating,
@@ -7070,6 +7497,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.reconcileAppRegistry();
 
       await logBoth('info', `Deployment action '${action}' completed`);
+      if (action === 'deploy') await this.applyImageRetention(deployment, logBoth);
       return true;
     } catch (error) {
       this.tsInvalidate(deploymentId);
@@ -7078,6 +7506,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
       await logBoth('error', `Deployment action '${action}' failed: ${error instanceof Error ? error.message : String(error)}`);
+      if (action === 'deploy' && !reachedUp) await this.revertUnstartedPromote(deployment, logBoth);
       throw error;
     }
   }
@@ -7170,6 +7599,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // reconcile only because it is part of rehydrating a record's meaning; it
     // touches no routing state.
     await this.migrateLegacyAppsDataGrants();
+
+    // Spec 014 US4: settle deployments a restart interrupted mid-operation,
+    // re-arm a backup prepare left open, and schedule the one post-boot
+    // health pass. Housekeeping: none of it may stop the server loading.
+    await this.reconcileInterruptedDeployments().catch((err) => {
+      this.logger.warn('Startup reconciliation failed', { error: err instanceof Error ? err.message : String(err) });
+    });
+    await this.rearmOpenPrepare().catch((err) => {
+      this.logger.warn('Could not re-arm an open backup prepare', { error: err instanceof Error ? err.message : String(err) });
+    });
+    this.scheduleBootHealthPass();
 
     // Rebuild Traefik routing from the persisted active deployments.
     const rules = Array.from(this.deployments.values())

@@ -10,7 +10,7 @@ Each entry: Decision / Rationale / Alternatives. Anchors were read in the curren
 
 ## R2 — Defense in depth against a compose-less release (#562)
 
-- **Decision**: `promote` refuses artifacts whose `composeOverride` is empty (`RELEASE_INCOMPLETE`, 422) before `buildReleaseFromDraft`. `createFromDraft` applies the same refusal. The base (mock) service returns `null` artifacts and is unaffected.
+- **Decision**: `promote` refuses artifacts whose `composeOverride` is empty (`RELEASE_INCOMPLETE`, 400 `ValidationError`) before `buildReleaseFromDraft`. `createFromDraft` applies the same refusal. The base (mock) service returns `null` artifacts and is unaffected.
 - **Rationale**: "Active release has no compose file" is only ever discovered in the job, after the pointer moved. Refusing at request time preserves the prior active version.
 - **Alternatives**: Checking in `promoteRelease` (too late: release already staged and persisted).
 
@@ -44,7 +44,7 @@ Each entry: Decision / Rationale / Alternatives. Anchors were read in the curren
 
 ## R8 — Snapshot permissions (cross-spec finding from 012, confirmed)
 
-- **Decision**: `tarGzipDir` pre-creates the archive with mode 0600 and chmods after tar; `writeSnapshotMeta` chmods the snapshot directory 0700. Confirmed: no chmod existed, archives are written under the process umask and include app data-root secrets (DB files, app config).
+- **Decision**: `tarGzipDir` runs `tar` under `umask 077` (so the archive is 0600 from its first byte) and chmods it 0600 afterwards; `writeSnapshotMeta` and the capture-staging directory are created 0700; `pruneSnapshots` tightens surviving snapshots. (Implementation note: pre-creating a 0600 placeholder was tried first and rejected — it made "tar wrote no archive" indistinguishable from "tar wrote an empty archive", which the F15 post-condition tells apart.) Confirmed: no chmod existed, archives are written under the process umask and include app data-root secrets (DB files, app config).
 
 ## R9 — Startup reconciliation (#542)
 
@@ -61,6 +61,7 @@ Each entry: Decision / Rationale / Alternatives. Anchors were read in the curren
 
 - **Decision**: (a) `runBounded(cmd, args, { timeoutMs, killGraceMs, drainMs })` in `docker.ts` settles on `exit` and destroys stdio after `drainMs` (a grandchild holding the pipe can no longer keep it open; `execFile` settles on `close`, which is the plausible root cause observed: no child, idle event loop). Timeout → SIGTERM → SIGKILL after grace → settle failed. `composePull` uses it. (b) `RealJobService` deadline: `HOLA_JOB_DEADLINE_MS` (default 7 200 000); on expiry mark failed (`Job exceeded its deadline of N min; its slot was released`), `running--`, `tick()`; keep the deployment lock until the executor settles; ignore the executor's late outcome. Timer injectable. (c) Disk preflight `checkFreeSpace(paths, minMb)` using `statfs`; injectable `statfs`.
 - **Rationale**: Root cause is not reproduced here (no Docker); (a) removes the identified mechanism, (b) bounds any remaining one.
+- **Addendum (implementation)**: a promote's deploy job that fails BEFORE `compose up` (disk preflight, pull) restores the previous release as active (`revertUnstartedPromote`: pointer, display fields, re-rendered runtime compose, status from `composeHealth`), so the record matches the containers still running (FR-003/SC-002). A failure after `up` began is not reverted: containers were touched, and the record says `error`. Limitation: `previousReleaseId` then names the failed release, so a rollback retries the upgrade.
 
 ## R12 — Image retention (#413)
 

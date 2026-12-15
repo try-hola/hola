@@ -29,20 +29,23 @@ type JobArg = ConstructorParameters<typeof RealDeploymentService>[1];
 
 /**
  * `unavailable`: the catalog has no bundle for this app, so `getVersionDetail`
- * throws `VERSION_NOT_FOUND` and the draft falls back to placeholder defaults —
+ * throws `NO_OCI_REF` and the draft falls back to placeholder defaults —
  * the path where no `channels` fact can be established (#431, fail-closed).
  */
 function makeCatalog(opts?: { multiInstance?: boolean; unavailable?: boolean }): CatalogArg {
   return {
     getApp: async (appId: string) => ({ id: appId, name: 'Test App', icon: '📦' }),
     getVersionDetail: async (_appId: string, _version: string, _source?: string, channel?: string) => {
-      if (opts?.unavailable) throw new BundleUnavailableError('VERSION_NOT_FOUND', 'VERSION_NOT_FOUND');
+      if (opts?.unavailable) throw new BundleUnavailableError('NO_OCI_REF', 'NO_OCI_REF');
       return {
         defaultEnv: [{ key: 'APP_PORT', value: '3000', isSecret: false, description: 'port' }],
         defaults: {
           ports: [{ host: 3000, container: 3000, protocol: 'tcp' as const }],
           volumes: [{ hostPath: './data', containerPath: '/data', readOnly: false }],
         },
+        // A catalog bundle always carries its compose file; a draft finalized
+        // without one is refused at install/promote (spec 014 FR-002).
+        composeOverride: 'services:\n  app:\n    image: busybox:1.36\n',
         // #246: a catalog app that declares it supports multiple instances.
         // `false` is written explicitly (spec 005) so a test can distinguish an
         // explicit single-instance manifest from one that omits the field.

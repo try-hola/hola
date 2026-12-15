@@ -531,6 +531,19 @@ Recovery is verified end-to-end by the smoke and integration tests
 the services over the same data dir and assert the deployment, release, and
 routing survive.
 
+An app the server was installing or upgrading when it stopped is **reconciled
+from Docker** at startup instead of staying `installing`: containers running →
+`running`; present but stopped → `stopped`; none, or Docker unreachable →
+`error` with the reason in the app's log. After a host reboot, one health pass
+(`HOLA_BOOT_HEAL_DELAY_MS`, default 3 minutes; `HOLA_BOOT_HEAL=off` disables)
+restarts, once, any app that came back unhealthy or crashed.
+
+Related knobs (spec 014): `HOLA_JOB_DEADLINE_MS` (default 2 h; a job past it is
+failed and its slot freed), `HOLA_MIN_FREE_DISK_MB` (default 2048; pulls and
+pre-upgrade snapshots are refused below it), `HOLA_IMAGE_KEEP_RELEASES`
+(unset = off; keeps the images of the newest N releases, never the active or
+rollback release's, nor any image another app uses).
+
 ## Logs
 
 - **Server / stack logs:** `./scripts/logs.sh` or
@@ -794,6 +807,9 @@ than the operator consented to. Both paths are set together in the stack's
 **Restoring the provider itself is out of scope**, and deliberately so: the
 provider's own configuration holds the credentials that make its captures
 readable, so restoring it from one of its own captures is circular.
+
+The full replacement-host procedure — platform state, `.env`, ACME, SSO, the
+provider first, then the apps — is in [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md).
 
 ### Container logs
 

@@ -500,8 +500,8 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     }
 
     const v = versions.find(x => x.version === version);
-    // Soft: no bundle to fetch. A caller may legitimately fall back to generic
-    // defaults and let the operator supply their own compose.
+    // A version the catalog does not list: a request error the draft service
+    // refuses (spec 014 FR-001). Only NO_OCI_REF below is the soft fallback.
     if (!v) throw new BundleUnavailableError(`VERSION_NOT_FOUND: ${appId}@${version}`, 'VERSION_NOT_FOUND');
     // A pinned version must be eligible on an EXPLICITLY requested channel
     // (#428, FR-009: "…or a pinned version not eligible on the explicit
@@ -904,12 +904,14 @@ export class MockCatalogService implements CatalogService {
   }
   // Soft, deliberately: the mock catalog is empty, and callers (the draft
   // service) rely on falling back to generic defaults so test/dev installs work
-  // without a real bundle. A hard BundleError here would break that path.
+  // without a real bundle. A hard BundleError here would break that path. The
+  // soft code is NO_OCI_REF ("listed, but no bundle"): VERSION_NOT_FOUND is a
+  // hard request error since spec 014 FR-001.
   async getVersionDetail(): Promise<GetCatalogAppVersionDetailResponse> {
-    throw new BundleUnavailableError('VERSION_NOT_FOUND', 'VERSION_NOT_FOUND');
+    throw new BundleUnavailableError('NO_OCI_REF', 'NO_OCI_REF');
   }
   async getVersionDetailByRef(): Promise<GetCatalogAppVersionDetailResponse & { appId: string }> {
-    throw new BundleUnavailableError('VERSION_NOT_FOUND', 'VERSION_NOT_FOUND');
+    throw new BundleUnavailableError('NO_OCI_REF', 'NO_OCI_REF');
   }
   async refresh(): Promise<Array<{ id: string; name: string; ok: boolean; error?: string }>> { return []; }
   async previewSource(): Promise<PreviewCatalogSourceResponse> {

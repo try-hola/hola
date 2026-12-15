@@ -468,6 +468,19 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   by the crash, which only `runLifecycleJob` ever clears — is **not** here: the
   job service sits below the deployment service and cannot reach a deployment
   record. That is #542.
+- **Lifecycle safety (spec 014).** The deployment half of F11 lives in
+  `startup-reconcile.ts` + `reconcileInterruptedDeployments`: a transient
+  status with no queued/running job is decided from `composeHealth`, never
+  guessed. Pointer moves (promote/rollback) run inside the same `runExclusive`
+  hold as capture and job creation (#538). The backup broker never nests
+  deployment locks: prepare try-acquires each participant (busy = skipped and
+  reported), finalize/expiry wait at most `HOLA_BACKUP_HOOK_LOCK_WAIT_MS`, one
+  in-process owner closes an open prepare, and `openSince` is cleared only
+  after post-hooks (#539/#637). Job deadlines free the SLOT, not the
+  deployment lock (`slotReleased` guards the double release). Child processes
+  that can outlive their pipes go through `bounded-process.ts`, which settles
+  on exit, not stdio close (#573). `landDirInto`/`restoreTarGzInto` set the
+  destination aside and remove it only after a verified, flushed landing (#540).
 - **The backup API is reads only, because that is all this host can do (F12).**
   `POST /api/backups` answered 200 with a freshly minted `jobId`/`backupId` and
   `DELETE /api/backups/:id` with `{ ok: true }`, neither having called a

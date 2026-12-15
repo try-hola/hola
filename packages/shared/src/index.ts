@@ -676,7 +676,24 @@ export type UpgradePathResult =
       message: string;
       /** The version the caller should promote to first, before retrying the target. */
       suggestedVersion: string;
+    }
+  | {
+      ok: false;
+      /**
+       * The target declares a `minFromVersion`/`waypoints` constraint but a version
+       * involved has no numeric order (missing, `latest`, a branch name), so the
+       * path cannot be proven safe (spec 014 FR-004). There is no next step to
+       * suggest; the operator pins concrete versions.
+       */
+      code: 'upgrade-path-unverifiable';
+      message: string;
+      suggestedVersion?: undefined;
     };
+
+/** Whether a version string has a numeric order to judge (`latest`, `main` do not). */
+function isOrderableVersion(v: string | undefined): v is string {
+  return !!v && /^(?:cli-)?v?\d/.test(v.trim());
+}
 
 /**
  * Validate a catalog-app upgrade against the target version's upgrade metadata
@@ -684,16 +701,43 @@ export type UpgradePathResult =
  * skipping past a required `waypoint` — with an actionable next version.
  *
  * Only enforced for an actual forward upgrade (`toVersion` newer than
- * `fromVersion`) with both versions and metadata known. Same-version re-promotes,
- * downgrades/rollbacks, and unknown versions pass through — those paths are the
- * caller's concern, not a skip-guard's.
+ * `fromVersion`). Same-version re-promotes and downgrades/rollbacks pass
+ * through — those paths are the caller's concern, not a skip-guard's.
+ *
+ * Fails CLOSED (spec 014 FR-004, #284): when the target declares a
+ * `minFromVersion` or `waypoints` constraint and the current version, the
+ * target version or a constraint version has no numeric order, the path cannot
+ * be proven safe and is refused (`upgrade-path-unverifiable`). It used to pass
+ * through, which let exactly the jump the constraint exists to stop proceed
+ * whenever a version string was unusual. Targets with no such constraint are
+ * unaffected.
  */
 export function checkUpgradePath(
   fromVersion: string | undefined,
   toVersion: string | undefined,
   meta?: AppUpgradeMeta,
 ): UpgradePathResult {
-  if (!meta || !fromVersion || !toVersion) return { ok: true };
+  const waypoints = meta?.waypoints ?? [];
+  const constrained = Boolean(meta?.minFromVersion) || waypoints.length > 0;
+  if (!meta || !constrained) return { ok: true };
+  // A same-version re-promote crosses no constraint, whatever the version string.
+  if (fromVersion !== undefined && fromVersion === toVersion) return { ok: true };
+  const unorderable = [fromVersion, toVersion, meta.minFromVersion, ...waypoints]
+    .filter((v, i) => i < 2 || v !== undefined)
+    .filter((v) => !isOrderableVersion(v));
+  if (unorderable.length > 0) {
+    const shown = unorderable.map((v) => (v ? `'${v}'` : '(none)')).join(', ');
+    return {
+      ok: false,
+      code: 'upgrade-path-unverifiable',
+      message:
+        `This version declares an upgrade path (minimum starting version or required waypoints), ` +
+        `but ${shown} has no comparable version number, so the path from ${fromVersion ?? '(unknown)'} ` +
+        `to ${toVersion ?? '(unknown)'} cannot be checked. Pin concrete versions and try again.`,
+    };
+  }
+  // Narrowed by the orderability check above.
+  if (!fromVersion || !toVersion) return { ok: true };
   if (!isNewerVersion(toVersion, fromVersion)) return { ok: true };
 
   // Floor (H2): the deployment must already be at/above minFromVersion.
@@ -710,7 +754,7 @@ export function checkUpgradePath(
 
   // Waypoints (H2): can't skip past one. The next required stop is the lowest
   // waypoint strictly between the current and target versions.
-  const next = (meta.waypoints ?? [])
+  const next = waypoints
     .filter((w) => isNewerVersion(w, fromVersion) && isNewerVersion(toVersion, w))
     .sort(compareVersions)[0];
   if (next) {
@@ -2580,7 +2624,20 @@ export type ContractBackupPrepareResponse = {
 export type ContractBackupFinalizeResponse = {
   ok: boolean;
   /** One entry per participation (spec 004) — an app with two participations gets two entries. */
-  results: Array<{ deploymentId: string; participationId: string; ok: boolean; output?: string }>;
+  results: Array<{
+    deploymentId: string;
+    participationId: string;
+    ok: boolean;
+    output?: string;
+    /**
+     * Why a participation is `ok: false` (spec 014 FR-013): its postHook failed
+     * (`hook-failed`), its lock could not be had within the bound (`busy`), it
+     * was uninstalled or stopped since the prepare (`removed`), a lifecycle job
+     * ran on it while the prepare was open (`disturbed`), or its preHook never
+     * ran because it was busy at prepare (`skipped-at-prepare`).
+     */
+    reason?: 'hook-failed' | 'busy' | 'removed' | 'disturbed' | 'skipped-at-prepare';
+  }>;
 };
 
 /**

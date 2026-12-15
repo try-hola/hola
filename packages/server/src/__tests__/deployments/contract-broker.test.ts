@@ -426,7 +426,8 @@ describe('capability contract broker: backup@1', () => {
       const finalized = await sys.finalize();
       expect(finalized.ok).toBe(false);
       expect(finalized.results).toEqual([
-        { deploymentId: postiz, participationId: 'app-db', ok: false, output: expect.any(String) },
+        // spec 014 FR-013: a failed entry names why.
+        { deploymentId: postiz, participationId: 'app-db', ok: false, reason: 'hook-failed', output: expect.any(String) },
         { deploymentId: postiz, participationId: 'temporal-db', ok: true, output: expect.any(String) },
       ]);
     });

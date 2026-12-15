@@ -1285,7 +1285,12 @@ export class RealDraftService implements DraftService {
       // deploy job seconds later — with the real reason buried in a WARN. The
       // same reasoning applies to a channel mismatch: it must be reported as the
       // request error it is (spec FR-009), never silently substituted.
-      if (!(error instanceof BundleUnavailableError) || error.code === 'NO_VERSION_ON_CHANNEL') {
+      //
+      // A pinned version the catalog does not list (VERSION_NOT_FOUND) is the
+      // same kind of request error (spec 014 FR-001, #562): falling back cut a
+      // release for a version that does not exist and activated it. Only a
+      // listed version with no bundle reference (NO_OCI_REF) is the soft case.
+      if (!(error instanceof BundleUnavailableError) || error.code !== 'NO_OCI_REF') {
         this.logger.error('Failed to resolve app defaults from the catalog', error as Error, { appId, version, source, channel });
         throw error;
       }

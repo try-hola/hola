@@ -5,9 +5,9 @@ All use the existing error envelope `{ error: { code, message, details } }` with
 | Code | HTTP | Raised by | Meaning / remedy |
 |---|---|---|---|
 | `VERSION_NOT_FOUND` | 404 | draft creation (install, upgrade) | The catalog lists the app but not this version. Check the version or refresh the catalog (`POST /api/catalog/refresh?force=true`). Previously silently fell back to placeholders. |
-| `RELEASE_INCOMPLETE` | 422 | `createFromDraft`, `promote` | The finalized draft carries no compose file; nothing was staged or activated. |
-| `upgrade-path-unverifiable` | 422 (`ValidationError`, `details.code`) | `promote` | The target declares `minFromVersion`/`waypoints` and a version involved cannot be ordered, so the path cannot be proven safe. |
-| `INSUFFICIENT_DISK` | job failure text / 422 at promote | deploy job (before pull), `promote` (before snapshot) | Free space below `HOLA_MIN_FREE_DISK_MB` on a named path; message gives free and required MB. |
+| `RELEASE_INCOMPLETE` | 400 (`ValidationError`, `details.code`) | `createFromDraft`, `promote` | The finalized draft carries no compose file; nothing was staged or activated. |
+| `upgrade-path-unverifiable` | 400 (`ValidationError`, `details.code`, as the existing skip-guard codes) | `promote` | The target declares `minFromVersion`/`waypoints` and a version involved cannot be ordered, so the path cannot be proven safe. |
+| `INSUFFICIENT_DISK` | job failure text / 400 at promote (`ValidationError`, `details.code`) | deploy job (before pull), `promote` (before snapshot) | Free space below `HOLA_MIN_FREE_DISK_MB` on a named path; message gives free and required MB. |
 | job failure: deadline | n/a (job `error`) | job queue | `Job exceeded its deadline of N minutes; its slot was released`. |
 
 Environment variables introduced (all optional):
