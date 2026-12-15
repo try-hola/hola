@@ -926,15 +926,61 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "06",
       "contributingPrompts": [],
-      "anchors": [],
+      "anchors": [
+        "hola#681",
+        "hola#684"
+      ],
       "gates": [
         "G01"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/cli && npx vitest run src/__tests__/host-preflight.test.ts src/__tests__/bootstrap.test.ts src/__tests__/checks.test.ts src/__tests__/docs-commands.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Bootstrap probes RAM, disk, CPU architecture and ports 80/443 before changing the host and aborts with an action (low-RAM abort makes exactly one SSH call); wizard DNS/catalog/DNS-provider warnings carry actions; every `hola <command>` in docs/GETTING_STARTED.md and docs/OPERATIONS.md is a registered command. Requirements (RAM 3/6 GiB with SSO, disk 10/20 GiB, supported OS/arch) documented in docs/GETTING_STARTED.md."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "Follow docs/GETTING_STARTED.md on a clean Ubuntu 24.04 amd64 VM; install a first app; restart; check persistence",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no VM or Docker daemon in the implementing environment (hola#681)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Clean supported host installed by following only the documented prompts; first app reachable and persists (NOT RUN)",
+          "removableBy": "A run of hola#681 item 1 on a clean VM",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Wizard does not yet warn when a domain resolves to an address other than the host's",
+          "removableBy": "hola#684",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "17",
@@ -942,17 +988,55 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "06",
       "contributingPrompts": [],
       "anchors": [
-        "hola#452"
+        "hola#452",
+        "hola#681"
       ],
       "gates": [
         "G01"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "bun --cwd packages/server test src/__tests__/auth/ ; cd packages/web && npx vitest run src/__tests__/pages/Login-storm.test.tsx src/__tests__/pages/Login.test.tsx",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Server fetches OIDC discovery/JWKS for the self-provisioned issuer over Authentik's internal URL while still validating the public issuer string (no untrusted public certificate on the key path); discovery failures warn at most once a minute. SPA: a 401 within 60 s of a fresh sign-in is recorded as a rejection, the stored user is dropped, and /login explains instead of redirecting; any automatic redirect is limited to one per 30 s (simulated loop: 1 redirect for 6 visits). LAN-only DNS-01 path documented."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "LAN-only install with DNS-01 wildcard certificate on private A records; sign in from a LAN browser; then the broken sslip/self-signed case",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no host, DNS provider or browser in the implementing environment (hola#681 item 2)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "LAN-only SSO validated in a browser, and the authorize storm confirmed absent against a real Authentik (NOT RUN)",
+          "removableBy": "A run of hola#681 item 2",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "18",
@@ -960,7 +1044,7 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "06",
       "contributingPrompts": [],
       "anchors": [
@@ -970,11 +1054,41 @@
         "hola#617",
         "hola#618",
         "hola#619",
-        "hola#620"
+        "hola#620",
+        "hola#681"
       ],
       "gates": [],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/cli && npx vitest run ; bun --cwd packages/server test src/__tests__/drafts/draft-fresh.test.ts src/__tests__/docker/compose-logs-missing-dir.test.ts src/__tests__/deployments/deployment-logs-fallback.test.ts src/__tests__/deployments/auth-provisioning.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "#614 install refreshes a stale catalog once before VERSION_NOT_FOUND/APP_NOT_FOUND (and --refresh); #615 `hola refresh [--source]` exists; #616 uninstall/teardown/rollback --restore-data/grants revoke refuse non-interactively without --yes and exit 1 on decline; #617 credentials prints each step, bounds every SSH step and the link wait, says how to resume; #618 logs reads items, explains 'no containers yet' with the last failed job, no spawn in a missing runtime dir, provisioning refusal logged as a deployment event; #619 every job-watching command prints job id, error and next step; #620 a single saved credentials file is used automatically and the hint names saved files, never the token. Redaction fixture (13 planted forms): none survive."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "CLI fixes not exercised against a real host (credentials wait, logs of a running deployment) (NOT RUN)",
+          "removableBy": "A run of hola#681 item 1",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "19",
@@ -982,13 +1096,60 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "06",
       "contributingPrompts": [],
-      "anchors": [],
+      "anchors": [
+        "hola#682",
+        "hola#673",
+        "hola#681"
+      ],
       "gates": [],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/web && npx vitest run src/__tests__/components/OperationsOverview.test.tsx src/__tests__/pages/Login-storm.test.tsx",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Partial: the new Operations checks section and the login rejection screen are keyboard-operable with text status labels and explicit not-checked/error states; CLI destructive confirmations unified (task 18). Accessible tabs, dialog focus management, shared page states, live-status freshness, small-screen navigation and the web destructive-action audit are NOT implemented (hola#682)."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "Keyboard and 375 px smoke in a real browser",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no browser against a real host (hola#681 item 4)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Dashboard navigation/states/accessibility/mobile/destructive-confirmation work not implemented",
+          "removableBy": "hola#682",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Keyboard and mobile smoke in a real browser (NOT RUN)",
+          "removableBy": "A run of hola#681 item 4",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "20",
@@ -1043,7 +1204,7 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "06",
       "contributingPrompts": [],
       "anchors": [
@@ -1052,8 +1213,37 @@
       "gates": [
         "G08"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "docs/OPERATIONS.md#single-sign-on-sso review",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Partial: SSO coverage (native-oidc, forward-auth, native-ldap, none) and access recovery documented; diagnostics report an auth-branding check when a branding status is supplied. Authentik login branding itself (ensureBrand) NOT implemented."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Hola-branded Authentik sign-in pages not implemented; needs a running Authentik 2025.10 to build against",
+          "removableBy": "hola#408",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "22",
@@ -1061,13 +1251,52 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "06",
       "contributingPrompts": [],
-      "anchors": [],
+      "anchors": [
+        "hola#681"
+      ],
       "gates": [],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/cli && npx vitest run src/__tests__/doctor.test.ts src/__tests__/redact.test.ts ; bun --cwd packages/server test src/__tests__/system/diagnostics.test.ts src/__tests__/system/diagnostics-route.test.ts src/__tests__/system/cert-probe.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "`hola doctor [--host] [--json] [--export]` and admin-only GET /api/system/diagnostics: deliberate broken DNS (A-record action), untrusted TLS (LAN guide), disk thresholds, Authentik down, OIDC key discovery failure, expired/18-day/unreadable/default/staging certificates, failing catalog source, failed jobs, unhealthy deployments, SSH unreachable, stopped containers; unknown never reported as pass; /api/system/health never consulted. Support bundle: shown for review, refused non-interactively without --yes, declined → nothing written, no overwrite without --force, mode 0600, redaction fixture leaves 0 planted secrets."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "hola doctor against a deliberately broken real host; hand inspection of an exported bundle",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no host or Docker daemon (hola#681 item 3)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Doctor output on a deliberately broken real host (NOT RUN)",
+          "removableBy": "A run of hola#681 item 3",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "23",
@@ -1075,13 +1304,51 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "06",
       "contributingPrompts": [],
-      "anchors": [],
+      "anchors": [
+        "hola#683",
+        "hola#681"
+      ],
       "gates": [],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/web && npx vitest run src/__tests__/components/OperationsOverview.test.tsx",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Partial: Dashboard 'Operations checks' consolidates failed jobs (24 h), deployments in error, certificate expiry, auth and catalog from measured diagnostics; never fetched automatically; Unknown when not measurable. Backup coverage and update availability are NOT yet in it (hola#683)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Backup coverage and updates not consolidated in the overview",
+          "removableBy": "hola#683",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Overview not observed against a real host (NOT RUN)",
+          "removableBy": "A run of hola#681 item 4",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "24",
@@ -1089,16 +1356,54 @@
       "group": "first-time-ux",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "06",
       "contributingPrompts": [],
       "anchors": [
         "hola#546",
-        "hola#603"
+        "hola#603",
+        "hola#681"
       ],
       "gates": [],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "bun --cwd packages/server test src/__tests__/routing/ ; cd packages/cli && npx vitest run src/__tests__/install-schema.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "#546 TRAEFIK_DASHBOARD_DOMAIN optional (isDomainOrEmpty), default blank in the wizard and .env.example; dashboard still only emitted behind Basic auth (existing F07 tests). #603 bare base domain gets a 302 redirect to https://HOLA_DOMAIN preserving path and query, absent when equal or HOLA_ROOT_REDIRECT=off, base name reserved. RAM/disk defaults documented in docs/GETTING_STARTED.md."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "Real Traefik: redirect, opt-out, blank dashboard, 401 without credentials",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no Docker daemon (hola#681 item 5)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Redirect and dashboard behavior on a real Traefik (NOT RUN)",
+          "removableBy": "A run of hola#681 item 5",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "25",

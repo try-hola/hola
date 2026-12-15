@@ -8,9 +8,9 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | Status | Tasks | Gates |
 | --- | --- | --- |
-| Not started | 27 | 10 |
-| In progress | 14 | 2 |
-| In review | 4 | 0 |
+| Not started | 19 | 10 |
+| In progress | 17 | 2 |
+| In review | 9 | 0 |
 | Verified | 0 | 0 |
 | Deferred | 0 | 0 |
 
@@ -47,15 +47,15 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 16 | Guided first install with up-front Docker, DNS/TLS, resource and port checks. | TBD | Not started | 06 | G01 | - | 0 | 0 |
-| 17 | Validate LAN-only installation with trusted TLS and SSO, no public IP/port-forward requirement. | TBD | Not started | 06 | G01 | [hola#452](https://github.com/try-hola/hola/issues/452) | 0 | 0 |
-| 18 | CLI usability sweep: stale catalog, refresh, credentials hangs, missing logs and job error, noninteractive uninstall, correct credentials hints. | TBD | Not started | 06 | - | [hola#614](https://github.com/try-hola/hola/issues/614), [hola#615](https://github.com/try-hola/hola/issues/615), [hola#616](https://github.com/try-hola/hola/issues/616), [hola#617](https://github.com/try-hola/hola/issues/617), [hola#618](https://github.com/try-hola/hola/issues/618), [hola#619](https://github.com/try-hola/hola/issues/619), [hola#620](https://github.com/try-hola/hola/issues/620) | 0 | 0 |
-| 19 | Dashboard navigation, states, accessibility, mobile, job progress, destructive confirmations. | TBD | Not started | 06 | - | - | 0 | 0 |
+| 16 | Guided first install with up-front Docker, DNS/TLS, resource and port checks. | TBD | In review | 06 | G01 | [hola#681](https://github.com/try-hola/hola/issues/681), [hola#684](https://github.com/try-hola/hola/issues/684) | 3 | 2 |
+| 17 | Validate LAN-only installation with trusted TLS and SSO, no public IP/port-forward requirement. | TBD | In review | 06 | G01 | [hola#452](https://github.com/try-hola/hola/issues/452), [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 1 |
+| 18 | CLI usability sweep: stale catalog, refresh, credentials hangs, missing logs and job error, noninteractive uninstall, correct credentials hints. | TBD | In review | 06 | - | [hola#614](https://github.com/try-hola/hola/issues/614), [hola#615](https://github.com/try-hola/hola/issues/615), [hola#616](https://github.com/try-hola/hola/issues/616), [hola#617](https://github.com/try-hola/hola/issues/617), [hola#618](https://github.com/try-hola/hola/issues/618), [hola#619](https://github.com/try-hola/hola/issues/619), [hola#620](https://github.com/try-hola/hola/issues/620), [hola#681](https://github.com/try-hola/hola/issues/681) | 2 | 1 |
+| 19 | Dashboard navigation, states, accessibility, mobile, job progress, destructive confirmations. | TBD | In progress | 06 | - | [hola#682](https://github.com/try-hola/hola/issues/682), [hola#673](https://github.com/try-hola/hola/issues/673), [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 2 |
 | 20 | Correct named instance/hostname resolution and schema/CLI multi-instance consistency. | TBD | In progress | 05 | - | [hola#624](https://github.com/try-hola/hola/issues/624), [hola#453](https://github.com/try-hola/hola/issues/453), [apps#148](https://github.com/try-hola/apps/issues/148) | 2 | 1 |
-| 21 | Hola-branded Authentik sign-in, understandable SSO modes and recovery. | TBD | Not started | 06 | G08 | [hola#408](https://github.com/try-hola/hola/issues/408) | 0 | 0 |
-| 22 | Add doctor/diagnostic export with secrets removed, actionable errors. | TBD | Not started | 06 | - | - | 0 | 0 |
-| 23 | Consolidated operational visibility: failed jobs, app health, backup coverage, certificates and updates. | TBD | Not started | 06 | - | - | 0 | 0 |
-| 24 | Traefik dashboard opt-in, base-domain landing, resource defaults. | TBD | Not started | 06 | - | [hola#546](https://github.com/try-hola/hola/issues/546), [hola#603](https://github.com/try-hola/hola/issues/603) | 0 | 0 |
+| 21 | Hola-branded Authentik sign-in, understandable SSO modes and recovery. | TBD | In progress | 06 | G08 | [hola#408](https://github.com/try-hola/hola/issues/408) | 2 | 1 |
+| 22 | Add doctor/diagnostic export with secrets removed, actionable errors. | TBD | In review | 06 | - | [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 1 |
+| 23 | Consolidated operational visibility: failed jobs, app health, backup coverage, certificates and updates. | TBD | In progress | 06 | - | [hola#683](https://github.com/try-hola/hola/issues/683), [hola#681](https://github.com/try-hola/hola/issues/681) | 2 | 2 |
+| 24 | Traefik dashboard opt-in, base-domain landing, resource defaults. | TBD | In review | 06 | - | [hola#546](https://github.com/try-hola/hola/issues/546), [hola#603](https://github.com/try-hola/hola/issues/603), [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 1 |
 | 25 | Qualify large uploads and safe scoped timeout/body settings. | TBD | In progress | 05 | - | [hola#623](https://github.com/try-hola/hola/issues/623) | 1 | 2 |
 
 ### Catalog
@@ -279,6 +279,46 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - specs/011-launch-baseline-qualification/evidence/sc-002-spot-check.md
 - Blocker (open) since 2026-12-14: Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision. Removable by: Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
 
+#### Task 16: Guided first install with up-front Docker, DNS/TLS, resource and port checks.
+
+- Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/cli && npx vitest run src/__tests__/host-preflight.test.ts src/__tests__/bootstrap.test.ts src/__tests__/checks.test.ts src/__tests__/docs-commands.test.ts` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Bootstrap probes RAM, disk, CPU architecture and ports 80/443 before changing the host and aborts with an action (low-RAM abort makes exactly one SSH call); wizard DNS/catalog/DNS-provider warnings carry actions; every `hola <command>` in docs/GETTING_STARTED.md and docs/OPERATIONS.md is a registered command. Requirements (RAM 3/6 GiB with SSO, disk 10/20 GiB, supported OS/arch) documented in docs/GETTING_STARTED.md.
+- Evidence `blocked` at `5bf13c6` on 2026-12-15: `Follow docs/GETTING_STARTED.md on a clean Ubuntu 24.04 amd64 VM; install a first app; restart; check persistence` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - NOT RUN: no VM or Docker daemon in the implementing environment (hola#681).
+- Blocker (open) since 2026-12-15: Clean supported host installed by following only the documented prompts; first app reachable and persists (NOT RUN) Removable by: A run of hola#681 item 1 on a clean VM
+- Blocker (open) since 2026-12-15: Wizard does not yet warn when a domain resolves to an address other than the host's Removable by: hola#684
+
+#### Task 17: Validate LAN-only installation with trusted TLS and SSO, no public IP/port-forward requirement.
+
+- Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `5bf13c6` on 2026-12-15: `bun --cwd packages/server test src/__tests__/auth/ ; cd packages/web && npx vitest run src/__tests__/pages/Login-storm.test.tsx src/__tests__/pages/Login.test.tsx` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Server fetches OIDC discovery/JWKS for the self-provisioned issuer over Authentik's internal URL while still validating the public issuer string (no untrusted public certificate on the key path); discovery failures warn at most once a minute. SPA: a 401 within 60 s of a fresh sign-in is recorded as a rejection, the stored user is dropped, and /login explains instead of redirecting; any automatic redirect is limited to one per 30 s (simulated loop: 1 redirect for 6 visits). LAN-only DNS-01 path documented.
+- Evidence `blocked` at `5bf13c6` on 2026-12-15: `LAN-only install with DNS-01 wildcard certificate on private A records; sign in from a LAN browser; then the broken sslip/self-signed case` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - NOT RUN: no host, DNS provider or browser in the implementing environment (hola#681 item 2).
+- Blocker (open) since 2026-12-15: LAN-only SSO validated in a browser, and the authorize storm confirmed absent against a real Authentik (NOT RUN) Removable by: A run of hola#681 item 2
+
+#### Task 18: CLI usability sweep: stale catalog, refresh, credentials hangs, missing logs and job error, noninteractive uninstall, correct credentials hints.
+
+- Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/cli && npx vitest run ; bun --cwd packages/server test src/__tests__/drafts/draft-fresh.test.ts src/__tests__/docker/compose-logs-missing-dir.test.ts src/__tests__/deployments/deployment-logs-fallback.test.ts src/__tests__/deployments/auth-provisioning.test.ts` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - #614 install refreshes a stale catalog once before VERSION_NOT_FOUND/APP_NOT_FOUND (and --refresh); #615 `hola refresh [--source]` exists; #616 uninstall/teardown/rollback --restore-data/grants revoke refuse non-interactively without --yes and exit 1 on decline; #617 credentials prints each step, bounds every SSH step and the link wait, says how to resume; #618 logs reads items, explains 'no containers yet' with the last failed job, no spawn in a missing runtime dir, provisioning refusal logged as a deployment event; #619 every job-watching command prints job id, error and next step; #620 a single saved credentials file is used automatically and the hint names saved files, never the token. Redaction fixture (13 planted forms): none survive.
+- Blocker (open) since 2026-12-15: CLI fixes not exercised against a real host (credentials wait, logs of a running deployment) (NOT RUN) Removable by: A run of hola#681 item 1
+
+#### Task 19: Dashboard navigation, states, accessibility, mobile, job progress, destructive confirmations.
+
+- Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/web && npx vitest run src/__tests__/components/OperationsOverview.test.tsx src/__tests__/pages/Login-storm.test.tsx` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Partial: the new Operations checks section and the login rejection screen are keyboard-operable with text status labels and explicit not-checked/error states; CLI destructive confirmations unified (task 18). Accessible tabs, dialog focus management, shared page states, live-status freshness, small-screen navigation and the web destructive-action audit are NOT implemented (hola#682).
+- Evidence `blocked` at `5bf13c6` on 2026-12-15: `Keyboard and 375 px smoke in a real browser` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - NOT RUN: no browser against a real host (hola#681 item 4).
+- Blocker (open) since 2026-12-15: Dashboard navigation/states/accessibility/mobile/destructive-confirmation work not implemented Removable by: hola#682
+- Blocker (open) since 2026-12-15: Keyboard and mobile smoke in a real browser (NOT RUN) Removable by: A run of hola#681 item 4
+
 #### Task 20: Correct named instance/hostname resolution and schema/CLI multi-instance consistency.
 
 - Evidence `pass` (pass 2945, fail 0, skip 6) at `08c7f6c` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
@@ -286,6 +326,43 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Evidence `pass` at `08c7f6c` on 2026-12-15: `bun --cwd packages/server test src/__tests__/drafts/token-prefill.test.ts src/__tests__/deployments/named-install-host.test.ts src/__tests__/drafts/preflight-intended.test.ts; cd packages/web && npx vitest run src/__tests__/pages/InstallWizard.compat.test.tsx` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
   - Hermetic: ${HOLA_APP_HOST} stays literal in the draft and resolves to the renamed/second instance host (budget.<base>, vault-family.<base>) in compose, .env and OIDC redirect URIs; preflight with {name, allowMultiple} checks the derived subdomain and the single-instance guard; wizard preview and CLI Host: line.
 - Blocker (open) since 2026-12-15: Renamed and second installs of Actual Budget and Vaultwarden, including the OIDC callback round-trip, are verified only hermetically; no real Docker/VM run exists. Removable by: A VM run installing both apps under a custom name and as a second instance, logging in through SSO, recorded here.
+
+#### Task 21: Hola-branded Authentik sign-in, understandable SSO modes and recovery.
+
+- Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `5bf13c6` on 2026-12-15: `docs/OPERATIONS.md#single-sign-on-sso review` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Partial: SSO coverage (native-oidc, forward-auth, native-ldap, none) and access recovery documented; diagnostics report an auth-branding check when a branding status is supplied. Authentik login branding itself (ensureBrand) NOT implemented.
+- Blocker (open) since 2026-12-15: Hola-branded Authentik sign-in pages not implemented; needs a running Authentik 2025.10 to build against Removable by: hola#408
+
+#### Task 22: Add doctor/diagnostic export with secrets removed, actionable errors.
+
+- Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/cli && npx vitest run src/__tests__/doctor.test.ts src/__tests__/redact.test.ts ; bun --cwd packages/server test src/__tests__/system/diagnostics.test.ts src/__tests__/system/diagnostics-route.test.ts src/__tests__/system/cert-probe.test.ts` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - `hola doctor [--host] [--json] [--export]` and admin-only GET /api/system/diagnostics: deliberate broken DNS (A-record action), untrusted TLS (LAN guide), disk thresholds, Authentik down, OIDC key discovery failure, expired/18-day/unreadable/default/staging certificates, failing catalog source, failed jobs, unhealthy deployments, SSH unreachable, stopped containers; unknown never reported as pass; /api/system/health never consulted. Support bundle: shown for review, refused non-interactively without --yes, declined → nothing written, no overwrite without --force, mode 0600, redaction fixture leaves 0 planted secrets.
+- Evidence `blocked` at `5bf13c6` on 2026-12-15: `hola doctor against a deliberately broken real host; hand inspection of an exported bundle` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - NOT RUN: no host or Docker daemon (hola#681 item 3).
+- Blocker (open) since 2026-12-15: Doctor output on a deliberately broken real host (NOT RUN) Removable by: A run of hola#681 item 3
+
+#### Task 23: Consolidated operational visibility: failed jobs, app health, backup coverage, certificates and updates.
+
+- Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/web && npx vitest run src/__tests__/components/OperationsOverview.test.tsx` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Partial: Dashboard 'Operations checks' consolidates failed jobs (24 h), deployments in error, certificate expiry, auth and catalog from measured diagnostics; never fetched automatically; Unknown when not measurable. Backup coverage and update availability are NOT yet in it (hola#683).
+- Blocker (open) since 2026-12-15: Backup coverage and updates not consolidated in the overview Removable by: hola#683
+- Blocker (open) since 2026-12-15: Overview not observed against a real host (NOT RUN) Removable by: A run of hola#681 item 4
+
+#### Task 24: Traefik dashboard opt-in, base-domain landing, resource defaults.
+
+- Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `5bf13c6` on 2026-12-15: `bun --cwd packages/server test src/__tests__/routing/ ; cd packages/cli && npx vitest run src/__tests__/install-schema.test.ts` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - #546 TRAEFIK_DASHBOARD_DOMAIN optional (isDomainOrEmpty), default blank in the wizard and .env.example; dashboard still only emitted behind Basic auth (existing F07 tests). #603 bare base domain gets a 302 redirect to https://HOLA_DOMAIN preserving path and query, absent when equal or HOLA_ROOT_REDIRECT=off, base name reserved. RAM/disk defaults documented in docs/GETTING_STARTED.md.
+- Evidence `blocked` at `5bf13c6` on 2026-12-15: `Real Traefik: redirect, opt-out, blank dashboard, 401 without credentials` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
+  - NOT RUN: no Docker daemon (hola#681 item 5).
+- Blocker (open) since 2026-12-15: Redirect and dashboard behavior on a real Traefik (NOT RUN) Removable by: A run of hola#681 item 5
 
 #### Task 25: Qualify large uploads and safe scoped timeout/body settings.
 
