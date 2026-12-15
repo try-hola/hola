@@ -59,6 +59,8 @@ their pull requests merge:
 
 ## Owner checklist: settings only the owner can verify or change
 
+The same list is posted on #375, where the owner tracks settings work.
+
 None of these has been changed. Each one names the exact setting.
 
 | # | Repo | Setting (GitHub UI path) | Current reading | Why it matters |
@@ -69,7 +71,7 @@ None of these has been changed. Each one names the exact setting.
 | 4 | apps | Settings → Code security → **Secret scanning** and **Push protection** → Enable | absent on apps | Catalog bundles carry configuration and credentials templates |
 | 5 | hola, apps | Settings → Code security → **Dependabot alerts** | UNKNOWN (403) | Verify on |
 | 6 | hola, apps | Settings → Actions → General → **Workflow permissions** = "Read repository contents" | UNKNOWN (403) | Least-privilege `GITHUB_TOKEN` |
-| 7 | org `try-hola` | Organization settings → Authentication security → **Require two-factor authentication** | UNKNOWN (403, needs organization owner) | Hangar `two_fa` |
+| 7 | org `try-hola` | Organization settings → Authentication security → **Require two-factor authentication** | UNKNOWN (403, needs organization owner). The #375 checklist marks it done; that is the owner's own record, and the checker has not confirmed it. | Hangar `two_fa` |
 | 8 | hola, apps | Settings → Code security → **Code scanning** (CodeQL default setup) | not measured | Hangar `code_scanning` |
 | 9 | hola, apps | Run Hangar against both repositories and attach the report to ledger task 38 | not run | Hangar `hangar-run` |
 | 10 | hola | Settings → Code security → **Dependabot security updates** | not measured | Hangar `dependabot_security_updates` |
