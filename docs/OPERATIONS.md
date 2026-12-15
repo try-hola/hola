@@ -875,7 +875,11 @@ container. Access is revoked the moment the collector is uninstalled.
 
 Every app container carries three labels a collector reads to group logs by
 app with no per-app configuration: `sh.hola.app` (the app id), `sh.hola.deployment`
-(the deployment id) and `sh.hola.name` (the deployment's display name).
+(the deployment id) and `sh.hola.name` (the deployment's display name). A fourth,
+`sh.hola.release`, names the release the container was created from; Hola reads
+it at startup to tell which release is really running after a crash mid-upgrade.
+Because it changes with every release, an upgrade or rollback recreates every
+service of the app, not only the ones whose image changed.
 
 The collector never touches the Docker socket. It talks to a redacting proxy
 (`hola-docker-proxy`) that allows only reads, and **rebuilds every response it

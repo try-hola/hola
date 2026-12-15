@@ -6,7 +6,11 @@
  *
  * 1. A deployment persisted mid-operation (`installing`/`updating`) whose job
  *    did not survive the restart: what is it now? Answered from what Docker
- *    shows, never guessed (FR-030).
+ *    shows, never guessed (FR-030). That includes WHICH release is running
+ *    (#655): a promote or rollback moves the active-release pointer before
+ *    its job reaches `up`, so a crash in between leaves the previous
+ *    release's containers serving under a pointer that names the new one.
+ *    The containers' `sh.hola.release` label settles it.
  * 2. After a host reboot, which deployments recorded `running` came back
  *    unhealthy and deserve one restart (FR-033)?
  */
@@ -22,6 +26,36 @@ export interface ReconciledStatus {
   lifecycleState: 'active' | 'stopped' | 'failed';
   /** One line for the deployment log, naming what was observed and what was decided. */
   reason: string;
+  /**
+   * The containers belong to this release, not the active one: the operation
+   * that moved the pointer never reached them, so the pointer goes back.
+   */
+  revertToReleaseId?: string;
+}
+
+/** What the containers' release labels say about the active release. */
+export type ReleaseEvidence =
+  /** Some container was created from the active release: `up` reached it. */
+  | { kind: 'agrees' }
+  /** No container carries a release label (none exist, or they predate the label). */
+  | { kind: 'unlabelled' }
+  /** Labelled containers exist, and none is from the active release. */
+  | { kind: 'other'; releaseIds: string[] };
+
+/** Compare the containers' `sh.hola.release` labels with the active release (pure). */
+export function releaseEvidence(containers: readonly ComposeHealthContainer[], activeReleaseId: string): ReleaseEvidence {
+  const labelled = [...new Set(containers.flatMap((c) => (c.release ? [c.release] : [])))];
+  if (labelled.length === 0) return { kind: 'unlabelled' };
+  if (labelled.includes(activeReleaseId)) return { kind: 'agrees' };
+  return { kind: 'other', releaseIds: labelled.sort() };
+}
+
+/** What the deployment record says, for comparing with what Docker shows. */
+export interface ReconcileRecord {
+  /** The release the record points at. */
+  activeReleaseId?: string;
+  /** Whether `releaseId` is one of this deployment's releases. */
+  isOwnRelease(releaseId: string): boolean;
 }
 
 /** Statuses that only make sense while a job is moving the deployment. */
@@ -29,12 +63,18 @@ export const TRANSIENT_STATUSES: ReadonlySet<string> = new Set(['installing', 'u
 
 /**
  * Decide the truthful status of an interrupted deployment (FR-030).
- * - any container running (or restarting) → `running` / `active`
- * - containers present, none running → `stopped` / `stopped`
- * - no containers → `error` / `failed`, the operation was interrupted
  * - Docker unreachable → `error` / `failed`, with a retry instruction
+ * - the containers were all created from ONE other release of this deployment
+ *   (#655) → that release becomes active again (`revertToReleaseId`), and the
+ *   status follows the containers as below
+ * - they come from a release this deployment does not have, or from several
+ *   other releases → `error` / `failed`: nothing names what is running
+ * - otherwise (a container from the active release, or no release labels):
+ *   - any container running (or restarting) → `running` / `active`
+ *   - containers present, none running → `stopped` / `stopped`
+ *   - no containers → `error` / `failed`, the operation was interrupted
  */
-export function decideReconciledStatus(previous: string, observed: ObservedProject): ReconciledStatus {
+export function decideReconciledStatus(previous: string, observed: ObservedProject, record?: ReconcileRecord): ReconciledStatus {
   if (observed.kind === 'unreachable') {
     return {
       status: 'error',
@@ -43,6 +83,30 @@ export function decideReconciledStatus(previous: string, observed: ObservedProje
     };
   }
   const { containers } = observed;
+  const active = record?.activeReleaseId;
+  const evidence = active ? releaseEvidence(containers, active) : undefined;
+  if (record && active && evidence?.kind === 'other') {
+    const [only] = evidence.releaseIds;
+    if (evidence.releaseIds.length === 1 && record.isOwnRelease(only)) {
+      const running = containers.some((c) => c.state === 'running' || c.state === 'restarting');
+      return {
+        status: running ? 'running' : 'stopped',
+        lifecycleState: running ? 'active' : 'stopped',
+        revertToReleaseId: only,
+        reason:
+          `Interrupted while '${previous}' before release ${active} reached any container: the containers are from release ${only}, ` +
+          `so that release is active again and the app is marked ${running ? 'running' : 'stopped'}.`,
+      };
+    }
+    const named = evidence.releaseIds.join(', ');
+    return {
+      status: 'error',
+      lifecycleState: 'failed',
+      reason:
+        `Interrupted while '${previous}': the containers are from ${evidence.releaseIds.length === 1 ? `release ${named}, which this deployment has no record of` : `releases ${named}`}, ` +
+        `not the active release ${active}. Redeploy or roll back the app.`,
+    };
+  }
   if (containers.some((c) => c.state === 'running' || c.state === 'restarting')) {
     return { status: 'running', lifecycleState: 'active', reason: `Interrupted while '${previous}'; containers are running, so the app is marked running.` };
   }

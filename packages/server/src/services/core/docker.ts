@@ -63,6 +63,8 @@ export interface ComposeHealthContainer {
   exitCode?: number;
   /** Health from the status suffix, when the image declares a healthcheck. */
   health?: 'healthy' | 'unhealthy' | 'starting';
+  /** The `sh.hola.release` label: the release the container was created from (absent on older containers). */
+  release?: string;
 }
 
 /** Parse `docker ps --format '{{json .}}'` lines into health records (pure; exported for tests). */
@@ -76,6 +78,7 @@ export function parseComposeHealthLines(stdout: string): ComposeHealthContainer[
     const status = typeof row.Status === 'string' ? row.Status : '';
     const labels = typeof row.Labels === 'string' ? row.Labels : '';
     const svc = /(?:^|,)com\.docker\.compose\.service=([^,]+)/.exec(labels)?.[1];
+    const release = /(?:^|,)sh\.hola\.release=([^,]+)/.exec(labels)?.[1];
     const rawState = (typeof row.State === 'string' ? row.State : '').toLowerCase();
     const state: ComposeService['state'] =
       rawState === 'running' || rawState === 'restarting' || rawState === 'exited' || rawState === 'dead' || rawState === 'created' || rawState === 'paused'
@@ -89,6 +92,7 @@ export function parseComposeHealthLines(stdout: string): ComposeHealthContainer[
       status,
       ...(exit ? { exitCode: Number(exit[1]) } : {}),
       ...(health ? { health: health === 'health: starting' ? 'starting' : (health as 'healthy' | 'unhealthy') } : {}),
+      ...(release ? { release } : {}),
     });
   }
   return out;

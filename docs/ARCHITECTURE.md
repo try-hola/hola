@@ -230,7 +230,9 @@ defaults, then provider grants.
   reserved-namespace labels — `sh.hola.app`, `sh.hola.deployment`,
   `sh.hola.name` — merged into whichever label form (list or map) the app
   declared. This is what lets a `container-logs@1` collector group logs by app
-  with no per-app configuration.
+  with no per-app configuration. A fourth, `sh.hola.release` (spec 014, #655),
+  names the release the container was created from; startup reconciliation
+  compares it with the active release.
 - **Provider grants** (ADR 0004 §4/§12): a deployment's `provides`, intersected
   with the operator's consent (`grantedContracts`), decides what gets injected.
   `apps-data` adds a read-only, identity-mapped mount of the apps root to every

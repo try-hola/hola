@@ -7,9 +7,10 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { decideReconciledStatus, selectBootHealTargets, needsBootRestart } from '../../services/core/startup-reconcile';
+import { decideReconciledStatus, releaseEvidence, selectBootHealTargets, needsBootRestart } from '../../services/core/startup-reconcile';
 import { parseComposeHealthLines, type ComposeHealthContainer } from '../../services/core/docker';
-import { ControlledDocker, deferred, makeLifecycleSystem, installApp, waitForJob, type LifecycleSystem } from './harness';
+import { parse as parseYaml } from 'yaml';
+import { ControlledDocker, deferred, finalizedDraft, makeLifecycleSystem, installApp, waitForJob, waitUntil, type LifecycleSystem } from './harness';
 
 const running: ComposeHealthContainer = { name: 'web', state: 'running', status: 'Up 2 minutes' };
 const exitedOk: ComposeHealthContainer = { name: 'migrate', state: 'exited', status: 'Exited (0) 1 minute ago', exitCode: 0 };
@@ -31,6 +32,47 @@ describe('decideReconciledStatus (pure)', () => {
 
   it('an unreachable Docker gives an actionable retry instruction, not a guess', () => {
     expect(decideReconciledStatus('updating', { kind: 'unreachable', error: 'x' }).reason).toMatch(/once Docker is available/);
+  });
+});
+
+describe('release labels decide which release is running (#655, pure)', () => {
+  const own = new Set(['A', 'B']);
+  const record = { activeReleaseId: 'B', isOwnRelease: (id: string) => own.has(id) };
+  const from = (release: string, state: ComposeHealthContainer['state'] = 'running'): ComposeHealthContainer =>
+    ({ name: 'web', state, status: state === 'running' ? 'Up' : 'Exited (0)', release });
+
+  it('releaseEvidence: agrees / unlabelled / other', () => {
+    expect(releaseEvidence([from('A'), from('B', 'exited')], 'B')).toEqual({ kind: 'agrees' });
+    expect(releaseEvidence([running], 'B')).toEqual({ kind: 'unlabelled' });
+    expect(releaseEvidence([], 'B')).toEqual({ kind: 'unlabelled' });
+    expect(releaseEvidence([from('C'), from('A')], 'B')).toEqual({ kind: 'other', releaseIds: ['A', 'C'] });
+  });
+
+  it('containers from the release the pointer left: revert to it, status from the containers', () => {
+    const d = decideReconciledStatus('deploy', { kind: 'containers', containers: [from('A')] }, record);
+    expect(d).toMatchObject({ status: 'running', lifecycleState: 'active', revertToReleaseId: 'A' });
+    expect(d.reason).toContain('release A');
+    const stopped = decideReconciledStatus('deploy', { kind: 'containers', containers: [from('A', 'exited')] }, record);
+    expect(stopped).toMatchObject({ status: 'stopped', lifecycleState: 'stopped', revertToReleaseId: 'A' });
+  });
+
+  it('a container from the active release means `up` reached it: no revert (FR-030 as before)', () => {
+    const d = decideReconciledStatus('deploy', { kind: 'containers', containers: [from('A'), from('B')] }, record);
+    expect(d).toMatchObject({ status: 'running', lifecycleState: 'active' });
+    expect(d.revertToReleaseId).toBeUndefined();
+  });
+
+  it('unlabelled containers (created before the label existed) keep the FR-030 rule', () => {
+    const d = decideReconciledStatus('installing', { kind: 'containers', containers: [running] }, record);
+    expect(d).toMatchObject({ status: 'running', lifecycleState: 'active' });
+    expect(d.revertToReleaseId).toBeUndefined();
+  });
+
+  it('a release this deployment does not have, or several, is an error — never a guess', () => {
+    expect(decideReconciledStatus('deploy', { kind: 'containers', containers: [from('Z')] }, record)).toMatchObject({ status: 'error', lifecycleState: 'failed' });
+    const several = decideReconciledStatus('deploy', { kind: 'containers', containers: [from('A'), from('Z')] }, record);
+    expect(several).toMatchObject({ status: 'error', lifecycleState: 'failed' });
+    expect(several.revertToReleaseId).toBeUndefined();
   });
 });
 
@@ -59,6 +101,11 @@ describe('boot heal target selection (pure)', () => {
       { name: 'web', state: 'running', status: 'Up 5 minutes (unhealthy)', health: 'unhealthy' },
       { name: 'db', state: 'exited', status: 'Exited (137) 2 minutes ago', exitCode: 137 },
     ]);
+  });
+
+  it('reads the release a container was created from off its sh.hola.release label (#655)', () => {
+    const line = JSON.stringify({ Names: 'hola-x-web-1', State: 'running', Status: 'Up 1 minute', Labels: 'com.docker.compose.service=web,sh.hola.release=rel-1,sh.hola.app=x' });
+    expect(parseComposeHealthLines(line)).toEqual([{ name: 'web', state: 'running', status: 'Up 1 minute', release: 'rel-1' }]);
   });
 });
 
@@ -141,6 +188,112 @@ describe('rehydration reconciles interrupted deployments (killed server)', () =>
     release.resolve();
     await hold;
     await waitForJob(next.jobs, queued.id);
+  });
+});
+
+describe('a crash between a pointer move and `up` (#655)', () => {
+  let dataRoot: string;
+  let sys: LifecycleSystem;
+  let pullGate: ReturnType<typeof deferred<void>>;
+  let pulling: boolean;
+  const versions = { '1.0.0': {}, '2.0.0': {} };
+
+  beforeEach(async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hola-crash-promote-'));
+    sys = makeLifecycleSystem(dataRoot, { versions });
+    pullGate = deferred();
+    pulling = false;
+  });
+  afterEach(async () => {
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+
+  /** From now on, every pull of `sys` parks until `pullGate` resolves, then fails — the job never reaches `up`. */
+  function holdPulls() {
+    sys.docker.composePull = async () => {
+      pulling = true;
+      await pullGate.promise;
+      return { success: false, output: 'aborted' };
+    };
+  }
+
+  /** "Restart" the server on the same data dir; Docker reports `containers` for the project. */
+  async function restartWith(deploymentId: string, containers: ComposeHealthContainer[]) {
+    const docker = new ControlledDocker();
+    docker.healthByProject.set(`hola-${deploymentId}`, containers);
+    const next = makeLifecycleSystem(dataRoot, { versions, docker });
+    next.deployments.bootHealScheduler = (fn, ms) => { void fn; void ms; const t = setTimeout(() => {}, 1 << 30); clearTimeout(t); return t; };
+    await next.deployments.warmUp();
+    return next;
+  }
+
+  /** The active-release pointer as persisted. */
+  async function pointer(on: LifecycleSystem, deploymentId: string): Promise<string | undefined> {
+    return JSON.parse(await on.storage.readFileAsString(`deployments/${deploymentId}/metadata.json`)).currentReleaseId;
+  }
+
+  /** Let the "dead" process's job finish, so nothing writes to the data dir after the test. */
+  async function reapOldProcess(jobId: string) {
+    pullGate.resolve();
+    await waitForJob(sys.jobs, jobId);
+  }
+
+  it('materialized containers carry the release they were created from', async () => {
+    const installed = await installApp(sys, '1.0.0');
+    const raw = await sys.storage.readFileAsString(`deployments/${installed.deploymentId}/runtime/docker-compose.yml`);
+    const doc = parseYaml(raw) as { services: Record<string, { labels?: Record<string, string> }> };
+    expect(doc.services.fixture.labels?.['sh.hola.release']).toBe(installed.releaseId);
+  });
+
+  it('promote: the old release\'s containers are running -> the pointer goes back, the record says the old version', async () => {
+    const installed = await installApp(sys, '1.0.0');
+    holdPulls();
+    const promoted = await sys.deployments.promote(installed.deploymentId, { draftId: await finalizedDraft(sys, '2.0.0') });
+    await waitUntil(() => pulling);
+    // The pointer has moved to the release no container was created from.
+    expect(await pointer(sys, installed.deploymentId)).toBe(promoted.releaseId);
+
+    const next = await restartWith(installed.deploymentId, [{ name: 'fixture', state: 'running', status: 'Up 1 hour', release: installed.releaseId }]);
+    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({ version: '1.0.0', status: 'running' });
+    expect(await pointer(next, installed.deploymentId)).toBe(installed.releaseId);
+    const releases = await next.deployments.getReleases(installed.deploymentId);
+    expect(releases.find((r) => r.id === promoted.releaseId)?.status).toBe('failed');
+    const lines = next.logging.recentLogs({ kind: 'deployment', id: installed.deploymentId }).map((l) => JSON.stringify(l));
+    expect(lines.some((l) => l.includes('Startup reconciliation') && l.includes(installed.releaseId!))).toBe(true);
+    // The runtime compose describes the release that is running again.
+    const raw = await next.storage.readFileAsString(`deployments/${installed.deploymentId}/runtime/docker-compose.yml`);
+    expect(raw).toContain(`sh.hola.release: ${installed.releaseId}`);
+
+    await reapOldProcess(promoted.jobId!);
+  });
+
+  it('promote: containers from the NEW release mean `up` reached it -> the pointer stays', async () => {
+    const installed = await installApp(sys, '1.0.0');
+    holdPulls();
+    const promoted = await sys.deployments.promote(installed.deploymentId, { draftId: await finalizedDraft(sys, '2.0.0') });
+    await waitUntil(() => pulling);
+
+    const next = await restartWith(installed.deploymentId, [{ name: 'fixture', state: 'running', status: 'Up 1 second', release: promoted.releaseId }]);
+    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({ version: '2.0.0', status: 'running' });
+    expect(await pointer(next, installed.deploymentId)).toBe(promoted.releaseId);
+
+    await reapOldProcess(promoted.jobId!);
+  });
+
+  it('rollback: the rolled-from release\'s containers are running -> the pointer goes back to it', async () => {
+    const installed = await installApp(sys, '1.0.0');
+    const promoted = await sys.deployments.promote(installed.deploymentId, { draftId: await finalizedDraft(sys, '2.0.0') });
+    expect((await waitForJob(sys.jobs, promoted.jobId!)).status).toBe('completed');
+    holdPulls();
+    const rolled = await sys.deployments.rollback(installed.deploymentId, { targetReleaseId: installed.releaseId });
+    await waitUntil(() => pulling);
+    expect(await pointer(sys, installed.deploymentId)).toBe(installed.releaseId);
+
+    const next = await restartWith(installed.deploymentId, [{ name: 'fixture', state: 'running', status: 'Up 1 hour', release: promoted.releaseId }]);
+    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({ version: '2.0.0', status: 'running' });
+    expect(await pointer(next, installed.deploymentId)).toBe(promoted.releaseId);
+
+    await reapOldProcess(rolled.jobId);
   });
 });
 

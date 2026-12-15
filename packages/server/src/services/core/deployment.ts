@@ -130,7 +130,7 @@ import { getHolaVersion } from './system-monitoring';
 import { assertReleaseComplete } from './release-guards';
 import { checkFreeSpace, type DiskCheck, type StatfsFn } from './disk-preflight';
 import { composeImageRefs, imageKeepReleases, planImageRetention, releaseImagesOf, type ReleaseImages } from './image-retention';
-import { TRANSIENT_STATUSES, decideReconciledStatus, selectBootHealTargets, bootHealEnabled, bootHealDelayMs, type ObservedProject, type BootHealCandidate } from './startup-reconcile';
+import { TRANSIENT_STATUSES, decideReconciledStatus, selectBootHealTargets, bootHealEnabled, bootHealDelayMs, type ObservedProject, type BootHealCandidate, type ReconciledStatus } from './startup-reconcile';
 import { assertPlatformCompat } from './platform-compat';
 import { validateParams } from '@hola/shared/param-validate';
 
@@ -181,6 +181,7 @@ import {
   PLATFORM_LABEL_APP,
   PLATFORM_LABEL_DEPLOYMENT,
   PLATFORM_LABEL_NAME,
+  PLATFORM_LABEL_RELEASE,
 } from '@hola/shared/contracts';
 import type { ContractDefinition, ProviderGrantKind } from '@hola/shared/contracts';
 import { acceptorBlocksPresent, buildContractRollup } from './contracts';
@@ -377,6 +378,18 @@ interface InstallEnvRecord {
  * runtime `.env` and the install environment record both want. Pure, so a
  * caller holding the manifest already need not read it a second time.
  */
+/**
+ * Did this job payload move the active-release pointer to `releaseId`? A
+ * promote's deploy job names the release it brings up as `releaseId`, a
+ * rollback's as `targetReleaseId` (#655).
+ */
+function movedPointerTo(payload: Record<string, unknown>, releaseId: string | undefined): boolean {
+  if (!releaseId) return false;
+  if (payload.action === 'deploy') return payload.releaseId === releaseId;
+  if (payload.action === 'rollback') return payload.targetReleaseId === releaseId;
+  return false;
+}
+
 function appEnvOf(manifest: FinalizedManifest | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const e of manifest?.appEnv ?? []) out[e.key] = e.value ?? '';
@@ -3579,11 +3592,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Platform labels (spec 004, FR-030/031): every app container gets the
     // reserved-namespace labels naming its Hola app id, deployment id and
     // deployment name, so a container-logs collector can group logs by app
-    // with no per-app configuration.
+    // with no per-app configuration. The release label (spec 014, #655) is
+    // what startup reconciliation reads to see which release's containers are
+    // actually running after a crash.
     const labels = {
       [PLATFORM_LABEL_APP]: deployment.app,
       [PLATFORM_LABEL_DEPLOYMENT]: deployment.id,
       [PLATFORM_LABEL_NAME]: deployment.name,
+      [PLATFORM_LABEL_RELEASE]: releaseId,
     };
     content = applyPlatformDefaults(content, composeDefaultsConfig, { allowPrivilegeEscalationServices, labels });
 
@@ -6309,10 +6325,21 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * would otherwise show "installing" forever. Each one with no queued or
    * running job is settled from what Docker reports — never guessed — and the
    * decision is written to its deployment log.
+   *
+   * A promote or rollback whose job the restart interrupted is settled the
+   * same way, whatever status the record shows (#655): both move the
+   * active-release pointer at request time, and a promote never leaves the
+   * record in a transient status at all, so the interrupted job is the only
+   * sign that the pointer may name a release no container was created from.
+   * The containers' release label decides; when it names the release the
+   * pointer left, the pointer goes back.
    */
   private async reconcileInterruptedDeployments(): Promise<void> {
+    const interrupted = await this.jobService.interruptedAtStartup();
     for (const deployment of this.deployments.values()) {
-      if (!TRANSIENT_STATUSES.has(deployment.status)) continue;
+      const transient = TRANSIENT_STATUSES.has(deployment.status);
+      const pointerJob = interrupted.find((j) => j.deploymentId === deployment.id && movedPointerTo(j.payload, deployment.currentReleaseId));
+      if (!transient && !pointerJob) continue;
       const jobs = await this.jobService.listJobs({ deploymentId: deployment.id });
       if (jobs.some((j) => j.status === 'queued' || j.status === 'running')) continue; // the job settles it (FR-032)
 
@@ -6322,16 +6349,76 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       } catch (err) {
         observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
       }
-      const previous = deployment.status;
-      const decision = decideReconciledStatus(previous, observed);
-      deployment.status = decision.status;
-      deployment.lifecycleState = decision.lifecycleState;
+      const previous = transient ? deployment.status : String(pointerJob?.payload.action);
+      const decision = decideReconciledStatus(previous, observed, {
+        activeReleaseId: deployment.currentReleaseId,
+        isOwnRelease: (id) => this.releases.get(id)?.deploymentId === deployment.id,
+      });
+      const logBoth = async (level: 'info' | 'warn' | 'error' | 'debug', message: string) => {
+        await this.loggingService.logDeployment(deployment.id, level, message).catch(() => undefined);
+      };
+      if (decision.revertToReleaseId) {
+        await this.revertInterruptedPointer(deployment, decision, pointerJob?.payload, logBoth);
+      } else {
+        deployment.status = decision.status;
+        deployment.lifecycleState = decision.lifecycleState;
+        deployment.lastUpdated = new Date().toISOString();
+        await this.persistDeployment(deployment);
+      }
+      this.logger.warn('Reconciled an interrupted deployment at startup', {
+        deploymentId: deployment.id,
+        previous,
+        status: deployment.status,
+        ...(decision.revertToReleaseId ? { revertedTo: decision.revertToReleaseId } : {}),
+      });
+      await logBoth(decision.status === 'error' ? 'error' : 'warn', `Startup reconciliation: ${decision.reason}`);
+    }
+  }
+
+  /**
+   * Put the active-release pointer back on the release the running containers
+   * were created from (#655). A promote's job carries what it replaced —
+   * the rollback pointer and the grants from before it — so it goes through
+   * the same `revertUnstartedPromote` as a promote whose job failed before
+   * `up`. Anything else (a rollback, or a job record without that payload)
+   * gets the pointer, the display fields and the runtime compose of the
+   * running release back. Either way the status is the observed one; if the
+   * revert itself fails, the record says so instead of claiming the release
+   * the pointer still names.
+   */
+  private async revertInterruptedPointer(
+    deployment: EnhancedDeploymentDetail,
+    decision: ReconciledStatus,
+    payload: Record<string, unknown> | undefined,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    const target = decision.revertToReleaseId;
+    if (!target) return;
+    const settle = async (status: ReconciledStatus['status'], lifecycleState: ReconciledStatus['lifecycleState']) => {
+      deployment.status = status;
+      deployment.lifecycleState = lifecycleState;
       deployment.lastUpdated = new Date().toISOString();
+      this.deployments.set(deployment.id, deployment);
       await this.persistDeployment(deployment);
-      this.logger.warn('Reconciled an interrupted deployment at startup', { deploymentId: deployment.id, previous, status: decision.status });
-      await this.loggingService
-        .logDeployment(deployment.id, decision.status === 'error' ? 'error' : 'warn', `Startup reconciliation: ${decision.reason}`)
-        .catch(() => undefined);
+    };
+    if (payload?.action === 'deploy' && payload.revertToReleaseId === target) {
+      await this.revertUnstartedPromote(deployment, payload, logBoth);
+    } else {
+      try {
+        await this.promoteRelease(deployment.id, target);
+        const facts = await this.readReleaseFacts(deployment.id, target);
+        await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
+        const restored = this.requireDeployment(deployment.id);
+        const provisioned = await this.provisionAuth(restored);
+        await this.materializeCompose(restored, provisioned?.env ?? {}, logBoth);
+      } catch (err) {
+        await logBoth('error', `Could not restore release ${target} as active: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (deployment.currentReleaseId === target) {
+      await settle(decision.status, decision.lifecycleState);
+    } else {
+      await settle('error', 'failed');
     }
   }
 
