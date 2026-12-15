@@ -346,7 +346,9 @@ function hashBasicAuthSecret(secret: string): string {
  * release declared `ingress.largeUploads`, a TLS-passthrough TCP router on
  * `websecure` (keyed on that host's SNI) hands the raw connection to the
  * lane, and the host's HTTP routers — the same middlewares, gate and identity
- * strip — also listen there. Nothing changes for any other host. Not used in
+ * strip — listen there instead of on `websecure` (an HTTPS router on
+ * `websecure` would win the SNI match and bypass the lane). Nothing changes
+ * for any other host. Not used in
  * wildcard (DNS-01) mode — see `RealRoutingService.laneUsable`.
  */
 export const UPLOAD_LANE_ENTRYPOINT = 'uploads';
@@ -530,12 +532,17 @@ function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certRes
     };
 
     if (uploadLane && rule.largeUploads === true) {
-      // Every router this host just produced (app, outpost, bypasses) also
-      // listens on the lane, so the gate is identical whichever entrypoint a
-      // request arrives on.
+      // Every router this host just produced (app, outpost, bypasses) moves to
+      // the lane together, so the gate is the same one. They must LEAVE
+      // `websecure`: Traefik matches an HTTPS router's Host on its SNI before
+      // any TCP passthrough router (pkg/server/router/tcp/router.go ServeTCP),
+      // so a host with an HTTPS router on `websecure` never reaches the
+      // passthrough below and the lane carries nothing (verified against a
+      // real Traefik v3.5.6). On `websecure` this host now has only the
+      // passthrough; every request for it is served through the lane.
       for (const name of Object.keys(routers)) {
         if (routersBefore.has(name)) continue;
-        (routers[name] as Record<string, unknown>).entryPoints = ['websecure', UPLOAD_LANE_ENTRYPOINT];
+        (routers[name] as Record<string, unknown>).entryPoints = [UPLOAD_LANE_ENTRYPOINT];
       }
       tcpRouters[`${rule.serviceName}-upload-lane`] = {
         rule: `HostSNI(\`${host}\`)`,

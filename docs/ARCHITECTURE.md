@@ -289,7 +289,8 @@ trusted from loopback only) and sets
 `HOLA_INGRESS_UPLOAD_LANE=on` on the server. For an app whose active release
 declares `ingress.largeUploads`, the server emits a TLS-passthrough TCP router
 on that host's SNI to the lane, and the host's HTTP routers (same middlewares)
-also listen there. Without the env var the flag is ignored with one warning.
+move there: they leave `websecure`, where Traefik would match their Host on the
+SNI before the passthrough and the lane would carry nothing. Without the env var the flag is ignored with one warning.
 The lane is also not used in wildcard (DNS-01) mode (`HOLA_TLS_CERT_RESOLVER`
 set): one `*.<base>` certificate lets browsers coalesce HTTP/2 connections
 across app hosts, and an SNI-routed lane would then 404 other hosts' requests;

@@ -33,7 +33,7 @@ describe('upload lane', () => {
     return new RealRoutingService(storage, { baseDomain: 'local.hola', uploadLane });
   }
 
-  test('lane on: a declaring host listens on both entrypoints and gets an SNI passthrough', async () => {
+  test('lane on: a declaring host is served on the lane alone and gets an SNI passthrough', async () => {
     const routing = service(true);
     const immich = { ...routing.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true };
     const gitea = routing.generateRule({ deploymentId: 'gitea-a', appName: 'gitea', port: 3000 });
@@ -41,8 +41,11 @@ describe('upload lane', () => {
     await routing.activateRoute(gitea);
 
     const dynamic = parseYAML(await storage.readFileAsString(DYNAMIC));
-    expect(dynamic.http.routers['immich-a'].entryPoints).toEqual(['websecure', UPLOAD_LANE_ENTRYPOINT]);
-    // The same gate on either entrypoint.
+    // On the lane ONLY: Traefik matches an HTTPS router's Host on its SNI
+    // before a TCP passthrough router, so a router left on `websecure` would
+    // take every connection and the lane would carry nothing.
+    expect(dynamic.http.routers['immich-a'].entryPoints).toEqual([UPLOAD_LANE_ENTRYPOINT]);
+    // The same gate as on the platform entrypoint.
     expect(dynamic.http.routers['immich-a'].middlewares).toEqual(['hola-strip-identity']);
     // An app that did not declare stays on the platform entrypoint alone.
     expect(dynamic.http.routers['gitea-a'].entryPoints).toEqual(['websecure']);
@@ -74,7 +77,12 @@ describe('upload lane', () => {
 
     const dynamic = parseYAML(await storage.readFileAsString(DYNAMIC));
     for (const name of ['paperless-a', 'paperless-a-ak-outpost', 'paperless-a-bypass-0']) {
-      expect(dynamic.http.routers[name].entryPoints).toEqual(['websecure', UPLOAD_LANE_ENTRYPOINT]);
+      expect(dynamic.http.routers[name].entryPoints).toEqual([UPLOAD_LANE_ENTRYPOINT]);
+    }
+    // No HTTPS router for the host is left on `websecure`, where it would win
+    // the SNI match over the passthrough.
+    for (const router of Object.values(dynamic.http.routers) as Array<{ rule: string; entryPoints: string[] }>) {
+      if (router.rule.includes('paperless.local.hola')) expect(router.entryPoints).not.toContain('websecure');
     }
     expect(dynamic.http.routers['paperless-a'].middlewares).toEqual(['hola-strip-identity', 'ak-paperless-a']);
   });

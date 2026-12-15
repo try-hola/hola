@@ -16,9 +16,12 @@ Server env: `HOLA_INGRESS_UPLOAD_LANE=on` and `HOLA_UPLOAD_LANE_READ_TIMEOUT=${H
 ```yaml
 http:
   routers:
-    <svc>:            { entryPoints: [websecure, uploads], ... unchanged ... }
-    <svc>-ak-outpost: { entryPoints: [websecure, uploads], ... }   # if forward-auth
-    <svc>-bypass-*:   { entryPoints: [websecure, uploads], ... }   # if any
+    <svc>:            { entryPoints: [uploads], ... unchanged ... }
+    <svc>-ak-outpost: { entryPoints: [uploads], ... }   # if forward-auth
+    <svc>-bypass-*:   { entryPoints: [uploads], ... }   # if any
+    # NOT also on websecure: Traefik matches an HTTPS router's Host on its SNI
+    # before any TCP passthrough router, so a websecure router would take the
+    # connection and the lane would carry nothing (verified on Traefik v3.5.6).
 tcp:
   routers:
     <svc>-upload-lane: { rule: "HostSNI(`<host>`)", entryPoints: [websecure], service: hola-upload-lane, tls: { passthrough: true } }
