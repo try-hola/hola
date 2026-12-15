@@ -50,7 +50,7 @@
 **Primary Dependencies**:
 - New in `packages/cli`: `@sigstore/verify`, `@sigstore/bundle`, `@sigstore/protobuf-specs`. None makes network calls, and `bun audit` must stay at 0.
 - CI: `sigstore/cosign-installer` (cosign v3.1.6), `actions/attest-build-provenance`, `anchore/sbom-action`, `aquasecurity/trivy-action`. All are SHA-pinned (research R10).
-- Server image: cosign v3.1.6 and oras 1.2.3, both checksum-verified.
+- Server image: cosign v3.1.6 and oras 1.3.6 (was 1.2.3; see research R4), both checksum-verified.
 
 **Storage**: Existing files only.
 - Server: the release `metadata.json` gains `signature`; `.signature-verdict.json` is unchanged.

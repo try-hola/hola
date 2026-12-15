@@ -54,14 +54,18 @@ WORKDIR /app
 # (9DC8 5822 9FC7 DD38 854A  E2D8 8D81 803C 0EBF CD88), hola#665. The downloaded key file
 # must hold exactly that one primary key: a second key would be trusted by `signed-by`.
 ARG DOCKER_APT_KEY_FINGERPRINT=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
-ARG ORAS_VERSION=1.2.3
-ARG ORAS_SHA256_AMD64=b4efc97a91f471f323f193ea4b4d63d8ff443ca3aab514151a30751330852827
-ARG ORAS_SHA256_ARM64=90e24e234dc6dffe73365533db66fd14449d2c9ae77381081596bf92f40f6b82
+ARG ORAS_VERSION=1.3.6
+ARG ORAS_SHA256_AMD64=66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0
+ARG ORAS_SHA256_ARM64=b84269e78dfc2d5329a4aab373da3200de95e6c138338cf6c66c10c0a3f248c1
 ARG COSIGN_VERSION=3.1.6
 ARG COSIGN_SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
 ARG COSIGN_SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
 RUN set -eux; \
     apt-get update; \
+    # Take the base image's pending Debian security/point-release fixes (e.g. perl-base,
+    # an Essential package the slim base ships). The image-scan gate fails on any FIXABLE
+    # CRITICAL, and the base tag can lag Debian's fixes by weeks.
+    apt-get upgrade -y --no-install-recommends; \
     apt-get install -y --no-install-recommends curl ca-certificates gnupg; \
     arch="$(dpkg --print-architecture)"; \
     # --- Docker CLI + compose plugin (from Docker's official apt repo) ---
