@@ -7,7 +7,7 @@
  * cross-filesystem case) — so the cases run anywhere, deterministically.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -208,7 +208,43 @@ describe('US3: restoreTarGzInto faults and snapshot permissions', () => {
     expect(await tree(dest)).toEqual({ 'restored.txt': 'FROM-SNAPSHOT' });
   });
 
+  it('a put-back that fails too still removes the staged tree, and says where the original is', async () => {
+    // Both renames onto `dest` fail: the landing, then the put-back.
+    const ops = faultyOps({ failRenameTo: (to) => to === dest });
+    const err = await restoreTarGzInto(archive, dest, staging, ops).then(
+      () => { throw new Error('expected the restore to fail'); },
+      (e: unknown) => e as Error,
+    );
+    expect(err.message).toMatch(/could not be moved back and is preserved at /);
+    const preserved = /preserved at (\S+?):/.exec(err.message)?.[1];
+    expect(preserved).toBeTruthy();
+    expect(await tree(preserved!)).toEqual({ 'db/data': 'ORIGINAL' });
+    // #655: the extracted copy is gone; only the preserved original remains in staging.
+    expect((await readdir(staging)).filter((n) => n.includes('.incoming-'))).toEqual([]);
+  });
+
   it('snapshot archives are created 0600 (they hold the app data root, secrets included)', async () => {
     expect((await stat(archive)).mode & 0o777).toBe(0o600);
+  });
+
+  it('tar itself creates the archive 0600 (the umask), before the chmod fix-up runs (#655)', async () => {
+    // At a permissive process umask a tar run without the private umask
+    // writes 0644; the later chmod would hide that, so observe the mode it sees.
+    const previousUmask = process.umask(0o022);
+    try {
+      const content = join(root, 'content');
+      const out = join(root, 'mode-probe.tar.gz');
+      let modeBeforeChmod: number | undefined;
+      await tarGzipDir(content, out, {
+        chmod: async (path, mode) => {
+          modeBeforeChmod = (await stat(path)).mode & 0o777;
+          await chmod(path, mode);
+        },
+      });
+      expect(modeBeforeChmod).toBe(0o600);
+      expect((await stat(out)).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(previousUmask);
+    }
   });
 });

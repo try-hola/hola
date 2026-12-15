@@ -103,18 +103,25 @@ function run(cmd: string, args: string[]): Promise<void> {
  * precisely what the tolerance above already accepts. Production (the Linux
  * image) is GNU either way.
  */
-export async function tarGzipDir(srcDir: string, destFile: string): Promise<void> {
+export async function tarGzipDir(srcDir: string, destFile: string, ops: ArchiveModeOps = { chmod }): Promise<void> {
   const tolerance = (await tarIsGnu())
     ? ['--warning=no-file-changed', '--ignore-failed-read']
     : [];
   // The archive holds the app's whole data root — database files, `.env`-style
   // secrets — so tar creates it under umask 077, i.e. 0600 from its first byte
   // (spec 014 FR-022). At the process umask (0644) every snapshot was
-  // world-readable. The chmod afterwards covers a tar that ignores the umask.
+  // world-readable. The chmod afterwards covers a tar that ignores the umask;
+  // it goes through `ops` so a test can observe the mode tar left BEFORE it,
+  // which is the only way to pin the umask itself (#655).
   const created = await runTar(['-czf', destFile, ...tolerance, '-C', srcDir, '.'], { privateUmask: true });
-  if (existsSync(destFile)) await chmod(destFile, 0o600);
+  if (existsSync(destFile)) await ops.chmod(destFile, 0o600);
   // exit >= 2 already threw inside runTar; 0 and 1 are both provisional.
   await assertArchiveUsable(destFile, created);
+}
+
+/** The mode fix-up {@link tarGzipDir} applies after tar; injectable so a test can observe the mode before it. */
+export interface ArchiveModeOps {
+  chmod(path: string, mode: number): Promise<void>;
 }
 
 interface TarRun {
@@ -301,9 +308,15 @@ export async function restoreTarGzInto(srcFile: string, destDir: string, staging
     await moveDirDurable(staged, destDir, ops);
   } catch (err) {
     // Put the original back before surfacing the failure. Losing the data here
-    // would be the very outcome the staging exists to prevent.
-    if (aside) await putBack(aside, destDir, err, ops);
-    await ops.rm(staged, { recursive: true, force: true }).catch(() => undefined);
+    // would be the very outcome the staging exists to prevent. The staged
+    // tree goes either way (#655): it is only the archive's contents, which
+    // the archive still holds, and a put-back that throws (naming where the
+    // original is preserved) must not also leave a full extracted copy behind.
+    try {
+      if (aside) await putBack(aside, destDir, err, ops);
+    } finally {
+      await ops.rm(staged, { recursive: true, force: true }).catch(() => undefined);
+    }
     throw err;
   }
   if (aside) await ops.rm(aside, { recursive: true, force: true }).catch(() => undefined);
