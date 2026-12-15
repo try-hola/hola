@@ -86,8 +86,18 @@ describe('enable', () => {
   test('a new credential while signed in is deleted unused and signIn is not called (FR-023)', async () => {
     const { deploymentId } = await enable();
     sys.tailscale.calls.length = 0;
+    // Hold the restart job at its compose step, so the check below sees the state
+    // `setTailscaleIngress` leaves behind and not whatever the job has reached by then.
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const composeUp = sys.docker.composeUp.bind(sys.docker);
+    sys.docker.composeUp = (async (...args: Parameters<typeof composeUp>) => {
+      await held;
+      return composeUp(...args);
+    }) as typeof composeUp;
     const res = await sys.deployments.setTailscaleIngress(deploymentId, { ...BODY, authKey: 'tskey-auth-kSECOND-zzzzzzzz' });
     expect(existsSync(credFile(deploymentId))).toBe(true);
+    release();
     await sys.runningJob(res.jobId!);
     expect(sys.tailscale.calls.map((c) => c.op)).not.toContain('signIn');
     expect(existsSync(credFile(deploymentId))).toBe(false);
