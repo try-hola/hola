@@ -447,8 +447,9 @@ beside its normal one; see [Private Tailscale ingress](TAILSCALE_INGRESS.md).
 Each app runs on its own Docker network. An app cannot reach another app, the Hola
 API, the dashboard or Authentik's database directly — only through its public URL,
 where single sign-on applies. The server connects platform containers to an app's
-network only when the app needs them: Traefik for routing, `hola-server` for a
-consented backup/restore provider, `authentik-ldap`/`authentik-server` for LDAP or
+network only when the app needs them: Traefik for routing, the contract gateway
+`hola-contracts` for a consented backup/restore provider (it forwards only
+`/api/contracts/` to the API, so the provider cannot reach any other API path), `authentik-ldap`/`authentik-server` for LDAP or
 OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
 
 - **Upgrading.** On the first start of this version every running app that is still

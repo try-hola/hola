@@ -173,7 +173,8 @@ design time, not per call.
 > **Note (December 2026, spec 012 / ADR 0008 — Proposed).** "Join networks" in the
 > provisioned row used to mean the shared `hola` network, which gave every provider (and every
 > other app) ambient reach to the platform. Under ADR 0008 apps never join `hola`; the server
-> attaches the one platform container a channel needs (`hola-server` for a brokered grant,
+> attaches the one platform container a channel needs (the `/api/contracts/`-only gateway
+> `hola-contracts` for a brokered grant, hola#660,
 > `authentik-ldap`/`authentik-server` for auth) to the app's own network instead.
 
 What holds in **both** shapes is the actual invariant, and it is the one thing this ADR

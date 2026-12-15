@@ -60,16 +60,17 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   `HOLA_APP_NETWORK_ISOLATION=enforce` (the default) no app container joins `hola`.
   Each app keeps its own `app-<deploymentId>` network(s); the server attaches
   platform containers to an app's default network only through declared channels:
-  Traefik (the app is routed), `hola-server` (the app holds a brokered-contract
-  grant), `authentik-ldap` (`native-ldap`), `authentik-server` (`native-oidc` with no
+  Traefik (the app is routed), the contract gateway `hola-contracts` (the app holds a
+  brokered-contract grant; it answers there as `hola-server` and forwards only
+  `/api/contracts/`, hola#660), `authentik-ldap` (`native-ldap`), `authentik-server` (`native-oidc` with no
   public issuer URL). A reconciler (`platform-attachments.ts`) applies that table after
   every `compose up`, at start-up and every 60 s, detaches before every `compose down`,
   and refuses to attach to a network that carries another project's container or a
   container named like a platform service. Authentik's Postgres is only on the internal
   `hola-identity` network. `legacy` restores the pre-012 topology (below) on each app's
-  next restart. Residual trust: a contract provider reaches the whole API on the network
-  level (its token is what limits it to contract routes), and Traefik itself sits on every
-  routed app's network.
+  next restart. Residual trust: Traefik itself sits on every routed app's network, and a
+  contract provider reaches every `/api/contracts/` route at the network level (its token
+  limits it to its own contract's routes).
 - **Container-logs collectors discover by identity (#438).** A `container-logs@1`
   collector talks to the platform's redacting Docker proxy, which rebuilds container
   list, inspect and event bodies from field allowlists (no environment, mounts or
@@ -115,7 +116,8 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
     that merely share an ingress service name are allowed.
   - **Reserved.** The platform's own names (`hola-server`, `hola-server-dev`,
     `hola-web`, `hola-web-dev`, `traefik`, `traefik-init`, `authentik-postgres`,
-    `authentik-server`, `authentik-worker`, `authentik-ldap`) may not be used as
+    `authentik-server`, `authentik-worker`, `authentik-ldap`, `hola-contracts`,
+    `hola-api`) may not be used as
     a service name, a `container_name` or an alias, and a package may not
     declare a network named `hola`: the compose validator rejects each, matching
     case-insensitively. (The validator checks service keys, `container_name`,

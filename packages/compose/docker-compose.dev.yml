@@ -43,7 +43,8 @@ services:
     environment:
       - NODE_ENV=development
       - HOLA_DATA_DIR=/data
-      # The platform attaches THIS container to provider apps' networks (spec 012).
+      # The attachment reconciler's name for the API server (spec 012). Providers
+      # reach it through the `contracts` gateway, never directly (hola#660).
       - HOLA_SERVER_CONTAINER=hola-server-dev
     volumes:
       - ../..:/app:cached
