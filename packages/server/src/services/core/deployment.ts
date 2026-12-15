@@ -129,7 +129,7 @@ import { resolveContainedDir, isStrictlyInside } from './path-containment';
 import { getHolaVersion } from './system-monitoring';
 import { assertReleaseComplete } from './release-guards';
 import { checkFreeSpace, type DiskCheck, type StatfsFn } from './disk-preflight';
-import { composeImages, imageKeepReleases, planImageRetention, type ReleaseImages } from './image-retention';
+import { composeImageRefs, imageKeepReleases, planImageRetention, releaseImagesOf, type ReleaseImages } from './image-retention';
 import { TRANSIENT_STATUSES, decideReconciledStatus, selectBootHealTargets, bootHealEnabled, bootHealDelayMs, type ObservedProject, type BootHealCandidate } from './startup-reconcile';
 import { assertPlatformCompat } from './platform-compat';
 import { validateParams } from '@hola/shared/param-validate';
@@ -5267,16 +5267,24 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const keep = imageKeepReleases();
     if (keep === undefined) return;
     try {
-      const imagesOf = async (deploymentId: string, releaseId: string): Promise<string[]> => {
+      // `${VAR}` references resolve against each release's own app env (#655);
+      // what cannot be named exactly still protects every image it could be.
+      const imagesOf = async (deploymentId: string, releaseId: string) => {
         const path = `deployments/${deploymentId}/releases/${releaseId}/compose-override.yml`;
-        return (await this.storageService.fileExists(path)) ? composeImages(await this.storageService.readFileAsString(path)) : [];
+        if (!(await this.storageService.fileExists(path))) return releaseImagesOf([]);
+        const env = appEnvOf(await this.readReleaseManifest(deploymentId, releaseId));
+        return releaseImagesOf(composeImageRefs(await this.storageService.readFileAsString(path), env));
       };
       const own: ReleaseImages[] = [];
       const others = new Set<string>();
+      const otherPatterns: RegExp[] = [];
       for (const release of this.releases.values()) {
-        const images = await imagesOf(release.deploymentId, release.id);
-        if (release.deploymentId === deployment.id) own.push({ releaseId: release.id, createdAt: release.createdAt, images });
-        else images.forEach((i) => others.add(i));
+        const { images, patterns } = await imagesOf(release.deploymentId, release.id);
+        if (release.deploymentId === deployment.id) own.push({ releaseId: release.id, createdAt: release.createdAt, images, patterns });
+        else {
+          images.forEach((i) => others.add(i));
+          otherPatterns.push(...patterns);
+        }
       }
       // What `hola rollback` with no target would pick can differ from the
       // previous pointer (a same-version re-promote): keep both.
@@ -5287,6 +5295,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         rollbackReleaseId: deployment.previousReleaseId,
         protectedReleaseIds: defaultTarget ? [defaultTarget] : [],
         otherDeploymentImages: others,
+        otherDeploymentPatterns: otherPatterns,
         keep,
       });
       for (const image of plan) {
