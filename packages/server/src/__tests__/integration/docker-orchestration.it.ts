@@ -206,7 +206,7 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
   }
 
   test(
-    'deploy fixture: up, healthy, no host ports, isolated hola network, real logs, restart, stop, rollback',
+    'deploy fixture: up, healthy, no host ports, own network routed by Traefik, real logs, restart, stop, rollback',
     async () => {
       const { storage, jobs, drafts, deployments } = makeSystem();
       // Let the boot-time attachment pass (spec 012) finish before anything is deployed.
