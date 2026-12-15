@@ -29,6 +29,18 @@ Public documentation lags the code in both directions: the README still lists SS
 | 38 (contributing; owned by prompt 01) | The governance check extended to the Hangar items the prompt names; results for both repos with explicit unknowns; manual settings tasks | Every admin-only or org-level setting the token cannot read; the Hangar run itself |
 | 39 | A public-content audit of source, history, docs, images, examples and logs, with findings reported privately | Rotation and any history rewrite (owner-only actions) |
 
+## Clarifications
+
+### Session 2026-12-15
+
+Unattended run; each answer is the recommended option, auto-accepted.
+
+- Q: Where should the F01–F16 regression record live so that each finding has a linkable current result? → A: A committed document `docs/security/september-findings.md` (one section per finding, with the re-run command, result, base commit, date and environment) plus one ledger evidence item on task 06 pointing at it; real-host rows are blockers in both.
+- Q: Which ledger status should a documentation task take when its document exists and passes the automated docs check but its real-host or owner-approval acceptance is unmet? → A: `In review`, with an open blocker for each unmet acceptance; never `Verified`.
+- Q: Which documents does the automated documentation check cover? → A: The documents this work owns or edits (README, the new quickstart/host-support/handbook/threat-model/extending/policy/findings/governance documents, and the edited architecture/operations sections); historical documents (PRD, review, UX spec, findings-*, ADR bodies) are exempt from the claims rules but their relative links are still checked when this work edits them.
+- Q: Should the release and support policy state concrete windows, or only principles? → A: Concrete proposed defaults (support the latest stable and the latest prerelease; security fixes on the latest stable line; coordinated disclosure target 90 days), each marked "proposed — awaiting owner approval".
+- Q: What severity scale does the private audit use? → A: Critical (live credential granting access), High (credential of unknown liveness or private infrastructure address that enables targeting), Medium (personal or internal detail without direct access), Low (hygiene), False positive (placeholder, fixture or documentation example), each with an owner action.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A newcomer can tell what Hola is today and get it running (Priority: P1)
@@ -153,12 +165,12 @@ The owner receives a private report of any credential, token, private hostname/I
 - **FR-009**: An operator handbook MUST cover install, update, backup, restore, migrate (replacement host), credential rotation, troubleshoot and uninstall, each with the commands or files involved and their limits, linking to the detailed operations guide.
 - **FR-010**: A security model / threat model MUST state assets, actors, trust boundaries and controls for: trusted operator, Docker socket, app network isolation and its legacy mode, privilege grants and consent, secrets handling, artifact trust policy (official vs custom), exposure (Traefik, Tailscale experimental, Traefik dashboard), authentication (admin key, browser sessions, SSO modes) and their limits, and list known residual risks with their issues.
 - **FR-011**: An extension guide MUST cover custom catalogs, OCI bundles, manifests, capability contracts (existing contracts only), the CLI, SDK and HTTP API, and the existing MCP capability only.
-- **FR-012**: Release documentation MUST include a changelog covering the stable tag and the unreleased batch, and policies for releases, prereleases, support window, security maintenance and breaking changes, each marked as awaiting owner approval where it sets a commitment.
+- **FR-012**: Release documentation MUST include a changelog covering the stable tag and the unreleased batch, and policies for releases, prereleases, support window, security maintenance and breaking changes, each marked as awaiting owner approval where it sets a commitment. Proposed defaults: the latest stable and latest prerelease are supported; security fixes land on the latest stable line; coordinated-disclosure target 90 days.
 - **FR-013**: Every capability or security claim in the new and edited documents MUST cite the code, test, spec or ADR it rests on.
 
 ### Verification of the documents
 
-- **FR-014**: A documentation check MUST verify, for the documents this work owns, that every relative link and heading anchor resolves, that every `hola <command>` mentioned exists in the CLI, that no Tailscale mention lacks an experimental label, and that no sentence presents aggregated MCP as shipped; it MUST run in the default test suite.
+- **FR-014**: A documentation check MUST verify, for the documents this work owns or edits (historical documents are exempt from the claims rules, not from link checks where edited), that every relative link and heading anchor resolves, that every `hola <command>` mentioned exists in the CLI, that no Tailscale mention lacks an experimental label, and that no sentence presents aggregated MCP as shipped; it MUST run in the default test suite.
 - **FR-015**: The documentation check MUST be part of the existing release tooling, not a separate tool.
 
 ### Governance (task 38, contributing)
@@ -177,12 +189,12 @@ The owner receives a private report of any credential, token, private hostname/I
 
 ### Security regression (task 06)
 
-- **FR-024**: For each F01–F16, a regression record MUST name the fixing change, the regression test(s), the command, the result at this base, the date and the environment, the residual issues, and a real-host blocker; no real-host result may be recorded as pass.
+- **FR-024**: For each F01–F16, a regression record in `docs/security/september-findings.md` MUST name the fixing change, the regression test(s), the command, the result at this base, the date and the environment, the residual issues, and a real-host blocker; no real-host result may be recorded as pass.
 - **FR-025**: Where a finding's regression test is missing at this base, the record MUST say so and either add a hermetic regression test (if small and within this scope) or record a blocker.
 
 ### Ledger and follow-ups
 
-- **FR-026**: The ledger MUST be updated only for tasks 06, 31, 32, 33, 34, 35, 36, 37, 39 (status, evidence, blockers) and, for task 38, by adding evidence and blockers without changing its owner or owning prompt; no task may become Verified without passing real-host evidence; the rendered ledger MUST be regenerated.
+- **FR-026**: The ledger MUST be updated only for tasks 06, 31, 32, 33, 34, 35, 36, 37, 39 (status, evidence, blockers) and, for task 38, by adding evidence and blockers without changing its owner or owning prompt; no task may become Verified without passing real-host evidence; a documentation task whose document exists and passes the documentation check but has an unmet real-host or owner-approval acceptance takes `In review` with an open blocker per unmet acceptance; the rendered ledger MUST be regenerated.
 - **FR-027**: Every requirement not completed and verified here (real-host regressions, fresh-user quickstart, release-tag agreement, admin-only settings, Hangar run, owner policy approval, sibling re-verification) MUST be recorded as a ledger blocker and, where no issue exists after a duplicate search, a GitHub issue that contains no audit detail.
 
 ### Key Entities
@@ -191,7 +203,7 @@ The owner receives a private report of any credential, token, private hostname/I
 - **Host configuration row**: OS, architecture, Docker/Compose version, RAM/disk class, DNS/TLS option; tested or theoretical; evidence.
 - **Governance control**: id, title, outcome (present/absent/unknown), observed, probe, note; per repository; mapped to zero or more Hangar checks.
 - **Finding regression record**: finding id, priority, fixing change, regression tests, command, result, date, environment, residual issues, real-host blocker.
-- **Audit finding (private)**: class, repository, redacted value, severity, false-positive flag, owner action.
+- **Audit finding (private)**: class, repository, redacted value, severity (Critical / High / Medium / Low / False positive), owner action.
 - **Ledger entry**: task id, status, evidence items, blockers.
 
 ## Success Criteria *(mandatory)*
