@@ -18,6 +18,9 @@ import type {
   ListRestoreCandidatesResponse,
   RestoreCandidate,
   RestoreChoice,
+  EnhancedPreflightCheck,
+  EnhancedPreflightResponse,
+  PreflightDraftRequest,
 } from '@hola/shared';
 import { providerGrantsFor } from '@hola/shared/contracts';
 import { declaredElevatedGrants, slugifySubdomain, STABLE_CHANNEL } from '@hola/shared';
@@ -769,18 +772,35 @@ export const InstallWizard: React.FC = () => {
     }
   };
 
-  // Run preflight checks
+  // The install preflight last judged (name + allow-multiple), so Install can
+  // tell whether that verdict still describes the install it is about to make.
+  const preflightIntentRef = React.useRef<string | null>(null);
+  // Install's own preflight verdict (#649): the hard failures that stopped
+  // Install, or why preflight could not run. Cleared when the name changes.
+  const [installPreflight, setInstallPreflight] = useState<
+    { failed: EnhancedPreflightCheck[] } | { error: string } | null
+  >(null);
+  useEffect(() => { setInstallPreflight(null); }, [instanceName, allowMultiple]);
+
+  const intendedInstall = (allowMultipleOverride?: boolean): PreflightDraftRequest => ({
+    name: instanceName.trim() || undefined,
+    allowMultiple: allowMultipleOverride ?? allowMultiple,
+  });
+
+  // Run preflight checks for an intended install. Throws when preflight itself
+  // could not run (the hook records the error too).
+  const preflightFor = async (intended: PreflightDraftRequest): Promise<EnhancedPreflightResponse | null> => {
+    if (!draftId) return null;
+    // Spec 015 (hola#453): preflight judges the install being configured —
+    // its name's host and the single-instance guard — as create will.
+    const result = await draftValidation.runPreflight(draftId, intended);
+    preflightIntentRef.current = JSON.stringify(intended);
+    return result;
+  };
+
   const runPreflight = async (): Promise<boolean> => {
-    if (!draftId) return false;
-    
     try {
-      // Spec 015 (hola#453): preflight judges the install being configured —
-      // its name's host and the single-instance guard — as create will.
-      const result = await draftValidation.runPreflight(draftId, {
-        name: instanceName.trim() || undefined,
-        allowMultiple,
-      });
-      return result.ok;
+      return (await preflightFor(intendedInstall()))?.ok ?? false;
     } catch (err) {
       console.error('Failed to run preflight:', err);
       return false;
@@ -945,6 +965,29 @@ export const InstallWizard: React.FC = () => {
   };
 
   const handleInstall = async (allowMultipleOverride?: boolean) => {
+    // #649: the Validate step ran preflight before the name was typed (it is
+    // entered here, on the last step), so its host and single-instance verdicts
+    // may describe a different install. Judge the final one before creating.
+    // A hard `fail` stops Install, as it does for the CLI — except the
+    // single-instance guard: create returns that same refusal with the details
+    // the "already installed" panel acts on (switch, open, install a separate
+    // copy), so it is left to create, which stays authoritative either way.
+    const intended = intendedInstall(allowMultipleOverride);
+    let verdict = preflightResult;
+    if (!verdict || preflightIntentRef.current !== JSON.stringify(intended)) {
+      try {
+        verdict = await preflightFor(intended);
+      } catch (err) {
+        setInstallPreflight({ error: err instanceof Error ? err.message : 'Preflight could not run' });
+        return;
+      }
+    }
+    const failed = (verdict?.checks ?? []).filter((c) => c.status === 'fail' && c.name !== 'instance');
+    if (failed.length > 0) {
+      setInstallPreflight({ failed });
+      return;
+    }
+    setInstallPreflight(null);
     const success = await finalizeDraft(allowMultipleOverride);
     if (success) {
       // Mark installed so the unmount cleanup doesn't delete this draft.
@@ -2329,6 +2372,25 @@ services:
                 )}
               </div>
             </div>
+
+            {installPreflight && (
+              <div role="alert" data-testid="install-preflight-blocked" className="flex items-start gap-3 px-4 py-[14px] rounded-[11px] bg-danger-weak border border-danger/20 text-danger mb-4">
+                <AlertTriangle className="w-5 h-5 flex-none mt-0.5" />
+                <div>
+                  <div className="text-[13.5px] font-semibold">
+                    {'error' in installPreflight ? 'Could not run preflight' : `Preflight failed for ${subdomain ? `'${subdomain}'` : 'this install'}`}
+                  </div>
+                  {'error' in installPreflight ? (
+                    <div className="text-[12.5px] text-text-muted mt-0.5">{installPreflight.error}</div>
+                  ) : installPreflight.failed.map((check) => (
+                    <div key={check.name} className="text-[12.5px] text-text-muted mt-0.5">
+                      <span className="font-mono">{check.name}</span>: {check.detail ?? 'failed'}
+                      {check.remediation ? ` ${check.remediation}` : ''}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {draftFinalization.error && (() => {
               const alreadyInstalled = asAlreadyInstalled(draftFinalization.errorDetails);
