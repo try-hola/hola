@@ -464,6 +464,38 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.contracts?.declaredNotGranted).toEqual(['privileged:runner']);
   });
 
+  // #667: the test above says the legacy grant "runs until its release changes"
+  // but never changes the release; only the pure model covered the decay. Here
+  // the release changes without an upgrade recording anything (a rollback), and
+  // the deploy-time gate stops honouring the record.
+  test('a migrated legacy grant is honoured only on its release: after the release changes the gate refuses', async () => {
+    const versions = {
+      'gitea@1.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER },
+      'gitea@2.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER_V2 },
+    };
+    const sys = makeSystem(versions);
+    const created = await install(sys, 'gitea', { elevatedConsents: ['privileged:runner'] });
+    await waitForJob(sys.jobs, created.jobId!);
+    const id = created.deploymentId;
+    const up = await promote(sys, id, 'gitea', '2.0.0');
+    expect((await waitForJob(sys.jobs, up.jobId!)).status).toBe('completed');
+
+    // Pre-012 shape on 2.0.0: the privilege is held only through the legacy record for 2.0.0's release.
+    const after = await asLegacyInstall(sys, id, versions);
+    expect((await record(after, id)).legacyElevated).toMatchObject({ releaseId: up.releaseId });
+    const restart = await after.deployments.executeAction(id, { action: 'restart' });
+    expect((await waitForJob(after.jobs, restart.jobId!)).status).toBe('completed'); // runs on its release
+
+    const back = await after.deployments.rollback(id, {});
+    const job = await waitForJob(after.jobs, back.jobId!);
+    expect(job.status).toBe('failed');
+    expect(JSON.stringify(job)).toContain('privileged:runner');
+    const detail = await after.deployments.getDeployment(id);
+    expect(detail.version).toBe('1.0.0');
+    expect(detail.contracts?.elevated).toBeUndefined();
+    expect(detail.contracts?.declaredNotGranted).toEqual(['privileged:runner']);
+  });
+
   // Review finding: the legacy record was keyed only on its release id and was
   // never removed by an upgrade, so rolling back to that release revived it —
   // and with it a privilege the operator had just DECLINED on the upgrade.
