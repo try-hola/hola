@@ -1175,16 +1175,16 @@
           "environment": "devcontainer (Linux), no Docker daemon, no VM/Proxmox, no tailnet; anonymous registry API over the session egress proxy",
           "result": "blocked",
           "counts": {
-            "pass": 15,
+            "pass": 16,
             "fail": 0,
-            "skip": 7
+            "skip": 6
           },
           "date": "2026-12-15",
           "links": [
             "https://github.com/try-hola/apps/commit/dca5b63",
             "https://github.com/try-hola/hola/blob/017-catalog-qualification/specs/017-catalog-qualification/evidence/registry-check-2026-12-15.md"
           ],
-          "summary": "Registry API measurement for 3 of 15 cases across 22 apps: image-pins 22/22 pass; anonymous-pull 15 pass, 7 blocked (lscr.io unreachable: calibre-web, webtop; bundle versions not yet published on integration: gitea 3.0.1, immich 2.1.4, paperless-ngx 3.0.4, running-man 0.1.5, webtop 1.1.5); architecture 20 pass, 2 blocked; omnigraph and running-man are amd64-only. The 12 host cases are recorded not-run per app. Counts are anonymous-pull per app (skip = blocked)."
+          "summary": "Registry API measurement for 3 of 15 cases across 22 apps: image-pins 22/22 pass; anonymous-pull 16 pass, 6 blocked (lscr.io unreachable: calibre-web, webtop; bundle versions not yet published on integration: gitea 3.0.1, immich 2.1.4, paperless-ngx 3.0.4, running-man 0.1.5, webtop 1.1.5 — webtop is blocked for both reasons); architecture 20 pass, 2 blocked; omnigraph and running-man are amd64-only. The other 12 cases are recorded not-run (or not-applicable with a reason) per app. Counts are anonymous-pull per app (skip = blocked)."
         },
         {
           "ref": "c313599",

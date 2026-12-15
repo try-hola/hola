@@ -13,7 +13,7 @@ appended one `registry-api` run to each of the 22 records in `apps:qualification
 other case in that run is `not-run` (or `not-applicable` where the manifest makes it so),
 with the reason. **No case was run on a Hola host, so no app is Verified.**
 
-**Result**: 22 apps. `image-pins` pass 22/22. `anonymous-pull` pass 15, blocked 7 (below).
+**Result**: 22 apps. `image-pins` pass 22/22. `anonymous-pull` pass 16, blocked 6 (below; webtop is blocked for both reasons).
 `architecture` pass 20, blocked 2; two apps' images lack `linux/arm64` (omnigraph,
 running-man — recorded as informational limitations). Levels after the run:
 0 Verified, 21 Community, 1 Experimental (postiz, blocking limitation apps#134).
@@ -28,7 +28,7 @@ running-man — recorded as informational limitations). Levels after the run:
   `webtop` (1.1.5): the bundle version on apps `integration/specs-012-015` is not
   published yet — `catalog.json` there still lists 3.0.0, 2.1.3, 3.0.3, 0.1.4 and 1.1.4. CI
   publishes a bundle when it merges to `main`; re-run after that merge. Their images were
-  all resolved and pinned.
+  all resolved and pinned, except webtop's, which are on lscr.io (above).
 
 | App | Bundle | Bundle digest | anonymous-pull | image-pins | architecture | Level |
 | --- | --- | --- | --- | --- | --- | --- |
