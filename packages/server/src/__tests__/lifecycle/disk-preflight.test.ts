@@ -67,6 +67,11 @@ describe('full disk and pull failure during an upgrade', () => {
     await rm(dataRoot, { recursive: true, force: true });
   });
 
+  /** The persisted record: rollback pointers are not in the public detail. */
+  async function record(deploymentId: string): Promise<{ currentReleaseId?: string; previousReleaseId?: string; rollbackAvailable?: boolean }> {
+    return JSON.parse(await sys.storage.readFileAsString(`deployments/${deploymentId}/metadata.json`));
+  }
+
   async function state(deploymentId: string) {
     const d = await sys.deployments.getDeployment(deploymentId);
     const pointer = (await sys.storage.readFileAsString(`deployments/${deploymentId}/current`)).trim();
@@ -121,6 +126,43 @@ describe('full disk and pull failure during an upgrade', () => {
     const runtime = await sys.storage.readFileAsString(`deployments/${deploymentId}/runtime/docker-compose.yml`);
     expect(runtime).toContain('fixture:1.0');
     expect(runtime).not.toContain('fixture:1.1');
+  });
+
+  it('#647: a reverted promote restores the rollback pointer and never offers the failed release as the rollback target', async () => {
+    const { deploymentId, releaseId: r1 } = await installApp(sys, '1.0.0');
+    // A successful upgrade first, so there IS a pre-promote rollback pointer (r1).
+    const up = await sys.deployments.promote(deploymentId, { draftId: await finalizedDraft(sys, '1.1.0') });
+    expect((await waitForJob(sys.jobs, up.jobId!)).status).toBe('completed');
+    const r2 = up.releaseId;
+    expect((await record(deploymentId)).previousReleaseId).toBe(r1);
+
+    // The next upgrade fails before `up` (a failed pull) and is reverted.
+    sys.docker.pullResult = { success: false, output: 'no space left on device' };
+    const failed = await sys.deployments.promote(deploymentId, { draftId: await finalizedDraft(sys, '1.0.0') });
+    expect((await waitForJob(sys.jobs, failed.jobId!)).status).toBe('failed');
+    sys.docker.pullResult = { success: true, output: 'pulled' };
+
+    const after = await record(deploymentId);
+    expect(after.currentReleaseId).toBe(r2);
+    expect(after.previousReleaseId).toBe(r1); // as before the promote, not the failed release
+    // A rollback with no target goes back to 1.0.0's r1 — never "forward" into the release that never ran.
+    const rb = await sys.deployments.rollback(deploymentId, { imageOnly: true });
+    expect(rb.targetReleaseId).toBe(r1);
+    expect(rb.targetReleaseId).not.toBe(failed.releaseId);
+  });
+
+  it('#647: a reverted first promote leaves no rollback pointer and no rollback on offer', async () => {
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    expect((await record(deploymentId)).previousReleaseId).toBeUndefined();
+
+    sys.docker.pullResult = { success: false, output: 'registry unreachable' };
+    const failed = await sys.deployments.promote(deploymentId, { draftId: await finalizedDraft(sys, '1.1.0') });
+    expect((await waitForJob(sys.jobs, failed.jobId!)).status).toBe('failed');
+
+    const after = await record(deploymentId);
+    expect(after.previousReleaseId).toBeUndefined();
+    expect(after.rollbackAvailable).toBe(false);
+    await expect(sys.deployments.rollback(deploymentId, {})).rejects.toThrow(/No previous release/);
   });
 
   it('a failure AFTER up began is not reverted (containers were touched): the record says error, truthfully', async () => {

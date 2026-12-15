@@ -439,6 +439,21 @@ function resolveGrantedContracts(provides: string[] | undefined, consented: stri
 
 type ProvisionCredentials = NonNullable<ProvisionResult['credentials']>;
 
+/** One run of {@link RealDeploymentService} `closeOpenPrepare`: whether it closed anything, and what it reports. */
+interface CloseOutcome {
+  closed: boolean;
+  response: ContractBackupFinalizeResponse;
+}
+
+/**
+ * Carried in a promote's deploy-job payload (spec 014 FR-003, #647): what a
+ * job that fails before `up` restores. JSON-safe, hence `null` for "none".
+ */
+interface PromoteRevert {
+  revertToReleaseId: string;
+  revertPreviousReleaseId: string | null;
+}
+
 /** Promote a new release built from a finalized draft onto an existing deployment. */
 export interface PromoteRequest {
   draftId: string;
@@ -1380,10 +1395,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     );
   }
 
-  private countReleases(deploymentId: string): number {
+  /** Releases a rollback could return to or from — a `failed` one never ran (spec 014). */
+  protected countReleases(deploymentId: string): number {
     let n = 0;
     for (const r of this.releases.values()) {
-      if (r.deploymentId === deploymentId) n++;
+      if (r.deploymentId === deploymentId && r.status !== 'failed') n++;
     }
     return n;
   }
@@ -1520,8 +1536,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * `pickDefaultRollbackTarget` for why "newest other release" alone is wrong
    * after an upgrade → rollback → upgrade-again cycle.
    */
-  private async defaultRollbackTargetId(deploymentId: string, currentReleaseId: string | undefined): Promise<string | undefined> {
-    const own = [...this.releases.values()].filter((r) => r.deploymentId === deploymentId);
+  protected async defaultRollbackTargetId(deploymentId: string, currentReleaseId: string | undefined): Promise<string | undefined> {
+    // A `failed` release never ran (spec 014: a promote reverted before `up`),
+    // so it is no place to roll back to. An explicit target is still honoured.
+    const own = [...this.releases.values()].filter((r) => r.deploymentId === deploymentId && r.status !== 'failed');
     if (!own.some((r) => r.id !== currentReleaseId)) return undefined;
     const activeVersion = currentReleaseId ? (await this.readReleaseFacts(deploymentId, currentReleaseId))?.version : undefined;
     const candidates = await Promise.all(
@@ -2033,6 +2051,15 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         }
       }
 
+      // What a deploy job that fails before `up` must put back (spec 014
+      // FR-003, #647): the release being left AND the rollback pointer as it
+      // stood before this promote. Read under the lock, right before the move.
+      const before = this.requireDeployment(deploymentId);
+      const revert: PromoteRevert | undefined =
+        before.currentReleaseId && before.currentReleaseId !== releaseId
+          ? { revertToReleaseId: before.currentReleaseId, revertPreviousReleaseId: before.previousReleaseId ?? null }
+          : undefined;
+
       // Atomically switch the active release to the new one.
       await this.promoteRelease(deploymentId, releaseId);
 
@@ -2040,21 +2067,21 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // release (see `syncReleaseDisplayFields`).
       await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
 
-      return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart);
+      return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert);
     });
 
     return { deploymentId, releaseId, jobId };
   }
 
   /** Create a start job for a (re)deployment unless autoStart was disabled. */
-  private async maybeStartJob(deploymentId: string, releaseId: string, autoStart?: boolean): Promise<string | undefined> {
+  private async maybeStartJob(deploymentId: string, releaseId: string, autoStart?: boolean, revert?: PromoteRevert): Promise<string | undefined> {
     if (autoStart === false) {
       return undefined;
     }
     const job = await this.jobService.createJob({
       type: 'start',
       deploymentId,
-      payload: { releaseId, action: 'deploy' },
+      payload: { releaseId, action: 'deploy', ...(revert ?? {}) },
     });
     this.logger.info('Deployment job created', { deploymentId, releaseId, jobId: job.id });
     return job.id;
@@ -2764,7 +2791,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * so the other path sees it and awaits the owner's result instead of running
    * the same post-hooks a second time.
    */
-  private prepareOwner?: Promise<ContractBackupFinalizeResponse>;
+  private prepareOwner?: Promise<CloseOutcome>;
 
   /** Post-deploy auth-setup retry tuning (overridable in tests to avoid real waits). */
   authSetupMaxAttempts = 18;
@@ -4661,10 +4688,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         if (release.deploymentId === deployment.id) own.push({ releaseId: release.id, createdAt: release.createdAt, images });
         else images.forEach((i) => others.add(i));
       }
+      // What `hola rollback` with no target would pick can differ from the
+      // previous pointer (a same-version re-promote): keep both.
+      const defaultTarget = await this.defaultRollbackTargetId(deployment.id, deployment.currentReleaseId);
       const plan = planImageRetention({
         releases: own,
         activeReleaseId: deployment.currentReleaseId,
         rollbackReleaseId: deployment.previousReleaseId,
+        protectedReleaseIds: defaultTarget ? [defaultTarget] : [],
         otherDeploymentImages: others,
         keep,
       });
@@ -4702,13 +4733,36 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    */
   private async revertUnstartedPromote(
     deployment: EnhancedDeploymentDetail,
+    payload: Record<string, unknown>,
     logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<void> {
-    const previous = deployment.previousReleaseId;
+    // Only a PROMOTE's job knows what it replaced: `promote` records it in the
+    // payload, under the lock, before moving the pointer. A first install's
+    // deploy job has nothing to go back to. Reading `previousReleaseId` here
+    // instead (as this did) would "revert" to whatever an earlier promote left
+    // there, and leave the failed release as the rollback pointer (#647).
+    const previous = typeof payload.revertToReleaseId === 'string' ? payload.revertToReleaseId : undefined;
     const failed = deployment.currentReleaseId;
     if (!previous || !failed || previous === failed || !this.releases.has(previous)) return;
+    if (!this.deployments.has(deployment.id)) return; // removed (forced delete) meanwhile
+    const priorPrevious = typeof payload.revertPreviousReleaseId === 'string' ? payload.revertPreviousReleaseId : undefined;
     try {
       await this.promoteRelease(deployment.id, previous);
+      // `promoteRelease` just recorded the failed release as the rollback
+      // pointer. Put back the one from before the promote (#647), and mark the
+      // release that never ran `failed` so the default rollback target never
+      // "rolls back" into the upgrade that just failed.
+      const failedRelease = this.releases.get(failed);
+      if (failedRelease) {
+        failedRelease.status = 'failed';
+        failedRelease.failedAt = new Date().toISOString();
+        this.releases.set(failed, failedRelease);
+        await this.persistRelease(failedRelease);
+      }
+      deployment.previousReleaseId = priorPrevious && this.releases.has(priorPrevious) ? priorPrevious : undefined;
+      deployment.rollbackAvailable = this.countReleases(deployment.id) > 1;
+      this.deployments.set(deployment.id, deployment);
+      await this.persistDeployment(deployment);
       const facts = await this.readReleaseFacts(deployment.id, previous);
       await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
       // The failed job already rendered the NEW release into the runtime
@@ -5678,13 +5732,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private async rearmOpenPrepare(): Promise<void> {
     const state = await this.brokerState.read();
     if (!state.openSince) return;
-    const openedAt = Date.parse(state.openSince);
-    const remaining = Number.isNaN(openedAt) ? 0 : prepareTimeoutMs() - (Date.now() - openedAt);
+    const remaining = this.prepareRemainingMs(state.openSince);
     this.logger.info('Re-arming the expiry of a backup prepare left open before this start', {
       openSince: state.openSince,
-      remainingMs: Math.max(0, remaining),
+      remainingMs: remaining,
     });
     this.armPrepareExpiry(remaining);
+  }
+
+  /** Time an open prepare has left before it expires (0 when past, or unparseable). */
+  private prepareRemainingMs(openSince: string): number {
+    const openedAt = Date.parse(openSince);
+    return Number.isNaN(openedAt) ? 0 : Math.max(0, prepareTimeoutMs() - (Date.now() - openedAt));
   }
 
   /**
@@ -5747,20 +5806,31 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * previous order (clear first, hooks after) lost exactly that cleanup.
    */
   private closeOpenPrepare(kind: 'finalize' | 'expiry'): Promise<ContractBackupFinalizeResponse> {
-    if (this.prepareOwner) return this.prepareOwner;
+    if (this.prepareOwner) {
+      // A FINALIZE that waited on an owner which closed nothing (an expiry that
+      // found no stale prepare) still owes the provider a real close.
+      return this.prepareOwner.then((o) => (o.closed || kind === 'expiry' ? o.response : this.closeOpenPrepare(kind)));
+    }
     clearTimeout(this.prepareExpiryTimer);
     this.prepareExpiryTimer = undefined;
     const run = this.runCloseOpenPrepare(kind).finally(() => {
       this.prepareOwner = undefined;
     });
     this.prepareOwner = run;
-    return run;
+    return run.then((o) => o.response);
   }
 
-  private async runCloseOpenPrepare(kind: 'finalize' | 'expiry'): Promise<ContractBackupFinalizeResponse> {
+  private async runCloseOpenPrepare(kind: 'finalize' | 'expiry'): Promise<CloseOutcome> {
     const state = await this.brokerState.read();
-    // An expiry whose prepare a finalize closed in the meantime has nothing to do.
-    if (kind === 'expiry' && !state.openSince) return { ok: true, results: [] };
+    // An expiry has nothing to do unless the prepare open NOW is itself past
+    // its window. Between the expiry's own staleness read and this claim, a
+    // finalize may have closed the old prepare and a new one opened; that one
+    // is not the expiry's to close. `closeOpenPrepare` disarmed its timer, so
+    // re-arm it for the time it has left.
+    if (kind === 'expiry' && !isPrepareExpired(state, prepareTimeoutMs())) {
+      if (state.openSince) this.armPrepareExpiry(this.prepareRemainingMs(state.openSince));
+      return { closed: false, response: { ok: true, results: [] } };
+    }
 
     const current = await this.backupParticipants();
     const key = (r: BrokerParticipationRef) => `${r.deploymentId}\u0000${r.participationId}`;
@@ -5810,18 +5880,20 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     // Recorded even when a postHook failed — the run is over either way, and
     // nothing re-runs these hooks half an hour later for no reason. Cleared only
-    // now, after the hooks (FR-016).
+    // now, after the hooks (FR-016) — and only if the record still describes
+    // the prepare this run closed. A prepare job already running when the
+    // cleanup began can open a NEW record while the hooks run; erasing it
+    // would strand that run's dumps with no expiry to release them.
     await this.brokerState.update((s) => ({
       ...s,
-      openSince: undefined,
-      openJobId: undefined,
-      ran: undefined,
-      skipped: undefined,
+      ...(s.openSince === state.openSince
+        ? { openSince: undefined, openJobId: undefined, ran: undefined, skipped: undefined }
+        : {}),
       lastFinalizeAt: new Date().toISOString(),
       lastFinalizeWasExpiry: kind === 'expiry',
     }));
 
-    return { ok: results.every((r) => r.ok), results };
+    return { closed: true, response: { ok: results.every((r) => r.ok), results } };
   }
 
   /** Deployments, among `ids`, on which a lifecycle job was created at or after `sinceIso`. */
@@ -7506,7 +7578,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
       await logBoth('error', `Deployment action '${action}' failed: ${error instanceof Error ? error.message : String(error)}`);
-      if (action === 'deploy' && !reachedUp) await this.revertUnstartedPromote(deployment, logBoth);
+      if (action === 'deploy' && !reachedUp) await this.revertUnstartedPromote(deployment, ctx.payload, logBoth);
       throw error;
     }
   }

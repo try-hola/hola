@@ -60,6 +60,12 @@ export interface RetentionInput {
   activeReleaseId?: string;
   /** The release a rollback would return to, if any. */
   rollbackReleaseId?: string;
+  /**
+   * Further releases whose images must survive — the DEFAULT rollback target
+   * (the newest release on a different version), which is not the previous
+   * pointer after a same-version re-promote.
+   */
+  protectedReleaseIds?: readonly string[];
   /** Images referenced by any release of any OTHER deployment. */
   otherDeploymentImages: Iterable<string>;
   keep: number;
@@ -71,8 +77,9 @@ export function planImageRetention(input: RetentionInput): string[] {
   const newestFirst = [...input.releases].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
   const retained = new Set<string>();
   newestFirst.slice(0, keep).forEach((r) => r.images.forEach((i) => retained.add(i)));
+  const protectedIds = new Set([input.activeReleaseId, input.rollbackReleaseId, ...(input.protectedReleaseIds ?? [])]);
   for (const r of input.releases) {
-    if (r.releaseId === input.activeReleaseId || r.releaseId === input.rollbackReleaseId) r.images.forEach((i) => retained.add(i));
+    if (protectedIds.has(r.releaseId)) r.images.forEach((i) => retained.add(i));
   }
   for (const i of input.otherDeploymentImages) retained.add(i);
 

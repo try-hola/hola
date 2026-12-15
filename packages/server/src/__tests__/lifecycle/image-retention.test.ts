@@ -24,6 +24,10 @@ describe('planImageRetention (pure)', () => {
     expect(planImageRetention({ releases, activeReleaseId: 'r4', rollbackReleaseId: 'r3', otherDeploymentImages: [], keep: 2 })).toEqual(['app:1', 'app:2', 'db:15']);
   });
 
+  it('protectedReleaseIds are kept like the rollback target', () => {
+    expect(planImageRetention({ releases, activeReleaseId: 'r4', rollbackReleaseId: 'r3', protectedReleaseIds: ['r1'], otherDeploymentImages: [], keep: 2 })).toEqual(['app:2']);
+  });
+
   it('never proposes the active release, the rollback target, or another deployment\'s image', () => {
     // A rollback put r1 back as active; r2 is the rollback target; another deployment uses db:15.
     const plan = planImageRetention({ releases, activeReleaseId: 'r1', rollbackReleaseId: 'r2', otherDeploymentImages: ['db:15'], keep: 2 });
@@ -90,6 +94,18 @@ describe('retention after a successful upgrade', () => {
     const { deploymentId } = await installApp(sys, '1.0.0');
     for (const v of ['1.1.0', '1.2.0', '1.3.0']) await upgrade(deploymentId, v);
     expect(sys.docker.removedImages).toEqual([]);
+  });
+
+  it('never removes the DEFAULT rollback target\'s image, even when it is not the previous pointer (same-version re-promote)', async () => {
+    process.env.HOLA_IMAGE_KEEP_RELEASES = '2';
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    await upgrade(deploymentId, '1.1.0');
+    await upgrade(deploymentId, '1.1.0'); // re-promote: previous pointer is the 1.1.0 release
+    // `hola rollback` with no target goes to 1.0.0, the newest release on a different version…
+    const detail = await sys.deployments.getDeployment(deploymentId);
+    expect(detail.rollbackTarget?.version).toBe('1.0.0');
+    // …so its image must still be there to start it.
+    expect(sys.docker.removedImages).not.toContain('fixture:1.0');
   });
 
   it('removes only an old release\'s image no other deployment uses', async () => {
