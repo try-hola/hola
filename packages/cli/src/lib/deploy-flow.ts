@@ -1,6 +1,6 @@
 import { HolaApiError, HolaSdk } from '@hola/sdk';
 import { API } from '@hola/shared';
-import type { CreateDeploymentFromDraftResponse, PreflightDraftRequest } from '@hola/shared';
+import type { CreateDeploymentFromDraftResponse, GetDraftResponse, PreflightDraftRequest } from '@hola/shared';
 
 import { streamSSE } from './sse';
 
@@ -65,10 +65,10 @@ export async function finalizeAndDeploy(
   out('Finalizing…');
   await sdk.drafts.finalize(draftId);
 
-  // Name the host the install will claim (spec 015, hola#624): any
-  // `${HOLA_APP_HOST}` value resolves to it. Best-effort: an older server or a
-  // failed lookup just skips the line.
-  const host = await intendedHost(sdk, opts.name);
+  // Name the host the install will claim (spec 015, hola#624, FR-013): any
+  // `${HOLA_APP_HOST}` value resolves to it. Printed with or without `--name`
+  // (#649). Best-effort: an older server or a failed lookup just skips the line.
+  const host = await intendedHost(sdk, draftId, opts.name);
   if (host) out(`Host: ${host}`);
 
   out('Creating deployment…');
@@ -86,11 +86,24 @@ export async function finalizeAndDeploy(
   return { deploymentId: dep.deploymentId, releaseId: dep.releaseId, jobId: dep.jobId, status, channel: dep.channel };
 }
 
-/** The `<subdomain>.<base>` an install named `name` will claim, or undefined. */
-async function intendedHost(sdk: HolaSdk, name: string | undefined): Promise<string | undefined> {
-  if (!name) return undefined;
+/**
+ * The `<subdomain>.<base>` the install will claim, or undefined. Without a
+ * name, create derives the subdomain from the draft's app id (deployment.ts
+ * `deriveSubdomain`) — the install-by-ref path, which passes no name. A
+ * nameless draft that restores a copy is the one exception: create then
+ * defaults to the restored copy's own subdomain, which only the server
+ * knows, so no host is guessed. `hola install` never reaches it (a catalog
+ * install, the only one that restores, always passes a name).
+ */
+async function intendedHost(sdk: HolaSdk, draftId: string, name: string | undefined): Promise<string | undefined> {
   try {
-    const res = await sdk.deployments.subdomainAvailable(name);
+    let label = name;
+    if (!label) {
+      const draft = (await sdk.drafts.byId(draftId)) as Partial<GetDraftResponse> | undefined;
+      if (draft?.restoreFrom || typeof draft?.appId !== 'string' || !draft.appId) return undefined;
+      label = draft.appId;
+    }
+    const res = await sdk.deployments.subdomainAvailable(label);
     return typeof res?.host === 'string' && res.host ? res.host : undefined;
   } catch {
     return undefined;
