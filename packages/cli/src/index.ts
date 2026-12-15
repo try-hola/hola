@@ -320,12 +320,13 @@ prog
     await runChannel(deploymentId, channel, camelKeys(opts));
   });
 
-// tailscale — opt-in private Tailscale ingress (spec 010). The credential is
+// tailscale — opt-in private Tailscale ingress (spec 010), EXPERIMENTAL until
+// real-tailnet validation runs (spec 015). The credential is
 // read from a file or stdin ONLY; there is deliberately no flag that takes it
 // as a value.
 prog
   .command('tailscale <deploymentId>')
-  .describe('Show private Tailscale ingress status and setup guidance')
+  .describe('[Experimental] Show private Tailscale ingress status and setup guidance')
   .example('tailscale omnigraph-ab12cd34')
   .option('--refresh', 'Bypass the 30-second status cache', false)
   .option('--json', 'Print raw JSON output', false)
@@ -336,7 +337,7 @@ prog
 
 prog
   .command('tailscale enable <deploymentId>')
-  .describe('Enable (or replace) private Tailscale ingress for a deployment')
+  .describe('[Experimental] Enable (or replace) private Tailscale ingress for a deployment')
   .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --auth-key-file ./ts.key')
   .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --auth-key-stdin --yes < ./ts.key')
   .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --exposure tailscale-only --ack-tailscale-only --yes')
@@ -360,7 +361,7 @@ prog
 
 prog
   .command('tailscale login <deploymentId>')
-  .describe('Supply a new Tailscale credential, leaving the setting unchanged')
+  .describe('[Experimental] Supply a new Tailscale credential, leaving the setting unchanged')
   .example('tailscale login omnigraph-ab12cd34 --auth-key-file ./ts.key')
   .option('--auth-key-file', 'Read the Tailscale credential from this file')
   .option('--auth-key-stdin', 'Read the Tailscale credential from standard input', false)
@@ -373,7 +374,7 @@ prog
 
 prog
   .command('tailscale disable <deploymentId>')
-  .describe('Disable private Tailscale ingress for a deployment')
+  .describe('[Experimental] Disable private Tailscale ingress for a deployment')
   .example('tailscale disable omnigraph-ab12cd34 --yes')
   .option('--yes', 'Skip the confirmation', false)
   .option('--no-stream', 'Do not watch the restart job', false)

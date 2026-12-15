@@ -19,6 +19,16 @@ export const TAILSCALE_STATE_VOLUME = 'hola-ts-state';
 export const DEFAULT_TAILSCALE_TAG = 'tag:hola-ingress';
 export const DEFAULT_TAILSCALE_LISTEN_PORT = 443;
 
+/**
+ * Private Tailscale ingress is EXPERIMENTAL (spec 015, task 25): its
+ * behaviour is covered by hermetic tests, but none of the real-tailnet
+ * validation in specs/010-tailscale-ingress/validation.md has been run. Every
+ * surface that offers it says so, with this one sentence, until that evidence
+ * exists — no surface may describe it as supported.
+ */
+export const TAILSCALE_INGRESS_EXPERIMENTAL_NOTE =
+  'Experimental: private Tailscale ingress has not yet been validated on a real tailnet. Do not rely on it as your only way in.';
+
 /** Platform services that can never be a forwarding backend. */
 const PLATFORM_SERVICES: ReadonlySet<string> = new Set([TAILSCALE_SERVICE, 'hola-docker-proxy']);
 

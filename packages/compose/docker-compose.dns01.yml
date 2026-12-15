@@ -41,6 +41,17 @@ services:
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
       - --entrypoints.websecure.http.tls.certresolver=le
+      # Large-upload lane (spec 015, hola#623). Loopback-only — never published —
+      # so it is reachable solely through the TLS-passthrough TCP router the
+      # server emits for an app that declared `ingress.largeUploads`. Its
+      # readTimeout is bounded (1h) and replaces websecure's 60s default for
+      # those hosts only; PROXY protocol is trusted from loopback alone so the
+      # client IP survives the hop. Every other entrypoint keeps its defaults.
+      # The server learns the lane exists from HOLA_INGRESS_UPLOAD_LANE below.
+      - --entrypoints.uploads.address=127.0.0.1:8443
+      - --entrypoints.uploads.transport.respondingTimeouts.readTimeout=3600s
+      - --entrypoints.uploads.proxyProtocol.trustedIPs=127.0.0.1/32
+      - --entrypoints.uploads.http.tls.certresolver=le
       # One wildcard cert for the whole base domain (UI, dashboard, auth, and every
       # app route — all served from the single *.${HOLA_BASE_DOMAIN} cert).
       # NOTE: Traefik v3 does NOT proactively request an entrypoint-level

@@ -37,7 +37,8 @@ import { coerceManifestRestore } from './manifest-restore';
 import { coerceManifestPush } from './manifest-push';
 import { validateParamSpec, PARAM_TYPES, GENERATE_KINDS } from '@hola/shared/param-validate';
 import { BundleError, BundleUnavailableError, ValidationError, assertValidChannelName } from '../../middleware/error-mapping';
-import { isValidChannelName, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL } from '@hola/shared';
+import { isValidChannelName, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, checkPlatformCompat, compareVersions, isValidHolaVersion } from '@hola/shared';
+import { assertPlatformCompat, platformCompatFor, runningHolaVersion } from './platform-compat';
 
 /**
  * Coerce one raw `manifest.defaultEnv[]` row into an `AppEnvVar`, including the
@@ -154,6 +155,23 @@ type RemoteCatalog = {
       // Release channel this version entry is listed on (#428); raw/unvalidated —
       // coerceChannel resolves it (absent ⇒ 'stable'; malformed ⇒ dropped).
       channel?: unknown;
+      // Platform floor the index advertises (spec 015). Advisory: it decides
+      // only what is offered/auto-selected; the bundle manifest's copy is what
+      // enforcement reads.
+      minHolaVersion?: unknown;
+    }>;
+    // Versions that declare a platform floor (spec 015, hola#417). Listed
+    // apart from `versions[]` ON PURPOSE: a server older than the enforcement
+    // release reads only `versions[]` and ignores unknown keys, so it can never
+    // be offered — and silently mis-run — a version that needs a newer Hola.
+    gatedVersions?: Array<{
+      version: string;
+      createdAt?: string;
+      digest?: string;
+      sizeBytes?: number;
+      refs?: { oci?: string };
+      channel?: unknown;
+      minHolaVersion?: unknown;
     }>;
   }>;
 };
@@ -166,6 +184,10 @@ type CatalogVersionEntry = {
   refs?: { oci?: string };
   // Always resolved by wellFormedVersions: never the raw/unvalidated value.
   channel: string;
+  // Spec 015: the index-advertised floor and the running host's verdict.
+  // Present only on floored entries; an unfloored entry is always compatible.
+  minHolaVersion?: string;
+  compatible?: boolean;
 };
 
 /**
@@ -180,6 +202,20 @@ type CatalogVersionEntry = {
 function coerceChannel(value: unknown): string | undefined {
   if (value === undefined || value === null) return STABLE_CHANNEL;
   return isValidChannelName(value) ? value : undefined;
+}
+
+/** Spec 015: drop entries the running host cannot install (index floor above it). */
+function compatibleOnly<T extends { compatible?: boolean }>(versions: T[]): T[] {
+  return versions.filter(v => v.compatible !== false);
+}
+
+/** The lowest index floor among entries eligible on `channel` (for the refusal message). */
+function lowestFloor(versions: CatalogVersionEntry[], channel: string): string | undefined {
+  const floors = versions
+    .filter(v => isEligibleOnChannel(v.channel, channel) && v.minHolaVersion !== undefined)
+    .map(v => v.minHolaVersion as string)
+    .sort(compareVersions);
+  return floors[0];
 }
 
 /**
@@ -462,6 +498,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       version: v.version,
       createdAt: v.createdAt || new Date().toISOString(),
       channel: v.channel,
+      ...(v.minHolaVersion !== undefined ? { minHolaVersion: v.minHolaVersion, compatible: v.compatible } : {}),
     }));
     return { items, total: items.length };
   }
@@ -488,8 +525,15 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     // common "install the newest" path work at all.
     if (!version || version === 'latest') {
       const effectiveChannel = channel ?? STABLE_CHANNEL;
-      const newest = newestEligibleVersion(versions, effectiveChannel);
+      // Spec 015 (FR-006): the newest COMPATIBLE version, decided from the
+      // index's advertised floor before anything is pulled. An incompatible
+      // newer version stays listed (getVersions marks it) but is never
+      // auto-selected. When every eligible version needs a newer Hola, say so
+      // rather than "no version on this channel".
+      const newest = newestEligibleVersion(compatibleOnly(versions), effectiveChannel);
       if (!newest) {
+        const blocked = newestEligibleVersion(versions, effectiveChannel);
+        if (blocked?.minHolaVersion !== undefined) assertPlatformCompat(lowestFloor(versions, effectiveChannel), { appId });
         const channelsWithVersions = [...new Set(versions.map(v => v.channel))].sort();
         throw new BundleUnavailableError(
           `No version of '${appId}' is available on channel '${effectiveChannel}'. Channels with versions: ${channelsWithVersions.length ? channelsWithVersions.join(', ') : 'none'}.`,
@@ -557,7 +601,23 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
   private wellFormedVersions(app: RemoteCatalog['apps'][number], source: string): CatalogVersionEntry[] {
     const out: CatalogVersionEntry[] = [];
     const seen = new Set<string>();
-    for (const raw of app.versions ?? []) {
+    // Spec 015: `versions[]` first, then `gatedVersions[]`, so on a repeated
+    // version string the ordinary entry wins (first occurrence, as before). A
+    // gated entry must carry a readable floor — one that does not cannot be
+    // judged and is dropped, never offered as if it had none.
+    const running = runningHolaVersion();
+    const tagged = [
+      ...(app.versions ?? []).map(raw => ({ raw, gated: false })),
+      ...(app.gatedVersions ?? []).map(raw => ({ raw, gated: true })),
+    ];
+    for (const { raw, gated } of tagged) {
+      const floor = typeof raw.minHolaVersion === 'string' && raw.minHolaVersion.trim() ? raw.minHolaVersion.trim() : undefined;
+      if (gated && (!floor || !isValidHolaVersion(floor))) {
+        this.logger.warn('Catalog version entry ignored', {
+          source, appId: app.id, version: raw.version, minHolaVersion: raw.minHolaVersion, reason: 'gated entry without a readable minHolaVersion',
+        });
+        continue;
+      }
       if (seen.has(raw.version)) {
         this.logger.warn('Catalog version entry ignored', {
           source, appId: app.id, version: raw.version, channel: raw.channel, reason: 'duplicate version',
@@ -579,6 +639,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         sizeBytes: raw.sizeBytes,
         refs: raw.refs,
         channel,
+        ...(floor !== undefined ? { minHolaVersion: floor, compatible: checkPlatformCompat(running, floor).ok } : {}),
       });
     }
     return out;
@@ -655,7 +716,8 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         restore?: unknown;
         push?: unknown;
         profiles?: unknown;
-        ingress?: { service?: unknown; port?: unknown };
+        ingress?: { service?: unknown; port?: unknown; largeUploads?: unknown };
+        minHolaVersion?: unknown;
       };
 
       const manifest: Manifest = JSON.parse(raw) as unknown as Manifest;
@@ -777,7 +839,23 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
           ? manifest.ingress.service.trim()
           : undefined;
 
-      return { ...merged, version, composeOverride, auth, consumes, provides, accepts, multiInstance, security, upgrade, backup, restore, push, profiles, ingressService } satisfies GetCatalogAppVersionDetailResponse;
+      // Platform floor (spec 015, hola#417) — the AUTHORITATIVE copy (the
+      // catalog index's is advisory). Kept verbatim, even when malformed, so
+      // every enforcement point refuses it as unreadable rather than treating
+      // it as absent: a floor the author declared but this host cannot read is
+      // a requirement, not noise. Any present non-string value is stringified
+      // for the same reason.
+      const rawFloor = manifest.minHolaVersion;
+      const minHolaVersion = rawFloor === undefined || rawFloor === null ? undefined : String(rawFloor);
+      const platformCompat = minHolaVersion !== undefined ? platformCompatFor(minHolaVersion) : undefined;
+      // Large uploads (spec 015, hola#623): optional/degradable; only `true`.
+      const largeUploads = manifest.ingress?.largeUploads === true ? (true as const) : undefined;
+
+      return {
+        ...merged, version, composeOverride, auth, consumes, provides, accepts, multiInstance, security, upgrade, backup, restore, push, profiles, ingressService,
+        ...(minHolaVersion !== undefined ? { minHolaVersion, platformCompat } : {}),
+        ...(largeUploads ? { largeUploads } : {}),
+      } satisfies GetCatalogAppVersionDetailResponse;
     } catch (error) {
       this.logger.warn('Failed to read or parse bundle manifest', { version, error: error instanceof Error ? error.message : String(error) });
       // Keep the underlying reason in the message, not just the cause: a missing
@@ -881,7 +959,8 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       // Newest STABLE version (#428): a pre-release entry must never become the
       // default anywhere. Absent when the app has no stable version at all — it
       // is still listed, via `channels`, with no version shown (spec US1/US5).
-      version: newestEligibleVersion(versions, STABLE_CHANNEL)?.version,
+      // Spec 015: never advertise a version this host cannot install.
+      version: newestEligibleVersion(compatibleOnly(versions), STABLE_CHANNEL)?.version,
       channels,
     };
   }

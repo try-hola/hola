@@ -21,6 +21,9 @@ export type ParamFieldProps = {
   /** Wired by the caller to `generateSecretValue(spec.generate)` (or the
    * legacy random-hex fallback for specless secrets). Omit to hide the wand. */
   onGenerateSecret?: () => void;
+  /** What the value resolves to for this install (spec 015): shown under the
+   *  field, never written into it. Omit when there is nothing to preview. */
+  preview?: string;
 };
 
 const RADIO_OPTION_LIMIT = 4;
@@ -39,6 +42,7 @@ export const ParamField: React.FC<ParamFieldProps> = ({
   showSecret,
   onToggleSecret,
   onGenerateSecret,
+  preview,
 }) => {
   const label = spec.label ?? spec.key;
   // Shared with `validateParamValue`, so the UI's required marker never
@@ -109,6 +113,11 @@ export const ParamField: React.FC<ParamFieldProps> = ({
   return (
     <FieldShell label={label} required={required} description={spec.description} error={error} htmlFor={id}>
       {field}
+      {preview !== undefined && (
+        <p className="mt-1 text-[12px] text-text-muted" data-testid={`${id}-preview`}>
+          Resolves to <span className="font-mono text-text-strong">{preview}</span> for this install
+        </p>
+      )}
     </FieldShell>
   );
 };

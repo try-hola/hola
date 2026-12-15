@@ -93,6 +93,13 @@ describe('hola tailscale (spec 010)', () => {
       expect(text).toContain('Tailnet policy is additive.');
     });
 
+    // Spec 015 (task 25): labelled experimental until real-tailnet evidence exists.
+    it('says the feature is experimental', async () => {
+      await runTailscaleShow('dep-1', {}, { sdk: asSdk(makeSdk()) });
+      expect(logs[0]).toContain('Experimental');
+      expect(logs[0]).toContain('not yet been validated on a real tailnet');
+    });
+
     it('reports off when never enabled', async () => {
       const sdk = makeSdk({ get: getRes({ setting: null }) });
       await runTailscaleShow('dep-1', {}, { sdk: asSdk(sdk) });

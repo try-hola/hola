@@ -1373,6 +1373,22 @@ describe('private Tailscale ingress (spec 010)', () => {
     expect(c.queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument();
   });
 
+  // Spec 015 (task 25): no real-tailnet evidence exists, so the card says
+  // "Experimental" whether the ingress is off or on.
+  it('is labelled experimental, off and on', async () => {
+    renderOverview();
+    let c = await card();
+    expect(await c.findByTestId('tailscale-experimental')).toHaveTextContent('Experimental');
+    expect(c.getByTestId('tailscale-experimental-note')).toHaveTextContent('not yet been validated on a real tailnet');
+    cleanup();
+
+    deploymentsApi.tailscaleIngress.get.mockImplementation(async () =>
+      tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443 }));
+    renderOverview();
+    c = await card();
+    expect(await c.findByTestId('tailscale-experimental')).toBeInTheDocument();
+  });
+
   it('connected shows the address and the Edit/Disable/credential controls', async () => {
     deploymentsApi.tailscaleIngress.get.mockImplementation(async () =>
       tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443, addresses: ['100.64.0.1'] }));

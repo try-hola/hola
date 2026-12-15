@@ -1,4 +1,10 @@
-# Private Tailscale ingress
+# Private Tailscale ingress (experimental)
+
+> **Experimental.** This feature is not supported yet. None of the real-tailnet validation in
+> `specs/010-tailscale-ingress/validation.md` (cases P1 to P9, V1 to V10, SC-001, SC-009) has been
+> run, so Hola makes no claim that it works on your tailnet. The dashboard card and the
+> `hola tailscale` commands say the same. Do not make it the only way into an app you depend on.
+> It becomes supported when that file records passing real-tailnet evidence (readiness task 25).
 
 Give one installed app its own private address on your Tailscale network (your
 "tailnet"), so a client you choose can reach that app and nothing else.

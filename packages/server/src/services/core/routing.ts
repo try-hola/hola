@@ -334,18 +334,44 @@ function hashBasicAuthSecret(secret: string): string {
   return Bun.password.hashSync(secret, { algorithm: 'bcrypt', cost: BASIC_AUTH_BCRYPT_COST });
 }
 
+/**
+ * The large-upload lane (spec 015, hola#623).
+ *
+ * Traefik's `readTimeout` bounds a whole request INCLUDING its body and is set
+ * per entrypoint only — there is no per-router read timeout. Raising it on
+ * `websecure` would loosen every app on the host. The compose stack instead
+ * defines a second, loopback-only entrypoint `uploads` with a bounded longer
+ * timeout (and PROXY-protocol trust for loopback alone) and tells the server
+ * it exists with `HOLA_INGRESS_UPLOAD_LANE=on`. For a host whose active
+ * release declared `ingress.largeUploads`, a TLS-passthrough TCP router on
+ * `websecure` (keyed on that host's SNI) hands the raw connection to the
+ * lane, and the host's HTTP routers — the same middlewares, gate and identity
+ * strip — also listen there. Nothing changes for any other host.
+ */
+export const UPLOAD_LANE_ENTRYPOINT = 'uploads';
+export const UPLOAD_LANE_SERVICE = 'hola-upload-lane';
+/** The lane's loopback listener; must match `--entrypoints.uploads.address`. */
+export const UPLOAD_LANE_ADDRESS = '127.0.0.1:8443';
+
+/** True when the stack advertises the lane. Anything but `on` is off. */
+export function uploadLaneEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.HOLA_INGRESS_UPLOAD_LANE?.trim().toLowerCase() === 'on';
+}
+
 /** Render the Traefik file-provider dynamic config for a routing map (deterministic). */
-function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certResolver?: string): string {
+function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certResolver?: string, uploadLane = false): string {
   const routers: Record<string, unknown> = {};
   const services: Record<string, unknown> = {};
   const middlewares: Record<string, unknown> = {};
+  const tcpRouters: Record<string, unknown> = {};
 
   for (const host of Object.keys(map).sort()) {
     const rule = map[host];
     // A held host is reserved for its deployment but has no route (private
     // ingress in `tailscale-only` exposure, #596): no router, service or
-    // middleware of any kind is emitted for it.
+    // middleware of any kind is emitted for it — the upload lane included.
     if (rule.held) continue;
+    const routersBefore = new Set(Object.keys(routers));
     const router: Record<string, unknown> = {
       rule: `Host(\`${host}\`)`,
       service: rule.serviceName,
@@ -466,11 +492,38 @@ function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certRes
         servers: [{ url: `http://${rule.serviceName}:${rule.port ?? 80}` }],
       },
     };
+
+    if (uploadLane && rule.largeUploads === true) {
+      // Every router this host just produced (app, outpost, bypasses) also
+      // listens on the lane, so the gate is identical whichever entrypoint a
+      // request arrives on.
+      for (const name of Object.keys(routers)) {
+        if (routersBefore.has(name)) continue;
+        (routers[name] as Record<string, unknown>).entryPoints = ['websecure', UPLOAD_LANE_ENTRYPOINT];
+      }
+      tcpRouters[`${rule.serviceName}-upload-lane`] = {
+        rule: `HostSNI(\`${host}\`)`,
+        entryPoints: ['websecure'],
+        service: UPLOAD_LANE_SERVICE,
+        tls: { passthrough: true },
+      };
+    }
   }
 
   const http: Record<string, unknown> = { routers, services };
   if (Object.keys(middlewares).length > 0) http.middlewares = middlewares;
-  return stringifyYAML({ http });
+  // No qualifying host ⇒ no `tcp` key, so the output is byte-identical to a
+  // stack without the lane.
+  if (Object.keys(tcpRouters).length === 0) return stringifyYAML({ http });
+  const tcp = {
+    routers: tcpRouters,
+    services: {
+      [UPLOAD_LANE_SERVICE]: {
+        loadBalancer: { proxyProtocol: { version: 2 }, servers: [{ address: UPLOAD_LANE_ADDRESS }] },
+      },
+    },
+  };
+  return stringifyYAML({ http, tcp });
 }
 
 /** Render the file-provider config for the platform's core routes (deterministic). */
@@ -522,15 +575,20 @@ export class RealRoutingService implements RoutingService {
   private logger = getLogger().child({ service: 'RoutingService' });
   private domain: string;
   private certResolver?: string;
+  private uploadLane: boolean;
+  private warnedLaneOff = new Set<string>();
   private map: TraefikRoutingMap = {};
   private loadPromise: Promise<void> | null = null;
 
-  constructor(private storageService: StorageService, options?: { baseDomain?: string; certResolver?: string }) {
+  constructor(private storageService: StorageService, options?: { baseDomain?: string; certResolver?: string; uploadLane?: boolean }) {
     this.domain = options?.baseDomain || process.env.HOLA_BASE_DOMAIN?.trim() || DEFAULT_BASE_DOMAIN;
     // Set (to the resolver name, e.g. `le`) only in wildcard/DNS-01 mode — the
     // compose dns01 overlay injects HOLA_TLS_CERT_RESOLVER on the server. When
     // set, emitted routers carry the wildcard `tls.domains` (see routerTlsBlock).
     this.certResolver = options?.certResolver ?? (process.env.HOLA_TLS_CERT_RESOLVER?.trim() || undefined);
+    // Set only by the compose file that also defines the `uploads` entrypoint,
+    // so a server never routes to a lane its Traefik does not have.
+    this.uploadLane = options?.uploadLane ?? uploadLaneEnabled();
   }
 
   async healthCheck(): Promise<ServiceHealth> {
@@ -638,7 +696,19 @@ export class RealRoutingService implements RoutingService {
     await this.storageService.ensureDir('runtime/traefik');
     const ordered = sortedMap(Object.values(this.map));
     await this.storageService.writeFile(ROUTING_MAP_PATH, JSON.stringify(ordered, null, 2));
-    await this.storageService.writeFile(DYNAMIC_CONFIG_PATH, renderDynamicConfig(ordered, this.domain, this.certResolver));
+    if (!this.uploadLane) {
+      // Degradable feature: the app is served on the standard entrypoint with
+      // the platform defaults. Say so once per deployment rather than on every
+      // re-emit.
+      const declaring = Object.values(ordered).filter(r => r.largeUploads === true && !r.held && !this.warnedLaneOff.has(r.deploymentId));
+      if (declaring.length > 0) {
+        for (const r of declaring) this.warnedLaneOff.add(r.deploymentId);
+        this.logger.warn('Apps declare ingress.largeUploads but this stack has no upload lane (HOLA_INGRESS_UPLOAD_LANE is not on); serving them with the platform request timeout', {
+          deployments: declaring.map(r => r.deploymentId),
+        });
+      }
+    }
+    await this.storageService.writeFile(DYNAMIC_CONFIG_PATH, renderDynamicConfig(ordered, this.domain, this.certResolver, this.uploadLane));
   }
 }
 

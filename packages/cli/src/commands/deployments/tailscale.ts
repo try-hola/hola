@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { HolaSdk } from '@hola/sdk';
-import { tailscaleExposureOf } from '@hola/shared';
+import { tailscaleExposureOf, TAILSCALE_INGRESS_EXPERIMENTAL_NOTE } from '@hola/shared';
 import type {
   DisableTailscaleIngressResponse,
   GetDeploymentResponse,
@@ -186,6 +186,7 @@ export async function runTailscaleShow(
       console.log(JSON.stringify(res, null, 2));
     } else {
       const { setting, status } = res;
+      out(TAILSCALE_INGRESS_EXPERIMENTAL_NOTE);
       if (!setting) {
         out('Private Tailscale ingress: off');
         out(`Enable it with: hola tailscale enable ${deploymentId} --service svc:<name> --tag ${res.defaults.tag} --auth-key-file <path>`);
@@ -237,6 +238,7 @@ export async function runTailscaleEnable(
           'Re-run with --ack-tailscale-only to confirm. (The private address must already be connected: enable with --exposure both first.)',
       );
     }
+    if (!opts.json) out(TAILSCALE_INGRESS_EXPERIMENTAL_NOTE);
     const backend = opts.backend ? parseBackend(opts.backend) : undefined;
     const listenPort = intOpt('--port', opts.port);
 

@@ -88,7 +88,7 @@ import {
   type TailscaleSetting,
   type TailscaleTarget,
 } from './tailscale-ingress';
-import { checkUpgradePath, compareVersions, isNewerVersion, slugifySubdomain, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, type InstanceReason } from '@hola/shared';
+import { checkUpgradePath, compareVersions, isNewerVersion, slugifySubdomain, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, type InstanceReason, type InstanceCheckVerdict } from '@hola/shared';
 import {
   isEligibleCandidate,
   checkCandidateStillEligible,
@@ -107,6 +107,7 @@ import { RestoreIndexStore } from './restore-index';
 import { requestsPrivilegeEscalation } from './manifest-security';
 import { resolveContainedDir, isStrictlyInside } from './path-containment';
 import { getHolaVersion } from './system-monitoring';
+import { assertPlatformCompat } from './platform-compat';
 import { validateParams } from '@hola/shared/param-validate';
 
 import { getLogger } from '../../lib/logger';
@@ -715,6 +716,17 @@ export interface DeploymentService extends HealthCheckable {
     captureId: string,
     queriedAppId?: string,
   ): Promise<{ entry: RestoreIndexEntry | undefined; providerStillConsented: boolean }>;
+  /** The single-instance guard's verdict for an intended install, without
+   *  creating anything (spec 015, hola#453): `assertInstanceAllowed` with the
+   *  draft's channel facts, so draft preflight and `createFromDraft` cannot
+   *  disagree. Never throws the guard's conflict — it is returned. */
+  checkInstance(
+    appId: string,
+    multiInstance: boolean | undefined,
+    allowMultiple: boolean | undefined,
+    channel: string,
+    channelPublished: boolean | undefined,
+  ): Promise<InstanceCheckVerdict>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1229,6 +1241,23 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     void appName;
   }
 
+  /** See DeploymentService.checkInstance: the guard's verdict, never its throw. */
+  async checkInstance(
+    appId: string,
+    multiInstance: boolean | undefined,
+    allowMultiple: boolean | undefined,
+    channel: string,
+    channelPublished: boolean | undefined,
+  ): Promise<InstanceCheckVerdict> {
+    await this.ensureLoaded();
+    try {
+      return { ok: true, reason: this.assertInstanceAllowed(appId, multiInstance, allowMultiple, channel, channelPublished) };
+    } catch (error) {
+      if (error instanceof ConflictError) return { ok: false, message: error.message, details: error.details };
+      throw error;
+    }
+  }
+
   /**
    * Enforce single-instance-by-default (#246) before creating any state. Default
    * no-op — the real service overrides this. (Like the other create-time guards,
@@ -1603,6 +1632,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // any deployment state — the same check the deploy job's provisionAuth would
       // hit, but up front so the user gets the clear error instead of a tombstone.
       this.assertAuthProvisionable(artifacts?.manifest.auth, app);
+      // Platform floor (spec 015, hola#417): authoritative refusal before any
+      // deployment state exists — finalize and preflight are advisory copies.
+      assertPlatformCompat(artifacts?.manifest.minHolaVersion, { appId: app, version });
 
       // Restore-on-install (spec 007, FR-010): re-validate the choice before
       // any deployment state is created. The candidate may have been deleted
@@ -1955,6 +1987,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // a promote that switches to a backend-only mode (e.g. forward-auth under
     // HOLA_AUTH_MODE=none) fails up front instead of in the deploy job.
     this.assertAuthProvisionable(artifacts?.manifest.auth, app);
+    // Platform floor (spec 015): refuse before the snapshot or anything moves.
+    assertPlatformCompat(artifacts?.manifest.minHolaVersion, { appId: app, version });
 
     this.releases.set(releaseId, release);
 
@@ -5777,7 +5811,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
       // Newest version ELIGIBLE on this deployment's channel (own channel or
       // `stable` — #428), by version precedence, never by list position.
-      const newest = newestEligibleVersion(entries, channel);
+      // A version this host cannot run (spec 015: floor above the running
+      // Hola) is never offered as an update.
+      const newest = newestEligibleVersion(entries.filter((v) => v.compatible !== false), channel);
       if (!newest) continue;
       item.latestVersion = newest.version;
       item.latestVersionChannel = newest.channel ?? STABLE_CHANNEL;
@@ -7094,7 +7130,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // still reserved (`held`), but nothing is emitted for it.
     if (!hasTraefikRoute(deployment.tailscaleIngress)) return { ...rule, held: true };
     const middleware = deployment.metadata.auth?.middleware;
-    return middleware ? { ...rule, forwardAuth: middleware } : rule;
+    // Large-upload lane (spec 015, hola#623): the active release's declaration,
+    // never a host-wide default. routing.ts decides whether the lane exists.
+    const largeUploads = release?.metadata?.largeUploads === true ? { largeUploads: true } : {};
+    return middleware ? { ...rule, forwardAuth: middleware, ...largeUploads } : { ...rule, ...largeUploads };
   }
 
   async healthCheck(): Promise<ServiceHealth> {
@@ -7752,7 +7791,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       images: [],
       ports: (manifest?.ports ?? []).map(p => ({ host: p.host, container: p.container, protocol: p.protocol })),
       filesChecksums,
-      metadata: manifest ? { checksum: manifest.checksum } : undefined,
+      // `largeUploads` (spec 015, hola#623) rides the release so routing can
+      // scope the upload lane to the release that declared it.
+      metadata: manifest ? { checksum: manifest.checksum, ...(manifest.largeUploads === true ? { largeUploads: true } : {}) } : undefined,
     };
 
     return {

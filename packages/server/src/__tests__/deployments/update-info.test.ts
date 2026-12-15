@@ -30,7 +30,9 @@ type UpgradeMeta = {
 // A catalog version entry as fed to makeCatalog: a bare string (implies
 // `stable`, unchanged from before #428) or `{ version, channel }` so channel
 // tests can serve a mixed stable/rc list.
-type CatalogVersionInput = string | { version: string; channel?: string };
+// `compatible: false` (spec 015) marks a version whose platform floor is above
+// the running Hola, as RealCatalogService.getVersions reports it.
+type CatalogVersionInput = string | { version: string; channel?: string; compatible?: boolean };
 
 function makeCatalog(versions: CatalogVersionInput[], opts?: { upgrade?: UpgradeMeta; detailThrows?: boolean; versionsThrow?: boolean }) {
   const versionStrings = () => versions.map((v) => (typeof v === 'string' ? v : v.version));
@@ -70,7 +72,7 @@ function makeCatalog(versions: CatalogVersionInput[], opts?: { upgrade?: Upgrade
         items: versions.map((v) =>
           typeof v === 'string'
             ? { version: v, createdAt: '2020-01-01', channel: 'stable' }
-            : { version: v.version, createdAt: '2020-01-01', channel: v.channel ?? 'stable' },
+            : { version: v.version, createdAt: '2020-01-01', channel: v.channel ?? 'stable', ...(v.compatible === undefined ? {} : { compatible: v.compatible }) },
         ),
         total: versions.length,
       };
@@ -157,6 +159,22 @@ describe('Per-app update notifications (#284)', () => {
     list = await deployments.listDeployments({ page: 1, limit: 10 });
     expect(list.items[0].latestVersion).toBe('1.3.0');
     expect(list.items[0].latestVersionChannel).toBe('stable');
+  });
+
+  test('a version this host cannot run is never offered as an update (spec 015)', async () => {
+    const { drafts, deployments } = makeSystem([
+      { version: '1.1.0', channel: 'stable' },
+      { version: '1.2.0', channel: 'stable' },
+      { version: '1.3.0', channel: 'stable', compatible: false },
+    ]);
+    const dep = await deploy(drafts, deployments, '1.1.0');
+
+    const list = await deployments.listDeployments({ page: 1, limit: 10 });
+    expect(list.items[0].latestVersion).toBe('1.2.0');
+    expect(list.items[0].updateAvailable).toBe(true);
+
+    const target = await deployments.resolveUpgradeTarget(dep.deploymentId);
+    expect(target.version).toBe('1.2.0');
   });
 
   test('a stable deployment with only a newer rc build available is offered nothing (#428, US3)', async () => {

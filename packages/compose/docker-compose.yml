@@ -60,6 +60,17 @@ services:
       # server-emitted app routes) so none need a per-router certresolver label.
       # The DNS-01 overlay (docker-compose.dns01.yml) adds wildcard domains here.
       - --entrypoints.websecure.http.tls.certresolver=le
+      # Large-upload lane (spec 015, hola#623). Loopback-only — never published —
+      # so it is reachable solely through the TLS-passthrough TCP router the
+      # server emits for an app that declared `ingress.largeUploads`. Its
+      # readTimeout is bounded (1h) and replaces websecure's 60s default for
+      # those hosts only; PROXY protocol is trusted from loopback alone so the
+      # client IP survives the hop. Every other entrypoint keeps its defaults.
+      # The server learns the lane exists from HOLA_INGRESS_UPLOAD_LANE below.
+      - --entrypoints.uploads.address=127.0.0.1:8443
+      - --entrypoints.uploads.transport.respondingTimeouts.readTimeout=3600s
+      - --entrypoints.uploads.proxyProtocol.trustedIPs=127.0.0.1/32
+      - --entrypoints.uploads.http.tls.certresolver=le
       # Global HTTP -> HTTPS redirect at the entrypoint (no per-service middleware).
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
@@ -102,6 +113,10 @@ services:
       # The running version, surfaced in the dashboard / system status. Exported by
       # scripts/_common.sh from the bundle's VERSION file (same value as the image tag).
       - HOLA_VERSION=${HOLA_VERSION:-}
+      # Tells the server this stack's Traefik defines the `uploads` entrypoint
+      # (spec 015), so it may route apps that declare ingress.largeUploads there.
+      # Set here, beside the entrypoint, so the two can never disagree.
+      - HOLA_INGRESS_UPLOAD_LANE=on
       # container-logs@1 (spec 004, ADR 0004 §12): the injected `hola-docker-proxy`
       # sidecar defaults to `ghcr.io/try-hola/server:${HOLA_VERSION}` (this same
       # image) and the host's `/var/run/docker.sock`. Override either only for a
