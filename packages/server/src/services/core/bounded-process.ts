@@ -13,6 +13,16 @@
  * output already written, then destroys them. On timeout it sends SIGTERM and,
  * after a grace period, SIGKILL, and settles as failed with whatever output
  * was captured. Output is capped so a chatty process cannot exhaust memory.
+ *
+ * Signals go to the child's PROCESS GROUP, not just the child (#655). The
+ * child is spawned `detached`, which makes it the leader of a new group that
+ * every descendant joins unless it deliberately leaves; `process.kill(-pid)`
+ * then reaches a compose plugin or credential helper the child started, which
+ * signalling the child alone left running — and, on the exit path, still
+ * holding the pipes. Once the run settles, whatever is left of the group is
+ * orphaned work (the leader has gone, and nobody reads its output any more),
+ * so it gets SIGTERM and, after the same grace, SIGKILL. A descendant that
+ * calls `setsid` itself is out of reach, as it would be for a shell.
  */
 
 import { spawn, type SpawnOptions } from 'child_process';
@@ -45,6 +55,41 @@ const DEFAULT_KILL_GRACE_MS = 10_000;
 const DEFAULT_DRAIN_MS = 2_000;
 const DEFAULT_MAX_BUFFER = 16 * 1024 * 1024;
 
+/** Process groups are POSIX; on Windows the child is signalled alone. */
+const USE_PROCESS_GROUP = process.platform !== 'win32';
+
+/**
+ * Signal the whole group led by `child` (falling back to the child itself
+ * where groups do not exist). Returns whether anything was there to signal:
+ * `ESRCH` means the group is empty, which is the normal end state.
+ */
+function signalTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals | 0): boolean {
+  const pid = child.pid;
+  if (pid === undefined) return false;
+  if (USE_PROCESS_GROUP) {
+    try {
+      process.kill(-pid, signal);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return false;
+      // EPERM and the like: the group exists but cannot be signalled as a
+      // whole; still try the child we own.
+    }
+  }
+  if (signal === 0) return child.exitCode === null && child.signalCode === null;
+  try { return child.kill(signal); } catch { return false; }
+}
+
+/** After settlement: TERM what is left of the group, then KILL it after `graceMs`. Never holds the event loop. */
+function reapGroup(child: ReturnType<typeof spawn>, graceMs: number): void {
+  if (!USE_PROCESS_GROUP) return;
+  if (!signalTree(child, 'SIGTERM')) return;
+  const t = setTimeout(() => {
+    if (signalTree(child, 0)) signalTree(child, 'SIGKILL');
+  }, graceMs);
+  t.unref?.();
+}
+
 function appendCapped(buf: string, chunk: string, cap: number): string {
   const next = buf + chunk;
   return next.length > cap ? next.slice(next.length - cap) : next;
@@ -64,7 +109,8 @@ export function runBounded(file: string, args: readonly string[], opts: BoundedR
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const spawnOpts: SpawnOptions = { cwd: opts.cwd, env: opts.env, stdio: ['ignore', 'pipe', 'pipe'] };
+    // `detached`: the child leads its own process group, so one signal reaches its descendants too.
+    const spawnOpts: SpawnOptions = { cwd: opts.cwd, env: opts.env, stdio: ['ignore', 'pipe', 'pipe'], detached: USE_PROCESS_GROUP };
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(file, [...args], spawnOpts);
@@ -82,6 +128,8 @@ export function runBounded(file: string, args: readonly string[], opts: BoundedR
       // A grandchild may still hold the pipes: stop reading so nothing keeps the event loop alive.
       child.stdout?.destroy();
       child.stderr?.destroy();
+      // A spawn failure has no group; anything else may have left descendants behind.
+      if (!result.spawnError) reapGroup(child, killGraceMs);
       resolve({ ...result, stdout, stderr, timedOut });
     };
 
@@ -115,9 +163,9 @@ export function runBounded(file: string, args: readonly string[], opts: BoundedR
 
     termTimer = setTimeout(() => {
       timedOut = true;
-      try { child.kill('SIGTERM'); } catch { /* already gone */ }
+      signalTree(child, 'SIGTERM');
       killTimer = setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        signalTree(child, 'SIGKILL');
         // If even SIGKILL produces no exit event (zombie reaped elsewhere), settle anyway.
         killTimer = setTimeout(() => finish({ code: null, signal: 'SIGKILL' }), killGraceMs);
         killTimer.unref?.();

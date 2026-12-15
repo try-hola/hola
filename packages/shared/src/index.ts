@@ -2176,6 +2176,11 @@ export type DeploymentDetail = {
   contracts?: DeploymentContracts;
   /** Append-only grant consent history (spec 012, FR-035); absent when empty. */
   grantHistory?: GrantHistoryEntry[];
+  /**
+   * App network isolation in force (spec 012, FR-010). Host-wide, never per
+   * app; carried on the detail so it can say when isolation is off (`legacy`).
+   */
+  networkIsolation?: { mode: NetworkIsolationMode };
   // Release channel this deployment follows (#428); a record written before
   // this feature reads as `stable`. The server always emits it.
   channel?: string;

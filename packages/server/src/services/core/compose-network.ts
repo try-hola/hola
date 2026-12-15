@@ -194,6 +194,42 @@ export function isolateProjectNetworks(
 }
 
 /**
+ * The services a package's OWN compose puts on the shared `hola` network (spec
+ * 012): those that join a network declared under the key `hola` or named `hola`
+ * (`name: hola`, external or not). A service that names no network joins
+ * `default`. A package cannot do this after the validator (FR-007), but one
+ * finalized before it can, and no render moves such a service off `hola` — so a
+ * restart to apply `enforce` cannot either. Empty for a document that does not
+ * parse or has no services.
+ */
+export function servicesOnHolaByOwnDeclaration(composeYaml: string): Set<string> {
+  let doc: ComposeDoc;
+  try {
+    doc = (parse(composeYaml, { merge: true }) ?? {}) as ComposeDoc;
+  } catch {
+    return new Set();
+  }
+  const networks = doc.networks && typeof doc.networks === 'object' ? doc.networks : {};
+  const holaKeys = new Set(
+    Object.entries(networks)
+      .filter(([key, def]) => key === 'hola' || (def !== null && typeof def === 'object' && (def as { name?: unknown }).name === 'hola'))
+      .map(([key]) => key),
+  );
+  const out = new Set<string>();
+  if (holaKeys.size === 0 || !doc.services || typeof doc.services !== 'object') return out;
+  for (const [name, svc] of Object.entries(doc.services)) {
+    const nets = (svc as { networks?: unknown } | null)?.networks;
+    const joined = Array.isArray(nets)
+      ? nets.filter((n): n is string => typeof n === 'string')
+      : nets && typeof nets === 'object'
+        ? Object.keys(nets)
+        : ['default'];
+    if (joined.some((n) => holaKeys.has(n))) out.add(name);
+  }
+  return out;
+}
+
+/**
  * Whether the compose declares a network Hola will NOT rename, i.e. one the
  * sort-before-`hola` guarantee does not cover (`networkNotRenamedReason`).
  */

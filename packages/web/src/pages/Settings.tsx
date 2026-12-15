@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Shield,
   Info,
@@ -30,6 +31,7 @@ import { useDeploymentsApi } from '../hooks/useDeploymentsApi';
 import { useTheme, type ThemePref } from '../hooks/useTheme';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../utils/api-hybrid';
+import { SignatureSummaryCard } from '../components/SignatureSummary';
 
 // Large enough to cover every installed deployment on a single host (#428/005)
 // — the count line below just needs the whole set to filter over, not a page.
@@ -1077,6 +1079,24 @@ export const Settings: React.FC = () => {
             </div>
           </div>
         ) : null}
+
+        {/* Security: host-wide signature summary (spec 013, #650) and the
+            browser sessions page (spec 012, #662). */}
+        <SignatureSummaryCard />
+        <div className="bg-surface-1 border border-border rounded-card p-5 flex items-center gap-4">
+          <div className="flex-1">
+            <div className="font-semibold text-[15px] mb-1">Browser sessions</div>
+            <p className="m-0 text-[13px] text-text-muted">
+              See which browsers are signed in with the admin key, and sign any of them out.
+            </p>
+          </div>
+          <Link
+            to="/settings/sessions"
+            className="flex-none h-[34px] px-[13px] inline-flex items-center bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
+          >
+            Manage sessions
+          </Link>
+        </div>
 
         {/* Registry credentials for private OCI pulls (multi-catalog) */}
         <RegistryCredentialsCard inputClass={inputClass} labelClass={labelClass} />

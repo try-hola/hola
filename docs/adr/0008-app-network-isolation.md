@@ -36,7 +36,7 @@ made:
 | Platform container | Joins when | Channel |
 |---|---|---|
 | `traefik` | the deployment has a Traefik route | ingress |
-| `hola-server` | the release holds a brokered-contract grant (a contract token is minted) | contract broker (ADR 0004 §6) |
+| `hola-contracts` (the contract gateway, alias `hola-server`) | the release holds a brokered-contract grant (a contract token is minted) | contract broker (ADR 0004 §6), `/api/contracts/` only |
 | `authentik-ldap` | `auth.mode: native-ldap` with SSO on | directory |
 | `authentik-server` | `auth.mode: native-oidc` and `HOLA_AUTHENTIK_PUBLIC_URL` unset | OIDC back-channel |
 
@@ -71,9 +71,15 @@ app; an unknown value resolves to `enforce` with a warning. The mode is reported
 
 - An app can no longer reach another app, the API or Authentik directly. Apps that relied on
   in-network access to another app must use its public URL (and its SSO), or a contract.
-- The `hola-server` channel means a contract provider can reach the whole API on the network
-  level. The contract token closes every non-contract route (`authorizeRequest`); a
-  path-scoped entrypoint is tracked as a follow-up.
+- The contract channel is path-scoped at the proxy (hola#660). A provider is never attached
+  to the API server: the server attaches `hola-contracts` — a second Traefik on the same
+  image, file provider only, no published port — to the provider's network under the alias
+  `hola-server`, so the provider's `HOLA_API_URL` reaches it unchanged. It forwards
+  `/api/contracts/` to the server (by the server's `hola-api` alias on `hola`) and answers
+  404 for every other path, dot-segment traversal included, so a non-contract route fails
+  at the proxy before the contract token is ever checked. The server stays in the
+  reconciler's managed set, so a provider network it joined before the gateway existed is
+  detached on the next pass. `hola-contracts` and `hola-api` are reserved names.
 - A spec 002-style MCP endpoint that expected apps on `hola` needs the same treatment: an
   attachment row, not a shared network.
 - `docker network connect` is now part of the platform's control path, so a Docker daemon
@@ -91,6 +97,13 @@ app; an unknown value resolves to `enforce` with a warning. The mode is reported
   reach to the API and the identity provider.
 
 ## Open validation
+
+- The gateway's path scoping (hola#660) was measured against a Traefik v3.5.0 binary
+  outside Docker (contract paths forwarded; `/api/deployments`, `/api/contracts`,
+  `/api/contracts/../deployments` and `/api/contracts/%2e%2e/deployments` answered 404 by
+  the proxy; an encoded `..%2f` is forwarded but stays under `/api/contracts/` as the
+  server matches the raw path). The same Docker-gated test below runs the compose file's
+  own `contracts` service against a stand-in server and has not run either.
 
 - `packages/server/src/__tests__/integration/app-network-isolation.it.ts` (Docker-gated) has
   not run: no Docker daemon in the environment that wrote this. It proves, against a real

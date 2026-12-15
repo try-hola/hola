@@ -108,3 +108,31 @@ describe('this repository workflows (SC-005)', () => {
     expect(release).not.toMatch(/imagetools inspect [^\n]*>\/dev\/null 2>&1; then/);
   });
 });
+
+describe('sigstore-trusted-root.yml (hola#651)', () => {
+  const text = readFileSync(join(WORKFLOWS, 'sigstore-trusted-root.yml'), 'utf8');
+  type Step = { uses?: string; run?: string };
+  type Job = { permissions?: Record<string, string>; needs?: string; if?: string; steps?: Step[] };
+  const doc = Bun.YAML.parse(text) as { on: Record<string, unknown>; permissions: unknown; jobs: Record<string, Job> };
+
+  test('runs weekly and on demand, with a read-only default token', () => {
+    expect(Object.keys(doc.on).sort()).toEqual(['pull_request', 'schedule', 'workflow_dispatch']);
+    expect(doc.permissions).toEqual({ contents: 'read' });
+    expect(doc.jobs.compare?.permissions).toEqual({ contents: 'read' });
+    expect(doc.jobs.compare?.steps?.some((s) => (s.run ?? '').includes('bun packages/release/src/trusted-root/cli.ts --report'))).toBe(true);
+  });
+
+  test('is report-only: never commits, pushes or opens a pull request; only the issue job can write, and it runs no repository code', () => {
+    const code = text.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+    expect(code).not.toMatch(/contents:\s*write|pull-requests:\s*write|git (commit|push)|gh pr create/);
+    const writers = Object.entries(doc.jobs).filter(([, j]) => Object.values(j.permissions ?? {}).includes('write'));
+    expect(writers.map(([id, j]) => [id, j.permissions])).toEqual([['report', { issues: 'write' }]]);
+    const report = doc.jobs.report!;
+    expect(report.needs).toBe('compare');
+    expect(report.if).toContain("github.event_name != 'pull_request'");
+    for (const step of report.steps ?? []) {
+      expect(step.uses).toBeUndefined(); // no checkout, no third-party action
+      expect(step.run ?? '').not.toMatch(/\bbun\b|\bnpm\b|\bnode\b/);
+    }
+  });
+});

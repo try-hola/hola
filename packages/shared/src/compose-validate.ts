@@ -89,6 +89,10 @@ export const PLATFORM_HOLA_ALIASES: readonly string[] = [
   'authentik-server',
   'authentik-worker',
   'authentik-ldap',
+  // Contract channel gateway (hola#660) and the server's alias it forwards to.
+  // A provider app named either would intercept the channel (#622 ordering).
+  'hola-contracts',
+  'hola-api',
 ];
 /**
  * Generic platform service names that are ALSO aliases on `hola` (`server`,

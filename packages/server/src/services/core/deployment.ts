@@ -64,6 +64,7 @@ import type {
   GrantHistoryEntry,
   AddDeploymentGrantsRequest,
   DeploymentGrantChangeResponse,
+  NetworkIsolationMode,
 } from '@hola/shared';
 import {
   TAILSCALE_SERVICE,
@@ -129,8 +130,8 @@ import { resolveContainedDir, isStrictlyInside } from './path-containment';
 import { getHolaVersion } from './system-monitoring';
 import { assertReleaseComplete } from './release-guards';
 import { checkFreeSpace, type DiskCheck, type StatfsFn } from './disk-preflight';
-import { composeImages, imageKeepReleases, planImageRetention, type ReleaseImages } from './image-retention';
-import { TRANSIENT_STATUSES, decideReconciledStatus, selectBootHealTargets, bootHealEnabled, bootHealDelayMs, type ObservedProject, type BootHealCandidate } from './startup-reconcile';
+import { composeImageRefs, imageKeepReleases, planImageRetention, releaseImagesOf, type ReleaseImages } from './image-retention';
+import { TRANSIENT_STATUSES, decideReconciledStatus, selectBootHealTargets, bootHealEnabled, bootHealDelayMs, type ObservedProject, type BootHealCandidate, type ReconciledStatus } from './startup-reconcile';
 import { assertPlatformCompat } from './platform-compat';
 import { validateParams } from '@hola/shared/param-validate';
 
@@ -142,7 +143,7 @@ import { rm, chmod } from 'node:fs/promises';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
 import type { JobService, JobContext } from './jobs';
-import { JobCancelledError } from './jobs';
+import { JobCancelledError, DeploymentLocks } from './jobs';
 import type { DockerService } from './docker';
 import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draft';
 import { mergeAppEnv } from './draft';
@@ -157,8 +158,8 @@ import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
 import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN } from '@hola/shared/compose-validate';
 import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
-import { attachToHolaNetwork, attachContractServicesToHolaNetwork, attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, injectEnvironment, isolateProjectNetworks, projectNetworkName } from './compose-network';
-import { PlatformAttachmentReconciler, attachIntervalMs, desiredAttachments, platformContainers, resolveIsolationMode, type ReconcileTarget } from './platform-attachments';
+import { attachToHolaNetwork, attachContractServicesToHolaNetwork, attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, injectEnvironment, isolateProjectNetworks, projectNetworkName, servicesOnHolaByOwnDeclaration } from './compose-network';
+import { DEFAULT_INTERNAL_API_URL, PlatformAttachmentReconciler, attachIntervalMs, desiredAttachments, platformContainers, resolveIsolationMode, type ReconcileTarget } from './platform-attachments';
 import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
@@ -181,6 +182,7 @@ import {
   PLATFORM_LABEL_APP,
   PLATFORM_LABEL_DEPLOYMENT,
   PLATFORM_LABEL_NAME,
+  PLATFORM_LABEL_RELEASE,
 } from '@hola/shared/contracts';
 import type { ContractDefinition, ProviderGrantKind } from '@hola/shared/contracts';
 import { acceptorBlocksPresent, buildContractRollup } from './contracts';
@@ -226,12 +228,8 @@ type BackupParticipant = {
  */
 type HookVocabulary = 'backup' | 'restore';
 
-/**
- * Where a provider app reaches the server from inside the `hola` network. Not the
- * public URL: that would send an in-cluster call out through Traefik and the
- * forward-auth gate for no reason. Overridable for non-standard stacks.
- */
-const DEFAULT_INTERNAL_API_URL = 'http://hola-server:3001';
+// Where a provider reaches the contract channel (`DEFAULT_INTERNAL_API_URL`) is
+// defined beside the gateway attachment that makes it resolve (hola#660).
 
 /** Default host base for per-app data roots when HOLA_APPS_BIND_ROOT is unset. */
 const DEFAULT_APPS_BIND_ROOT = '/srv/hola/apps';
@@ -355,6 +353,49 @@ interface InstallIdentityRecord {
    *  e.g. `{ "backup@1": ["app-db"] }`. Key absent when the manifest declares
    *  no backup block — never present with an empty array. */
   participations: Record<string, string[]>;
+  // ---- Additive (hola#658; no `schema` bump, compatibility rule 2) --------
+  /** The release the fields above describe. */
+  releaseId: string | null;
+  /** Contract refs the release provides (its provider roles), verbatim. */
+  provides: string[];
+  /** The grants the install holds for that release (hola#658 item 2). */
+  grants: InstallIdentityGrants;
+  /**
+   * When `compose up` last confirmed THIS release started. `null` while the
+   * fields above describe a release that has never been confirmed — a first
+   * install still in flight or one that failed before it came up.
+   */
+  startedAt: string | null;
+  /**
+   * Present while a lifecycle job is bringing up a DIFFERENT release than the
+   * one confirmed above, and left in place if that job fails: the previous
+   * containers are still the ones running, so the record keeps describing them
+   * and names what was attempted beside them (hola#658 item 1).
+   */
+  attempt?: InstallIdentityAttempt;
+}
+
+/** The grants an install holds, split the way the detail view splits them:
+ *  consented, and migrated-legacy (never consented, never folded in). */
+interface InstallIdentityGrants {
+  /** Consented contract refs the release still provides. */
+  contracts: string[];
+  /** Privilege kinds those refs grant (live kind ∩ recorded at consent, #496). */
+  privileges: ProviderGrantKind[];
+  /** Consented elevated permissions, per service (spec 012). */
+  elevated: Array<{ type: ElevatedPermissionType; service: string }>;
+  /** Privileges held through the migrated legacy declaration (F06). */
+  legacyPrivileges: ProviderGrantKind[];
+  /** Elevated use migrated from a pre-012 install, while it runs that release. */
+  legacyElevated: Array<{ type: ElevatedPermissionType; service: string }>;
+}
+
+interface InstallIdentityAttempt {
+  releaseId: string | null;
+  appVersion: string | null;
+  channel: string | null;
+  source: string | null;
+  attemptedAt: string;
 }
 
 /**
@@ -378,6 +419,18 @@ interface InstallEnvRecord {
  * runtime `.env` and the install environment record both want. Pure, so a
  * caller holding the manifest already need not read it a second time.
  */
+/**
+ * Did this job payload move the active-release pointer to `releaseId`? A
+ * promote's deploy job names the release it brings up as `releaseId`, a
+ * rollback's as `targetReleaseId` (#655).
+ */
+function movedPointerTo(payload: Record<string, unknown>, releaseId: string | undefined): boolean {
+  if (!releaseId) return false;
+  if (payload.action === 'deploy') return payload.releaseId === releaseId;
+  if (payload.action === 'rollback') return payload.targetReleaseId === releaseId;
+  return false;
+}
+
 function appEnvOf(manifest: FinalizedManifest | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const e of manifest?.appEnv ?? []) out[e.key] = e.value ?? '';
@@ -1045,6 +1098,32 @@ function mapActionToJobType(action: DeploymentAction): Job['type'] {
  * All authoritative state lives in the `deployments` and `releases` maps so that
  * every route reads and writes the same source of truth.
  */
+/**
+ * Refuse an upgrade whose grant answers do not match its delta (spec 012, US3):
+ * an answer naming a grant the upgrade does not add, or an added grant left
+ * unanswered. `changedSinceRequest`: the delta was recomputed under the grant
+ * lock (#669) after the record changed under the request, which the message says.
+ */
+function assertUpgradeAnswered(deploymentId: string, delta: GrantDelta, request: PromoteRequest, opts: { changedSinceRequest?: boolean } = {}): void {
+  const changed = opts.changedSinceRequest ? ` The deployment's grants changed while this upgrade was being prepared; review them and answer again.` : '';
+  const unknown = unknownAnswers(delta, request);
+  if (unknown.length > 0) {
+    throw new ValidationError(`This upgrade does not add ${unknown.join(', ')}; an answer can only address a grant the upgrade adds.${changed}`, {
+      code: 'GRANT_ANSWER_UNKNOWN',
+      grants: unknown,
+      delta,
+    });
+  }
+  const unanswered = unansweredAdded(delta, request);
+  if (unanswered.length > 0) {
+    throw new ConflictError(
+      `Upgrading ${deploymentId} adds privileges that need an answer: ${unanswered.map((g) => g.id).join(', ')}. ` +
+        `Consent or decline each one (wizard, or --grant/--decline-grant/--accept-elevated/--decline-elevated on the CLI).${changed}`,
+      { code: 'GRANT_CONSENT_REQUIRED', delta, unanswered },
+    );
+  }
+}
+
 abstract class InMemoryDeploymentService implements DeploymentService {
   protected logger = getLogger().child({ service: 'DeploymentService' });
   protected deployments = new Map<string, EnhancedDeploymentDetail>();
@@ -1060,6 +1139,21 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * process. Never reassigned outside tests.
    */
   contractTable: readonly ContractDefinition[] = CONTRACTS;
+
+  /**
+   * Serializes every change to a deployment's grants (#669): `addGrants`,
+   * `revokeGrant`, and the part of `promote` that computes the upgrade's grant
+   * delta, moves the pointer and records the answers. Without it a revoke that
+   * landed between a promote's delta and its record was overwritten — the
+   * stale delta re-granted the revoked grant as `carried`.
+   *
+   * Separate from the lifecycle lock on purpose: that one is held by a running
+   * job for as long as a pull or an `up` takes, and an operator's revoke must
+   * not wait behind it. Lock order is lifecycle, then grants (`promote`); a
+   * grant change never takes the lifecycle lock (it only enqueues a restart),
+   * so the two cannot deadlock.
+   */
+  private readonly grantLocks = new DeploymentLocks();
 
   constructor(protected jobService: JobService) {}
 
@@ -2130,23 +2224,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // drops. An added grant must be answered — consented or declined — before
     // anything is staged; nothing is silently gained or lost.
     const target = { provides: artifacts?.manifest.provides, security: artifacts?.manifest.security, ingressService: artifacts?.manifest.ingressService ?? app };
-    const grantDelta = computeGrantDelta(deployment, target);
-    const unknown = unknownAnswers(grantDelta, request);
-    if (unknown.length > 0) {
-      throw new ValidationError(`This upgrade does not add ${unknown.join(', ')}; an answer can only address a grant the upgrade adds.`, {
-        code: 'GRANT_ANSWER_UNKNOWN',
-        grants: unknown,
-        delta: grantDelta,
-      });
-    }
-    const unanswered = unansweredAdded(grantDelta, request);
-    if (unanswered.length > 0) {
-      throw new ConflictError(
-        `Upgrading ${deploymentId} adds privileges that need an answer: ${unanswered.map((g) => g.id).join(', ')}. ` +
-          `Consent or decline each one (wizard, or --grant/--decline-grant/--accept-elevated/--decline-elevated on the CLI).`,
-        { code: 'GRANT_CONSENT_REQUIRED', delta: grantDelta, unanswered },
-      );
-    }
+    // Checked here so the common case fails before anything is staged, and
+    // again under the grant lock right before it is recorded (#669).
+    assertUpgradeAnswered(deploymentId, computeGrantDelta(deployment, target), request);
 
     this.releases.set(releaseId, release);
 
@@ -2210,40 +2290,51 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         }
       }
 
-      // What a deploy job that fails before `up` must put back (spec 014
-      // FR-003, #647): the release being left, the rollback pointer as it
-      // stood before this promote, and the grants held before its answers are
-      // recorded (spec 012). Read under the lock, right before the move — and
-      // copied, because `before` is the live record the next lines mutate.
-      const before = this.requireDeployment(deploymentId);
-      const revertBase =
-        before.currentReleaseId && before.currentReleaseId !== releaseId
-          ? {
-              revertToReleaseId: before.currentReleaseId,
-              revertPreviousReleaseId: before.previousReleaseId ?? null,
-              held: captureGrantState(before),
-              historyStart: before.grantHistory?.length ?? 0,
-            }
-          : undefined;
+      // Grants are changed by one caller at a time (#669): the delta is
+      // computed from the record as it stands NOW, under the grant lock, and
+      // recorded before the lock is let go. A grant added or revoked since the
+      // check above is part of this delta, and the answers must still cover it
+      // (a revoked grant the target needs is asked for again rather than
+      // carried back); one that arrives while this runs waits and applies after.
+      return this.grantLocks.runExclusive(deploymentId, async () => {
+        const grantDelta = computeGrantDelta(this.requireDeployment(deploymentId), target);
+        assertUpgradeAnswered(deploymentId, grantDelta, request, { changedSinceRequest: true });
 
-      // Atomically switch the active release to the new one.
-      await this.promoteRelease(deploymentId, releaseId);
+        // What a deploy job that fails before `up` must put back (spec 014
+        // FR-003, #647): the release being left, the rollback pointer as it
+        // stood before this promote, and the grants held before its answers are
+        // recorded (spec 012). Read under the lock, right before the move — and
+        // copied, because `before` is the live record the next lines mutate.
+        const before = this.requireDeployment(deploymentId);
+        const revertBase =
+          before.currentReleaseId && before.currentReleaseId !== releaseId
+            ? {
+                revertToReleaseId: before.currentReleaseId,
+                revertPreviousReleaseId: before.previousReleaseId ?? null,
+                held: captureGrantState(before),
+                historyStart: before.grantHistory?.length ?? 0,
+              }
+            : undefined;
 
-      // Record the answered delta on the install (spec 012, US3) — after the
-      // switch, so a promote that fails earlier leaves the grants untouched.
-      // A deploy job that fails before `up` undoes it (`revertUnstartedPromote`).
-      const historyMark = await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
-      const revert: PromoteRevert | undefined = revertBase && {
-        revertToReleaseId: revertBase.revertToReleaseId,
-        revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
-        revertGrants: { held: revertBase.held, historyStart: revertBase.historyStart, historyMark },
-      };
+        // Atomically switch the active release to the new one.
+        await this.promoteRelease(deploymentId, releaseId);
 
-      // Sync the deployment's catalog-derived display fields to the promoted
-      // release (see `syncReleaseDisplayFields`).
-      await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
+        // Record the answered delta on the install (spec 012, US3) — after the
+        // switch, so a promote that fails earlier leaves the grants untouched.
+        // A deploy job that fails before `up` undoes it (`revertUnstartedPromote`).
+        const historyMark = await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
+        const revert: PromoteRevert | undefined = revertBase && {
+          revertToReleaseId: revertBase.revertToReleaseId,
+          revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
+          revertGrants: { held: revertBase.held, historyStart: revertBase.historyStart, historyMark },
+        };
 
-      return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert);
+        // Sync the deployment's catalog-derived display fields to the promoted
+        // release (see `syncReleaseDisplayFields`).
+        await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
+
+        return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert);
+      });
     });
 
     return { deploymentId, releaseId, jobId };
@@ -2317,6 +2408,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    */
   async addGrants(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse> {
     await this.ensureLoaded();
+    this.requireDeployment(deploymentId);
+    return this.grantLocks.runExclusive(deploymentId, () => this.addGrantsLocked(deploymentId, request, principal));
+  }
+
+  private async addGrantsLocked(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse> {
     const deployment = this.requireDeployment(deploymentId);
     const target = await this.readActiveDeclaration(deployment);
     const grants = [...new Set(request.grants ?? [])];
@@ -2393,6 +2489,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    */
   async revokeGrant(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse> {
     await this.ensureLoaded();
+    this.requireDeployment(deploymentId);
+    return this.grantLocks.runExclusive(deploymentId, () => this.revokeGrantLocked(deploymentId, grantId, principal));
+  }
+
+  private async revokeGrantLocked(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse> {
     const deployment = this.requireDeployment(deploymentId);
     const at = new Date().toISOString();
     const releaseId = deployment.currentReleaseId;
@@ -2514,6 +2615,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     }
   }
 
+  /** The app network isolation mode in force (spec 012); RealDeploymentService resolves it once at start-up. */
+  networkIsolationMode(): NetworkIsolationMode {
+    return resolveIsolationMode().mode;
+  }
+
   async getDeployment(deploymentId: string): Promise<GetDeploymentResponse> {
     await this.ensureLoaded();
     this.logger.info('Getting deployment', { deploymentId });
@@ -2524,6 +2630,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (Object.keys(contracts).length > 0) detail.contracts = contracts;
     const siblings = this.deploymentSiblings(deployment);
     if (siblings) detail.siblings = siblings;
+    // Spec 012 FR-010: the mode is host-wide, but the detail must say when
+    // isolation is off — the operator reading one app is the one who needs to know.
+    detail.networkIsolation = { mode: this.networkIsolationMode() };
     await this.enrichUpdateInfo([detail]);
     // What a default rollback would do (#584), for the dashboard's rollback
     // dialog: the same assessment `rollback` refuses on, so the two cannot
@@ -3213,8 +3322,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /** Attaches Traefik and the channel services to each app's own network. */
   private readonly platformAttachments: PlatformAttachmentReconciler;
 
-  /** The isolation mode in force (surfaced on system status). */
-  networkIsolationMode(): 'enforce' | 'legacy' {
+  /** The isolation mode in force (surfaced on the deployment detail). */
+  override networkIsolationMode(): NetworkIsolationMode {
     return this.isolation.mode;
   }
 
@@ -3391,17 +3500,72 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     authEnv: Record<string, string>,
     logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
     projectName: string,
+    opts: { stop: boolean } = { stop: true },
   ): Promise<string> {
     try {
       return await this.materializeCompose(deployment, authEnv, logBoth);
     } catch (err) {
-      if (err instanceof ElevatedGrantMissingError) {
-        await logBoth('error', `${err.message} Stopping the app's containers so nothing runs with an ungranted privilege.`);
-        await this.detachPlatformAttachments(deployment.id);
-        await this.dockerService.composeDown(this.runtimeDir(deployment.id), projectName, deployment.selectedProfiles);
-      }
+      await this.onElevatedRefusal(err, deployment, logBoth, projectName, opts.stop);
       throw err;
     }
+  }
+
+  /**
+   * The deploy-time elevated gate (spec 012) on its own, run before a job
+   * touches any container (#668): a release that needs a privilege nobody
+   * holds is refused before a data-aware rollback stops the app, before the
+   * private-ingress companion is removed, and before anything is rendered or
+   * pulled. `materializeCompose` still runs the same gate on the rendered file;
+   * this one only moves the refusal ahead of the teardown. A file that is
+   * missing or unreadable is left to `materializeCompose`, which reports it.
+   */
+  private async preflightElevatedGrantsOrStop(
+    deployment: EnhancedDeploymentDetail,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    projectName: string,
+    opts: { stop: boolean },
+  ): Promise<void> {
+    const releaseId = deployment.currentReleaseId;
+    if (!releaseId) return;
+    const src = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
+    if (!(await this.storageService.fileExists(src))) return;
+    try {
+      const raw = await this.storageService.readFileAsString(src);
+      const ingressService = (await this.readActiveIngressService(deployment)) ?? deployment.app;
+      const security = await this.readActiveSecurity(deployment);
+      assertElevatedGranted(raw, declaredElevatedGrants(security, ingressService), heldElevated(deployment, releaseId));
+    } catch (err) {
+      await this.onElevatedRefusal(err, deployment, logBoth, projectName, opts.stop);
+      throw err;
+    }
+  }
+
+  /**
+   * What a job does when the elevated gate refuses its release. `stop`: take
+   * the running containers down — a restart after a revocation must not leave
+   * the previous, privileged containers running with a privilege that is no
+   * longer granted. Not for a promote's deploy job (#668): the containers that
+   * run are the PREVIOUS release's, under the grants it still holds, and the
+   * job's failure reverts the pointer to that release (spec 014 FR-003, "a
+   * promote that fails before `up` leaves the previous release running"). A
+   * grant revoked meanwhile queued its own restart, which takes them down if
+   * they need it.
+   */
+  private async onElevatedRefusal(
+    err: unknown,
+    deployment: EnhancedDeploymentDetail,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    projectName: string,
+    stop: boolean,
+  ): Promise<void> {
+    if (!(err instanceof ElevatedGrantMissingError)) return;
+    if (!stop) {
+      await logBoth('error', `${err.message} The upgrade did not start; the running release's containers were not touched.`);
+      return;
+    }
+    await logBoth('error', `${err.message} Stopping the app's containers so nothing runs with an ungranted privilege.`);
+    await this.detachPlatformAttachments(deployment.id);
+    await this.dockerService.composeDown(this.runtimeDir(deployment.id), projectName, deployment.selectedProfiles);
   }
 
   /** Write the active release's compose file into the deployment runtime dir. */
@@ -3540,7 +3704,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       //      means the records always describe the release actually being
       //      brought up, never the one rolled away from (spec FR-006,
       //      SC-010). Moving this write earlier in the lifecycle job would
-      //      silently break that guarantee.
+      //      silently break that guarantee. (Since hola#658 this is the
+      //      ATTEMPT write; `runLifecycleJob` confirms it after `compose up`.)
       // Only the IDENTITY record lands under `appRoot`. The environment
       // record is written to a sibling outside every app's mount — see
       // `writeInstanceMarkers` — but the gating question, and therefore the
@@ -3590,11 +3755,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Platform labels (spec 004, FR-030/031): every app container gets the
     // reserved-namespace labels naming its Hola app id, deployment id and
     // deployment name, so a container-logs collector can group logs by app
-    // with no per-app configuration.
+    // with no per-app configuration. The release label (spec 014, #655) is
+    // what startup reconciliation reads to see which release's containers are
+    // actually running after a crash.
     const labels = {
       [PLATFORM_LABEL_APP]: deployment.app,
       [PLATFORM_LABEL_DEPLOYMENT]: deployment.id,
       [PLATFORM_LABEL_NAME]: deployment.name,
+      [PLATFORM_LABEL_RELEASE]: releaseId,
     };
     content = applyPlatformDefaults(content, composeDefaultsConfig, { allowPrivilegeEscalationServices, labels });
 
@@ -4036,10 +4204,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * Mint this install's contract-scoped token and the API base to reach the
    * server, as compose env for the provider app's bolt-on to use.
    *
-   * `HOLA_API_URL` is the server's in-network address: the app's ingress service
-   * is already on the `hola` network for Traefik, so the bolt-on talks to the
-   * server directly rather than back out through the public hostname (no TLS, no
-   * forward-auth gate, no dependence on DNS resolving from inside the host).
+   * `HOLA_API_URL` is an in-network address, not the public hostname (no TLS, no
+   * forward-auth gate, no dependence on DNS resolving from inside the host). In
+   * `enforce` mode its host resolves, on the provider's own network, to the
+   * contract gateway, which forwards only `/api/contracts/` (hola#660).
    *
    * Returns `{}` for the overwhelming majority of apps — those holding no
    * consented provider grant get no token at all, not an unusable one.
@@ -5278,16 +5446,24 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const keep = imageKeepReleases();
     if (keep === undefined) return;
     try {
-      const imagesOf = async (deploymentId: string, releaseId: string): Promise<string[]> => {
+      // `${VAR}` references resolve against each release's own app env (#655);
+      // what cannot be named exactly still protects every image it could be.
+      const imagesOf = async (deploymentId: string, releaseId: string) => {
         const path = `deployments/${deploymentId}/releases/${releaseId}/compose-override.yml`;
-        return (await this.storageService.fileExists(path)) ? composeImages(await this.storageService.readFileAsString(path)) : [];
+        if (!(await this.storageService.fileExists(path))) return releaseImagesOf([]);
+        const env = appEnvOf(await this.readReleaseManifest(deploymentId, releaseId));
+        return releaseImagesOf(composeImageRefs(await this.storageService.readFileAsString(path), env));
       };
       const own: ReleaseImages[] = [];
       const others = new Set<string>();
+      const otherPatterns: RegExp[] = [];
       for (const release of this.releases.values()) {
-        const images = await imagesOf(release.deploymentId, release.id);
-        if (release.deploymentId === deployment.id) own.push({ releaseId: release.id, createdAt: release.createdAt, images });
-        else images.forEach((i) => others.add(i));
+        const { images, patterns } = await imagesOf(release.deploymentId, release.id);
+        if (release.deploymentId === deployment.id) own.push({ releaseId: release.id, createdAt: release.createdAt, images, patterns });
+        else {
+          images.forEach((i) => others.add(i));
+          otherPatterns.push(...patterns);
+        }
       }
       // What `hola rollback` with no target would pick can differ from the
       // previous pointer (a same-version re-promote): keep both.
@@ -5298,6 +5474,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         rollbackReleaseId: deployment.previousReleaseId,
         protectedReleaseIds: defaultTarget ? [defaultTarget] : [],
         otherDeploymentImages: others,
+        otherDeploymentPatterns: otherPatterns,
         keep,
       });
       for (const image of plan) {
@@ -6311,10 +6488,21 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * would otherwise show "installing" forever. Each one with no queued or
    * running job is settled from what Docker reports — never guessed — and the
    * decision is written to its deployment log.
+   *
+   * A promote or rollback whose job the restart interrupted is settled the
+   * same way, whatever status the record shows (#655): both move the
+   * active-release pointer at request time, and a promote never leaves the
+   * record in a transient status at all, so the interrupted job is the only
+   * sign that the pointer may name a release no container was created from.
+   * The containers' release label decides; when it names the release the
+   * pointer left, the pointer goes back.
    */
   private async reconcileInterruptedDeployments(): Promise<void> {
+    const interrupted = await this.jobService.interruptedAtStartup();
     for (const deployment of this.deployments.values()) {
-      if (!TRANSIENT_STATUSES.has(deployment.status)) continue;
+      const transient = TRANSIENT_STATUSES.has(deployment.status);
+      const pointerJob = interrupted.find((j) => j.deploymentId === deployment.id && movedPointerTo(j.payload, deployment.currentReleaseId));
+      if (!transient && !pointerJob) continue;
       const jobs = await this.jobService.listJobs({ deploymentId: deployment.id });
       if (jobs.some((j) => j.status === 'queued' || j.status === 'running')) continue; // the job settles it (FR-032)
 
@@ -6324,16 +6512,76 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       } catch (err) {
         observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
       }
-      const previous = deployment.status;
-      const decision = decideReconciledStatus(previous, observed);
-      deployment.status = decision.status;
-      deployment.lifecycleState = decision.lifecycleState;
+      const previous = transient ? deployment.status : String(pointerJob?.payload.action);
+      const decision = decideReconciledStatus(previous, observed, {
+        activeReleaseId: deployment.currentReleaseId,
+        isOwnRelease: (id) => this.releases.get(id)?.deploymentId === deployment.id,
+      });
+      const logBoth = async (level: 'info' | 'warn' | 'error' | 'debug', message: string) => {
+        await this.loggingService.logDeployment(deployment.id, level, message).catch(() => undefined);
+      };
+      if (decision.revertToReleaseId) {
+        await this.revertInterruptedPointer(deployment, decision, pointerJob?.payload, logBoth);
+      } else {
+        deployment.status = decision.status;
+        deployment.lifecycleState = decision.lifecycleState;
+        deployment.lastUpdated = new Date().toISOString();
+        await this.persistDeployment(deployment);
+      }
+      this.logger.warn('Reconciled an interrupted deployment at startup', {
+        deploymentId: deployment.id,
+        previous,
+        status: deployment.status,
+        ...(decision.revertToReleaseId ? { revertedTo: decision.revertToReleaseId } : {}),
+      });
+      await logBoth(decision.status === 'error' ? 'error' : 'warn', `Startup reconciliation: ${decision.reason}`);
+    }
+  }
+
+  /**
+   * Put the active-release pointer back on the release the running containers
+   * were created from (#655). A promote's job carries what it replaced —
+   * the rollback pointer and the grants from before it — so it goes through
+   * the same `revertUnstartedPromote` as a promote whose job failed before
+   * `up`. Anything else (a rollback, or a job record without that payload)
+   * gets the pointer, the display fields and the runtime compose of the
+   * running release back. Either way the status is the observed one; if the
+   * revert itself fails, the record says so instead of claiming the release
+   * the pointer still names.
+   */
+  private async revertInterruptedPointer(
+    deployment: EnhancedDeploymentDetail,
+    decision: ReconciledStatus,
+    payload: Record<string, unknown> | undefined,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    const target = decision.revertToReleaseId;
+    if (!target) return;
+    const settle = async (status: ReconciledStatus['status'], lifecycleState: ReconciledStatus['lifecycleState']) => {
+      deployment.status = status;
+      deployment.lifecycleState = lifecycleState;
       deployment.lastUpdated = new Date().toISOString();
+      this.deployments.set(deployment.id, deployment);
       await this.persistDeployment(deployment);
-      this.logger.warn('Reconciled an interrupted deployment at startup', { deploymentId: deployment.id, previous, status: decision.status });
-      await this.loggingService
-        .logDeployment(deployment.id, decision.status === 'error' ? 'error' : 'warn', `Startup reconciliation: ${decision.reason}`)
-        .catch(() => undefined);
+    };
+    if (payload?.action === 'deploy' && payload.revertToReleaseId === target) {
+      await this.revertUnstartedPromote(deployment, payload, logBoth);
+    } else {
+      try {
+        await this.promoteRelease(deployment.id, target);
+        const facts = await this.readReleaseFacts(deployment.id, target);
+        await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
+        const restored = this.requireDeployment(deployment.id);
+        const provisioned = await this.provisionAuth(restored);
+        await this.materializeCompose(restored, provisioned?.env ?? {}, logBoth);
+      } catch (err) {
+        await logBoth('error', `Could not restore release ${target} as active: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (deployment.currentReleaseId === target) {
+      await settle(decision.status, decision.lifecycleState);
+    } else {
+      await settle('error', 'failed');
     }
   }
 
@@ -7085,6 +7333,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
+   * Bring-up records for the release a lifecycle job is about to start, and
+   * the job's own confirmation once it has (hola#658, #478 item 3). Keyed by
+   * deployment; only a successful attempt-phase write leaves an entry, so a
+   * fault that already warned once is not reported again on confirmation.
+   */
+  private readonly pendingIdentityConfirm = new Map<string, { appRoot: string; host: string; releaseId: string | null }>();
+
+  /**
    * Write this feature's two platform-authored JSON records for an install
    * (spec 006). They land in two DIFFERENT places, and the split is load-bearing:
    *
@@ -7111,85 +7367,96 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * two writes would still let a corrupt manifest propagate out of this
    * method and fail the deploy — exactly what FR-016 forbids, arriving by the
    * least obvious route.
+   *
+   * ATTEMPT phase (hola#658). Called from `materializeCompose`, i.e. BEFORE
+   * `composePull`/`composeUp`. Until hola#658 this wrote the full record for
+   * the release being materialized, so a deploy that then failed at pull left
+   * the record describing a release that never came up while the previous
+   * containers kept running — and a capture taken in that window was
+   * misattributed. Now the release-describing fields keep naming the release
+   * `compose up` last CONFIRMED (`startedAt`), and the release being brought
+   * up is named beside them in `attempt`. With no confirmed record for this
+   * install (first install, a restored tree carrying the SOURCE's record, or a
+   * record written before hola#658) there is nothing running to describe, so
+   * the fields describe the attempted release with `startedAt: null`.
+   *
+   * The environment record is NOT written here: it would otherwise describe
+   * the attempted release's env while the previous release's containers run.
+   * `confirmInstanceMarkers` writes it.
    */
   private async writeInstanceMarkers(
     deployment: EnhancedDeploymentDetail,
     appRoot: string,
     host: string,
   ): Promise<void> {
+    this.pendingIdentityConfirm.delete(deployment.id);
     try {
       await this.storageService.ensureDir(`${appRoot}/${INSTALL_MARKERS_DIR}`);
       const manifest = await this.readActiveManifest(deployment);
-
-      // ---- Install identity record (spec 006, US1; FR-001..FR-010) ------
-      //
-      // Field resolution order (research R4): the manifest is the frozen
-      // description of the release actually being materialized and wins for
-      // release facts (version/channel/source); the deployment record is the
-      // mutable description of the install and is the fallback. `source`
-      // lives on `deployment.metadata.source`, NOT top-level
-      // (`@hola/shared/index.ts` ~:2016-2075) — an easy and silent field to
-      // get wrong.
-      // `backupParticipations` normalises both the legacy singular
-      // `{ preHook?, postHook? }` block (one participation named `default`)
-      // and the plural array (spec 004) to the same shape, so this record's
-      // shape is identical for old and new manifests (research R6). Keyed by
-      // the versioned contract ref, never a bare id, so a future reader knows
-      // which contract version an id belongs to (spec FR-004).
-      //
-      // Gated on the RESULT being non-empty, not on `manifest.backup` merely
-      // being present: the data-model invariant is that the key is absent
-      // rather than present-with-an-empty-array, and a block can be present
-      // yet yield nothing — `backup: []`, `backup: {}` (no hooks),
-      // `backup: null` (JSON has no `undefined`, and the manifest is read via
-      // `JSON.parse ... as FinalizedManifest` with no runtime validation), or
-      // a plural array whose every entry is dropped for a missing id or
-      // missing hooks. `backupParticipations` takes `unknown` and answers `[]`
-      // for all of them, so the result is also the null-safe gate.
-      const participations: Record<string, string[]> = {};
-      const backupParticipationIds = backupParticipations(manifest?.backup).map((p) => p.id);
-      if (backupParticipationIds.length > 0) {
-        participations[BACKUP_CONTRACT_REF] = backupParticipationIds;
+      const facts = this.identityFacts(deployment, host, manifest);
+      const now = new Date().toISOString();
+      const prior = await this.readIdentityRecord(appRoot);
+      const confirmed = prior && prior.deploymentId === deployment.id && typeof prior.startedAt === 'string'
+        ? (prior as InstallIdentityRecord)
+        : undefined;
+      let identity: InstallIdentityRecord;
+      if (confirmed && confirmed.releaseId === facts.releaseId) {
+        // The confirmed release is the one being brought up (a restart, or a
+        // reverted promote re-rendering what still runs): nothing DIFFERENT is
+        // being attempted, so any stale attempt is dropped.
+        identity = { ...confirmed, schema: INSTANCE_RECORD_SCHEMA, writtenBy: getHolaVersion(), writtenAt: now };
+        delete identity.attempt;
+      } else {
+        const attempt: InstallIdentityAttempt = {
+          releaseId: facts.releaseId,
+          appVersion: facts.appVersion,
+          channel: facts.channel,
+          source: facts.source,
+          attemptedAt: now,
+        };
+        identity = confirmed
+          ? { ...confirmed, schema: INSTANCE_RECORD_SCHEMA, writtenBy: getHolaVersion(), writtenAt: now, attempt }
+          : { schema: INSTANCE_RECORD_SCHEMA, writtenBy: getHolaVersion(), writtenAt: now, ...facts, startedAt: null, attempt };
       }
+      await this.storageService.writeFile(
+        `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
+        JSON.stringify(identity, null, 2),
+        0o644,
+      );
+      this.pendingIdentityConfirm.set(deployment.id, { appRoot, host, releaseId: facts.releaseId });
+    } catch (error) {
+      this.logger.warn('Failed to write install identity/environment records', {
+        deploymentId: deployment.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * CONFIRM phase (hola#658): called by `runLifecycleJob` once `compose up`
+   * succeeded. Writes the identity record for the release now running
+   * (`startedAt` set, no `attempt`) and the environment record. Skipped when
+   * this job's attempt-phase write did not happen or targeted another release
+   * — the failure was already reported, and confirming a release the record
+   * never named would be a guess. Never throws (FR-016).
+   */
+  private async confirmInstanceMarkers(deployment: EnhancedDeploymentDetail): Promise<void> {
+    const pending = this.pendingIdentityConfirm.get(deployment.id);
+    this.pendingIdentityConfirm.delete(deployment.id);
+    if (!pending || pending.releaseId !== (deployment.currentReleaseId ?? null)) return;
+    try {
+      await this.storageService.ensureDir(`${pending.appRoot}/${INSTALL_MARKERS_DIR}`);
+      const manifest = await this.readActiveManifest(deployment);
+      const now = new Date().toISOString();
       const identity: InstallIdentityRecord = {
         schema: INSTANCE_RECORD_SCHEMA,
         writtenBy: getHolaVersion(),
-        writtenAt: new Date().toISOString(),
-        deploymentId: deployment.id,
-        // Sequence 5 (restore-on-install, spec 007) has now shipped and forced
-        // a `lineageId` onto the deployment record (`createFromDraft`, R4):
-        // the candidate's lineage on a restore, else the deployment's own id.
-        // The `??` fallback is what made this a zero-migration change — a
-        // record persisted before spec 007 reads `lineageId` as `undefined`
-        // and yields exactly the value this expression always wrote. The
-        // platform remains its sole writer: no settable field, request
-        // parameter, manifest field, or operator input.
-        lineageId: deployment.lineageId ?? deployment.id,
-        app: deployment.app,
-        appVersion: manifest?.version ?? deployment.version ?? null,
-        // `channel` INVERTS the manifest-wins order the two fields either side
-        // of it use, and deliberately so: it is the only one of the three that
-        // is mutable without minting a new manifest. `manifest.channel` is a
-        // draft-time SEED ("the channel this version was resolved against", so
-        // `createFromDraft` knows which channel the deployment should follow —
-        // `draft.ts`), whereas the FOLLOWED TRACK this record is defined to
-        // carry is `deployment.channel`. Spec 005's Join/Leave is a
-        // metadata-only `PATCH { channel }` (`updateDeployment`) that
-        // writes `deployment.channel` and creates no release — so reading the
-        // manifest first would report the channel the install was created on
-        // for every deploy after a Join, until some unrelated promote happened
-        // to mint a fresh manifest. The manifest stays the fallback for
-        // pre-#428 deployment records that carry no `channel` at all.
-        channel: deployment.channel ?? manifest?.channel ?? null,
-        source: manifest?.source ?? deployment.metadata.source ?? null,
-        name: deployment.name,
-        subdomain: deployment.subdomain ?? null,
-        host,
-        accepts: manifest?.accepts ?? [],
-        participations,
+        writtenAt: now,
+        ...this.identityFacts(deployment, pending.host, manifest),
+        startedAt: now,
       };
       await this.storageService.writeFile(
-        `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
+        `${pending.appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
         JSON.stringify(identity, null, 2),
         0o644,
       );
@@ -7293,6 +7560,119 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         deploymentId: deployment.id,
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+
+  /** The install-describing fields of the identity record for the ACTIVE release. Pure. */
+  private identityFacts(
+    deployment: EnhancedDeploymentDetail,
+    host: string,
+    manifest: FinalizedManifest | undefined,
+  ): Omit<InstallIdentityRecord, 'schema' | 'writtenBy' | 'writtenAt' | 'startedAt' | 'attempt'> {
+    // ---- Install identity record (spec 006, US1; FR-001..FR-010) ------
+    //
+    // Field resolution order (research R4): the manifest is the frozen
+    // description of the release actually being materialized and wins for
+    // release facts (version/channel/source); the deployment record is the
+    // mutable description of the install and is the fallback. `source`
+    // lives on `deployment.metadata.source`, NOT top-level
+    // (`@hola/shared/index.ts` ~:2016-2075) — an easy and silent field to
+    // get wrong.
+    // `backupParticipations` normalises both the legacy singular
+    // `{ preHook?, postHook? }` block (one participation named `default`)
+    // and the plural array (spec 004) to the same shape, so this record's
+    // shape is identical for old and new manifests (research R6). Keyed by
+    // the versioned contract ref, never a bare id, so a future reader knows
+    // which contract version an id belongs to (spec FR-004).
+    //
+    // Gated on the RESULT being non-empty, not on `manifest.backup` merely
+    // being present: the data-model invariant is that the key is absent
+    // rather than present-with-an-empty-array, and a block can be present
+    // yet yield nothing — `backup: []`, `backup: {}` (no hooks),
+    // `backup: null` (JSON has no `undefined`, and the manifest is read via
+    // `JSON.parse ... as FinalizedManifest` with no runtime validation), or
+    // a plural array whose every entry is dropped for a missing id or
+    // missing hooks. `backupParticipations` takes `unknown` and answers `[]`
+    // for all of them, so the result is also the null-safe gate.
+    const participations: Record<string, string[]> = {};
+    const backupParticipationIds = backupParticipations(manifest?.backup).map((p) => p.id);
+    if (backupParticipationIds.length > 0) {
+      participations[BACKUP_CONTRACT_REF] = backupParticipationIds;
+    }
+    return {
+      deploymentId: deployment.id,
+      // Sequence 5 (restore-on-install, spec 007) has now shipped and forced
+      // a `lineageId` onto the deployment record (`createFromDraft`, R4):
+      // the candidate's lineage on a restore, else the deployment's own id.
+      // The `??` fallback is what made this a zero-migration change — a
+      // record persisted before spec 007 reads `lineageId` as `undefined`
+      // and yields exactly the value this expression always wrote. The
+      // platform remains its sole writer: no settable field, request
+      // parameter, manifest field, or operator input.
+      lineageId: deployment.lineageId ?? deployment.id,
+      app: deployment.app,
+      appVersion: manifest?.version ?? deployment.version ?? null,
+      // `channel` INVERTS the manifest-wins order the two fields either side
+      // of it use, and deliberately so: it is the only one of the three that
+      // is mutable without minting a new manifest. `manifest.channel` is a
+      // draft-time SEED ("the channel this version was resolved against", so
+      // `createFromDraft` knows which channel the deployment should follow —
+      // `draft.ts`), whereas the FOLLOWED TRACK this record is defined to
+      // carry is `deployment.channel`. Spec 005's Join/Leave is a
+      // metadata-only `PATCH { channel }` (`updateDeployment`) that
+      // writes `deployment.channel` and creates no release — so reading the
+      // manifest first would report the channel the install was created on
+      // for every deploy after a Join, until some unrelated promote happened
+      // to mint a fresh manifest. The manifest stays the fallback for
+      // pre-#428 deployment records that carry no `channel` at all.
+      channel: deployment.channel ?? manifest?.channel ?? null,
+      source: manifest?.source ?? deployment.metadata.source ?? null,
+      name: deployment.name,
+      subdomain: deployment.subdomain ?? null,
+      host,
+      accepts: manifest?.accepts ?? [],
+      participations,
+      releaseId: deployment.currentReleaseId ?? null,
+      provides: manifest?.provides ?? [],
+      grants: this.identityGrants(deployment, manifest),
+    };
+  }
+
+  /**
+   * The grants the install holds for its ACTIVE release (hola#658 item 2), read
+   * from the deployment record the way materialisation and the detail view read
+   * them — no backfill and no warning here: `materializeCompose` already ran
+   * both for this release. Pure.
+   */
+  private identityGrants(
+    deployment: EnhancedDeploymentDetail,
+    manifest: FinalizedManifest | undefined,
+  ): InstallIdentityGrants {
+    const contracts = resolveGrantedContracts(manifest?.provides, deployment.grantedContracts);
+    const legacyElevated =
+      deployment.legacyElevated && deployment.legacyElevated.releaseId === deployment.currentReleaseId
+        ? deployment.legacyElevated.grants
+        : [];
+    return {
+      contracts,
+      privileges: resolveGrantKinds(contracts, deployment.grantedPrivileges, this.contractTable).kinds,
+      elevated: (deployment.grantedElevated ?? []).map((g) => ({ type: g.type, service: g.service })),
+      legacyPrivileges: (deployment.legacyGrantedPrivileges ?? []).filter(
+        (kind) => kind === 'apps-data' && (manifest?.consumes ?? []).includes(APPS_DATA_CAPABILITY),
+      ),
+      legacyElevated: legacyElevated.map((g) => ({ type: g.type, service: g.service })),
+    };
+  }
+
+  /** The identity record currently on disk, or `undefined` when absent or unreadable. */
+  private async readIdentityRecord(appRoot: string): Promise<Partial<InstallIdentityRecord> | undefined> {
+    const path = `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`;
+    try {
+      if (!(await this.storageService.fileExists(path))) return undefined;
+      const raw: unknown = JSON.parse(await this.storageService.readFileAsString(path));
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Partial<InstallIdentityRecord>) : undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -8109,6 +8489,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       } else {
         // deploy / start / rollback -> pull images, then compose up
 
+        // The elevated gate first, before anything below touches a container
+        // (#668). A promote's deploy job leaves the running containers alone
+        // when refused: they are the previous release's, and the failure
+        // reverts the pointer to it (`revertUnstartedPromote`).
+        const elevatedRefusal = { stop: !(action === 'deploy' && typeof ctx.payload.revertToReleaseId === 'string') };
+        await this.preflightElevatedGrantsOrStop(deployment, logBoth, projectName, elevatedRefusal);
+
         // Data-aware rollback (#284 Phase 1): before bringing the target release
         // up, stop the current containers and restore the app-data snapshot taken
         // when the target was last active. Stopping first is essential — we wipe
@@ -8147,7 +8534,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
         const provisioned = await this.provisionAuth(deployment);
-        const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName);
+        const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName, elevatedRefusal);
         // Drop the provisioned OIDC creds file into the data root before `up` so a
         // bundle sidecar can render the app's SSO config for first boot (e.g. Immich).
         // Restore-on-install (FR-019, research R10): a restore's OWN extraction
@@ -8235,6 +8622,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       deployment.lastUpdated = new Date().toISOString();
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
+      // `compose up` succeeded: the identity record may now name this release
+      // as the running one, and the env record its env (hola#658).
+      if (nextStatus === 'running') await this.confirmInstanceMarkers(deployment);
 
       // App-set / status changed → refresh the registry feed for consumers.
       await this.reconcileAppRegistry();
@@ -8410,21 +8800,38 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /**
    * Queue one restart for each running deployment on the wrong side of the mode:
-   * under `enforce`, one with a container still on `hola`; under `legacy`, a
-   * routed one with none on it. Idempotent across boots (a moved app is skipped).
+   * under `enforce`, one with a container still on `hola` that a restart takes
+   * off it; under `legacy`, a routed one with none on it. Idempotent across
+   * boots (a moved app is skipped).
+   *
+   * A pre-012 package can join `hola` through its OWN compose (`external` /
+   * `name: hola`), which no render undoes. Such a service is not counted: a
+   * restart cannot move it, and counting it restarted the app on every boot
+   * (#667). The app is still restarted once while any OTHER service is on
+   * `hola` — what an older render attached there, which the restart removes.
    */
   private async queueIsolationMigrations(): Promise<void> {
-    let onHola: Set<string>;
+    const onHola = new Map<string, Set<string>>();
     try {
-      onHola = new Set((await this.dockerService.containersOnNetwork('hola')).map((c) => c.project).filter(Boolean));
+      for (const c of await this.dockerService.containersOnNetwork('hola')) {
+        if (!c.project) continue;
+        const services = onHola.get(c.project) ?? new Set<string>();
+        services.add(c.service);
+        onHola.set(c.project, services);
+      }
     } catch (error) {
       this.logger.warn('Could not list containers on the hola network; no isolation migration queued', { error: error instanceof Error ? error.message : String(error) });
       return;
     }
     for (const deployment of this.deployments.values()) {
       if (!deployment.currentReleaseId || deployment.status !== 'running') continue;
-      const attachedToHola = onHola.has(this.projectName(deployment.id));
-      const needsMove = this.isolation.mode === 'enforce' ? attachedToHola : !attachedToHola && hasTraefikRoute(deployment.tailscaleIngress);
+      const servicesOnHola = onHola.get(this.projectName(deployment.id));
+      let needsMove: boolean;
+      if (this.isolation.mode === 'enforce') {
+        needsMove = servicesOnHola !== undefined && (await this.holaServicesARestartMoves(deployment, servicesOnHola)).length > 0;
+      } else {
+        needsMove = !servicesOnHola && hasTraefikRoute(deployment.tailscaleIngress);
+      }
       if (!needsMove) continue;
       try {
         await this.executeAction(deployment.id, { action: 'restart' });
@@ -8433,6 +8840,34 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         this.logger.warn('Could not queue the isolation migration restart', { deploymentId: deployment.id, error: error instanceof Error ? error.message : String(error) });
       }
     }
+  }
+
+  /**
+   * Of the services of `deployment` found on `hola`, those a restart under
+   * `enforce` takes off it: every one its active release's own compose does not
+   * join to `hola`. A release compose that cannot be read counts them all (a
+   * restart is what the operator would otherwise have to ask for). The ones the
+   * package keeps there itself are logged: isolation is not in force for them.
+   */
+  private async holaServicesARestartMoves(deployment: EnhancedDeploymentDetail, onHola: ReadonlySet<string>): Promise<string[]> {
+    let own = new Set<string>();
+    try {
+      const src = `deployments/${deployment.id}/releases/${deployment.currentReleaseId}/compose-override.yml`;
+      own = servicesOnHolaByOwnDeclaration(await this.storageService.readFileAsString(src));
+    } catch (error) {
+      this.logger.warn('Could not read the active release compose; assuming a restart moves the app off hola', {
+        deploymentId: deployment.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    const kept = [...onHola].filter((s) => own.has(s));
+    if (kept.length) {
+      this.logger.warn('App joins the shared hola network through its own compose; a restart cannot isolate it. It is isolated once an upgrade drops that network.', {
+        deploymentId: deployment.id,
+        services: kept,
+      });
+    }
+    return [...onHola].filter((s) => !own.has(s));
   }
 
   /**

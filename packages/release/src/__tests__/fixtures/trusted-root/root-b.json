@@ -1,0 +1,92 @@
+{
+  "mediaType": "application/vnd.dev.sigstore.trustedroot+json;version=0.1",
+  "tlogs": [
+    {
+      "baseUrl": "https://rekor.example.test",
+      "hashAlgorithm": "SHA2_256",
+      "publicKey": {
+        "rawBytes": "cmVrb3Ita2V5LTE=",
+        "keyDetails": "PKIX_ECDSA_P256_SHA_256",
+        "validFor": {
+          "start": "2021-01-12T11:53:27Z",
+          "end": "2026-11-01T00:00:00Z"
+        }
+      },
+      "logId": {
+        "keyId": "cmVrb3ItbG9nLWlkLTE="
+      }
+    },
+    {
+      "baseUrl": "https://log2026.rekor.example.test",
+      "hashAlgorithm": "SHA2_256",
+      "publicKey": {
+        "rawBytes": "cmVrb3Ita2V5LTI=",
+        "keyDetails": "PKIX_ED25519",
+        "validFor": {
+          "start": "2026-11-01T00:00:00Z"
+        }
+      },
+      "logId": {
+        "keyId": "cmVrb3ItbG9nLWlkLTI="
+      }
+    }
+  ],
+  "certificateAuthorities": [
+    {
+      "subject": {
+        "organization": "sigstore.dev",
+        "commonName": "sigstore"
+      },
+      "uri": "https://fulcio.example.test",
+      "certChain": {
+        "certificates": [
+          {
+            "rawBytes": "ZnVsY2lvLWludGVybWVkaWF0ZS0x"
+          },
+          {
+            "rawBytes": "ZnVsY2lvLXJvb3QtMQ=="
+          }
+        ]
+      },
+      "validFor": {
+        "start": "2022-04-13T20:06:15Z"
+      }
+    },
+    {
+      "subject": {
+        "organization": "sigstore.dev",
+        "commonName": "sigstore"
+      },
+      "uri": "https://fulcio.example.test",
+      "certChain": {
+        "certificates": [
+          {
+            "rawBytes": "ZnVsY2lvLWludGVybWVkaWF0ZS0y"
+          },
+          {
+            "rawBytes": "ZnVsY2lvLXJvb3QtMg=="
+          }
+        ]
+      },
+      "validFor": {
+        "start": "2026-11-01T00:00:00Z"
+      }
+    }
+  ],
+  "ctlogs": [
+    {
+      "baseUrl": "https://ctfe.example.test/test",
+      "hashAlgorithm": "SHA2_256",
+      "publicKey": {
+        "rawBytes": "Y3Qta2V5LTE=",
+        "keyDetails": "PKIX_ECDSA_P256_SHA_256",
+        "validFor": {
+          "start": "2022-10-20T00:00:00Z"
+        }
+      },
+      "logId": {
+        "keyId": "Y3QtbG9nLWlkLTE="
+      }
+    }
+  ]
+}

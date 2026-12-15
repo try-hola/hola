@@ -8,6 +8,7 @@ import { checkPlatformCompat, isValidHolaVersion } from '@hola/shared';
 
 import {
   assertPlatformCompat,
+  packageVersionReadsForTests,
   runningHolaVersion,
   setRunningHolaVersionForTests,
   platformCompatFor,
@@ -93,6 +94,15 @@ describe('runningHolaVersion', () => {
     const v = runningHolaVersion({ HOLA_VERSION: 'latest' } as NodeJS.ProcessEnv);
     expect(v).not.toBe('latest');
     expect(isValidHolaVersion(v)).toBe(true);
+  });
+
+  test('package.json is read at most once, however often the version is asked for (#649)', () => {
+    const latest = { HOLA_VERSION: 'latest' } as NodeJS.ProcessEnv;
+    const first = runningHolaVersion(latest);
+    const reads = packageVersionReadsForTests();
+    expect(reads).toBeLessThanOrEqual(1);
+    for (let i = 0; i < 50; i++) expect(runningHolaVersion(latest)).toBe(first);
+    expect(packageVersionReadsForTests()).toBe(reads);
   });
 
   test('the test override wins', () => {

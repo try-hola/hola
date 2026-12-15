@@ -31,6 +31,7 @@ const ENV = {
   server: 'HOLA_SERVER_CONTAINER',
   ldap: 'HOLA_AUTHENTIK_LDAP_CONTAINER',
   identity: 'HOLA_AUTHENTIK_SERVER_CONTAINER',
+  contracts: 'HOLA_CONTRACTS_CONTAINER',
 } as const;
 type Role = keyof typeof ENV;
 const OTHER_ENV = ['HOLA_APP_NETWORK_ISOLATION', 'HOLA_PLATFORM_ATTACH_INTERVAL_MS'] as const;
@@ -54,6 +55,7 @@ export class PlatformStandIns {
       server: `${prefix}-hola-server`,
       ldap: `${prefix}-authentik-ldap`,
       identity: `${prefix}-authentik-server`,
+      contracts: `${prefix}-hola-contracts`,
     };
   }
 

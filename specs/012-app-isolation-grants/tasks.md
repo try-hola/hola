@@ -70,7 +70,7 @@ Independent test: T035–T037 green.
 
 - [x] T035 [P] [US4] Session tests: opaque id ≠ key, digest at rest, idle/absolute expiry, key rotation invalidates, logout deletes, revoke-all, corrupt store fails closed, raw-key cookie rejected, login refuses non-admin-key credentials, rate limit 429, origin guard still applies (packages/server/src/__tests__/auth/sessions.test.ts) — In `auth/session-store.test.ts` and `auth/credential-boundaries.test.ts`.
 - [x] T036 [P] [US4] Redaction tests: `redactKnownSecrets` (min length, overlapping values); deployment + job logs (fetch and stream) redacted for read-only principal, raw for admin (packages/server/src/__tests__/auth/log-redaction.test.ts) — In `auth/credential-boundaries.test.ts`.
-- [ ] T037 [P] [US4] Read sweep over every GET in `API_ENDPOINTS` as a read-only principal with marker secrets; public endpoints carry no marker (packages/server/src/__tests__/auth/secret-read-sweep.test.ts) — **Partly done**: the authorization sweep over every documented endpoint is in `credential-boundaries.test.ts`; a response-body marker sweep over every GET is deferred — T056.
+- [x] T037 [P] [US4] Read sweep over every GET in `API_ENDPOINTS` as a read-only principal with marker secrets; public endpoints carry no marker (packages/server/src/__tests__/auth/secret-read-sweep.test.ts) — the authorization sweep over every documented endpoint is in `credential-boundaries.test.ts`; the response-body marker sweep landed with T056.
 - [x] T038 [US4] `session-store.ts`: `SessionService` interface, `RealSessionService` (0600 atomic JSON, fail-closed), `MockSessionService`, `LoginRateLimiter`; register in `simple-factory.ts` (packages/server/src/services/auth/session-store.ts, services/simple-factory.ts)
 - [x] T039 [US4] Auth middleware: cookie credential resolved through `SessionService` (never `authenticate`); login/logout/sessions routes; `sessionCookieHeader(opaque)` (packages/server/src/middleware/auth.ts, server.ts)
 - [x] T040 [US4] `secret-redaction.ts` + `knownSecretValues(deploymentId)` + apply in the four log routes (packages/server/src/lib/secret-redaction.ts, deployment.ts, server.ts) — Lives in `services/core/secret-redaction.ts`.
@@ -90,13 +90,13 @@ Independent test: T035–T037 green.
 
 - [ ] T049 [Deferral] (hola#656) env.json encryption at rest — research.md D1. Acceptance: record encrypted with a key whose custody spec 014's DR runbook covers; restore proven on a replacement host.
 - [ ] T050 [Deferral] (hola#657) Safer runtimes for gitea runner / running-man — research.md D2. Acceptance: both apps run without `privileged` or document why not.
-- [ ] T051 [Deferral] (hola#658) #478 item 3 — research.md D3. Acceptance: identity record written for the running release and names held grants.
+- [x] T051 [Deferral] (hola#658) #478 item 3 — research.md D3. Acceptance: identity record written for the running release and names held grants.
 - [ ] T052 [Deferral] (hola#659) Snapshot archives 0600 — research.md D4 (spec 014 owns `snapshot-fs.ts`).
 - [ ] T053 [Deferral] (hola#660) Path-scoped contract channel — research.md D5. Acceptance: provider cannot reach non-contract API paths at the network level.
 - [ ] T054 [Deferral] (hola#661) Spec 002 MCP network as a declared channel — research.md D6.
 
 - [ ] T055 [Deferral] (hola#662) Dashboard grants panel and sessions page — research.md D7. Acceptance: deployment detail lists held / legacy / declared-not-granted grants with Revoke and Grant actions and the consent history; an administrator can list and revoke browser sessions from the dashboard.
-- [ ] T056 [Deferral] (hola#663) Response-body secret sweep over every GET — research.md D8. Acceptance: a read-only principal calling every documented GET with marker secrets seeded receives no marker.
+- [x] T056 [Deferral] (hola#663) Response-body secret sweep over every GET — research.md D8. Acceptance: a read-only principal calling every documented GET with marker secrets seeded receives no marker. — `auth/secret-read-sweep.test.ts`: routes derived from `route()`'s source plus `API_ENDPOINTS`, swept through the full middleware stack; the administrator sweep is the positive control. No leak found.
 
 ## Dependencies
 

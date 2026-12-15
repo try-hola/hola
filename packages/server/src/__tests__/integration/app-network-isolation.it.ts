@@ -7,8 +7,13 @@
  *  - an ordinary app can neither resolve nor reach another app's containers,
  *    the API server, the dashboard, the identity provider or its database;
  *  - Traefik resolves and reaches every routed app (the one cross-network path);
- *  - a brokered-contract provider resolves and reaches the API server, and an
- *    ordinary app still does not;
+ *  - a brokered-contract provider reaches the contract channel through the
+ *    contract gateway (the real `contracts` service of
+ *    `packages/compose/docker-compose.yml`, run from its own entrypoint and
+ *    command), which forwards `/api/contracts/` only: every other API path is
+ *    a 404 from the proxy, and the API server itself is neither resolvable nor
+ *    reachable by IP from the provider (hola#660); an ordinary app reaches
+ *    neither;
  *  - the identity database, on an `internal` network, is reachable from the
  *    identity provider only;
  *  - a recreated Traefik (which loses every runtime attachment) is re-attached
@@ -20,21 +25,30 @@
  * other `*.it.ts` files: skipped, visibly, when no daemon answers. Not part of
  * the default suite (`bun run test`); run with
  * `bun test ./src/__tests__/integration/app-network-isolation.it.ts`.
- * Needs `alpine:3.20` (pulled on first use).
+ * Needs `alpine:3.20`, `traefik:v3.5.6` and `traefik/whoami:v1.11.0` (pulled on first use).
  */
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
+import { readFileSync } from 'fs';
 import { promisify } from 'util';
 import { mkdtemp, rm, writeFile, mkdir } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { parse as parseYAML } from 'yaml';
 
 import { RealDockerService } from '../../services/core/docker';
 import { resolvesFrom } from '../helpers/network-probes';
 import { attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, isolateProjectNetworks } from '../../services/core/compose-network';
-import { PlatformAttachmentReconciler, desiredAttachments, type PlatformContainers, type ReconcileTarget } from '../../services/core/platform-attachments';
+import {
+  CONTRACTS_UPSTREAM_ALIAS,
+  PlatformAttachmentReconciler,
+  desiredAttachments,
+  type PlatformContainers,
+  type ReconcileTarget,
+} from '../../services/core/platform-attachments';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 async function sh(cmd: string): Promise<{ stdout: string; ok: boolean }> {
   try {
@@ -60,9 +74,22 @@ const CONTAINERS: PlatformContainers = {
   server: `${RUN}-hola-server`,
   ldap: `${RUN}-authentik-ldap`,
   identity: `${RUN}-authentik-server`,
+  contracts: `${RUN}-hola-contracts`,
+  // The host a provider's HOLA_API_URL names: on its network, the gateway.
+  contractsAlias: `${RUN}-hola-server`,
 };
 const WEB = `${RUN}-hola-web`;
 const PG = `${RUN}-authentik-postgres`;
+const GATEWAY_IMG = 'traefik:v3.5.6';
+/** Answers 200 for EVERY path, echoing the request line: the API server stand-in. */
+const ECHO_IMG = 'traefik/whoami:v1.11.0';
+
+/** The production gateway's entrypoint + command, verbatim from the platform compose file. */
+const gateway = (() => {
+  const doc = parseYAML(readFileSync(join(import.meta.dir, '../../../../compose/docker-compose.yml'), 'utf8'));
+  const svc = doc.services.contracts as { image: string; entrypoint: string[]; command: string[] };
+  return { image: svc.image, entrypoint: svc.entrypoint, command: svc.command };
+})();
 
 const svc = (name: string) => `  ${name}:\n    image: ${IMG}\n    command: ["sleep", "600"]\n`;
 
@@ -123,10 +150,35 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
       return r.ok;
     });
 
+  // The API server stand-in answers EVERY path, so a failure through the
+  // gateway is the proxy refusing, never the server lacking the route.
+  const serverStandIn = () =>
+    sh(`docker run -d --name ${CONTAINERS.server} --network ${SHARED} --network-alias ${CONTRACTS_UPSTREAM_ALIAS} ${ECHO_IMG} --port 3001`)
+      .then((r) => r.ok);
+  const gatewayStandIn = async () => {
+    try {
+      await execFileAsync('docker', [
+        'run', '-d', '--name', CONTAINERS.contracts, '--network', SHARED,
+        '--entrypoint', gateway.entrypoint[0], gateway.image, ...gateway.entrypoint.slice(1), ...gateway.command,
+      ], { timeout: 300_000 });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** Body of a GET, or null on any failure (wget exits non-zero on a 404). */
+  const httpGet = async (container: string, url: string) => {
+    const r = await sh(`docker exec ${container} wget -q -T 5 -O - ${url}`);
+    return r.ok ? r.stdout.trim() : null;
+  };
+
   beforeAll(async () => {
+    expect(gateway.image).toBe(GATEWAY_IMG);
     expect((await sh(`docker network create ${SHARED}`)).ok).toBe(true);
     expect((await sh(`docker network create --internal ${IDENTITY}`)).ok).toBe(true);
-    for (const name of [CONTAINERS.traefik, CONTAINERS.server, CONTAINERS.ldap, WEB]) expect(await standIn(name, [SHARED])).toBe(true);
+    for (const name of [CONTAINERS.traefik, CONTAINERS.ldap, WEB]) expect(await standIn(name, [SHARED])).toBe(true);
+    expect(await serverStandIn()).toBe(true);
+    expect(await gatewayStandIn()).toBe(true);
     expect(await standIn(CONTAINERS.identity, [SHARED, IDENTITY])).toBe(true);
     expect(await standIn(PG, [IDENTITY])).toBe(true);
     dir = await mkdtemp(join(tmpdir(), 'hola-isolation-it-'));
@@ -180,11 +232,32 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
     }
   });
 
-  test('a contract provider (every service) reaches the API; an ordinary app does not', async () => {
-    expect(await resolves(ctr(C, 'web'), CONTAINERS.server)).toBe(true);
-    expect(await resolves(ctr(C, 'worker'), CONTAINERS.server)).toBe(true);
-    expect(await resolves(ctr(A, 'web'), CONTAINERS.server)).toBe(false);
-  });
+  test('a contract provider (every service) reaches the contract channel; an ordinary app does not', async () => {
+    const api = `http://${CONTAINERS.contractsAlias}:3001`;
+    for (const service of ['web', 'worker']) {
+      expect(await resolves(ctr(C, service), CONTAINERS.contractsAlias)).toBe(true);
+      expect(await httpGet(ctr(C, service), `${api}/api/contracts/backup/status/probe`)).toContain('GET /api/contracts/backup/status/probe');
+    }
+    expect(await resolves(ctr(A, 'web'), CONTAINERS.contractsAlias)).toBe(false);
+    expect(await resolves(ctr(A, 'web'), CONTAINERS.contracts)).toBe(false);
+  }, 60_000);
+
+  // hola#660: defence in depth over the contract token. The proxy, not the
+  // server, refuses every non-contract path — the stand-in would answer it.
+  test('a contract provider cannot reach a non-contract API path, by name or by IP', async () => {
+    const from = ctr(C, 'web');
+    const api = `http://${CONTAINERS.contractsAlias}:3001`;
+    expect(await httpGet(WEB, `http://${CONTAINERS.server}:3001/api/deployments`)).toContain('GET /api/deployments');
+    for (const path of ['/api/deployments', '/api/contracts', '/api/contracts/../deployments', '/api/contracts/%2e%2e/deployments']) {
+      expect(await httpGet(from, `${api}${path}`)).toBeNull();
+    }
+    // The API host the provider is given resolves to the gateway, never to the server.
+    const answered = (await sh(`docker exec ${from} getent hosts ${CONTAINERS.contractsAlias}`)).stdout.trim().split(/\s+/)[0];
+    expect(answered).toBe(await ipOn(CONTAINERS.contracts, C.network));
+    expect(answered).not.toBe(await ipOn(CONTAINERS.server, SHARED));
+    expect(await resolves(from, CONTRACTS_UPSTREAM_ALIAS)).toBe(false);
+    expect(await pings(from, await ipOn(CONTAINERS.server, SHARED))).toBe(false);
+  }, 60_000);
 
   test('the identity database is reachable from the identity provider only', async () => {
     const from = [CONTAINERS.identity, CONTAINERS.server, CONTAINERS.traefik];

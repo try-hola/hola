@@ -60,6 +60,22 @@ describe('hola show / deployments signature column (spec 013)', () => {
     expect(JSON.parse(logs.join('\n')).signature).toEqual({ status: 'not-recorded' });
   });
 
+  it('show says whether app network isolation is on, and says OFF in legacy mode (spec 012 FR-010)', async () => {
+    const sdk = sdkWith({ status: 'not-recorded' });
+    const d = await sdk.deployments.byId('gitea-1');
+    Object.assign(d, { networkIsolation: { mode: 'enforce' } });
+    await runShow('gitea-1', {}, { sdk });
+    expect(logs.find((l) => l.startsWith('Isolation:'))).toContain('enforced');
+    logs = [];
+    Object.assign(d, { networkIsolation: { mode: 'legacy' } });
+    await runShow('gitea-1', {}, { sdk });
+    expect(logs.find((l) => l.startsWith('Isolation:'))).toContain('OFF');
+    logs = [];
+    Object.assign(d, { networkIsolation: undefined });
+    await runShow('gitea-1', {}, { sdk });
+    expect(logs.some((l) => l.startsWith('Isolation:'))).toBe(false);
+  });
+
   it('the list shows a short verdict cell', async () => {
     await runDeploymentsList({}, { sdk: sdkWith({ ...base, status: 'unverifiable', trustChanged: true } as DeploymentSignature) });
     expect(logs.join('\n')).toContain('unchecked*');

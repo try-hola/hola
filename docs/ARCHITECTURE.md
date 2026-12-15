@@ -60,16 +60,17 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   `HOLA_APP_NETWORK_ISOLATION=enforce` (the default) no app container joins `hola`.
   Each app keeps its own `app-<deploymentId>` network(s); the server attaches
   platform containers to an app's default network only through declared channels:
-  Traefik (the app is routed), `hola-server` (the app holds a brokered-contract
-  grant), `authentik-ldap` (`native-ldap`), `authentik-server` (`native-oidc` with no
+  Traefik (the app is routed), the contract gateway `hola-contracts` (the app holds a
+  brokered-contract grant; it answers there as `hola-server` and forwards only
+  `/api/contracts/`, hola#660), `authentik-ldap` (`native-ldap`), `authentik-server` (`native-oidc` with no
   public issuer URL). A reconciler (`platform-attachments.ts`) applies that table after
   every `compose up`, at start-up and every 60 s, detaches before every `compose down`,
   and refuses to attach to a network that carries another project's container or a
   container named like a platform service. Authentik's Postgres is only on the internal
   `hola-identity` network. `legacy` restores the pre-012 topology (below) on each app's
-  next restart. Residual trust: a contract provider reaches the whole API on the network
-  level (its token is what limits it to contract routes), and Traefik itself sits on every
-  routed app's network.
+  next restart. Residual trust: Traefik itself sits on every routed app's network, and a
+  contract provider reaches every `/api/contracts/` route at the network level (its token
+  limits it to its own contract's routes).
 - **Container-logs collectors discover by identity (#438).** A `container-logs@1`
   collector talks to the platform's redacting Docker proxy, which rebuilds container
   list, inspect and event bodies from field allowlists (no environment, mounts or
@@ -115,7 +116,8 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
     that merely share an ingress service name are allowed.
   - **Reserved.** The platform's own names (`hola-server`, `hola-server-dev`,
     `hola-web`, `hola-web-dev`, `traefik`, `traefik-init`, `authentik-postgres`,
-    `authentik-server`, `authentik-worker`, `authentik-ldap`) may not be used as
+    `authentik-server`, `authentik-worker`, `authentik-ldap`, `hola-contracts`,
+    `hola-api`) may not be used as
     a service name, a `container_name` or an alias, and a package may not
     declare a network named `hola`: the compose validator rejects each, matching
     case-insensitively. (The validator checks service keys, `container_name`,
@@ -230,7 +232,9 @@ defaults, then provider grants.
   reserved-namespace labels — `sh.hola.app`, `sh.hola.deployment`,
   `sh.hola.name` — merged into whichever label form (list or map) the app
   declared. This is what lets a `container-logs@1` collector group logs by app
-  with no per-app configuration.
+  with no per-app configuration. A fourth, `sh.hola.release` (spec 014, #655),
+  names the release the container was created from; startup reconciliation
+  compares it with the active release.
 - **Provider grants** (ADR 0004 §4/§12): a deployment's `provides`, intersected
   with the operator's consent (`grantedContracts`), decides what gets injected.
   `apps-data` adds a read-only, identity-mapped mount of the apps root to every
@@ -282,12 +286,15 @@ an optional/degradable one (`push`, `profiles`, `multiInstance`,
 
 Traefik's `readTimeout` covers a whole request body and exists per entrypoint
 only, so the platform-wide `websecure` default stays unchanged. The stack
-defines a second, loopback-only `uploads` entrypoint (bounded 1 h read
-timeout, PROXY protocol trusted from loopback only) and sets
+defines a second, loopback-only `uploads` entrypoint (read timeout
+`HOLA_UPLOAD_LANE_READ_TIMEOUT`, default 3600s, bounded to 60s..6h: `scripts/up.sh`
+refuses to start outside it and the server then refuses the lane; PROXY protocol
+trusted from loopback only) and sets
 `HOLA_INGRESS_UPLOAD_LANE=on` on the server. For an app whose active release
 declares `ingress.largeUploads`, the server emits a TLS-passthrough TCP router
 on that host's SNI to the lane, and the host's HTTP routers (same middlewares)
-also listen there. Without the env var the flag is ignored with one warning.
+move there: they leave `websecure`, where Traefik would match their Host on the
+SNI before the passthrough and the lane would carry nothing. Without the env var the flag is ignored with one warning.
 The lane is also not used in wildcard (DNS-01) mode (`HOLA_TLS_CERT_RESOLVER`
 set): one `*.<base>` certificate lets browsers coalesce HTTP/2 connections
 across app hosts, and an SNI-routed lane would then 404 other hosts' requests;

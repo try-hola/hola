@@ -35,6 +35,7 @@ import { coerceManifestUpgrade } from './manifest-upgrade';
 import { coerceManifestBackup } from './manifest-backup';
 import { coerceManifestRestore } from './manifest-restore';
 import { coerceManifestPush } from './manifest-push';
+import { coerceManifestPlatformFields } from './manifest-platform-fields';
 import { validateParamSpec, PARAM_TYPES, GENERATE_KINDS } from '@hola/shared/param-validate';
 import { BundleError, BundleUnavailableError, ValidationError, assertValidChannelName } from '../../middleware/error-mapping';
 import { isValidChannelName, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, checkPlatformCompat, compareVersions, isValidHolaVersion } from '@hola/shared';
@@ -801,10 +802,15 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         this.logger.warn('Manifest declares a contract block without accepting the contract', { appId, version, ref });
       }
 
-      // Whether the app opts into multiple instances (#246). Kept absent unless the
-      // manifest explicitly sets `true`, so singleton (the default) stays the clean
-      // common case in drafts and deployment records.
-      const multiInstance = manifest.multiInstance === true ? true : undefined;
+      // The scalar fields: multiInstance (#246, absent unless literally `true`, so
+      // singleton stays the clean common case), ingress.service (the compose
+      // service to route to and inject auth env into, for a multi-service app whose
+      // ingress isn't named after the app id), ingress.largeUploads (spec 015,
+      // only `true`) and the platform floor minHolaVersion (spec 015, kept
+      // verbatim even when malformed so enforcement refuses it). One pure
+      // function, so the cross-repo agreement check with try-hola/apps' schema
+      // runs exactly this (manifest-contract.ts, hola#642).
+      const { multiInstance, ingressService, largeUploads, minHolaVersion } = coerceManifestPlatformFields(manifest);
 
       // Elevated container permissions the app requests (e.g. sudo needs
       // privilege escalation). Coerced narrowly like `auth`; the wizard surfaces
@@ -839,26 +845,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       // the compose lifecycle as `COMPOSE_PROFILES`.
       const profiles = coerceManifestProfiles(manifest.profiles);
 
-      // Which compose service is the web/ingress one — the app's bundle manifest
-      // declares it as `ingress.service`. Lets the server route to / inject auth
-      // env into the right service for a multi-service app whose ingress isn't
-      // named after the app id (the default heuristic). Non-empty string only.
-      const ingressService =
-        typeof manifest.ingress?.service === 'string' && manifest.ingress.service.trim()
-          ? manifest.ingress.service.trim()
-          : undefined;
-
-      // Platform floor (spec 015, hola#417) — the AUTHORITATIVE copy (the
-      // catalog index's is advisory). Kept verbatim, even when malformed, so
-      // every enforcement point refuses it as unreadable rather than treating
-      // it as absent: a floor the author declared but this host cannot read is
-      // a requirement, not noise. Any present non-string value is stringified
-      // for the same reason.
-      const rawFloor = manifest.minHolaVersion;
-      const minHolaVersion = rawFloor === undefined || rawFloor === null ? undefined : String(rawFloor);
       const platformCompat = minHolaVersion !== undefined ? platformCompatFor(minHolaVersion) : undefined;
-      // Large uploads (spec 015, hola#623): optional/degradable; only `true`.
-      const largeUploads = manifest.ingress?.largeUploads === true ? (true as const) : undefined;
 
       return {
         ...merged, version, composeOverride, auth, consumes, provides, accepts, multiInstance, security, upgrade, backup, restore, push, profiles, ingressService,
