@@ -208,9 +208,10 @@ describe('grant lifecycle (spec 012)', () => {
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
     const id = created.deploymentId;
 
+    // Count before revoking: the revoke job may run its `down` before revokeGrant returns.
+    const downsBefore = sys.docker.composeCalls.filter((c) => c.command === 'down').length;
     const revoked = await sys.deployments.revokeGrant(id, 'privileged:runner', 'admin@example.test');
     expect(revoked.jobId).toBeDefined();
-    const downsBefore = sys.docker.composeCalls.filter((c) => c.command === 'down').length;
     const failed = await waitForJob(sys.jobs, revoked.jobId!);
     expect(failed.status).toBe('failed');
     // Fails visibly AND leaves nothing running with the revoked privilege.
