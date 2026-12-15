@@ -143,7 +143,9 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
       createdHolaNetwork = created.ok;
     }
     await platform.start();
-  });
+    // platform.start() runs the probe image, which pulls it on a runner with an
+    // empty image cache; the default 5 s hook timeout raced that pull.
+  }, 120_000);
 
   afterAll(async () => {
     await platform.stop();
