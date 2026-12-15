@@ -794,7 +794,10 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   COMPATIBLE version. `${HOLA_APP_HOST}` stays literal in drafts and resolves only
   at materialize. `ingress.largeUploads` rides `release.metadata` into
   `routingRuleFor`; routing emits the loopback `uploads` lane only when
-  `HOLA_INGRESS_UPLOAD_LANE=on`. See `docs/ARCHITECTURE.md`.
+  `HOLA_INGRESS_UPLOAD_LANE=on`. See `docs/ARCHITECTURE.md`. A manifest field the
+  server reads must also have an entry in `MANIFEST_FIELD_CONTRACT`
+  (`manifest-contract.ts`), which is checked against try-hola/apps' schema
+  (`docs/MANIFEST_AGREEMENT.md`, hola#642).
 - **App network isolation (spec 012, ADR 0008 — Proposed).** No app joins `hola`
   under `HOLA_APP_NETWORK_ISOLATION=enforce` (default). `platform-attachments.ts`
   `desiredAttachments` is the ONLY place platform containers get onto an app network
