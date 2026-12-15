@@ -296,3 +296,44 @@ describe('RealDraftService.finalizeDraft — structured validation error (PR2)',
     expect(err.issues).toEqual(issues);
   });
 });
+
+// Spec 012 FR-020 (#667): an elevated declaration naming a service the compose
+// does not have was accepted, putting a consent for a service that never runs
+// in front of the operator.
+describe('RealValidationService.validateDraft: elevated declarations name real services (FR-020)', () => {
+  const RUNNER = 'services:\n  app:\n    image: nginx:1.27\n  runner:\n    image: docker:27-dind\n    privileged: true\n';
+
+  test('a privileged declaration naming a missing service is rejected', async () => {
+    const report = await makeValidationService().validateDraft({
+      ...draftWith(RUNNER),
+      security: { elevated: [{ type: 'privileged', reason: 'DinD', services: ['runner', 'builder'] }] },
+    });
+    expect(report.ok).toBe(false);
+    const err = report.errors.find((e) => e.code === 'ELEVATED_SERVICE_UNKNOWN');
+    expect(err?.path).toBe('security.elevated[0].services');
+    expect(err?.message).toContain("'builder'");
+    expect(report.errors.filter((e) => e.code === 'ELEVATED_SERVICE_UNKNOWN')).toHaveLength(1);
+  });
+
+  test('an escalation declaration naming a missing service is rejected; one with no list is not checked', async () => {
+    const named = await makeValidationService().validateDraft({
+      ...draftWith(RUNNER),
+      security: { elevated: [{ type: 'allow-privilege-escalation', reason: 'sudo', services: ['worker'] }] },
+    });
+    expect(named.errors.map((e) => e.code)).toContain('ELEVATED_SERVICE_UNKNOWN');
+
+    const unnamed = await makeValidationService().validateDraft({
+      ...draftWith('services:\n  app:\n    image: nginx:1.27\n'),
+      security: { elevated: [{ type: 'allow-privilege-escalation', reason: 'sudo' }] },
+    });
+    expect(unnamed.ok).toBe(true);
+  });
+
+  test('a declaration whose services all exist passes', async () => {
+    const report = await makeValidationService().validateDraft({
+      ...draftWith(RUNNER),
+      security: { elevated: [{ type: 'privileged', reason: 'DinD', services: ['runner'] }] },
+    });
+    expect(report.errors).toEqual([]);
+  });
+});

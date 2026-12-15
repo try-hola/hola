@@ -29,7 +29,7 @@ import type { RoutingService } from './routing';
 import type { StorageService } from './storage';
 import { parse as parseYAML } from 'yaml';
 import { validateComposeDocument } from '@hola/shared/compose-validate';
-import { declaredPrivilegedServices } from './manifest-security';
+import { declaredPrivilegedServices, elevatedServicesMissingFromCompose } from './manifest-security';
 import { validateParams } from '@hola/shared/param-validate';
 import type { ComposeFile, ComposeService } from './compose-parser';
 
@@ -156,6 +156,8 @@ export class RealValidationService implements ValidationService {
         partition(
           remapComposePath(validateComposeDocument(draft.composeOverride, composeOptions), 'composeOverride'),
         );
+        // FR-020: every service an elevated declaration names exists in it.
+        partition(elevatedServicesMissingFromCompose(draft.security, draft.composeOverride));
       }
 
       // Validate uploaded compose files with the same strict validator.

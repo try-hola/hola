@@ -4,7 +4,9 @@
 // (treated as "no elevated permissions requested") rather than throwing, so a
 // sloppy manifest never breaks catalog browsing — it just doesn't get the grant.
 
-import type { AppSecurityConfig, ElevatedPermission, ElevatedPermissionType } from '@hola/shared';
+import { parse } from 'yaml';
+
+import type { AppSecurityConfig, ElevatedPermission, ElevatedPermissionType, ValidationIssue } from '@hola/shared';
 
 // The elevated-permission types the server understands. An unknown `type` is
 // dropped (not granted): a manifest can't invent a privilege the platform hasn't
@@ -83,4 +85,39 @@ export function declaredPrivilegedServices(security: AppSecurityConfig | undefin
 /** True when the app requests the privilege-escalation grant (drop no-new-privileges). */
 export function requestsPrivilegeEscalation(security: AppSecurityConfig | undefined): boolean {
   return !!security?.elevated.some((e) => e.type === 'allow-privilege-escalation');
+}
+
+/**
+ * Spec 012 FR-020: an elevated declaration that names a service the package
+ * does not have is invalid. It would put a consent in front of the operator for
+ * a service that never runs — and, should a later compose add a service by that
+ * name, a grant nobody consented to for it. Only services a declaration NAMES
+ * are checked; escalation with no list means the ingress service.
+ *
+ * `composeYaml` is the release's compose. One that does not parse, or has no
+ * `services` mapping, is reported by the compose validator; nothing is added here.
+ */
+export function elevatedServicesMissingFromCompose(security: AppSecurityConfig | undefined, composeYaml: string): ValidationIssue[] {
+  if (!security?.elevated.length) return [];
+  let doc: unknown;
+  try {
+    doc = parse(composeYaml, { merge: true });
+  } catch {
+    return [];
+  }
+  const services = asRecord(asRecord(doc)?.services);
+  if (!services) return [];
+  const issues: ValidationIssue[] = [];
+  security.elevated.forEach((e, i) => {
+    for (const service of e.services ?? []) {
+      if (Object.hasOwn(services, service)) continue;
+      issues.push({
+        code: 'ELEVATED_SERVICE_UNKNOWN',
+        severity: 'error',
+        path: `security.elevated[${i}].services`,
+        message: `The manifest declares '${e.type}' for service '${service}', but the compose file has no service by that name. An elevated permission can only name a service the app has.`,
+      });
+    }
+  });
+  return issues;
 }
