@@ -74,7 +74,7 @@ None of these has been changed. Each one names the exact setting.
 | 7 | org `try-hola` | Organization settings → Authentication security → **Require two-factor authentication** | UNKNOWN (403, needs organization owner). The [#375](https://github.com/try-hola/hola/issues/375) checklist marks it done; that is the owner's own record, and the checker has not confirmed it. | Hangar `two_fa` |
 | 8 | hola, apps | Settings → Code security → **Code scanning** (CodeQL default setup) | not measured | Hangar `code_scanning` |
 | 9 | hola, apps | Run Hangar against both repositories and attach the report to ledger task 38 | not run | Hangar `hangar-run` |
-| 10 | hola | Settings → Code security → **Dependabot security updates** | not measured | Hangar `dependabot_security_updates` |
+| 10 | hola, apps | Settings → Code security → **Dependabot security updates** | not measured by the checker; `security_and_analysis` read by hand reports `disabled` on both | Hangar `dependabot_security_updates` |
 
 ## Hangar check mapping
 
@@ -98,7 +98,7 @@ not probe it. Where a reading is given anyway, it was read by hand on 2026-12-15
 | release | `release_health` | Not measured |
 | release | `ci_workflow_green` | Not measured |
 | release | `ci_tests_on_pr` | Partly: `required-checks` |
-| release | `signed_releases` | Not measured. Releases sign `SHA256SUMS` ([ARTIFACT_TRUST.md](ARTIFACT_TRUST.md)). |
+| release | `signed_releases` | Not measured. The release workflow signs `SHA256SUMS` ([ARTIFACT_TRUST.md](ARTIFACT_TRUST.md)), but no published release has been built with it: none carries `SHA256SUMS` ([#652](https://github.com/try-hola/hola/issues/652)). |
 | security | `security_md` | `security-policy` |
 | security | `secret_scanning` | `secret-scanning`, `push-protection` |
 | security | `code_scanning` | Not measured (owner checklist #8) |
@@ -106,12 +106,12 @@ not probe it. Where a reading is given anyway, it was read by hand on 2026-12-15
 | security | `workflow_permissions` | `default-token-read-only` |
 | security | `dangerous_workflow` | Not measured |
 | supply_chain | `dependabot_alerts` | `dependabot-alerts` |
-| supply_chain | `dependabot_security_updates` | Not measured (owner checklist #10) |
+| supply_chain | `dependabot_security_updates` | Not measured (owner checklist #10). Read by hand: disabled on both. |
 | supply_chain | `dependabot_updates` | `dependency-updates` |
 | supply_chain | `cooldown` | Not measured |
 | supply_chain | `lockfile` | Not measured. hola commits `bun.lock`. |
 | supply_chain | `dep_review` | Not measured |
 | supply_chain | `actions_pinned_sha` | `actions-pinned` |
-| supply_chain | `sbom` | Not measured. Releases publish SBOMs ([ARTIFACT_TRUST.md](ARTIFACT_TRUST.md)). |
+| supply_chain | `sbom` | Not measured. The release workflow builds SBOMs ([ARTIFACT_TRUST.md](ARTIFACT_TRUST.md)), but no published release carries one yet. |
 | supply_chain | `binary_artifacts` | Not measured |
 | supply_chain | `pinned_deps` | Not measured |

@@ -24,8 +24,9 @@ any release tag yet; see [CHANGELOG.md](CHANGELOG.md).
 ## Install the CLI
 
 Install the `hola` command with one line. It downloads the prebuilt binary for your
-platform from the latest release, and checks it against the release's signed `SHA256SUMS`.
-It builds from source only if you pass `--from-source`.
+platform from the latest release, and checks it against the release's `SHA256SUMS` (and, when
+`cosign` is installed, that file's signature). It builds from source only if you pass
+`--from-source`.
 
 > **Until the first signed release exists** ([#652](https://github.com/try-hola/hola/issues/652)),
 > no published release carries `SHA256SUMS`, so the installer stops and names
@@ -85,7 +86,8 @@ Hola streamlines self‑hosted app deployments for home lab hobbyists, tinkerers
 - App backups through a backup provider app (Backrest) with a coverage view;
   restore-on-install; pre-upgrade snapshots with data-aware rollback
 - Per-app release channels (stable or pre-release)
-- Signed releases, verified by `hola bootstrap` and the CLI installer
+- Release signing and verification in `hola bootstrap` and the CLI installer (on `main`;
+  no published release is signed yet, [#652](https://github.com/try-hola/hola/issues/652))
 - Private Tailscale ingress (**experimental**: not yet verified on a real tailnet)
 
 **Roadmap (not yet implemented):**
@@ -156,8 +158,9 @@ Server (Bun):
 
 ## Install (production, single host)
 
-> **Prefer `hola bootstrap`.** It installs a signed, version-pinned release; see
-> [Getting started](docs/GETTING_STARTED.md). The `install.sh` below is the **from-source**
+> **Prefer `hola bootstrap`.** It installs a version-pinned release, and verifies its
+> signature once signed releases exist ([#652](https://github.com/try-hola/hola/issues/652));
+> see [Getting started](docs/GETTING_STARTED.md). The `install.sh` below is the **from-source**
 > path: it builds `main` on the host, and no signed release artifact covers it.
 
 Run the server on a host with **Docker + Docker Compose v2 + git** (images build from

@@ -103,6 +103,14 @@ describe('docs check: claims', () => {
     expect(rules({ 'doc.md': 'MCP aggregation is not shipped (spec 002 is a draft).' })).toEqual([]);
     expect(rules({ 'doc.md': 'Hindsight exposes an MCP endpoint.' })).toEqual([]);
   });
+
+  test('MCP aggregation spelled out within a clause is a claim too', () => {
+    expect(rules({ 'doc.md': 'Hola serves one MCP endpoint that aggregates every app.' })).toEqual(['mcp-shipped']);
+    expect(rules({ 'doc.md': 'Agents get tools aggregated from each app over MCP.' })).toEqual(['mcp-shipped']);
+    expect(rules({ 'doc.md': 'Hola serves one MCP endpoint\nthat aggregates every app.' })).toEqual(['mcp-shipped']);
+    expect(rules({ 'doc.md': 'A platform MCP endpoint that aggregates apps is a draft with no implementation.' })).toEqual([]);
+    expect(rules({ 'doc.md': 'Hindsight serves MCP. Backups are aggregated nightly.' })).toEqual([]);
+  });
 });
 
 describe('docs check: the committed documents', () => {

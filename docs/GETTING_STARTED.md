@@ -41,6 +41,14 @@ hola bootstrap --host user@your-host --dry-run   # preview every step, changes n
 hola bootstrap --host user@your-host
 ```
 
+> **Until the first signed release exists** ([#652](https://github.com/try-hola/hola/issues/652)),
+> no published release carries `SHA256SUMS`, so the installer stops and names
+> `HOLA_ALLOW_UNSIGNED=1` as the way to install an unverified release
+> ([#695](https://github.com/try-hola/hola/issues/695)). The CLI it installs that way
+> (`cli-v0.10.0`, or `cli-v0.11.0-rc.18` with `--prerelease`) predates this page: its
+> `hola bootstrap` does not verify the bundle it downloads, and it has no `hola doctor` or
+> `hola refresh`.
+
 `hola bootstrap` asks for your domains and TLS settings, checks them, then:
 
 1. probes the host (Docker, Compose, permissions, memory, disk, architecture,

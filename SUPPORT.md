@@ -14,7 +14,8 @@ guaranteed response times.
 
 ## Before you ask
 
-Run the built-in diagnostics. They name a fix for each problem they find:
+Run the built-in diagnostics. They name a fix for each problem they find. (`hola doctor` is on
+`main`; no published release has it yet, see [CHANGELOG.md](CHANGELOG.md).)
 
 ```bash
 hola doctor --host user@your-host

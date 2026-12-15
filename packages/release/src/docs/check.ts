@@ -48,6 +48,7 @@ export const LINK_CHECKED_DOCS: readonly string[] = Object.freeze([
   'docs/ARCHITECTURE.md',
   'docs/OPERATIONS.md',
   'docs/HOLA_PRD.md',
+  'docs/GETTING_STARTED.md',
   'docs/adr/0001-authentication.md',
   'docs/adr/0002-cross-app-integration.md',
   'docs/adr/0005-release-channels.md',
@@ -212,7 +213,13 @@ function claimUnits(ls: Line[]): { text: string; line: number }[] {
   return units;
 }
 
-const MCP_AGGREGATION = /\bmcp\s+(?:aggregation|aggregator|gateway)\b|\baggregat\w*\s+(?:mcp|model context protocol)\b/i;
+/**
+ * A claim about platform MCP aggregation: the noun phrases ("MCP aggregation", "aggregated MCP"),
+ * and the same idea spelled out within one clause, even across a wrapped line ("an MCP endpoint
+ * that aggregates every app").
+ */
+const MCP_AGGREGATION =
+  /\bmcp\s+(?:aggregation|aggregator|gateway)\b|\baggregat\w*\s+(?:mcp|model context protocol)\b|\bmcp\b[^.;]{0,40}\baggregat\w*|\baggregat\w*[^.;]{0,40}\bmcp\b/i;
 const NOT_SHIPPED = /\bnot\s+(?:shipped|implemented|built|available)\b|\bdraft\b|\bunshipped\b|\bno\s+implementation\b/i;
 
 export interface CheckOptions {

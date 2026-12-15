@@ -7,11 +7,13 @@ HTTPS address, and you sign in once for all of them.
 Hola is a **single-host, single-operator public beta**. The latest tagged stable release is
 `cli-v0.10.0`. Newer work on `main` is merged but not yet in a tagged release.
 
-> **This page describes the next release, which is the code on `main`.** Two things differ
-> until that release is tagged. No published release carries a signed `SHA256SUMS` yet
-> ([#652](https://github.com/try-hola/hola/issues/652)), so installing means explicitly
-> accepting an unverified release: `HOLA_ALLOW_UNSIGNED=1` for the installer, and
-> `--allow-unverified` for `hola bootstrap`. And `hola doctor` is not in `cli-v0.10.0`.
+> **This page describes the next release, which is the code on `main`.** Until that release
+> is tagged, it differs in two ways. No published release carries a signed `SHA256SUMS` yet
+> ([#652](https://github.com/try-hola/hola/issues/652)), so the installer stops unless you
+> explicitly accept an unverified release with `HOLA_ALLOW_UNSIGNED=1`
+> ([#695](https://github.com/try-hola/hola/issues/695)). And the CLI you get that way
+> (`cli-v0.10.0`, or `cli-v0.11.0-rc.18` with `--prerelease`) predates this page: its
+> `hola bootstrap` does not verify the bundle it downloads, and it has no `hola doctor`.
 
 > This page is the short version. [Getting started](GETTING_STARTED.md) is the full first-run
 > guide, with requirements, LAN-only TLS and troubleshooting. Nobody outside the project has

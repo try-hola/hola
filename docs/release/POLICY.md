@@ -11,7 +11,9 @@
   `.github/workflows/cli-release.yml`. That builds the CLI binaries (`linux-x64`, `linux-arm64`,
   `darwin-x64`, `darwin-arm64`), the server and web images (`linux/amd64`, `linux/arm64`),
   and the compose bundle, then signs `SHA256SUMS` with keyless Sigstore
-  ([ARTIFACT_TRUST.md](ARTIFACT_TRUST.md)). A tag with a suffix (`cli-vX.Y.Z-rc.N`) is a
+  ([ARTIFACT_TRUST.md](ARTIFACT_TRUST.md)). That signing step is on `main` but no tag has
+  run it yet, so no published release is signed
+  ([#652](https://github.com/try-hola/hola/issues/652)). A tag with a suffix (`cli-vX.Y.Z-rc.N`) is a
   **pre-release**. `cli-install.sh` and `hola update` take the latest stable release unless
   told otherwise (`--prerelease`, `--ref`).
 - **Current state (2026-12-15):** the latest stable release is `cli-v0.10.0` (2026-08-16).

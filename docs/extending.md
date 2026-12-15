@@ -72,8 +72,10 @@ any privilege a provider role brings.
 Many commands accept `--json` for machine-readable output. The CLI reads `HOLA_API_URL` and
 `HOLA_TOKEN`, or the file `hola credentials` saved.
 
-**HTTP API.** The server publishes an OpenAPI description at `/api/openapi.json` and
-interactive documentation at `/docs` on your dashboard origin. Authenticate with
+**HTTP API.** The server publishes an OpenAPI description at `/api/openapi.json` on your
+dashboard origin. Its interactive `/docs` and `/redoc` pages are served by the server
+container but are not reachable through the dashboard origin, which forwards only `/api/`
+to the server (`packages/web/nginx.conf`). Authenticate with
 `Authorization: Bearer <admin key>` or `X-API-Key: <admin key>`. Always send the key as a
 header: a cookie-authenticated mutation from outside the dashboard is refused
 ([OPERATIONS.md → Dashboard session security](OPERATIONS.md#dashboard-session-security)).

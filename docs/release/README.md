@@ -91,8 +91,8 @@ at four things:
 - **MCP:** no sentence may claim platform MCP aggregation is shipped unless it also says it
   is not.
 
-Historical documents (`docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`, the PRD, the ADRs) are
-checked for links only. External `https://` links are listed but never fetched, so the
+Historical documents (`docs/ARCHITECTURE.md`, `docs/OPERATIONS.md`, the PRD, the ADRs) and
+`docs/GETTING_STARTED.md` are checked for links only. External `https://` links are listed but never fetched, so the
 check stays hermetic. `packages/release/src/__tests__/docs-check.test.ts` runs the check over
 the committed documents, so it runs in `bun run test`. The governance results and the owner
 checklist are in [GOVERNANCE.md](GOVERNANCE.md), and the September findings record is in

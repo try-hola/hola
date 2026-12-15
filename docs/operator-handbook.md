@@ -24,7 +24,10 @@ curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh |
 hola bootstrap --host user@host
 ```
 
-`hola bootstrap` installs a signed, version-pinned release. The one-line `install.sh` in
+`hola bootstrap` installs a version-pinned release and verifies its signature. No published
+release is signed yet ([#652](https://github.com/try-hola/hola/issues/652)); until one is, see
+the note in [Getting started](GETTING_STARTED.md#2-install-the-cli-and-bootstrap-the-host).
+The one-line `install.sh` in
 OPERATIONS.md is a different path: it builds from source on the host and uses **no** signed
 artifact (see the `install.sh` header and [ARTIFACT_TRUST.md](release/ARTIFACT_TRUST.md)).
 Which host setups have been tested is in the [host support matrix](host-support.md).
@@ -88,10 +91,10 @@ run on purpose:
 
 | Credential | How to rotate | Verified? |
 |---|---|---|
-| Admin API key | Set a new `HOLA_API_KEY` in `.env` and restart the `server` container. If you never set `HOLA_API_KEY`, delete `/data/config/admin-api-key` in the `hola-data` volume and restart: the server generates a new one. Then run `hola credentials --host user@host` to save it on your laptop. Changing the key ends every browser session opened with the old one. | Derived from the code (`packages/server/src/services/auth/api-key-config.ts`, `session-store.ts`). Not documented elsewhere and **not tested on a host**. |
+| Admin API key | Set a new `HOLA_API_KEY` in `.env`, then run `docker compose up -d server` in the install directory (`/opt/hola` by default). A plain `docker restart` does not re-read `.env`. If you never set `HOLA_API_KEY`, delete `/data/config/admin-api-key` in the `hola-data` volume and restart the `server` container: the server generates a new one. Then run `hola credentials --host user@host` to save it on your laptop. Changing the key ends every browser session opened with the old one. | Derived from the code (`packages/server/src/services/auth/api-key-config.ts`, `session-store.ts`). Not documented elsewhere and **not tested on a host**. |
 | Browser sessions | In the dashboard, open the **Sessions** page under Settings (`/settings/sessions`). From the API: `GET` and `DELETE /api/auth/sessions` (all sessions) or `/api/auth/sessions/<id>` (one). Changing the admin key also ends them. | Unit tests: `packages/server/src/__tests__/auth/credential-boundaries.test.ts`, `packages/server/src/__tests__/auth/session-store.test.ts` and `packages/web/src/__tests__/pages/Sessions.test.tsx`. Not tested on a host. |
 | SSO admin password | `hola credentials --host user@host` prints a new password-setup link ([OPERATIONS.md → Recovering access](OPERATIONS.md#recovering-access)). | Documented. |
-| Traefik dashboard password | Edit `TRAEFIK_DASHBOARD_PASSWORD` in `.env` and restart the `server` container ([OPERATIONS.md](OPERATIONS.md#the-traefik-dashboard-requires-a-credential)). | Documented. |
+| Traefik dashboard password | Edit `TRAEFIK_DASHBOARD_PASSWORD` in `.env`, then run `docker compose up -d server` in the install directory; a plain restart does not re-read `.env` ([OPERATIONS.md](OPERATIONS.md#the-traefik-dashboard-requires-a-credential)). | Documented. |
 | Private registry credentials | `hola registry-cred rm <id>`, then `hola registry-cred add`. | Documented in `hola registry-cred --help`. |
 | Tailscale credential (**experimental**) | `hola tailscale login <deploymentId>` ([TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md#supplying-a-new-credential)). | Never verified on a real tailnet. |
 | DNS-01 provider credentials | — | **No documented procedure.** Gap. The keys live in `.env` and are used by Traefik. |

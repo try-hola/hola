@@ -27,7 +27,8 @@ block, replace it with:
 > pre-release `cli-v0.11.0-rc.18`. Specs 011–017 are merged to `main` but **untagged and
 > unreleased**. Spec 018 (release docs and governance) is in review. Shipped: SSO through
 > Authentik by default (native OIDC, forward-auth, LDAP); app backup through a provider app
-> with restore-on-install; release channels; signed releases. **Not shipped:** scheduled
+> with restore-on-install; release channels; release signing on `main` (no signed release
+> published yet, #652). **Not shipped:** scheduled
 > platform backups, restoring the platform from the dashboard, notifications, and platform
 > MCP aggregation (spec 002 is a draft). Tailscale ingress is **experimental**.
 
