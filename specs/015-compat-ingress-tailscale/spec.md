@@ -35,7 +35,11 @@ Single-host, single-operator beta scope. No unrelated features. Private Tailscal
 
 ### Session 2026-12-15
 
-- (populated by `/speckit-clarify`)
+- Q: Should the CLI refuse on its own (by comparing the host's reported version with a floor) when talking to a host too old to enforce? → A: No. The server is the only enforcement point; the CLI shows the server's verdict. Hosts too old to enforce are protected by the catalog's gated list (FR-007), which they never read, so a client-side compare would have nothing to compare against.
+- Q: Which catalog versions go in the gated list — only stable ones, or every version that declares a floor? → A: Every version that declares any floor, on any channel, regardless of how low the floor is. Pre-enforcement hosts cannot tell a satisfiable floor from an unsatisfiable one, so any declared floor is gated.
+- Q: Is the long-window request limit operator-configurable in this iteration? → A: No. It is a fixed, documented one hour in the stock stack; an operator override with enforced bounds is deferred to an issue. This removes an unvalidated knob from a security-relevant limit.
+- Q: When preflight's instance check finds the single-instance guard would refuse, is that a failure or a warning? → A: A failure (`status: fail`), because creation would refuse it; the remediation names the override and a distinct name.
+- Q: Does a host that serves both an older floor-free version and a newer gated one show the gated one at all when it is incompatible? → A: Yes. Enforcement-capable hosts list it marked "Requires Hola ≥ X" (never auto-selected), so the operator learns an upgrade of Hola would unlock it.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -157,7 +161,7 @@ An operator looking at private ingress in the dashboard, CLI or docs is told it 
 - A token inside a longer value (`https://${HOLA_APP_HOST}/user-settings`) resolves the same way as a whole-value token.
 - A name that slugifies to an invalid or reserved label: preflight reports the same refusal create would.
 - An app declares large uploads AND forward-auth: the long-window route carries the same gate, exemptions and identity-secret header as the normal route.
-- The operator sets an out-of-range long-window timeout: the documented bounds apply and the stock value is used instead, with a warning.
+- An operator wants a different long-window limit: not configurable in this iteration (fixed one hour); tracked as a deferred issue.
 - Tailscale credentials or a disposable tailnet become available later: rows move from NOT RUN to a result; the Experimental label is removed only when every row passes.
 
 ## Requirements *(mandatory)*
@@ -170,19 +174,19 @@ An operator looking at private ingress in the dashboard, CLI or docs is told it 
 - **FR-002**: One shared compatibility check MUST decide every compatibility question from the running Hola version and the declared floor, returning compatible, or incompatible with a code (`hola-version-too-old`, `min-hola-version-malformed`, `hola-version-unknown`), a human message, the required and the running version. A malformed floor and an unknown running version MUST be incompatible (fail closed). No floor MUST be compatible.
 - **FR-003**: The server MUST enforce the check at draft preflight (a `platform-compat` check), at draft finalize, at deployment creation (authoritative; before any deployment, release, job, directory or provisioning state exists) and at upgrade (before any snapshot, pull or pointer move). Refusals MUST carry a stable error code (`HOLA_VERSION_TOO_OLD`, `MIN_HOLA_VERSION_MALFORMED`, `HOLA_VERSION_UNKNOWN`) and `details` with `required` and `running`.
 - **FR-004**: Starting, stopping, restarting or rolling back an already-installed release MUST NOT be refused by this check.
-- **FR-005**: The version detail the wizard and CLI read MUST carry the declared floor and whether the running host satisfies it; the wizard's version choice and the CLI's install output MUST show "Requires Hola ≥ X" for an incompatible version and MUST NOT let the operator proceed past it.
-- **FR-006**: When no version is pinned, version resolution MUST select the newest version on the requested channel that is compatible with the running host, using the floor the catalog index advertises for it; incompatible newer versions MUST be reported but never auto-selected.
-- **FR-007**: The catalog index MUST carry each floor-declaring version only in a separate per-app gated list (with its floor), which hosts that predate enforcement do not read, and MUST keep the newest floor-free stable version of that app in the ordinary list. Enforcement-capable hosts MUST read both lists, de-duplicate by version (ordinary list wins on a duplicate) and apply the floor.
+- **FR-005**: The server is the only enforcement point; clients do not compare versions themselves. The version detail the wizard and CLI read MUST carry the declared floor and whether the running host satisfies it; the wizard's version choice and the CLI's install output MUST show "Requires Hola ≥ X" for an incompatible version and MUST NOT let the operator proceed past it.
+- **FR-006**: When no version is pinned, version resolution MUST select the newest version on the requested channel that is compatible with the running host, using the floor the catalog index advertises for it; incompatible newer versions MUST be listed, marked "Requires Hola ≥ X", but never auto-selected.
+- **FR-007**: The catalog index MUST carry every floor-declaring version (any channel, any floor value) only in a separate per-app gated list (with its floor), which hosts that predate enforcement do not read, and MUST keep the newest floor-free stable version of that app in the ordinary list. Enforcement-capable hosts MUST read both lists, de-duplicate by version (ordinary list wins on a duplicate) and apply the floor.
 - **FR-008**: The catalog's manifest schema and validator MUST accept `minHolaVersion` with exactly the server's validity rule, and the validator MUST reject a malformed floor with an actionable message.
 - **FR-009**: Authoring guidance (apps README and the create-app skill, plus Hola's catalog docs) MUST classify each manifest block as required-class or optional/degradable, state that a floor is declared only for required-class features introduced at or after the enforcement release, and describe the old-host policy of FR-007.
-- **FR-010**: Every refusal MUST name the newest compatible version when one exists.
+- **FR-010**: A refusal raised while resolving a version from the catalog MUST name the newest compatible version when one exists; refusals at finalize, create and upgrade (which do not re-read the catalog) MUST name the required and running versions.
 
 **Named installs and multiple instances (task 20)**
 
 - **FR-011**: A draft MUST keep `${HOLA_APP_HOST}` literal in setting values it seeds from a manifest; resolution MUST happen only when the deployment's final host is known (materialization), using the deployment's stored subdomain. Other platform tokens keep their current behaviour.
 - **FR-012**: A value the operator typed MUST never be rewritten; a draft value already holding a concrete host MUST be left as it is.
 - **FR-013**: The wizard MUST show, beside any setting whose value contains `${HOLA_APP_HOST}`, a preview resolved from the currently entered name, updated when the name changes. The CLI MUST print the host the install will receive before creating it.
-- **FR-014**: Draft preflight MUST accept the intended install name and the multi-instance override; its routing check MUST derive the host exactly as creation does, and an instance check MUST report the single-instance guard outcome (`ALREADY_INSTALLED` hint) as creation would. Without a name, preflight MUST behave as today.
+- **FR-014**: Draft preflight MUST accept the intended install name and the multi-instance override; its routing check MUST derive the host exactly as creation does, and an instance check MUST fail (`status: fail`) exactly when creation's single-instance guard would refuse, with a remediation naming the override and a distinct name. Without a name, preflight MUST behave as today.
 - **FR-015**: The CLI (`--name`/`--as`, `--allow-multiple`) and the wizard MUST pass the intended name and override to preflight; the SDK MUST expose them typed.
 - **FR-016**: OIDC redirect URIs and any platform-built callback URL for a renamed or second install MUST use that install's host (verified for Actual Budget's and Vaultwarden's shapes).
 - **FR-017**: The catalog MUST let an app declare `multiInstance` (already accepted by the schema), and the apps whose copies share nothing host-wide per apps#148's audit (webtop) MUST declare it.
@@ -191,7 +195,7 @@ An operator looking at private ingress in the dashboard, CLI or docs is told it 
 
 - **FR-018**: A bundle manifest MAY declare `ingress.largeUploads: true` (only a literal `true` counts). It is optional/degradable: hosts that ignore it still run the app.
 - **FR-019**: When the proxy configuration advertises the long-window path, the server MUST route a declaring deployment's host through it, carrying the same middlewares, sign-in gate, exemptions and identity protections as its normal route, and MUST NOT route any other host through it.
-- **FR-020**: The long-window path MUST be internal to the proxy (never published on a host port), MUST preserve the client's address for the app, and MUST have a bounded request window: default one hour, operator-overridable within documented bounds (minimum 60 s, maximum 24 h).
+- **FR-020**: The long-window path MUST be internal to the proxy (never published on a host port), MUST preserve the client's address for the app, and MUST have a bounded request window: a fixed, documented one hour in the stock stack (no operator override in this iteration; deferred to an issue).
 - **FR-021**: The platform-wide public entry's request limits MUST stay as they are; no request-body size cap is added or removed (the proxy imposes none today; documented).
 - **FR-022**: If the proxy configuration does not advertise the path, a declaring app MUST be routed normally and one warning MUST name it; nothing may route to a path that does not exist.
 - **FR-023**: A held (Tailscale-only) host MUST receive nothing on any path.
