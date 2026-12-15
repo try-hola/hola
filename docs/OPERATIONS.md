@@ -544,8 +544,10 @@ and **Hola's API authentication is not on that request path**. Setting
   domain as optional and leave it blank unless you type one (hola#546).
 
 Rotate the credential by editing `TRAEFIK_DASHBOARD_PASSWORD` in `.env` and
-restarting the `server` container (it hashes the password and re-emits
-`core.yml` at startup). The plaintext never reaches the file Traefik reads.
+running `docker compose up -d server` in the install directory (`/opt/hola` by
+default); a plain `docker restart` does not re-read `.env`. The server hashes the
+password and re-emits `core.yml` at startup. The plaintext never reaches the file
+Traefik reads.
 
 ### Base-domain redirect
 
