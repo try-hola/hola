@@ -14,9 +14,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Probe
-        shell: bash
+        shell: bash --noprofile --norc {0}
         run: |
-          set -x
+          set -x; set +e
           docker version --format '{{.Server.Version}}'
           cat /etc/resolv.conf
           cat /run/systemd/resolve/resolv.conf || true
@@ -31,6 +31,9 @@ jobs:
           time docker exec d1 getent hosts nosuchname-xyz; echo rc=$?
           time docker exec d1 getent hosts d2; echo rc=$?
           time docker exec d1 getent hosts nosuch.example.invalid; echo rc=$?
+          time docker exec d1 getent hosts nosuchname-xyz.; echo rc=$?
+          time docker exec d1 getent ahostsv4 nosuchname-xyz; echo rc=$?
+          resolvectl query nosuchname-xyz; time resolvectl query nosuchname-xyz; echo rc=$?
           time docker exec d1 getent hosts example.com; echo rc=$?
           time docker exec d1 nslookup nosuchname-xyz; echo rc=$?
           time docker exec d1 nslookup -type=a nosuchname-xyz; echo rc=$?
