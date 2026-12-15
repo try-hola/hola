@@ -1,0 +1,353 @@
+#!/usr/bin/env bash
+# bin/vm-capture — launch media (sanitized screenshots, a short install GIF and a 2–3 minute
+# demo) from an EXACT, QUALIFIED Hola release on a disposable Proxmox VM (spec 019,
+# specs/019-launch-assets-community/contracts/vm-capture.md). TEST-HARNESS ONLY.
+#
+# Usage: bin/vm-capture --release cli-vX.Y.Z[-rc.N] [--out DIR] [--keep-on-fail] [--dry-run] [-h]
+#
+# It reuses the qualification harness and adds no second framework: bin/vm-create,
+# bin/vm-wait-ssh and bin/lib/vm-settle.sh for the VM; the trusted test TLS of spec 009
+# (bin/vm-test-ca, bin/lib/trusted-tls.sh); bin/lib/app-test.sh to install the apps;
+# bin/lib/authentik-login.mjs (through bin/lib/capture.mjs) to sign in.
+#
+# Refusals (exit 3, before any VM exists), in this order: the tag is not an exact
+# cli-vX.Y.Z[-pre] tag; the tag is not on origin (or origin cannot be asked); there is no
+# committed QUALIFIED report for the tag in docs/release/qualification/ (tracked by git,
+# unmodified, not a dry run, and QUALIFIED by bin/lib/qualify-report.sh's own verdict over
+# its cases, not only by its `verdict` field); there is no test CA
+# (bin/vm-test-ca init); a Proxmox variable is missing; ffmpeg, jq or Playwright is missing.
+#
+# Flow: vm-create -> vm-wait-ssh -> settle -> env (Authentik mode, generated admin key) ->
+# trusted-TLS runtime -> `hola bootstrap --ref <tag>` with a timed transcript -> trusted-TLS
+# Traefik certificate -> install homepage, dozzle (--grant container-logs@1) and backrest
+# (--grant backup@1) -> bin/lib/capture.mjs record -> ffmpeg (install GIF, <= 30 s) ->
+# `launch sanitize` over the output with the run's known secrets -> teardown.
+#
+# Output: logs/capture/<tag>/ (never committed): screens/*.png, install.gif, demo.webm,
+# a <file>.visible.txt beside each, install.transcript.txt (masked), manifest.json and
+# SANITIZE.txt. Exit 0 only when every capture step passed AND SANITIZE.txt says PASS.
+# Exit 1 otherwise. The output directory is marked with an UNSANITIZED file from the moment
+# it is created, and the marker is removed only on PASS, so output left by a crash, a kill
+# or a failed run is marked too.
+#
+# CAVEAT (as bin/vm-qualify): the SERVER is the published release (`hola bootstrap --ref`
+# pulls the release images); the CLI that prints the install transcript is the one in this
+# working tree. manifest.json records the harness commit and whether the tree was dirty.
+#
+# Secrets: the admin key and the Authentik password live only in this process's
+# environment and in a 0600 known-secrets file created with mktemp OUTSIDE the output
+# directory and deleted at exit. They are never on a command line or in stdout/stderr.
+#
+# --dry-run fakes every VM, CLI, browser and ffmpeg step and skips the origin, report, CA,
+# Proxmox and tool checks (the tag shape is still checked), then runs the real sanitization
+# over what it wrote. It proves the harness, never the release: a dry run is never evidence
+# of a capture (its manifest says "dryRun": true).
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
+
+BOOTSTRAP_TIMEOUT="${BOOTSTRAP_TIMEOUT:-1200}"
+HTTP_TIMEOUT="${HTTP_TIMEOUT:-240}"
+export HTTP_TIMEOUT
+source "$BIN_DIR/lib/app-test.sh"
+source "$BIN_DIR/lib/vm-settle.sh"
+source "$BIN_DIR/lib/qualify-report.sh"
+
+CAPTURE_APPS=(homepage dozzle backrest)
+declare -A CAPTURE_GRANTS=([dozzle]="container-logs@1" [backrest]="backup@1")
+TAG_RE='^cli-v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$'
+
+RELEASE=""; OUT=""; KEEP_ON_FAIL=0
+VMID=""; ALIAS=""; IP=""; DOMAIN_BASE=""; DASHBOARD_URL=""; API_KEY=""; SSO_PW=""
+C_VM_OPEN=0; C_FAILED=0; C_SECRETS=""; C_PRIV=""; C_STARTED=""; C_REPORT=""
+is_dry() { [[ "${DRY_RUN:-0}" == "1" ]]; }
+usage() { grep -E '^# ' "$BIN_DIR/vm-capture" | sed -n '2,36p' | sed 's/^# \{0,1\}//'; }
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --release) RELEASE=${2:?--release needs a value}; shift 2 ;;
+      --out) OUT=${2:?--out needs a value}; shift 2 ;;
+      --keep-on-fail) KEEP_ON_FAIL=1; shift ;;
+      --dry-run) DRY_RUN=1; export DRY_RUN; shift ;;
+      -h|--help) usage; return 9 ;;
+      *) err "unknown arg: $1"; return 2 ;;
+    esac
+  done
+  [[ -n "$RELEASE" ]] || { err "--release is required"; return 2; }
+  return 0
+}
+
+# --- refusals (exit 3) ------------------------------------------------------------------
+c_block() { err "blocked: $1 — nothing ran"; echo "BLOCKED: $1"; }
+c_tag_blocker() {
+  local ref="refs/tags/$RELEASE" out rc=0
+  out=$(GIT_TERMINAL_PROMPT=0 timeout "${CAPTURE_LS_REMOTE_TIMEOUT:-60}" \
+    git -C "$ROOT_DIR" ls-remote --tags --exit-code origin "$ref" 2>/dev/null) || rc=$?
+  if (( rc == 0 || rc == 2 )); then
+    awk -v r="$ref" '$2 == r { f = 1 } END { exit !f }' <<<"$out" && return 0
+    printf 'release tag %s does not exist on origin' "$RELEASE"; return 0
+  fi
+  printf 'could not verify release tag %s against origin (git ls-remote exit %s)' "$RELEASE" "$rc"
+}
+# The committed, real (not dry-run) QUALIFIED report for exactly this tag, or nothing.
+# Committed means tracked by git and identical to HEAD; QUALIFIED means both the report's
+# field and qr_verdict, recomputed from its cases (so a hand-edited verdict does not count).
+c_valid_report() {
+  local f rel
+  for f in "$ROOT_DIR/docs/release/qualification"/*-"$RELEASE"-QUALIFIED.json; do
+    [[ -f "$f" ]] || continue
+    rel=${f#"$ROOT_DIR"/}
+    git -C "$ROOT_DIR" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 || continue
+    git -C "$ROOT_DIR" diff --quiet HEAD -- "$rel" >/dev/null 2>&1 || continue
+    jq -e --arg t "$RELEASE" '.verdict == "QUALIFIED" and .candidate.ref == $t and ((.host.templateId // "") != "dry-run")' "$f" >/dev/null 2>&1 || continue
+    [[ "$(qr_verdict "$f" 2>/dev/null)" == QUALIFIED ]] || continue
+    printf '%s' "$rel"; return 0
+  done
+  return 0
+}
+c_tools_blocker() {
+  local missing=()
+  command -v ffmpeg >/dev/null 2>&1 || missing+=(ffmpeg)
+  command -v jq >/dev/null 2>&1 || missing+=(jq)
+  command -v bun >/dev/null 2>&1 || missing+=(bun)
+  [[ -d "$ROOT_DIR/node_modules/playwright" ]] || missing+=("playwright (bun install && bunx playwright install --with-deps chromium)")
+  (( ${#missing[@]} == 0 )) || printf 'missing tools: %s' "${missing[*]}"
+}
+c_preflight() {
+  local why v missing=()
+  why=$(c_tag_blocker); [[ -z "$why" ]] || { c_block "$why"; return 3; }
+  C_REPORT=$(c_valid_report)
+  [[ -n "$C_REPORT" ]] || { c_block "no committed QUALIFIED report for $RELEASE in docs/release/qualification/ (run bin/vm-qualify, commit the report)"; return 3; }
+  tt_enabled || { c_block "no test CA at $CA_DIR/ca.pem (run bin/vm-test-ca init); captures need trusted TLS"; return 3; }
+  for v in PROXMOX_API_URL PROXMOX_NODE PROXMOX_TOKEN_ID PROXMOX_TOKEN_SECRET VM_TEMPLATE_ID; do [[ -n "${!v:-}" ]] || missing+=("$v"); done
+  (( ${#missing[@]} == 0 )) || { c_block "missing ${missing[*]}"; return 3; }
+  why=$(c_tools_blocker); [[ -z "$why" ]] || { c_block "$why"; return 3; }
+  return 0
+}
+
+# --- secrets ----------------------------------------------------------------------------
+c_add_secret() { [[ -n "$1" ]] && printf '%s\n' "$1" >> "$C_SECRETS"; return 0; }
+
+# --- steps --------------------------------------------------------------------------------
+c_step() { # c_step <name> <fn> [args...] — runs fn; a failure marks the run failed.
+  local name=$1; shift
+  [[ "$C_FAILED" == 1 ]] && { log "  skip $name (an earlier step failed)"; return 1; }
+  log "── $name"
+  if "$@"; then return 0; fi
+  err "step failed: $name"; C_FAILED=1; return 1
+}
+c_create() {
+  if is_dry; then VMID=999999; log "DRY_RUN: bin/vm-create"; return 0; fi
+  VMID=$("$BIN_DIR/vm-create" | tail -1) || return 1
+  [[ -n "$VMID" ]] || return 1
+  C_VM_OPEN=1; state_set VM_IP ""
+}
+c_wait_ssh() {
+  if is_dry; then IP=203.0.113.10; ALIAS=$(vm_alias "$VMID"); log "DRY_RUN: bin/vm-wait-ssh --vmid $VMID"; return 0; fi
+  "$BIN_DIR/vm-wait-ssh" --vmid "$VMID" || return 1
+  IP=$(state_get VM_IP); [[ -n "$IP" ]] || return 1
+  ALIAS=$(vm_alias "$VMID")
+  vm_wait_settled "$VMID"
+}
+c_env() {
+  DOMAIN_BASE="$IP.sslip.io"; DASHBOARD_URL="https://apps.$DOMAIN_BASE"
+  API_KEY=$( (openssl rand -hex 24 2>/dev/null) || (uuidgen | tr -d '-') )
+  c_add_secret "$API_KEY"
+  C_ENV="$C_PRIV/hola.env"
+  cat > "$C_ENV" <<EOF
+# Generated by bin/vm-capture for a disposable VM.
+COMPOSE_PROJECT_NAME=hola
+TRAEFIK_HTTP_PORT=80
+TRAEFIK_HTTPS_PORT=443
+TRAEFIK_DASHBOARD_DOMAIN=traefik.$DOMAIN_BASE
+LETSENCRYPT_EMAIL=e2e@example.com
+ACME_CA_SERVER=
+ACME_DNS_PROVIDER=
+HOLA_DOMAIN=apps.$DOMAIN_BASE
+HOLA_BASE_DOMAIN=$DOMAIN_BASE
+HOLA_CATALOG_URL=https://raw.githubusercontent.com/try-hola/apps/main/catalog.json
+HOLA_DEFAULT_TZ=UTC
+HOLA_USE_AUTH=true
+HOLA_API_KEY=$API_KEY
+HOLA_AUTH_MODE=authentik
+HOLA_AUTHENTIK_DOMAIN=auth.$DOMAIN_BASE
+EOF
+  chmod 600 "$C_ENV"
+}
+c_trust_runtime() { is_dry && { log "DRY_RUN: tt_install_runtime"; return 0; }; tt_install_runtime "$VMID" "$IP"; }
+c_trust_traefik() {
+  is_dry && { log "DRY_RUN: tt_install_traefik_cert"; return 0; }
+  tt_install_traefik_cert "$VMID" "$IP" && tt_wait_trusted "https://auth.$DOMAIN_BASE/-/health/live/"
+}
+# The bootstrap, with each output line stamped with the seconds since it started. The raw
+# transcript stays in the private directory; only the masked copy enters the output.
+c_mask() {
+  if is_dry; then cat; return 0; fi
+  CAPTURE_IP="$IP" CAPTURE_ALIAS="$ALIAS" CAPTURE_SECRETS_FILE="$C_SECRETS" bun "$BIN_DIR/lib/capture.mjs" mask
+}
+c_bootstrap() {
+  local raw="$C_PRIV/bootstrap.raw" t0=$SECONDS rc=0
+  if is_dry; then
+    printf '%s\t%s\n' 0 "Checking the host…" 4 "Docker Engine and Compose v2: ok" 9 "Verifying $RELEASE" \
+      20 "Starting Traefik, web, server and Authentik" 41 "Hola is ready at https://apps.$MASK_DOMAIN" > "$raw"
+  else
+    { timeout "$BOOTSTRAP_TIMEOUT" env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 \
+        bun --cwd "$ROOT_DIR/packages/cli" src/index.ts bootstrap --host "$ALIAS" --env-file "$C_ENV" --ref "$RELEASE" 2>&1 || echo "__rc=$?"; } \
+      | while IFS= read -r line; do printf '%s\t%s\n' "$(( SECONDS - t0 ))" "$line"; done > "$raw"
+    grep -q $'\t__rc=' "$raw" && rc=1
+  fi
+  c_mask < "$raw" > "$OUT/install.transcript.txt" || { err "masking the transcript failed"; : > "$OUT/install.transcript.txt"; return 1; }
+  return "$rc"
+}
+c_sso_password() {
+  if is_dry; then SSO_PW=dry-run-password-not-real; c_add_secret "$SSO_PW"; return 0; fi
+  SSO_PW=$("$BIN_DIR/vm-ssh" --vmid "$VMID" -- "grep -m1 '^AUTHENTIK_BOOTSTRAP_PASSWORD=' /opt/hola/.env" 2>/dev/null | cut -d= -f2- | tr -d '\r\n' || true)
+  [[ -n "$SSO_PW" ]] || { err "no AUTHENTIK_BOOTSTRAP_PASSWORD on the VM"; return 1; }
+  c_add_secret "$SSO_PW"
+  log "Authentik password read from the VM (not printed)"
+}
+# app-test.sh's install, with the provider grants each capture app needs.
+_at_install_exec() {
+  local app=$1 errf=$2; shift 2
+  local -a grant=()
+  [[ -n "${CAPTURE_GRANTS[$app]:-}" ]] && grant=(--grant "${CAPTURE_GRANTS[$app]}")
+  timeout "$INSTALL_TIMEOUT" env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 \
+    HOLA_API_URL="$DASHBOARD_URL" HOLA_TOKEN="$API_KEY" \
+    bun --cwd "$ROOT_DIR/packages/cli" src/index.ts install "$app" "${grant[@]}" "$@" --json 2>"$errf"
+}
+C_APPS_JSON="[]"
+c_install_apps() {
+  local app logdir
+  for app in "${CAPTURE_APPS[@]}"; do
+    if is_dry; then
+      log "DRY_RUN: hola install $app ${CAPTURE_GRANTS[$app]:+--grant ${CAPTURE_GRANTS[$app]}}"
+      AT_APP_URL="https://$app.$DOMAIN_BASE"
+    else
+      logdir="$C_PRIV/install-$app"; mkdir -p "$logdir"
+      at_install "$app" "$logdir" || { err "install of $app failed"; return 1; }
+      at_verify_up "$app" "$logdir" || { err "$app did not come up"; return 1; }
+    fi
+    C_APPS_JSON=$(jq -c --arg id "$app" --arg url "$AT_APP_URL" '. + [{id: $id, url: $url}]' <<<"$C_APPS_JSON")
+  done
+}
+# 1x1 PNG and GIF, for the dry run's stand-in media.
+DRY_PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg=='
+DRY_GIF='R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+c_record() {
+  if is_dry; then
+    local s
+    mkdir -p "$OUT/screens"
+    for s in 01-install 02-sign-in 03-apps 04-catalog 05-homepage 06-dozzle 07-backrest; do
+      base64 -d <<<"$DRY_PNG" > "$OUT/screens/$s.png"
+      printf 'dry run: no page was captured (%s)\n' "${s#*-}" > "$OUT/screens/$s.png.visible.txt"
+    done
+    printf 'dry run placeholder, not a video\n' > "$OUT/demo.webm"
+    printf 'dry run: no demo was recorded\n' > "$OUT/demo.webm.visible.txt"
+    printf 'dry run placeholder, not a video\n' > "$OUT/install.webm"
+    cut -f2- "$OUT/install.transcript.txt" > "$OUT/install.webm.visible.txt"
+    printf '{"dryRun":true,"scenes":[],"screens":[],"demoSeconds":0,"ok":true}\n' > "$OUT/capture.json"
+    return 0
+  fi
+  local spki; spki=$("$BIN_DIR/vm-test-ca" spki --ip "$IP")
+  CAPTURE_BASE_URL="$DASHBOARD_URL" CAPTURE_IP="$IP" CAPTURE_ALIAS="$ALIAS" CAPTURE_OUT="$OUT" \
+    CAPTURE_TRANSCRIPT="$OUT/install.transcript.txt" CAPTURE_APPS="$C_APPS_JSON" \
+    CAPTURE_SECRETS_FILE="$C_SECRETS" CAPTURE_SSO_PASSWORD="$SSO_PW" CAPTURE_SPKI="$spki" \
+    bun "$BIN_DIR/lib/capture.mjs" record
+}
+# The install GIF: two-pass palette, at most GIF_MAX seconds, 10 fps, 960 px wide.
+c_gif() {
+  local gif_max=30
+  if is_dry; then log "DRY_RUN: ffmpeg install.webm -> install.gif (<= ${gif_max}s)"; base64 -d <<<"$DRY_GIF" > "$OUT/install.gif"
+  else
+    ffmpeg -nostdin -loglevel error -y -t "$gif_max" -i "$OUT/install.webm" \
+      -vf "fps=10,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" "$OUT/install.gif" || return 1
+  fi
+  mv "$OUT/install.webm.visible.txt" "$OUT/install.gif.visible.txt"
+  rm -f "$OUT/install.webm"
+}
+c_sanitize() {
+  local -a deny=()
+  local rc=0
+  [[ -n "${HOLA_SANITIZE_DENY_FILE:-}" ]] && deny=(--deny-file "$HOLA_SANITIZE_DENY_FILE")
+  bun "$ROOT_DIR/packages/release/src/launch/cli.ts" sanitize "$OUT" --secrets-file "$C_SECRETS" "${deny[@]}" > "$C_PRIV/sanitize.txt" 2>&1 || rc=$?
+  cp "$C_PRIV/sanitize.txt" "$OUT/SANITIZE.txt"
+  if (( rc == 0 )) && grep -q '^PASS' "$OUT/SANITIZE.txt"; then log "sanitization: PASS"; return 0; fi
+  err "sanitization: FAIL (see $OUT/SANITIZE.txt)"; return 1
+}
+c_manifest() {
+  local files
+  files=$(cd "$OUT" && find . -type f ! -name manifest.json ! -name UNSANITIZED | sed 's#^\./##' | sort | jq -R . | jq -sc .)
+  jq -n --arg tag "$RELEASE" --arg report "${C_REPORT:-}" --arg started "$C_STARTED" \
+    --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson dry "$(is_dry && echo true || echo false)" \
+    --argjson ok "$( [[ "$C_FAILED" == 0 ]] && echo true || echo false)" --argjson files "$files" \
+    --arg hsha "$(_qr_harness_sha)" --argjson hdirty "$(_qr_harness_dirty)" \
+    '{tag: $tag, qualificationReport: $report, dryRun: $dry, started: $started, finished: $finished,
+      ok: $ok, harness: {sha: $hsha, dirty: $hdirty, cli: "working tree"},
+      masks: ["vm-address", "vm-host-names", "vm-alias", "known-secrets"], files: $files}' > "$OUT/manifest.json"
+}
+c_teardown() {
+  if is_dry || [[ "$C_VM_OPEN" != 1 ]]; then return 0; fi
+  C_VM_OPEN=0
+  remove_ssh_config "$VMID" 2>/dev/null || true
+  if [[ "$C_FAILED" == 1 && "$KEEP_ON_FAIL" == 1 ]]; then
+    "$BIN_DIR/vm-snapshot" --vmid "$VMID" --name "capture-fail-$(date -u +%Y%m%d-%H%M%S)" --desc "kept by vm-capture" >/dev/null 2>&1 \
+      && log "VM $VMID kept and snapshotted (--keep-on-fail)" || warn "VM $VMID kept; snapshot failed"
+    return 0
+  fi
+  FORCE=1 "$BIN_DIR/vm-destroy" --vmid "$VMID" >/dev/null 2>&1 || warn "teardown failed for VM $VMID; remove it with bin/vm-destroy --vmid $VMID --yes"
+}
+c_on_exit() {
+  local rc=$?
+  c_teardown || true
+  [[ -n "$C_PRIV" ]] && rm -rf "$C_PRIV"
+  return "$rc"
+}
+
+capture_main() {
+  local rc=0
+  parse_args "$@" || rc=$?
+  (( rc == 9 )) && return 0
+  (( rc == 0 )) || return "$rc"
+  [[ "$RELEASE" =~ $TAG_RE ]] || { c_block "release must be an exact tag like cli-vX.Y.Z or cli-vX.Y.Z-rc.N (got $RELEASE)"; return 3; }
+  load_env
+  if ! is_dry; then c_preflight || return $?; fi
+  OUT="${OUT:-$ROOT_DIR/logs/capture/$RELEASE}"
+  if [[ -e "$OUT" && -n "$(ls -A "$OUT" 2>/dev/null)" ]]; then err "$OUT exists and is not empty; move it away first"; return 2; fi
+  mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+  # Marked from the start: only a run that ends in PASS removes the marker.
+  printf 'This output did not pass vm-capture (capture failed, sanitization failed, or the run did not finish). Do not publish it.\n' > "$OUT/UNSANITIZED"
+  MASK_DOMAIN="hola.example"
+  # Private working directory and known-secrets file, both outside the output directory.
+  C_PRIV=$(mktemp -d "${TMPDIR:-/tmp}/vm-capture.XXXXXX"); chmod 700 "$C_PRIV"
+  C_SECRETS="$C_PRIV/known-secrets"; : > "$C_SECRETS"; chmod 600 "$C_SECRETS"
+  trap c_on_exit EXIT
+  C_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  audit "vm-capture release=$RELEASE dry=$(is_dry && echo 1 || echo 0)"
+  [[ -n "${PROXMOX_TOKEN_SECRET:-}" ]] && c_add_secret "$PROXMOX_TOKEN_SECRET"
+  c_step create c_create || true
+  c_step ssh c_wait_ssh || true
+  c_step env c_env || true
+  c_step trusted-runtime c_trust_runtime || true
+  c_step bootstrap c_bootstrap || true
+  c_step trusted-traefik c_trust_traefik || true
+  c_step sso-password c_sso_password || true
+  c_step install-apps c_install_apps || true
+  c_step record c_record || true
+  c_step gif c_gif || true
+  local sane=0
+  c_sanitize || sane=1
+  c_manifest
+  if [[ "$C_FAILED" == 0 && "$sane" == 0 ]]; then
+    rm -f "$OUT/UNSANITIZED"
+    echo "CAPTURE: PASS ($OUT)$(is_dry && echo ' — dry run, not evidence of a capture')"
+    return 0
+  fi
+  echo "CAPTURE: FAIL ($OUT is marked UNSANITIZED)"
+  return 1
+}
+
+# Sourced (by the selftest): define everything, run nothing.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+main_rc=0
+capture_main "$@" || main_rc=$?
+case "$main_rc" in 0) exit 0 ;; 2) exit 2 ;; 3) exit 3 ;; *) exit 1 ;; esac

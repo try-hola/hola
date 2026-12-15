@@ -5,6 +5,8 @@ system as it is implemented today. For day-2 operations (install, backup,
 restart recovery, troubleshooting) see [OPERATIONS.md](OPERATIONS.md). For the
 authentication decision record see
 [adr/0001-authentication.md](adr/0001-authentication.md).
+For a one-picture summary of this document, see the
+[architecture diagram](architecture-diagram.md).
 
 > Status legend used throughout Hola docs:
 > **Implemented** — works today · **Optional** — supported integration, off by

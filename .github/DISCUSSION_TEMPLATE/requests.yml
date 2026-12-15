@@ -1,0 +1,37 @@
+title: "[Request] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suggest something for Hola itself, or an app for the catalog. Upvote an existing request
+        instead of opening a duplicate. A maintainer turns an accepted request into an issue.
+
+        **Security vulnerability? Stop.** Do not post it here: discussions are public. Follow
+        [SECURITY.md](https://github.com/try-hola/hola/blob/main/SECURITY.md).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of request is this?
+      options:
+        - A change to Hola (dashboard, CLI, server)
+        - A new catalog app
+        - A change to an existing catalog app
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to do?
+      description: Describe the goal, not only the feature. What makes it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: app
+    attributes:
+      label: For an app request
+      description: The upstream project, its container image, and whether it supports OIDC, LDAP or neither.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds or alternatives you considered

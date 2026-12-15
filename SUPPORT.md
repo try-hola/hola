@@ -7,7 +7,7 @@ guaranteed response times.
 |---|---|
 | Install Hola for the first time | [Quickstart](docs/quickstart.md), then [Getting started](docs/GETTING_STARTED.md) |
 | Update, back up, restore, uninstall | [Operator handbook](docs/operator-handbook.md) |
-| Ask a question or discuss an idea | [GitHub Discussions](https://github.com/try-hola/hola/discussions) |
+| Ask a question, request a feature or an app, or show your setup | [GitHub Discussions](https://github.com/try-hola/hola/discussions): **Help**, **Requests** or **Showcase** ([which category for what](docs/community/discussions.md)) |
 | Report a bug | [Open an issue](https://github.com/try-hola/hola/issues/new/choose) |
 | Report a problem with a catalog app | The [catalog repository](https://github.com/try-hola/apps/issues) |
 | Report a security vulnerability | **Not a public issue.** See [SECURITY.md](SECURITY.md) |
@@ -28,6 +28,10 @@ it:
 ```bash
 hola doctor --export hola-support.json
 ```
+
+No Discord or other chat account is needed: everything happens on GitHub. The rules for
+taking part, and how moderation works, are in the
+[community guidelines](docs/community/guidelines.md).
 
 ## Which versions are supported
 

@@ -1,0 +1,29 @@
+title: "[Showcase] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show your setup, an app you packaged, or a write-up.
+
+        Remove your domain, IP addresses, names, keys and tokens from text **and** screenshots
+        before you post. A vulnerability is never a showcase: follow
+        [SECURITY.md](https://github.com/try-hola/hola/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What are you showing?
+      description: What you built or set up, and what it is for.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Hardware, apps, links to a repository or write-up, screenshots.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before posting
+      options:
+        - label: I removed private data (domains, IP addresses, names, keys, tokens) from the text and the images.
+          required: true

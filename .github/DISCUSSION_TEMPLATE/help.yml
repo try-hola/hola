@@ -1,0 +1,65 @@
+title: "[Help] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask a question about installing, running or upgrading Hola. Mark the reply that solves it.
+
+        **Security vulnerability? Stop.** Do not post it here: discussions are public. Follow
+        [SECURITY.md](https://github.com/try-hola/hola/blob/main/SECURITY.md).
+
+        Before you paste logs or screenshots, replace your domain, IP addresses, names, keys and
+        tokens with placeholders such as `hola.example` and `192.0.2.10`. See the
+        [community guidelines](https://github.com/try-hola/hola/blob/main/docs/community/guidelines.md).
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do, and what happened?
+      description: The command or page, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Hola version
+      description: The output of `hola --version`, or the release tag you installed.
+      placeholder: cli-v0.10.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install Hola?
+      options:
+        - hola bootstrap (CLI installer)
+        - install.sh on the host (from source)
+        - Development checkout
+        - Other or not sure
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: OS, CPU architecture and Docker version of the server host.
+      placeholder: Ubuntu 24.04, x86_64, Docker 27
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: Include what `hola doctor --host user@your-host` reported, if you ran it.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output (redacted)
+      description: Paste the smallest useful excerpt. Remove domains, addresses, names, keys and tokens first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before posting
+      options:
+        - label: I searched existing discussions and issues.
+          required: true
+        - label: I removed private data (domains, IP addresses, names, keys, tokens) from what I pasted.
+          required: true

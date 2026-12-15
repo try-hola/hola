@@ -13,7 +13,8 @@
     "workflows": "bun src/workflows/cli.ts",
     "artifacts": "bun src/artifacts/cli.ts",
     "trusted-root": "bun src/trusted-root/cli.ts",
-    "docs": "bun src/docs/cli.ts"
+    "docs": "bun src/docs/cli.ts",
+    "launch": "bun src/launch/cli.ts"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

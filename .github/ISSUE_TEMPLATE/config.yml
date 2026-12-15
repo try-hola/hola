@@ -1,11 +1,14 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Question or discussion
+  - name: Question, request or showcase
     url: https://github.com/try-hola/hola/discussions
-    about: Ask questions and discuss ideas with the community.
+    about: Ask for help, request a feature or an app, or show your setup in GitHub Discussions (no chat account needed).
   - name: Security vulnerability
     url: https://github.com/try-hola/hola/blob/main/SECURITY.md
     about: How to report security issues privately. Do not put vulnerability details in a public issue.
   - name: Getting help
     url: https://github.com/try-hola/hola/blob/main/SUPPORT.md
     about: Where to ask questions, and what to include when you report a bug.
+  - name: Community guidelines
+    url: https://github.com/try-hola/hola/blob/main/docs/community/guidelines.md
+    about: How to ask for help, make a request, and keep private data and vulnerabilities out of public posts.
