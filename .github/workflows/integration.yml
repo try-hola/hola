@@ -21,12 +21,13 @@ jobs:
           docker network create diagnet2
           docker run -d --name d1 --network diagnet alpine:3.20 sleep 600
           docker run -d --name d2 --network diagnet2 alpine:3.20 sleep 600
-          docker run -d --name w --network diagnet traefik/whoami:v1.11.0
-          docker exec w getent hosts d1; echo "exec-in-whoami rc=$?"
-          time docker run --rm --network container:d1 alpine:3.20 sh -c 'cat /etc/resolv.conf; timeout 2 getent hosts d1; echo rc=$?'
-          time docker run --rm --network container:w alpine:3.20 sh -c 'cat /etc/resolv.conf; timeout 2 getent hosts d1; echo rc=$?; timeout 2 getent hosts d2; echo rc=$?'
-          time docker run --rm --network container:w alpine:3.20 timeout 2 getent hosts nosuchname; echo rc=$?
-          time docker run --rm --network container:nosuch alpine:3.20 timeout 2 getent hosts d1; echo rc=$?
-          time (for i in 1 2 3 4 5 6 7 8; do docker run --rm --network container:d1 alpine:3.20 timeout 2 getent hosts d1 >/dev/null & done; wait)
-          docker exec d1 timeout 2 sh -c 'exit 7'; echo rc=$?
-          docker rm -f d1 d2 w
+          docker run -d --name whoami1 --network diagnet traefik/whoami:v1.11.0
+          docker exec d1 cat /etc/resolv.conf
+          time docker exec d1 getent hosts nosuchname; echo "exec rc=$?"
+          docker exec whoami1 getent hosts d1; echo "exec-in-whoami rc=$?"
+          time docker run --rm --network container:whoami1 alpine:3.20 sh -c 'cat /etc/resolv.conf; timeout 2 getent hosts d1; echo rc=$?'
+          time docker run --rm --network container:whoami1 alpine:3.20 timeout 2 getent hosts nosuchname; echo "noinit rc=$?"
+          time docker run --rm --init --network container:whoami1 alpine:3.20 timeout 2 getent hosts nosuchname; echo "init rc=$?"
+          time docker run --rm --init --network container:whoami1 alpine:3.20 timeout 2 getent hosts d2; echo "init d2 rc=$?"
+          time docker run --rm --init --network container:whoami1 alpine:3.20 timeout 2 getent hosts d1; echo "init d1 rc=$?"
+          docker rm -f d1 d2 whoami1
