@@ -502,6 +502,105 @@ describe('Changing profiles on an installed app (#702)', () => {
     expect((await sys.deployments.getProfiles(id)).selected).toEqual(['elasticsearch']);
   });
 
+  /**
+   * Hold the deployment's lifecycle lock, as another job would, and let ONE
+   * advisory busy check through: the race #712 is about, where the request
+   * sees an idle deployment and its job then waits for the lock.
+   */
+  function holdLockPastBusyCheck(sys: ReturnType<typeof makeSystem>, id: string) {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const held = sys.jobs.runExclusive(id, () => gate);
+    const busy = sys.jobs.isDeploymentBusy.bind(sys.jobs);
+    sys.jobs.isDeploymentBusy = (d: string) => {
+      sys.jobs.isDeploymentBusy = busy;
+      return d === id ? false : busy(d);
+    };
+    return async () => {
+      release();
+      await held;
+    };
+  }
+
+  const SAVED_ON_STOP = 'The Compose profile change is saved; the app was stopped after it was queued, so it applies the next time the app starts.';
+
+  test('a stop accepted while the change waits for the lock: the job saves it, starts nothing, and completes (#712)', async () => {
+    const sys = makeSystem();
+    const id = await install(sys, ['elasticsearch']);
+    const releaseLock = holdLockPastBusyCheck(sys, id);
+
+    const res = await sys.deployments.setProfiles(id, { profiles: ['metrics'] });
+    expect(res.jobId).toBeDefined();
+    const stop = await sys.deployments.executeAction(id, { action: 'stop' });
+    sys.docker.composeCalls.length = 0;
+    sys.docker.removalCalls.length = 0;
+    await releaseLock();
+
+    expect((await waitForJob(sys.jobs, res.jobId!)).status).toBe('completed');
+    expect((await waitForJob(sys.jobs, stop.jobId!)).status).toBe('completed');
+    // The profile job ran no pull, no removal and no `up`; only the stop's `down` ran.
+    expect(sys.docker.composeCalls.map((c) => c.command)).toEqual(['down']);
+    expect(sys.docker.removalCalls).toEqual([]);
+    expect((await sys.deployments.getDeployment(id)).status).toBe('stopped');
+    const stored = JSON.parse(await sys.storage.readFileAsString(`deployments/${id}/metadata.json`));
+    expect(stored.selectedProfiles).toEqual(['metrics']);
+    const log = deploymentLog(sys, id);
+    expect(log).toContain(SAVED_ON_STOP);
+    expect(log).not.toContain('Applying Compose profiles: metrics.');
+
+    // The next start brings up the saved set.
+    const start = await sys.deployments.executeAction(id, { action: 'start' });
+    expect((await waitForJob(sys.jobs, start.jobId!)).status).toBe('completed');
+    expect(sys.docker.composeCalls.filter((c) => c.command === 'up').map((c) => c.profiles)).toEqual([['metrics']]);
+  });
+
+  test('a stop accepted and run before the change job is even created: the job still does not restart the app (#712)', async () => {
+    const sys = makeSystem();
+    const id = await install(sys, ['elasticsearch']);
+    // The stop lands after the request's checks and before its job exists.
+    const createJob = sys.jobs.createJob.bind(sys.jobs);
+    let stopJobId: string | undefined;
+    sys.jobs.createJob = async (params) => {
+      if (params.payload?.action === 'profiles' && !stopJobId) {
+        const stop = await sys.deployments.executeAction(id, { action: 'stop' });
+        stopJobId = stop.jobId;
+        expect((await waitForJob(sys.jobs, stop.jobId!)).status).toBe('completed');
+        sys.docker.composeCalls.length = 0;
+        sys.docker.removalCalls.length = 0;
+      }
+      return createJob(params);
+    };
+
+    const res = await sys.deployments.setProfiles(id, { profiles: ['metrics'] });
+    expect(stopJobId).toBeDefined();
+    expect((await waitForJob(sys.jobs, res.jobId!)).status).toBe('completed');
+
+    expect(sys.docker.composeCalls).toEqual([]);
+    expect(sys.docker.removalCalls).toEqual([]);
+    expect((await sys.deployments.getDeployment(id)).status).toBe('stopped');
+    expect((await sys.deployments.getProfiles(id)).selected).toEqual(['metrics']);
+    expect(deploymentLog(sys, id)).toContain(SAVED_ON_STOP);
+  });
+
+  test('a start accepted after that stop: the change applies, since the app is starting again (#712)', async () => {
+    const sys = makeSystem();
+    const id = await install(sys, ['elasticsearch']);
+    const releaseLock = holdLockPastBusyCheck(sys, id);
+
+    const res = await sys.deployments.setProfiles(id, { profiles: ['metrics'] });
+    const stop = await sys.deployments.executeAction(id, { action: 'stop' });
+    const start = await sys.deployments.executeAction(id, { action: 'start' });
+    sys.docker.composeCalls.length = 0;
+    await releaseLock();
+
+    expect((await waitForJob(sys.jobs, res.jobId!)).status).toBe('completed');
+    expect((await waitForJob(sys.jobs, stop.jobId!)).status).toBe('completed');
+    expect((await waitForJob(sys.jobs, start.jobId!)).status).toBe('completed');
+    expect(sys.docker.composeCalls.map((c) => c.command)).toEqual(['pull', 'up', 'down', 'pull', 'up']);
+    expect((await sys.deployments.getDeployment(id)).status).toBe('running');
+    expect(deploymentLog(sys, id)).not.toContain(SAVED_ON_STOP);
+  });
+
   test('every compose call of an install carries the declared profiles for HOLA_PROFILE_*', async () => {
     const sys = makeSystem();
     const id = await install(sys, ['metrics']);

@@ -211,6 +211,42 @@ const CONTRACT_BACKUP_PREPARE_ACTION = 'contract-backup-prepare';
 const PROFILES_ACTION = 'profiles';
 
 /**
+ * Why a lifecycle job that only re-applies something to a RUNNING app was
+ * queued (#712). None of these is an operator asking for the app to run:
+ *
+ *  - `profiles`, `tailscale-ingress`, `grants`: a configuration change, saved
+ *    before its job is queued, and saved WITHOUT a job on an app that is
+ *    already stopped (it applies at the next start);
+ *  - `isolation-migration`: the boot-time restart that moves a running app
+ *    onto its own networks, which every start also does (`planLegacyMove`);
+ *  - `boot-heal`: the boot-time restart of a running app found unhealthy.
+ *
+ * So when the app was stopped after such a job was queued, the job must not
+ * run `up`: that would undo the operator's stop. A `restart` job carries the
+ * reason as `payload.restartFor`; the profile job is told apart by its action.
+ */
+type DeferrableReason = 'profiles' | 'tailscale-ingress' | 'grants' | 'isolation-migration' | 'boot-heal';
+type RestartReason = Exclude<DeferrableReason, 'profiles'>;
+
+const RESTART_REASONS: readonly RestartReason[] = ['tailscale-ingress', 'grants', 'isolation-migration', 'boot-heal'];
+
+/** The deployment-log line of a job that found its app stopped and did not start it. */
+const DEFERRED_ON_STOP_MESSAGES: Record<DeferrableReason, string> = {
+  profiles: 'The Compose profile change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  'tailscale-ingress': 'The private ingress change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  grants: 'The grant change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  'isolation-migration': 'The network isolation move was not run: the app was stopped after it was queued. It applies the next time the app starts.',
+  'boot-heal': 'The boot health restart was not run: the app was stopped after it was queued.',
+};
+
+/** The {@link DeferrableReason} of a lifecycle job, if it has one. */
+function deferrableReasonOf(action: string, payload: Record<string, unknown>): DeferrableReason | undefined {
+  if (action === PROFILES_ACTION) return 'profiles';
+  if (action !== 'restart') return undefined;
+  return RESTART_REASONS.find((r) => r === payload.restartFor);
+}
+
+/**
  * One `backup@1` participation, flattened onto the deployment it belongs to
  * (spec 004). The unit the broker's runner and the pre-upgrade snapshot both
  * operate on — an app with two participations contributes two of these.
@@ -1035,6 +1071,15 @@ function paginateHistory(
   }));
 
   return { items, page, limit, total: jobs.length };
+}
+
+/**
+ * Whether the record reads `stopped` NOW. A call rather than an inline
+ * comparison so a re-read after an `await` is not narrowed away by a check
+ * made before it: a stop can be accepted in between (#712).
+ */
+function isStopped(deployment: EnhancedDeploymentDetail): boolean {
+  return deployment.status === 'stopped';
 }
 
 /** Apply a lifecycle action's effect to the in-memory deployment record. */
@@ -2603,7 +2648,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // a revoked privilege would keep running indefinitely. Jobs serialize per
     // deployment, so this restart runs after the one in flight.
     if (deployment.status === 'stopped' || !deployment.currentReleaseId) return { deploymentId: deployment.id };
-    const { jobId } = await this.executeAction(deployment.id, { action: 'restart' });
+    const { jobId } = await this.queueAction(deployment, 'restart', 'grants');
     return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}) };
   }
 
@@ -3053,22 +3098,38 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     await this.ensureLoaded();
     const deployment = this.requireDeployment(deploymentId);
 
-    this.logger.info('Executing deployment action', { deploymentId, action: request.action });
+    return this.queueAction(deployment, request.action);
+  }
+
+  /**
+   * Queue a lifecycle job for `action` and apply its effect to the record.
+   * `restartFor` marks a `restart` the platform queued to re-apply something
+   * to a running app (#712), so the job can tell it from an operator's restart.
+   */
+  protected async queueAction(
+    deployment: EnhancedDeploymentDetail,
+    action: PostDeploymentActionRequest['action'],
+    restartFor?: RestartReason,
+  ): Promise<PostDeploymentActionResponse> {
+    const deploymentId = deployment.id;
+    this.logger.info('Executing deployment action', { deploymentId, action });
 
     try {
       const job = await this.jobService.createJob({
-        type: mapActionToJobType(request.action),
+        type: mapActionToJobType(action),
         deploymentId,
-        payload: { action: request.action },
+        payload: { action, ...(restartFor ? { restartFor } : {}) },
       });
 
-      applyActionStatus(deployment, request.action);
+      // A stop accepted while this job was being created is not overwritten:
+      // the job finds the app stopped and does not start it (#712).
+      if (!(restartFor && isStopped(deployment))) applyActionStatus(deployment, action);
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
 
       return { ok: true, jobId: job.id };
     } catch (error) {
-      this.logger.error('Failed to execute deployment action', error as Error, { deploymentId, action: request.action });
+      this.logger.error('Failed to execute deployment action', error as Error, { deploymentId, action });
       throw error;
     }
   }
@@ -4858,7 +4919,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         payload: { action: PROFILES_ACTION, previousProfiles: previous, selectedProfiles: plan.selected },
       });
       jobId = job.id;
-      applyActionStatus(deployment, 'restart');
+      // A stop accepted while the job was being created is not overwritten:
+      // the job finds the app stopped and only keeps the saved change (#712).
+      if (!isStopped(deployment)) applyActionStatus(deployment, 'restart');
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
     }
@@ -5320,7 +5383,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     let jobId: string | undefined;
     if (deployment.status === 'running') {
-      ({ jobId } = await this.executeAction(deploymentId, { action: 'restart' }));
+      ({ jobId } = await this.queueAction(deployment, 'restart', 'tailscale-ingress'));
     } else {
       warnings.push('The app is not running; private ingress takes effect the next time it starts.');
       // Saved only: no job will run. Keep the routing map agreeing with the
@@ -5399,7 +5462,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await this.persistDeployment(deployment);
         this.tsInvalidate(deploymentId);
       }
-      const { jobId } = await this.executeAction(deploymentId, { action: 'restart' });
+      const { jobId } = await this.queueAction(deployment, 'restart', 'tailscale-ingress');
       return { ok: true, jobId, removal: { nodeName: setting.nodeName, signedOut: null, message: this.tsRemovalMessage(setting.nodeName, null) } };
     }
 
@@ -5411,34 +5474,52 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // still signed in and still serving the Service. When it is genuinely gone
     // (a stopped app), the device cannot be signed out; clean up locally.
     return this.jobService.runExclusive(deploymentId, async () => {
-      let signedOut = false;
-      if (await this.tsCompanionRunning(deploymentId)) {
-        signedOut = await this.tsOffboard(deploymentId, setting);
-        const rm = await this.dockerService.composeRemoveService(
-          this.runtimeDir(deploymentId), this.projectName(deploymentId), TAILSCALE_SERVICE, await this.composeProfiles(deploymentId),
-        );
-        if (!rm.success) {
-          this.tsInvalidate(deploymentId);
-          throw new ServiceError(
-            'Could not remove the private-ingress companion container, so private ingress was left in place rather than half-removed. Retry, or stop the app and retry.',
-          );
-        }
-      }
-      await this.tsRemoveLocalState(deploymentId);
-      delete deployment.tailscaleIngress;
-      deployment.lastUpdated = new Date().toISOString();
-      this.deployments.set(deploymentId, deployment);
-      await this.persistDeployment(deployment);
-      // No job runs for a stopped app, so the route a `tailscale-only` setting
-      // withheld is restored here (#596): disabling never leaves the app without a way in.
-      if (setting.exposure === 'tailscale-only' && deployment.currentReleaseId) {
-        await this.routingService.activateRoute(this.routingRuleFor(deployment));
-      }
-      this.tsInvalidate(deploymentId);
-      const removal: TailscaleRemovalReport = { nodeName: setting.nodeName, signedOut, message: this.tsRemovalMessage(setting.nodeName, signedOut) };
-      this.tsRemovalReports.set(deploymentId, removal);
+      const removal = await this.tsRemoveWhileNotRunning(deployment, setting);
       return { ok: true as const, removal };
     });
+  }
+
+  /**
+   * Remove private ingress from an app that is not running, under the
+   * per-deployment lock: the request on a stopped app, and a private-ingress
+   * job that found its app stopped (#712). A companion still running is signed
+   * out and removed first; then the local state and the setting go, and the
+   * route a `tailscale-only` setting withheld is restored. Throws, leaving the
+   * setting in place, when the companion cannot be removed.
+   */
+  private async tsRemoveWhileNotRunning(
+    deployment: EnhancedDeploymentDetail,
+    setting: TailscaleIngressSetting,
+  ): Promise<TailscaleRemovalReport> {
+    const deploymentId = deployment.id;
+    let signedOut = false;
+    if (await this.tsCompanionRunning(deploymentId)) {
+      signedOut = await this.tsOffboard(deploymentId, setting);
+      const rm = await this.dockerService.composeRemoveService(
+        this.runtimeDir(deploymentId), this.projectName(deploymentId), TAILSCALE_SERVICE, await this.composeProfiles(deploymentId),
+      );
+      if (!rm.success) {
+        this.tsInvalidate(deploymentId);
+        throw new ServiceError(
+          'Could not remove the private-ingress companion container, so private ingress was left in place rather than half-removed. Retry, or stop the app and retry.',
+        );
+      }
+    }
+    await this.tsRemoveLocalState(deploymentId);
+    this.tsPendingSignedOut.delete(deploymentId);
+    delete deployment.tailscaleIngress;
+    deployment.lastUpdated = new Date().toISOString();
+    this.deployments.set(deploymentId, deployment);
+    await this.persistDeployment(deployment);
+    // No job brings the app up, so the route a `tailscale-only` setting
+    // withheld is restored here (#596): disabling never leaves the app without a way in.
+    if (setting.exposure === 'tailscale-only' && deployment.currentReleaseId) {
+      await this.routingService.activateRoute(this.routingRuleFor(deployment));
+    }
+    this.tsInvalidate(deploymentId);
+    const removal: TailscaleRemovalReport = { nodeName: setting.nodeName, signedOut, message: this.tsRemovalMessage(setting.nodeName, signedOut) };
+    this.tsRemovalReports.set(deploymentId, removal);
+    return removal;
   }
 
   /** The volume, both networks and any held credential. Every step tolerates "already gone". */
@@ -6819,7 +6900,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.loggingService
         .logDeployment(id, 'warn', 'Boot health check: a service is unhealthy or crashed after startup; restarting the app once.')
         .catch(() => undefined);
-      await this.executeAction(id, { action: 'restart' });
+      await this.queueAction(this.requireDeployment(id), 'restart', 'boot-heal');
     }
     return targets;
   }
@@ -8541,6 +8622,64 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     await logBoth('info', 'Restore complete.');
   }
 
+  /**
+   * The start-of-job re-check of #712, run under the per-deployment lock.
+   * A job that only re-applies something to a running app
+   * ({@link DeferrableReason}) is queued after an advisory busy check, so an
+   * operator's stop can be accepted between the request and the job: before
+   * it (the stop job ran first) or after it (the stop job waits behind this
+   * one). Either way the record reads `stopped` now — accepting a stop sets it
+   * at once — and running `up` would undo the stop. The job then does what
+   * the request does on an app that was already stopped: the change stays
+   * saved, nothing is started, and the job completes. `error` and `degraded`
+   * are not stopped: as in the requests, the change applies to them at once.
+   * A start accepted after the stop reads `installing`, so the job applies.
+   * Returns whether the job is done.
+   */
+  private async deferOnStoppedApp(
+    deployment: EnhancedDeploymentDetail,
+    action: string,
+    payload: Record<string, unknown>,
+    log: (level: 'info' | 'warn', message: string) => Promise<void>,
+  ): Promise<boolean> {
+    const reason = deferrableReasonOf(action, payload);
+    if (!reason || deployment.status !== 'stopped') return false;
+    if (reason === 'tailscale-ingress') await this.tsSettleOnStoppedApp(deployment, log);
+    await log('info', DEFERRED_ON_STOP_MESSAGES[reason]);
+    return true;
+  }
+
+  /**
+   * What a private-ingress request does on an app that is not running, done
+   * by a private-ingress job that found its app stopped (#712). A removal is
+   * finished now ({@link tsRemoveWhileNotRunning}): the companion the stop has
+   * not yet taken down is signed out first, which a `down` would not do. A
+   * removal that fails is left pending, for the next start to finish
+   * (`tsBeforeUp`). Otherwise the routing map is made to agree with the saved
+   * setting, as `setTailscaleIngress` does for a stopped app.
+   */
+  private async tsSettleOnStoppedApp(
+    deployment: EnhancedDeploymentDetail,
+    log: (level: 'info' | 'warn', message: string) => Promise<void>,
+  ): Promise<void> {
+    const setting = deployment.tailscaleIngress;
+    if (setting?.removalPending) {
+      try {
+        const removal = await this.tsRemoveWhileNotRunning(deployment, setting);
+        await log('info', `Private ingress disabled. ${removal.message}`);
+      } catch (error) {
+        this.logger.warn('Could not finish the private-ingress removal on a stopped app', {
+          deploymentId: deployment.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        await log('warn', 'Could not remove the private-ingress companion now; the removal finishes the next time the app starts.');
+      }
+      return;
+    }
+    if (deployment.currentReleaseId) await this.routingService.activateRoute(this.routingRuleFor(deployment));
+    this.tsInvalidate(deployment.id);
+  }
+
   private jobTypeToAction(type: Job['type']): string {
     switch (type) {
       case 'stop': return 'stop';
@@ -8596,6 +8735,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await logBoth('error', refusal);
       throw new Error(refusal);
     }
+
+    if (await this.deferOnStoppedApp(deployment, action, ctx.payload, logBoth)) return true;
 
     await logBoth('info', `Starting deployment action: ${action}`);
     await ctx.setProgress(10);
@@ -9049,7 +9190,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
       if (!needsMove) continue;
       try {
-        await this.executeAction(deployment.id, { action: 'restart' });
+        await this.queueAction(deployment, 'restart', 'isolation-migration');
         this.logger.info('Queued a restart to apply the network isolation mode', { deploymentId: deployment.id, mode: this.isolation.mode });
       } catch (error) {
         this.logger.warn('Could not queue the isolation migration restart', { deploymentId: deployment.id, error: error instanceof Error ? error.message : String(error) });
