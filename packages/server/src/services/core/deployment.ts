@@ -58,6 +58,12 @@ import type {
   RestoreRequestForProvider,
   RestoreChoice,
   RollbackTarget,
+  ElevatedPermissionType,
+  LegacyElevatedGrants,
+  GrantDelta,
+  GrantHistoryEntry,
+  AddDeploymentGrantsRequest,
+  DeploymentGrantChangeResponse,
 } from '@hola/shared';
 import {
   TAILSCALE_SERVICE,
@@ -88,7 +94,7 @@ import {
   type TailscaleSetting,
   type TailscaleTarget,
 } from './tailscale-ingress';
-import { checkUpgradePath, compareVersions, isNewerVersion, slugifySubdomain, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, type InstanceReason } from '@hola/shared';
+import { checkUpgradePath, compareVersions, isNewerVersion, slugifySubdomain, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, elevatedGrantId, type InstanceReason } from '@hola/shared';
 import {
   isEligibleCandidate,
   checkCandidateStillEligible,
@@ -104,7 +110,8 @@ import {
 } from './restore-candidates';
 import { RestoreBrokerStateStore, restoreRequestTimeoutMs, type RestoreRequestRecord } from './restore-broker-state';
 import { RestoreIndexStore } from './restore-index';
-import { requestsPrivilegeEscalation } from './manifest-security';
+import { applyUpgradeGrants, computeGrantDelta, LEGACY_APPS_DATA_GRANT, unansweredAdded, unknownAnswers, type TargetDeclaration } from './grant-lifecycle';
+import { declaredElevatedGrants, elevatedGrantRecords, heldElevated, missingElevatedConsents, unknownElevatedConsents, assertElevatedGranted, privilegedServices, ElevatedGrantMissingError } from './elevated-grants';
 import { resolveContainedDir, isStrictlyInside } from './path-containment';
 import { getHolaVersion } from './system-monitoring';
 import { validateParams } from '@hola/shared/param-validate';
@@ -145,6 +152,7 @@ import {
   grantKindsFor,
   resolveGrantKinds,
   missingGrantConsents,
+  providerGrantsFor,
   backupParticipations,
   isDatabaseImage,
   judgeBackupCoverage,
@@ -295,6 +303,8 @@ const INSTALL_ENV_ROOT_DIR = INSTALL_MARKERS_DIR;
 const INSTALL_ENV_DIR_MODE = 0o700;
 const INSTANCE_RECORD_FILE = 'instance.json';
 const ENV_RECORD_FILE = 'env.json';
+/** One-shot fence for the spec 012 legacy elevated-permission migration. */
+const LEGACY_ELEVATED_MIGRATION_FILE = 'legacy-elevated-migration.json';
 const INSTANCE_RECORD_SCHEMA = 1;
 const ENV_RECORD_SCHEMA = 1;
 
@@ -447,6 +457,16 @@ export interface PromoteRequest {
    * `upgrade.preUpgradeBackup: "required"`; this opts in otherwise.
    */
   snapshot?: boolean;
+  /**
+   * Answers to the upgrade's added grants (spec 012, US3): provider refs and
+   * elevated ids consented to or declined. Every added grant must be answered.
+   */
+  grants?: string[];
+  declinedGrants?: string[];
+  elevatedConsents?: string[];
+  declinedElevated?: string[];
+  /** Who answered (recorded in the consent history). */
+  principal?: string;
 }
 
 /** Per-deployment pre-upgrade snapshot record (#284 Phase 1), stored under
@@ -533,6 +553,10 @@ export interface DeploymentService extends HealthCheckable {
   createFromDraft(request: CreateDeploymentFromDraftRequest): Promise<CreateDeploymentFromDraftResponse>;
   /** Stage a new release from a finalized draft onto an existing deployment and activate it. */
   promote(deploymentId: string, request: PromoteRequest): Promise<CreateDeploymentFromDraftResponse>;
+  /** Grant declared-but-not-held provider roles / elevated permissions (spec 012, FR-034); re-applies a running deployment. */
+  addGrants(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse>;
+  /** Revoke one held grant (spec 012, FR-034); re-applies a running deployment. */
+  revokeGrant(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse>;
   /** The active release's carry-forward config (app env incl. secrets + system overrides), for an upgrade. */
   getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
   /** The active release's full config (typed appEnv rows, spec intact, + system
@@ -782,6 +806,8 @@ function toDetailResponse(d: EnhancedDeploymentDetail): GetDeploymentResponse {
     ...(d.lineageId ? { lineageId: d.lineageId } : {}),
     ...(d.restoreFrom ? { restoreFrom: d.restoreFrom } : {}),
     ...(d.restoredAt ? { restoredAt: d.restoredAt } : {}),
+    // Append-only grant consent history (spec 012, FR-035).
+    ...(d.grantHistory?.length ? { grantHistory: d.grantHistory } : {}),
     // Private Tailscale ingress (spec 010): summary only, no exec on a detail read.
     ...(d.tailscaleIngress
       ? {
@@ -1765,6 +1791,37 @@ abstract class InMemoryDeploymentService implements DeploymentService {
           { code: 'GRANT_CONSENT_REQUIRED', contracts: ungranted },
         );
       }
+      // Elevated permissions (spec 012, US2): each declared `<type>:<service>`
+      // needs its own recorded consent, exactly like a provider grant — the
+      // wizard's escalation checkbox used to be the only consent, and it was
+      // never sent. Refused up front, before any state exists.
+      const declaredElevated = declaredElevatedGrants(artifacts?.manifest.security, artifacts?.manifest.ingressService ?? app);
+      const elevatedConsents = request.elevatedConsents ?? [];
+      const unknownElevated = unknownElevatedConsents(declaredElevated, elevatedConsents);
+      if (unknownElevated.length > 0) {
+        throw new ValidationError(
+          `'${app}' does not declare ${unknownElevated.join(', ')}; consent can only answer what the manifest asks for.`,
+          { code: 'ELEVATED_CONSENT_UNKNOWN', elevated: unknownElevated },
+        );
+      }
+      const unconsentedElevated = missingElevatedConsents(declaredElevated, elevatedConsents);
+      if (unconsentedElevated.length > 0) {
+        throw new ValidationError(
+          `'${app}' requires consent for elevated container permissions: ${unconsentedElevated.join(', ')}. ` +
+            `Review the host impact and approve it in the install wizard, or pass --accept-elevated ${unconsentedElevated.join(' --accept-elevated ')} (CLI).`,
+          {
+            code: 'ELEVATED_CONSENT_REQUIRED',
+            elevated: declaredElevated.filter((d) => unconsentedElevated.includes(d.id)),
+          },
+        );
+      }
+      const installer = request.installedBy?.email ?? request.installedBy?.username;
+      const grantedElevated = elevatedGrantRecords(declaredElevated, elevatedConsents, {
+        at: now,
+        by: installer,
+        releaseId,
+      });
+
       // What this install actually holds: declared ∩ consented. Consent answers a
       // declaration, so it can never widen what the manifest asked for.
       const grantedContracts = resolveGrantedContracts(artifacts?.manifest.provides, request.grants);
@@ -1850,6 +1907,31 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         // refs but no privileges is unambiguously pre-#496 and the backfill in
         // `readRecordedGrantPrivileges` can key on exactly that.
         ...(grantedPrivileges.length ? { grantedPrivileges } : {}),
+        // Elevated container permissions consented to at install (spec 012),
+        // and the append-only record of every consent decision made here.
+        ...(grantedElevated.length ? { grantedElevated } : {}),
+        ...(grantedContracts.length || grantedElevated.length
+          ? {
+              grantHistory: [
+                ...grantedContracts.map((grant) => ({
+                  at: now,
+                  action: 'consented' as const,
+                  grant,
+                  kinds: grantKindsFor([grant], this.contractTable),
+                  releaseId,
+                  ...(installer ? { principal: installer } : {}),
+                })),
+                ...grantedElevated.map((g) => ({
+                  at: now,
+                  action: 'consented' as const,
+                  grant: g.id,
+                  kinds: [g.type],
+                  releaseId,
+                  ...(installer ? { principal: installer } : {}),
+                })),
+              ],
+            }
+          : {}),
         // Release channel this deployment follows (#428); always written for a
         // new record (read as `stable` for pre-feature records with none).
         channel,
@@ -1957,6 +2039,28 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // HOLA_AUTH_MODE=none) fails up front instead of in the deploy job.
     this.assertAuthProvisionable(artifacts?.manifest.auth, app);
 
+    // Grant delta (spec 012, US3, #531): what this upgrade carries, adds and
+    // drops. An added grant must be answered — consented or declined — before
+    // anything is staged; nothing is silently gained or lost.
+    const target = { provides: artifacts?.manifest.provides, security: artifacts?.manifest.security, ingressService: artifacts?.manifest.ingressService ?? app };
+    const grantDelta = computeGrantDelta(deployment, target);
+    const unknown = unknownAnswers(grantDelta, request);
+    if (unknown.length > 0) {
+      throw new ValidationError(`This upgrade does not add ${unknown.join(', ')}; an answer can only address a grant the upgrade adds.`, {
+        code: 'GRANT_ANSWER_UNKNOWN',
+        grants: unknown,
+        delta: grantDelta,
+      });
+    }
+    const unanswered = unansweredAdded(grantDelta, request);
+    if (unanswered.length > 0) {
+      throw new ConflictError(
+        `Upgrading ${deploymentId} adds privileges that need an answer: ${unanswered.map((g) => g.id).join(', ')}. ` +
+          `Consent or decline each one (wizard, or --grant/--decline-grant/--accept-elevated/--decline-elevated on the CLI).`,
+        { code: 'GRANT_CONSENT_REQUIRED', delta: grantDelta, unanswered },
+      );
+    }
+
     this.releases.set(releaseId, release);
 
     await this.ensureLayout(deploymentId);
@@ -2006,6 +2110,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // Atomically switch the active release to the new one.
     await this.promoteRelease(deploymentId, releaseId);
 
+    // Record the answered delta on the install (spec 012, US3) — after the
+    // switch, so a promote that fails earlier leaves the grants untouched.
+    await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
+
     // Sync the deployment's catalog-derived display fields to the promoted
     // release (see `syncReleaseDisplayFields`).
     await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
@@ -2013,6 +2121,195 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     const jobId = await this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart);
 
     return { deploymentId, releaseId, jobId };
+  }
+
+  /** Apply an answered upgrade grant delta to the install record and append it to history. */
+  private async recordUpgradeGrants(
+    deploymentId: string,
+    target: TargetDeclaration,
+    delta: GrantDelta,
+    answers: PromoteRequest,
+    releaseId: string,
+  ): Promise<void> {
+    const deployment = this.requireDeployment(deploymentId);
+    if (!delta.carried.length && !delta.added.length && !delta.removed.length) return;
+    const applied = applyUpgradeGrants(deployment, target, delta, answers, { at: new Date().toISOString(), principal: answers.principal, releaseId });
+    if (applied.grantedContracts.length) {
+      deployment.grantedContracts = applied.grantedContracts;
+      deployment.grantedPrivileges = grantKindsFor(applied.grantedContracts, this.contractTable);
+    } else {
+      delete deployment.grantedContracts;
+      delete deployment.grantedPrivileges;
+    }
+    // The legacy apps-data stamp never survives an upgrade (FR-033): it was
+    // either answered as the backup role, declined, or is no longer asked for.
+    delete deployment.legacyGrantedPrivileges;
+    if (applied.grantedElevated.length) deployment.grantedElevated = applied.grantedElevated;
+    else delete deployment.grantedElevated;
+    deployment.grantHistory = [...(deployment.grantHistory ?? []), ...applied.history];
+    this.deployments.set(deploymentId, deployment);
+    await this.persistDeployment(deployment);
+  }
+
+  /**
+   * The active release's grant-relevant declaration: provider roles, elevated
+   * permissions and the ingress service. Base: none (no releases on disk);
+   * RealDeploymentService reads the active manifest.
+   */
+  protected async readActiveDeclaration(deployment: EnhancedDeploymentDetail): Promise<TargetDeclaration | undefined> {
+    void deployment;
+    return undefined;
+  }
+
+  /**
+   * Grant provider roles and/or elevated permissions the active release
+   * declares but the deployment does not hold (spec 012, FR-034). Each grant is
+   * recorded in history; a running deployment is re-applied by a queued restart.
+   * Refuses (400 `GRANT_NOT_DECLARED`) anything the release does not declare —
+   * consent answers a declaration, it never creates one.
+   */
+  async addGrants(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse> {
+    await this.ensureLoaded();
+    const deployment = this.requireDeployment(deploymentId);
+    const target = await this.readActiveDeclaration(deployment);
+    const grants = [...new Set(request.grants ?? [])];
+    const elevated = [...new Set(request.elevatedConsents ?? [])];
+    if (grants.length === 0 && elevated.length === 0) {
+      throw new ValidationError('Name at least one grant (grants) or elevated permission (elevatedConsents) to grant.', { code: 'GRANT_NOT_DECLARED' });
+    }
+    if (!target) {
+      throw new ValidationError(`Deployment ${deploymentId} has no readable active release; nothing can be granted.`, { code: 'GRANT_NOT_DECLARED' });
+    }
+    const declaredRefs = new Set(providerGrantsFor(target.provides).map((g) => g.ref));
+    const declaredElevated = declaredElevatedGrants(target.security, target.ingressService);
+    const notDeclared = [
+      ...grants.filter((g) => !declaredRefs.has(g)),
+      ...unknownElevatedConsents(declaredElevated, elevated),
+    ];
+    if (notDeclared.length > 0) {
+      throw new ValidationError(
+        `The active release of ${deploymentId} does not declare ${notDeclared.map((g) => `'${g}'`).join(', ')}; only a declared grant can be granted.`,
+        { code: 'GRANT_NOT_DECLARED', grants: notDeclared },
+      );
+    }
+
+    const at = new Date().toISOString();
+    const releaseId = deployment.currentReleaseId;
+    const history: GrantHistoryEntry[] = [];
+    const entry = (action: GrantHistoryEntry['action'], grant: string, kinds?: string[]): GrantHistoryEntry => ({
+      at,
+      action,
+      grant,
+      ...(kinds?.length ? { kinds } : {}),
+      ...(principal ? { principal } : {}),
+      ...(releaseId ? { releaseId } : {}),
+    });
+
+    const heldContracts = new Set(deployment.grantedContracts ?? []);
+    const newContracts = grants.filter((g) => !heldContracts.has(g));
+    for (const ref of newContracts) history.push(entry('consented', ref, grantKindsFor([ref], this.contractTable)));
+    if (newContracts.length) {
+      deployment.grantedContracts = [...heldContracts, ...newContracts];
+      deployment.grantedPrivileges = grantKindsFor(deployment.grantedContracts, this.contractTable);
+      // A consented backup role supersedes the self-declared legacy access (F06).
+      if (deployment.legacyGrantedPrivileges?.length) {
+        history.push(entry('dropped', LEGACY_APPS_DATA_GRANT, deployment.legacyGrantedPrivileges));
+        delete deployment.legacyGrantedPrivileges;
+      }
+    }
+
+    const heldIds = new Set((deployment.grantedElevated ?? []).map((g) => g.id));
+    const newElevated = elevated.filter((id) => !heldIds.has(id));
+    if (newElevated.length) {
+      const records = elevatedGrantRecords(declaredElevated, newElevated, { at, by: principal, releaseId });
+      deployment.grantedElevated = [...(deployment.grantedElevated ?? []), ...records];
+      for (const r of records) history.push(entry('consented', r.id, [r.type]));
+      // A consent supersedes the matching legacy record for this release.
+      if (deployment.legacyElevated) {
+        const remaining = deployment.legacyElevated.grants.filter((g) => !newElevated.includes(elevatedGrantId(g.type, g.service)));
+        if (remaining.length) deployment.legacyElevated = { ...deployment.legacyElevated, grants: remaining };
+        else delete deployment.legacyElevated;
+      }
+    }
+
+    if (history.length === 0) return { deploymentId };
+    deployment.grantHistory = [...(deployment.grantHistory ?? []), ...history];
+    return this.commitGrantChange(deployment);
+  }
+
+  /**
+   * Revoke one held grant (spec 012, FR-034): a provider role (`backup@1`), a
+   * consented elevated permission (`privileged:<svc>`), the legacy self-declared
+   * data access (`legacy:apps-data`) or a legacy elevated record
+   * (`legacy:<type>:<svc>`). Recorded in history; a running deployment is
+   * re-applied without it. 404 `GRANT_NOT_HELD` for anything not held.
+   */
+  async revokeGrant(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse> {
+    await this.ensureLoaded();
+    const deployment = this.requireDeployment(deploymentId);
+    const at = new Date().toISOString();
+    const releaseId = deployment.currentReleaseId;
+    const record = (kinds?: string[]): GrantHistoryEntry => ({
+      at,
+      action: 'revoked',
+      grant: grantId,
+      ...(kinds?.length ? { kinds } : {}),
+      ...(principal ? { principal } : {}),
+      ...(releaseId ? { releaseId } : {}),
+    });
+
+    let entry: GrantHistoryEntry | undefined;
+    if (grantId === LEGACY_APPS_DATA_GRANT) {
+      if (deployment.legacyGrantedPrivileges?.length) {
+        entry = record(deployment.legacyGrantedPrivileges);
+        delete deployment.legacyGrantedPrivileges;
+      }
+    } else if (grantId.startsWith('legacy:')) {
+      const id = grantId.slice('legacy:'.length);
+      const legacy = deployment.legacyElevated;
+      const match = legacy?.grants.find((g) => elevatedGrantId(g.type, g.service) === id);
+      if (legacy && match) {
+        entry = record([match.type]);
+        const remaining = legacy.grants.filter((g) => g !== match);
+        if (remaining.length) deployment.legacyElevated = { ...legacy, grants: remaining };
+        else delete deployment.legacyElevated;
+      }
+    } else if ((deployment.grantedContracts ?? []).includes(grantId)) {
+      entry = record(grantKindsFor([grantId], this.contractTable));
+      const remaining = (deployment.grantedContracts ?? []).filter((r) => r !== grantId);
+      if (remaining.length) {
+        deployment.grantedContracts = remaining;
+        deployment.grantedPrivileges = grantKindsFor(remaining, this.contractTable);
+      } else {
+        delete deployment.grantedContracts;
+        delete deployment.grantedPrivileges;
+      }
+    } else {
+      const held = deployment.grantedElevated?.find((g) => g.id === grantId);
+      if (held) {
+        entry = record([held.type]);
+        const remaining = (deployment.grantedElevated ?? []).filter((g) => g.id !== grantId);
+        if (remaining.length) deployment.grantedElevated = remaining;
+        else delete deployment.grantedElevated;
+      }
+    }
+    if (!entry) {
+      const notHeld = new NotFoundError(`Deployment ${deploymentId} does not hold '${grantId}'.`);
+      notHeld.code = 'GRANT_NOT_HELD';
+      throw notHeld;
+    }
+    deployment.grantHistory = [...(deployment.grantHistory ?? []), entry];
+    return this.commitGrantChange(deployment);
+  }
+
+  /** Persist a grant change and, for a running deployment, queue the restart that re-applies it. */
+  private async commitGrantChange(deployment: EnhancedDeploymentDetail): Promise<DeploymentGrantChangeResponse> {
+    deployment.lastUpdated = new Date().toISOString();
+    this.deployments.set(deployment.id, deployment);
+    await this.persistDeployment(deployment);
+    if (deployment.status !== 'running') return { deploymentId: deployment.id };
+    const { jobId } = await this.executeAction(deployment.id, { action: 'restart' });
+    return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}) };
   }
 
   /** Create a start job for a (re)deployment unless autoStart was disabled. */
@@ -2892,6 +3189,30 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /** Write the active release's compose file into the deployment runtime dir. */
+  /**
+   * `materializeCompose`, except that a refusal for an elevated grant nobody
+   * holds (spec 012) also takes the running containers down: a restart after a
+   * revocation must not leave the previous, privileged containers running with
+   * a privilege that is no longer granted. The app fails visibly instead.
+   */
+  private async materializeComposeOrStop(
+    deployment: EnhancedDeploymentDetail,
+    authEnv: Record<string, string>,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    projectName: string,
+  ): Promise<string> {
+    try {
+      return await this.materializeCompose(deployment, authEnv, logBoth);
+    } catch (err) {
+      if (err instanceof ElevatedGrantMissingError) {
+        await logBoth('error', `${err.message} Stopping the app's containers so nothing runs with an ungranted privilege.`);
+        await this.detachPlatformAttachments(deployment.id);
+        await this.dockerService.composeDown(this.runtimeDir(deployment.id), projectName, deployment.selectedProfiles);
+      }
+      throw err;
+    }
+  }
+
   private async materializeCompose(
     deployment: EnhancedDeploymentDetail,
     injectedEnv: Record<string, string> = {},
@@ -3062,8 +3383,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // An app that declared (and the operator consented to) privilege escalation
     // gets no-new-privileges dropped on its ingress service so `sudo` works — the
     // grant is scoped to the ingress service, leaving any sidecars hardened.
+    // Elevated grants (spec 012, US2): a privileged service runs only when its
+    // `privileged:<service>` grant is declared by THIS release AND held by the
+    // install (consented, or the one-shot legacy record for this very
+    // release). Checked before anything is pulled or started; the escalation
+    // services are likewise only those declared and held.
     const security = await this.readActiveSecurity(deployment);
-    const allowPrivilegeEscalationServices = requestsPrivilegeEscalation(security) ? [ingressService] : [];
+    const declaredElevated = declaredElevatedGrants(security, ingressService);
+    const { escalationServices: allowPrivilegeEscalationServices } = assertElevatedGranted(
+      content,
+      declaredElevated,
+      heldElevated(deployment, deployment.currentReleaseId),
+    );
     // Platform labels (spec 004, FR-030/031): every app container gets the
     // reserved-namespace labels naming its Hola app id, deployment id and
     // deployment name, so a container-logs collector can group logs by app
@@ -3631,6 +3962,43 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       ...(legacyGranted.length ? { legacyGranted } : {}),
       ...(coverage ? { coverage } : {}),
       ...(restoreCoverage ? { restoreCoverage } : {}),
+      ...this.elevatedContractView(deployment, manifest),
+    };
+  }
+
+  protected override async readActiveDeclaration(deployment: EnhancedDeploymentDetail): Promise<TargetDeclaration | undefined> {
+    const manifest = await this.readActiveManifest(deployment);
+    if (!manifest) return undefined;
+    return { provides: manifest.provides, security: manifest.security, ingressService: manifest.ingressService ?? deployment.app };
+  }
+
+  /**
+   * The elevated-permission half of the grants view (spec 012, US3): what is
+   * consented, what is held only as a legacy record for the running release,
+   * and what the active release declares but the deployment does not hold. The
+   * append-only history is on the detail itself (`grantHistory`). Read-only.
+   */
+  private elevatedContractView(
+    deployment: EnhancedDeploymentDetail,
+    manifest: FinalizedManifest,
+  ): Pick<DeploymentContracts, 'elevated' | 'legacyElevated' | 'declaredNotGranted'> {
+    const declared = declaredElevatedGrants(manifest.security, manifest.ingressService ?? deployment.app);
+    const held = heldElevated(deployment, deployment.currentReleaseId);
+    const legacy =
+      deployment.legacyElevated && deployment.legacyElevated.releaseId === deployment.currentReleaseId
+        ? deployment.legacyElevated.grants
+        : [];
+    const heldContracts = new Set(deployment.grantedContracts ?? []);
+    const declaredNotGranted = [
+      ...providerGrantsFor(manifest.provides)
+        .map((g) => g.ref)
+        .filter((ref) => !heldContracts.has(ref)),
+      ...declared.map((d) => d.id).filter((id) => !held.has(id)),
+    ];
+    return {
+      ...(deployment.grantedElevated?.length ? { elevated: deployment.grantedElevated } : {}),
+      ...(legacy.length ? { legacyElevated: legacy } : {}),
+      ...(declaredNotGranted.length ? { declaredNotGranted } : {}),
     };
   }
 
@@ -7005,7 +7373,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
         const provisioned = await this.provisionAuth(deployment);
-        const composeDir = await this.materializeCompose(deployment, provisioned?.env ?? {}, logBoth);
+        const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName);
         if (provisioned) await this.writeOidcCredentialsFile(deployment, provisioned, logBoth);
         // Use `up -d` (recreate) rather than `docker compose restart`: restart
         // restarts the existing containers in place and would NOT re-read the
@@ -7106,7 +7474,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
         const provisioned = await this.provisionAuth(deployment);
-        const composeDir = await this.materializeCompose(deployment, provisioned?.env ?? {}, logBoth);
+        const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName);
         // Drop the provisioned OIDC creds file into the data root before `up` so a
         // bundle sidecar can render the app's SSO config for first boot (e.g. Immich).
         // Restore-on-install (FR-019, research R10): a restore's OWN extraction
@@ -7243,6 +7611,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // never be mistaken for one. (See `migrateLegacyAppsDataGrants`.)
     if (!(await this.storageService.fileExists('deployments'))) {
       await this.migrateLegacyAppsDataGrants();
+      await this.migrateLegacyElevatedGrants();
       return;
     }
 
@@ -7294,6 +7663,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // reconcile only because it is part of rehydrating a record's meaning; it
     // touches no routing state.
     await this.migrateLegacyAppsDataGrants();
+    // Same fence, same reasoning, for elevated container permissions (spec 012).
+    await this.migrateLegacyElevatedGrants();
 
     // Rebuild Traefik routing from the persisted active deployments.
     const rules = Array.from(this.deployments.values())
@@ -7398,6 +7769,93 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * read, a stamped record is skipped, and the stamp it writes is the same value
    * it would compute again.
    */
+  /**
+   * Record, once ever on this host, the elevated permissions pre-existing
+   * installs already use (spec 012, US2) — so the deploy-time gate does not
+   * break a running Gitea runner on upgrade of the PLATFORM. Same fence as
+   * `migrateLegacyAppsDataGrants`: marker first, then stamps, and a marker that
+   * cannot be written migrates nothing (fail closed).
+   *
+   * What is recorded is a fact, not a consent: `legacyElevated` names the
+   * release it was observed on and is honoured only while the install runs that
+   * release (`heldElevated`). The next app upgrade asks for consent.
+   */
+  private async migrateLegacyElevatedGrants(): Promise<void> {
+    const markerPath = `config/${LEGACY_ELEVATED_MIGRATION_FILE}`;
+    if (await this.storageService.fileExists(markerPath)) return;
+
+    const stamps: Array<{ deployment: EnhancedDeploymentDetail; legacy: LegacyElevatedGrants }> = [];
+    for (const deployment of this.deployments.values()) {
+      if (!deployment.currentReleaseId || deployment.grantedElevated?.length || deployment.legacyElevated) continue;
+      try {
+        const manifest = await this.readActiveManifest(deployment);
+        const ingress = manifest?.ingressService ?? deployment.app;
+        const grants = new Map<string, { type: ElevatedPermissionType; service: string }>();
+        // Escalation was honoured from the declaration alone before spec 012.
+        for (const d of declaredElevatedGrants(manifest?.security, ingress)) {
+          if (d.type === 'allow-privilege-escalation') grants.set(d.id, { type: d.type, service: d.service });
+        }
+        // `privileged` was honoured from the compose alone (#522).
+        const compose = await this.readRuntimeCompose(deployment.id);
+        for (const service of compose ? privilegedServices(compose) : []) {
+          grants.set(`privileged:${service}`, { type: 'privileged', service });
+        }
+        if (grants.size) {
+          stamps.push({ deployment, legacy: { releaseId: deployment.currentReleaseId, grants: [...grants.values()], migratedAt: new Date().toISOString() } });
+        }
+      } catch {
+        // Unknown is not "grant it": an unreadable manifest migrates nothing.
+      }
+    }
+
+    try {
+      await this.storageService.writeFile(
+        markerPath,
+        JSON.stringify(
+          {
+            migration: 'spec-012-legacy-elevated',
+            completedAt: new Date().toISOString(),
+            migrated: stamps.map(({ deployment, legacy }) => ({ id: deployment.id, app: deployment.app, ...legacy })),
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+    } catch (error) {
+      this.logger.error(
+        'Could not persist the legacy elevated-permission migration marker; migrating nothing. ' +
+          'A pre-existing privileged install will be refused at its next start until an administrator grants it.',
+        error as Error,
+        { markerPath },
+      );
+      return;
+    }
+
+    for (const { deployment, legacy } of stamps) {
+      deployment.legacyElevated = legacy;
+      deployment.grantHistory = [
+        ...(deployment.grantHistory ?? []),
+        ...legacy.grants.map((g) => ({
+          at: legacy.migratedAt,
+          action: 'legacy-migrated' as const,
+          grant: `${g.type}:${g.service}`,
+          releaseId: legacy.releaseId,
+          note: 'In use before consent was required; honoured until the next upgrade.',
+        })),
+      ];
+      try {
+        await this.persistDeployment(deployment);
+        this.logger.warn('Recorded pre-existing elevated permissions as a legacy grant (spec 012); the next upgrade will ask for consent', {
+          deploymentId: deployment.id,
+          grants: legacy.grants,
+        });
+      } catch (error) {
+        delete deployment.legacyElevated;
+        this.logger.error('Failed to persist a legacy elevated grant', error as Error, { deploymentId: deployment.id });
+      }
+    }
+  }
+
   private async migrateLegacyAppsDataGrants(): Promise<void> {
     const markerPath = `config/${LEGACY_GRANT_MIGRATION_FILE}`;
     // Cheap exit on every boot but the first: no manifest reads, no writes.

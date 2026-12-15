@@ -1922,6 +1922,8 @@ export type DeploymentDetail = {
   // Capability contract roles this install fills (ADR 0004). Absent when the
   // active release declares none, which is the overwhelming majority of apps.
   contracts?: DeploymentContracts;
+  /** Append-only grant consent history (spec 012, FR-035); absent when empty. */
+  grantHistory?: GrantHistoryEntry[];
   // Release channel this deployment follows (#428); a record written before
   // this feature reads as `stable`. The server always emits it.
   channel?: string;
@@ -2801,8 +2803,6 @@ export type DeploymentContracts = {
   legacyElevated?: Array<{ type: ElevatedPermissionType; service: string }>;
   /** Grants the active release declares that this install does not hold (spec 012 FR-036). */
   declaredNotGranted?: string[];
-  /** Append-only consent history (spec 012 FR-035). */
-  history?: GrantHistoryEntry[];
   /**
    * Coverage judgement per accepted, declared contract that quiesces (spec 004).
    * Keyed by ref; only `backup@1` is populated today. Absent when the contract

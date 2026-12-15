@@ -43,6 +43,8 @@ import {
   type RollbackRequest,
   type RollbackResponse,
   type PromoteDeploymentRequest,
+  type AddDeploymentGrantsRequest,
+  type DeploymentGrantChangeResponse,
   type PromoteDeploymentResponse,
   type AddRegistryCredentialRequest,
   type ListRegistryCredentialsResponse,
@@ -309,6 +311,40 @@ function canReadSecrets(req: Request): boolean {
   const principal = getPrincipal(req);
   if (!principal) return false;
   return principalHasCapability(principal, CAPABILITIES.READ_SECRETS);
+}
+
+/**
+ * Granting, declining and revoking privileges is administrator-only (spec 012,
+ * FR-038). The dedicated grants routes are gated by the middleware; the install
+ * and upgrade routes carry consent answers in their bodies, so they check here,
+ * and only when the request actually answers something — an install that asks
+ * for no privilege needs no grant capability.
+ */
+function requireGrantCapability(req: Request, answers: Array<unknown>): void {
+  const answered = answers.some((a) => Array.isArray(a) && a.length > 0);
+  if (!answered) return;
+  const principal = getPrincipal(req);
+  if (principal && principalHasCapability(principal, CAPABILITIES.MANAGE_GRANTS)) return;
+  throw new ForbiddenError(`Granting or declining privileges requires the '${CAPABILITIES.MANAGE_GRANTS}' capability (administrators only).`);
+}
+
+/** A request field that must be a list of strings; anything else is a 400, never coerced. */
+function stringList(value: unknown, field = 'grants'): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) {
+    throw new ValidationError(`'${field}' must be a list of strings.`);
+  }
+  return value as string[];
+}
+
+/** Who a grant-history entry names: the installer identity, else the principal itself. */
+function grantActor(req: Request): string | undefined {
+  const principal = getPrincipal(req);
+  if (!principal) return undefined;
+  const named = resolveInstalledBy(principal);
+  if (named?.email || named?.username) return named.email ?? named.username;
+  if (principal.metadata?.provider === ADMIN_KEY_PROVIDER) return 'admin-key';
+  return principal.email ?? principal.username ?? principal.name ?? principal.id;
 }
 
 /**
@@ -1364,6 +1400,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // and `${HOLA_USER_USERNAME}`. An SSO user is themselves; the admin key is
       // attributed to the host's named admin (see installer-identity). Server-
       // supplied — we ignore any client-sent installedBy.
+      requireGrantCapability(req, [body.grants, body.elevatedConsents]);
       const installedBy = resolveInstalledBy(getPrincipal(req));
       const payload = await services.deployments.createFromDraft({ ...body, installedBy });
       return json(payload);
@@ -1525,6 +1562,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const deploymentId = deploymentPromoteMatch[1];
     try {
       const body = (await req.json().catch(() => ({}))) as PromoteDeploymentRequest;
+      requireGrantCapability(req, [body.grants, body.declinedGrants, body.elevatedConsents, body.declinedElevated]);
       const context = getRequestContext(req);
       const services = getServices();
       const detail = await services.deployments.getDeployment(deploymentId);
@@ -1626,6 +1664,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
         const payload: PromoteDeploymentResponse = await services.deployments.promote(deploymentId, {
           draftId: draft.draftId,
           snapshot: body.snapshot,
+          // Grant answers for what this upgrade adds (spec 012, US3, #531).
+          grants: stringList(body.grants, 'grants'),
+          declinedGrants: stringList(body.declinedGrants, 'declinedGrants'),
+          elevatedConsents: stringList(body.elevatedConsents, 'elevatedConsents'),
+          declinedElevated: stringList(body.declinedElevated, 'declinedElevated'),
+          principal: grantActor(req),
         });
         return json(payload);
       } catch (err) {
@@ -1634,6 +1678,36 @@ export async function route(url: URL, req: Request): Promise<Response> {
         await services.drafts.deleteDraft(draft.draftId).catch(() => {});
         throw err;
       }
+    } catch (err) {
+      return errorResponse(req, err);
+    }
+  }
+
+  // Grant lifecycle on a running deployment (spec 012, US3, FR-034). Both are
+  // `manage:grants` (administrators only) via the auth middleware.
+  const deploymentGrantsMatch = pathname.match(/^\/api\/deployments\/([^/]+)\/grants$/);
+  if (deploymentGrantsMatch && req.method === 'POST') {
+    try {
+      const body = (await req.json().catch(() => ({}))) as AddDeploymentGrantsRequest;
+      const payload: DeploymentGrantChangeResponse = await getServices().deployments.addGrants(
+        deploymentGrantsMatch[1],
+        { grants: stringList(body.grants, 'grants'), elevatedConsents: stringList(body.elevatedConsents, 'elevatedConsents') },
+        grantActor(req),
+      );
+      return json(payload);
+    } catch (err) {
+      return errorResponse(req, err);
+    }
+  }
+  const deploymentGrantMatch = pathname.match(/^\/api\/deployments\/([^/]+)\/grants\/([^/]+)$/);
+  if (deploymentGrantMatch && req.method === 'DELETE') {
+    try {
+      const payload: DeploymentGrantChangeResponse = await getServices().deployments.revokeGrant(
+        deploymentGrantMatch[1],
+        decodeURIComponent(deploymentGrantMatch[2]),
+        grantActor(req),
+      );
+      return json(payload);
     } catch (err) {
       return errorResponse(req, err);
     }

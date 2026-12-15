@@ -17,7 +17,7 @@ Request adds: `grants?: string[]`, `declinedGrants?: string[]`, `elevatedConsent
 ## Grants — new
 - `POST /api/deployments/:id/grants` body `{ grants?: string[]; elevatedConsents?: string[] }` → `{ deploymentId, jobId? }`. 400 `GRANT_NOT_DECLARED` for an id the active release does not declare. Capability `manage:grants`.
 - `DELETE /api/deployments/:id/grants/:grantId` (`grantId` URL-encoded: `backup@1`, `privileged:gitea-runner`, `legacy:apps-data`, `legacy:privileged:gitea-runner`) → `{ deploymentId, jobId? }`. 404 `GRANT_NOT_HELD`. Capability `manage:grants`.
-- `GET /api/deployments/:id` → `contracts` adds `elevated: ElevatedGrantRecord[]`, `legacyElevated?`, `history: GrantHistoryEntry[]`, `declaredNotGranted: string[]`; `networkIsolation: { mode }`.
+- `GET /api/deployments/:id` → `contracts` adds `elevated: ElevatedGrantRecord[]`, `legacyElevated?`, `declaredNotGranted?: string[]` (each omitted when empty); the detail itself carries `grantHistory: GrantHistoryEntry[]`. `GET /api/system/status` carries `networkIsolation: { mode }`.
 
 ## Sessions
 - `POST /api/auth/login` `{ key }` — only the admin API key; 401 otherwise; 429 `RATE_LIMITED` + `Retry-After` after 10 failures / 5 min per client. Sets `__Host-hola_session=<opaque>`.

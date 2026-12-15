@@ -25,6 +25,7 @@ import type { RoutingService } from './routing';
 import type { StorageService } from './storage';
 import { parse as parseYAML } from 'yaml';
 import { validateComposeDocument } from '@hola/shared/compose-validate';
+import { declaredPrivilegedServices } from './manifest-security';
 import { validateParams } from '@hola/shared/param-validate';
 import type { ComposeFile, ComposeService } from './compose-parser';
 
@@ -105,10 +106,14 @@ export class RealValidationService implements ValidationService {
       // Validate ports
       partition(await this.validatePorts(draft.ports));
 
+      // A privileged service must be declared by the manifest (spec 012, US2):
+      // undeclared `privileged` is an error here, not the old warning.
+      const composeOptions = { declaredPrivilegedServices: declaredPrivilegedServices(draft.security) };
+
       // Strict Compose schema + semantic validation of the override (#13).
       if (draft.composeOverride) {
         partition(
-          remapComposePath(validateComposeDocument(draft.composeOverride), 'composeOverride'),
+          remapComposePath(validateComposeDocument(draft.composeOverride, composeOptions), 'composeOverride'),
         );
       }
 
@@ -118,7 +123,7 @@ export class RealValidationService implements ValidationService {
           if (file.kind === 'composeOverride' && file.content) {
             const composeContent = file.content.toString('utf-8');
             partition(
-              remapComposePath(validateComposeDocument(composeContent), `files.${uploadId}`),
+              remapComposePath(validateComposeDocument(composeContent, composeOptions), `files.${uploadId}`),
             );
           }
         }

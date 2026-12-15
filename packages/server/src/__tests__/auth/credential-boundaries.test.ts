@@ -264,3 +264,73 @@ describe('non-admin authorization sweep', () => {
     expect(decide(operator, 'GET', '/api/auth/sessions')).toBe('missing-capability');
   });
 });
+
+describe('consent answers in install and upgrade bodies need manage:grants', () => {
+  const OPERATOR: Principal = { id: 'op', type: 'user', name: 'Operator', roles: ['user'], capabilities: ['read:deployments', 'write:deployments'] };
+  const originals: Array<[Record<string, unknown>, string, unknown]> = [];
+  const stub = (obj: unknown, key: string, value: unknown) => {
+    const o = obj as Record<string, unknown>;
+    originals.push([o, key, o[key]]);
+    o[key] = value;
+  };
+  let reached: string[] = [];
+
+  beforeAll(async () => {
+    await setupTestServer();
+  });
+  afterEach(() => {
+    for (const [o, k, v] of originals.splice(0).reverse()) o[k] = v;
+    reached = [];
+  });
+  afterAll(async () => {
+    await teardownTestServer();
+  });
+
+  const post = async (path: string, body: unknown, principal: Principal) => {
+    const req = withPrincipal(
+      new Request(`${TEST_BASE_URL}${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+      principal,
+    );
+    return route(new URL(req.url), req);
+  };
+
+  function stubDeployments() {
+    const d = getServices().deployments;
+    stub(d, 'createFromDraft', async () => {
+      reached.push('createFromDraft');
+      return { deploymentId: 'd1', releaseId: 'r1' };
+    });
+    stub(d, 'getDeployment', async () => {
+      reached.push('getDeployment');
+      throw new Error('stop here');
+    });
+  }
+
+  test('an install that answers a grant is refused for an operator, before the service is reached', async () => {
+    stubDeployments();
+    const res = await post('/api/deployments', { draftId: 'x', grants: ['backup@1'] }, OPERATOR);
+    expect(res.status).toBe(403);
+    expect((await post('/api/deployments', { draftId: 'x', elevatedConsents: ['privileged:runner'] }, OPERATOR)).status).toBe(403);
+    expect(reached).toEqual([]);
+  });
+
+  test('an install that asks for nothing needs no grant capability', async () => {
+    stubDeployments();
+    expect((await post('/api/deployments', { draftId: 'x' }, OPERATOR)).status).toBe(200);
+    expect(reached).toEqual(['createFromDraft']);
+  });
+
+  test('an upgrade that consents or declines is refused for an operator; the administrator gets through', async () => {
+    stubDeployments();
+    expect((await post('/api/deployments/d1/promote', { declinedGrants: ['backup@1'] }, OPERATOR)).status).toBe(403);
+    expect(reached).toEqual([]);
+    await post('/api/deployments/d1/promote', { grants: ['backup@1'] }, ADMIN);
+    expect(reached).toEqual(['getDeployment']);
+  });
+
+  test('answers must be lists of strings', async () => {
+    stubDeployments();
+    const res = await post('/api/deployments/d1/grants', { grants: 'backup@1' }, ADMIN);
+    expect(res.status).toBe(400);
+  });
+});
