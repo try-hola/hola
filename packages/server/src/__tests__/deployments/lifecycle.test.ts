@@ -66,8 +66,11 @@ describe('Deployment lifecycle (real orchestration wiring)', () => {
     dataRoot = await mkdtemp(join(tmpdir(), 'hola-lifecycle-'));
   });
 
+  const prevIsolation = process.env.HOLA_APP_NETWORK_ISOLATION;
   afterEach(async () => {
     await rm(dataRoot, { recursive: true, force: true });
+    if (prevIsolation === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
+    else process.env.HOLA_APP_NETWORK_ISOLATION = prevIsolation;
   });
 
   function makeSystem(docker: DockerService = new MockDockerService(), catalogOpts?: { profiles?: Array<{ key: string; label: string; default?: boolean }> }) {
@@ -89,6 +92,9 @@ describe('Deployment lifecycle (real orchestration wiring)', () => {
   }
 
   test('create -> start job runs Compose up and converges to running', async () => {
+    // The shared-`hola` attach asserted below is the `legacy` (rollback) mode;
+    // `enforce` is covered in network-isolation.test.ts (spec 012).
+    process.env.HOLA_APP_NETWORK_ISOLATION = 'legacy';
     const { jobs, drafts, deployments } = makeSystem();
     const created = await deployments.createFromDraft({ draftId: await finalizedDraft(drafts), name: 'gitea' });
     expect(created.jobId).toBeDefined();
@@ -107,6 +113,7 @@ describe('Deployment lifecycle (real orchestration wiring)', () => {
   });
 
   test('attaches the manifest-declared ingress service, not the first service', async () => {
+    process.env.HOLA_APP_NETWORK_ISOLATION = 'legacy'; // enforce: network-isolation.test.ts
     const storage = new RealStorageService({ holaDir: dataRoot });
     const database = new RealDatabaseService(storage);
     const logging = new RealLoggingService(storage);

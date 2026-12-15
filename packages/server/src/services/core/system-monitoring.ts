@@ -15,6 +15,7 @@ import { authConfig } from '../../config/auth';
 import type { ServiceHealth, HealthCheckable } from './types';
 // Note: avoid static import of getDockerService to prevent circular deps; use dynamic import where needed
 import type { SystemStatus } from '@hola/shared';
+import { resolveIsolationMode } from './platform-attachments';
 
 const execAsync = promisify(exec);
 
@@ -360,6 +361,8 @@ export class RealSystemMonitoringService implements SystemMonitoringService, Hea
         hola: HOLA_VERSION,
         compose: composeVersion || 'unknown',
       },
+      // Spec 012: whether apps are isolated (`enforce`) or on the shared network (`legacy`).
+      networkIsolation: { mode: resolveIsolationMode().mode },
     };
     
     // Add optional fields if tools are available

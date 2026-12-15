@@ -94,6 +94,9 @@ export const API = {
     actions: (deploymentId: string) => `/api/deployments/${deploymentId}/actions`,
     rollback: (deploymentId: string) => `/api/deployments/${deploymentId}/rollback`,
     promote: (deploymentId: string) => `/api/deployments/${deploymentId}/promote`,
+    // Grant changes on a running deployment (spec 012).
+    grants: (deploymentId: string) => `/api/deployments/${deploymentId}/grants`,
+    grant: (deploymentId: string, grantId: string) => `/api/deployments/${deploymentId}/grants/${encodeURIComponent(grantId)}`,
     // Active release's full config (typed appEnv rows + system overrides), for the
     // DeploymentDetail Configuration tab.
     config: (deploymentId: string) => `/api/deployments/${deploymentId}/config`,
@@ -808,6 +811,9 @@ export const CAPABILITIES = {
   // Management operations
   MANAGE_SYSTEM: 'manage:system',
   MANAGE_USERS: 'manage:users',
+  // Granting, declining and revoking privileges on a deployment (spec 012).
+  // Held only by `*`/admin; read-only principals can see grants but not change them.
+  MANAGE_GRANTS: 'manage:grants',
   
   // Special capabilities
   ADMIN: 'admin',
@@ -826,6 +832,9 @@ export const AUTH_API = {
   config: '/api/auth/config',
   login: '/api/auth/login',
   logout: '/api/auth/logout',
+  // Admin-key browser sessions (spec 012): list / revoke all, and revoke one.
+  sessions: '/api/auth/sessions',
+  session: (id: string) => `/api/auth/sessions/${encodeURIComponent(id)}`,
 } as const;
 
 export type GetAuthMeResponse = Principal;
@@ -878,7 +887,28 @@ export type SystemStatus = {
   version: { hola: string; compose: string };
   oras?: { ok: boolean; version?: string };
   authentik?: { ok: boolean };
+  /**
+   * App network isolation (spec 012): `enforce` keeps every app on its own
+   * network; `legacy` is the operator's rollback to the shared network.
+   */
+  networkIsolation?: { mode: NetworkIsolationMode };
 };
+
+export type NetworkIsolationMode = 'enforce' | 'legacy';
+
+/** Grant changes on a running deployment (spec 012). */
+export type AddDeploymentGrantsRequest = { grants?: string[]; elevatedConsents?: string[] };
+export type DeploymentGrantChangeResponse = { deploymentId: string; jobId?: string };
+
+/** One browser session, as listed to an administrator (spec 012). Never carries the session secret. */
+export type BrowserSessionSummary = {
+  id: string;
+  createdAt: string;
+  lastSeenAt: string;
+  userAgent?: string;
+  current: boolean;
+};
+export type ListSessionsResponse = { items: BrowserSessionSummary[] };
 
 export type GetSummaryResponse = {
   deploymentsCount: number;
@@ -1556,7 +1586,14 @@ export type AppAuthConfig = {
 //   an interactive shell with admin access. This is the ONLY type today; the
 //   underlying `no_new_privs` flag is a single kernel boolean and is not further
 //   subdivisible (granular grants would be Linux capabilities — a future type).
-export type ElevatedPermissionType = 'allow-privilege-escalation';
+//
+// - `privileged` (spec 012, #522): run the named services with Docker's
+//   `privileged: true` — every capability, every host device, the ability to
+//   mount host filesystems. Host-equivalent. Declared PER SERVICE (`services`
+//   is required) and consented per service; a compose service that runs
+//   privileged without a matching declaration is a validation error, and one
+//   without a recorded consent never starts.
+export type ElevatedPermissionType = 'allow-privilege-escalation' | 'privileged';
 
 export type ElevatedPermission = {
   type: ElevatedPermissionType;
@@ -1564,6 +1601,80 @@ export type ElevatedPermission = {
   // an app must say WHY it needs the grant so the operator can make an informed
   // decision. Coercion drops any entry missing a non-empty reason.
   reason: string;
+  // The compose services the grant applies to (spec 012). Required and
+  // non-empty for `privileged`; for `allow-privilege-escalation` it defaults to
+  // the ingress service when absent (the pre-012 behaviour).
+  services?: string[];
+  // Host-impact warning shown before consent (`ELEVATED_IMPACT`), attached by
+  // the server to draft responses; never read from a manifest.
+  impact?: string;
+};
+
+/**
+ * What each elevated permission means for the HOST, in one place, so the API,
+ * the install wizard and the CLI show the operator the same words before they
+ * consent (spec 012 FR-025).
+ */
+export const ELEVATED_IMPACT: Record<ElevatedPermissionType, string> = {
+  privileged:
+    'Runs with every Linux capability and all host devices, and can mount host filesystems. A process in this container can take over the host. Grant it only to apps you trust as much as the host itself.',
+  'allow-privilege-escalation':
+    'Lets processes inside the container gain more privileges (for example with sudo or setuid programs). Inside the container that is root.',
+};
+
+/** The id one (type, service) elevated grant is consented, recorded and revoked by: `<type>:<service>`. */
+export function elevatedGrantId(type: ElevatedPermissionType, service: string): string {
+  return `${type}:${service}`;
+}
+
+/** An elevated permission the operator consented to for one service (spec 012). */
+export type ElevatedGrantRecord = {
+  id: string;
+  type: ElevatedPermissionType;
+  service: string;
+  reason: string;
+  consentedAt: string;
+  consentedBy?: string;
+  releaseId?: string;
+};
+
+/**
+ * Elevated use recorded once for an install that predates spec 012 — never
+ * consented by anyone. Honoured only while the deployment still runs
+ * `releaseId`; the next upgrade asks for consent instead.
+ */
+export type LegacyElevatedGrants = {
+  releaseId: string;
+  grants: Array<{ type: ElevatedPermissionType; service: string }>;
+  migratedAt: string;
+};
+
+/** One append-only entry in a deployment's consent history (spec 012 FR-035). */
+export type GrantHistoryAction = 'consented' | 'declined' | 'revoked' | 'carried' | 'dropped' | 'legacy-migrated';
+export type GrantHistoryEntry = {
+  at: string;
+  action: GrantHistoryAction;
+  /** A contract ref (`backup@1`), an elevated id (`privileged:svc`) or a legacy id (`legacy:apps-data`). */
+  grant: string;
+  kinds?: string[];
+  principal?: string;
+  releaseId?: string;
+  note?: string;
+};
+
+/** One grant in an upgrade's delta (spec 012 FR-030). */
+export type GrantRef = {
+  id: string;
+  kind: 'contract' | 'elevated' | 'legacy';
+  /** What holding it means for the host or the other apps. */
+  impact: string;
+  privileges?: string[];
+};
+
+export type GrantDelta = {
+  carried: GrantRef[];
+  added: GrantRef[];
+  removed: GrantRef[];
 };
 
 export type AppSecurityConfig = {
@@ -2281,6 +2392,12 @@ export type ComposeIssueCode =
   | 'HOST_PORT_NOT_ALLOWED'
   | 'HOST_NETWORK_MODE_NOT_ALLOWED'
   | 'FOREIGN_NETWORK_MODE_NOT_ALLOWED'
+  // App network isolation (spec 012).
+  | 'NETWORK_MODE_NOT_ALLOWED'
+  | 'NETWORK_EXTERNAL_NOT_ALLOWED'
+  | 'NETWORK_NAME_NOT_ALLOWED'
+  // Privileged services are a declared, consented grant (spec 012).
+  | 'PRIVILEGED_UNDECLARED'
   | 'NAMED_VOLUME_NOT_ALLOWED'
   | 'VOLUME_NOT_UNDER_APP_DATA'
   | 'VOLUME_ESCAPES_APP_DATA'
@@ -2481,6 +2598,14 @@ export type EnhancedDeploymentDetail = DeploymentDetail & {
   // release that declares `provides` instead, this stamp stops granting anything
   // and the normal consent path takes over.
   legacyGrantedPrivileges?: ProviderGrantKind[];
+  // Elevated permissions (privileged / privilege escalation) the operator
+  // consented to, per service (spec 012). The deploy-time gate refuses any
+  // elevated service not held here or in `legacyElevated`.
+  grantedElevated?: ElevatedGrantRecord[];
+  // Elevated use migrated once from a pre-012 install (never consented).
+  legacyElevated?: LegacyElevatedGrants;
+  // Append-only consent history (spec 012 FR-035).
+  grantHistory?: GrantHistoryEntry[];
   // Release channel this deployment follows (#428): set from the finalized
   // manifest at create time, changed only via PATCH `{ channel }` (sticky
   // across promote/rollback). Optional in the type so pre-existing typed
@@ -2665,6 +2790,14 @@ export type DeploymentContracts = {
    * "reads every app's data" privilege without ever having been asked.
    */
   legacyGranted?: ProviderGrantKind[];
+  /** Elevated permissions this install holds by consent (spec 012). */
+  elevated?: ElevatedGrantRecord[];
+  /** Elevated use held only through the pre-012 migration, for the running release. */
+  legacyElevated?: Array<{ type: ElevatedPermissionType; service: string }>;
+  /** Grants the active release declares that this install does not hold (spec 012 FR-036). */
+  declaredNotGranted?: string[];
+  /** Append-only consent history (spec 012 FR-035). */
+  history?: GrantHistoryEntry[];
   /**
    * Coverage judgement per accepted, declared contract that quiesces (spec 004).
    * Keyed by ref; only `backup@1` is populated today. Absent when the contract
@@ -2799,6 +2932,12 @@ export type CreateDeploymentFromDraftRequest = {
   // possible moment. Client-supplied — the wizard's consent checkboxes, the CLI's
   // `--grant`.
   grants?: string[];
+  // Elevated permissions the operator consents to (spec 012), as
+  // `<type>:<service>` ids — e.g. `["privileged:gitea-runner"]`. Every
+  // permission the manifest declares must be consented here or the install is
+  // refused (`ELEVATED_CONSENT_REQUIRED`). Client-supplied — the wizard's
+  // consent rows, the CLI's `--accept-elevated`.
+  elevatedConsents?: string[];
 };
 
 export type CreateDeploymentFromDraftResponse = {
@@ -2826,6 +2965,16 @@ export type CreateDeploymentFromDraftResponse = {
 export type PromoteDeploymentRequest = {
   /** Target catalog version. Defaults to the deployment's latest available version. */
   version?: string;
+  /**
+   * Answers to the upgrade's grant delta (spec 012): every grant the target
+   * adds must be consented (`grants` for contract refs, `elevatedConsents` for
+   * elevated ids) or explicitly declined, or the upgrade is refused with
+   * `GRANT_CONSENT_REQUIRED` and the delta in `details`.
+   */
+  grants?: string[];
+  declinedGrants?: string[];
+  elevatedConsents?: string[];
+  declinedElevated?: string[];
   /**
    * Force a pre-upgrade app-data snapshot even when the target doesn't declare
    * `upgrade.preUpgradeBackup: "required"` (which always snapshots).

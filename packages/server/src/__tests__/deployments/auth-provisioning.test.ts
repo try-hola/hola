@@ -684,7 +684,16 @@ describe('Auth provisioning lifecycle', () => {
     });
 
     test('those same services join the hola network, and ONLY ingress keeps the routing alias', async () => {
-      const sys = makeSystem({ auth: undefined, provides: ['backup@1'], withContractTokens: true });
+      // `legacy` (rollback) mode; the `enforce` counterpart is in network-isolation.test.ts (spec 012).
+      const prevIsolation = process.env.HOLA_APP_NETWORK_ISOLATION;
+      process.env.HOLA_APP_NETWORK_ISOLATION = 'legacy';
+      let sys: ReturnType<typeof makeSystem>;
+      try {
+        sys = makeSystem({ auth: undefined, provides: ['backup@1'], withContractTokens: true });
+      } finally {
+        if (prevIsolation === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
+        else process.env.HOLA_APP_NETWORK_ISOLATION = prevIsolation;
+      }
       const created = await sys.deployments.createFromDraft({
         draftId: await finalizedMultiServiceDraft(sys.drafts),
         name: 'gitea',
@@ -708,6 +717,33 @@ describe('Auth provisioning lifecycle', () => {
       // not serve it.
       expect(doc.services.gitea?.networks?.hola?.aliases?.length ?? 0).toBeGreaterThan(0);
       expect(doc.services.sidekick?.networks?.hola?.aliases).toBeUndefined();
+    });
+
+    test('enforce (spec 012): those services join the app network, the API is attached to it, nothing joins hola', async () => {
+      const docker = new MockDockerService();
+      for (const c of ['traefik', 'hola-server', 'authentik-ldap', 'authentik-server']) docker.containerAttachments.set(c, new Set(['hola']));
+      const sys = makeSystem({ auth: undefined, provides: ['backup@1'], withContractTokens: true, docker });
+      const created = await sys.deployments.createFromDraft({
+        draftId: await finalizedMultiServiceDraft(sys.drafts),
+        name: 'gitea',
+        grants: ['backup@1'],
+      });
+      expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
+
+      const raw = await sys.storage.readFileAsString(`deployments/${created.deploymentId}/runtime/docker-compose.yml`);
+      const doc = parse(raw) as {
+        networks?: Record<string, unknown>;
+        services: Record<string, { networks?: Record<string, { aliases?: string[] }>; environment?: Record<string, string> }>;
+      };
+      expect(doc.networks?.hola).toBeUndefined();
+      expect(doc.services.gitea?.networks?.hola).toBeUndefined();
+      expect(doc.services.sidekick?.networks?.hola).toBeUndefined();
+      // The token still reaches both services, and the API they call is on their network.
+      expect(doc.services.sidekick?.environment?.HOLA_CONTRACT_TOKEN).toMatch(/^hct_/);
+      expect(docker.containerAttachments.get('hola-server')!.has(`app-${created.deploymentId}`)).toBe(true);
+      // The alias belongs to ingress alone.
+      expect(doc.services.gitea?.networks?.default?.aliases?.length ?? 0).toBeGreaterThan(0);
+      expect(doc.services.sidekick?.networks?.default?.aliases).toBeUndefined();
     });
 
     test('auth env stays INGRESS-ONLY — it configures the app\'s front door, not every container', async () => {

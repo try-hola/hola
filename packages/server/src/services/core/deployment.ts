@@ -130,7 +130,8 @@ import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
 import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN } from '@hola/shared/compose-validate';
 import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
-import { attachToHolaNetwork, attachContractServicesToHolaNetwork, injectEnvironment, isolateProjectNetworks } from './compose-network';
+import { attachToHolaNetwork, attachContractServicesToHolaNetwork, attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, injectEnvironment, isolateProjectNetworks, projectNetworkName } from './compose-network';
+import { PlatformAttachmentReconciler, attachIntervalMs, desiredAttachments, platformContainers, resolveIsolationMode, type ReconcileTarget } from './platform-attachments';
 import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
@@ -2683,6 +2684,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   ) {
     super(jobService);
     this.tailscale = tailscaleIngress ?? new RealTailscaleIngressService(dockerService);
+    this.platformAttachments = new PlatformAttachmentReconciler(dockerService, platformContainers());
     // Perform real Compose lifecycle work when a deployment job runs.
     this.jobService.setExecutor(ctx => this.runLifecycleJob(ctx));
     this.brokerState = new BackupBrokerStateStore(storageService);
@@ -2725,6 +2727,108 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /** How often the deploy job re-reads a provider-sourced restore request's persisted record while waiting (spec 008, R12). Overridable in tests to avoid real waits. */
   restoreRequestPollIntervalMs = 2000;
+
+  /**
+   * App network isolation (spec 012, ADR 0008). Resolved once: a mode change
+   * takes a server restart, which is also what re-materializes every app.
+   */
+  private readonly isolation = resolveIsolationMode();
+  /** Attaches Traefik and the channel services to each app's own network. */
+  private readonly platformAttachments: PlatformAttachmentReconciler;
+
+  /** The isolation mode in force (surfaced on system status). */
+  networkIsolationMode(): 'enforce' | 'legacy' {
+    return this.isolation.mode;
+  }
+
+  /**
+   * What the platform must attach to one deployment's default network, from
+   * its materialized compose and operator-recorded facts only (route, consented
+   * brokered contracts, provisioned auth mode). Undefined when the deployment
+   * has no runtime compose yet, or under `legacy`, where apps share `hola`.
+   */
+  private async platformTarget(deploymentId: string): Promise<ReconcileTarget | undefined> {
+    if (this.isolation.mode !== 'enforce') return undefined;
+    const deployment = this.deployments.get(deploymentId);
+    if (!deployment) return undefined;
+    const compose = await this.readRuntimeCompose(deploymentId);
+    if (!compose) return undefined;
+    const projectName = this.projectName(deploymentId);
+    const network = defaultNetworkName(compose, projectName);
+    // An unreadable manifest grants no channel (fail closed).
+    const contractChannel = await this.readActiveGrantedContracts(deployment)
+      .then((refs) => refs.some((ref) => parseContractRef(ref)?.shape === 'brokered'))
+      .catch(() => false);
+    const attachments = desiredAttachments(
+      {
+        network,
+        traefikRoute: hasTraefikRoute(deployment.tailscaleIngress),
+        contractChannel: contractChannel && Boolean(this.contractTokens),
+        authMode: deployment.metadata?.auth?.mode,
+        ssoEnabled: process.env.HOLA_AUTH_MODE === 'authentik',
+        identityPublicUrlSet: Boolean(process.env.HOLA_AUTHENTIK_PUBLIC_URL?.trim()),
+      },
+      platformContainers(),
+    );
+    return { deploymentId, projectName, network, attachments };
+  }
+
+  /** Attach (or detach) platform services for one deployment after its containers are up. Never throws. */
+  private async reconcilePlatformAttachments(
+    deploymentId: string,
+    jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    try {
+      const target = await this.platformTarget(deploymentId);
+      if (!target) return;
+      const r = await this.platformAttachments.reconcileDeployment(target);
+      if (r.refused) {
+        const message = `Refused to attach platform services to ${target.network}: ${r.refused}. The app is not routed until this is resolved.`;
+        this.logger.warn(message, { deploymentId });
+        await jobLog?.('warn', message).catch(() => undefined);
+      }
+      for (const e of r.errors) {
+        this.logger.warn('Platform attachment problem', { deploymentId, error: e });
+        await jobLog?.('warn', e).catch(() => undefined);
+      }
+    } catch (error) {
+      this.logger.warn('Could not reconcile platform attachments', { deploymentId, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /**
+   * Detach every platform container from this deployment's networks BEFORE
+   * `compose down` (FR-005): Docker refuses to remove a network that still has
+   * an endpoint, so an attached Traefik would otherwise leak the network.
+   * Runs in both modes (an operator who rolled back to `legacy` still has
+   * attachments made under `enforce`). Never throws.
+   */
+  private async detachPlatformAttachments(deploymentId: string): Promise<void> {
+    try {
+      const compose = await this.readRuntimeCompose(deploymentId);
+      const networks = new Set([projectNetworkName(deploymentId, 'default')]);
+      if (compose) networks.add(defaultNetworkName(compose, this.projectName(deploymentId)));
+      const errors = await this.platformAttachments.detachAll([...networks]);
+      for (const e of errors) this.logger.warn('Could not detach a platform service before compose down', { deploymentId, error: e });
+    } catch (error) {
+      this.logger.warn('Could not detach platform services', { deploymentId, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** Every deployment's reconcile target (the periodic pass's input). */
+  private async allPlatformTargets(): Promise<ReconcileTarget[]> {
+    const out: ReconcileTarget[] = [];
+    for (const id of this.deployments.keys()) {
+      const t = await this.platformTarget(id);
+      if (t) out.push(t);
+    }
+    return out;
+  }
+
+  /** Stop the periodic attachment reconcile (shutdown, tests). */
+  stopPlatformAttachments(): void {
+    this.platformAttachments.stop();
+  }
 
   /** Public URL the app is reachable at (Traefik routes `<subdomain>.<base-domain>`). */
   protected override appUrl(deploymentId: string, app: string, subdomain: string): string {
@@ -2830,9 +2934,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // ingress service is NOT joined to `hola` under the routing alias — nothing
       // routes to it. Contract-broker reach (`attachContractServicesToHolaNetwork`
       // below, alias-less) is a different path and is untouched.
-      content = hasTraefikRoute(deployment.tailscaleIngress)
-        ? attachToHolaNetwork(raw, { alias: rule.serviceName, ingressService })
-        : raw;
+      // Spec 012 (ADR 0008): under `enforce` the alias goes on the app's OWN
+      // default network, which the platform attaches Traefik to; `legacy` keeps
+      // the shared-`hola` attach for an operator rolling back.
+      content = !hasTraefikRoute(deployment.tailscaleIngress)
+        ? raw
+        : this.isolation.mode === 'enforce'
+          ? attachRoutingAlias(raw, { alias: rule.serviceName, ingressService })
+          : attachToHolaNetwork(raw, { alias: rule.serviceName, ingressService });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.logger.error('Could not attach app to the Traefik network', error as Error, {
@@ -2873,15 +2982,22 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       content = injectContractEnvironment(content, contractEnv);
       // A token with no route to the API is as useless as no token: the same
       // services must also be able to resolve `hola-server` (#509).
-      content = attachContractServicesToHolaNetwork(content, {
-        skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
-      });
+      // Under `enforce` (spec 012) the API is attached to the app's default
+      // network instead, so the same services must be on that network.
+      content = this.isolation.mode === 'enforce'
+        ? ensureServicesOnDefault(content, { skipServices: [CONTAINER_LOGS_PROXY_SERVICE] })
+        : attachContractServicesToHolaNetwork(content, {
+            skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+          });
     }
 
     // Names this deployment now answers to on `hola` against everyone else's
     // (#622). Log-only: a collision that already exists must not stop an
     // installed app from restarting, upgrading or rolling back.
-    await this.warnHolaNameCollisions(deployment, raw, ingressService, Object.keys(contractEnv).length > 0, jobLog);
+    // Under `enforce` (spec 012) the app is not on `hola` at all, so nothing can collide there.
+    if (this.isolation.mode === 'legacy') {
+      await this.warnHolaNameCollisions(deployment, raw, ingressService, Object.keys(contractEnv).length > 0, jobLog);
+    }
 
     // Resolve the per-app data root: apps declare persistent storage under the
     // `${HOLA_APP_DATA}` token (enforced by the compose validator), which we
@@ -6879,6 +6995,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       let nextLifecycle: EnhancedDeploymentDetail['lifecycleState'];
 
       if (action === 'stop' || action === 'delete') {
+        await this.detachPlatformAttachments(deploymentId);
         const res = await this.dockerService.composeDown(this.runtimeDir(deploymentId), projectName, deployment.selectedProfiles);
         output = res.output;
         if (!res.success && action !== 'delete') throw new Error(res.output);
@@ -6932,6 +7049,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         });
         output = res.output;
         if (!res.success) throw new Error(res.output);
+        // Spec 012: Traefik and the channel services join this app's own
+        // network now that it exists. Before auth wiring, which probes the app.
+        await this.reconcilePlatformAttachments(deploymentId, logBoth);
         await this.removeLegacyProjectNetworks(deploymentId, logBoth);
         const restarted = await this.restartUntouchedServices(composeDir, projectName, before, deployment.selectedProfiles, logBoth);
         if (restarted.length > 0) output = `${output}\nRestarted: ${restarted.join(', ')}`;
@@ -6964,6 +7084,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         if (action === 'rollback' && ctx.payload.restoreData === true) {
           const restoreTarget = targetReleaseId ?? deployment.currentReleaseId ?? '';
           await logBoth('info', 'Data-aware rollback: stopping containers before restoring app data…');
+          await this.detachPlatformAttachments(deploymentId);
           const down = await this.dockerService.composeDown(this.runtimeDir(deploymentId), projectName, deployment.selectedProfiles);
           if (!down.success) {
             throw new Error(
@@ -7043,6 +7164,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         });
         output = res.output;
         if (!res.success) throw new Error(res.output);
+        // Spec 012: Traefik and the channel services join this app's own
+        // network now that it exists. Before auth wiring, which probes the app.
+        await this.reconcilePlatformAttachments(deploymentId, logBoth);
         await this.removeLegacyProjectNetworks(deploymentId, logBoth);
         await this.tsSyncRoute(deployment);
         if (provisioned) await this.completeAuthWiring(deployment, provisioned, projectName, logBoth);
@@ -7178,6 +7302,66 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     await this.routingService.reconcile(rules);
 
     this.logger.info('Rehydrated deployments from storage', { count: this.deployments.size });
+
+    // NOT awaited: migration restarts go through `executeAction`, which awaits
+    // the load this method is part of; Docker calls must not hold up boot.
+    this.isolationStartup = this.startNetworkIsolation();
+  }
+
+  private isolationStartup: Promise<void> = Promise.resolve();
+
+  /** Resolves once the boot-time isolation pass (attach + migration restarts) has run. */
+  networkIsolationStarted(): Promise<void> {
+    return this.isolationStartup;
+  }
+
+  /**
+   * Boot-time half of spec 012 (FR-004/FR-006/FR-007): attach the platform to
+   * every app's own network, move apps whose containers sit on the wrong side of
+   * the isolation mode by queueing one restart each (a restart re-materializes),
+   * and keep re-attaching periodically so a recreated Traefik heals (SC-004).
+   * Never throws: a Docker hiccup at boot must not stop the server starting.
+   */
+  private async startNetworkIsolation(): Promise<void> {
+    const { mode, warning } = this.isolation;
+    if (warning) this.logger.warn(warning);
+    this.logger.info('App network isolation', { mode });
+    try {
+      // Under `legacy` the targets are empty, so this detaches the platform from
+      // every app network: rolled-back apps are reached over `hola` again.
+      await this.platformAttachments.reconcileAll(await this.allPlatformTargets());
+    } catch (error) {
+      this.logger.warn('Initial platform attachment reconcile failed', { error: error instanceof Error ? error.message : String(error) });
+    }
+    await this.queueIsolationMigrations();
+    if (mode === 'enforce') this.platformAttachments.start(attachIntervalMs(), () => this.allPlatformTargets());
+  }
+
+  /**
+   * Queue one restart for each running deployment on the wrong side of the mode:
+   * under `enforce`, one with a container still on `hola`; under `legacy`, a
+   * routed one with none on it. Idempotent across boots (a moved app is skipped).
+   */
+  private async queueIsolationMigrations(): Promise<void> {
+    let onHola: Set<string>;
+    try {
+      onHola = new Set((await this.dockerService.containersOnNetwork('hola')).map((c) => c.project).filter(Boolean));
+    } catch (error) {
+      this.logger.warn('Could not list containers on the hola network; no isolation migration queued', { error: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    for (const deployment of this.deployments.values()) {
+      if (!deployment.currentReleaseId || deployment.status !== 'running') continue;
+      const attachedToHola = onHola.has(this.projectName(deployment.id));
+      const needsMove = this.isolation.mode === 'enforce' ? attachedToHola : !attachedToHola && hasTraefikRoute(deployment.tailscaleIngress);
+      if (!needsMove) continue;
+      try {
+        await this.executeAction(deployment.id, { action: 'restart' });
+        this.logger.info('Queued a restart to apply the network isolation mode', { deploymentId: deployment.id, mode: this.isolation.mode });
+      } catch (error) {
+        this.logger.warn('Could not queue the isolation migration restart', { deploymentId: deployment.id, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
   }
 
   /**
@@ -7674,6 +7858,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Carry the install's active profiles (#162) so `down` removes profiled
     // services too rather than orphaning them.
     const profiles = this.deployments.get(deploymentId)?.selectedProfiles;
+    await this.detachPlatformAttachments(deploymentId);
     const res = await this.dockerService.composeDown(runtimeDir, this.projectName(deploymentId), profiles);
     if (res.success) {
       await this.removeLegacyProjectNetworks(deploymentId);

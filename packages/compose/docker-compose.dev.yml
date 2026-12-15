@@ -43,6 +43,8 @@ services:
     environment:
       - NODE_ENV=development
       - HOLA_DATA_DIR=/data
+      # The platform attaches THIS container to provider apps' networks (spec 012).
+      - HOLA_SERVER_CONTAINER=hola-server-dev
     volumes:
       - ../..:/app:cached
       - hola-data:/data

@@ -310,3 +310,69 @@ export function injectEnvironment(
 
   return stringify(doc);
 }
+
+/**
+ * Network isolation (spec 012, ADR 0008): the ingress service's routing alias
+ * goes on the app's OWN default network, and the shared `hola` network is never
+ * declared. Traefik is attached to that default network by the platform
+ * (`platform-attachments.ts`), so it resolves `http://<alias>:<port>` exactly as
+ * it did on `hola` — while no other app is on the network to resolve it too.
+ *
+ * A service that declared networks and not `default` is also put on `default`:
+ * that is the one network the platform attaches Traefik to, so an ingress
+ * service off it would be unreachable behind a 502.
+ */
+export function attachRoutingAlias(composeYaml: string, opts: { alias: string; ingressService?: string }): string {
+  const doc = (parse(composeYaml) ?? {}) as ComposeDoc;
+  const services = doc.services;
+  if (!services || typeof services !== 'object' || Object.keys(services).length === 0) return composeYaml;
+  const names = Object.keys(services);
+  const ingress = opts.ingressService && services[opts.ingressService] ? opts.ingressService : names[0];
+  const service = services[ingress];
+  const nets = toNetworkMap(service.networks);
+  const existing = nets.default;
+  const def = existing && typeof existing === 'object' && !Array.isArray(existing) ? { ...(existing as Record<string, unknown>) } : {};
+  const aliases = Array.isArray(def.aliases) ? (def.aliases as unknown[]).filter((a): a is string => typeof a === 'string') : [];
+  if (!aliases.includes(opts.alias)) aliases.push(opts.alias);
+  def.aliases = aliases;
+  nets.default = def;
+  service.networks = nets;
+  return stringify(doc);
+}
+
+/**
+ * Put every service (except `skipServices`) on the app's `default` network
+ * (spec 012). The contract channel attaches the platform API to that one
+ * network, so every service holding a contract token must be on it — the #509
+ * invariant ("the services trusted with a token and the services able to use
+ * it are the same set") without joining `hola`. A service that declared no
+ * networks is already on `default` and is left untouched.
+ */
+export function ensureServicesOnDefault(composeYaml: string, opts: { skipServices?: string[] } = {}): string {
+  const skip = new Set(opts.skipServices ?? []);
+  const doc = (parse(composeYaml) ?? {}) as ComposeDoc;
+  const services = doc.services;
+  if (!services || typeof services !== 'object' || Object.keys(services).length === 0) return composeYaml;
+  for (const name of Object.keys(services)) {
+    if (skip.has(name)) continue;
+    const service = services[name];
+    if (!service || typeof service !== 'object' || service.networks === undefined) continue;
+    const nets = toNetworkMap(service.networks);
+    if (nets.default === undefined) nets.default = {};
+    service.networks = nets;
+  }
+  return stringify(doc);
+}
+
+/**
+ * The Docker name of the app's default network in a materialized compose: the
+ * name `isolateProjectNetworks` gave it, or Compose's own `<project>_default`
+ * when it was left alone (a fixed ipam subnet). This is the network platform
+ * services are attached to.
+ */
+export function defaultNetworkName(composeYaml: string, projectName: string): string {
+  const doc = (parse(composeYaml) ?? {}) as ComposeDoc;
+  const def = (doc.networks ?? {}).default;
+  const name = def && typeof def === 'object' ? (def as Record<string, unknown>).name : undefined;
+  return typeof name === 'string' && name.length > 0 ? name : `${projectName}_default`;
+}

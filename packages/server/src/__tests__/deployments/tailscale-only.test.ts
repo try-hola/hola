@@ -13,8 +13,23 @@ import { parse } from 'yaml';
 import { makeTsSystem, MARKER, type TsSystem } from './tailscale-harness';
 
 let sys: TsSystem;
+const prevIsolation = process.env.HOLA_APP_NETWORK_ISOLATION;
 beforeEach(async () => { sys = await makeTsSystem(); });
-afterEach(async () => { await sys.cleanup(); });
+afterEach(async () => {
+  await sys.cleanup();
+  if (prevIsolation === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
+  else process.env.HOLA_APP_NETWORK_ISOLATION = prevIsolation;
+});
+/**
+ * Rebuild the system under `HOLA_APP_NETWORK_ISOLATION=legacy` (spec 012): the
+ * assertions on the shared `hola` alias describe the rollback mode. The
+ * `enforce` counterparts live in network-isolation.test.ts.
+ */
+async function legacyMode() {
+  await sys.cleanup();
+  process.env.HOLA_APP_NETWORK_ISOLATION = 'legacy';
+  sys = await makeTsSystem();
+}
 
 const BODY = { serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 8080 }, authKey: MARKER };
 const ONLY = { ...BODY, exposure: 'tailscale-only', acknowledgeTailscaleOnly: true, authKey: undefined };
@@ -44,6 +59,7 @@ const refusal = async (id: string, body: unknown) => (await sys.deployments.setT
 
 describe('routing: one decision for every route-producing path', () => {
   test('exposure absent and exposure "both" render and route exactly alike', async () => {
+    await legacyMode();
     const { deploymentId } = await sys.deploy();
     const base = {
       enabled: true, serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 8080 },
@@ -210,6 +226,7 @@ describe('save-time refusals', () => {
 
 describe('never strand the app', () => {
   test('disabling restores the route and the hola alias in the same restart job', async () => {
+    await legacyMode();
     const id = await connected();
     await goTailscaleOnly(id);
     expect(await routers()).not.toContain(id);
@@ -231,6 +248,7 @@ describe('never strand the app', () => {
   });
 
   test('switching back to both re-adds the route in one restart job', async () => {
+    await legacyMode();
     const id = await connected();
     await goTailscaleOnly(id);
     const before = (await sys.jobs.listJobs({ deploymentId: id })).length;
@@ -284,6 +302,7 @@ describe('never strand the app', () => {
 
 describe('contract-broker reach is not ingress', () => {
   test('a provider keeps its alias-less hola membership while tailscale-only', async () => {
+    await legacyMode();
     const id = await connected();
     await goTailscaleOnly(id);
     (sys.deployments as any).mintContractEnv = async () => ({ HOLA_CONTRACT_TOKEN: 't', HOLA_API_URL: 'http://hola-server:3001' });
@@ -292,6 +311,28 @@ describe('contract-broker reach is not ingress', () => {
     expect(doc.services.app.networks.hola).toEqual({});
     expect(doc.networks.hola).toEqual({ external: true });
     expect(doc.services['hola-tailscale'].networks).not.toContain('hola');
+    expect(await routers()).not.toContain(id);
+  });
+});
+
+describe('enforce mode (spec 012): the same decisions on the app\'s own network', () => {
+  test('a routed app carries its alias on default and never joins hola', async () => {
+    const id = await connected();
+    const doc = await sys.renderedDoc(id);
+    expect(doc.services.app.networks.default.aliases).toEqual([id]);
+    expect(doc.services.app.networks.hola).toBeUndefined();
+    expect(doc.networks.hola).toBeUndefined();
+  });
+
+  test('tailscale-only drops the alias; a provider stays on default with no hola membership', async () => {
+    const id = await connected();
+    await goTailscaleOnly(id);
+    (sys.deployments as any).mintContractEnv = async () => ({ HOLA_CONTRACT_TOKEN: 't', HOLA_API_URL: 'http://hola-server:3001' });
+    await sys.restart(id);
+    const doc = await sys.renderedDoc(id);
+    expect(doc.services.app.networks?.default?.aliases).toBeUndefined();
+    expect(doc.services.app.networks?.hola).toBeUndefined();
+    expect(doc.networks.hola).toBeUndefined();
     expect(await routers()).not.toContain(id);
   });
 });

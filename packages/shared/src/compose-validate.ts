@@ -530,12 +530,47 @@ function validateNetworkMode(svc: RawService, name: string, issues: ValidationIs
   // `container:<id>` joins the network namespace of ANY container on the host —
   // including another app's, or the platform's own — reaching services that are
   // only bound to localhost inside it. The `service:<name>` form is confined to
-  // this app's own compose project and stays allowed, as do `none`/`bridge` and
-  // a named network.
+  // this app's own compose project and stays allowed, as do `none` and a named
+  // network (`bridge` is refused above, spec 012).
+  // `bridge` is Docker's default network (`docker0`), shared by every container
+  // started without a network — outside this app's isolated networks (spec 012).
+  if (mode === 'bridge') {
+    issues.push(issue('NETWORK_MODE_NOT_ALLOWED', 'error',
+      `Service '${name}' uses 'network_mode: bridge', which puts it on Docker's shared default network outside this app's isolated networks. Remove it; services join the app's own network by default.`,
+      `services.${name}.network_mode`));
+    return;
+  }
   if (mode.startsWith('container:')) {
     issues.push(issue('FOREIGN_NETWORK_MODE_NOT_ALLOWED', 'error',
       `Service '${name}' uses '${svc.network_mode}', joining the network namespace of a container outside this app. Use 'service:<name>' for a sibling service in this compose, or a shared network.`,
       `services.${name}.network_mode`));
+  }
+}
+
+/**
+ * Network definitions that would put an app on a network it does not own
+ * (spec 012, ADR 0008). Each app runs on its own `app-<id>` networks and a
+ * shared bridge has no intra-network policy, so membership IS reachability:
+ *
+ * - `external: true` joins a network created outside the app — another app's,
+ *   the platform's, or one an attacker pre-created.
+ * - `name:` fixes the Docker name, so two apps (or an app and the platform)
+ *   naming the same network share it; it also defeats the per-app renaming.
+ */
+function validateNetworkDefinitions(block: unknown, issues: ValidationIssue[]): void {
+  if (!isPlainObject(block)) return;
+  for (const [key, def] of Object.entries(block)) {
+    if (!isPlainObject(def)) continue;
+    if (def.external !== undefined && def.external !== null && def.external !== false) {
+      issues.push(issue('NETWORK_EXTERNAL_NOT_ALLOWED', 'error',
+        `Network '${key}' is external, which joins this app to a network it does not own (another app's, or the platform's). Apps run on their own isolated networks; declare the network without 'external'.`,
+        `networks.${key}.external`));
+    }
+    if (typeof def.name === 'string' && def.name.trim().length > 0) {
+      issues.push(issue('NETWORK_NAME_NOT_ALLOWED', 'error',
+        `Network '${key}' sets a fixed Docker name '${def.name}', which another app or the platform could share. Hola names each app's networks itself; remove 'name'.`,
+        `networks.${key}.name`));
+    }
   }
 }
 
@@ -745,6 +780,8 @@ export function validateComposeObject(parsed: unknown): ValidationIssue[] {
       issues.push(issue('RESERVED_NETWORK_NAME', 'error', `Network name '${netName}' is reserved for a platform-injected component`, `networks.${netName}`));
     }
   }
+
+  validateNetworkDefinitions(doc.networks, issues);
 
   for (const [name, rawSvc] of Object.entries(doc.services)) {
     if (!SERVICE_NAME_RE.test(name)) {

@@ -131,6 +131,11 @@ services:
       - HOLA_API_KEY=${HOLA_API_KEY:-}
       # Base domain that deployed apps are exposed under (e.g. gitea.${HOLA_BASE_DOMAIN}).
       - HOLA_BASE_DOMAIN=${HOLA_BASE_DOMAIN:-local.hola}
+      # App network isolation (spec 012): `enforce` (default, blank) gives every
+      # app its own network; `legacy` is the host-wide rollback to the shared
+      # `hola` network. Re-attach interval for Traefik/channels (ms, 0 = off).
+      - HOLA_APP_NETWORK_ISOLATION=${HOLA_APP_NETWORK_ISOLATION:-}
+      - HOLA_PLATFORM_ATTACH_INTERVAL_MS=${HOLA_PLATFORM_ATTACH_INTERVAL_MS:-}
       # Remote app catalog (JSON). The turnkey default lives in .env.example; blank
       # disables the catalog. See README "App catalog".
       - HOLA_CATALOG_URL=${HOLA_CATALOG_URL:-}
@@ -245,6 +250,10 @@ services:
       POSTGRES_DB: authentik
     volumes:
       - authentik-postgres:/var/lib/postgresql/data
+    # Identity database on the internal identity network ONLY (spec 012, ADR
+    # 0008): nothing on `hola` — and so nothing the platform attaches to an
+    # app's network — can reach it; only authentik-server/worker can.
+    networks: [identity]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
       interval: 10s
@@ -274,6 +283,8 @@ services:
     volumes:
       - authentik-media:/media
       - authentik-templates:/templates
+    # `default` (hola) for Traefik and the LDAP outpost; `identity` for its database.
+    networks: [default, identity]
     # Routed by the server-emitted core.yml (Host=${HOLA_AUTHENTIK_DOMAIN} ->
     # authentik-server:9000) when HOLA_AUTH_MODE=authentik — not Docker labels.
 
@@ -303,6 +314,7 @@ services:
       - authentik-media:/media
       - authentik-templates:/templates
       - authentik-certs:/certs
+    networks: [default, identity]
 
   # LDAP outpost — serves the shared directory that `native-ldap` apps bind to,
   # reachable internally on the `hola` network at authentik-ldap:3389. The LDAP
@@ -335,6 +347,15 @@ volumes:
   authentik-templates:
   authentik-certs:
 
+# Network topology (spec 012, ADR 0008):
+#  - `hola` (default): the platform's own services. Apps are NEVER on it; the
+#    server attaches Traefik (and, per consented channel, hola-server /
+#    authentik-ldap / authentik-server) to each app's own `app-<id>` network.
+#  - `hola-identity` (internal, no egress): the identity database and the two
+#    Authentik processes that use it, and nothing else.
 networks:
   default:
     name: hola
+  identity:
+    name: hola-identity
+    internal: true
