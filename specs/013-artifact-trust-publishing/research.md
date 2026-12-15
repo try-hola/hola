@@ -39,9 +39,9 @@ The issuer is always `https://token.actions.githubusercontent.com`, exact.
 - **Decision**: Keep F05's `cosign verify` path. Extend `SignatureTrust` with `identityRegexp`, which `buildCosignVerifyCommand` emits as `--certificate-identity-regexp`. Install cosign v3.1.6 in the server image from GitHub releases and check it against the sha256 values from `cosign_checksums.txt`, which this session verified offline against its Sigstore bundle:
   - `318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6` — linux-amd64
   - `bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334` — linux-arm64
-- Check ORAS 1.2.3 tarballs the same way:
-  - `b4efc97a91f471f323f193ea4b4d63d8ff443ca3aab514151a30751330852827` — amd64
-  - `90e24e234dc6dffe73365533db66fd14449d2c9ae77381081596bf92f40f6b82` — arm64
+- Check ORAS 1.3.6 tarballs the same way (values from the release's `oras_1.3.6_checksums.txt`; the amd64 tarball was re-hashed and matched). Moved from 1.2.3, whose binary was built with Go 1.24.2 and failed the image-scan gate on CVE-2025-68121 (crypto/tls); 1.3.6 is built with Go 1.26.9. `oras pull --include-subject`, `--registry-config` and `oras resolve` behave the same (resolve returned the same digest for a real catalog ref under both versions):
+  - `66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0` — amd64
+  - `b84269e78dfc2d5329a4aab373da3200de95e6c138338cf6c66c10c0a3f248c1` — arm64
 - **Rationale**: Reuse, not recreate (brief). Same cosign version for signing and verification.
 - **Offline**: keyless `cosign verify` fetches the TUF trusted root. When it cannot, the output matches `REGISTRY_TROUBLE` or is unclassified, so the verdict is `unverifiable` (refused under `required`, reported under `optional`). This is the existing honest behaviour, and it is documented.
 
