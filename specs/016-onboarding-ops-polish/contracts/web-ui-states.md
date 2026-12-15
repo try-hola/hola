@@ -3,7 +3,7 @@
 ## Auth (#452)
 - On a fresh OIDC callback success: `sessionStorage['hola.sso.loginAt'] = Date.now()`.
 - On a 401 within 30 s of `loginAt`: `sessionStorage['hola.sso.rejected'] = JSON {at, reason:'server-rejected-token'}`; status → unauthenticated.
-- Login: if `rejected.at` is < 30 s old → no auto-redirect; render "Signed in, but the Hola server rejected the session" + explanation (certificate/identity provider trust; `hola doctor`; LAN guide) + "Try again" button (manual `login()`). After 30 s, a later visit may auto-redirect once (existing `SSO_ATTEMPTED_KEY` guard still applies).
+- Login: if `rejected.at` is < 30 s old → no auto-redirect; render "Signed in, but the Hola server rejected the session" + explanation (certificate/identity provider trust; `hola doctor`; LAN guide) + "Try again" button (manual `login()`). Amended (review, 2026-12-15): as built, the rejection is kept until the user clicks "Try again"; it does not lapse after 30 s, so a server that keeps rejecting the session never auto-redirects again. This is stricter than the original text and still meets SC-006 (at most one automatic redirect per 30 s window).
 - While unauthenticated, the AppShell (and every poller/SSE inside it) is unmounted.
 
 ## Tabs

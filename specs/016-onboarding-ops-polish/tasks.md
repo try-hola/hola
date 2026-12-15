@@ -116,7 +116,8 @@ Paths are repository-relative to `/home/user/hola-wt/016`. Run commands with Bun
 
 - [x] T057 [P] [US8] `packages/web/src/hooks/useDiagnosticsApi.ts` (React Query, admin-only; 403 → unknown) and the SDK adapter call if needed in `packages/web/src/utils/sdk-adapter.ts` (narrow)
 - [x] T058 [US8] `packages/web/src/components/OperationsOverview.tsx` per contracts/web-ui-states.md (sections; missing/failed source → unknown) + test `packages/web/src/__tests__/components/OperationsOverview.test.tsx` (SC-009)
-- [x] T059 [US8] Render it on `packages/web/src/pages/Dashboard.tsx` (replace the "add system status back" gap) using `PageState` for loading/error; keep existing Dashboard tests green
+- [ ] T059 [US8] Render it on `packages/web/src/pages/Dashboard.tsx` (replace the "add system status back" gap) using `PageState` for loading/error; keep existing Dashboard tests green
+  - Partial (review, 2026-12-15): the Operations section is rendered on the Dashboard and its tests pass, but `PageState` does not exist yet, so loading/error use ad-hoc markup. The `PageState` part is tracked in hola#682.
 
 ---
 
@@ -146,7 +147,7 @@ MVP = Phases 1–5 (US1–US3), each verified by its own tests before moving on;
 
 Not implemented in this run; each is tracked and is a ledger blocker, never Verified:
 
-- T014 (warn when DNS resolves to an address other than the host's): hola#684.
+- T014 (warn when DNS resolves to an address other than the host's): hola#684. Partial: the `action` fields exist on `CheckResult` and are tested; only the different-address warning is missing.
 - T042–T044 (Authentik login branding, `ensureBrand`): hola#408. The SSO coverage and recovery docs (T045) were written.
 - T050–T056 (accessible tabs, ConfirmDialog focus management, shared page states, live-status freshness, small screens, web destructive-action audit): hola#682 (the tabs part overlaps hola#673).
 - Operations overview without backup coverage and updates (part of T057–T059): hola#683.
