@@ -312,6 +312,39 @@ the cause in the deployment log; sending the same set again re-runs the job
 (on an app in `error` an unchanged set is a retry, not a no-op). On a stopped
 app the change is only saved and applies at the next start.
 
+**An upgrade or rollback re-resolves the selection** (#711) against the
+manifest of the release it makes active, at request time, right after the
+release pointer moves:
+
+- **Kept keys** stay selected, in the new release's declared order.
+- **Removed keys** (selected, but no longer declared) are dropped, each with a
+  deployment-log line naming the key. Nothing keeps reading
+  `HOLA_PROFILE_<KEY>=true` for a profile the release does not have.
+- **New profiles stay off, even with `default: true`.** `default` is an
+  install-time choice; an upgrade must not pull a new optional service (a
+  model server is gigabytes) onto an install that never asked for it. One
+  deployment-log line names the new profiles and how to turn one on
+  (`hola profiles <deploymentId> --enable <key>`).
+- **Exception: what already runs keeps running.** A new profile that now gates
+  a service the previous release ran (unprofiled there, or under a selected
+  profile), and that no kept profile runs, is turned on, and logged. This is a
+  package moving an existing service behind a new profile, or renaming a
+  profile; leaving it off would stop that service on upgrade.
+
+The deploy (or rollback) job then removes what the previous release ran that
+the new selection no longer runs, after the pull and before `up`, so a refused
+pull tears nothing down: services still in the new compose but behind no
+selected profile go with `compose rm -s -f` (the same rendered-document check
+as a profile change), and services the previous release ran for a selected
+profile that the new compose no longer declares at all go with `docker rm -f`
+by their Compose labels, since `compose rm` cannot name them and `up` has no
+`--remove-orphans`. The previous release's services are read from its stored
+compose text (merge keys resolved), because Compose no longer renders that
+file. Volumes and bind-mounted data are kept. A removal that fails fails the
+job. A promote whose job fails before anything is removed or `up` runs is
+reverted with its selection (spec 014 FR-003). An unprofiled service a
+release drops is not removed: Hola still passes no `--remove-orphans`.
+
 **`HOLA_PROFILE_<KEY>`.** For every profile the active release declares, every
 compose call (`pull`, `up`, `down`, `config`, `restart`, `exec`, `rm`) also gets
 `HOLA_PROFILE_<KEY>` in its process environment: `"true"` when the profile is
