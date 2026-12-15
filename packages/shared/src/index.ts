@@ -1139,6 +1139,9 @@ export type CatalogApp = {
   // to offer a channel choice without a versions drill-down. The server always
   // emits this; optional in the type only so pre-existing typed fixtures compile.
   channels?: string[];
+  // Official catalog only (source `hola`, spec 017): how well the app is known
+  // to work. Display-only — no install, upgrade or policy decision reads it.
+  qualification?: CatalogQualification;
 };
 
 export type GetCatalogAppsRequest = PageRequest & {
@@ -2628,7 +2631,9 @@ export * from './docs';
 export * from './tailscale-ingress';
 export * from './diagnostics';
 export * from './redact';
+export * from './catalog-qualification';
 import type { TailscaleIngressSetting, TailscaleIngressSummary } from './tailscale-ingress';
+import type { CatalogQualification } from './catalog-qualification';
 
 // ------------------------------------------------------
 // Phase 7 core types - simplified for production use

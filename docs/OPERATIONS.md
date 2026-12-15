@@ -947,6 +947,14 @@ configuration — except the two Compose writes absolute host paths into
 (`com.docker.compose.project.working_dir` and `.config_files`), which would
 otherwise walk straight past the emptied mount fields.
 
+Container **stats** (`/containers/{id}/stats`, CPU and memory) are not in the
+`container-logs@1` envelope today: the proxy answers `403 not permitted by the
+container-logs grant`. Dozzle therefore shows no CPU or memory graphs, and its own
+log repeats a "container stats stream ended, retrying" warning per container every
+30 seconds; logs, grouping and streaming are unaffected. Whether stats belong in the
+envelope is undecided (hola#547, try-hola/apps#161), and the official catalog records it
+as a `degraded` limitation on Dozzle's qualification badge.
+
 ## Upgrade
 
 The supported upgrade path is `hola update` — it brings an existing install up to
