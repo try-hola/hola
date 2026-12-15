@@ -27,7 +27,8 @@ import type {
   AppRestoreDeclaration,
   AppPushTarget,
   AppProfileConfig,
-  RestoreChoice
+  RestoreChoice,
+  BundleSignatureRecord,
 } from '@hola/shared';
 
 import { createHash } from 'crypto';
@@ -62,6 +63,8 @@ export interface FinalizedManifest {
   draftId: string;
   appId: string;
   version?: string;
+  // Bundle signature verdict at draft time (spec 013); the release records it.
+  bundleSignature?: BundleSignatureRecord;
   // App icon (emoji or image URL) and product display name carried from the
   // catalog so the deployment record can persist both without re-reading the
   // catalog at create time.
@@ -747,6 +750,7 @@ export class RealDraftService implements DraftService {
         // FOLLOW an unpublished channel and receive stable-floor offers; it just
         // isn't a free second copy of a single-instance app.
         channelPublished: defaults.channels?.includes(resolvedChannel) === true,
+        bundleSignature: defaults.bundleSignature,
         // Restore-on-install choice (spec 007), already resolved/validated
         // above. Carried unchanged onto the finalized manifest (draft.ts
         // finalizeDraft, outside canonicalSpec beside `channel`).
@@ -877,6 +881,7 @@ export class RealDraftService implements DraftService {
         // channel never differentiates a second copy (#431, fail-closed).
         channel: STABLE_CHANNEL,
         channelPublished: false,
+        bundleSignature: detail.bundleSignature,
         files: [],
       };
 
@@ -939,8 +944,12 @@ export class RealDraftService implements DraftService {
       ? { ...patch, appEnv: hardenAppEnv(record.draft.appEnv, patch.appEnv) }
       : patch;
 
-    // Apply patch (preserve file metadata managed by upload/delete).
-    record.draft = { ...record.draft, ...hardenedPatch };
+    // Apply patch (preserve file metadata managed by upload/delete). The
+    // signature verdict is server-derived (spec 013) and never client-patchable:
+    // the route passes the raw JSON body, so drop it here rather than trust the type.
+    const { bundleSignature: _ignoredVerdict, ...patchable } = hardenedPatch as PatchDraftRequest & { bundleSignature?: unknown };
+    void _ignoredVerdict;
+    record.draft = { ...record.draft, ...patchable };
     record.updatedAt = new Date().toISOString();
     this.drafts.set(draftId, record);
     await this.persistRecord(record);
@@ -1188,7 +1197,7 @@ export class RealDraftService implements DraftService {
       // `restoreFrom` (spec 007) is the same kind of fact again: it names WHERE
       // the deployable spec's data comes from, not the spec itself, so two
       // finalizes differing only in the restore choice produce the same checksum.
-      const manifest = { ...canonicalSpec, icon: draft.icon, displayName: draft.displayName, source: draft.source, credentialRef: draft.credentialRef, channel: draft.channel, channelPublished: draft.channelPublished, restoreFrom: draft.restoreFrom, checksum, finalizedAt };
+      const manifest = { ...canonicalSpec, icon: draft.icon, displayName: draft.displayName, source: draft.source, credentialRef: draft.credentialRef, channel: draft.channel, channelPublished: draft.channelPublished, restoreFrom: draft.restoreFrom, bundleSignature: draft.bundleSignature, checksum, finalizedAt };
       await this.storageService.writeFile(
         `${finalizedDir}/manifest.json`,
         JSON.stringify(manifest, null, 2)
@@ -1238,7 +1247,7 @@ export class RealDraftService implements DraftService {
     };
   }
 
-  async getDraftDefaults(appId: string, version?: string, source?: string, channel?: string): Promise<{ env: AppEnvVar[]; defaults: DraftDefaults; composeOverride: string; auth?: AppAuthConfig; consumes?: string[]; provides?: string[]; accepts?: string[]; multiInstance?: boolean; security?: AppSecurityConfig; ingressService?: string; upgrade?: AppUpgradeMeta; backup?: AppBackupDeclaration; restore?: AppRestoreDeclaration[]; push?: AppPushTarget[]; profiles?: AppProfileConfig[]; resolvedVersion?: string; resolvedChannel?: string; channels?: string[] }> {
+  async getDraftDefaults(appId: string, version?: string, source?: string, channel?: string): Promise<{ env: AppEnvVar[]; defaults: DraftDefaults; composeOverride: string; auth?: AppAuthConfig; consumes?: string[]; provides?: string[]; accepts?: string[]; multiInstance?: boolean; security?: AppSecurityConfig; ingressService?: string; upgrade?: AppUpgradeMeta; backup?: AppBackupDeclaration; restore?: AppRestoreDeclaration[]; push?: AppPushTarget[]; profiles?: AppProfileConfig[]; resolvedVersion?: string; resolvedChannel?: string; channels?: string[]; bundleSignature?: BundleSignatureRecord }> {
     try {
       const versionDetail = await this.catalogService.getVersionDetail(appId, version || 'latest', source, channel);
       return {
@@ -1270,6 +1279,8 @@ export class RealDraftService implements DraftService {
         // fallback below, or a catalog that doesn't report it) means the draft
         // records `false` and the channel doesn't differentiate a second copy.
         channels: versionDetail.channels,
+        // Signature verdict of the pulled bundle (spec 013).
+        bundleSignature: versionDetail.bundleSignature,
       };
     } catch (error) {
       // Only "this app has no bundle at all" is a legitimate fallback. Everything

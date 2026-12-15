@@ -674,3 +674,82 @@ describe('hola update', () => {
     expect(out).toContain('Full notes: https://example.com/cli-v0.6.23');
   });
 });
+
+describe('hola update release verification (spec 013)', () => {
+  beforeEach(() => { process.exitCode = 0; });
+  afterEach(() => { process.exitCode = 0; });
+
+  const SHA = 'b'.repeat(64);
+  const verified = (sums: Record<string, string>) =>
+    vi.fn(async ({ version }: { version: string }) => ({
+      status: 'verified' as const,
+      version,
+      reason: 'SHA256SUMS signed by the release workflow',
+      sums: new Map(Object.entries(sums)),
+    }));
+
+  it('verifies locally and pins the archive hash into the remote fetch', async () => {
+    const runner = makeRunner();
+    const verifyRelease = verified({ 'hola-compose-0.6.23.tar.gz': SHA });
+    const res = (await runUpdate(
+      { host: 'me@vm', ref: 'cli-v0.6.23', json: true },
+      { prompter: scriptedPrompter({}), runner, verifyRelease },
+    )) as UpdateResult;
+    expect(res.toVersion).toBe('0.6.23');
+    expect(verifyRelease).toHaveBeenCalledWith(expect.objectContaining({ version: '0.6.23' }));
+    const fetch = runner.calls.find((c) => c.cmd.includes('curl -fsSL'));
+    expect(fetch?.cmd).toContain(SHA);
+    expect(fetch!.cmd.indexOf(SHA)).toBeLessThan(fetch!.cmd.indexOf('tar xzf'));
+  });
+
+  it('a failed verification aborts before any ssh call, even with --allow-unverified', async () => {
+    const runner = makeRunner();
+    const verifyRelease = vi.fn(async ({ version }: { version: string }) => ({
+      status: 'failed' as const, version, reason: 'wrong identity',
+    }));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await runUpdate(
+      { host: 'me@vm', ref: 'cli-v0.6.23', json: true, allowUnverified: true },
+      { prompter: scriptedPrompter({}), runner, verifyRelease },
+    );
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+    expect(runner.calls).toHaveLength(0);
+    expect(spy.mock.calls.flat().join('\n')).toMatch(/not overridable/);
+    spy.mockRestore();
+  });
+
+  it('a signed list that omits the archive is a failure', async () => {
+    const runner = makeRunner();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await runUpdate(
+      { host: 'me@vm', ref: 'cli-v0.6.23', json: true },
+      { prompter: scriptedPrompter({}), runner, verifyRelease: verified({ other: SHA }) },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(runner.calls).toHaveLength(0);
+    spy.mockRestore();
+  });
+
+  it('an unsigned (legacy) release needs --allow-unverified, then fetches without a hash', async () => {
+    const unsigned = vi.fn(async ({ version }: { version: string }) => ({
+      status: 'unsigned' as const, version, reason: 'no SHA256SUMS',
+    }));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refused = makeRunner();
+    await runUpdate({ host: 'me@vm', ref: 'cli-v0.6.23', json: true }, { prompter: scriptedPrompter({}), runner: refused, verifyRelease: unsigned });
+    expect(process.exitCode).toBe(1);
+    expect(refused.calls).toHaveLength(0);
+    expect(spy.mock.calls.flat().join('\n')).toMatch(/--allow-unverified/);
+    spy.mockRestore();
+
+    process.exitCode = 0;
+    const allowed = makeRunner();
+    const res = (await runUpdate(
+      { host: 'me@vm', ref: 'cli-v0.6.23', json: true, allowUnverified: true },
+      { prompter: scriptedPrompter({}), runner: allowed, verifyRelease: unsigned },
+    )) as UpdateResult;
+    expect(res.toVersion).toBe('0.6.23');
+    expect(allowed.calls.find((c) => c.cmd.includes('curl -fsSL'))?.cmd).not.toContain('sha256sum');
+  });
+});

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { selfUpdateCli, selfUpdateAsset, type SelfUpdateEnv } from '../commands/update/self-update';
+import { sha256Hex, type ReleaseVerifier, type ReleaseVerifyResult } from '../lib/release-verify';
 
 const REPO = 'https://github.com/try-hola/hola.git';
 
@@ -12,8 +13,23 @@ function binaryBytes(n = 1_500_000): Uint8Array {
   return new Uint8Array(n);
 }
 
+/** Mock release verifier: a verified SHA256SUMS listing `asset` at `bytes`' hash. */
+function verifiedFor(asset = 'hola-linux-x64', bytes = binaryBytes()): ReleaseVerifier {
+  return vi.fn(async ({ version }) => ({
+    status: 'verified',
+    version,
+    reason: 'SHA256SUMS signed by test',
+    sums: new Map([[asset, sha256Hex(bytes)]]),
+  })) as unknown as ReleaseVerifier;
+}
+
+function resultVerifier(r: Omit<ReleaseVerifyResult, 'version'>): ReleaseVerifier {
+  return vi.fn(async ({ version }) => ({ ...r, version })) as unknown as ReleaseVerifier;
+}
+
 function makeEnv(over: Partial<SelfUpdateEnv> & { execPath: string }): SelfUpdateEnv {
   return {
+    verifyRelease: verifiedFor(),
     platform: 'linux',
     arch: 'x64',
     userArgs: ['update', '--host', 'me@vm'],
@@ -96,5 +112,78 @@ describe('selfUpdateCli', () => {
     const outcome = await selfUpdateCli({ repo: REPO, latestVersion: '0.6.25', currentVersion: '0.6.24' }, env);
     expect(outcome).toBe('not-writable');
     expect(env.spawn).not.toHaveBeenCalled();
+  });
+
+  describe('release verification (spec 013)', () => {
+    async function tmpBin(): Promise<string> {
+      const dir = await mkdtemp(join(tmpdir(), 'hola-su-v-'));
+      const bin = join(dir, 'hola');
+      await writeFile(bin, 'OLD-BINARY');
+      await chmod(bin, 0o755);
+      return bin;
+    }
+
+    it('refuses a binary whose hash is not the signed one and leaves the old binary byte-identical', async () => {
+      const bin = await tmpBin();
+      const env = makeEnv({ execPath: bin, verifyRelease: verifiedFor('hola-linux-x64', new Uint8Array(1_500_000).fill(7)) });
+      await expect(
+        selfUpdateCli({ repo: REPO, latestVersion: '0.6.25', currentVersion: '0.6.24', allowUnverified: true }, env),
+      ).rejects.toThrow(/verification FAILED.*does not match/);
+      expect(await readFile(bin, 'utf8')).toBe('OLD-BINARY');
+      expect(env.spawn).not.toHaveBeenCalled();
+    });
+
+    it('refuses an asset missing from the signed list', async () => {
+      const bin = await tmpBin();
+      const env = makeEnv({ execPath: bin, verifyRelease: verifiedFor('hola-darwin-arm64') });
+      await expect(selfUpdateCli({ repo: REPO, latestVersion: '0.6.25', currentVersion: '0.6.24' }, env)).rejects.toThrow(
+        /not listed in the signed SHA256SUMS/,
+      );
+      expect(await readFile(bin, 'utf8')).toBe('OLD-BINARY');
+    });
+
+    it('a failed signature is fatal even with --allow-unverified', async () => {
+      const bin = await tmpBin();
+      const env = makeEnv({ execPath: bin, verifyRelease: resultVerifier({ status: 'failed', reason: 'wrong identity' }) });
+      await expect(
+        selfUpdateCli({ repo: REPO, latestVersion: '0.6.25', currentVersion: '0.6.24', allowUnverified: true }, env),
+      ).rejects.toThrow(/not overridable/);
+      expect(await readFile(bin, 'utf8')).toBe('OLD-BINARY');
+    });
+
+    it('an unsigned release is refused without the opt-in, naming it', async () => {
+      const bin = await tmpBin();
+      const env = makeEnv({ execPath: bin, verifyRelease: resultVerifier({ status: 'unsigned', reason: 'no SHA256SUMS' }) });
+      await expect(selfUpdateCli({ repo: REPO, latestVersion: '0.6.25', currentVersion: '0.6.24' }, env)).rejects.toThrow(
+        /--allow-unverified/,
+      );
+      expect(await readFile(bin, 'utf8')).toBe('OLD-BINARY');
+      expect(env.spawn).not.toHaveBeenCalled();
+    });
+
+    it('an unsigned release proceeds with --allow-unverified and prints a warning', async () => {
+      const bin = await tmpBin();
+      const lines: string[] = [];
+      const env = makeEnv({
+        execPath: bin,
+        verifyRelease: resultVerifier({ status: 'unverifiable', reason: 'no CA' }),
+        out: (m) => lines.push(m),
+      });
+      await expect(
+        selfUpdateCli({ repo: REPO, latestVersion: '0.6.25', currentVersion: '0.6.24', allowUnverified: true }, env),
+      ).rejects.toThrow('__exit__:0');
+      expect(lines.join('\n')).toMatch(/WITHOUT signature verification.*unverifiable/);
+      expect((await readFile(bin)).length).toBeGreaterThan(1_000_000);
+    });
+
+    it('asks the verifier for the target version of the release repo', async () => {
+      const bin = await tmpBin();
+      const verifyRelease = verifiedFor();
+      const env = makeEnv({ execPath: bin, verifyRelease });
+      await expect(selfUpdateCli({ repo: REPO, latestVersion: '0.6.25', currentVersion: '0.6.24' }, env)).rejects.toThrow('__exit__:0');
+      expect(verifyRelease).toHaveBeenCalledWith(
+        expect.objectContaining({ version: '0.6.25', repoBase: 'https://github.com/try-hola/hola' }),
+      );
+    });
   });
 });

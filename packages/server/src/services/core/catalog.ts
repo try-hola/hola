@@ -623,7 +623,10 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         { status: 422, details: { errors: validation.errors } },
       );
     }
-    return this.buildDetailFromBundle(info.localPath, opts.version, opts.appId);
+    const detail = this.buildDetailFromBundle(info.localPath, opts.version, opts.appId);
+    // Spec 013: carry the signature verdict (fresh pull or cache hit) into the
+    // draft, and from there onto the release record.
+    return info.signature ? { ...detail, bundleSignature: info.signature } : detail;
   }
 
   /**

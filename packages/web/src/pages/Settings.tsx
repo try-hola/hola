@@ -395,6 +395,15 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
                 {s.trust === 'verified' ? 'first-party' : s.trust}
               </span>
               <div className="text-text-muted truncate">{s.url || '(built-in)'}</div>
+              {s.signatureTrust && (
+                <div className="text-[12px] text-text-muted" title={s.signatureTrust.description}>
+                  signatures: {s.signatureTrust.source === 'official'
+                    ? 'official trust root (built in)'
+                    : s.signatureTrust.source === 'operator'
+                      ? 'operator-configured trust root'
+                      : 'no trust root — cannot be verified'}
+                </div>
+              )}
               {s.allowRegistries && s.allowRegistries.length > 0 && (
                 <div className="text-[12px] text-text-muted truncate">
                   allows: {s.allowRegistries.join(', ')}

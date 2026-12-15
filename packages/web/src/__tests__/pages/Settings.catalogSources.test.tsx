@@ -206,3 +206,19 @@ describe('Settings → Catalog Sources editing', () => {
     expect(screen.getByText('custom')).toBeInTheDocument();
   });
 });
+
+describe('Settings → Catalog Sources signature trust root (spec 013)', () => {
+  it('states which trust root applies to each source, without the word "verified"', async () => {
+    catalogSources.list.mockResolvedValueOnce({
+      items: [
+        { ...SOURCES[0], signatureTrust: { source: 'official', description: 'Official catalog: …' } },
+        { ...SOURCES[1], signatureTrust: { source: 'none', description: 'No trust root …' } },
+      ],
+    });
+    renderCard();
+    await waitFor(() => expect(screen.getByText('hola')).toBeInTheDocument());
+    expect(screen.getByText(/official trust root \(built in\)/)).toBeInTheDocument();
+    expect(screen.getByText(/no trust root — cannot be verified/)).toBeInTheDocument();
+    expect(screen.queryByText('verified')).not.toBeInTheDocument();
+  });
+});

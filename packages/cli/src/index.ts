@@ -42,6 +42,7 @@ prog
   .option('--env-file', 'Use an existing .env (skip the wizard)')
   .option('--skip-checks', 'Skip live DNS/credential/catalog validation', false)
   .option('--reinstall', 'Wipe an existing install (volumes + data) and reinstall from scratch', false)
+  .option('--allow-unverified', 'Install a release that is unsigned or cannot be verified (a FAILED verification is never allowed)', false)
   .option('--dry-run', 'Print the plan without connecting', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {
@@ -64,6 +65,7 @@ prog
   .option('--no-backup', 'Skip the pre-upgrade snapshot (.env + traefik/acme + hola-data volume)')
   .option('--backup-app-data', 'Also include the (large) app-data bind root in the pre-upgrade snapshot', false)
   .option('--check', 'Report CLI / installed / latest versions without changing anything', false)
+  .option('--allow-unverified', 'Proceed when a release is unsigned or cannot be verified (a FAILED verification is never allowed)', false)
   .option('--dry-run', 'Print the plan without connecting', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {
@@ -199,6 +201,16 @@ prog
   .action(async (action, id, opts) => {
     const { runRegistryCred } = await load(import('./commands/registry/registry'));
     await runRegistryCred(action, camelKeys(opts), { args: id ? [id] : [] });
+  });
+
+// show — one deployment, including its bundle signature verdict (spec 013)
+prog
+  .command('show <deploymentId>')
+  .describe('Show one deployment, including the signature verdict of its active release')
+  .option('--json', 'Print raw JSON output', false)
+  .action(async (deploymentId, opts) => {
+    const { runShow } = await load(import('./commands/deployments/show'));
+    await runShow(deploymentId, camelKeys(opts));
   });
 
 // deployments — list installed deployments

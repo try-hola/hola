@@ -10,6 +10,12 @@ import { CLI_VERSION } from '../../version';
 import { buildAccessCommand, parseAccess, accessProblem } from './install-access';
 import { remoteFailureMessage } from '../../lib/remote-failure';
 import { selfUpdateCli, type SelfUpdateArgs, type SelfUpdateOutcome } from './self-update';
+import {
+  realReleaseVerifier,
+  ReleaseVerificationError,
+  verifyComposeArchive,
+  type ReleaseVerifier,
+} from '../../lib/release-verify';
 
 // Self-update touches the real filesystem/network and re-execs the process, so
 // it's suppressed by default under the test runner (the same VITEST guard the SSE
@@ -46,6 +52,12 @@ export interface UpdateOptions {
    * brings the CLI up to the latest release first, then updates the server to match.
    */
   selfUpdate?: boolean;
+  /**
+   * Explicit per-invocation opt-in (spec 013): proceed when the release is
+   * unsigned (legacy) or its signature cannot be evaluated. A FAILED
+   * verification (tampering, wrong signer) is never overridable.
+   */
+  allowUnverified?: boolean;
   dryRun?: boolean;
   json?: boolean;
 }
@@ -255,6 +267,12 @@ export async function runUpdate(
     fetchLatest?: (repo: string) => Promise<{ version: string; url: string } | null>;
     /** Injectable changelog lookup for the post-update "what's new" summary (tests). */
     fetchNotes?: (repo: string, version: string) => Promise<{ notes: string; url: string } | null>;
+    /**
+     * Injectable release verifier (spec 013). Defaults to the real offline
+     * Sigstore verifier; suppressed under the test runner unless injected, like
+     * the self-update, so unit runs never touch the network.
+     */
+    verifyRelease?: ReleaseVerifier;
     /** Injectable CLI self-update (tests); defaults to the real fs/network/re-exec impl. */
     selfUpdate?: (args: SelfUpdateArgs) => Promise<SelfUpdateOutcome>;
   },
@@ -360,6 +378,7 @@ export async function runUpdate(
           latestVersion: latest.version,
           currentVersion: CLI_VERSION,
           dryRun: opts.dryRun,
+          allowUnverified: opts.allowUnverified,
         });
         // On a successful replace selfUpdate re-execs and never returns; reaching
         // here means it didn't run. Only a non-writable binary is fatal — the user
@@ -376,6 +395,24 @@ export async function runUpdate(
         }
       }
     }
+
+    // 0b) Verify the release's signed SHA256SUMS locally BEFORE touching the host
+    //     (spec 013). The expected archive hash is handed to the remote fetch, which
+    //     compares it before extracting. `failed` always aborts; unsigned or
+    //     unverifiable releases abort unless --allow-unverified.
+    const verifyRelease = injected?.verifyRelease ?? (IS_TEST ? undefined : realReleaseVerifier);
+    const archiveSha256 = verifyRelease
+      ? await verifyComposeArchive({
+          verifyRelease,
+          version,
+          ref,
+          repoBase: releaseBase(repo),
+          what: `the update to ${ref}`,
+          allowUnverified: opts.allowUnverified === true,
+          dryRun: opts.dryRun,
+          out,
+        })
+      : undefined;
 
     // 1) Preflight (single remote probe → key=value lines). The host pulls
     //    prebuilt images, so it needs docker + compose + curl/tar — but not git.
@@ -513,7 +550,7 @@ export async function runUpdate(
     //    tarball carries scripts/compose/.env.example/VERSION but NOT .env or
     //    traefik/acme — extracting over the dir preserves the operator's config
     //    and the ACME cert store. The dir already exists (we just read its .env).
-    const fetchStack = buildFetchBundleCommand(tarballUrl, dir);
+    const fetchStack = buildFetchBundleCommand(tarballUrl, dir, archiveSha256);
     const fetchRes = await ssh(`Download Hola ${version} stack into ${composeDir}`, fetchStack, { stream: true });
     if (!opts.dryRun && fetchRes.code !== 0) {
       const kind = classifyFetch(fetchRes.code);
@@ -590,7 +627,7 @@ export async function runUpdate(
     }
     return result;
   } catch (err) {
-    if (err instanceof UpdateAbort || err instanceof PromptCancelled) {
+    if (err instanceof UpdateAbort || err instanceof PromptCancelled || err instanceof ReleaseVerificationError) {
       console.error(err.message);
       process.exitCode = 1;
       return undefined;

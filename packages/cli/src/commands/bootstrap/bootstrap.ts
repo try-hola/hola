@@ -8,6 +8,18 @@ import { secretKeys, type ConfigMap } from '../../install/schema';
 import { runWizard, WizardError } from '../../install/wizard';
 import type { CheckResult } from '../../install/checks';
 import { buildFetchBundleCommand, classifyFetch, fetchFailureMessage } from '../../lib/bundle-fetch';
+import {
+  realReleaseVerifier,
+  ReleaseVerificationError,
+  verifyComposeArchive,
+  type ReleaseVerifier,
+} from '../../lib/release-verify';
+
+// Release verification touches the network; under the test runner it runs only
+// when a verifier is injected (the same VITEST guard `hola update` uses).
+const IS_TEST =
+  typeof process !== 'undefined' &&
+  !!(process.env.VITEST || process.env.VITEST_WORKER_ID || process.env.NODE_ENV === 'test');
 import { remoteFailureMessage } from '../../lib/remote-failure';
 import { systemRunner, type Runner } from '../../lib/runner';
 import { shq } from '../../lib/shell-quote';
@@ -35,6 +47,12 @@ export interface BootstrapOptions {
    * so the freshly-generated secrets and the volumes move together.
    */
   reinstall?: boolean;
+  /**
+   * Explicit per-invocation opt-in (spec 013): install a release that is
+   * unsigned (legacy, e.g. cli-v0.10.0) or whose signature cannot be evaluated.
+   * A FAILED verification (tampering, wrong signer) is never overridable.
+   */
+  allowUnverified?: boolean;
   dryRun?: boolean;
   json?: boolean;
 }
@@ -132,6 +150,8 @@ export async function runBootstrap(
     findEnvFile?: () => Promise<string | null>;
     /** Directory the local CLI-credentials file is written to (defaults to cwd); injectable for tests. */
     credsDir?: string;
+    /** Release verifier (spec 013); defaults to the real offline Sigstore verifier. */
+    verifyRelease?: ReleaseVerifier;
   }
 ): Promise<BootstrapResult | undefined> {
   const prompter = injected?.prompter ?? clackPrompter();
@@ -159,6 +179,22 @@ export async function runBootstrap(
 
   try {
     if (!host) throw new BootstrapAbort('--host user@vm is required.');
+
+    // Verify the release's signed SHA256SUMS locally before asking anything or
+    // touching the host (spec 013); the archive hash is pinned into the fetch.
+    const verifyRelease = injected?.verifyRelease ?? (IS_TEST ? undefined : realReleaseVerifier);
+    const archiveSha256 = verifyRelease
+      ? await verifyComposeArchive({
+          verifyRelease,
+          version,
+          ref,
+          repoBase: releaseBase(repo),
+          what: `bootstrap of ${ref}`,
+          allowUnverified: opts.allowUnverified === true,
+          dryRun: opts.dryRun,
+          out,
+        })
+      : undefined;
 
     // 1) Config → rendered .env: an explicit --env-file, else a detected
     //    init-produced .env we offer to reuse, else the wizard. Detection only
@@ -303,7 +339,7 @@ export async function runBootstrap(
       `  else exit 13; fi; ` +
       `fi; ` +
       // Download to a temp file, then extract without restoring owners (see lib/bundle-fetch.ts, #599).
-      buildFetchBundleCommand(tarballUrl, dir);
+      buildFetchBundleCommand(tarballUrl, dir, archiveSha256);
     const fetchRes = await ssh(`Download Hola ${version} stack into ${composeDir}`, fetchStack, { stream: true });
     if (!opts.dryRun && fetchRes.code === 13) {
       throw new BootstrapAbort(
@@ -387,7 +423,12 @@ export async function runBootstrap(
     }
     return result;
   } catch (err) {
-    if (err instanceof BootstrapAbort || err instanceof WizardError || err instanceof PromptCancelled) {
+    if (
+      err instanceof BootstrapAbort ||
+      err instanceof WizardError ||
+      err instanceof PromptCancelled ||
+      err instanceof ReleaseVerificationError
+    ) {
       console.error(err.message);
       process.exitCode = 1;
       return undefined;
