@@ -638,6 +638,30 @@ describe('install: catalog refresh and job failures (spec 016, #614, #619)', () 
     }
   });
 
+  it('never prints credentials a failed catalog refresh echoed (review of spec 016)', async () => {
+    const leaky = 'private: GET https://robot:s3cr3t-pa55word@git.example.test/catalog.json -> 401';
+    const sdk = makeSdk({
+      drafts: {
+        create: vi.fn(async () => {
+          throw new HolaApiError('VERSION_NOT_FOUND: gitea@9.9.9', 404, { code: 'VERSION_NOT_FOUND', details: { catalogRefreshed: true, refreshError: leaky } });
+        }),
+      },
+    });
+    (sdk as unknown as { catalog: unknown }).catalog = { refresh: vi.fn(async () => ({ sources: [{ id: 'private', ok: false, error: leaky }] })) };
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await runInstall('gitea@9.9.9', { noStream: true, refresh: true }, { sdk: sdk as unknown as HolaSdk });
+      expect(errs.join('\n')).toContain('could not be refreshed');
+      expect(errs.join('\n')).toContain('some sources failed');
+      expect(errs.join('\n')).not.toContain('s3cr3t-pa55word');
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+  });
+
   it('a failed install job prints the job id, the reason and the next command, and exits 1', async () => {
     const sdk = makeSdk();
     sdk.jobs.byId.mockImplementation(async () => ({ status: 'failed', error: 'compose up: port 8080 already allocated', type: 'deploy' }) as never);

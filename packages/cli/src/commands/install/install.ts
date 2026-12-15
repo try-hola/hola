@@ -5,6 +5,7 @@ import { validateParams, generateSecretValue } from '@hola/shared/param-validate
 
 import { finalizeAndDeploy, reportDeployError, DeployAbort, type DeployResult } from '../../lib/deploy-flow';
 import { reportJobFailure } from '../../lib/job-failure';
+import { redactForDisplay } from '../../lib/redact';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
 
 export interface InstallOptions {
@@ -359,7 +360,7 @@ export async function runInstall(
       out('Refreshing the catalog…');
       const res = (await sdk.catalog.refresh(true)) as { sources?: Array<{ id: string; ok: boolean; error?: string }> } | undefined;
       for (const r of res?.sources ?? []) {
-        if (!r.ok) console.error(`  catalog source ${r.id} could not be refreshed: ${r.error ?? 'unknown error'} (using its cached index)`);
+        if (!r.ok) console.error(`  catalog source ${r.id} could not be refreshed: ${r.error ? redactForDisplay(r.error) : 'unknown error'} (using its cached index)`);
       }
     }
 

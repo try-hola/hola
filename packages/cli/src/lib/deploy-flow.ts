@@ -2,6 +2,7 @@ import { HolaApiError, HolaSdk } from '@hola/sdk';
 import { API } from '@hola/shared';
 import type { CreateDeploymentFromDraftResponse, PreflightDraftRequest } from '@hola/shared';
 
+import { redactForDisplay } from './redact';
 import { connectionHint } from './saved-credentials';
 import { streamSSE } from './sse';
 
@@ -105,7 +106,7 @@ async function intendedHost(sdk: HolaSdk, name: string | undefined): Promise<str
 export function catalogRefreshNote(details: unknown): string | undefined {
   if (!details || typeof details !== 'object') return undefined;
   const d = details as { catalogRefreshed?: unknown; refreshError?: unknown };
-  const why = typeof d.refreshError === 'string' && d.refreshError ? d.refreshError : undefined;
+  const why = typeof d.refreshError === 'string' && d.refreshError ? redactForDisplay(d.refreshError) : undefined;
   if (d.catalogRefreshed === true) {
     return why
       ? `the catalog was refreshed, but some sources failed (${why}). Check them with 'hola refresh'.`

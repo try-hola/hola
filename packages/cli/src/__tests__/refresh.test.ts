@@ -53,4 +53,16 @@ describe('hola refresh (spec 016, #615)', () => {
     await runRefresh({ json: true }, { sdk: sdk as unknown as HolaSdk });
     expect(JSON.parse(logs.join('\n')).sources).toEqual([{ id: 'hola', name: 'Hola', ok: true }]);
   });
+
+  it('never prints credentials a source error echoed, in text or JSON (review of spec 016)', async () => {
+    const error = 'GET https://robot:s3cr3t-pa55word@git.example.test/catalog.json failed: HTTP 401';
+    for (const json of [false, true]) {
+      logs = []; errs = [];
+      await runRefresh({ json }, { sdk: sdkWith([{ id: 'private', name: 'Private', ok: false, error }]) as unknown as HolaSdk });
+      const all = [...logs, ...errs].join('\n');
+      expect(all).not.toContain('s3cr3t-pa55word');
+      expect(all).toContain('git.example.test');
+      expect(process.exitCode).toBe(1);
+    }
+  });
 });

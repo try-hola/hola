@@ -6,6 +6,7 @@ import { HolaSdk } from '@hola/sdk';
 import type { RefreshCatalogResponse } from '@hola/shared';
 
 import { reportDeployError } from '../../lib/deploy-flow';
+import { redactForDisplay } from '../../lib/redact';
 
 export interface RefreshOptions {
   /** Only report (and judge the exit status by) this source. */
@@ -17,7 +18,8 @@ export async function runRefresh(opts: RefreshOptions, injected?: { sdk?: HolaSd
   const sdk = injected?.sdk ?? new HolaSdk();
   try {
     const res = (await sdk.catalog.refresh(true)) as RefreshCatalogResponse;
-    let sources = res.sources ?? [];
+    // A source error can echo its URL, credentials included (FR-016).
+    let sources = (res.sources ?? []).map((s) => (s.error ? { ...s, error: redactForDisplay(s.error) } : s));
     if (opts.source) {
       const one = sources.filter((s) => s.id === opts.source);
       if (!one.length) {

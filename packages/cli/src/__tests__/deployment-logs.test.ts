@@ -101,4 +101,22 @@ describe('deployment logs', () => {
     await runDeploymentLogs('dep1', {}, { sdk: sdk as unknown as HolaSdk });
     expect(logs.join('\n')).not.toContain('abcdefghijklmnopqrstuvwxyz0123');
   });
+
+  it('redacts a secret inside a job error under --json too (review of spec 016)', async () => {
+    const sdk = {
+      deployments: {
+        logs: vi.fn(async () => ({
+          items: [],
+          containers: 'none',
+          lastJobError: { jobId: 'j', type: 'deploy', error: 'login failed: Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123' },
+        })),
+      },
+    };
+    await runDeploymentLogs('dep1', { json: true }, { sdk: sdk as unknown as HolaSdk });
+    const out = JSON.parse(logs.join('\n'));
+    expect(JSON.stringify(out)).not.toContain('abcdefghijklmnopqrstuvwxyz0123');
+    expect(out.lastJobError).toMatchObject({ jobId: 'j', type: 'deploy' });
+    expect(out.lastJobError.error).toContain('[REDACTED:');
+    expect(out.containers).toBe('none');
+  });
 });

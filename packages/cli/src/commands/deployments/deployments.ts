@@ -84,7 +84,10 @@ export async function runDeploymentLogs(
       | undefined
       | null;
     if (opts.json) {
-      console.log(JSON.stringify(res ?? {}, null, 2));
+      // The job error is redacted here as in text mode (FR-016); container
+      // lines are the app's own output and pass through in both modes.
+      const out = res?.lastJobError ? { ...res, lastJobError: { ...res.lastJobError, error: redactForDisplay(res.lastJobError.error) } } : res;
+      console.log(JSON.stringify(out ?? {}, null, 2));
       return;
     }
     // SDK's parseJson returns undefined when the server responded 2xx with a
