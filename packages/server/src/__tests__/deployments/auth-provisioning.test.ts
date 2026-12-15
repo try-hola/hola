@@ -719,9 +719,9 @@ describe('Auth provisioning lifecycle', () => {
       expect(doc.services.sidekick?.networks?.hola?.aliases).toBeUndefined();
     });
 
-    test('enforce (spec 012): those services join the app network, the API is attached to it, nothing joins hola', async () => {
+    test('enforce (spec 012): those services join the app network, the contract gateway is attached to it, nothing joins hola', async () => {
       const docker = new MockDockerService();
-      for (const c of ['traefik', 'hola-server', 'authentik-ldap', 'authentik-server']) docker.containerAttachments.set(c, new Set(['hola']));
+      for (const c of ['traefik', 'hola-server', 'authentik-ldap', 'authentik-server', 'hola-contracts']) docker.containerAttachments.set(c, new Set(['hola']));
       const sys = makeSystem({ auth: undefined, provides: ['backup@1'], withContractTokens: true, docker });
       const created = await sys.deployments.createFromDraft({
         draftId: await finalizedMultiServiceDraft(sys.drafts),
@@ -738,9 +738,15 @@ describe('Auth provisioning lifecycle', () => {
       expect(doc.networks?.hola).toBeUndefined();
       expect(doc.services.gitea?.networks?.hola).toBeUndefined();
       expect(doc.services.sidekick?.networks?.hola).toBeUndefined();
-      // The token still reaches both services, and the API they call is on their network.
+      // The token still reaches both services, and the host their API URL names
+      // is on their network — as the contract gateway, which forwards only
+      // `/api/contracts/`; the API server itself is not attached (hola#660).
       expect(doc.services.sidekick?.environment?.HOLA_CONTRACT_TOKEN).toMatch(/^hct_/);
-      expect(docker.containerAttachments.get('hola-server')!.has(`app-${created.deploymentId}`)).toBe(true);
+      const network = `app-${created.deploymentId}`;
+      expect(docker.containerAttachments.get('hola-contracts')!.has(network)).toBe(true);
+      const apiHost = new URL(doc.services.sidekick!.environment!.HOLA_API_URL).hostname;
+      expect(docker.attachAliases.get(`hola-contracts@${network}`)).toEqual([apiHost]);
+      expect(docker.containerAttachments.get('hola-server')!.has(network)).toBe(false);
       // The alias belongs to ingress alone.
       expect(doc.services.gitea?.networks?.default?.aliases?.length ?? 0).toBeGreaterThan(0);
       expect(doc.services.sidekick?.networks?.default?.aliases).toBeUndefined();

@@ -113,6 +113,16 @@ refused.
 Upgrading to a build with this change **logs existing cookie sessions out once**
 (the cookie's name changed); sign in again with the admin key.
 
+**Admin-key sign-in is throttled per client:** ten failures within five minutes
+answer `429` with a `Retry-After` until the window slides. The client is the
+address Traefik accepted the connection from — never a value the browser writes.
+The server reads `X-Forwarded-For` only when the request reached it through a
+platform proxy (`hola-web`, `hola-web-dev` or `traefik`, re-resolved through
+Docker DNS), and then from the right, skipping those proxies; anything that calls
+`hola-server:3001` directly is counted as itself. `HOLA_TRUSTED_PROXIES`
+(hostnames or IPs, comma-separated) replaces that list; it is only needed if you
+put the dashboard behind a differently named proxy inside the stack.
+
 ### What a non-admin dashboard user can see
 
 A user who authenticates through SSO but is **not** in `HOLA_OIDC_ADMIN_GROUP`
@@ -474,18 +484,22 @@ app's own network (`app-<deploymentId>`), where the ingress service answers to t
 deployment id; apps never join the shared `hola` network (spec 012, see
 [App network isolation](#app-network-isolation-spec-012) below). Traefik is the
 default ingress — apps do not publish host ports; the only other path is the
-opt-in private Tailscale address below.
+opt-in private Tailscale address below (experimental).
 
 An app can also be given an opt-in, per-app *private* address on your Tailscale network,
-beside its normal one; see [Private Tailscale ingress](TAILSCALE_INGRESS.md).
+beside its normal one; see [Private Tailscale ingress](TAILSCALE_INGRESS.md). **Experimental:**
+the real-tailnet validation in `specs/010-tailscale-ingress/validation.md` has not been run, so
+Hola makes no claim that it works on your tailnet; do not make it the only way into an app you
+depend on.
 
 ### App network isolation (spec 012)
 
 Each app runs on its own Docker network. An app cannot reach another app, the Hola
 API, the dashboard or Authentik's database directly — only through its public URL,
 where single sign-on applies. The server connects platform containers to an app's
-network only when the app needs them: Traefik for routing, `hola-server` for a
-consented backup/restore provider, `authentik-ldap`/`authentik-server` for LDAP or
+network only when the app needs them: Traefik for routing, the contract gateway
+`hola-contracts` for a consented backup/restore provider (it forwards only
+`/api/contracts/` to the API, so the provider cannot reach any other API path), `authentik-ldap`/`authentik-server` for LDAP or
 OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
 
 - **Upgrading.** On the first start of this version every running app that is still
@@ -933,7 +947,11 @@ container. Access is revoked the moment the collector is uninstalled.
 
 Every app container carries three labels a collector reads to group logs by
 app with no per-app configuration: `sh.hola.app` (the app id), `sh.hola.deployment`
-(the deployment id) and `sh.hola.name` (the deployment's display name).
+(the deployment id) and `sh.hola.name` (the deployment's display name). A fourth,
+`sh.hola.release`, names the release the container was created from; Hola reads
+it at startup to tell which release is really running after a crash mid-upgrade.
+Because it changes with every release, an upgrade or rollback recreates every
+service of the app, not only the ones whose image changed.
 
 The collector never touches the Docker socket. It talks to a redacting proxy
 (`hola-docker-proxy`) that allows only reads, and **rebuilds every response it

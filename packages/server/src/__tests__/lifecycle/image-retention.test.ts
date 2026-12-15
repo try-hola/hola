@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { composeImages, imageKeepReleases, planImageRetention } from '../../services/core/image-retention';
+import { composeImageRefs, composeImages, imageKeepReleases, planImageRetention, releaseImagesOf } from '../../services/core/image-retention';
 import { makeLifecycleSystem, finalizedDraft, installApp, waitForJob, type LifecycleSystem } from './harness';
 
 const rel = (releaseId: string, createdAt: string, images: string[]) => ({ releaseId, createdAt, images });
@@ -41,6 +41,58 @@ describe('planImageRetention (pure)', () => {
   it('composeImages names only literal images; an interpolated one is never proposed', () => {
     expect(composeImages('services:\n  a:\n    image: app:1\n  b:\n    image: ${REG}/db:15\n  c:\n    build: .\n')).toEqual(['app:1']);
     expect(composeImages('{not yaml')).toEqual([]);
+  });
+
+  describe('interpolated references (#655)', () => {
+    const one = (image: string, env: Record<string, string>) => composeImageRefs(`services:\n  a:\n    image: ${JSON.stringify(image)}\n`, env)[0];
+
+    it.each([
+      ['${TAG}', { TAG: '1.2' }, 'app:1.2'],
+      ['$TAG', { TAG: '1.2' }, 'app:1.2'],
+      ['${TAG:-9}', { TAG: '' }, 'app:9'],
+      ['${TAG-9}', { TAG: '' }, 'app:'],
+      ['${TAG:-9}', { TAG: '1.2' }, 'app:1.2'],
+      ['${TAG:+1.2}', { TAG: 'x' }, 'app:1.2'],
+      ['${TAG:-${FALLBACK}}', { TAG: '', FALLBACK: '3' }, 'app:3'],
+    ])('app:%s with %o resolves exactly to %s', (suffix, env, expected) => {
+      const ref = one(`app:${suffix}`, env);
+      expect(ref.exact).toBe(expected);
+      expect(ref.pattern).toBeUndefined();
+    });
+
+    it('a variable the env does not define is a wildcard, even when it has a default', () => {
+      const defaulted = one('reg.example/app:${TAG:-1.0}', {});
+      expect(defaulted.exact).toBe('reg.example/app:1.0');
+      expect(defaulted.pattern?.test('reg.example/app:7.7')).toBe(true);
+      expect(defaulted.pattern?.test('other.example/app:1.0')).toBe(false);
+
+      const bare = one('${IMAGE}', {});
+      expect(bare.exact).toBeUndefined();
+      expect(bare.pattern?.test('anything:at-all')).toBe(true);
+    });
+
+    it('`$$` is a literal dollar, and regex metacharacters in the literal part match only themselves', () => {
+      const ref = one('reg.example/a+b:${TAG}', {});
+      expect(ref.pattern?.test('reg.example/a+b:1')).toBe(true);
+      expect(ref.pattern?.test('regXexample/aab:1')).toBe(false);
+      expect(one('app:$$1', {}).exact).toBe('app:$1');
+    });
+
+    it('another deployment\'s unresolvable reference protects every image it could name', () => {
+      const other = releaseImagesOf([one('app:${OTHER_TAG}', {})]);
+      expect(other).toEqual({ images: [], patterns: [expect.any(RegExp)] });
+      const plan = planImageRetention({
+        releases, activeReleaseId: 'r4', rollbackReleaseId: 'r3',
+        otherDeploymentImages: other.images, otherDeploymentPatterns: other.patterns, keep: 2,
+      });
+      // app:1 and app:2 could be what `app:${OTHER_TAG}` names; db:15 cannot.
+      expect(plan).toEqual(['db:15']);
+    });
+
+    it('a kept release\'s pattern protects like its exact images', () => {
+      const withPattern = releases.map((r) => (r.releaseId === 'r4' ? { ...r, patterns: [/^db:.*$/] } : r));
+      expect(planImageRetention({ releases: withPattern, activeReleaseId: 'r4', rollbackReleaseId: 'r3', otherDeploymentImages: [], keep: 2 })).toEqual(['app:1', 'app:2']);
+    });
   });
 
   it('HOLA_IMAGE_KEEP_RELEASES: unset disables; values below 2 are raised to 2', () => {
@@ -106,6 +158,36 @@ describe('retention after a successful upgrade', () => {
     expect(detail.rollbackTarget?.version).toBe('1.0.0');
     // …so its image must still be there to start it.
     expect(sys.docker.removedImages).not.toContain('fixture:1.0');
+  });
+
+  /**
+   * Draft validation refuses an interpolated `image:` today, so such a
+   * reference only exists in a release staged before it did: write one onto
+   * another deployment's release directly, as an older host left it.
+   */
+  async function legacyInterpolatedRelease(image: string, appEnv: Array<{ key: string; value: string }>) {
+    const other = await installApp(sys, '1.0.0', { appId: 'other' });
+    const dir = `deployments/${other.deploymentId}/releases/${other.releaseId}`;
+    await sys.storage.writeFile(`${dir}/compose-override.yml`, compose(image));
+    const manifest = JSON.parse(await sys.storage.readFileAsString(`${dir}/manifest.json`)) as Record<string, unknown>;
+    await sys.storage.writeFile(`${dir}/manifest.json`, JSON.stringify({ ...manifest, appEnv }));
+  }
+
+  it('another deployment\'s ${VAR} image reference is resolved against its env and protects that image (#655)', async () => {
+    process.env.HOLA_IMAGE_KEEP_RELEASES = '2';
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    await legacyInterpolatedRelease('fixture:${FIXTURE_TAG}', [{ key: 'FIXTURE_TAG', value: '1.1' }]);
+    for (const v of ['1.1.0', '1.2.0', '1.3.0']) await upgrade(deploymentId, v);
+    // fixture:1.0 is proposed after each of the last two upgrades (the mock removes nothing); fixture:1.1 never is.
+    expect([...new Set(sys.docker.removedImages)]).toEqual(['fixture:1.0']);
+  });
+
+  it('another deployment\'s unresolvable image reference keeps every image it could name (#655)', async () => {
+    process.env.HOLA_IMAGE_KEEP_RELEASES = '2';
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    await legacyInterpolatedRelease('fixture:${NOT_IN_ENV}', []);
+    for (const v of ['1.1.0', '1.2.0', '1.3.0']) await upgrade(deploymentId, v);
+    expect(sys.docker.removedImages).toEqual([]);
   });
 
   it('removes only an old release\'s image no other deployment uses', async () => {

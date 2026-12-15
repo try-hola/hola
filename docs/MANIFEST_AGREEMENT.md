@@ -1,0 +1,73 @@
+# Manifest field agreement with try-hola/apps
+
+A bundle's `manifest.json` is defined twice:
+
+- in **try-hola/apps**: `schemas/manifest.schema.json` (validated in apps CI) and the
+  cross-checks in `bin/validate-manifest.mjs`;
+- in **this repository**: the server's coercers (scalar fields in
+  `packages/server/src/services/core/manifest-platform-fields.ts`, blocks in the
+  `manifest-*.ts` modules beside it) and `isValidHolaVersion` / `checkPlatformCompat` in
+  `packages/shared`.
+
+Every server coercer fails open: a value it cannot read is dropped, not rejected. So a
+drift between the two is silent: a field apps CI accepts is lost on the host, or the server
+honours something apps can never publish. `manifest-agreement` (hola#642) makes it loud.
+
+## What is checked
+
+`packages/server/src/services/core/manifest-contract.ts` lists, per field, what the server
+reads (`MANIFEST_FIELD_CONTRACT`): today `minHolaVersion`, `multiInstance`,
+`ingress.service` and `ingress.largeUploads`. Against the apps schema it checks:
+
+1. **Keywords.** The field exists at the same path with the same JSON type; a
+   pattern-validated string (`minHolaVersion`) carries exactly the server's pattern
+   (`HOLA_VERSION_PATTERN.source`).
+2. **Behaviour.** Probe values (one of every JSON type plus field-specific ones) run through
+   both the schema rule and the server's real coercer. A value the schema accepts must be
+   honoured with the meaning it has in the schema (`schema-accepts-server-drops` otherwise);
+   a value the schema rejects must be ignored or refused, never honoured
+   (`schema-rejects-server-honours`).
+
+Probes are canonical values: the server trims surrounding whitespace, which the schema does
+not model, so padded values are not probed. A schema keyword the check cannot evaluate
+(`format`, `anyOf`, ...) is reported as `unsupported-schema`, never skipped.
+
+## Where it runs
+
+| Where | Against | Fails on mismatch |
+|---|---|---|
+| `bun run test` (every PR, hermetic) | `packages/server/src/__tests__/fixtures/apps-manifest.schema.json`, a verbatim copy of the apps schema at the commit recorded in `manifest-agreement.test.ts` | yes |
+| `.github/workflows/manifest-agreement.yml` | apps `main` (weekly, and on PRs that touch the server side), or any ref on dispatch | yes |
+| locally | any ref or file | exit 1 |
+
+```bash
+bun run --cwd packages/server manifest-agreement                          # apps main
+bun run --cwd packages/server manifest-agreement --apps-ref <branch|tag|sha>
+bun run --cwd packages/server manifest-agreement --schema ../apps/schemas/manifest.schema.json
+```
+
+Exit 0 agreement, 1 mismatch, 2 the schema could not be read (never reported as agreement).
+
+The check lives here rather than in try-hola/apps because the server side is executable
+TypeScript, while the apps side is one JSON document any job can fetch.
+
+## Adding or changing a field the server reads
+
+1. **apps**: declare the field in `schemas/manifest.schema.json` (plus any cross-check in
+   `bin/validate-manifest.mjs`). Prefer a rule the server applies verbatim: a `type`, and for
+   strings a `pattern` that is exactly the server's.
+2. **hola**: read it in a coercer. A scalar goes in `coerceManifestPlatformFields`; a block
+   gets its own `coerceManifest*` module.
+3. **hola**: add an entry to `buildContract` in `manifest-contract.ts`: its path and type,
+   probes covering valid and invalid values, `effective` (what the coercer yields),
+   `canonical` (what a correct reading of a schema-valid value is) and, where the server
+   keeps a value it will not act on, `refused` / `ignored`.
+4. **hola**: copy the apps schema from the apps commit that declares the field over
+   `packages/server/src/__tests__/fixtures/apps-manifest.schema.json` and update
+   `APPS_FIXTURE_REF` in `manifest-agreement.test.ts`.
+5. Run `bun run --cwd packages/server manifest-agreement --apps-ref <that apps commit>` and
+   the targeted test. Merge the apps change first (or together): until apps `main` declares
+   the field, the scheduled run reports it `missing-in-schema`.
+
+Changing a pattern or type is the same procedure on the side that changes. A mismatch is
+fixed by making the two agree, never by removing a probe or the field's contract entry.

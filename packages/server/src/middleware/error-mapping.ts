@@ -227,6 +227,20 @@ export class RateLimitError extends Error implements ApiError {
 /**
  * Map errors to consistent HTTP responses
  */
+/**
+ * Decode one percent-encoded path segment. A malformed escape (`%E0%A4%A`,
+ * a lone `%`) makes `decodeURIComponent` throw a URIError, which reached the
+ * client as a 500; it is the request's fault, so it is a 400 naming what was
+ * malformed (#667).
+ */
+export function decodePathSegment(raw: string, what: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new ValidationError(`Malformed ${what} in the request path: invalid percent-encoding.`, { code: 'MALFORMED_PATH_SEGMENT' });
+  }
+}
+
 export function mapErrorToResponse(error: unknown, requestId?: string): { status: number; body: ErrorResponse } {
   const logger = getLogger().child({ service: 'ErrorMapping' });
 

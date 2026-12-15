@@ -36,6 +36,9 @@ export const queryKeys = {
       ['deployments', 'history', id, page] as const,
   },
 
+  // Browser sessions (spec 012): administrator-only, never derived from SSE.
+  sessions: ['sessions'] as const,
+
   jobs: {
     all: ['jobs'] as const,
     list: (params: JobsListKeyParams) => ['jobs', 'list', normalizeParams(params)] as const,

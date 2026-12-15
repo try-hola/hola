@@ -50,6 +50,7 @@ import { TransientNotice } from '../components/ui/TransientNotice';
 import { contractByRef, useContractsApi } from '../hooks/useContractsApi';
 import { AppBackupCoverage } from '../components/BackupCoverage';
 import { TailscaleIngressCard } from '../components/TailscaleIngressCard';
+import { GrantsPanel } from '../components/GrantsPanel';
 import { useTailscaleIngressApi } from '../hooks/useTailscaleIngressApi';
 import { subscribeDeploymentDeleted } from '../state/useGlobalQueryEvents';
 
@@ -113,6 +114,7 @@ const tabs = [
   { id: 'metrics', name: 'Metrics', icon: BarChart3 },
   { id: 'backups', name: 'Backups', icon: Shield },
   { id: 'configuration', name: 'Configuration', icon: Settings },
+  { id: 'permissions', name: 'Permissions', icon: Shield },
   { id: 'history', name: 'History', icon: Clock },
 ];
 
@@ -1192,6 +1194,19 @@ export const DeploymentDetail: React.FC = () => {
           </div>
         );
       }
+
+      case 'permissions':
+        // Spec 012 (#662): held / legacy / declared-not-granted grants with
+        // Revoke and Grant, and the consent history.
+        return (
+          <div className="animate-fadein">
+            <GrantsPanel
+              deploymentId={deployment.id}
+              contracts={deployment.contracts}
+              grantHistory={deployment.grantHistory}
+            />
+          </div>
+        );
 
       case 'history':
         return (

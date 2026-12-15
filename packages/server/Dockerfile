@@ -32,6 +32,7 @@ WORKDIR /app
 # RealBundleService.ensurePulled) and cosign (bundle signature verification, F05).
 # Installed before the source COPY so this layer caches independently of app changes.
 #
+# Docker's apt signing key is checked against its pinned fingerprint before apt trusts it.
 # Every downloaded binary is checked against a pinned SHA-256 before it is unpacked
 # (values: specs/013-artifact-trust-publishing/research.md R4; cosign's were taken from
 # its release `cosign_checksums.txt`, itself verified against its Sigstore bundle).
@@ -47,6 +48,12 @@ WORKDIR /app
 # GHCR auth: try-hola/* app packages are public, so no credentials / `oras login`
 # are needed. Pulling private packages would require a GHCR token + `oras login`
 # at startup — out of scope here.
+#
+# Docker's apt signing key ("Docker Release (CE deb) <docker@docker.com>") is pinned by
+# its PRIMARY-key fingerprint as published in Docker's install docs
+# (9DC8 5822 9FC7 DD38 854A  E2D8 8D81 803C 0EBF CD88), hola#665. The downloaded key file
+# must hold exactly that one primary key: a second key would be trusted by `signed-by`.
+ARG DOCKER_APT_KEY_FINGERPRINT=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 ARG ORAS_VERSION=1.3.6
 ARG ORAS_SHA256_AMD64=66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0
 ARG ORAS_SHA256_ARM64=b84269e78dfc2d5329a4aab373da3200de95e6c138338cf6c66c10c0a3f248c1
@@ -68,6 +75,13 @@ RUN set -eux; \
     # "docker: not found".
     install -m 0755 -d /etc/apt/keyrings; \
     curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc; \
+    key=/etc/apt/keyrings/docker.asc; \
+    # apt-key-check:begin (exercised by packages/server/scripts/apt-key-check.selftest.sh)
+    GNUPGHOME="$(mktemp -d)"; export GNUPGHOME; \
+    primaries="$(gpg --batch --with-colons --show-keys "$key" | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }')"; \
+    rm -rf "$GNUPGHOME"; unset GNUPGHOME; \
+    if [ "$primaries" != "$DOCKER_APT_KEY_FINGERPRINT" ]; then echo "Docker apt key: expected exactly ${DOCKER_APT_KEY_FINGERPRINT}, got '${primaries}'" >&2; exit 1; fi; \
+    # apt-key-check:end
     chmod a+r /etc/apt/keyrings/docker.asc; \
     codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"; \
     echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${codename} stable" > /etc/apt/sources.list.d/docker.list; \

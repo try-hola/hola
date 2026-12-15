@@ -230,6 +230,20 @@ export interface JobService extends HealthCheckable {
    * executor and reports `completed` having done nothing.
    */
   discardDeploymentJobs(deploymentId: string): Promise<void>;
+  /**
+   * The jobs THIS process failed at startup because the previous one died
+   * while they were running (F11), with their payloads — what the deployment
+   * service needs to settle a deployment whose operation was cut short
+   * (spec 014, #655). Empty for a clean start.
+   */
+  interruptedAtStartup(): Promise<readonly InterruptedJob[]>;
+}
+
+/** A job the previous process left `running`, failed by startup recovery. */
+export interface InterruptedJob {
+  id: string;
+  deploymentId?: string;
+  payload: Record<string, unknown>;
 }
 
 // Job states that are safe to clear — never a queued/running job.
@@ -261,6 +275,8 @@ export class RealJobService implements JobService {
   private maxConcurrency = Number(process.env.HOLA_JOBS_CONCURRENCY || 2);
   private bus = new Bus<string, JobUpdate>();
   private started = false;
+  /** Filled once, by `recoverAndStart`; see `interruptedAtStartup`. */
+  private readonly interrupted: InterruptedJob[] = [];
   /** In-flight startup recovery, shared by concurrent callers (F11). */
   private startup?: Promise<void>;
   private cancelled = new Set<string>();
@@ -612,6 +628,7 @@ export class RealJobService implements JobService {
       // showing an in-progress job that never resolves.
       for (const j of orphaned) {
         await this.repo.update(j.id, { status: 'failed', error: 'Interrupted by server restart' });
+        this.interrupted.push({ id: j.id, deploymentId: (j.payload?.deploymentId as string | undefined) || undefined, payload: { ...(j.payload ?? {}) } });
         this.notify(j.id, { id: j.id, status: 'failed', finishedAt: new Date().toISOString() });
         await this.logging.logJob(j.id, 'error', 'Job failed: interrupted by server restart');
       }
@@ -701,6 +718,11 @@ export class RealJobService implements JobService {
     }
     const mapped = items.map(toShared);
     return filter?.deploymentId ? mapped.filter(j => j.deploymentId === filter.deploymentId) : mapped;
+  }
+
+  async interruptedAtStartup(): Promise<readonly InterruptedJob[]> {
+    await this.ensureStarted();
+    return [...this.interrupted];
   }
 
   async clearJobs(filter?: { deploymentId?: string; status?: SharedJobStatus }): Promise<number> {
@@ -877,6 +899,11 @@ export class MockJobService implements JobService {
       if (job.status === 'completed' || job.status === 'failed') continue;
       await this.cancelJob(id);
     }
+  }
+
+  /** The mock keeps nothing across processes, so nothing was ever interrupted. */
+  async interruptedAtStartup(): Promise<readonly InterruptedJob[]> {
+    return [];
   }
 
   async healthCheck(): Promise<ServiceHealth> {

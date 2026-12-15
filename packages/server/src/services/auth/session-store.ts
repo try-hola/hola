@@ -274,6 +274,11 @@ export class MockSessionService extends BaseSessionService {
  * Failed-login throttle: at most `max` failures per client per `windowMs`;
  * beyond that, logins from that client are refused (429) until the window
  * slides. In memory — a restart forgives, which is fine for a 5-minute window.
+ *
+ * Bounded (hola#666): each client keeps at most its last `max` failures, an
+ * expired client is swept rather than kept until it returns, and past
+ * `maxClients` the least-recently-failed client is forgotten — so a stream of
+ * distinct addresses costs a fixed amount of memory, never an unbounded map.
  */
 export class LoginRateLimiter {
   private readonly failures = new Map<string, number[]>();
@@ -282,7 +287,13 @@ export class LoginRateLimiter {
     private readonly max = 10,
     private readonly windowMs = 5 * 60 * 1000,
     private readonly now: () => number = Date.now,
+    private readonly maxClients = 10_000,
   ) {}
+
+  /** How many clients are currently tracked (for the bound's tests). */
+  get size(): number {
+    return this.failures.size;
+  }
 
   private recent(client: string): number[] {
     const at = this.now();
@@ -290,6 +301,19 @@ export class LoginRateLimiter {
     if (kept.length) this.failures.set(client, kept);
     else this.failures.delete(client);
     return kept;
+  }
+
+  /**
+   * Drop every client whose failures have all expired. The map is ordered by
+   * each client's latest failure (`fail` re-inserts), so the expired ones are a
+   * prefix and the sweep stops at the first live client.
+   */
+  private sweep(): void {
+    const at = this.now();
+    for (const [client, times] of this.failures) {
+      if (times.length && at - times[times.length - 1] < this.windowMs) break;
+      this.failures.delete(client);
+    }
   }
 
   /** Seconds until this client may try again, or 0 when it may now. */
@@ -302,17 +326,21 @@ export class LoginRateLimiter {
   fail(client: string): void {
     const recent = this.recent(client);
     recent.push(this.now());
+    // Only the last `max` failures decide a lockout; older ones are dead weight.
+    if (recent.length > this.max) recent.splice(0, recent.length - this.max);
+    // Re-insert so Map order is least-recently-failed first.
+    this.failures.delete(client);
     this.failures.set(client, recent);
+    this.sweep();
+    if (this.failures.size > this.maxClients) {
+      for (const oldest of this.failures.keys()) {
+        if (this.failures.size <= this.maxClients) break;
+        this.failures.delete(oldest);
+      }
+    }
   }
 
   succeed(client: string): void {
     this.failures.delete(client);
   }
-}
-
-/** The client a login attempt is counted against (Traefik's forwarded address, else one shared bucket). */
-export function loginClientKey(req: Request): string {
-  const fwd = req.headers.get('x-forwarded-for');
-  const first = fwd?.split(',')[0]?.trim();
-  return first || req.headers.get('x-real-ip')?.trim() || 'unknown';
 }

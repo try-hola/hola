@@ -1,0 +1,70 @@
+# Cross-repo agreement of bundle-manifest fields with try-hola/apps (hola#642).
+#
+# The server reads some manifest fields (minHolaVersion, multiInstance,
+# ingress.service, ingress.largeUploads, ...) that try-hola/apps validates with
+# its own JSON Schema. Every server coercer fails open, so if the two drift a
+# field the apps CI accepts is silently dropped on the host, or the reverse.
+# This job fetches apps' schemas/manifest.schema.json (a public
+# raw.githubusercontent.com GET, default ref `main`) and runs the server's real
+# coercers against it: `bun run --cwd packages/server manifest-agreement`.
+# A mismatch fails the job. Rules and the add-a-field procedure:
+# docs/MANIFEST_AGREEMENT.md.
+#
+# Hosted here, not in try-hola/apps, because the server side is executable
+# TypeScript (the coercers and @hola/shared) while the apps side is a JSON
+# document any job can fetch. The same check runs hermetically on every pull
+# request inside `bun run test`, against a committed copy of the apps schema.
+#
+# Runs on PRs that touch the server side of the contract, weekly against apps
+# `main` (an apps-side change turns the scheduled run red and GitHub emails the
+# owner), and on demand at any apps ref. Do NOT make it a required check: the
+# `paths:` filter reports "not run" for most PRs.
+name: Manifest agreement
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'packages/server/src/services/core/manifest-contract.ts'
+      - 'packages/server/src/services/core/manifest-platform-fields.ts'
+      - 'packages/server/src/services/core/catalog.ts'
+      - 'packages/server/src/check-manifest-agreement.ts'
+      - 'packages/shared/src/index.ts'
+      - '.github/workflows/manifest-agreement.yml'
+  schedule:
+    # Wednesdays, 06:43 UTC. Off the hour so it does not queue behind other cron jobs.
+    - cron: '43 6 * * 3'
+  workflow_dispatch:
+    inputs:
+      apps_ref:
+        description: 'try-hola/apps branch, tag or commit to compare against'
+        required: false
+        default: 'main'
+
+# Least privilege: the default token only reads (spec 013, governance control
+# `default-token-read-only`).
+permissions:
+  contents: read
+
+jobs:
+  agreement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      # The ref reaches the shell through env, never interpolated into the script;
+      # the check itself refuses anything that is not a plain ref name.
+      - name: Compare with try-hola/apps schemas/manifest.schema.json
+        env:
+          APPS_REF: ${{ github.event.inputs.apps_ref || 'main' }}
+        run: bun run --cwd packages/server manifest-agreement --apps-ref "$APPS_REF"

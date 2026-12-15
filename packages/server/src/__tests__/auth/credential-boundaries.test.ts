@@ -10,7 +10,7 @@
  * turned on for the duration of a test, and principals are presented through
  * `route()` exactly as `secret-read-authorization.test.ts` does.
  */
-import { describe, test, expect, beforeAll, afterAll, afterEach } from 'bun:test';
+import { describe, test, expect, beforeAll, afterAll, afterEach, beforeEach } from 'bun:test';
 
 import { AUTH_API } from '@hola/shared';
 import { setupTestServer, teardownTestServer, TEST_BASE_URL } from '../utils/server';
@@ -24,6 +24,7 @@ import {
 import { featureFlags } from '../../config/features';
 import { READONLY_CAPABILITIES } from '../../services/auth/oidc-provider';
 import { route } from '../../server';
+import { ClientAddressResolver, TrustedProxies, recordPeerAddress } from '../../services/auth/client-address';
 import { getServices } from '../../services/simple-factory';
 import type { Principal } from '../../services/auth/auth-service';
 import { REDACTED, redactKnownSecrets, secretsFromCompose, secretsFromDotenv } from '../../services/core/secret-redaction';
@@ -80,15 +81,24 @@ describe('credential boundaries', () => {
   });
 
   describe('login', () => {
-    const login = (key: string, ip = '203.0.113.7') =>
-      route(
-        new URL(`${TEST_BASE_URL}${AUTH_API.login}`),
-        new Request(`${TEST_BASE_URL}${AUTH_API.login}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
-          body: JSON.stringify({ key }),
-        }),
-      );
+    // The production chain: client → Traefik (appends the client) → hola-web
+    // (appends Traefik) → server, whose TCP peer is hola-web (hola#666).
+    const WEB = '172.18.0.5';
+    const TRAEFIK = '172.18.0.2';
+    beforeEach(() => {
+      stub(getServices(), 'clientAddresses', new ClientAddressResolver(new TrustedProxies([WEB, TRAEFIK])));
+    });
+    const loginAs = (key: string, peer: string, forwardedFor?: string) => {
+      const req = new Request(`${TEST_BASE_URL}${AUTH_API.login}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}) },
+        body: JSON.stringify({ key }),
+      });
+      recordPeerAddress(req, peer);
+      return route(new URL(`${TEST_BASE_URL}${AUTH_API.login}`), req);
+    };
+    /** A browser at `ip`, through Traefik and the web proxy. */
+    const login = (key: string, ip = '203.0.113.7') => loginAs(key, WEB, `${ip}, ${TRAEFIK}`);
 
     test('a credential that is not the admin key cannot open a session', async () => {
       featureFlags.useAuth = true;
@@ -119,6 +129,36 @@ describe('credential boundaries', () => {
       expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
       // Another client is unaffected.
       expect((await login('other', '198.51.100.10')).status).toBe(401);
+    });
+
+    test('a direct caller cannot lock an operator out by naming the operator in X-Forwarded-For (hola#666)', async () => {
+      featureFlags.useAuth = true;
+      stub(getServices().auth, 'authenticate', async () => ({ success: false, error: 'nope' }));
+      const operator = '203.0.113.50';
+      const app = '172.30.0.9'; // an app container that reaches hola-server:3001 directly
+      for (let i = 0; i < 12; i++) await loginAs(`guess-${i}`, app, `${operator}, ${TRAEFIK}`);
+      // The direct caller is the one locked out …
+      expect((await loginAs('again', app, operator)).status).toBe(429);
+      // … and the operator, arriving through Traefik, is not.
+      expect((await login('typo', operator)).status).toBe(401);
+    });
+
+    test('a direct caller cannot dodge the limit by rotating X-Forwarded-For (hola#666)', async () => {
+      featureFlags.useAuth = true;
+      stub(getServices().auth, 'authenticate', async () => ({ success: false, error: 'nope' }));
+      const app = '172.30.0.10';
+      for (let i = 0; i < 10; i++) expect((await loginAs(`guess-${i}`, app, `192.0.2.${i}`)).status).toBe(401);
+      expect((await loginAs('guess-10', app, '192.0.2.200')).status).toBe(429);
+    });
+
+    test('a client-written prefix kept by Traefik is still not the client (hola#666)', async () => {
+      featureFlags.useAuth = true;
+      stub(getServices().auth, 'authenticate', async () => ({ success: false, error: 'nope' }));
+      const operator = '203.0.113.51';
+      const attacker = '198.51.100.77';
+      for (let i = 0; i < 10; i++) await loginAs(`guess-${i}`, WEB, `${operator}, ${attacker}, ${TRAEFIK}`);
+      expect((await login('guess-10', attacker)).status).toBe(429);
+      expect((await login('typo', operator)).status).toBe(401);
     });
 
     test('logout ends the session server-side', async () => {

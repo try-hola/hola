@@ -16,6 +16,7 @@ import { resolveAdminApiKey, createAdminApiKeyProvider } from './auth/api-key-co
 import { RealContractTokenService, createContractTokenAuthProvider } from './auth/contract-tokens';
 import { createOidcAuthProvider } from './auth/oidc-provider';
 import { RealSessionService, MockSessionService, LoginRateLimiter, keyFingerprint, type SessionService } from './auth/session-store';
+import { ClientAddressResolver, TrustedProxies } from './auth/client-address';
 import { RealDockerService, MockDockerService, type DockerService } from './core/docker';
 import { RealSystemMonitoringService, MockSystemMonitoringService, type SystemMonitoringService } from './core/system-monitoring';
 import { RealUpdateCheckService, MockUpdateCheckService, type UpdateCheckService } from './core/update-check';
@@ -50,6 +51,8 @@ export interface Services {
   sessions: SessionService;
   /** Failed-login throttle for the admin-key login (spec 012). */
   loginLimiter: LoginRateLimiter;
+  /** Who a request is attributed to: the TCP peer, or Traefik's hop via a platform proxy (hola#666). */
+  clientAddresses: ClientAddressResolver;
   docker: DockerService;
   systemMonitoring: SystemMonitoringService;
   updateCheck: UpdateCheckService;
@@ -100,6 +103,9 @@ export function createServices(env: ServiceEnvironment): Services {
       auth: new MockAuthService(),
       sessions: new MockSessionService(),
       loginLimiter: new LoginRateLimiter(),
+      // No proxy is trusted in the test graph (and no DNS is consulted): a test
+      // that needs one installs its own resolver.
+      clientAddresses: new ClientAddressResolver(new TrustedProxies([])),
       docker: new MockDockerService(),
       systemMonitoring: new MockSystemMonitoringService(),
       updateCheck: new MockUpdateCheckService(),
@@ -173,6 +179,7 @@ export function createServices(env: ServiceEnvironment): Services {
       // Dev runs with auth disabled; the store still works if it is turned on.
       sessions: new RealSessionService(storage.resolveHolaPath('config', 'sessions.json'), keyFingerprint(process.env.HOLA_API_KEY?.trim() || 'development')),
       loginLimiter: new LoginRateLimiter(),
+      clientAddresses: new ClientAddressResolver(),
       docker,
       systemMonitoring,
       updateCheck: new MockUpdateCheckService(),
@@ -263,6 +270,7 @@ export function createServices(env: ServiceEnvironment): Services {
     auth: authService,
     sessions,
     loginLimiter: new LoginRateLimiter(),
+    clientAddresses: new ClientAddressResolver(),
     docker,
     systemMonitoring,
     updateCheck: new RealUpdateCheckService(),

@@ -63,6 +63,8 @@ export interface ComposeHealthContainer {
   exitCode?: number;
   /** Health from the status suffix, when the image declares a healthcheck. */
   health?: 'healthy' | 'unhealthy' | 'starting';
+  /** The `sh.hola.release` label: the release the container was created from (absent on older containers). */
+  release?: string;
 }
 
 /** Parse `docker ps --format '{{json .}}'` lines into health records (pure; exported for tests). */
@@ -76,6 +78,7 @@ export function parseComposeHealthLines(stdout: string): ComposeHealthContainer[
     const status = typeof row.Status === 'string' ? row.Status : '';
     const labels = typeof row.Labels === 'string' ? row.Labels : '';
     const svc = /(?:^|,)com\.docker\.compose\.service=([^,]+)/.exec(labels)?.[1];
+    const release = /(?:^|,)sh\.hola\.release=([^,]+)/.exec(labels)?.[1];
     const rawState = (typeof row.State === 'string' ? row.State : '').toLowerCase();
     const state: ComposeService['state'] =
       rawState === 'running' || rawState === 'restarting' || rawState === 'exited' || rawState === 'dead' || rawState === 'created' || rawState === 'paused'
@@ -89,6 +92,7 @@ export function parseComposeHealthLines(stdout: string): ComposeHealthContainer[
       status,
       ...(exit ? { exitCode: Number(exit[1]) } : {}),
       ...(health ? { health: health === 'health: starting' ? 'starting' : (health as 'healthy' | 'unhealthy') } : {}),
+      ...(release ? { release } : {}),
     });
   }
   return out;
@@ -199,8 +203,11 @@ export interface DockerService {
    * Attach an EXISTING container (a platform service: Traefik, the API server)
    * to a network (spec 012). Idempotent: an already-attached container is a
    * success. Never throws; `success: false` carries Docker's output.
+   * `aliases` are extra DNS names the container answers to on that network
+   * only (`--alias`), e.g. the contract gateway answering as the API host
+   * (hola#660). An already-attached container keeps the aliases it has.
    */
-  connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }>;
+  connectNetwork(network: string, container: string, aliases?: string[]): Promise<{ success: boolean; output: string }>;
   /** Detach a container from a network (spec 012). Idempotent: not attached / absent is a success. */
   disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }>;
   /**
@@ -761,9 +768,10 @@ export class RealDockerService implements DockerService, HealthCheckable {
       });
   }
 
-  async connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+  async connectNetwork(network: string, container: string, aliases: string[] = []): Promise<{ success: boolean; output: string }> {
     try {
-      const { stdout, stderr } = await execFileAsync('docker', ['network', 'connect', network, container], { timeout: 30000, env: appComposeEnv({}) });
+      const args = ['network', 'connect', ...aliases.flatMap((a) => ['--alias', a]), network, container];
+      const { stdout, stderr } = await execFileAsync('docker', args, { timeout: 30000, env: appComposeEnv({}) });
       return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; message?: string };
@@ -1135,6 +1143,8 @@ export class MockDockerService implements DockerService {
   readonly containerAttachments = new Map<string, Set<string>>();
   /** Every connect/disconnect, in order. */
   readonly networkAttachCalls: Array<{ op: 'connect' | 'disconnect'; network: string; container: string }> = [];
+  /** `--alias` names a connect asked for, keyed `<container>@<network>` (hola#660). */
+  readonly attachAliases = new Map<string, string[]>();
   /** Make a connect/disconnect fail for a (network, container) pair. */
   failAttach?: (op: 'connect' | 'disconnect', network: string, container: string) => boolean;
 
@@ -1312,9 +1322,10 @@ export class MockDockerService implements DockerService {
     return this.existingNetworks.get(name) ?? [];
   }
 
-  async connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+  async connectNetwork(network: string, container: string, aliases: string[] = []): Promise<{ success: boolean; output: string }> {
     this.networkAttachCalls.push({ op: 'connect', network, container });
     if (this.failAttach?.('connect', network, container)) return { success: false, output: '[mock] connect failed' };
+    if (aliases.length) this.attachAliases.set(`${container}@${network}`, [...aliases]);
     const set = this.containerAttachments.get(container) ?? new Set<string>();
     set.add(network);
     this.containerAttachments.set(container, set);

@@ -82,6 +82,7 @@ beforeEach(() => {
   preflight.mockImplementation(async () => ({ ok: true, checks: [] }));
   draftsApi.create.mockClear();
   draftsApi.update.mockClear();
+  draftsApi.finalize.mockClear();
 });
 
 afterEach(() => {
@@ -102,6 +103,61 @@ describe('InstallWizard: spec 015', () => {
     await walkToSummary();
     await waitFor(() => expect(preflight).toHaveBeenCalled());
     expect(preflight.mock.calls[0]![1]).toEqual({ name: 'Test App', allowMultiple: false });
+  });
+
+  it('Install re-runs preflight for a name typed on the summary step before creating (#649)', async () => {
+    await renderWizard();
+    await walkToSummary();
+    await waitFor(() => expect(preflight).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByDisplayValue('Test App'), { target: { value: 'Photos' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /^install$/i })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: /^install$/i }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(preflight).toHaveBeenCalledTimes(2);
+    expect(preflight.mock.calls[1]![1]).toEqual({ name: 'Photos', allowMultiple: false });
+    // Judged before the deployment was created, for the name create receives.
+    expect(preflight.mock.invocationCallOrder[1]!).toBeLessThan(create.mock.invocationCallOrder[0]!);
+    expect(create.mock.calls[0]![0]).toEqual(expect.objectContaining({ name: 'Photos' }));
+  });
+
+  it('a hard preflight failure for the final name stops Install and says why (#649)', async () => {
+    await renderWizard();
+    await walkToSummary();
+    await waitFor(() => expect(preflight).toHaveBeenCalledTimes(1));
+    preflight.mockImplementation(async () => ({
+      ok: false,
+      checks: [{ name: 'routing', type: 'routing', status: 'fail', detail: "Host 'photos.local.hola' is already routed", remediation: 'Choose a different name' }],
+    }));
+    fireEvent.change(screen.getByDisplayValue('Test App'), { target: { value: 'Photos' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /^install$/i })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: /^install$/i }));
+    const blocked = await screen.findByTestId('install-preflight-blocked');
+    expect(blocked).toHaveTextContent("Host 'photos.local.hola' is already routed");
+    expect(draftsApi.finalize).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('an unchanged name reuses the Validate step verdict', async () => {
+    await renderWizard();
+    await walkToSummary();
+    await waitFor(() => expect(preflight).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: /^install$/i }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(preflight).toHaveBeenCalledTimes(1);
+  });
+
+  it('a single-instance refusal is left to create, whose answer carries the conflict panel', async () => {
+    await renderWizard();
+    await walkToSummary();
+    preflight.mockImplementation(async () => ({
+      ok: false,
+      checks: [{ name: 'instance', type: 'instance', status: 'fail', code: 'ALREADY_INSTALLED', detail: 'testapp is already installed' }],
+    }));
+    fireEvent.change(screen.getByDisplayValue('Test App'), { target: { value: 'Photos' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /^install$/i })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: /^install$/i }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(screen.queryByTestId('install-preflight-blocked')).toBeNull();
   });
 
   it('a platform-compat failure is explained on the summary step and blocks Install', async () => {

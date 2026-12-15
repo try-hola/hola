@@ -29,7 +29,7 @@ import { existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-import type { AppEnvVar, AppBackupDeclaration } from '@hola/shared';
+import type { AppEnvVar, AppBackupDeclaration, AppSecurityConfig } from '@hola/shared';
 import { slugifySubdomain } from '@hola/shared';
 import { RealDeploymentService } from '../../services/core/deployment';
 import { MockProvisionerService } from '../../services/core/provisioner';
@@ -58,6 +58,8 @@ const COMPOSE_NO_DATA = 'services:\n  demoapp:\n    image: demoapp:latest\n';
 let defaultEnv: AppEnvVar[];
 let acceptsConfig: string[] | undefined;
 let backupConfig: AppBackupDeclaration | undefined;
+let providesConfig: string[] | undefined;
+let securityConfig: AppSecurityConfig | undefined;
 
 function makeCatalog(): CatalogArg {
   return {
@@ -67,6 +69,8 @@ function makeCatalog(): CatalogArg {
       defaults: { ports: [], volumes: [] },
       accepts: acceptsConfig,
       backup: backupConfig,
+      provides: providesConfig,
+      security: securityConfig,
     }),
   } as unknown as CatalogArg;
 }
@@ -121,6 +125,8 @@ describe('Install identity markers (spec 006)', () => {
     defaultEnv = [];
     acceptsConfig = undefined;
     backupConfig = undefined;
+    providesConfig = undefined;
+    securityConfig = undefined;
   });
 
   afterEach(async () => {
@@ -137,8 +143,9 @@ describe('Install identity markers (spec 006)', () => {
     const jobs = new RealJobService(database, logging);
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
     const drafts = new RealDraftService(storage, makeCatalog(), makeValidation());
-    const deployments = new RealDeploymentService(storage, jobs, new MockDockerService(), drafts, routing, logging, new MockProvisionerService());
-    return { storage, jobs, drafts, deployments };
+    const docker = new MockDockerService();
+    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new MockProvisionerService());
+    return { storage, jobs, drafts, docker, deployments };
   }
 
   async function finalizedDraft(
@@ -155,10 +162,24 @@ describe('Install identity markers (spec 006)', () => {
     deployments: RealDeploymentService,
     drafts: RealDraftService,
     jobs: RealJobService,
-    opts: { version?: string; compose?: string; channel?: string; source?: string; name?: string } = {},
+    opts: {
+      version?: string;
+      compose?: string;
+      channel?: string;
+      source?: string;
+      name?: string;
+      grants?: string[];
+      elevatedConsents?: string[];
+    } = {},
   ) {
     const draftId = await finalizedDraft(drafts, opts);
-    const created = await deployments.createFromDraft({ draftId, name: opts.name ?? APP_ID, options: { autoStart: true } });
+    const created = await deployments.createFromDraft({
+      draftId,
+      name: opts.name ?? APP_ID,
+      options: { autoStart: true },
+      grants: opts.grants,
+      elevatedConsents: opts.elevatedConsents,
+    });
     await waitForJob(jobs, created.jobId!);
     return created;
   }
@@ -195,6 +216,17 @@ describe('Install identity markers (spec 006)', () => {
     host: string;
     accepts: string[];
     participations: Record<string, string[]>;
+    releaseId: string | null;
+    provides: string[];
+    grants: {
+      contracts: string[];
+      privileges: string[];
+      elevated: Array<{ type: string; service: string }>;
+      legacyPrivileges: string[];
+      legacyElevated: Array<{ type: string; service: string }>;
+    };
+    startedAt: string | null;
+    attempt?: { releaseId: string | null; appVersion: string | null; channel: string | null; source: string | null; attemptedAt: string };
   };
   type EnvRecordShape = {
     schema: number;
@@ -808,6 +840,147 @@ describe('Install identity markers (spec 006)', () => {
 
     expect(existsSync(join(appsRoot, created.deploymentId))).toBe(false);
     expect(existsSync(envDirFor(created.deploymentId))).toBe(false);
+  });
+
+  // ---- hola#658 (#478 item 3): the record describes the release that RUNS ----
+  //
+  // The records used to be written by `materializeCompose`, BEFORE
+  // `composePull`/`composeUp`. An upgrade that failed at pull left them
+  // describing a release that never came up while the previous containers kept
+  // running, so a capture taken then was attributed to the wrong release. The
+  // release-describing fields now follow the release `compose up` last
+  // confirmed (`startedAt`); what is being brought up is named in `attempt`.
+  describe('the identity record follows the running release (hola#658)', () => {
+    test('a successful install confirms the release: startedAt set, releaseId named, no attempt', async () => {
+      const { deployments, drafts, jobs } = makeSystem();
+      const created = await install(deployments, drafts, jobs, { version: '1.0.0' });
+
+      const identity = await readInstanceRecord(created.deploymentId);
+      expect(identity.releaseId).toBe(created.releaseId);
+      expect(typeof identity.startedAt).toBe('string');
+      expect(new Date(identity.startedAt!).toString()).not.toBe('Invalid Date');
+      expect(identity.attempt).toBeUndefined();
+      expect(identity.provides).toEqual([]);
+      expect(identity.grants).toEqual({ contracts: [], privileges: [], elevated: [], legacyPrivileges: [], legacyElevated: [] });
+    });
+
+    test('an upgrade whose compose up fails keeps naming the running release, with the attempt beside it', async () => {
+      defaultEnv = [{ key: 'MODE', value: 'v1' } as AppEnvVar];
+      const { deployments, drafts, jobs, docker } = makeSystem();
+      const created = await install(deployments, drafts, jobs, { version: '1.0.0' });
+      const v1 = await readInstanceRecord(created.deploymentId);
+
+      docker.composeUp = (async () => ({ success: false, output: 'container exited (1)' })) as typeof docker.composeUp;
+      defaultEnv = [{ key: 'MODE', value: 'v2' } as AppEnvVar];
+      const draftId2 = await finalizedDraft(drafts, { version: '2.0.0' });
+      const promoted = await deployments.promote(created.deploymentId, { draftId: draftId2, options: { autoStart: true } });
+      expect((await waitForJob(jobs, promoted.jobId!)).status).toBe('failed');
+
+      const after = await readInstanceRecord(created.deploymentId);
+      expect(after.appVersion).toBe('1.0.0');
+      expect(after.releaseId).toBe(created.releaseId);
+      expect(after.startedAt).toBe(v1.startedAt);
+      expect(after.attempt?.appVersion).toBe('2.0.0');
+      expect(after.attempt?.releaseId).toBe(promoted.releaseId);
+      expect(after.attempt?.releaseId).not.toBe(created.releaseId);
+      // The env record still describes the env the running containers hold.
+      expect((await readEnvRecord(created.deploymentId)).env).toEqual({ MODE: 'v1' });
+    });
+
+    test('an upgrade whose image pull fails never names the unstarted release as running', async () => {
+      const { deployments, drafts, jobs, docker } = makeSystem();
+      const created = await install(deployments, drafts, jobs, { version: '1.0.0' });
+      const v1 = await readInstanceRecord(created.deploymentId);
+
+      docker.composePull = (async () => ({ success: false, output: 'registry unreachable' })) as typeof docker.composePull;
+      const draftId2 = await finalizedDraft(drafts, { version: '2.0.0' });
+      const promoted = await deployments.promote(created.deploymentId, { draftId: draftId2, options: { autoStart: true } });
+      expect((await waitForJob(jobs, promoted.jobId!)).status).toBe('failed');
+
+      const after = await readInstanceRecord(created.deploymentId);
+      expect(after.appVersion).toBe('1.0.0');
+      expect(after.releaseId).toBe(created.releaseId);
+      expect(after.startedAt).toBe(v1.startedAt);
+      // Spec 014 reverts a promote that never reached `up` and re-renders the
+      // release still running, so nothing different is being attempted any more.
+      expect(after.attempt).toBeUndefined();
+    });
+
+    test('a rollback whose image pull fails keeps naming the running release, with the attempt beside it', async () => {
+      const { deployments, drafts, jobs, docker } = makeSystem();
+      const created = await install(deployments, drafts, jobs, { version: '1.0.0' });
+      const draftId2 = await finalizedDraft(drafts, { version: '2.0.0' });
+      const promoted = await deployments.promote(created.deploymentId, { draftId: draftId2, options: { autoStart: true } });
+      expect((await waitForJob(jobs, promoted.jobId!)).status).toBe('completed');
+      const v2 = await readInstanceRecord(created.deploymentId);
+
+      // No revert applies to a rollback: the job fails with v2's containers
+      // still the ones running.
+      docker.composePull = (async () => ({ success: false, output: 'registry unreachable' })) as typeof docker.composePull;
+      const rolledBack = await deployments.rollback(created.deploymentId, { targetReleaseId: created.releaseId, imageOnly: true });
+      expect((await waitForJob(jobs, rolledBack.jobId)).status).toBe('failed');
+
+      const after = await readInstanceRecord(created.deploymentId);
+      expect(after.appVersion).toBe('2.0.0');
+      expect(after.releaseId).toBe(promoted.releaseId);
+      expect(after.startedAt).toBe(v2.startedAt);
+      expect(after.attempt?.appVersion).toBe('1.0.0');
+      expect(after.attempt?.releaseId).toBe(created.releaseId);
+    });
+
+    test('a first install that fails at pull records the attempt with startedAt null and no env record', async () => {
+      const { deployments, drafts, jobs, docker } = makeSystem();
+      docker.composePull = (async () => ({ success: false, output: 'registry unreachable' })) as typeof docker.composePull;
+      const draftId = await finalizedDraft(drafts, { version: '1.0.0' });
+      const created = await deployments.createFromDraft({ draftId, name: APP_ID, options: { autoStart: true } });
+      expect((await waitForJob(jobs, created.jobId!)).status).toBe('failed');
+
+      const identity = await readInstanceRecord(created.deploymentId);
+      expect(identity.startedAt).toBeNull();
+      expect(identity.attempt?.releaseId).toBe(created.releaseId);
+      expect(identity.attempt?.appVersion).toBe('1.0.0');
+      expect(existsSync(join(envDirFor(created.deploymentId), 'env.json'))).toBe(false);
+    });
+
+    test('a successful upgrade confirms the new release and clears the attempt', async () => {
+      const { deployments, drafts, jobs } = makeSystem();
+      const created = await install(deployments, drafts, jobs, { version: '1.0.0' });
+
+      const draftId2 = await finalizedDraft(drafts, { version: '2.0.0' });
+      const promoted = await deployments.promote(created.deploymentId, { draftId: draftId2, options: { autoStart: true } });
+      expect((await waitForJob(jobs, promoted.jobId!)).status).toBe('completed');
+
+      const after = await readInstanceRecord(created.deploymentId);
+      expect(after.appVersion).toBe('2.0.0');
+      expect(after.releaseId).toBe(promoted.releaseId);
+      expect(after.startedAt).not.toBeNull();
+      expect(after.attempt).toBeUndefined();
+    });
+
+    test('a provider install names its provider role and the grants it holds', async () => {
+      providesConfig = ['backup@1'];
+      const { deployments, drafts, jobs } = makeSystem();
+      const created = await install(deployments, drafts, jobs, { grants: ['backup@1'] });
+
+      const identity = await readInstanceRecord(created.deploymentId);
+      expect(identity.provides).toEqual(['backup@1']);
+      expect(identity.grants.contracts).toEqual(['backup@1']);
+      expect(identity.grants.privileges).toEqual(['apps-data']);
+      expect(identity.grants.legacyPrivileges).toEqual([]);
+    });
+
+    test('consented elevated permissions are named per service', async () => {
+      securityConfig = { elevated: [{ type: 'privileged', reason: 'Runs CI jobs in Docker-in-Docker.', services: ['runner'] }] };
+      const compose =
+        'services:\n  demoapp:\n    image: demoapp:latest\n    volumes:\n      - ${HOLA_APP_DATA}:/data\n' +
+        '  runner:\n    image: docker:27-dind\n    privileged: true\n';
+      const { deployments, drafts, jobs } = makeSystem();
+      const created = await install(deployments, drafts, jobs, { compose, elevatedConsents: ['privileged:runner'] });
+
+      const identity = await readInstanceRecord(created.deploymentId);
+      expect(identity.grants.elevated).toEqual([{ type: 'privileged', service: 'runner' }]);
+      expect(identity.grants.legacyElevated).toEqual([]);
+    });
   });
 
   // ---- Containment of the two recursive deletes (review of #478) ----

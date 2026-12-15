@@ -384,6 +384,39 @@ describe('grant lifecycle (spec 012)', () => {
     ]);
   });
 
+  // #668: the refusal came from the gate inside `materializeComposeOrStop`,
+  // which stopped the app's containers first — the PREVIOUS release's, which
+  // nothing had touched yet. The revert then put the pointer back on a release
+  // that was no longer running. The mock's containers survive a `down` unless
+  // told otherwise, so this one stops them the way Docker would.
+  test('declining a privilege on an upgrade leaves the previous release running', async () => {
+    const sys = makeSystem({ 'gitea@1.0.0': {}, 'gitea@2.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER } });
+    const created = await install(sys, 'gitea');
+    expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
+    const id = created.deploymentId;
+
+    const down = sys.docker.composeDown.bind(sys.docker);
+    sys.docker.composeDown = (async (...args: Parameters<typeof down>) => {
+      sys.docker.healthByProject.set(args[1], [{ name: 'app', state: 'exited', status: 'Exited (0)' }]);
+      return down(...args);
+    }) as typeof sys.docker.composeDown;
+    const callsBefore = sys.docker.composeCalls.length;
+
+    const res = await promote(sys, id, 'gitea', '2.0.0', { declinedElevated: ['privileged:runner'] });
+    const failed = await waitForJob(sys.jobs, res.jobId!);
+    expect(failed.status).toBe('failed');
+    expect(JSON.stringify(failed)).toContain('privileged:runner');
+
+    // Nothing of the running project was touched: no down, no pull, no up.
+    expect(sys.docker.composeCalls.slice(callsBefore)).toEqual([]);
+    const detail = await sys.deployments.getDeployment(id);
+    expect(detail.version).toBe('1.0.0');
+    expect(detail.status).toBe('running');
+    const log = deploymentLog(sys, id);
+    expect(log).toContain('the running release\'s containers were not touched');
+    expect(log).toContain('is active again and still running');
+  });
+
   test('a role the upgrade drops is removed and the drop is recorded; carried grants are recorded too', async () => {
     const sys = makeSystem({
       'backrest@1.0.0': { provides: ['backup@1', 'restore@1'] },
@@ -428,6 +461,38 @@ describe('grant lifecycle (spec 012)', () => {
     const third = makeSystem(versions);
     detail = await third.deployments.getDeployment(id);
     expect(detail.contracts?.legacyElevated).toBeUndefined();
+    expect(detail.contracts?.declaredNotGranted).toEqual(['privileged:runner']);
+  });
+
+  // #667: the test above says the legacy grant "runs until its release changes"
+  // but never changes the release; only the pure model covered the decay. Here
+  // the release changes without an upgrade recording anything (a rollback), and
+  // the deploy-time gate stops honouring the record.
+  test('a migrated legacy grant is honoured only on its release: after the release changes the gate refuses', async () => {
+    const versions = {
+      'gitea@1.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER },
+      'gitea@2.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER_V2 },
+    };
+    const sys = makeSystem(versions);
+    const created = await install(sys, 'gitea', { elevatedConsents: ['privileged:runner'] });
+    await waitForJob(sys.jobs, created.jobId!);
+    const id = created.deploymentId;
+    const up = await promote(sys, id, 'gitea', '2.0.0');
+    expect((await waitForJob(sys.jobs, up.jobId!)).status).toBe('completed');
+
+    // Pre-012 shape on 2.0.0: the privilege is held only through the legacy record for 2.0.0's release.
+    const after = await asLegacyInstall(sys, id, versions);
+    expect((await record(after, id)).legacyElevated).toMatchObject({ releaseId: up.releaseId });
+    const restart = await after.deployments.executeAction(id, { action: 'restart' });
+    expect((await waitForJob(after.jobs, restart.jobId!)).status).toBe('completed'); // runs on its release
+
+    const back = await after.deployments.rollback(id, {});
+    const job = await waitForJob(after.jobs, back.jobId!);
+    expect(job.status).toBe('failed');
+    expect(JSON.stringify(job)).toContain('privileged:runner');
+    const detail = await after.deployments.getDeployment(id);
+    expect(detail.version).toBe('1.0.0');
+    expect(detail.contracts?.elevated).toBeUndefined();
     expect(detail.contracts?.declaredNotGranted).toEqual(['privileged:runner']);
   });
 
@@ -617,6 +682,66 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.contracts?.granted).toEqual(['backup@1']);
     expect(grantFields(await record(sys, id))).toEqual(before);
     expect(detail.grantHistory?.at(-1)?.note).not.toContain('revoked after');
+  });
+
+  // ---- A promote racing a grant change (#669) --------------------------------
+  //
+  // `promote` computed the delta before taking any lock, and grant changes took
+  // none: a revoke landing before the answers were recorded was overwritten by
+  // the stale delta, which carried the revoked grant back.
+
+  test('a grant revoked after the upgrade was checked is not carried back: the upgrade asks again', async () => {
+    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] }, 'backrest@2.0.0': { provides: ['backup@1'] } });
+    const created = await install(sys, 'backrest', { grants: ['backup@1'] });
+    await waitForJob(sys.jobs, created.jobId!);
+    const id = created.deploymentId;
+
+    // The revoke lands after the promote's up-front check, before it records anything.
+    const runExclusive = sys.jobs.runExclusive.bind(sys.jobs);
+    sys.jobs.runExclusive = (async <T>(key: string, fn: () => Promise<T>) => {
+      await sys.deployments.revokeGrant(id, 'backup@1', 'admin@example.test');
+      return runExclusive(key, fn);
+    }) as typeof sys.jobs.runExclusive;
+
+    const refused = await rejection(promote(sys, id, 'backrest', '2.0.0'));
+    expect(codeOf(refused)).toBe('GRANT_CONSENT_REQUIRED');
+    expect((refused as Error).message).toContain('changed while this upgrade was being prepared');
+    expect((refused as { details: { unanswered: Array<{ id: string }> } }).details.unanswered.map((g) => g.id)).toEqual(['backup@1']);
+
+    const detail = await sys.deployments.getDeployment(id);
+    expect(detail.version).toBe('1.0.0');
+    expect(detail.contracts?.granted).toBeUndefined();
+    expect(grantFields(await record(sys, id))).toEqual({});
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual(['consented:backup@1', 'revoked:backup@1']);
+  });
+
+  test('a grant revoked while the upgrade records its answers waits, then applies: it stays revoked', async () => {
+    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] }, 'backrest@2.0.0': { provides: ['backup@1'] } });
+    const created = await install(sys, 'backrest', { grants: ['backup@1'] });
+    await waitForJob(sys.jobs, created.jobId!);
+    const id = created.deploymentId;
+
+    // The revoke is issued while the promote is moving the pointer, after it computed its delta.
+    const svc = sys.deployments as unknown as { promoteRelease: (d: string, r: string) => Promise<void> };
+    const promoteRelease = svc.promoteRelease.bind(sys.deployments);
+    let revoking: Promise<{ jobId?: string }> | undefined;
+    svc.promoteRelease = async (d: string, r: string) => {
+      if (!revoking) revoking = sys.deployments.revokeGrant(id, 'backup@1', 'admin@example.test');
+      await new Promise((res) => setTimeout(res, 20));
+      return promoteRelease(d, r);
+    };
+
+    const ok = await promote(sys, id, 'backrest', '2.0.0');
+    expect(revoking).toBeDefined();
+    const revoked = await revoking!;
+    expect((await waitForJob(sys.jobs, ok.jobId!)).status).toBe('completed');
+    if (revoked.jobId) await waitForJob(sys.jobs, revoked.jobId);
+
+    const detail = await sys.deployments.getDeployment(id);
+    expect(detail.version).toBe('2.0.0');
+    expect(detail.contracts?.granted).toBeUndefined();
+    expect(grantFields(await record(sys, id))).toEqual({});
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual(['consented:backup@1', 'carried:backup@1', 'revoked:backup@1']);
   });
 
   test('a malformed grant snapshot in the job payload is not restored, and the operator is told', async () => {

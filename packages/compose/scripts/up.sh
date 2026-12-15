@@ -2,6 +2,12 @@
 set -euo pipefail
 source "$(dirname "$0")/_common.sh"
 
+# Refuse to start Traefik with an out-of-bounds upload-lane timeout (hola#641).
+if ! lane_error=$(upload_lane_read_timeout_error); then
+  echo "[compose] refusing to start: $lane_error (set it in $ENV_FILE)" >&2
+  exit 1
+fi
+
 mkdir -p "$ROOT_DIR/logs" "$ROOT_DIR/data"
 
 # Extra args are forwarded to `up` (e.g. `--build` for a first-run/production build).
