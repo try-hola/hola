@@ -23,6 +23,18 @@ describe('base-domain redirect (hola#603)', () => {
     expect(rootRedirectHost({ ...ENV, HOLA_ROOT_REDIRECT: 'on' })).toBe('example.com');
   });
 
+  test('never competes with another platform route on the bare name (review of spec 016)', () => {
+    for (const env of [
+      { ...ENV, HOLA_AUTHENTIK_DOMAIN: 'Example.com' },
+      { ...ENV, TRAEFIK_DASHBOARD_DOMAIN: 'example.com' },
+    ]) {
+      expect(rootRedirectHost(env)).toBeUndefined();
+      const hosts = coreRoutesFromEnv({ ...env, HOLA_AUTH_MODE: 'authentik' }).map(r => r.host.toLowerCase());
+      expect(hosts.filter(h => h === 'example.com').length).toBeLessThanOrEqual(1);
+      expect(coreRoutesFromEnv(env).some(r => r.name === 'hola-root-redirect')).toBe(false);
+    }
+  });
+
   test('renders a temporary redirect that preserves path and query, with no upstream', async () => {
     const storage = new MockStorageService();
     const routing = new RealRoutingService(storage, { baseDomain: 'example.com' });

@@ -78,7 +78,8 @@ export interface CoreRoute {
  * Whether the bare base domain redirects to the dashboard (hola#603). On by
  * default; `HOLA_ROOT_REDIRECT=off|false|0|no` opts out. Returns the base host
  * to redirect, or undefined when there is nothing to do: no explicit base
- * domain, no dashboard domain, or the two are the same name.
+ * domain, no dashboard domain, the two are the same name, or another platform
+ * route (Authentik, the Traefik dashboard) is served on the bare name.
  */
 export function rootRedirectHost(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const flag = env.HOLA_ROOT_REDIRECT?.trim().toLowerCase();
@@ -86,6 +87,11 @@ export function rootRedirectHost(env: NodeJS.ProcessEnv = process.env): string |
   const base = env.HOLA_BASE_DOMAIN?.trim().toLowerCase();
   const ui = env.HOLA_DOMAIN?.trim().toLowerCase();
   if (!base || !ui || base === ui) return undefined;
+  // A platform service already answers on the bare name: a second router with
+  // the same Host rule would make Traefik pick one arbitrarily, so the redirect
+  // could shadow sign-in or the Traefik dashboard. Never emit it then.
+  const taken = [env.HOLA_AUTHENTIK_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN].map(h => h?.trim().toLowerCase());
+  if (taken.includes(base)) return undefined;
   return base;
 }
 
