@@ -313,6 +313,35 @@ describe('grant lifecycle (spec 012)', () => {
     expect(revoked.jobId).toBeUndefined();
   });
 
+  test('a stop accepted while the grant change waits for the lock: the change is saved, nothing is started (#712)', async () => {
+    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] } });
+    const created = await install(sys, 'backrest', { grants: ['backup@1'] });
+    expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
+    const id = created.deploymentId;
+
+    // Hold the lock as another job would, and let ONE advisory busy check through.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const held = sys.jobs.runExclusive(id, () => gate);
+    const revoked = await sys.deployments.revokeGrant(id, 'backup@1', 'admin@example.test');
+    expect(revoked.jobId).toBeDefined();
+    const stop = await sys.deployments.executeAction(id, { action: 'stop' });
+    sys.docker.composeCalls.length = 0;
+    release();
+    await held;
+
+    expect((await waitForJob(sys.jobs, revoked.jobId!)).status).toBe('completed');
+    expect((await waitForJob(sys.jobs, stop.jobId!)).status).toBe('completed');
+    expect(sys.docker.composeCalls.map((c) => c.command)).toEqual(['down']);
+    const detail = await sys.deployments.getDeployment(id);
+    expect(detail.status).toBe('stopped');
+    expect(detail.contracts?.granted).toBeUndefined();
+    expect(detail.contracts?.declaredNotGranted).toEqual(['backup@1']);
+    expect(deploymentLog(sys, id)).toContain(
+      'The grant change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+    );
+  });
+
   // ---- US3: upgrade delta ---------------------------------------------------
 
   test('an upgrade that adds a provider role is refused until answered, then records the answer', async () => {

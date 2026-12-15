@@ -225,6 +225,101 @@ describe('survives ordinary operations', () => {
   });
 });
 
+/**
+ * Hold the deployment's lifecycle lock, as another job would, and let ONE
+ * advisory busy check through: the race #712 is about, where the request sees
+ * an idle deployment and its job then waits for the lock.
+ */
+function holdLockPastBusyCheck(id: string) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const held = sys.jobs.runExclusive(id, () => gate);
+  const busy = sys.jobs.isDeploymentBusy.bind(sys.jobs);
+  sys.jobs.isDeploymentBusy = (d: string) => {
+    sys.jobs.isDeploymentBusy = busy;
+    return d === id ? false : busy(d);
+  };
+  return async () => {
+    release();
+    await held;
+  };
+}
+
+const deploymentLog = (id: string): string[] =>
+  (sys.deployments as any).loggingService.recentLogs({ kind: 'deployment', id }).map((e: { message: string }) => e.message);
+
+const SAVED_ON_STOP = 'The private ingress change is saved; the app was stopped after it was queued, so it applies the next time the app starts.';
+
+describe('a stop accepted while a private-ingress job waits for the lock (#712)', () => {
+  test('enable: the job starts nothing and signs nothing in; the setting is saved and applies at the next start', async () => {
+    const { deploymentId } = await sys.deploy();
+    const releaseLock = holdLockPastBusyCheck(deploymentId);
+    const res = await sys.deployments.setTailscaleIngress(deploymentId, BODY);
+    expect(res.jobId).toBeDefined();
+    const stop = await sys.deployments.executeAction(deploymentId, { action: 'stop' });
+    sys.events.length = 0;
+    await releaseLock();
+
+    expect((await sys.runningJob(res.jobId!)).status).toBe('completed');
+    expect((await sys.runningJob(stop.jobId!)).status).toBe('completed');
+    // Only the stop's `down` ran: no `up`, and the companion never signed in.
+    expect(sys.events).toEqual(['down']);
+    expect(sys.record(deploymentId).status).toBe('stopped');
+    expect(sys.record(deploymentId).tailscaleIngress).toMatchObject({ enabled: true, serviceName: 'svc:omnigraph' });
+    expect(existsSync(credFile(deploymentId))).toBe(true);
+    expect(deploymentLog(deploymentId)).toContain(SAVED_ON_STOP);
+
+    // The next start applies it.
+    const start = await sys.deployments.executeAction(deploymentId, { action: 'start' });
+    expect((await sys.runningJob(start.jobId!)).status).toBe('completed');
+    expect(sys.events).toContain('up');
+    expect(sys.events).toContain('ts:signIn');
+  });
+
+  test('disable: the companion is signed out and removed, nothing is started, and the setting is cleared', async () => {
+    const { deploymentId } = await enable();
+    const releaseLock = holdLockPastBusyCheck(deploymentId);
+    const res = await sys.deployments.disableTailscaleIngress(deploymentId);
+    expect(res.jobId).toBeDefined();
+    const stop = await sys.deployments.executeAction(deploymentId, { action: 'stop' });
+    sys.events.length = 0;
+    await releaseLock();
+
+    expect((await sys.runningJob(res.jobId!)).status).toBe('completed');
+    expect((await sys.runningJob(stop.jobId!)).status).toBe('completed');
+    expect(sys.events).toEqual([
+      'ts:withdraw', 'ts:signOut', 'rm:hola-tailscale',
+      `rmvolume:hola-${deploymentId}_hola-ts-state`,
+      `rmnetwork:hola-${deploymentId}_hola-ts-backend`, `rmnetwork:hola-${deploymentId}_hola-ts-egress`,
+      'down',
+    ]);
+    expect(sys.record(deploymentId).status).toBe('stopped');
+    expect(sys.record(deploymentId).tailscaleIngress).toBeUndefined();
+    const log = deploymentLog(deploymentId);
+    expect(log.some((m) => m.startsWith('Private ingress disabled.'))).toBe(true);
+    expect(log).toContain(SAVED_ON_STOP);
+  });
+
+  test('disable, when the companion cannot be removed now: the job still completes and the removal stays pending', async () => {
+    const { deploymentId } = await enable();
+    const releaseLock = holdLockPastBusyCheck(deploymentId);
+    const res = await sys.deployments.disableTailscaleIngress(deploymentId);
+    const stop = await sys.deployments.executeAction(deploymentId, { action: 'stop' });
+    sys.docker.failRemoval = (kind) => kind === 'service';
+    sys.events.length = 0;
+    await releaseLock();
+
+    expect((await sys.runningJob(res.jobId!)).status).toBe('completed');
+    expect((await sys.runningJob(stop.jobId!)).status).toBe('completed');
+    expect(sys.events).not.toContain('up');
+    expect(sys.record(deploymentId).status).toBe('stopped');
+    expect(sys.record(deploymentId).tailscaleIngress).toMatchObject({ enabled: false, removalPending: true });
+    expect(deploymentLog(deploymentId)).toContain(
+      'Could not remove the private-ingress companion now; the removal finishes the next time the app starts.',
+    );
+  });
+});
+
 describe('disable and uninstall', () => {
   const vol = (id: string) => `rmvolume:hola-${id}_hola-ts-state`;
 
