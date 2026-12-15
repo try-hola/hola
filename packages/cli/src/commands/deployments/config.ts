@@ -3,6 +3,7 @@ import type { AppEnvVar, GetDeploymentConfigResponse, PatchDeploymentResponse } 
 
 import { watchJob, reportDeployError } from '../../lib/deploy-flow';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
+import { reportJobFailure } from '../../lib/job-failure';
 
 export interface ConfigOptions {
   /** `KEY=VALUE` upserts (repeatable). */
@@ -85,8 +86,9 @@ export async function runConfig(
       status = job.status ?? 'queued';
     }
 
+    const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
     if (opts.json) {
-      console.log(JSON.stringify({ ...res, status }, null, 2));
+      console.log(JSON.stringify({ ...res, status, ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
     } else {
       out(status ? `Done (${status}).` : 'Done.');
     }

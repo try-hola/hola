@@ -6,6 +6,8 @@ import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { streamSSE } from '../../lib/sse';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
 import { signatureCell } from '../../lib/signature-text';
+import { redactForDisplay } from '../../lib/redact';
+import { connectionHint } from '../../lib/saved-credentials';
 
 export interface DeploymentsListOptions {
   status?: string;
@@ -72,7 +74,13 @@ export async function runDeploymentLogs(
   const sdk = injected?.sdk ?? new HolaSdk();
   try {
     const res = (await sdk.deployments.logs(deploymentId)) as
-      | { entries?: Array<{ timestamp?: string; message?: string }> }
+      | {
+          items?: Array<{ timestamp?: string; message?: string }>;
+          /** Pre-#618 CLIs read this name, which the server never sent. */
+          entries?: Array<{ timestamp?: string; message?: string }>;
+          containers?: 'none' | 'present';
+          lastJobError?: { jobId: string; type?: string; error: string; at?: string };
+        }
       | undefined
       | null;
     if (opts.json) {
@@ -81,21 +89,33 @@ export async function runDeploymentLogs(
     }
     // SDK's parseJson returns undefined when the server responded 2xx with a
     // non-JSON body (e.g. an upstream proxy returned a cached empty 204, or the
-    // server returned no body). Rather than crash evaluating `res.entries`,
+    // server returned no body). Rather than crash evaluating `res.items`,
     // fall back to "No logs." — same UX as an empty but well-formed response.
     if (!res || typeof res !== 'object') {
       console.log('No logs.');
       await maybeNotifyUpdate(sdk, opts);
       return;
     }
-    const entries = res.entries ?? [];
-    if (!entries.length) {
-      console.log('No logs.');
-      await maybeNotifyUpdate(sdk, opts);
-      return;
-    }
+    // The server's GetLogsResponse field is `items`; this used to read
+    // `entries`, so a running deployment printed "No logs." (#618).
+    const entries = res.items ?? res.entries ?? [];
     for (const e of entries) {
       console.log(`${e.timestamp ? `${e.timestamp} ` : ''}${e.message ?? ''}`);
+    }
+    if (res.containers === 'none' || !entries.length) {
+      const job = res.lastJobError;
+      if (res.containers === 'none') {
+        console.log(
+          job
+            ? `No containers exist for ${deploymentId} yet.`
+            : `No containers exist for ${deploymentId} yet and no failed job is recorded.`,
+        );
+      } else if (!entries.length) {
+        console.log('No logs.');
+      }
+      if (job) {
+        console.log(`Last job ${job.jobId}${job.type ? ` (${job.type})` : ''} failed: ${redactForDisplay(job.error)}`);
+      }
     }
     await maybeNotifyUpdate(sdk, opts);
   } catch (err) {
@@ -135,6 +155,6 @@ function reportListError(err: unknown): void {
   const msg = err instanceof Error ? err.message : String(err);
   console.error(`Failed: ${msg}`);
   if (isUnauthorizedError(err)) console.error('Hint: set HOLA_TOKEN to your admin API key.');
-  if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) console.error('Hint: set HOLA_API_URL (default http://localhost:3001).');
+  if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) console.error(connectionHint());
   process.exitCode = 1;
 }

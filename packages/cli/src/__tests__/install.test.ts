@@ -576,3 +576,98 @@ describe('parseProfiles', () => {
     expect(parseProfiles(['a,b', 'c , a'])).toEqual(['a', 'b', 'c']);
   });
 });
+
+describe('install: catalog refresh and job failures (spec 016, #614, #619)', () => {
+  beforeEach(() => { process.exitCode = 0; });
+  afterEach(() => { process.exitCode = 0; });
+
+  it('--refresh refreshes the catalog before creating the draft', async () => {
+    const sdk = makeSdk();
+    const order: string[] = [];
+    (sdk as unknown as { catalog: unknown }).catalog = {
+      refresh: vi.fn(async (force: boolean) => { order.push(`refresh:${force}`); return { sources: [{ id: 'hola', ok: true }] }; }),
+    };
+    sdk.drafts.create.mockImplementation(async () => { order.push('create'); return { draftId: 'd1' }; });
+    await runInstall('gitea', { noStream: true, json: true, refresh: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(order).toEqual(['refresh:true', 'create']);
+  });
+
+  it('a plain install does not refresh', async () => {
+    const sdk = makeSdk();
+    const refresh = vi.fn();
+    (sdk as unknown as { catalog: unknown }).catalog = { refresh };
+    await runInstall('gitea', { noStream: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('says the catalog was refreshed when the server still cannot find the version', async () => {
+    const sdk = makeSdk({
+      drafts: {
+        create: vi.fn(async () => {
+          throw new HolaApiError('VERSION_NOT_FOUND: gitea@9.9.9', 404, { code: 'VERSION_NOT_FOUND', details: { catalogRefreshed: true } });
+        }),
+      },
+    });
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    try {
+      await runInstall('gitea@9.9.9', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+      expect(process.exitCode).toBe(1);
+      expect(errs.join('\n')).toContain('VERSION_NOT_FOUND: gitea@9.9.9');
+      expect(errs.join('\n')).toContain('the catalog was refreshed');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('says the refresh failed and the cached catalog was used', async () => {
+    const sdk = makeSdk({
+      drafts: {
+        create: vi.fn(async () => {
+          throw new HolaApiError('VERSION_NOT_FOUND: gitea@9.9.9', 404, { code: 'VERSION_NOT_FOUND', details: { catalogRefreshed: false, refreshError: 'ENOTFOUND' } });
+        }),
+      },
+    });
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    try {
+      await runInstall('gitea@9.9.9', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+      expect(errs.join('\n')).toContain('catalog refresh failed (ENOTFOUND); the cached catalog was used');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a failed install job prints the job id, the reason and the next command, and exits 1', async () => {
+    const sdk = makeSdk();
+    sdk.jobs.byId.mockImplementation(async () => ({ status: 'failed', error: 'compose up: port 8080 already allocated', type: 'deploy' }) as never);
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const res = await runInstall('gitea', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+      expect(res?.status).toBe('failed');
+      expect(process.exitCode).toBe(1);
+      expect(errs).toContain('Job j1 failed: compose up: port 8080 already allocated');
+      expect(errs).toContain('Next: hola logs dep1');
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it('--json carries the job error', async () => {
+    const sdk = makeSdk();
+    sdk.jobs.byId.mockImplementation(async () => ({ status: 'failed', error: 'image pull denied' }) as never);
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { lines.push(String(m)); });
+    try {
+      await runInstall('gitea', { noStream: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+      const doc = JSON.parse(lines.join('\n'));
+      expect(doc).toMatchObject({ jobId: 'j1', status: 'failed', error: 'image pull denied' });
+      expect(process.exitCode).toBe(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+});

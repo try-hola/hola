@@ -171,6 +171,7 @@ export interface CheckLine {
   name: string;
   status: 'pass' | 'warn' | 'fail';
   detail?: string;
+  action?: string;
 }
 
 const CHECK_GLYPH: Record<CheckLine['status'], string> = {
@@ -190,7 +191,8 @@ export function renderChecks(checks: CheckLine[]): string {
   const rows = checks.map((c) => {
     const name = c.status === 'fail' ? colors.red(c.name) : c.name;
     const detail = c.detail ? ` ${colors.dim(`— ${c.detail}`)}` : '';
-    return `  ${CHECK_GLYPH[c.status]}  ${name}${detail}`;
+    const action = c.action && c.status !== 'pass' ? `\n       ${colors.dim(`→ ${c.action}`)}` : '';
+    return `  ${CHECK_GLYPH[c.status]}  ${name}${detail}${action}`;
   });
   const count = (s: CheckLine['status']) => checks.filter((c) => c.status === s).length;
   const pass = count('pass');

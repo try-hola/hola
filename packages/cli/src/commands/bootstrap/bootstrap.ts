@@ -15,11 +15,13 @@ import {
   type ReleaseVerifier,
 } from '../../lib/release-verify';
 
+import { evaluateHostPreflight, formatCheckProblems, hostRequirementsProbe } from '../../lib/host-preflight';
 import { remoteFailureMessage } from '../../lib/remote-failure';
+import { credentialsDir } from '../../lib/saved-credentials';
 import { systemRunner, type Runner } from '../../lib/runner';
 import { shq } from '../../lib/shell-quote';
 import { createSpinner, formatComposeLine, parseComposePs, renderContainerTable, colors } from '../../lib/ui';
-import { handoffCredentials } from '../credentials/credentials';
+import { handoffCredentials, StepTimeout } from '../credentials/credentials';
 import { buildVerifyCommand, interpretVerify, verifyMessage } from './verify';
 import { CLI_VERSION } from '../../version';
 
@@ -143,7 +145,7 @@ export async function runBootstrap(
     checks?: (c: ConfigMap) => Promise<CheckResult[]>;
     /** Locate a reusable .env (defaults to the init-produced compose/.env); injectable for tests. */
     findEnvFile?: () => Promise<string | null>;
-    /** Directory the local CLI-credentials file is written to (defaults to cwd); injectable for tests. */
+    /** Directory the local CLI-credentials file is written to (defaults to ~/.config/hola); injectable for tests. */
     credsDir?: string;
     /** Release verifier (spec 013); defaults to the real offline Sigstore verifier. */
     verifyRelease?: ReleaseVerifier;
@@ -262,7 +264,9 @@ export async function runBootstrap(
       'docker compose version >/dev/null 2>&1 && echo compose=ok || echo compose=missing; ' +
       'docker ps >/dev/null 2>&1 && echo dockerperm=ok || echo dockerperm=fail; ' +
       `[ -f ${qEnvPath} ] && echo existing_env=present || echo existing_env=absent; ` +
-      "docker volume ls -q 2>/dev/null | grep -qE '^hola(_|-)' && echo existing_vol=present || echo existing_vol=absent";
+      "docker volume ls -q 2>/dev/null | grep -qE '^hola(_|-)' && echo existing_vol=present || echo existing_vol=absent; " +
+      // Host requirements (spec 016): memory, disk, arch, OS, ports 80/443.
+      hostRequirementsProbe(qdir);
     if (opts.dryRun) {
       await ssh('Preflight host', probe);
       // Can't probe under --dry-run, so surface the reset step only when the
@@ -300,6 +304,24 @@ export async function runBootstrap(
             `  hola update --host ${host}${dirFlag}\n\n` +
             `To wipe this install and start over (DELETES all volumes and data):\n` +
             `  hola bootstrap --host ${host}${dirFlag} --reinstall`,
+        );
+      }
+
+      // 2b) Host requirements (spec 016, US1): memory, disk, architecture and
+      //     ports, each with the action to take. Any `fail` stops here — before
+      //     the reset below or any write to the host.
+      const requirements = evaluateHostPreflight(p, {
+        authMode: config.HOLA_AUTH_MODE === 'authentik' ? 'sso' : 'none',
+        freshInstall: !existing,
+        dir,
+      });
+      const problems = formatCheckProblems(requirements);
+      if (problems.length) out(problems.join('\n'));
+      if (requirements.some((c) => c.status === 'fail')) {
+        throw new BootstrapAbort(
+          `The host does not meet Hola's requirements (nothing was changed on ${host}):\n` +
+            formatCheckProblems(requirements.filter((c) => c.status === 'fail')).join('\n') +
+            `\n\nFix the items above, then re-run bootstrap. Requirements: docs/GETTING_STARTED.md`,
         );
       }
       if (existing && opts.reinstall) {
@@ -397,14 +419,21 @@ export async function runBootstrap(
     //    print secrets the operator reads once). install.sh stayed quiet (step 5).
     //    Shared with `hola credentials`, which is the way to retrieve these later.
     if (!opts.dryRun && !opts.json) {
-      await handoffCredentials(config, {
-        host,
-        composeDir,
-        runner,
-        prompter,
-        out,
-        credsDir: injected?.credsDir ?? process.cwd(),
-      });
+      try {
+        await handoffCredentials(config, {
+          host,
+          composeDir,
+          runner,
+          prompter,
+          out,
+          credsDir: injected?.credsDir ?? credentialsDir(),
+        });
+      } catch (err) {
+        // The install itself succeeded; a stalled credential step says how to
+        // resume instead of failing (or hanging) the whole bootstrap (#617).
+        if (!(err instanceof StepTimeout)) throw err;
+        out(`\n${colors.yellow('!')} ${err.message}`);
+      }
     }
 
     const result: BootstrapResult = { host, dir, ref, steps };

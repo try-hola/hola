@@ -10,6 +10,8 @@ export interface CheckResult {
   name: string;
   status: CheckStatus;
   detail?: string;
+  /** What the operator should do about a warn/fail (spec 016, FR-003). */
+  action?: string;
 }
 
 export interface CheckDeps {
@@ -54,7 +56,12 @@ export async function runChecks(config: ConfigMap, deps: CheckDeps = defaultDeps
       await deps.lookup(domain);
       results.push({ name: `DNS: ${domain}`, status: 'pass' });
     } catch {
-      results.push({ name: `DNS: ${domain}`, status: 'warn', detail: 'does not resolve yet (set the record before going live)' });
+      results.push({
+        name: `DNS: ${domain}`,
+        status: 'warn',
+        detail: 'does not resolve yet (set the record before going live)',
+        action: `Create an A record for ${domain} (or a wildcard for the base domain) pointing at the host's address`,
+      });
     }
   }
 
@@ -65,10 +72,20 @@ export async function runChecks(config: ConfigMap, deps: CheckDeps = defaultDeps
       results.push(
         res.ok
           ? { name: 'Catalog URL', status: 'pass' }
-          : { name: 'Catalog URL', status: 'warn', detail: `HTTP ${res.status}` }
+          : {
+              name: 'Catalog URL',
+              status: 'warn',
+              detail: `HTTP ${res.status}`,
+              action: 'Check HOLA_CATALOG_URL, or leave it blank to use the default catalog',
+            }
       );
     } catch (e) {
-      results.push({ name: 'Catalog URL', status: 'warn', detail: e instanceof Error ? e.message : 'unreachable' });
+      results.push({
+        name: 'Catalog URL',
+        status: 'warn',
+        detail: e instanceof Error ? e.message : 'unreachable',
+        action: 'Check HOLA_CATALOG_URL and that this machine can reach it',
+      });
     }
   }
 
@@ -81,10 +98,20 @@ export async function runChecks(config: ConfigMap, deps: CheckDeps = defaultDeps
       results.push(
         res.ok
           ? { name: 'Cloudflare token', status: 'pass' }
-          : { name: 'Cloudflare token', status: 'fail', detail: `rejected (HTTP ${res.status})` }
+          : {
+              name: 'Cloudflare token',
+              status: 'fail',
+              detail: `rejected (HTTP ${res.status})`,
+              action: 'Create a Cloudflare API token with Zone:DNS:Edit on the zone and paste it again',
+            }
       );
     } catch (e) {
-      results.push({ name: 'Cloudflare token', status: 'warn', detail: e instanceof Error ? e.message : 'verify failed' });
+      results.push({
+        name: 'Cloudflare token',
+        status: 'warn',
+        detail: e instanceof Error ? e.message : 'verify failed',
+        action: 'Could not reach Cloudflare to verify the token; it will be checked at certificate issuance',
+      });
     }
   }
 
@@ -96,7 +123,12 @@ export async function runChecks(config: ConfigMap, deps: CheckDeps = defaultDeps
       results.push(
         code === 0
           ? { name: 'AWS credentials', status: 'pass' }
-          : { name: 'AWS credentials', status: 'fail', detail: firstLine(stderr) || `aws exited ${code}` }
+          : {
+              name: 'AWS credentials',
+              status: 'fail',
+              detail: firstLine(stderr) || `aws exited ${code}`,
+              action: 'Check AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (Route 53 change rights on the zone)',
+            }
       );
     } catch {
       results.push({

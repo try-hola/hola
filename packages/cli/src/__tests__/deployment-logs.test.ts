@@ -46,4 +46,59 @@ describe('deployment logs', () => {
     expect(sdk.deployments.logs).not.toHaveBeenCalled();
     expect(logs.join('\n')).toContain('streamed line');
   });
+
+  // --- spec 016 (#618) -----------------------------------------------------
+
+  it('prints the items the server actually returns (GetLogsResponse.items)', async () => {
+    const sdk = {
+      deployments: { logs: vi.fn(async () => ({ items: [{ timestamp: 't1', message: 'container line' }], containers: 'present' })) },
+    };
+    await runDeploymentLogs('dep1', {}, { sdk: sdk as unknown as HolaSdk });
+    expect(logs).toEqual(['t1 container line']);
+  });
+
+  it('says no containers exist yet and names the failed job', async () => {
+    const sdk = {
+      deployments: {
+        logs: vi.fn(async () => ({
+          items: [],
+          containers: 'none',
+          lastJobError: { jobId: 'job_9', type: 'deploy', error: 'pull access denied for ghcr.io/acme/app' },
+        })),
+      },
+    };
+    await runDeploymentLogs('dep1', {}, { sdk: sdk as unknown as HolaSdk });
+    expect(logs).toEqual([
+      'No containers exist for dep1 yet.',
+      'Last job job_9 (deploy) failed: pull access denied for ghcr.io/acme/app',
+    ]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('prints lifecycle events first, then the no-containers note', async () => {
+    const sdk = {
+      deployments: {
+        logs: vi.fn(async () => ({ items: [{ message: "action 'deploy' failed: boom" }], containers: 'none' })),
+      },
+    };
+    await runDeploymentLogs('dep1', {}, { sdk: sdk as unknown as HolaSdk });
+    expect(logs).toEqual([
+      "action 'deploy' failed: boom",
+      'No containers exist for dep1 yet and no failed job is recorded.',
+    ]);
+  });
+
+  it('redacts a secret inside a job error', async () => {
+    const sdk = {
+      deployments: {
+        logs: vi.fn(async () => ({
+          items: [],
+          containers: 'none',
+          lastJobError: { jobId: 'j', error: 'login failed: Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123' },
+        })),
+      },
+    };
+    await runDeploymentLogs('dep1', {}, { sdk: sdk as unknown as HolaSdk });
+    expect(logs.join('\n')).not.toContain('abcdefghijklmnopqrstuvwxyz0123');
+  });
 });

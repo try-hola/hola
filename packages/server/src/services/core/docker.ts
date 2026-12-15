@@ -899,6 +899,13 @@ export class RealDockerService implements DockerService, HealthCheckable {
     options?: { tail?: number }
   ): Promise<DockerLogs> {
     const tail = options?.tail ?? 200;
+    // A deployment that never reached `compose up` has no runtime directory.
+    // That is "no containers yet", not an error: spawning with a missing cwd
+    // failed with a misleading ENOENT for `docker` itself (#618).
+    if (!existsSync(join(projectPath, 'docker-compose.yml'))) {
+      this.logger.debug('No compose project on disk; no container logs', { projectPath, projectName });
+      return { entries: [], hasMore: false };
+    }
     try {
       this.logger.debug('Getting compose project logs', { projectPath, projectName, tail });
       const composeFile = join(projectPath, 'docker-compose.yml');

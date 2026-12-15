@@ -85,6 +85,7 @@ import { parsePreflightIntent } from './services/core/validation';
 import { mergeUpgradeAppEnv } from './services/core/upgrade-env';
 import { sourceSignatureTrust } from './services/core/signature-surface';
 import { resolveUpgradeTargetFresh } from './services/core/upgrade-target';
+import { createDraftFresh } from './services/core/draft-fresh';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
 
 // Phase 1: Enhanced observability imports
@@ -1077,7 +1078,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
       }
 
       const services = getServices();
-      const payload = await services.drafts.createDraft(body as CreateDraftRequest);
+      // Refresh a stale catalog once before reporting a missing app/version (#614).
+      const payload = await createDraftFresh(services, body as CreateDraftRequest);
       
       logger.info('Draft created successfully', { 
         requestId: context?.requestId, 

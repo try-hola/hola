@@ -287,6 +287,9 @@ export function getRequiredCapability(path: string, method: string): Capability 
     { pattern: /^\/api\/jobs\/[^/]+\/cancel/, method: 'POST', capability: 'write:deployments' },
     
     // System control
+    // Diagnostics name hosts, versions, job errors and source URLs: admin-only
+    // even though it is a read (spec 016).
+    { pattern: /^\/api\/system\/diagnostics$/, method: 'GET', capability: 'manage:system' },
     { pattern: /^\/api\/system/, method: 'POST', capability: 'manage:system' },
     { pattern: /^\/api\/system/, method: 'PATCH', capability: 'manage:system' },
     { pattern: /^\/api\/system/, method: 'DELETE', capability: 'manage:system' },

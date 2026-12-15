@@ -171,6 +171,49 @@ describe('hola bootstrap', () => {
     expect(runner.calls.some((c) => c.cmd.includes('install.sh'))).toBe(true);
   });
 
+  // --- Host requirements (spec 016, US1) -------------------------------------
+
+  it('aborts on a low-memory host after the probe, with the action, and touches nothing else', async () => {
+    const lowRam = OK_PREFLIGHT + `mem_kb=${1024 * 1024}\ndisk_kb=${50 * 1024 * 1024}\narch=x86_64\nport80=free\nport443=free\n`;
+    const runner = makeRunner(lowRam);
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    try {
+      const res = await runBootstrap(
+        { host: 'me@vm', skipChecks: true, json: true, ref: 'cli-v0.2.0' },
+        { prompter: scriptedPrompter(answers), runner }
+      );
+      expect(res).toBeUndefined();
+      expect(process.exitCode).toBe(1);
+      // Only the probe ran — no download, no .env, no installer.
+      expect(runner.calls).toHaveLength(1);
+      expect(runner.calls[0].cmd).toContain('/proc/meminfo');
+      const msg = errs.join('\n');
+      expect(msg).toContain('nothing was changed on me@vm');
+      expect(msg).toMatch(/Memory: 1\.0 GiB/);
+      // The wizard always installs SSO (HOLA_AUTH_MODE=authentik), so the SSO floor applies.
+      expect(msg).toMatch(/at least 3 GiB of RAM/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('aborts when port 443 is already taken on a fresh host', async () => {
+    const busy = OK_PREFLIGHT + `mem_kb=${8 * 1024 * 1024}\ndisk_kb=${50 * 1024 * 1024}\narch=x86_64\nport80=free\nport443=busy\n`;
+    const runner = makeRunner(busy);
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await runBootstrap(
+        { host: 'me@vm', skipChecks: true, json: true, ref: 'cli-v0.2.0' },
+        { prompter: scriptedPrompter(answers), runner }
+      );
+      expect(res).toBeUndefined();
+      expect(runner.calls.some((c) => c.cmd.includes('cat > '))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   // --- SSH connection multiplexing (#181) ------------------------------------
 
   it('shares one multiplexed SSH connection and tears the master down at the end (#181)', async () => {

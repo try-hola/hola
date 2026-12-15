@@ -13,6 +13,7 @@ import type {
 
 import { watchJob, reportDeployError, DeployAbort } from '../../lib/deploy-flow';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
+import { reportJobFailure } from '../../lib/job-failure';
 import { clackPrompter, PromptCancelled, type Prompter } from '../../install/prompter';
 
 /**
@@ -335,8 +336,9 @@ export async function runTailscaleDisable(
 
     const res = (await sdk.deployments.tailscaleIngress.disable(deploymentId)) as DisableTailscaleIngressResponse;
     const status = await followJob(sdk, res.jobId, opts);
+    const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
     if (opts.json) {
-      console.log(JSON.stringify({ ...res, ...(status ? { status } : {}) }, null, 2));
+      console.log(JSON.stringify({ ...res, ...(status ? { status } : {}), ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
     } else {
       if (res.removal?.message) out(res.removal.message);
       out(status ? `Done (${status}).` : 'Done.');
@@ -357,8 +359,9 @@ async function applySetting(
 ): Promise<SetTailscaleIngressResponse> {
   const res = (await sdk.deployments.tailscaleIngress.set(deploymentId, body)) as SetTailscaleIngressResponse;
   const status = await followJob(sdk, res.jobId, opts);
+  const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
   if (opts.json) {
-    console.log(JSON.stringify({ ...res, ...(status ? { status } : {}) }, null, 2));
+    console.log(JSON.stringify({ ...res, ...(status ? { status } : {}), ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
   } else {
     for (const w of res.warnings ?? []) out(`Warning: ${w}`);
     out(status ? `Done (${status}).` : 'Done.');

@@ -2,6 +2,7 @@ import { HolaApiError, HolaSdk } from '@hola/sdk';
 import { API } from '@hola/shared';
 import type { CreateDeploymentFromDraftResponse, PreflightDraftRequest } from '@hola/shared';
 
+import { connectionHint } from './saved-credentials';
 import { streamSSE } from './sse';
 
 /** Raised after a user-facing failure has been reported; callers set the exit code. */
@@ -98,6 +99,25 @@ async function intendedHost(sdk: HolaSdk, name: string | undefined): Promise<str
 }
 
 /**
+ * The note for a catalog miss the server retried after a refresh (#614), from
+ * `details.catalogRefreshed` / `details.refreshError` — or undefined.
+ */
+export function catalogRefreshNote(details: unknown): string | undefined {
+  if (!details || typeof details !== 'object') return undefined;
+  const d = details as { catalogRefreshed?: unknown; refreshError?: unknown };
+  const why = typeof d.refreshError === 'string' && d.refreshError ? d.refreshError : undefined;
+  if (d.catalogRefreshed === true) {
+    return why
+      ? `the catalog was refreshed, but some sources failed (${why}). Check them with 'hola refresh'.`
+      : `the catalog was refreshed, so this is what the catalog publishes now. List versions with 'hola catalog'.`;
+  }
+  if (d.catalogRefreshed === false) {
+    return `catalog refresh failed${why ? ` (${why})` : ''}; the cached catalog was used. Retry with 'hola refresh'.`;
+  }
+  return undefined;
+}
+
+/**
  * The operator-facing sentence for a platform-floor refusal (spec 015,
  * hola#417), from the error's structured `details` — or undefined when the
  * error is not one.
@@ -185,7 +205,11 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
   const hints: string[] = [];
   const hint = (m: string) => { hints.push(m.replace(/^Hint: /, '')); };
   if (isUnauthorizedError(err)) hint('Hint: set HOLA_TOKEN to your admin API key.');
-  if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) hint('Hint: set HOLA_API_URL (default http://localhost:3001).');
+  // #614: the server refreshes the catalog once before reporting a missing
+  // app/version, and says whether that refresh happened.
+  const refreshNote = catalogRefreshNote(err instanceof HolaApiError ? err.details : undefined);
+  if (refreshNote) hint(`Hint: ${refreshNote}`);
+  if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) hint(connectionHint());
 
   // Structured ALREADY_INSTALLED conflict (spec 005, contracts/cli.md): the
   // server names the existing copy in `details` rather than in the message
