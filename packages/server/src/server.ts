@@ -37,6 +37,7 @@ import {
   type PatchBackupSettingsRequest,
   type PatchBackupSettingsResponse,
   type GetSystemStatusResponse,
+  type GetDiagnosticsResponse,
   type GetUpdateCheckResponse,
   type Job,
   type JobStatus,
@@ -2350,6 +2351,17 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const services = getServices();
       const payload: GetSystemStatusResponse = await services.systemMonitoring.getSystemStatus();
+      return json(payload);
+    } catch (error) {
+      return errorResponse(req, error);
+    }
+  }
+
+  // Measured diagnostics (spec 016; admin-only via middleware/auth.ts). A failing
+  // probe is a fail/unknown check in the report, never an HTTP error.
+  if (pathname === API.system.diagnostics && req.method === 'GET') {
+    try {
+      const payload: GetDiagnosticsResponse = await getServices().diagnostics.run();
       return json(payload);
     } catch (error) {
       return errorResponse(req, error);

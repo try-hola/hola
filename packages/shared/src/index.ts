@@ -2627,6 +2627,7 @@ export type MetricsResponse = {
 export * from './docs';
 export * from './tailscale-ingress';
 export * from './diagnostics';
+export * from './redact';
 import type { TailscaleIngressSetting, TailscaleIngressSummary } from './tailscale-ingress';
 
 // ------------------------------------------------------

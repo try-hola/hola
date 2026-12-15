@@ -133,6 +133,24 @@ prog
     await runRefresh(camelKeys(opts));
   });
 
+// doctor — measured diagnostics from this machine, the server and the host (spec 016)
+prog
+  .command('doctor')
+  .describe('Check this machine, the server and (with --host) the host; print what to do about each problem')
+  .example('doctor                                  # client + server checks')
+  .example('doctor --host admin@203.0.113.10        # also host requirements and containers over SSH')
+  .example('doctor --export hola-support.json       # review, then write a redacted support bundle')
+  .option('--host', 'Also check the host over SSH, e.g. user@host')
+  .option('--dir', 'Install directory on the host', '/opt/hola')
+  .option('--json', 'Print the report as JSON', false)
+  .option('--export', 'Write a redacted support bundle to this file after you review it')
+  .option('--yes, -y', 'Write the support bundle without asking (required non-interactively)', false)
+  .option('--force', 'Overwrite an existing support bundle file', false)
+  .action(async (opts) => {
+    const { runDoctor } = await load(import('./commands/doctor/doctor'));
+    await runDoctor(camelKeys(opts));
+  });
+
 // source — manage catalog sources (the Homebrew-tap model)
 prog
   .command('source <action> [id]')
