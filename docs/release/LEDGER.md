@@ -8,8 +8,8 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | Status | Tasks | Gates |
 | --- | --- | --- |
-| Not started | 42 | 10 |
-| In progress | 3 | 2 |
+| Not started | 38 | 10 |
+| In progress | 7 | 2 |
 | In review | 0 | 0 |
 | Verified | 0 | 0 |
 | Deferred | 0 | 0 |
@@ -36,9 +36,9 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | 09 | Reconcile interrupted deployment state with Docker at startup; actionable retry/recovery, host reboot behavior. | TBD | Not started | 04 | G08 | [hola#542](https://github.com/try-hola/hola/issues/542), [apps#134](https://github.com/try-hola/apps/issues/134) | 0 | 0 |
 | 10 | Handle full disk, pull hangs, bounded cancellation, queue recovery, storage preflight and safe retention. | TBD | Not started | 04 | G03 | [hola#573](https://github.com/try-hola/hola/issues/573), [hola#413](https://github.com/try-hola/hola/issues/413) | 0 | 0 |
 | 11 | Demonstrate full replacement-host recovery of app data, state, secrets and authentication; solve/document backup provider bootstrap. | TBD | Not started | 04 | G06 | [hola#499](https://github.com/try-hola/hola/issues/499) | 0 | 0 |
-| 12 | Enforce per-bundle version platform compatibility via minHolaVersion; unknown required capabilities fail closed, optional extras documented. | TBD | Not started | 05 | G08 | [hola#417](https://github.com/try-hola/hola/issues/417) | 0 | 0 |
+| 12 | Enforce per-bundle version platform compatibility via minHolaVersion; unknown required capabilities fail closed, optional extras documented. | TBD | In progress | 05 | G08 | [hola#417](https://github.com/try-hola/hola/issues/417) | 3 | 3 |
 | 13 | Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes. | TBD | In progress | 01 | G02 | [hola#244](https://github.com/try-hola/hola/issues/244), [hola#543](https://github.com/try-hola/hola/issues/543), [hola#532](https://github.com/try-hola/hola/issues/532), [hola#634](https://github.com/try-hola/hola/issues/634), [hola#635](https://github.com/try-hola/hola/issues/635) | 4 | 4 |
-| 14 | Validate real-tailnet V1–V10 plus SC-001/009, or explicitly mark experimental and exclude from supported claims. | TBD | Not started | 05 | G09 | [hola#593](https://github.com/try-hola/hola/issues/593) | 0 | 0 |
+| 14 | Validate real-tailnet V1–V10 plus SC-001/009, or explicitly mark experimental and exclude from supported claims. | TBD | In progress | 05 | G09 | [hola#593](https://github.com/try-hola/hola/issues/593) | 1 | 1 |
 | 15 | Select and qualify a stable-channel public beta release; pin documented installs to tested artifacts and publish notes, rollback instructions and known limits. | TBD | In progress | 01 | G02 | - | 1 | 1 |
 
 ## P1 tasks
@@ -51,12 +51,12 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | 17 | Validate LAN-only installation with trusted TLS and SSO, no public IP/port-forward requirement. | TBD | Not started | 06 | G01 | [hola#452](https://github.com/try-hola/hola/issues/452) | 0 | 0 |
 | 18 | CLI usability sweep: stale catalog, refresh, credentials hangs, missing logs and job error, noninteractive uninstall, correct credentials hints. | TBD | Not started | 06 | - | [hola#614](https://github.com/try-hola/hola/issues/614), [hola#615](https://github.com/try-hola/hola/issues/615), [hola#616](https://github.com/try-hola/hola/issues/616), [hola#617](https://github.com/try-hola/hola/issues/617), [hola#618](https://github.com/try-hola/hola/issues/618), [hola#619](https://github.com/try-hola/hola/issues/619), [hola#620](https://github.com/try-hola/hola/issues/620) | 0 | 0 |
 | 19 | Dashboard navigation, states, accessibility, mobile, job progress, destructive confirmations. | TBD | Not started | 06 | - | - | 0 | 0 |
-| 20 | Correct named instance/hostname resolution and schema/CLI multi-instance consistency. | TBD | Not started | 05 | - | [hola#624](https://github.com/try-hola/hola/issues/624), [hola#453](https://github.com/try-hola/hola/issues/453), [apps#148](https://github.com/try-hola/apps/issues/148) | 0 | 0 |
+| 20 | Correct named instance/hostname resolution and schema/CLI multi-instance consistency. | TBD | In progress | 05 | - | [hola#624](https://github.com/try-hola/hola/issues/624), [hola#453](https://github.com/try-hola/hola/issues/453), [apps#148](https://github.com/try-hola/apps/issues/148) | 2 | 1 |
 | 21 | Hola-branded Authentik sign-in, understandable SSO modes and recovery. | TBD | Not started | 06 | G08 | [hola#408](https://github.com/try-hola/hola/issues/408) | 0 | 0 |
 | 22 | Add doctor/diagnostic export with secrets removed, actionable errors. | TBD | Not started | 06 | - | - | 0 | 0 |
 | 23 | Consolidated operational visibility: failed jobs, app health, backup coverage, certificates and updates. | TBD | Not started | 06 | - | - | 0 | 0 |
 | 24 | Traefik dashboard opt-in, base-domain landing, resource defaults. | TBD | Not started | 06 | - | [hola#546](https://github.com/try-hola/hola/issues/546), [hola#603](https://github.com/try-hola/hola/issues/603) | 0 | 0 |
-| 25 | Qualify large uploads and safe scoped timeout/body settings. | TBD | Not started | 05 | - | [hola#623](https://github.com/try-hola/hola/issues/623) | 0 | 0 |
+| 25 | Qualify large uploads and safe scoped timeout/body settings. | TBD | In progress | 05 | - | [hola#623](https://github.com/try-hola/hola/issues/623) | 1 | 2 |
 
 ### Catalog
 
@@ -112,6 +112,20 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 ## Evidence and blockers
 
+#### Task 12: Enforce per-bundle version platform compatibility via minHolaVersion; unknown required capabilities fail closed, optional extras documented.
+
+- Evidence `pass` (pass 2945, fail 0, skip 6) at `08c7f6c` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
+  - Full gate green: server 2040 pass / 0 fail, web 432 passed, cli 421 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `08c7f6c` on 2026-12-15: `bun --cwd packages/server test src/__tests__/shared/platform-compat.test.ts src/__tests__/catalog/gated-versions.test.ts src/__tests__/deployments/platform-compat-enforcement.test.ts src/__tests__/deployments/update-info.test.ts` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
+  - Hermetic: checkPlatformCompat (semver incl. prerelease ordering, malformed floor and unknown running version fail closed); refusal at finalize, create (no deployment left behind) and promote, restart never refused; an old reader of versions[] never sees a floored version; latest/listing/update offers skip incompatible versions.
+  - specs/015-compat-ingress-tailscale/spec.md
+  - docs/ARCHITECTURE.md
+- Evidence `pass` at `try-hola/apps branch 015-compat-ingress-tailscale` on 2026-12-15: `node bin/validate-manifest.mjs; node bin/validate-catalog.mjs; bash bin/build-catalog.selftest.sh; bash bin/validators.selftest.sh` [devcontainer (Linux), Node, apps worktree off main 8e8a129]
+  - apps schema + validators accept minHolaVersion / gatedVersions and reject malformed floors; build-catalog moves floored versions into gatedVersions[] and carries the previous floor-free stable forward in versions[]; generated stable entries identical to the committed catalog.json.
+- Blocker (open) since 2026-12-15: try-hola/apps#84 (switch Vaultwarden/Actual Budget defaults to ${HOLA_APP_HOST}, the first real minHolaVersion consumer) stays blocked until a Hola release containing spec 015 ships. Removable by: A tagged Hola release containing 08c7f6c, then apps#84 merged with minHolaVersion set to that release.
+- Blocker (open) since 2026-12-15: No real old-host/new-host pair has been run: that a pre-enforcement Hola keeps installing the carried-forward version and an enforcing Hola refuses an incompatible one is proven only hermetically. Removable by: A VM qualification run with one pre-015 and one 015+ host against a catalog containing gatedVersions[], recorded here.
+- Blocker (open) since 2026-12-15: Cross-repo manifest-field agreement between hola and try-hola/apps is not automated (try-hola/hola#642). Removable by: hola#642 resolved.
+
 #### Task 13: Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes.
 
 - Evidence `pass` (pass 2862, fail 0, skip 6) at `d9d22ad` on 2026-12-14: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
@@ -129,6 +143,14 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-14: The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634). Removable by: hola#634 resolved.
 - Blocker (open) since 2026-12-14: `integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action). Removable by: Owner marks the check required after 10 green runs.
 
+#### Task 14: Validate real-tailnet V1–V10 plus SC-001/009, or explicitly mark experimental and exclude from supported claims.
+
+- Evidence `pass` at `08c7f6c` on 2026-12-15: `bun run test (TailscaleIngressCard experimental badge in DeploymentDetail.test.tsx; cli tailscale.test.ts; existing FR-A1/FR-A3 routing and refusal tests)` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
+  - Tailscale private ingress is labelled Experimental in the web card, CLI help/output and docs; no supported claim is made. validation.md rebuilt: V1-V10, SC-001, SC-009, #596-A/B and P1-P9 each carry environment and exact steps, all NOT RUN.
+  - specs/010-tailscale-ingress/validation.md
+  - docs/TAILSCALE_INGRESS.md
+- Blocker (open) since 2026-12-15: No authorized disposable tailnet: every real-tailnet case in specs/010-tailscale-ingress/validation.md is NOT RUN. The feature stays Experimental and is excluded from supported claims. Removable by: Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result.
+
 #### Task 15: Select and qualify a stable-channel public beta release; pin documented installs to tested artifacts and publish notes, rollback instructions and known limits.
 
 - Notes: Candidate proposal awaits an owner decision; nothing here tags, publishes or changes release settings.
@@ -138,6 +160,21 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - docs/release/BASELINE.md
   - specs/011-launch-baseline-qualification/evidence/sc-002-spot-check.md
 - Blocker (open) since 2026-12-14: Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision. Removable by: Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
+
+#### Task 20: Correct named instance/hostname resolution and schema/CLI multi-instance consistency.
+
+- Evidence `pass` (pass 2945, fail 0, skip 6) at `08c7f6c` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
+  - Full gate green: server 2040 pass / 0 fail, web 432 passed, cli 421 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities.
+- Evidence `pass` at `08c7f6c` on 2026-12-15: `bun --cwd packages/server test src/__tests__/drafts/token-prefill.test.ts src/__tests__/deployments/named-install-host.test.ts src/__tests__/drafts/preflight-intended.test.ts; cd packages/web && npx vitest run src/__tests__/pages/InstallWizard.compat.test.tsx` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
+  - Hermetic: ${HOLA_APP_HOST} stays literal in the draft and resolves to the renamed/second instance host (budget.<base>, vault-family.<base>) in compose, .env and OIDC redirect URIs; preflight with {name, allowMultiple} checks the derived subdomain and the single-instance guard; wizard preview and CLI Host: line.
+- Blocker (open) since 2026-12-15: Renamed and second installs of Actual Budget and Vaultwarden, including the OIDC callback round-trip, are verified only hermetically; no real Docker/VM run exists. Removable by: A VM run installing both apps under a custom name and as a second instance, logging in through SSO, recorded here.
+
+#### Task 25: Qualify large uploads and safe scoped timeout/body settings.
+
+- Evidence `pass` at `08c7f6c` on 2026-12-15: `bun --cwd packages/server test src/__tests__/routing/upload-lane.test.ts src/__tests__/routing/upload-lane-compose.test.ts` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
+  - Hermetic: a largeUploads host gets a TLS-passthrough TCP router (HostSNI, PROXY v2) to the loopback uploads entrypoint and HTTP routers on websecure+uploads; held hosts and lane-off servers get nothing; both compose files bind uploads to 127.0.0.1:8443 with readTimeout 3600s and leave the public entrypoints' timeouts unchanged.
+- Blocker (open) since 2026-12-15: No real large upload has been run: Immich and Paperless uploads over the upload lane are unverified (try-hola/hola#643). Removable by: hola#643 resolved with a recorded VM run.
+- Blocker (open) since 2026-12-15: The upload-lane window is fixed at 3600s with no bounded operator override (try-hola/hola#641). Removable by: hola#641 resolved.
 
 #### Task 38: Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies.
 
