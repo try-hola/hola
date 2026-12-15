@@ -15,7 +15,9 @@ All records persist in the existing per-deployment `deployments/<id>/metadata.js
 `{ id: string /* "<type>:<service>" */; type: ElevatedPermissionType; service: string; reason: string; consentedAt: string; consentedBy?: string; releaseId?: string }`
 
 ### `GrantHistoryEntry`
-`{ at: string; action: 'consented' | 'declined' | 'revoked' | 'carried' | 'dropped' | 'legacy-migrated'; grant: string /* contract ref | elevated id | 'legacy:apps-data' */; kinds?: string[]; principal?: string; releaseId?: string; note?: string }`
+`{ at: string; action: 'consented' | 'declined' | 'revoked' | 'carried' | 'dropped' | 'legacy-migrated' | 'reverted'; grant: string /* contract ref | elevated id | 'legacy:apps-data' | '*' (reverted) */; kinds?: string[]; principal?: string; releaseId?: string; note?: string }`
+
+`reverted` (integration with spec 014 FR-003): a promote whose deploy job failed before `up` is reverted, and its grant changes with it. The promote snapshots the grant fields above (absent stays absent) into the job payload under the lock, before recording its answers; the revert restores them before re-rendering the previous release, except a grant revoked after the promote (never re-granted). One `reverted` entry, `grant: '*'`, `releaseId` = the release that never ran, `note` naming anything withheld; the upgrade's own entries stay.
 
 Validation: `action` from the closed set; `grant` non-empty; history only appended, never edited or truncated.
 

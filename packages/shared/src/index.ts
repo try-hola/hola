@@ -1875,12 +1875,25 @@ export type LegacyElevatedGrants = {
   migratedAt: string;
 };
 
-/** One append-only entry in a deployment's consent history (spec 012 FR-035). */
-export type GrantHistoryAction = 'consented' | 'declined' | 'revoked' | 'carried' | 'dropped' | 'legacy-migrated';
+/**
+ * One append-only entry in a deployment's consent history (spec 012 FR-035).
+ *
+ * `reverted` (spec 014 FR-003 × spec 012): an upgrade whose deploy job failed
+ * before any container was touched never happened, for grants too — the grants
+ * held before it were put back. The upgrade's own answers stay in the history;
+ * this entry records that they no longer apply.
+ */
+export type GrantHistoryAction = 'consented' | 'declined' | 'revoked' | 'carried' | 'dropped' | 'legacy-migrated' | 'reverted';
+/** The `grant` of a `reverted` entry: it covers every grant change of the upgrade on `releaseId`, not one grant. */
+export const GRANT_HISTORY_ALL_GRANTS = '*';
 export type GrantHistoryEntry = {
   at: string;
   action: GrantHistoryAction;
-  /** A contract ref (`backup@1`), an elevated id (`privileged:svc`) or a legacy id (`legacy:apps-data`). */
+  /**
+   * A contract ref (`backup@1`), an elevated id (`privileged:svc`) or a legacy
+   * id (`legacy:apps-data`); `*` ({@link GRANT_HISTORY_ALL_GRANTS}) on a
+   * `reverted` entry.
+   */
   grant: string;
   kinds?: string[];
   principal?: string;

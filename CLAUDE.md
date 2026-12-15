@@ -810,7 +810,11 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   (`config/legacy-elevated-migration.json` fence) as `legacyElevated`, valid only for
   its release. Upgrades compute a grant delta (`grant-lifecycle.ts`); an added grant
   must be answered (`GRANT_CONSENT_REQUIRED`); legacy grants are never carried; every
-  change appends to `grantHistory`. Grant/decline/revoke need `manage:grants`.
+  change appends to `grantHistory`. Grant/decline/revoke need `manage:grants`. A promote
+  reverted before `up` (spec 014) reverts its grants too: `promote` snapshots them into the
+  job payload (`revertGrants`) under the lock; `revertUnstartedPromote` restores them before
+  re-rendering, never re-granting one revoked meanwhile (grant changes take no lock), and
+  appends one `reverted` entry.
 - **Draft PATCH is an allowlist (#648).** `operatorDraftPatch` keeps only
   `systemOverrides`/`appEnv`/`ports`/`composeOverride`; every manifest-seeded field
   (`security`, `provides`, `auth`, …) is read-only, because the consent model reads it.

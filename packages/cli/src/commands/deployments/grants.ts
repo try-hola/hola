@@ -31,7 +31,11 @@ export function describeGrants(detail: DeploymentDetail): string[] {
   if (c.declaredNotGranted?.length) section('Declared but not granted', c.declaredNotGranted);
   section(
     'History',
-    (detail.grantHistory ?? []).map((h) => `${h.at}  ${h.action.padEnd(15)} ${h.grant}${h.principal ? `  by ${h.principal}` : ''}`),
+    // The note says why for entries no principal answered: a legacy migration,
+    // or an upgrade that never started and was reverted (`reverted *`).
+    (detail.grantHistory ?? []).map(
+      (h) => `${h.at}  ${h.action.padEnd(15)} ${h.grant}${h.principal ? `  by ${h.principal}` : ''}${h.note ? `  — ${h.note}` : ''}`,
+    ),
   );
   return lines;
 }

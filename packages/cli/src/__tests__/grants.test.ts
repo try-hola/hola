@@ -94,6 +94,19 @@ describe('grants on the CLI', () => {
     expect(lines.join('\n')).toMatch(/consented\s+privileged:runner\s+by admin/);
   });
 
+  it('a reverted upgrade is listed with its reason', () => {
+    const detail = {
+      ...DETAIL,
+      grantHistory: [
+        ...(DETAIL.grantHistory ?? []),
+        { at: '2026-12-15T01:00:00Z', action: 'reverted', grant: '*', releaseId: 'r2', note: 'The upgrade to 2.0.0 never started; its grant changes no longer apply.' },
+      ],
+    } as DeploymentDetail;
+    const history = describeGrants(detail).join('\n');
+    expect(history).toMatch(/consented\s+privileged:runner\s+by admin\n/);
+    expect(history).toContain('2026-12-15T01:00:00Z  reverted        *  — The upgrade to 2.0.0 never started; its grant changes no longer apply.');
+  });
+
   it('grants add / revoke call the API and report a queued restart', async () => {
     const sdk = makeSdk();
     await runGrants('add', 'dep1', 'privileged:runner', { noStream: true }, { sdk: sdk as unknown as HolaSdk });

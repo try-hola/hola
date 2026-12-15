@@ -94,7 +94,7 @@ import {
   type TailscaleSetting,
   type TailscaleTarget,
 } from './tailscale-ingress';
-import { checkUpgradePath, compareVersions, isNewerVersion, slugifySubdomain, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, elevatedGrantId, type InstanceReason, type InstanceCheckVerdict } from '@hola/shared';
+import { checkUpgradePath, compareVersions, isNewerVersion, slugifySubdomain, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, elevatedGrantId, GRANT_HISTORY_ALL_GRANTS, type InstanceReason, type InstanceCheckVerdict } from '@hola/shared';
 import {
   isEligibleCandidate,
   checkCandidateStillEligible,
@@ -110,7 +110,20 @@ import {
 } from './restore-candidates';
 import { RestoreBrokerStateStore, restoreRequestTimeoutMs, type RestoreRequestRecord } from './restore-broker-state';
 import { RestoreIndexStore } from './restore-index';
-import { applyUpgradeGrants, computeGrantDelta, LEGACY_APPS_DATA_GRANT, unansweredAdded, unknownAnswers, type TargetDeclaration } from './grant-lifecycle';
+import {
+  applyUpgradeGrants,
+  captureGrantState,
+  computeGrantDelta,
+  GRANT_STATE_FIELDS,
+  LEGACY_APPS_DATA_GRANT,
+  parsePromoteGrantRevert,
+  planGrantRevert,
+  sameGrantState,
+  unansweredAdded,
+  unknownAnswers,
+  type PromoteGrantRevert,
+  type TargetDeclaration,
+} from './grant-lifecycle';
 import { declaredElevatedGrants, elevatedGrantRecords, heldElevated, missingElevatedConsents, unknownElevatedConsents, assertElevatedGranted, privilegedServices, ElevatedGrantMissingError } from './elevated-grants';
 import { resolveContainedDir, isStrictlyInside } from './path-containment';
 import { getHolaVersion } from './system-monitoring';
@@ -462,10 +475,14 @@ interface CloseOutcome {
 /**
  * Carried in a promote's deploy-job payload (spec 014 FR-003, #647): what a
  * job that fails before `up` restores. JSON-safe, hence `null` for "none".
+ * `revertGrants` is the grant state from before the promote recorded its
+ * answers (spec 012): an upgrade that never started never happened, for
+ * grants too.
  */
 interface PromoteRevert {
   revertToReleaseId: string;
   revertPreviousReleaseId: string | null;
+  revertGrants: PromoteGrantRevert;
 }
 
 /** Promote a new release built from a finalized draft onto an existing deployment. */
@@ -2193,12 +2210,19 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       }
 
       // What a deploy job that fails before `up` must put back (spec 014
-      // FR-003, #647): the release being left AND the rollback pointer as it
-      // stood before this promote. Read under the lock, right before the move.
+      // FR-003, #647): the release being left, the rollback pointer as it
+      // stood before this promote, and the grants held before its answers are
+      // recorded (spec 012). Read under the lock, right before the move — and
+      // copied, because `before` is the live record the next lines mutate.
       const before = this.requireDeployment(deploymentId);
-      const revert: PromoteRevert | undefined =
+      const revertBase =
         before.currentReleaseId && before.currentReleaseId !== releaseId
-          ? { revertToReleaseId: before.currentReleaseId, revertPreviousReleaseId: before.previousReleaseId ?? null }
+          ? {
+              revertToReleaseId: before.currentReleaseId,
+              revertPreviousReleaseId: before.previousReleaseId ?? null,
+              held: captureGrantState(before),
+              historyStart: before.grantHistory?.length ?? 0,
+            }
           : undefined;
 
       // Atomically switch the active release to the new one.
@@ -2206,7 +2230,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
 
       // Record the answered delta on the install (spec 012, US3) — after the
       // switch, so a promote that fails earlier leaves the grants untouched.
-      await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
+      // A deploy job that fails before `up` undoes it (`revertUnstartedPromote`).
+      const historyMark = await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
+      const revert: PromoteRevert | undefined = revertBase && {
+        revertToReleaseId: revertBase.revertToReleaseId,
+        revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
+        revertGrants: { held: revertBase.held, historyStart: revertBase.historyStart, historyMark },
+      };
 
       // Sync the deployment's catalog-derived display fields to the promoted
       // release (see `syncReleaseDisplayFields`).
@@ -2218,14 +2248,19 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     return { deploymentId, releaseId, jobId };
   }
 
-  /** Apply an answered upgrade grant delta to the install record and append it to history. */
+  /**
+   * Apply an answered upgrade grant delta to the install record and append it
+   * to history. Returns the history length right after the append, read before
+   * anything is awaited: a grant change that lands while the record is being
+   * persisted comes after it, which is what a revert of this promote keys on.
+   */
   private async recordUpgradeGrants(
     deploymentId: string,
     target: TargetDeclaration,
     delta: GrantDelta,
     answers: PromoteRequest,
     releaseId: string,
-  ): Promise<void> {
+  ): Promise<number> {
     const deployment = this.requireDeployment(deploymentId);
     // The legacy elevated record ends at the first upgrade (FR-026) — for good.
     // Keyed only on its release id, it would otherwise come back to life on a
@@ -2235,11 +2270,12 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     const hadLegacyElevated = deployment.legacyElevated !== undefined;
     delete deployment.legacyElevated;
     if (!delta.carried.length && !delta.added.length && !delta.removed.length) {
+      const mark = deployment.grantHistory?.length ?? 0;
       if (hadLegacyElevated) {
         this.deployments.set(deploymentId, deployment);
         await this.persistDeployment(deployment);
       }
-      return;
+      return mark;
     }
     const applied = applyUpgradeGrants(deployment, target, delta, answers, { at: new Date().toISOString(), principal: answers.principal, releaseId });
     if (applied.grantedContracts.length) {
@@ -2255,8 +2291,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (applied.grantedElevated.length) deployment.grantedElevated = applied.grantedElevated;
     else delete deployment.grantedElevated;
     deployment.grantHistory = [...(deployment.grantHistory ?? []), ...applied.history];
+    const mark = deployment.grantHistory.length;
     this.deployments.set(deploymentId, deployment);
     await this.persistDeployment(deployment);
+    return mark;
   }
 
   /**
@@ -5298,6 +5336,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (!previous || !failed || previous === failed || !this.releases.has(previous)) return;
     if (!this.deployments.has(deployment.id)) return; // removed (forced delete) meanwhile
     const priorPrevious = typeof payload.revertPreviousReleaseId === 'string' ? payload.revertPreviousReleaseId : undefined;
+    const failedVersion = deployment.version;
     try {
       await this.promoteRelease(deployment.id, previous);
       // `promoteRelease` just recorded the failed release as the rollback
@@ -5313,8 +5352,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
       deployment.previousReleaseId = priorPrevious && this.releases.has(priorPrevious) ? priorPrevious : undefined;
       deployment.rollbackAvailable = this.countReleases(deployment.id) > 1;
+      // The grants go back with the pointer, BEFORE the restored release is
+      // re-rendered below: its deploy-time gate must judge it by its own grants.
+      const grantOutcome = this.revertPromoteGrants(deployment, payload.revertGrants, failed, failedVersion);
       this.deployments.set(deployment.id, deployment);
       await this.persistDeployment(deployment);
+      if (grantOutcome) await logBoth(grantOutcome.level, grantOutcome.message);
       const facts = await this.readReleaseFacts(deployment.id, previous);
       await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
       // The failed job already rendered the NEW release into the runtime
@@ -5339,6 +5382,59 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     } catch (err) {
       await logBoth('error', `Could not restore the previous release as active: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /**
+   * Put back the grants held before a reverted promote recorded its answers
+   * (spec 014 FR-003 × spec 012). Synchronous on purpose: the history is read
+   * and the fields are written with no `await` between them, so a grant change
+   * cannot land in between and be overwritten. Mutates `deployment`; the
+   * caller persists it. Returns what to tell the operator, if anything.
+   *
+   * Never restores what it cannot vouch for: a payload without a snapshot (a
+   * job queued before snapshots existed) or with a malformed one, or a
+   * history that no longer reaches the promote's mark, leaves the grants as
+   * the upgrade recorded them and says so — loudly, because the restored
+   * release may then fail its deploy-time gate or hold the upgrade's grants.
+   */
+  private revertPromoteGrants(
+    deployment: EnhancedDeploymentDetail,
+    raw: unknown,
+    failedReleaseId: string,
+    failedVersion: string | undefined,
+  ): { level: 'warn' | 'error'; message: string } | undefined {
+    const upgrade = failedVersion ? `the upgrade to ${failedVersion}` : `the upgrade (release ${failedReleaseId})`;
+    const leftAsIs = `The grants were left as ${upgrade} recorded them; review them with \`hola grants list ${deployment.id}\`.`;
+    if (raw === undefined) {
+      this.logger.warn('Reverted promote carries no grant snapshot; grants not restored', { deploymentId: deployment.id, releaseId: failedReleaseId });
+      return { level: 'warn', message: `No record of the grants held before ${upgrade} was kept with this job. ${leftAsIs}` };
+    }
+    const parsed = parsePromoteGrantRevert(raw);
+    const plan = parsed.ok
+      ? planGrantRevert(parsed.value, deployment.grantHistory ?? [], (refs) => grantKindsFor(refs, this.contractTable))
+      : parsed;
+    if (!plan.ok) {
+      this.logger.error('Could not restore the grants held before a reverted promote', new Error(plan.reason), {
+        deploymentId: deployment.id,
+        releaseId: failedReleaseId,
+      });
+      return { level: 'error', message: `Could not restore the grants held before ${upgrade}: ${plan.reason}. ${leftAsIs}` };
+    }
+
+    const { restored, withheld } = plan.value;
+    const upgradeWroteHistory = parsed.ok && parsed.value.historyMark > parsed.value.historyStart;
+    if (!upgradeWroteHistory && sameGrantState(deployment, restored)) return undefined;
+
+    for (const field of GRANT_STATE_FIELDS) delete deployment[field];
+    Object.assign(deployment, restored);
+
+    const kept = withheld.length ? ` Not restored, because they were revoked after the upgrade was recorded: ${withheld.join(', ')}.` : '';
+    const note = `${upgrade[0].toUpperCase()}${upgrade.slice(1)} never started; its grant changes no longer apply and the grants held before it are restored.${kept}`;
+    deployment.grantHistory = [
+      ...(deployment.grantHistory ?? []),
+      { at: new Date().toISOString(), action: 'reverted', grant: GRANT_HISTORY_ALL_GRANTS, releaseId: failedReleaseId, note },
+    ];
+    return { level: 'warn', message: note };
   }
 
   /**
