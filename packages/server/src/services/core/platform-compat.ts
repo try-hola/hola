@@ -40,14 +40,30 @@ const ERROR_CODE: Record<Exclude<PlatformCompatResult, { ok: true }>['code'], Pl
   'hola-version-unknown': 'HOLA_VERSION_UNKNOWN',
 };
 
+// The image's own package.json cannot change while the process runs, so it
+// is read once (#649): `runningHolaVersion()` is called per catalog entry.
+// The cache holds the outcome, a missing or unreadable file included.
+let packageVersionCache: { value: string | undefined } | undefined;
+let packageVersionReads = 0;
+
 function packageVersion(): string | undefined {
+  if (packageVersionCache) return packageVersionCache.value;
+  packageVersionReads += 1;
+  let value: string | undefined;
   try {
     const pkgPath = join(import.meta.dir, '../../../package.json');
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
-    return typeof pkg.version === 'string' ? pkg.version : undefined;
+    value = typeof pkg.version === 'string' ? pkg.version : undefined;
   } catch {
-    return undefined;
+    value = undefined;
   }
+  packageVersionCache = { value };
+  return value;
+}
+
+/** Test seam: how many times package.json has been read. */
+export function packageVersionReadsForTests(): number {
+  return packageVersionReads;
 }
 
 let override: string | undefined;
