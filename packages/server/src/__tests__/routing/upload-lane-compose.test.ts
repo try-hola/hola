@@ -12,7 +12,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { parse as parseYAML } from 'yaml';
 
-import { parseUploadLaneReadTimeout, UPLOAD_LANE_ADDRESS, UPLOAD_LANE_READ_TIMEOUT_DEFAULT } from '../../services/core/routing';
+import { parseUploadLaneReadTimeout, UPLOAD_LANE_ADDRESS, UPLOAD_LANE_READ_TIMEOUT_DEFAULT, uploadLaneEnabled } from '../../services/core/routing';
 
 const COMPOSE_DIR = join(import.meta.dir, '../../../../compose');
 
@@ -65,6 +65,14 @@ describe('platform compose: upload lane', () => {
       const overlay = parseYAML(readFileSync(join(COMPOSE_DIR, file), 'utf8'));
       for (const name of ['traefik', 'traefik-init']) expect(overlay.services?.[name]?.image).toBeUndefined();
     }
+  });
+
+  test('the dev overlay, whose Traefik has no uploads entrypoint, turns the lane off (#649)', () => {
+    expect(traefikCommand('docker-compose.dev.yml').some(f => f.startsWith('--entrypoints.uploads.'))).toBe(false);
+    // Compose merges `environment` by key, so this overrides the base `on`.
+    const env = serverEnv('docker-compose.dev.yml');
+    expect(env).toContain('HOLA_INGRESS_UPLOAD_LANE=off');
+    expect(uploadLaneEnabled({ HOLA_INGRESS_UPLOAD_LANE: 'off' })).toBe(false);
   });
 
   test('the lane is never published on a host port', () => {
