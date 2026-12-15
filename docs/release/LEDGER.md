@@ -8,8 +8,8 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | Status | Tasks | Gates |
 | --- | --- | --- |
-| Not started | 42 | 10 |
-| In progress | 3 | 2 |
+| Not started | 37 | 10 |
+| In progress | 8 | 2 |
 | In review | 0 | 0 |
 | Verified | 0 | 0 |
 | Deferred | 0 | 0 |
@@ -31,11 +31,11 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 07 | Refuse unavailable versions before activation; qualify migration waypoints, required snapshots and data-aware rollback. | TBD | Not started | 04 | G03, G08 | [hola#562](https://github.com/try-hola/hola/issues/562), [hola#284](https://github.com/try-hola/hola/issues/284), [apps#45](https://github.com/try-hola/apps/issues/45) | 0 | 0 |
-| 08 | Coordinate backup prepare/finalize with lifecycle locks; immutable release targets; atomic provider restore with original retained on failure. | TBD | Not started | 04 | G03 | [hola#539](https://github.com/try-hola/hola/issues/539), [hola#540](https://github.com/try-hola/hola/issues/540), [hola#538](https://github.com/try-hola/hola/issues/538) | 0 | 0 |
-| 09 | Reconcile interrupted deployment state with Docker at startup; actionable retry/recovery, host reboot behavior. | TBD | Not started | 04 | G08 | [hola#542](https://github.com/try-hola/hola/issues/542), [apps#134](https://github.com/try-hola/apps/issues/134) | 0 | 0 |
-| 10 | Handle full disk, pull hangs, bounded cancellation, queue recovery, storage preflight and safe retention. | TBD | Not started | 04 | G03 | [hola#573](https://github.com/try-hola/hola/issues/573), [hola#413](https://github.com/try-hola/hola/issues/413) | 0 | 0 |
-| 11 | Demonstrate full replacement-host recovery of app data, state, secrets and authentication; solve/document backup provider bootstrap. | TBD | Not started | 04 | G06 | [hola#499](https://github.com/try-hola/hola/issues/499) | 0 | 0 |
+| 07 | Refuse unavailable versions before activation; qualify migration waypoints, required snapshots and data-aware rollback. | TBD | In progress | 04 | G03, G08 | [hola#562](https://github.com/try-hola/hola/issues/562), [hola#284](https://github.com/try-hola/hola/issues/284), [apps#45](https://github.com/try-hola/apps/issues/45) | 2 | 3 |
+| 08 | Coordinate backup prepare/finalize with lifecycle locks; immutable release targets; atomic provider restore with original retained on failure. | TBD | In progress | 04 | G03 | [hola#539](https://github.com/try-hola/hola/issues/539), [hola#540](https://github.com/try-hola/hola/issues/540), [hola#538](https://github.com/try-hola/hola/issues/538) | 2 | 3 |
+| 09 | Reconcile interrupted deployment state with Docker at startup; actionable retry/recovery, host reboot behavior. | TBD | In progress | 04 | G08 | [hola#542](https://github.com/try-hola/hola/issues/542), [apps#134](https://github.com/try-hola/apps/issues/134) | 2 | 2 |
+| 10 | Handle full disk, pull hangs, bounded cancellation, queue recovery, storage preflight and safe retention. | TBD | In progress | 04 | G03 | [hola#573](https://github.com/try-hola/hola/issues/573), [hola#413](https://github.com/try-hola/hola/issues/413) | 2 | 3 |
+| 11 | Demonstrate full replacement-host recovery of app data, state, secrets and authentication; solve/document backup provider bootstrap. | TBD | In progress | 04 | G06 | [hola#499](https://github.com/try-hola/hola/issues/499) | 1 | 3 |
 | 12 | Enforce per-bundle version platform compatibility via minHolaVersion; unknown required capabilities fail closed, optional extras documented. | TBD | Not started | 05 | G08 | [hola#417](https://github.com/try-hola/hola/issues/417) | 0 | 0 |
 | 13 | Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes. | TBD | In progress | 01 | G02 | [hola#244](https://github.com/try-hola/hola/issues/244), [hola#543](https://github.com/try-hola/hola/issues/543), [hola#532](https://github.com/try-hola/hola/issues/532), [hola#634](https://github.com/try-hola/hola/issues/634), [hola#635](https://github.com/try-hola/hola/issues/635) | 4 | 4 |
 | 14 | Validate real-tailnet V1–V10 plus SC-001/009, or explicitly mark experimental and exclude from supported claims. | TBD | Not started | 05 | G09 | [hola#593](https://github.com/try-hola/hola/issues/593) | 0 | 0 |
@@ -111,6 +111,58 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | G12 | Support, contribution and private vulnerability reporting are ready. | In progress | 30, 34, 35, 36, 37, 38, 39, 44 | 1 | 19 |
 
 ## Evidence and blockers
+
+#### Task 07: Refuse unavailable versions before activation; qualify migration waypoints, required snapshots and data-aware rollback.
+
+- Evidence `pass` (pass 2956, fail 0, skip 6) at `a1d79e9` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities.
+- Evidence `pass` at `a1d79e9` on 2026-12-15: `bun --cwd packages/server test src/__tests__/lifecycle/version-refusal.test.ts src/__tests__/shared/upgrade-path.test.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Hermetic fault injection: unlisted version refused at draft creation (install and upgrade); compose-less release refused (RELEASE_INCOMPLETE) by promote and createFromDraft with pointer, version, releases and jobs unchanged; checkUpgradePath fails closed on unorderable constrained versions; rollback after migration refused without restoreData/imageOnly; data-aware rollback with no snapshot fails its job.
+  - specs/014-safe-lifecycle-recovery/spec.md
+- Blocker (open) since 2026-12-15: No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here. Removable by: A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.
+- Blocker (open) since 2026-12-15: No real-host evidence: an upgrade across a declared waypoint and a data-aware rollback have not been run against a real app on a VM. Removable by: A bin/vm-qualify (or VM drill) run on a candidate built from this branch, recorded here.
+- Blocker (open) since 2026-12-15: apps#45 (per-app upgrade-safety metadata) is catalog work in try-hola/apps; the platform now fails closed, but which apps declare waypoints/required snapshots is not populated here. Removable by: apps#45 closed with the catalog metadata audit.
+
+#### Task 08: Coordinate backup prepare/finalize with lifecycle locks; immutable release targets; atomic provider restore with original retained on failure.
+
+- Evidence `pass` (pass 2956, fail 0, skip 6) at `a1d79e9` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities.
+- Evidence `pass` at `a1d79e9` on 2026-12-15: `bun --cwd packages/server test src/__tests__/lifecycle/broker-locks.test.ts src/__tests__/lifecycle/broker-ownership.test.ts src/__tests__/lifecycle/pointer-lock.test.ts src/__tests__/lifecycle/locks.test.ts src/__tests__/lifecycle/snapshot-fs-faults.test.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Hermetic fault injection: backup during upgrade (busy app skipped, never dumped, reported); uninstall during backup refused then reported removed; failed dump cleans up started participations only; disturbed and busy finalize results; single finalize/expiry owner and crash-safe openSince (hola#637); pointer moves under the deployment lock; failed extract/rename/copy and cross-filesystem landings leave the original intact; snapshot archives 0600.
+  - specs/014-safe-lifecycle-recovery/spec.md
+- Blocker (open) since 2026-12-15: No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here. Removable by: A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.
+- Blocker (open) since 2026-12-15: hola#538 is only partly addressed: pointer moves are serialized with jobs, but the target release is not yet threaded through materializeCompose/provisionAuth/writeInstanceMarkers (shared with spec 012). Removable by: The #538 follow-up lands (parameter threading) after spec 012's compose/env changes.
+- Blocker (open) since 2026-12-15: No real provider restore over a cross-filesystem staging root has been run against a real Backrest on a VM. Removable by: A VM run of restore-on-install from a provider capture with HOLA_RESTORE_STAGING_ROOT on a different filesystem, recorded here.
+
+#### Task 09: Reconcile interrupted deployment state with Docker at startup; actionable retry/recovery, host reboot behavior.
+
+- Evidence `pass` (pass 2956, fail 0, skip 6) at `a1d79e9` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities.
+- Evidence `pass` at `a1d79e9` on 2026-12-15: `bun --cwd packages/server test src/__tests__/lifecycle/startup-reconcile.test.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Hermetic fault injection (killed server, host reboot): a record left installing/updating is reconciled from Docker (running/stopped/error, Docker unreachable -> error with retry), persisted and logged; a queued job is left to settle it; the boot health pass restarts an unhealthy app exactly once, leaves healthy ones alone, and is disabled by HOLA_BOOT_HEAL=off.
+  - specs/014-safe-lifecycle-recovery/spec.md
+- Blocker (open) since 2026-12-15: No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here. Removable by: A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.
+- Blocker (open) since 2026-12-15: Real host reboot NOT RUN: apps#134 (Postiz backend dies on boot) is addressed by a generic post-boot health pass, but no reboot of a real host running Postiz has been observed. Removable by: A VM reboot with Postiz installed shows the app healthy within the boot heal delay; evidence recorded here and on apps#134.
+
+#### Task 10: Handle full disk, pull hangs, bounded cancellation, queue recovery, storage preflight and safe retention.
+
+- Evidence `pass` (pass 2956, fail 0, skip 6) at `a1d79e9` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities.
+- Evidence `pass` at `a1d79e9` on 2026-12-15: `bun --cwd packages/server test src/__tests__/lifecycle/bounded-process.test.ts src/__tests__/lifecycle/job-deadline.test.ts src/__tests__/lifecycle/disk-preflight.test.ts src/__tests__/lifecycle/image-retention.test.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Hermetic fault injection: a process that exits while a grandchild holds its pipes settles (the execFile hang was reproduced); timeout escalates TERM -> KILL; a never-settling job is failed and frees its slot while its deployment stays serialized; full disk refuses the pull and the snapshot before anything is written; a failed pull restores the previous release as active; image retention never removes active, rollback or shared images.
+  - specs/014-safe-lifecycle-recovery/spec.md
+- Blocker (open) since 2026-12-15: No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here. Removable by: A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.
+- Blocker (open) since 2026-12-15: Real-Docker full-disk pull NOT RUN: the hola#573 root cause is not reproduced against a real daemon on a deliberately small filesystem; the fix removes the identified mechanism and bounds any other. Removable by: A VM run with the Docker data root on a small filesystem shows the pull failing promptly with INSUFFICIENT_DISK or a bounded failure; evidence recorded here and on hola#573.
+- Blocker (open) since 2026-12-15: hola#413 is partly addressed: keep-N image retention is opt-in (HOLA_IMAGE_KEEP_RELEASES); orphaned containerd snapshot GC is not implemented. Removable by: The remaining #413 scope is implemented or explicitly deferred by the owner.
+
+#### Task 11: Demonstrate full replacement-host recovery of app data, state, secrets and authentication; solve/document backup provider bootstrap.
+
+- Evidence `pass` at `a1d79e9` on 2026-12-15: `docs/DISASTER_RECOVERY.md (review)` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Replacement-host runbook written: inventory of control-plane state, .env, ACME, Authentik and app data/env records (env record path owned by spec 012), protection of the off-host copies, provider-first recovery with a restic CLI alternate path, platform and SSO restore or re-provisioning, unavailable data, RPO/RTO table and limitations. Documentation only: no drill has been run.
+  - specs/014-safe-lifecycle-recovery/spec.md
+- Blocker (open) since 2026-12-15: Replacement-host DR drill NOT RUN: no Proxmox endpoint here, so no app/database and platform has been restored onto a fresh VM; RPO/RTO are unmeasured. Removable by: The drill in docs/DISASTER_RECOVERY.md section 8 is run on disposable VMs and its report (sentinels, RPO/RTO, limitations) is recorded here.
+- Blocker (open) since 2026-12-15: Env record location is owned by spec 012; the runbook assumes <HOLA_APPS_BIND_ROOT>/.hola/<id>/env.json. Removable by: Spec 012 merges; the runbook is re-checked against its final env record path.
+- Blocker (open) since 2026-12-15: Restoring the backup provider from its own captures stays circular (hola#499); the runbook documents fresh-install + repository password and a restic CLI path instead. Removable by: Owner accepts the documented provider-first procedure, or a provider bootstrap path is built.
 
 #### Task 13: Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes.
 
