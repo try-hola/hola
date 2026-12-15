@@ -387,6 +387,25 @@ prog
     await runChannel(deploymentId, channel, camelKeys(opts));
   });
 
+// profiles — show or change the optional Compose profiles an installed app
+// runs (#702). With no flags, lists them; --enable/--disable send the complete
+// new set and watch the job that applies it.
+prog
+  .command('profiles <deploymentId>')
+  .describe('Show or change the optional Compose profiles (services) an installed app runs')
+  .example('profiles open-webui-ab12cd34                    # show')
+  .example('profiles open-webui-ab12cd34 --enable ollama    # turn the bundled Ollama on')
+  .example('profiles open-webui-ab12cd34 --disable ollama --yes')
+  .option('--enable', 'Turn on a profile the app declares (repeatable, or comma-separated)')
+  .option('--disable', 'Turn off a profile; its services are stopped and removed, their data kept (repeatable, or comma-separated)')
+  .option('--yes', 'Skip the confirmation when turning a profile off on a running app', false)
+  .option('--no-stream', 'Do not watch the job that applies the change', false)
+  .option('--json', 'Print the result as JSON', false)
+  .action(async (deploymentId, opts) => {
+    const { runProfiles } = await load(import('./commands/deployments/profiles'));
+    await runProfiles(deploymentId, streamOpts(opts));
+  });
+
 // tailscale — opt-in private Tailscale ingress (spec 010), EXPERIMENTAL until
 // real-tailnet validation runs (spec 015). The credential is
 // read from a file or stdin ONLY; there is deliberately no flag that takes it

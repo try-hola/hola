@@ -144,6 +144,11 @@ const deploymentsApi = {
   remove: vi.fn(),
   rollback: vi.fn(async (_deploymentId: string, _body: RollbackRequest) => ({ jobId: 'j1', targetReleaseId: 'r1', previousReleaseId: 'r2' })),
   updateCheck: vi.fn(),
+  // #702: optional Compose profiles. This app declares none, so the card stays empty.
+  profiles: {
+    get: vi.fn(async (_id: string) => ({ declared: [], selected: [] })),
+    set: vi.fn(),
+  },
   // Spec 010: private Tailscale ingress. Declared with real parameters for the
   // same reason as `update` above.
   tailscaleIngress: {

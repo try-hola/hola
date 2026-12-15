@@ -28,6 +28,11 @@ accepts, any elevated grants it needs, and the oldest Hola version it runs on
   elevated grant that the operator consents to
   ([ARCHITECTURE.md](ARCHITECTURE.md#deployment-lifecycle), [security model](security/threat-model.md)).
 - **Version floors.** See [ARCHITECTURE.md → Platform compatibility](ARCHITECTURE.md#platform-compatibility-minholaversion).
+- **Optional services.** A manifest's `profiles` declare Compose profiles the operator turns on
+  at install and can change later on the installed app (`hola profiles`). Every compose call
+  gets `HOLA_PROFILE_<KEY>=true|false` for each declared profile, so an always-on service can
+  read `${HOLA_PROFILE_OLLAMA:-false}`
+  ([ARCHITECTURE.md → Optional Compose profiles](ARCHITECTURE.md#optional-compose-profiles)).
 
 ## Install from your own catalog, or by reference
 

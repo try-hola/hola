@@ -257,6 +257,16 @@ export const KNOWN_PLATFORM_TOKENS: readonly string[] = [
 ];
 
 /**
+ * Prefix of the per-profile switches Compose itself resolves (#702): for every
+ * profile the manifest declares, `HOLA_PROFILE_<KEY>` is `"true"`/`"false"` in
+ * the environment of every compose call, so a bundle writes
+ * `${HOLA_PROFILE_OLLAMA:-false}`. Not in {@link KNOWN_PLATFORM_TOKENS}: the
+ * server never substitutes these into the text, and the set depends on the
+ * manifest, not on the platform.
+ */
+export const PROFILE_TOKEN_PREFIX = 'HOLA_PROFILE_';
+
+/**
  * Warn on `${HOLA_*}` tokens the server won't resolve — almost always a typo
  * (e.g. `${HOLA_APP_HSOT}`) that would otherwise silently deploy as an empty
  * string. Reserved prefix: only the platform mints `HOLA_*` tokens.
@@ -265,6 +275,7 @@ function validatePlatformTokens(yamlText: string, issues: ValidationIssue[]): vo
   const seen = new Set<string>();
   for (const match of yamlText.matchAll(/\$\{(HOLA_[A-Z0-9_]+)\}/g)) {
     const token = `\${${match[1]}}`;
+    if (match[1].startsWith(PROFILE_TOKEN_PREFIX)) continue;
     if (seen.has(token) || KNOWN_PLATFORM_TOKENS.includes(token)) continue;
     seen.add(token);
     issues.push(issue('UNKNOWN_PLATFORM_TOKEN', 'warning',

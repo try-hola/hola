@@ -13,6 +13,7 @@ import {
   PatchDeploymentRequest, PatchDeploymentResponse,
   PostDeploymentActionRequest, PostDeploymentActionResponse,
   GetTailscaleIngressResponse, SetTailscaleIngressRequest, SetTailscaleIngressResponse, DisableTailscaleIngressResponse,
+  GetDeploymentProfilesResponse, SetDeploymentProfilesRequest, SetDeploymentProfilesResponse,
   RollbackRequest, RollbackResponse, GetDeploymentHistoryResponse,
   PromoteDeploymentRequest, PromoteDeploymentResponse,
   AddDeploymentGrantsRequest, DeploymentGrantChangeResponse,
@@ -254,6 +255,13 @@ export class HolaSdk {
         this.put<SetTailscaleIngressResponse>(API.deployments.tailscaleIngress(deploymentId), body),
       disable: (deploymentId: string) =>
         this.delete<DisableTailscaleIngressResponse>(API.deployments.tailscaleIngress(deploymentId)),
+    },
+    // Optional Compose profiles of an installed app (#702). `set` takes the
+    // COMPLETE selection; the response carries the job that applies it.
+    profiles: {
+      get: (deploymentId: string) => this.get<GetDeploymentProfilesResponse>(API.deployments.profiles(deploymentId)),
+      set: (deploymentId: string, body: SetDeploymentProfilesRequest) =>
+        this.put<SetDeploymentProfilesResponse>(API.deployments.profiles(deploymentId), body),
     },
     history: (deploymentId: string, qs?: Record<string, string | number | boolean | undefined>) => this.get<GetDeploymentHistoryResponse>(`${API.deployments.history(deploymentId)}${buildQuery(qs)}`),
     action: (deploymentId: string, action: PostDeploymentActionRequest) => this.post<PostDeploymentActionResponse>(API.deployments.actions(deploymentId), action),

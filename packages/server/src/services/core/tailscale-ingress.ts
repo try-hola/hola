@@ -14,13 +14,13 @@ import {
   type TailscaleIngressSetting,
   type TailscaleIngressState,
 } from '@hola/shared';
-import type { DockerService } from './docker';
+import type { ComposeProfiles, DockerService } from './docker';
 
 /** Where the companion's compose project lives. */
 export interface TailscaleTarget {
   projectPath: string;
   projectName: string;
-  profiles?: string[];
+  profiles?: ComposeProfiles;
 }
 
 export interface TailscaleObservation {

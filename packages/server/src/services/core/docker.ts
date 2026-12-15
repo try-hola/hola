@@ -14,6 +14,7 @@ import { getLogger } from '../../lib/logger';
 import type { ServiceHealth, HealthCheckable } from './types';
 import type { PullCredentials } from './bundles';
 import { runBounded } from './bounded-process';
+import { profileEnvironment } from './manifest-profiles';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -112,7 +113,7 @@ export interface DockerLogs {
 /** Options for `composeExec`. */
 export interface ComposeExecOptions {
   user?: string;
-  profiles?: string[];
+  profiles?: ComposeProfiles;
   /** Written to the command's stdin. Never logged and never placed in argv. */
   input?: string;
   /** Log no output at any level, on success or failure: only the service name and exit status. */
@@ -130,7 +131,7 @@ export interface DockerService {
   /** Pull all images for a project ahead of `up`, with a generous timeout.
    *  Image pulls for large multi-service apps (e.g. Postiz) routinely exceed the
    *  short `up` timeout; pulling first means `up` only has to start local images. */
-  composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: string[]): Promise<{ success: boolean; output: string }>;
+  composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
   /**
    * `options.services` starts only the named services (default: every service in
    * the project, today's behaviour). `options.wait` adds `--wait`, blocking until
@@ -147,10 +148,10 @@ export interface DockerService {
     projectPath: string,
     projectName: string,
     registryAuth?: PullCredentials[],
-    profiles?: string[],
+    profiles?: ComposeProfiles,
     options?: { services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean },
   ): Promise<{ success: boolean; output: string }>;
-  composeDown(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string }>;
+  composeDown(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
   /**
    * The FULLY RESOLVED configuration Compose would execute — every `${VAR}`
    * interpolated, every short-syntax mount normalised — as parsed JSON.
@@ -162,7 +163,7 @@ export interface DockerService {
    * text in `output` and leaves `config` undefined; a caller gating a deploy on
    * containment must treat that as a refusal, not a pass (F02a).
    */
-  composeConfig(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string; config?: unknown }>;
+  composeConfig(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string; config?: unknown }>;
   composePs(projectPath: string, projectName: string): Promise<ComposeProject>;
   /**
    * Every container of the project in ANY state, with exit code and health
@@ -172,7 +173,7 @@ export interface DockerService {
   composeHealth(projectName: string): Promise<ComposeHealthContainer[]>;
   /** Remove one image by reference. Never forced: an image still used by a container is kept. */
   removeImage(ref: string): Promise<{ success: boolean; output: string }>;
-  composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: string[]): Promise<{ success: boolean; output: string }>;
+  composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
   /** Run a command inside a running compose service (no shell). Used for post-deploy
    *  auth setup (e.g. `gitea admin auth add-oauth`). */
   composeExec(
@@ -185,7 +186,7 @@ export interface DockerService {
   /** Stop and remove ONE service container (`compose rm -sf <service>`). Compose never
    *  removes a service that was dropped from the file, so this is how a platform-injected
    *  companion is taken out (spec 010). Succeeds when the container is already absent. */
-  composeRemoveService(projectPath: string, projectName: string, service: string, profiles?: string[]): Promise<{ success: boolean; output: string }>;
+  composeRemoveService(projectPath: string, projectName: string, service: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
   /** Remove a named volume. Succeeds when it is already absent. */
   removeVolume(name: string): Promise<{ success: boolean; output: string }>;
   /** Remove a network. Succeeds when it is already absent. */
@@ -287,8 +288,47 @@ const COMPOSE_ENV_PASSTHROUGH = [
  *
  * `source` is injectable for tests; production always reads `process.env`.
  */
+/**
+ * The Compose profile state of one app-directed invocation (#162, #702).
+ *
+ * `selected` becomes `COMPOSE_PROFILES`. `declared` is every profile the
+ * deployment's manifest declares: each one is published as
+ * `HOLA_PROFILE_<KEY>` = `"true"`/`"false"` so a bundle can interpolate
+ * `${HOLA_PROFILE_OLLAMA:-false}` into an always-on service (#702).
+ *
+ * A bare array is the selected set alone: `COMPOSE_PROFILES` and no
+ * `HOLA_PROFILE_*` at all, since nothing says what the manifest declares.
+ * Every deployment call site passes the full form.
+ *
+ * These switches are the ONLY `HOLA_*` names an app's compose process ever
+ * receives (F01): non-secret booleans derived from the app's own manifest and
+ * selection, never a value read from the server's environment.
+ */
+export interface ComposeProfileSet {
+  selected: readonly string[];
+  declared: readonly string[];
+}
+export type ComposeProfiles = readonly string[] | ComposeProfileSet;
+
+function isProfileSet(p: ComposeProfiles): p is ComposeProfileSet {
+  return !Array.isArray(p);
+}
+
+/** The selected profile keys of either form, or `undefined` when none were passed. */
+export function selectedProfilesOf(profiles: ComposeProfiles | undefined): string[] | undefined {
+  if (profiles === undefined) return undefined;
+  return [...(isProfileSet(profiles) ? profiles.selected : profiles)];
+}
+
+function mockProfileRecord(profiles: ComposeProfiles | undefined): { profiles?: string[]; declaredProfiles?: string[] } {
+  if (profiles === undefined) return {};
+  return isProfileSet(profiles)
+    ? { profiles: [...profiles.selected], declaredProfiles: [...profiles.declared] }
+    : { profiles: [...profiles] };
+}
+
 export function appComposeEnv(
-  opts?: { dockerConfigDir?: string; profiles?: string[] },
+  opts?: { dockerConfigDir?: string; profiles?: ComposeProfiles },
   source: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -302,7 +342,16 @@ export function appComposeEnv(
   // decide which profiled services to act on — set identically across
   // pull/up/down/restart/exec so `down` tears down the profiled services `up`
   // started (a plain `down` leaves them orphaned).
-  if (opts?.profiles?.length) env.COMPOSE_PROFILES = opts.profiles.join(',');
+  const selected = selectedProfilesOf(opts?.profiles) ?? [];
+  if (selected.length) env.COMPOSE_PROFILES = selected.join(',');
+  // One `HOLA_PROFILE_<KEY>` per declared profile (#702), set on exactly the
+  // invocations `COMPOSE_PROFILES` is, so an always-on service that adapts to
+  // an optional one (`${HOLA_PROFILE_OLLAMA:-false}`) sees the same selection
+  // Compose acts on. Derived here, never inherited: the allowlist above
+  // already dropped any `HOLA_*` the server process itself carries.
+  if (opts?.profiles !== undefined && isProfileSet(opts.profiles)) {
+    Object.assign(env, profileEnvironment(opts.profiles.declared, selected));
+  }
   return env;
 }
 
@@ -405,7 +454,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     return { dir };
   }
 
-  async composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: string[]): Promise<{ success: boolean; output: string }> {
+  async composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
     const { dir } = this.makeRegistryAuthDir(registryAuth);
     const env = appComposeEnv({ dockerConfigDir: dir, profiles });
     try {
@@ -452,7 +501,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     projectPath: string,
     projectName: string,
     registryAuth?: PullCredentials[],
-    profiles?: string[],
+    profiles?: ComposeProfiles,
     options?: { services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean },
   ): Promise<{ success: boolean; output: string }> {
     const { dir } = this.makeRegistryAuthDir(registryAuth);
@@ -512,7 +561,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
-  async composeDown(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string }> {
+  async composeDown(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
     try {
       this.logger.info('Stopping compose project', { projectPath, projectName });
 
@@ -546,7 +595,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
-  async composeConfig(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string; config?: unknown }> {
+  async composeConfig(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string; config?: unknown }> {
     const composeFile = join(projectPath, 'docker-compose.yml');
     try {
       if (!existsSync(composeFile)) {
@@ -650,7 +699,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
-  async composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: string[]): Promise<{ success: boolean; output: string }> {
+  async composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
     try {
       this.logger.info('Restarting compose service(s)', { projectPath, projectName, serviceName });
 
@@ -721,7 +770,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
-  async composeRemoveService(projectPath: string, projectName: string, service: string, profiles?: string[]): Promise<{ success: boolean; output: string }> {
+  async composeRemoveService(projectPath: string, projectName: string, service: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
     const composeFile = join(projectPath, 'docker-compose.yml');
     try {
       this.logger.info('Removing compose service', { projectName, service });
@@ -1163,7 +1212,10 @@ export class MockDockerService implements DockerService {
     command: 'pull' | 'up' | 'down' | 'restart' | 'exec';
     projectPath: string;
     projectName: string;
+    /** The SELECTED profiles (`COMPOSE_PROFILES`), whichever form the caller passed. */
     profiles?: string[];
+    /** Every profile the caller said the manifest declares (#702); absent for a bare array. */
+    declaredProfiles?: string[];
   }> = [];
 
   async getDockerInfo(): Promise<DockerInfo> {
@@ -1174,9 +1226,9 @@ export class MockDockerService implements DockerService {
     return true;
   }
 
-  async composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: string[]): Promise<{ success: boolean; output: string }> {
+  async composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
     this.logger.debug('Mock compose pull', { projectPath, projectName, authenticated: Boolean(registryAuth?.length), profiles });
-    this.composeCalls.push({ command: 'pull', projectPath, projectName, profiles });
+    this.composeCalls.push({ command: 'pull', projectPath, projectName, ...mockProfileRecord(profiles) });
     return { success: true, output: `[mock] Project ${projectName} images pulled` };
   }
 
@@ -1184,7 +1236,7 @@ export class MockDockerService implements DockerService {
     projectPath: string,
     projectName: string,
     registryAuth?: PullCredentials[],
-    profiles?: string[],
+    profiles?: ComposeProfiles,
     options?: { services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean },
   ): Promise<{ success: boolean; output: string }> {
     this.logger.debug('Mock compose up', { projectPath, projectName, authenticated: Boolean(registryAuth?.length), profiles, services: options?.services, wait: options?.wait });
@@ -1197,13 +1249,13 @@ export class MockDockerService implements DockerService {
         this.existingNetworks.set(net, holders.filter((h) => !(h.project === projectName && h.state !== 'exited')));
       }
     }
-    this.composeCalls.push({ command: 'up', projectPath, projectName, profiles });
+    this.composeCalls.push({ command: 'up', projectPath, projectName, ...mockProfileRecord(profiles) });
     return { success: true, output: `[mock] Project ${projectName} created and started` };
   }
 
-  async composeDown(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string }> {
+  async composeDown(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
     this.logger.debug('Mock compose down', { projectPath, projectName, profiles });
-    this.composeCalls.push({ command: 'down', projectPath, projectName, profiles });
+    this.composeCalls.push({ command: 'down', projectPath, projectName, ...mockProfileRecord(profiles) });
     return { success: true, output: `[mock] Project ${projectName} stopped and removed` };
   }
 
@@ -1218,7 +1270,7 @@ export class MockDockerService implements DockerService {
    * behaviour is covered by unit tests over the pure functions in
    * `compose-resolved-guard.ts` and by a stub that returns a resolved document.
    */
-  async composeConfig(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string; config?: unknown }> {
+  async composeConfig(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string; config?: unknown }> {
     this.logger.debug('Mock compose config', { projectPath, projectName, profiles });
     return { success: true, output: `[mock] Project ${projectName} configuration resolved`, config: { services: {} } };
   }
@@ -1250,9 +1302,9 @@ export class MockDockerService implements DockerService {
     };
   }
 
-  async composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: string[]): Promise<{ success: boolean; output: string }> {
+  async composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
     this.logger.debug('Mock compose restart', { projectPath, projectName, serviceName, profiles });
-    this.composeCalls.push({ command: 'restart', projectPath, projectName, profiles });
+    this.composeCalls.push({ command: 'restart', projectPath, projectName, ...mockProfileRecord(profiles) });
     return { success: true, output: `[mock] Project ${projectName} restarted` };
   }
 
@@ -1286,7 +1338,7 @@ export class MockDockerService implements DockerService {
   ): Promise<{ success: boolean; output: string }> {
     // Never log argv/input here: a Mock that logged what Real must not would hide a leak.
     this.logger.debug('Mock compose exec', { projectName, service, quiet: opts?.quiet });
-    this.composeCalls.push({ command: 'exec', projectPath, projectName, profiles: opts?.profiles });
+    this.composeCalls.push({ command: 'exec', projectPath, projectName, ...mockProfileRecord(opts?.profiles) });
     this.composeExecCalls.push({ projectName, service, command, input: opts?.input, quiet: opts?.quiet, user: opts?.user, timeoutMs: opts?.timeoutMs });
     const scripted = this.execHandler?.({ service, command, input: opts?.input });
     if (scripted) return scripted;

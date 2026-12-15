@@ -33,6 +33,7 @@ import { useDraftFinalization } from '../hooks/useDraftFinalization';
 import { usePrereleaseEnrolment } from '../hooks/usePrereleaseEnrolment';
 import { api } from '../utils/api-hybrid';
 import { ELEVATED_LABEL } from '../components/ui/elevated-labels';
+import { ProfileOptions } from '../components/ProfileOptions';
 
 // Restore-on-install (spec 007, FR-038): forced to index 0 — Configuration
 // (env, below) renders `appEnv`, and `appEnv` is seeded by the restore choice
@@ -2263,39 +2264,20 @@ services:
               {profiles && profiles.length > 0 && (
                 <div>
                   <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Optional services</h4>
-                  <div className="bg-surface-2 border border-border-soft rounded-[11px] overflow-hidden">
-                    {profiles.map((p) => {
-                      const checked = selectedProfiles.has(p.key);
-                      return (
-                        <label
-                          key={p.key}
-                          className="flex items-start gap-3 px-4 py-3 border-b border-border-soft last:border-b-0 cursor-pointer hover:bg-surface-3/40 transition"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              setSelectedProfiles((prev) => {
-                                const next = new Set(prev);
-                                if (e.target.checked) next.add(p.key);
-                                else next.delete(p.key);
-                                return next;
-                              });
-                            }}
-                            className="mt-0.5 h-4 w-4 flex-none accent-primary"
-                          />
-                          <span className="min-w-0">
-                            <span className="block text-[13px] text-text-strong">{p.label}</span>
-                            {p.description && (
-                              <span className="block text-[12px] text-text-muted mt-0.5">{p.description}</span>
-                            )}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
+                  <ProfileOptions
+                    profiles={profiles}
+                    selected={selectedProfiles}
+                    onToggle={(key, checked) => {
+                      setSelectedProfiles((prev) => {
+                        const next = new Set(prev);
+                        if (checked) next.add(key);
+                        else next.delete(key);
+                        return next;
+                      });
+                    }}
+                  />
                   <p className="mt-1.5 text-[12px] text-text-muted">
-                    Enabling an optional service starts extra containers and uses more resources.
+                    Enabling an optional service starts extra containers and uses more resources. You can change these later on the app's page.
                   </p>
                 </div>
               )}
