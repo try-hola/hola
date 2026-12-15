@@ -44,6 +44,11 @@ pre-upgrade snapshot of `.env`, the certificate store and the `hola-data` volume
 is **not** in that snapshot unless you pass `--backup-app-data`. Details:
 [OPERATIONS.md → Upgrade](OPERATIONS.md#upgrade).
 
+To turn an app's optional services on or off after install, use
+`hola profiles <deploymentId> --enable <key>` or `--disable <key>` (or the "Optional services"
+card on the app's page). Turning one off stops and removes its containers and keeps its data
+([ARCHITECTURE.md → Optional Compose profiles](ARCHITECTURE.md#optional-compose-profiles)).
+
 To update a single app, use `hola upgrade <deploymentId>`. To go back, use
 `hola rollback <deploymentId>`; add `--restore-data` to restore the app's pre-upgrade data
 snapshot ([OPERATIONS.md](OPERATIONS.md#pre-upgrade-snapshots-and-data-aware-rollback)).

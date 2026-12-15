@@ -504,6 +504,18 @@ services:
       expect(validateComposeDocument(yaml)).toEqual([]);
     });
 
+    test('HOLA_PROFILE_<KEY> switches are accepted: Compose resolves them from the profile selection (#702)', () => {
+      const yaml = `
+services:
+  web:
+    image: nginx:1.27
+    environment:
+      OLLAMA_ENABLED: \${HOLA_PROFILE_OLLAMA}
+      GPU: \${HOLA_PROFILE_GPU_CUDA_V2:-false}
+`;
+      expect(validateComposeDocument(yaml)).toEqual([]);
+    });
+
     test('unknown HOLA_* token is warned (likely a typo)', () => {
       const yaml = `
 services:

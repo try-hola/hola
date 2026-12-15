@@ -653,6 +653,50 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     responseType: 'DisableTailscaleIngressResponse'
   },
   {
+    path: '/api/deployments/{deploymentId}/profiles',
+    method: 'GET',
+    operationId: 'getDeploymentProfiles',
+    summary: 'Get Compose Profiles',
+    description: "The optional Compose profiles the active release's manifest declares (key, label, description) and the ones this install runs.",
+    tags: ['deployments'],
+    parameters: [
+      {
+        name: 'deploymentId',
+        in: 'path',
+        description: 'Deployment identifier',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    responseType: 'GetDeploymentProfilesResponse',
+    examples: {
+      response: { declared: [{ key: 'ollama', label: 'Bundled Ollama', description: 'Run a local model server' }], selected: [] }
+    }
+  },
+  {
+    path: '/api/deployments/{deploymentId}/profiles',
+    method: 'PUT',
+    operationId: 'setDeploymentProfiles',
+    summary: 'Change Compose Profiles',
+    description: 'Replaces the selection with the complete set given. An unchanged set does nothing, except on an app in error, where it re-runs the job that applies it (the retry of a failed change). Otherwise the selection is saved and, unless the app is stopped, a job (jobId returned) pulls the new set, stops and removes the services no selected profile runs (their data is kept) and runs compose up with the new set. Administrators only (write:deployments). Errors: 400 UNKNOWN_PROFILE, INVALID_PROFILES; 409 CONFLICT with details.code DEPLOYMENT_BUSY.',
+    tags: ['deployments'],
+    parameters: [
+      {
+        name: 'deploymentId',
+        in: 'path',
+        description: 'Deployment identifier',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    requestBodyType: 'SetDeploymentProfilesRequest',
+    responseType: 'SetDeploymentProfilesResponse',
+    examples: {
+      request: { profiles: ['ollama'] },
+      response: { ok: true, changed: true, selected: ['ollama'], enabled: ['ollama'], disabled: [], jobId: 'job-uuid' }
+    }
+  },
+  {
     path: '/api/deployments/{deploymentId}/history',
     method: 'GET',
     operationId: 'getDeploymentHistory',

@@ -114,6 +114,9 @@ export const API = {
     // Opt-in private Tailscale ingress for one deployment (spec 010). GET reads
     // setting + status + guidance; PUT replaces the setting; DELETE disables.
     tailscaleIngress: (deploymentId: string) => `/api/deployments/${deploymentId}/tailscale-ingress`,
+    // Optional Compose profiles of an installed app (#702). GET reads the
+    // declared set + selection; PUT replaces the selection and applies it.
+    profiles: (deploymentId: string) => `/api/deployments/${deploymentId}/profiles`,
   },
 
   jobs: {
@@ -667,7 +670,8 @@ export type AppPushTarget = {
  * (#162). A profiled compose service (`profiles: [<key>]`) is NOT started unless
  * its profile is active, so this is how an app offers an *optional* heavy
  * dependency (e.g. Postiz's Elasticsearch visibility store) that the operator can
- * turn on at install time. `key` is the compose profile name (the activation
+ * turn on at install time, and turn on or off later on the installed app
+ * (`PUT /api/deployments/:id/profiles`, #702). `key` is the compose profile name (the activation
  * token); `label`/`description` drive the wizard checkbox; `default` pre-selects
  * it when the caller doesn't specify a set.
  */
@@ -2340,6 +2344,46 @@ export type PatchDeploymentResponse = {
   warnings?: string[];
 };
 
+/**
+ * `GET /api/deployments/:id/profiles` (#702): the optional Compose profiles the
+ * ACTIVE release's manifest declares, and which of them this install runs.
+ * `declared` is empty for an app with no optional services.
+ */
+export type GetDeploymentProfilesResponse = {
+  declared: AppProfileConfig[];
+  /** Selected keys, in declared order. */
+  selected: string[];
+};
+
+/**
+ * `PUT /api/deployments/:id/profiles` (#702): the COMPLETE set of profiles to
+ * run, replacing the current one. Every key must be one the active release
+ * declares (400 `UNKNOWN_PROFILE` otherwise). An empty array turns every
+ * optional profile off.
+ */
+export type SetDeploymentProfilesRequest = {
+  profiles: string[];
+};
+
+export type SetDeploymentProfilesResponse = {
+  ok: true;
+  /**
+   * False when the requested set equals the current one: nothing was saved. On
+   * an app in `error` (a failed earlier change) that same set re-runs the job
+   * that applies it, so `jobId` is present; anywhere else nothing runs.
+   */
+  changed: boolean;
+  /** The selection now in force, in declared order. */
+  selected: string[];
+  /** Keys turned on by this request. */
+  enabled: string[];
+  /** Keys turned off by this request; their services are stopped and removed, their data kept. */
+  disabled: string[];
+  /** The job that applies the change; absent when nothing runs (no change on a healthy app, or the app is stopped). */
+  jobId?: string;
+  warnings?: string[];
+};
+
 // The active release's full config for the DeploymentDetail Configuration tab —
 // unlike `getActiveConfig`'s value-only maps (used internally for promote's
 // carry-forward merge), this carries the full typed `AppEnvVar` rows (spec
@@ -2855,7 +2899,8 @@ export type EnhancedDeploymentDetail = DeploymentDetail & {
   // routing layer falls back to the app id, so their host is unchanged.
   subdomain?: string;
   // Compose profiles active for this install (#162): the resolved subset of the
-  // app's declared `profiles` keys that the operator enabled at create time.
+  // app's declared `profiles` keys that the operator enabled at create time, or
+  // last set on the installed app (`PUT /api/deployments/:id/profiles`, #702).
   // Threaded into every compose lifecycle command as `COMPOSE_PROFILES` so the
   // profiled services `up` starts are the same ones `down` tears down. Absent
   // when no optional profile is enabled (the default).

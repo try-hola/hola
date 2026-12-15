@@ -31,6 +31,7 @@ export const queryKeys = {
     detail: (id: string) => ['deployments', 'detail', id] as const,
     config: (id: string) => ['deployments', 'config', id] as const,
     tailscaleIngress: (id: string) => ['deployments', 'tailscale-ingress', id] as const,
+    profiles: (id: string) => ['deployments', 'profiles', id] as const,
     updateCheck: (id: string) => ['deployments', 'update-check', id] as const,
     history: (id: string, page: number) =>
       ['deployments', 'history', id, page] as const,

@@ -200,6 +200,44 @@ describe('F01: app-directed compose commands run with an allowlisted environment
     }
   });
 
+  test('HOLA_PROFILE_<KEY> reaches every lifecycle command for every declared profile (#702)', async () => {
+    const profiles = { selected: ['ollama'], declared: ['ollama', 'gpu-cuda.v2'] };
+    const calls: Array<() => Promise<unknown>> = [
+      () => docker.composePull(harness.projectPath, 'app-proj', undefined, profiles),
+      () => docker.composeUp(harness.projectPath, 'app-proj', undefined, profiles),
+      () => docker.composeDown(harness.projectPath, 'app-proj', profiles),
+      () => docker.composeConfig(harness.projectPath, 'app-proj', profiles),
+      () => docker.composeRestart(harness.projectPath, 'app-proj', undefined, profiles),
+      () => docker.composeExec(harness.projectPath, 'app-proj', 'app', ['echo'], { profiles }),
+      () => docker.composeRemoveService(harness.projectPath, 'app-proj', 'app', profiles),
+    ];
+    for (const call of calls) {
+      rmSync(harness.dumpPath, { force: true });
+      await call();
+      const env = harness.childEnv();
+      expect(env.COMPOSE_PROFILES).toBe('ollama');
+      // The two profile switches are the only `HOLA_*` the child receives;
+      // everything else F01 forbids stays forbidden.
+      const { HOLA_PROFILE_OLLAMA, HOLA_PROFILE_GPU_CUDA_V2, ...rest } = env;
+      expect(HOLA_PROFILE_OLLAMA).toBe('true');
+      expect(HOLA_PROFILE_GPU_CUDA_V2).toBe('false');
+      expectNoPlatformCredentials(rest);
+    }
+  });
+
+  test('a HOLA_PROFILE_ variable in the server environment never reaches an app', async () => {
+    process.env.HOLA_PROFILE_OLLAMA = 'true';
+    try {
+      await docker.composeUp(harness.projectPath, 'app-proj', undefined, { selected: [], declared: ['ollama'] });
+      expect(harness.childEnv().HOLA_PROFILE_OLLAMA).toBe('false');
+      rmSync(harness.dumpPath, { force: true });
+      await docker.composeUp(harness.projectPath, 'app-proj');
+      expect(harness.childEnv().HOLA_PROFILE_OLLAMA).toBeUndefined();
+    } finally {
+      delete process.env.HOLA_PROFILE_OLLAMA;
+    }
+  });
+
   test('no profiles: COMPOSE_PROFILES is absent, never inherited from the server', async () => {
     process.env.COMPOSE_PROFILES = 'server-side-profile';
     try {
@@ -267,6 +305,22 @@ describe('appComposeEnv', () => {
     // Never inherited: the platform derives profiles per invocation (#162).
     expect(appComposeEnv(undefined, { COMPOSE_PROFILES: 'inherited' }).COMPOSE_PROFILES).toBeUndefined();
   });
+
+  test('a profile set publishes HOLA_PROFILE_<KEY> for every declared profile (#702)', () => {
+    const env = appComposeEnv({ profiles: { selected: ['ollama'], declared: ['ollama', 'gpu-cuda.v2', 'web'] } }, {});
+    expect(env).toEqual({
+      COMPOSE_PROFILES: 'ollama',
+      HOLA_PROFILE_OLLAMA: 'true',
+      HOLA_PROFILE_GPU_CUDA_V2: 'false',
+      HOLA_PROFILE_WEB: 'false',
+    });
+    // Nothing selected: every switch reads "false" and COMPOSE_PROFILES stays unset.
+    expect(appComposeEnv({ profiles: { selected: [], declared: ['ollama'] } }, {})).toEqual({ HOLA_PROFILE_OLLAMA: 'false' });
+    // A bare array is the selection alone: no switch variables at all.
+    expect(appComposeEnv({ profiles: ['a'] }, {})).toEqual({ COMPOSE_PROFILES: 'a' });
+    // Never inherited from the server.
+    expect(appComposeEnv(undefined, { HOLA_PROFILE_OLLAMA: 'true' }).HOLA_PROFILE_OLLAMA).toBeUndefined();
+  });
 });
 
 /**
@@ -327,5 +381,51 @@ describe.skipIf(!composeCliOk)('F01: real `docker compose config` interpolation'
 
     expect(rendered).not.toContain('dummy-bootstrap-should-never-leak');
     expect(rendered).toContain('hello from the generated dotenv');
+  });
+});
+
+describe.skipIf(!composeCliOk)('#702: real `docker compose config` resolves HOLA_PROFILE_<KEY>', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'hola-compose-profile-'));
+    writeFileSync(
+      join(root, 'docker-compose.yml'),
+      [
+        'services:',
+        '  web:',
+        '    image: busybox:1.36',
+        '    environment:',
+        '      OLLAMA_ENABLED: "${HOLA_PROFILE_OLLAMA:-false}"',
+        '  ollama:',
+        '    image: busybox:1.36',
+        '    profiles: [ollama]',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function render(selected: string[]): Promise<{ services: Record<string, { environment?: Record<string, string> }> }> {
+    const env = appComposeEnv({ profiles: { selected, declared: ['ollama'] } }, process.env);
+    const { stdout } = await execAsync('docker compose -f docker-compose.yml -p hola-702-probe config --format json', {
+      cwd: root,
+      env,
+      timeout: 60_000,
+    });
+    return JSON.parse(stdout);
+  }
+
+  test('an always-on service sees the selection, and the profiled service follows COMPOSE_PROFILES', async () => {
+    const on = await render(['ollama']);
+    expect(on.services.web.environment?.OLLAMA_ENABLED).toBe('true');
+    expect(Object.keys(on.services).sort()).toEqual(['ollama', 'web']);
+
+    const off = await render([]);
+    expect(off.services.web.environment?.OLLAMA_ENABLED).toBe('false');
+    expect(Object.keys(off.services)).toEqual(['web']);
   });
 });

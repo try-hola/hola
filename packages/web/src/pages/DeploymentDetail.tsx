@@ -50,6 +50,7 @@ import { TransientNotice } from '../components/ui/TransientNotice';
 import { contractByRef, useContractsApi } from '../hooks/useContractsApi';
 import { AppBackupCoverage } from '../components/BackupCoverage';
 import { TailscaleIngressCard } from '../components/TailscaleIngressCard';
+import { ProfilesCard } from '../components/ProfilesCard';
 import { GrantsPanel } from '../components/GrantsPanel';
 import { useTailscaleIngressApi } from '../hooks/useTailscaleIngressApi';
 import { subscribeDeploymentDeleted } from '../state/useGlobalQueryEvents';
@@ -782,6 +783,11 @@ export const DeploymentDetail: React.FC = () => {
             {channelWarning && (
               <TransientNotice message={channelWarning} onDismiss={() => setChannelWarning(null)} />
             )}
+
+            {/* Optional Compose profiles (#702); nothing for an app with none. */}
+            {/* `running`: the server applies a change at once on any app that is
+                not stopped (degraded and errored included), so a removal asks first. */}
+            <ProfilesCard deploymentId={deployment.id} running={deployment.status !== 'stopped'} />
 
             {/* Private Tailscale ingress (spec 010). */}
             <TailscaleIngressCard deploymentId={deployment.id} appName={deployment.app} />

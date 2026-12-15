@@ -23,7 +23,7 @@ import { RealRoutingService } from '../../services/core/routing';
 import { RealDatabaseService } from '../../services/core/database';
 import { RealLoggingService } from '../../services/core/logging';
 import { RealJobService } from '../../services/core/jobs';
-import { MockDockerService, type DockerService } from '../../services/core/docker';
+import { MockDockerService, selectedProfilesOf, type DockerService } from '../../services/core/docker';
 
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
 type ValidationArg = ConstructorParameters<typeof RealDraftService>[2];
@@ -262,9 +262,9 @@ describe('Deployment lifecycle (real orchestration wiring)', () => {
     const pullProfiles: (string[] | undefined)[] = [];
     const downProfiles: (string[] | undefined)[] = [];
     const docker = new MockDockerService();
-    docker.composeUp = async (_p, _n, _auth, profiles) => { upProfiles.push(profiles); return { success: true, output: '' }; };
-    docker.composePull = async (_p, _n, _auth, profiles) => { pullProfiles.push(profiles); return { success: true, output: '' }; };
-    docker.composeDown = async (_p, _n, profiles) => { downProfiles.push(profiles); return { success: true, output: '' }; };
+    docker.composeUp = async (_p, _n, _auth, profiles) => { upProfiles.push(selectedProfilesOf(profiles)); return { success: true, output: '' }; };
+    docker.composePull = async (_p, _n, _auth, profiles) => { pullProfiles.push(selectedProfilesOf(profiles)); return { success: true, output: '' }; };
+    docker.composeDown = async (_p, _n, profiles) => { downProfiles.push(selectedProfilesOf(profiles)); return { success: true, output: '' }; };
 
     // The app declares two profiles; `metrics` defaults on, `elasticsearch` off.
     const { jobs, drafts, deployments } = makeSystem(docker, {
@@ -300,7 +300,7 @@ describe('Deployment lifecycle (real orchestration wiring)', () => {
   test('with no profiles requested, the manifest defaults are activated (#162)', async () => {
     const upProfiles: (string[] | undefined)[] = [];
     const docker = new MockDockerService();
-    docker.composeUp = async (_p, _n, _auth, profiles) => { upProfiles.push(profiles); return { success: true, output: '' }; };
+    docker.composeUp = async (_p, _n, _auth, profiles) => { upProfiles.push(selectedProfilesOf(profiles)); return { success: true, output: '' }; };
 
     const { jobs, drafts, deployments } = makeSystem(docker, {
       profiles: [

@@ -44,6 +44,9 @@ import type {
   ListRestoreCandidatesResponse,
   // Private Tailscale ingress (spec 010)
   GetTailscaleIngressResponse, SetTailscaleIngressRequest, SetTailscaleIngressResponse,
+  GetDeploymentProfilesResponse,
+  SetDeploymentProfilesRequest,
+  SetDeploymentProfilesResponse,
   DisableTailscaleIngressResponse,
   PreflightDraftRequest,
   // Grant lifecycle + browser sessions (spec 012)
@@ -593,6 +596,19 @@ export class SdkAdapter {
       disable: (deploymentId: string): Promise<DisableTailscaleIngressResponse> => {
         const path = `/api/deployments/${deploymentId}/tailscale-ingress`;
         return this.enhancedRequest('DELETE', path, () => this.sdk.deployments.tailscaleIngress.disable(deploymentId), undefined, false);
+      },
+    },
+
+    // Optional Compose profiles of an installed app (#702). Never cached: the
+    // card re-reads after a change, and a stale selection would re-send it.
+    profiles: {
+      get: (deploymentId: string): Promise<GetDeploymentProfilesResponse> => {
+        const path = `/api/deployments/${deploymentId}/profiles`;
+        return this.enhancedRequest('GET', path, () => this.sdk.deployments.profiles.get(deploymentId), undefined, false);
+      },
+      set: (deploymentId: string, body: SetDeploymentProfilesRequest): Promise<SetDeploymentProfilesResponse> => {
+        const path = `/api/deployments/${deploymentId}/profiles`;
+        return this.enhancedRequest('PUT', path, () => this.sdk.deployments.profiles.set(deploymentId, body), body, false);
       },
     },
 

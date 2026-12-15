@@ -238,6 +238,9 @@ export function getRequiredCapability(path: string, method: string): Capability 
 
     // Deployment operations
     { pattern: /^\/api\/deployments\/[^/]+\/actions/, method: 'POST', capability: 'write:deployments' },
+    // Changing an installed app's Compose profiles (#702) stops, removes and
+    // starts its services: the same administrator capability as an action.
+    { pattern: /^\/api\/deployments\/[^/]+\/profiles$/, method: 'PUT', capability: 'write:deployments' },
     { pattern: /^\/api\/deployments/, method: 'POST', capability: 'write:deployments' },
     { pattern: /^\/api\/deployments/, method: 'PATCH', capability: 'write:deployments' },
     { pattern: /^\/api\/deployments/, method: 'DELETE', capability: 'write:deployments' },

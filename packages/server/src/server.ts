@@ -1570,6 +1570,26 @@ export async function route(url: URL, req: Request): Promise<Response> {
     }
   }
 
+  // Optional Compose profiles of an installed app (#702). Before the generic
+  // `/:id` match. PUT resolves to `write:deployments` (administrators) through
+  // the mutating-method default, like the private-ingress route above.
+  const profilesMatch = pathname.match(/^\/api\/deployments\/([^/]+)\/profiles$/);
+  if (profilesMatch) {
+    const id = profilesMatch[1];
+    try {
+      const services = getServices();
+      if (req.method === 'GET') {
+        return json(await services.deployments.getProfiles(id));
+      }
+      if (req.method === 'PUT') {
+        const body = await req.json().catch(() => undefined);
+        return json(await services.deployments.setProfiles(id, body));
+      }
+    } catch (err) {
+      return errorResponse(req, err);
+    }
+  }
+
   const deploymentMatch = pathname.match(/^\/api\/deployments\/([^/]+)$/);
   if (deploymentMatch && req.method === 'GET') {
     const id = deploymentMatch[1];

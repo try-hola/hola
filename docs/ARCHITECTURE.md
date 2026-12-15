@@ -284,6 +284,47 @@ an optional/degradable one (`push`, `profiles`, `multiInstance`,
 `ingress.largeUploads`, `upgrade`). The cross-repo contract is
 `specs/015-compat-ingress-tailscale/contracts/manifest-fields.md`.
 
+### Optional Compose profiles
+
+A manifest may declare `profiles`: optional services, each a Compose profile
+(`key`, `label`, optional `description` and `default`). The install wizard and
+`hola install --profile` choose the set at install; the result is persisted as
+`selectedProfiles` and every compose call carries it as `COMPOSE_PROFILES`.
+
+**The selection can be changed on an installed app** (#702):
+`PUT /api/deployments/:id/profiles` with the complete new set, `hola profiles
+<deploymentId> --enable <key> --disable <key>`, or the "Optional services" card
+on the deployment page. Keys are checked against the active release's manifest
+(400 `UNKNOWN_PROFILE`); an unchanged set does nothing; the change is refused
+with 409 `DEPLOYMENT_BUSY` while other work runs. The new set is saved, then a
+lifecycle job (action `profiles`) re-materializes the compose file, pulls the
+new set's images behind the disk guard, stops and removes with
+`compose rm -s -f` every service that no selected profile runs and that still
+has a container, and runs `compose up` with the new set. Which services go is
+decided from what `docker compose config` renders (once with every profile on,
+once with the new set) and the project's actual containers, never from the
+YAML text, so a `profiles:` reached through a merge key, `extends:` or
+`include:` is honoured. Removal comes after the pull, so a refused pull tears
+nothing down. Volumes and bind-mounted data under `${HOLA_APP_DATA}` are kept,
+so turning a profile back on finds its data. A pull, removal or `up` that fails
+fails the job and leaves the deployment in `error` with the new set saved and
+the cause in the deployment log; sending the same set again re-runs the job
+(on an app in `error` an unchanged set is a retry, not a no-op). On a stopped
+app the change is only saved and applies at the next start.
+
+**`HOLA_PROFILE_<KEY>`.** For every profile the active release declares, every
+compose call (`pull`, `up`, `down`, `config`, `restart`, `exec`, `rm`) also gets
+`HOLA_PROFILE_<KEY>` in its process environment: `"true"` when the profile is
+selected, `"false"` otherwise. `<KEY>` is the key uppercased, with every
+character outside `[A-Z0-9]` replaced by `_` (`ollama` → `HOLA_PROFILE_OLLAMA`,
+`gpu-cuda.v2` → `HOLA_PROFILE_GPU_CUDA_V2`). An always-on service that adapts to
+an optional one reads `${HOLA_PROFILE_OLLAMA:-false}`; the compose validator
+does not warn about these tokens. Two keys that map to the same name make the
+manifest unusable (`MANIFEST_UNAVAILABLE`, naming both keys). These switches
+are the only `HOLA_*` names an app's compose process receives: they are derived
+from the manifest and the selection, never read from the server's environment
+(F01).
+
 ### Large uploads
 
 Traefik's `readTimeout` covers a whole request body and exists per entrypoint

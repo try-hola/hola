@@ -84,6 +84,8 @@ import {
   type TailscaleRemovalReport,
   type GetTailscaleIngressResponse,
   type SetTailscaleIngressResponse,
+  type GetDeploymentProfilesResponse,
+  type SetDeploymentProfilesResponse,
   type DisableTailscaleIngressResponse,
 } from '@hola/shared';
 import { injectTailscaleIngress, TailscaleBackendError } from './compose-tailscale';
@@ -144,7 +146,8 @@ import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
 import type { JobService, JobContext } from './jobs';
 import { JobCancelledError, DeploymentLocks } from './jobs';
-import type { DockerService } from './docker';
+import type { ComposeProfileSet, ComposeProfiles, DockerService } from './docker';
+import { planProfileChange, servicesLeavingProfiles } from './profile-change';
 import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draft';
 import { mergeAppEnv } from './draft';
 import type { RegistryCredentialService } from './registry-credentials';
@@ -197,6 +200,15 @@ import type { ContractTokenService } from '../auth/contract-tokens';
  * deployment lookup.
  */
 const CONTRACT_BACKUP_PREPARE_ACTION = 'contract-backup-prepare';
+
+/**
+ * Payload action of the job that applies a Compose profile change (#702). It
+ * runs the `restart` path (re-materialize, pull, `up -d`), removing the
+ * services no selected profile runs between the pull and `up`, and without
+ * restarting the services `up -d` left alone: changing which optional services run is not a request to
+ * cycle the rest of the app.
+ */
+const PROFILES_ACTION = 'profiles';
 
 /**
  * One `backup@1` participation, flattened onto the deployment it belongs to
@@ -772,6 +784,20 @@ export interface DeploymentService extends HealthCheckable {
    */
   deleteDeployment(deploymentId: string, options?: { force?: boolean }): Promise<void | DeleteDeploymentResult>;
 
+  // Optional Compose profiles of an installed app (#702)
+  /** The profiles the active release declares, and the ones this install runs. */
+  getProfiles(deploymentId: string): Promise<GetDeploymentProfilesResponse>;
+  /**
+   * Replace the selection (`body` is `SetDeploymentProfilesRequest`). Unknown
+   * keys are refused (400 `UNKNOWN_PROFILE`); an unchanged set does nothing,
+   * except on an app in `error`, where it re-runs the job (the retry of a
+   * failed change); otherwise the selection is persisted and, unless the app is stopped, a job
+   * stops and removes the services only the disabled profiles ran (their data
+   * stays) and runs `compose up` with the new set. 409 `DEPLOYMENT_BUSY` while
+   * other work is in flight.
+   */
+  setProfiles(deploymentId: string, body: unknown): Promise<SetDeploymentProfilesResponse>;
+
   // Opt-in private Tailscale ingress (spec 010)
   getTailscaleIngress(deploymentId: string, options?: { refresh?: boolean }): Promise<GetTailscaleIngressResponse>;
   setTailscaleIngress(deploymentId: string, body: unknown): Promise<SetTailscaleIngressResponse>;
@@ -1205,6 +1231,21 @@ abstract class InMemoryDeploymentService implements DeploymentService {
 
   async warmUp(): Promise<void> {
     await this.ensureLoaded();
+  }
+
+  // Optional Compose profiles (#702). The in-memory/mock service keeps no
+  // release manifests, so it declares nothing and cannot apply a change; the
+  // real service overrides both.
+  async getProfiles(deploymentId: string): Promise<GetDeploymentProfilesResponse> {
+    await this.ensureLoaded();
+    const deployment = this.requireDeployment(deploymentId);
+    return { declared: [], selected: [...(deployment.selectedProfiles ?? [])] };
+  }
+  async setProfiles(deploymentId: string, body: unknown): Promise<SetDeploymentProfilesResponse> {
+    void body;
+    await this.ensureLoaded();
+    this.requireDeployment(deploymentId);
+    throw new ServiceError('Changing Compose profiles is not available in this mode.');
   }
 
   // Private Tailscale ingress (spec 010). The in-memory/mock service has no
@@ -3565,7 +3606,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
     await logBoth('error', `${err.message} Stopping the app's containers so nothing runs with an ungranted privilege.`);
     await this.detachPlatformAttachments(deployment.id);
-    await this.dockerService.composeDown(this.runtimeDir(deployment.id), projectName, deployment.selectedProfiles);
+    await this.dockerService.composeDown(this.runtimeDir(deployment.id), projectName, await this.composeProfiles(deployment.id));
   }
 
   /** Write the active release's compose file into the deployment runtime dir. */
@@ -3982,7 +4023,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   ): Promise<void> {
     const runtimeDir = this.runtimeDir(deployment.id);
     const projectName = this.projectName(deployment.id);
-    const resolved = await this.dockerService.composeConfig(runtimeDir, projectName, deployment.selectedProfiles);
+    const resolved = await this.dockerService.composeConfig(runtimeDir, projectName, await this.composeProfiles(deployment.id));
     if (!resolved.success) {
       throw new ServiceError(
         `Could not resolve the Compose configuration for ${deployment.id}: ${resolved.output}. ` +
@@ -4472,7 +4513,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     composeDir: string,
     projectName: string,
     before: Map<string, { id?: string; running: boolean }>,
-    profiles: string[] | undefined,
+    profiles: ComposeProfiles | undefined,
     log: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<string[]> {
     if (before.size === 0) return [];
@@ -4726,6 +4767,160 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return { ok: true, jobId, ...(warnings ? { warnings } : {}) };
   }
 
+  /**
+   * The Compose profile state every app-directed compose call carries (#162,
+   * #702): the selection becomes `COMPOSE_PROFILES`, and every profile the
+   * active release declares becomes `HOLA_PROFILE_<KEY>=true|false`. A manifest
+   * that cannot be read leaves `declared` empty rather than failing the call: a
+   * `down` must still work on a deployment whose manifest is corrupt, and the
+   * deploy paths refuse that manifest on their own (`readReleaseManifest`).
+   */
+  private async composeProfiles(deploymentId: string): Promise<ComposeProfileSet> {
+    const deployment = this.deployments.get(deploymentId);
+    const selected = deployment?.selectedProfiles ?? [];
+    let declared: string[] = [];
+    if (deployment) {
+      try {
+        declared = ((await this.readActiveManifest(deployment))?.profiles ?? []).map((p) => p.key);
+      } catch {
+        declared = [];
+      }
+    }
+    return { selected, declared };
+  }
+
+  override async getProfiles(deploymentId: string): Promise<GetDeploymentProfilesResponse> {
+    await this.ensureLoaded();
+    const deployment = this.requireDeployment(deploymentId);
+    const declared = (await this.readActiveManifest(deployment))?.profiles ?? [];
+    const on = new Set(deployment.selectedProfiles ?? []);
+    return { declared, selected: declared.filter((p) => on.has(p.key)).map((p) => p.key) };
+  }
+
+  /**
+   * Change which optional Compose profiles an installed app runs (#702). The
+   * selection is validated against the ACTIVE release's manifest and persisted
+   * first, so it is what every later compose call carries; the change is then
+   * applied by a lifecycle job (`PROFILES_ACTION`) under the per-deployment
+   * lock. Refused while other work is in flight, like private ingress: which
+   * containers to remove is decided against the set running now.
+   */
+  override async setProfiles(deploymentId: string, body: unknown): Promise<SetDeploymentProfilesResponse> {
+    await this.ensureLoaded();
+    const deployment = this.requireDeployment(deploymentId);
+    const manifest = await this.readActiveManifest(deployment);
+    if (!manifest) throw new ConflictError('Deployment has no active release to configure');
+    const previous = [...(deployment.selectedProfiles ?? [])];
+    const plan = planProfileChange(manifest.profiles ?? [], previous, body);
+    // The selection is persisted before the job that applies it, so a job that
+    // failed (a refused pull, a removal Docker rejected) leaves the deployment
+    // in `error` with the NEW set saved. Sending that same set again is how the
+    // operator retries it: on an errored app an unchanged set re-runs the job,
+    // which decides what to remove from the containers that exist, not from the
+    // previous selection. Anywhere else it is a no-op.
+    const reapply = !plan.changed && deployment.status === 'error';
+    if (!plan.changed && !reapply) {
+      return { ok: true, changed: false, selected: plan.selected, enabled: [], disabled: [] };
+    }
+    this.assertNotBusy(deploymentId, 'profiles');
+
+    let summary: string;
+    if (plan.changed) {
+      if (plan.selected.length) deployment.selectedProfiles = plan.selected;
+      else delete deployment.selectedProfiles;
+      deployment.lastUpdated = new Date().toISOString();
+      this.deployments.set(deploymentId, deployment);
+      await this.persistDeployment(deployment);
+
+      const parts = [
+        plan.enabled.length ? `enabled ${plan.enabled.join(', ')}` : '',
+        plan.disabled.length ? `disabled ${plan.disabled.join(', ')}` : '',
+      ].filter(Boolean);
+      summary = `Compose profiles changed: ${parts.join('; ')} (now: ${plan.selected.length ? plan.selected.join(', ') : 'none'}).`;
+      this.logger.info('Compose profiles changed', { deploymentId, enabled: plan.enabled, disabled: plan.disabled });
+    } else {
+      summary = `Re-applying Compose profiles after a failed change (now: ${plan.selected.length ? plan.selected.join(', ') : 'none'}).`;
+      this.logger.info('Compose profiles re-applied', { deploymentId, selected: plan.selected });
+    }
+
+    const warnings: string[] = [];
+    let jobId: string | undefined;
+    if (deployment.status === 'stopped') {
+      // `stop` already ran `down` with the previous set, so nothing of a disabled
+      // profile is left running; the next start brings up the new set.
+      await this.loggingService.logDeployment(deploymentId, 'info', `${summary} The app is stopped; the change applies the next time it starts.`);
+      warnings.push('The app is stopped; the new profiles take effect the next time it starts.');
+    } else {
+      await this.loggingService.logDeployment(deploymentId, 'info', summary);
+      const job = await this.jobService.createJob({
+        type: mapActionToJobType('restart'),
+        deploymentId,
+        payload: { action: PROFILES_ACTION, previousProfiles: previous, selectedProfiles: plan.selected },
+      });
+      jobId = job.id;
+      applyActionStatus(deployment, 'restart');
+      this.deployments.set(deploymentId, deployment);
+      await this.persistDeployment(deployment);
+    }
+    return {
+      ok: true,
+      changed: plan.changed,
+      selected: plan.selected,
+      enabled: plan.enabled,
+      disabled: plan.disabled,
+      ...(jobId ? { jobId } : {}),
+      ...(warnings.length ? { warnings } : {}),
+    };
+  }
+
+  /**
+   * The removal step of a profile-change job (#702): stop and remove every
+   * service no selected profile runs that still has a container. Decided from
+   * the documents Compose renders ({@link servicesLeavingProfiles}): once with
+   * every profile on (declared, previous and new) for the services a profile
+   * can bring up, once with the new selection for the ones `up` will run, and
+   * against the project's actual containers, so a retry after a failed change
+   * still finds what a disabled profile left running. `compose rm -s -f` keeps
+   * named and anonymous volumes and never touches the bind-mounted data under
+   * the app's data root, so turning a profile back on finds its data again.
+   * Runs after the pull and right before `up`, so a refused pull tears nothing
+   * down. A removal that fails fails the job.
+   */
+  private async removeDeselectedProfileServices(
+    deployment: EnhancedDeploymentDetail,
+    previous: readonly string[],
+    composeDir: string,
+    log: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    const projectName = this.projectName(deployment.id);
+    const next = await this.composeProfiles(deployment.id);
+    const widest: ComposeProfileSet = {
+      selected: [...new Set([...next.declared, ...previous, ...next.selected])],
+      declared: next.declared,
+    };
+    const renderedWidest = await this.dockerService.composeConfig(composeDir, projectName, widest);
+    if (!renderedWidest.success) {
+      throw new Error(`Could not resolve the Compose configuration with every profile on: ${renderedWidest.output}`);
+    }
+    const renderedNext = await this.dockerService.composeConfig(composeDir, projectName, next);
+    if (!renderedNext.success) {
+      throw new Error(`Could not resolve the Compose configuration for the selected profiles: ${renderedNext.output}`);
+    }
+    const existing = (await this.dockerService.composeHealth(projectName)).map((c) => c.name);
+    const leaving = servicesLeavingProfiles(renderedWidest.config, renderedNext.config, existing);
+    if (leaving.length === 0) {
+      await log('info', 'No service of a profile turned off is running; nothing to remove.');
+      return;
+    }
+    for (const service of leaving) {
+      await log('info', `Stopping and removing ${service} (profile turned off). Its data is kept.`);
+      const rm = await this.dockerService.composeRemoveService(composeDir, projectName, service, widest);
+      if (!rm.success) {
+        throw new Error(`Could not stop and remove ${service} for the disabled profile: ${rm.output}`);
+      }
+    }
+  }
+
   /** The active release's declared ingress/web compose service, if any. */
   private async readActiveIngressService(deployment: EnhancedDeploymentDetail): Promise<string | undefined> {
     return (await this.readActiveManifest(deployment))?.ingressService;
@@ -4749,11 +4944,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return `deployments/${deploymentId}/tailscale/credential`;
   }
 
-  private tsTarget(deploymentId: string): TailscaleTarget {
+  private async tsTarget(deploymentId: string): Promise<TailscaleTarget> {
     return {
       projectPath: this.runtimeDir(deploymentId),
       projectName: this.projectName(deploymentId),
-      profiles: this.deployments.get(deploymentId)?.selectedProfiles,
+      profiles: await this.composeProfiles(deploymentId),
     };
   }
 
@@ -4975,7 +5170,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const cached = this.tsStatusCache.get(deployment.id);
     if (!refresh && cached && Date.now() - cached.at < TS_STATUS_TTL_MS) return cached.status;
 
-    const obs = await this.tailscale.observe(this.tsTarget(deployment.id), setting.serviceName);
+    const obs = await this.tailscale.observe(await this.tsTarget(deployment.id), setting.serviceName);
     let status: TailscaleIngressStatus;
     const hookError = this.tsHookErrors.get(deployment.id);
     if (obs.probeFailed) {
@@ -5220,7 +5415,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       if (await this.tsCompanionRunning(deploymentId)) {
         signedOut = await this.tsOffboard(deploymentId, setting);
         const rm = await this.dockerService.composeRemoveService(
-          this.runtimeDir(deploymentId), this.projectName(deploymentId), TAILSCALE_SERVICE, deployment.selectedProfiles,
+          this.runtimeDir(deploymentId), this.projectName(deploymentId), TAILSCALE_SERVICE, await this.composeProfiles(deploymentId),
         );
         if (!rm.success) {
           this.tsInvalidate(deploymentId);
@@ -5259,7 +5454,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /** Withdraw the Service and sign the device out, best effort and bounded. Returns whether sign-out succeeded. */
   protected override async tsOffboard(deploymentId: string, setting: TailscaleIngressSetting): Promise<boolean> {
-    const target = this.tsTarget(deploymentId);
+    const target = await this.tsTarget(deploymentId);
     const work = (async () => {
       const serviceName = setting.applied?.serviceName ?? setting.serviceName;
       await this.tailscale.withdraw(target, serviceName).catch(() => ({ ok: false }));
@@ -5291,7 +5486,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (await this.tsCompanionRunning(id)) {
       const signedOut = await this.tsOffboard(id, setting);
       this.tsPendingSignedOut.set(id, signedOut);
-      const rm = await this.dockerService.composeRemoveService(this.runtimeDir(id), this.projectName(id), TAILSCALE_SERVICE, deployment.selectedProfiles);
+      const rm = await this.dockerService.composeRemoveService(this.runtimeDir(id), this.projectName(id), TAILSCALE_SERVICE, await this.composeProfiles(id));
       if (!rm.success) {
         throw new Error('Could not remove the private-ingress companion container; the deployment was left unchanged so it is not left half-removed.');
       }
@@ -5349,7 +5544,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const id = deployment.id;
     this.tsHookErrors.delete(id);
     if (this.tsBackendProblems.has(id)) return; // companion not rendered; status reports why
-    const target = this.tsTarget(id);
+    const target = await this.tsTarget(id);
     const endsAt = Date.now() + this.tsHookBudgetMs;
     const probe = () => this.tailscale.observe(target, setting.serviceName);
 
@@ -6007,7 +6202,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   ): Promise<{ ok: boolean; output?: string }> {
     // A hook may target a profiled service (#162); carry the active profiles so
     // Compose can resolve it.
-    const profiles = this.deployments.get(deploymentId)?.selectedProfiles;
+    const profiles = await this.composeProfiles(deploymentId);
     this.logger.info(`Running ${vocabulary} ${phase}`, { deploymentId, participationId, service: hook.service });
     try {
       const res = await this.dockerService.composeExec(
@@ -7002,7 +7197,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const projectName = this.projectName(deploymentId);
     // A hook may target a profiled service (#162); carry the active profiles so
     // Compose can resolve it.
-    const profiles = this.deployments.get(deploymentId)?.selectedProfiles;
+    const profiles = await this.composeProfiles(deploymentId);
 
     this.logger.info('Running push postHook', { deploymentId, targetId, service: hook.service });
     const res = await this.dockerService.composeExec(dir, projectName, hook.service, hook.command, { profiles });
@@ -7799,7 +7994,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       if (attempt > 1) await new Promise(r => setTimeout(r, this.authSetupIntervalMs));
 
       if (setup.check) {
-        const chk = await this.dockerService.composeExec(dir, projectName, service, apply(setup.check), { user: setup.user, profiles: deployment.selectedProfiles });
+        const chk = await this.dockerService.composeExec(dir, projectName, service, apply(setup.check), { user: setup.user, profiles: await this.composeProfiles(deployment.id) });
         if (!chk.success) {
           await logBoth('info', `Auth setup: app not ready yet (attempt ${attempt}/${this.authSetupMaxAttempts})`);
           continue; // app likely still starting; retry
@@ -7810,7 +8005,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         }
       }
 
-      const cmd = await this.dockerService.composeExec(dir, projectName, service, apply(setup.command), { user: setup.user, profiles: deployment.selectedProfiles });
+      const cmd = await this.dockerService.composeExec(dir, projectName, service, apply(setup.command), { user: setup.user, profiles: await this.composeProfiles(deployment.id) });
       if (cmd.success) {
         await logBoth('info', 'Auth setup: OIDC source configured');
         return;
@@ -8310,7 +8505,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     );
     if (hookServices.length > 0) {
       await logBoth('info', `Restore: starting ${hookServices.join(', ')}…`);
-      const up = await this.dockerService.composeUp(composeDir, projectName, registryAuth, deployment.selectedProfiles, {
+      const up = await this.dockerService.composeUp(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id), {
         services: hookServices,
         wait: true,
         timeoutMs: RESTORE_HOOK_WAIT_TIMEOUT_MS,
@@ -8417,14 +8612,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
       if (action === 'stop' || action === 'delete') {
         await this.detachPlatformAttachments(deploymentId);
-        const res = await this.dockerService.composeDown(this.runtimeDir(deploymentId), projectName, deployment.selectedProfiles);
+        const res = await this.dockerService.composeDown(this.runtimeDir(deploymentId), projectName, await this.composeProfiles(deployment.id));
         output = res.output;
         if (!res.success && action !== 'delete') throw new Error(res.output);
         nextStatus = 'stopped';
         nextLifecycle = 'stopped';
-      } else if (action === 'restart') {
+      } else if (action === 'restart' || action === PROFILES_ACTION) {
+        const profileChange = action === PROFILES_ACTION;
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
+        if (profileChange) {
+          await logBoth('info', `Applying Compose profiles: ${(deployment.selectedProfiles ?? []).join(', ') || 'none'}.`);
+        }
         const provisioned = await this.provisionAuth(deployment);
         const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName);
         if (provisioned) await this.writeOidcCredentialsFile(deployment, provisioned, logBoth);
@@ -8443,7 +8642,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // services that were RUNNING and still carry the same id afterwards —
         // anything `up -d` recreated has already cycled, and an exited one-shot
         // init container is deliberately left exited rather than re-run.
-        const before = await this.composeStateById(composeDir, projectName);
+        const before = profileChange ? new Map<string, { id?: string; running: boolean }>() : await this.composeStateById(composeDir, projectName);
         const registryAuth = await this.resolveRegistryAuth(deployment);
         // Timeout stated, not inherited (#487). A restart recreates whatever
         // the freshly materialized compose changed and clears the same
@@ -8464,7 +8663,23 @@ export class RealDeploymentService extends InMemoryDeploymentService {
             ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
             : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
         }
-        const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, deployment.selectedProfiles, {
+        // A newly enabled profile can bring images this host has never pulled
+        // (a model server is gigabytes), so a profile change pulls first, under
+        // the pull's own ceiling and behind the same disk preflight a deploy has.
+        if (profileChange) {
+          const space = await this.checkDiskSpace();
+          if (!space.ok) throw new Error(`INSUFFICIENT_DISK: ${space.message}`);
+          await logBoth('info', 'Pulling images for the selected profiles…');
+          const pull = await this.dockerService.composePull(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id));
+          if (!pull.success) throw new Error(`Image pull failed: ${pull.output}`);
+          // Only now, with the new set's images present, take out what the
+          // disabled profiles ran: a refused pull leaves the app as it was.
+          const previous = Array.isArray(ctx.payload.previousProfiles)
+            ? (ctx.payload.previousProfiles as unknown[]).filter((p): p is string => typeof p === 'string')
+            : [];
+          await this.removeDeselectedProfileServices(deployment, previous, composeDir, logBoth);
+        }
+        const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id), {
           timeoutMs: COMPOSE_UP_TIMEOUT_MS,
           forceRecreate: migrating.migrating,
         });
@@ -8474,7 +8689,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // network now that it exists. Before auth wiring, which probes the app.
         await this.reconcilePlatformAttachments(deploymentId, logBoth);
         await this.removeLegacyProjectNetworks(deploymentId, logBoth);
-        const restarted = await this.restartUntouchedServices(composeDir, projectName, before, deployment.selectedProfiles, logBoth);
+        const restarted = await this.restartUntouchedServices(composeDir, projectName, before, await this.composeProfiles(deployment.id), logBoth);
         if (restarted.length > 0) output = `${output}\nRestarted: ${restarted.join(', ')}`;
         await this.tsSyncRoute(deployment);
         if (provisioned) await this.completeAuthWiring(deployment, provisioned, projectName, logBoth);
@@ -8513,7 +8728,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           const restoreTarget = targetReleaseId ?? deployment.currentReleaseId ?? '';
           await logBoth('info', 'Data-aware rollback: stopping containers before restoring app data…');
           await this.detachPlatformAttachments(deploymentId);
-          const down = await this.dockerService.composeDown(this.runtimeDir(deploymentId), projectName, deployment.selectedProfiles);
+          const down = await this.dockerService.composeDown(this.runtimeDir(deploymentId), projectName, await this.composeProfiles(deployment.id));
           if (!down.success) {
             throw new Error(
               `Refusing to restore app data: the containers could not be stopped, and replacing the data root under ` +
@@ -8551,7 +8766,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         const space = await this.checkDiskSpace();
         if (!space.ok) throw new Error(`INSUFFICIENT_DISK: ${space.message}`);
         await logBoth('info', 'Pulling images (first install can take several minutes)…');
-        const pull = await this.dockerService.composePull(composeDir, projectName, registryAuth, deployment.selectedProfiles);
+        const pull = await this.dockerService.composePull(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id));
         if (!pull.success) {
           // A companion image that cannot be pulled fails the deploy like any other image (spec 010):
           // name it, so the operator is not left guessing which of the stack's images it was.
@@ -8591,7 +8806,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
             : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
         }
         reachedUp = true;
-        const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, deployment.selectedProfiles, {
+        const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id), {
           timeoutMs: COMPOSE_UP_TIMEOUT_MS,
           forceRecreate: migrating.migrating,
         });
@@ -9450,7 +9665,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
     // Carry the install's active profiles (#162) so `down` removes profiled
     // services too rather than orphaning them.
-    const profiles = this.deployments.get(deploymentId)?.selectedProfiles;
+    const profiles = await this.composeProfiles(deploymentId);
     await this.detachPlatformAttachments(deploymentId);
     const res = await this.dockerService.composeDown(runtimeDir, this.projectName(deploymentId), profiles);
     if (res.success) {
