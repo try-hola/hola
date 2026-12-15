@@ -21,6 +21,7 @@ import { useCatalogAppsApi } from '../hooks/useCatalogApi';
 import { useDeploymentsApi } from '../hooks/useDeploymentsApi';
 import { AppIcon } from '../components/ui/AppIcon';
 import { ChannelPill } from '../components/ui/ChannelPill';
+import { QualificationBadge } from '../components/ui/QualificationBadge';
 import { usePrereleaseEnrolment } from '../hooks/usePrereleaseEnrolment';
 import { api } from '../utils/api-hybrid';
 import { globalCache } from '../utils/cache';
@@ -397,6 +398,8 @@ export const Catalog: React.FC = () => {
                         {prereleaseEnrolled && nonStableChannels.length > 0 && (
                           <ChannelPill channel={nonStableChannels.join(', ')} kind="published" />
                         )}
+                        {/* Spec 017: official apps only; custom sources are badged above. */}
+                        {!custom && <QualificationBadge qualification={app.qualification} compact />}
                       </div>
                     </div>
                     <span className="font-mono text-[11px] text-text-faint flex items-center gap-1 flex-none">

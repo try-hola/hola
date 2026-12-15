@@ -39,7 +39,7 @@ import type {
   GetSettingsResponse, PatchSettingsRequest, PatchSettingsResponse,
   GetBackupSettingsResponse, PatchBackupSettingsRequest, PatchBackupSettingsResponse,
   // System types
-  GetSystemStatusResponse, GetUpdateCheckResponse,
+  GetSystemStatusResponse, GetUpdateCheckResponse, GetDiagnosticsResponse,
   // Restore-on-install (spec 007)
   ListRestoreCandidatesResponse,
   // Private Tailscale ingress (spec 010)
@@ -313,6 +313,8 @@ export class SdkAdapter {
       this.getWithCache('/api/system/status', () => this.sdk.get<GetSystemStatusResponse>('/api/system/status')),
     updateCheck: (): Promise<GetUpdateCheckResponse> =>
       this.getWithCache('/api/system/update-check', () => this.sdk.get<GetUpdateCheckResponse>('/api/system/update-check')),
+    // Not cached: every run re-measures (spec 016). Admin-only on the server.
+    diagnostics: (): Promise<GetDiagnosticsResponse> => this.sdk.get<GetDiagnosticsResponse>('/api/system/diagnostics'),
   };
 
   // Catalog with smart caching

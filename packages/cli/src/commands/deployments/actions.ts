@@ -3,7 +3,9 @@ import type { GetDeploymentResponse, PostDeploymentActionResponse, RollbackRespo
 
 import { watchJob, reportDeployError, printJsonError } from '../../lib/deploy-flow';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
-import { clackPrompter, PromptCancelled, type Prompter } from '../../install/prompter';
+import type { Prompter } from '../../install/prompter';
+import { requireConfirmation, reportConfirmationError } from '../../lib/confirm';
+import { reportJobFailure } from '../../lib/job-failure';
 
 export interface ActionOptions {
   noStream?: boolean;
@@ -31,8 +33,10 @@ export async function runDeploymentAction(
       status = job.status ?? 'queued';
     }
 
+    // #619: a failed job names its id, the reason and the next command.
+    const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
     if (opts.json) {
-      console.log(JSON.stringify({ ...res, status }, null, 2));
+      console.log(JSON.stringify({ ...res, status, ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
     } else {
       out(status ? `Done (${status}).` : 'Done.');
     }
@@ -53,6 +57,8 @@ export interface RollbackOptions extends ActionOptions {
   /** Acknowledge an image-only rollback across a one-way upgrade, which the
    *  server otherwise refuses (ROLLBACK_REQUIRES_DATA_RESTORE, #584). */
   imageOnly?: boolean;
+  /** Skip the confirmation `--restore-data` asks for (spec 016, #616). */
+  yes?: boolean;
 }
 
 export interface UpgradeOptions extends ActionOptions {
@@ -102,8 +108,10 @@ export async function runUpgrade(
       status = job.status ?? 'queued';
     }
 
+    // #619: a failed job names its id, the reason and the next command.
+    const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
     if (opts.json) {
-      console.log(JSON.stringify({ ...res, status }, null, 2));
+      console.log(JSON.stringify({ ...res, status, ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
     } else {
       out(status ? `Done (${status}).` : 'Done.');
     }
@@ -119,7 +127,7 @@ export async function runUpgrade(
 export async function runRollback(
   deploymentId: string,
   opts: RollbackOptions,
-  injected?: { sdk?: HolaSdk }
+  injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean }
 ): Promise<RollbackResponse | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   // Under --json stdout carries exactly one JSON document (the result, or the
@@ -132,6 +140,17 @@ export async function runRollback(
       else console.error(message);
       process.exitCode = 1;
       return undefined;
+    }
+    // Restoring data overwrites the app's current data with the snapshot: a
+    // destructive step that must be confirmed (spec 016, #616).
+    if (opts.restoreData) {
+      await requireConfirmation({
+        yes: opts.yes,
+        action: `restore data for ${deploymentId}`,
+        message: `Roll back ${deploymentId} and REPLACE its current data with the pre-upgrade snapshot? Changes made since that upgrade are lost.`,
+        prompter: injected?.prompter,
+        isTTY: injected?.isTTY,
+      });
     }
     out(
       `Rolling back ${deploymentId}${opts.to ? ` to ${opts.to}` : ' to the previous release'}` +
@@ -153,8 +172,10 @@ export async function runRollback(
       status = job.status ?? 'queued';
     }
 
+    // #619: a failed job names its id, the reason and the next command.
+    const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
     if (opts.json) {
-      console.log(JSON.stringify({ ...res, status }, null, 2));
+      console.log(JSON.stringify({ ...res, status, ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
     } else {
       out(status ? `Done (${status}).` : 'Done.');
     }
@@ -162,6 +183,7 @@ export async function runRollback(
     await maybeNotifyUpdate(sdk, opts);
     return res;
   } catch (err) {
+    if (reportConfirmationError(err, opts.json)) return undefined;
     return reportDeployError(err, { json: opts.json });
   }
 }
@@ -186,7 +208,7 @@ export interface UninstallOptions {
 export async function runUninstall(
   deploymentId: string,
   opts: UninstallOptions,
-  injected?: { sdk?: HolaSdk; prompter?: Prompter }
+  injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean }
 ): Promise<{ uninstalled: string } | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   const out = (m: string) => console.log(m);
@@ -201,21 +223,17 @@ export async function runUninstall(
       return reportDeployError(err);
     }
 
-    if (!opts.yes) {
-      const prompter = injected?.prompter ?? clackPrompter();
-      const answer = await prompter.prompt({
-        key: 'confirm',
-        type: 'confirm',
-        message: opts.force
-          ? `FORCE uninstall ${name} (${deploymentId})? This removes its data and auth even if its containers cannot be stopped, which can leave them orphaned.`
-          : `Uninstall ${name} (${deploymentId})? This removes its containers, data, and auth.`,
-        default: 'false',
-      });
-      if (answer !== 'true') {
-        out('Aborted.');
-        return undefined;
-      }
-    }
+    // Without a terminal and without --yes this refuses (exit 1) instead of
+    // printing "Aborted." and exiting 0 like a success (#616).
+    await requireConfirmation({
+      yes: opts.yes,
+      action: `uninstall ${deploymentId}`,
+      message: opts.force
+        ? `FORCE uninstall ${name} (${deploymentId})? This removes its data and auth even if its containers cannot be stopped, which can leave them orphaned.`
+        : `Uninstall ${name} (${deploymentId})? This removes its containers, data, and auth.`,
+      prompter: injected?.prompter,
+      isTTY: injected?.isTTY,
+    });
 
     out(opts.force ? `Force-uninstalling ${deploymentId}…` : `Uninstalling ${deploymentId}…`);
     const result = await sdk.deployments.delete(deploymentId, { force: opts.force === true });
@@ -232,10 +250,7 @@ export async function runUninstall(
     await maybeNotifyUpdate(sdk, opts);
     return { uninstalled: deploymentId };
   } catch (err) {
-    if (err instanceof PromptCancelled) {
-      console.log('Aborted.');
-      return undefined;
-    }
+    if (reportConfirmationError(err, opts.json)) return undefined;
     return reportDeployError(err);
   }
 }

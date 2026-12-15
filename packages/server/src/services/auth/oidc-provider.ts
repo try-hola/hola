@@ -18,7 +18,9 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 
 import { getLogger } from '../../lib/logger';
+import { authConfig } from '../../config/auth';
 import { resolveOidcConfig, type OidcConfig } from '../../config/oidc';
+import { fetchJwksUri } from './oidc-discovery';
 import type { AuthProvider, AuthResult, Principal } from './auth-service';
 
 /**
@@ -76,6 +78,13 @@ export class OidcAuthProvider implements AuthProvider {
   // Warn at most once when OIDC is enabled with no admin group (users fail closed
   // to read-only) — avoids logging on every token while still surfacing the gap.
   private warnedNoAdminGroup = false;
+  private lastDiscoveryWarnAt = 0;
+
+  /**
+   * `internalUrl`: Authentik's in-stack address, used for discovery and keys
+   * when the issuer is self-provisioned (#452). Defaults to HOLA_AUTHENTIK_URL.
+   */
+  constructor(private readonly opts: { internalUrl?: string } = { internalUrl: authConfig.authentikUrl }) {}
 
   /** Allow tests/config changes to drop cached discovery + key sets. */
   resetCache(): void {
@@ -107,10 +116,15 @@ export class OidcAuthProvider implements AuthProvider {
 
       return { success: true, principal: this.toPrincipal(claims, cfg) };
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // The server cannot reach the provider's keys: EVERY token fails, so say
+      // so loudly (at most once a minute) instead of at debug (#452).
+      if (/OIDC discovery|jwks/i.test(message) && Date.now() - this.lastDiscoveryWarnAt > 60_000) {
+        this.lastDiscoveryWarnAt = Date.now();
+        this.logger.warn('Cannot fetch the identity provider keys; every dashboard sign-in will be rejected', { error: message });
+      }
       // Expired/invalid/wrong-issuer tokens land here; not an error worth raising.
-      this.logger.debug('OIDC token verification failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      this.logger.debug('OIDC token verification failed', { error: message });
       return { success: false, error: 'invalid OIDC token' };
     }
   }
@@ -139,14 +153,15 @@ export class OidcAuthProvider implements AuthProvider {
     if (cached) return cached;
 
     // issuer is normalized to a trailing slash; the well-known path joins cleanly.
-    const discoveryUrl = `${issuer}.well-known/openid-configuration`;
-    const res = await fetch(discoveryUrl, { headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`OIDC discovery failed: ${res.status} ${discoveryUrl}`);
-    const doc = (await res.json()) as { jwks_uri?: string };
-    if (!doc.jwks_uri) throw new Error('OIDC discovery document has no jwks_uri');
+    // A self-provisioned issuer is fetched over Authentik's internal address
+    // (#452); `iss` is still checked against the public issuer string.
+    const { jwksUri } = await fetchJwksUri(issuer, {
+      internalUrl: this.opts.internalUrl,
+      selfProvisioned: !process.env.HOLA_OIDC_ISSUER,
+    });
 
-    this.jwksUriByIssuer.set(issuer, doc.jwks_uri);
-    return doc.jwks_uri;
+    this.jwksUriByIssuer.set(issuer, jwksUri);
+    return jwksUri;
   }
 
   /** Accept the token if its audience, azp, or client_id names our client. */

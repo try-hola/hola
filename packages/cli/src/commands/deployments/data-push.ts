@@ -10,6 +10,7 @@ import type {
 } from '@hola/shared';
 
 import { watchJob, reportDeployError } from '../../lib/deploy-flow';
+import { reportJobFailure } from '../../lib/job-failure';
 import { clackPrompter, PromptCancelled, type Prompter } from '../../install/prompter';
 import { systemRunner, type Runner } from '../../lib/runner';
 
@@ -218,7 +219,13 @@ export async function runAppDataPush(
       out(`Stopping ${deploymentId}…`);
       const res = (await sdk.deployments.action(deploymentId, { action: 'stop' })) as PostDeploymentActionResponse;
       quiesced = true;
-      if (res.jobId) await watchJob(sdk, res.jobId, (m) => out(`  ${m}`));
+      if (res.jobId) {
+        const stopStatus = await watchJob(sdk, res.jobId, (m) => out(`  ${m}`));
+        // Never write into a data directory the app may still be using (#619).
+        if (await reportJobFailure(sdk, res.jobId, stopStatus, { deploymentId })) {
+          throw new PushAbort(`Stopping ${deploymentId} failed, so nothing was transferred.`);
+        }
+      }
     }
 
     out('Transferring…');
@@ -290,7 +297,10 @@ export async function runAppDataPush(
       try {
         console.log(`Starting ${deploymentId}…`);
         const res = (await sdk.deployments.action(deploymentId, { action: 'start' })) as PostDeploymentActionResponse;
-        if (res.jobId) await watchJob(sdk, res.jobId, (m) => console.log(`  ${m}`));
+        if (res.jobId) {
+          const startStatus = await watchJob(sdk, res.jobId, (m) => console.log(`  ${m}`));
+          await reportJobFailure(sdk, res.jobId, startStatus, { deploymentId });
+        }
       } catch (startErr) {
         const msg = startErr instanceof Error ? startErr.message : String(startErr);
         console.error(`Could not start ${deploymentId} again: ${msg}`);

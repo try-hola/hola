@@ -83,7 +83,7 @@ describe('hola credentials', () => {
     });
   });
 
-  it('keeps polling (no timeout) until the recovery link is provisioned', async () => {
+  it('keeps polling within the (bounded) wait until the recovery link is provisioned', async () => {
     await withTmp(async (tmp) => {
       let attempts = 0;
       const runner: Runner & { calls: string[] } = {
@@ -106,7 +106,7 @@ describe('hola credentials', () => {
         { host: 'paul@vm' },
         { prompter: scriptedPrompter({}), runner, credsDir: tmp, sleep: async () => {} },
       );
-      // It kept polling past the early empty results — no fixed attempt budget.
+      // It kept polling past the early empty results (well inside the 10-minute default bound).
       expect(attempts).toBe(4);
       expect(res?.recoveryLink).toBe('https://auth.example.com/if/flow/recovery/late');
     });
@@ -168,6 +168,110 @@ describe('hola credentials', () => {
       );
       expect(res?.credsPath).toContain('hola-paul-vm.env');
       expect(res?.apiUrl).toBe('https://apps.example.com');
+    });
+  });
+});
+
+describe('hola credentials: bounded and visible (spec 016, #617)', () => {
+  beforeEach(() => { process.exitCode = 0; });
+  afterEach(() => { process.exitCode = 0; vi.restoreAllMocks(); });
+
+  it('prints each step before its SSH call starts', async () => {
+    await withTmp(async (tmp) => {
+      const events: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { events.push(`out:${String(m)}`); });
+      const runner = makeRunner(NAMED_ADMIN_ENV);
+      const ssh = runner.ssh;
+      runner.ssh = vi.fn(async (h: string, cmd: string, o?: unknown) => {
+        events.push(`ssh:${cmd.includes('cat -- "$f"') ? 'read-env' : cmd.includes('admin-api-key') ? 'api-key' : cmd.includes('Hola admin setup') ? 'link' : 'other'}`);
+        return (ssh as (h: string, c: string, o?: unknown) => ReturnType<Runner['ssh']>)(h, cmd, o);
+      }) as Runner['ssh'];
+      await runCredentials({ host: 'paul@vm' }, { prompter: scriptedPrompter({}), runner, credsDir: tmp, sleep: async () => {} });
+      const at = (pred: (e: string) => boolean) => events.findIndex(pred);
+      expect(at((e) => e.includes('==> Read install config'))).toBeLessThan(at((e) => e === 'ssh:read-env'));
+      expect(at((e) => e.includes('==> Retrieve admin API key'))).toBeLessThan(at((e) => e === 'ssh:api-key'));
+      expect(at((e) => e.includes('==> Wait for the SSO password-setup link'))).toBeLessThan(at((e) => e === 'ssh:link'));
+      // The API key is written to the file, never printed.
+      expect(events.some((e) => e.includes('key-abc'))).toBe(false);
+    });
+  });
+
+  it('bounds every SSH step and exits 1 with a resume hint when one times out', async () => {
+    const errs: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    const seen: Array<number | undefined> = [];
+    const runner = {
+      ssh: vi.fn(async (_h: string, _c: string, o?: { timeoutMs?: number }) => {
+        seen.push(o?.timeoutMs);
+        return { code: 124, stdout: '', stderr: '', timedOut: true };
+      }),
+      local: vi.fn(),
+    } as unknown as Runner;
+    const res = await runCredentials({ host: 'paul@vm' }, { prompter: scriptedPrompter({}), runner });
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+    expect(seen).toEqual([60_000]);
+    expect(errs.join('\n')).toContain('timed out after 1m 0s: Read install config on paul@vm');
+    expect(errs.join('\n')).toContain('Resume with: hola credentials --host paul@vm');
+  });
+
+  it('gives up on the link after --wait, says what it waited for, and exits 1', async () => {
+    await withTmp(async (tmp) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { lines.push(String(m)); });
+      let polls = 0;
+      const runner = makeRunner(NAMED_ADMIN_ENV);
+      const base = runner.ssh;
+      runner.ssh = vi.fn(async (h: string, cmd: string, o?: unknown) => {
+        if (cmd.includes('Hola admin setup')) { polls += 1; return { code: 0, stdout: '', stderr: '' }; }
+        return (base as (h: string, c: string, o?: unknown) => ReturnType<Runner['ssh']>)(h, cmd, o);
+      }) as Runner['ssh'];
+      const res = await runCredentials(
+        { host: 'paul@vm', wait: 1 },
+        { prompter: scriptedPrompter({}), runner, credsDir: tmp, sleep: async () => {}, linkIntervalMs: 15_000 },
+      );
+      // 1 minute at 15 s intervals: the first check plus four more, then stop.
+      expect(polls).toBe(5);
+      expect(res?.linkTimedOut).toBe(true);
+      expect(process.exitCode).toBe(1);
+      const text = lines.join('\n');
+      expect(text).toContain('(up to 1m 0s)');
+      expect(text).toContain('Timed out after 1m 0s waiting for the SSO password-setup link');
+      expect(text).toContain('hola credentials --host paul@vm');
+    });
+  });
+
+  it('--wait 0 checks once without waiting', async () => {
+    await withTmp(async (tmp) => {
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      let polls = 0;
+      const runner = makeRunner(NAMED_ADMIN_ENV);
+      const base = runner.ssh;
+      runner.ssh = vi.fn(async (h: string, cmd: string, o?: unknown) => {
+        if (cmd.includes('Hola admin setup')) { polls += 1; return { code: 0, stdout: '', stderr: '' }; }
+        return (base as (h: string, c: string, o?: unknown) => ReturnType<Runner['ssh']>)(h, cmd, o);
+      }) as Runner['ssh'];
+      const res = await runCredentials({ host: 'paul@vm', wait: 0 }, { prompter: scriptedPrompter({}), runner, credsDir: tmp });
+      expect(polls).toBe(1);
+      expect(res?.linkTimedOut).toBe(true);
+    });
+  });
+
+  it('rejects a malformed --wait', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await runCredentials({ host: 'paul@vm', wait: 'soon' }, { prompter: scriptedPrompter({}), runner: makeRunner('') });
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('writes the credentials file under the given dir with mode 0600, creating the dir', async () => {
+    await withTmp(async (tmp) => {
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      const dir = join(tmp, 'nested', 'hola');
+      const res = await runCredentials({ host: 'paul@vm', json: true }, { prompter: scriptedPrompter({}), runner: makeRunner(NAMED_ADMIN_ENV), credsDir: dir });
+      expect(res?.credsPath).toBe(join(dir, 'hola-paul-vm.env'));
+      const { stat } = await import('fs/promises');
+      expect((await stat(res!.credsPath!)).mode & 0o777).toBe(0o600);
     });
   });
 });

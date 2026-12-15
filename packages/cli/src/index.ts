@@ -3,6 +3,7 @@ import sade from 'sade';
 
 import { CLI_VERSION } from './version';
 import { camelKeys, parseOpts, streamOpts } from './lib/opts';
+import { loadSavedCredentialsIntoEnv } from './lib/saved-credentials';
 
 // Lazy command loaders to avoid unnecessary dependencies until invoked
 const load = async <T,>(p: Promise<T>): Promise<T> => p;
@@ -97,6 +98,7 @@ prog
   .option('--host', 'Target host, e.g. user@vm (required)')
   .option('--dir', 'Install directory on the host', '/opt/hola')
   .option('--show-password', 'Reveal the akadmin fallback password (only when there is no named admin)', false)
+  .option('--wait', 'Minutes to wait for the SSO password-setup link (0 = check once)', 10)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {
     const { runCredentials } = await load(import('./commands/credentials/credentials'));
@@ -116,6 +118,37 @@ prog
   .action(async (query, opts) => {
     const { runCatalog } = await load(import('./commands/catalog/catalog'));
     await runCatalog(query, camelKeys(opts));
+  });
+
+// refresh — re-fetch the catalog sources now (spec 016, #615)
+prog
+  .command('refresh')
+  .describe('Force the server to re-fetch its catalog sources now (the index is otherwise cached for 24h)')
+  .example('refresh                    # every source')
+  .example('refresh --source myorg     # judge only one source')
+  .option('--source', 'Only report this catalog source id')
+  .option('--json', 'Print the result as JSON', false)
+  .action(async (opts) => {
+    const { runRefresh } = await load(import('./commands/refresh/refresh'));
+    await runRefresh(camelKeys(opts));
+  });
+
+// doctor — measured diagnostics from this machine, the server and the host (spec 016)
+prog
+  .command('doctor')
+  .describe('Check this machine, the server and (with --host) the host; print what to do about each problem')
+  .example('doctor                                  # client + server checks')
+  .example('doctor --host admin@203.0.113.10        # also host requirements and containers over SSH')
+  .example('doctor --export hola-support.json       # review, then write a redacted support bundle')
+  .option('--host', 'Also check the host over SSH, e.g. user@host')
+  .option('--dir', 'Install directory on the host', '/opt/hola')
+  .option('--json', 'Print the report as JSON', false)
+  .option('--export', 'Write a redacted support bundle to this file after you review it')
+  .option('--yes, -y', 'Write the support bundle without asking (required non-interactively)', false)
+  .option('--force', 'Overwrite an existing support bundle file', false)
+  .action(async (opts) => {
+    const { runDoctor } = await load(import('./commands/doctor/doctor'));
+    await runDoctor(camelKeys(opts));
   });
 
 // source — manage catalog sources (the Homebrew-tap model)
@@ -179,6 +212,7 @@ prog
   .option('--source', 'Catalog source id to install from (default: hola)')
   .option('--registry-cred', 'Stored registry credential id for the app\'s private image (catalog or OCI reference install)')
   .option('--strict', 'Fail on validation warnings', false)
+  .option('--refresh', 'Refresh the catalog before resolving the app and version', false)
   .option('--no-stream', 'Do not watch the deployment job', false)
   .option('--no-generate-secrets', 'Do not auto-fill empty secrets that have a generate recipe; fail validation instead', false)
   .option('--json', 'Print the result as JSON', false)
@@ -261,7 +295,7 @@ prog
 prog
   .command('uninstall <deploymentId>')
   .describe('Uninstall a deployment: stop it and remove its containers, data, and auth')
-  .option('--yes, -y', 'Skip the confirmation prompt', false)
+  .option('--yes, -y', 'Skip the confirmation prompt (required without a terminal)', false)
   .option('--force', 'Remove the deployment even if its containers cannot be stopped (may orphan containers)', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (deploymentId, opts) => {
@@ -279,6 +313,7 @@ prog
   .option('--reason', 'Reason recorded with the rollback')
   .option('--restore-data', 'Also restore the pre-upgrade data snapshot taken when the target release was last active', false)
   .option('--image-only', 'Roll back the containers only, even across a one-way (data-migrating) upgrade the server would otherwise refuse', false)
+  .option('--yes, -y', 'Skip the confirmation --restore-data asks for (required without a terminal)', false)
   .option('--no-stream', 'Do not watch the rollback job', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (deploymentId, opts) => {
@@ -313,6 +348,7 @@ prog
   .example('grants list gitea-ab12cd34')
   .example('grants add gitea-ab12cd34 privileged:gitea-runner')
   .example('grants revoke backrest-ab12cd34 backup@1')
+  .option('--yes, -y', 'Skip the confirmation revoke asks for (required without a terminal)', false)
   .option('--no-stream', 'Do not watch the restart job', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (action, deploymentId, grantId, opts) => {
@@ -447,6 +483,8 @@ prog
     await runAppDataPush(deploymentId, target, localPath, camelKeys(opts));
   });
 
+const SSH_ONLY_COMMANDS = new Set(['init', 'bootstrap', 'update', 'teardown', 'credentials']);
+
 // Fallback banner when no args
 if (process.argv.length <= 2) {
   // Minimal banner when no args. Lead with setup for first-time users, then the
@@ -454,6 +492,16 @@ if (process.argv.length <= 2) {
   console.log('Hola CLI. New here? Set up a server: hola bootstrap --host user@vm');
   console.log('Installed? Try: hola catalog · hola install <app> · hola deployments');
 } else {
+  // Commands that talk to the API use a single saved credentials file when
+  // neither HOLA_API_URL nor HOLA_TOKEN is set (spec 016, #620). Host-side
+  // commands (SSH) never need it.
+  if (!SSH_ONLY_COMMANDS.has(process.argv[2] ?? '')) {
+    try {
+      loadSavedCredentialsIntoEnv();
+    } catch {
+      // an unreadable file just means no saved credentials; the hint names it
+    }
+  }
   // `parseOpts()` classifies the tri-state `--carry-env` as a boolean without
   // giving it a default, which a `.option(…, false)` registration cannot do
   // (#488). See lib/opts.ts.

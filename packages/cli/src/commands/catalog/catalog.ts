@@ -1,8 +1,9 @@
 import { HolaSdk } from '@hola/sdk';
 import { STABLE_CHANNEL } from '@hola/shared';
-import type { GetCatalogAppsResponse } from '@hola/shared';
+import type { CatalogApp, GetCatalogAppsResponse } from '@hola/shared';
 
 import { maybeNotifyUpdate } from '../../lib/update-notice';
+import { connectionHint } from '../../lib/saved-credentials';
 
 export interface CatalogOptions {
   /** Force the server to re-fetch its catalog sources before listing (#464).
@@ -14,6 +15,27 @@ export interface CatalogOptions {
   source?: string;
   limit?: number | string;
   json?: boolean;
+}
+
+/**
+ * Qualification suffix for an official-catalog app (spec 017), e.g.
+ * `  [Verified 2026-12-20]`, `  [Experimental · 2 limitations]`,
+ * `  [Community (was Verified)]`. Official apps with no record read
+ * `[Not assessed]`; apps from other sources get none (they are badged by
+ * source instead). The level is the server's — already lowered for this host.
+ */
+export function qualificationSuffix(app: Pick<CatalogApp, 'source' | 'qualification'>): string {
+  if (app.source && app.source !== 'hola') return '';
+  const q = app.qualification;
+  if (!q) return '  [Not assessed]';
+  let label: string;
+  if (q.level === 'verified') label = q.assessedAt ? `Verified ${q.assessedAt}` : 'Verified';
+  else if (q.level === 'experimental') {
+    const n = q.limitations.length;
+    label = n ? `Experimental · ${n} limitation${n === 1 ? '' : 's'}` : 'Experimental';
+  } else label = 'Community';
+  const was = q.declaredLevel && q.declaredLevel !== q.level ? ` (was ${q.declaredLevel === 'verified' ? 'Verified' : q.declaredLevel === 'experimental' ? 'Experimental' : 'Community'})` : '';
+  return `  [${label}${was}]`;
 }
 
 /** List/search the app catalog (GET /api/catalog/apps). */
@@ -57,14 +79,14 @@ export async function runCatalog(
       // #428: apps offering a channel beyond stable, e.g. "(channels: rc)".
       const nonStableChannels = (app.channels ?? []).filter(c => c !== STABLE_CHANNEL);
       const channels = nonStableChannels.length ? `  (channels: ${nonStableChannels.join(', ')})` : '';
-      console.log(`${(app.icon || '📦')} ${app.id.padEnd(idWidth)}  ${app.description}${badge}${channels}`);
+      console.log(`${(app.icon || '📦')} ${app.id.padEnd(idWidth)}  ${app.description}${badge}${channels}${qualificationSuffix(app)}`);
     }
     console.log(`\n${res.total} app(s). Install with: hola install <id> [--source <source>]`);
     await maybeNotifyUpdate(sdk, opts);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`Catalog list failed: ${msg}`);
-    if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) console.error('Hint: set HOLA_API_URL (default http://localhost:3001).');
+    if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) console.error(connectionHint());
     process.exitCode = 1;
   }
 }

@@ -1,4 +1,5 @@
 import { clackPrompter, PromptCancelled, type Prompter } from '../../install/prompter';
+import { isInteractive } from '../../lib/confirm';
 import { remoteFailureMessage } from '../../lib/remote-failure';
 import { systemRunner, type Runner } from '../../lib/runner';
 import { shq } from '../../lib/shell-quote';
@@ -39,7 +40,7 @@ const DEFAULT_DIR = '/opt/hola';
  */
 export async function runTeardown(
   opts: TeardownOptions,
-  injected?: { prompter?: Prompter; runner?: Runner }
+  injected?: { prompter?: Prompter; runner?: Runner; isTTY?: boolean }
 ): Promise<TeardownResult | undefined> {
   const prompter = injected?.prompter ?? clackPrompter();
   const runner = injected?.runner ?? systemRunner();
@@ -123,6 +124,10 @@ export async function runTeardown(
 
     // Confirmation. Full teardown requires typing the host (guards against data
     // loss); --keep-data is a simpler yes/no. `--yes` skips either.
+    // Without a terminal nobody can answer: refuse rather than guess (#616).
+    if (!opts.yes && !(injected?.isTTY ?? isInteractive())) {
+      throw new TeardownAbort(`refusing to tear down ${host} non-interactively; pass --yes`);
+    }
     if (!opts.yes) {
       if (opts.keepData) {
         const ok = await prompter.prompt({

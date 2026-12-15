@@ -5,7 +5,8 @@
 # Usage: bin/vm-catalog-test [--dry-run] [--keep-on-fail] [--vmid VMID]
 #                            [--apps a,b,c] [--skip x,y] [--restart] [--lifecycle]
 #                            [--server-image released|local] [--no-prune]
-#                            [--memory MB] [--ref cli-vX.Y.Z] [--keep] [-h]
+#                            [--memory MB] [--ref cli-vX.Y.Z] [--keep]
+#                            [--qualification-out DIR] [-h]
 #
 # Brings up ONE Authentik-mode VM (so apps of every auth mode — none, forward-auth,
 # native-oidc — can provision), then walks the catalog installing each app one at a
@@ -56,6 +57,12 @@
 # on its result line, e.g. `PASS <app> (1m02s)  [sso-trust: SKIP (trust not covered)]`.
 # With no CA the run is byte-identical to before. A one-line banner on STDERR says which.
 #
+# --qualification-out DIR also writes DIR/<app>.run.json per app: a qualification run
+# in the try-hola/apps format (schemas/qualification.schema.json), ready to append to
+# that repo's qualification/<app>.json (spec 017; mapping in bin/lib/qualification-row.sh).
+# It never claims more than the sweep proved: restart and uninstall are recorded as
+# `skipped` (data and reinstall are not checked), and the bundle digest is left null.
+#
 # Exit code = number of apps that failed (0 = all green). --keep-on-fail snapshots
 # and keeps the VM if any app failed (default: always destroy so reruns stay cheap).
 # --keep never destroys the VM (whatever the result) and prints its VMID, so
@@ -70,6 +77,7 @@ load_env
 
 # --- args -------------------------------------------------------------------
 KEEP_ON_FAIL=0; KEEP=0; ONLY_APPS=""; SKIP_APPS=""; REF="${HOLA_E2E_REF:-}"; VM_MEMORY=""; PRUNE=1; SERVER_IMAGE="released"
+QUAL_OUT=""; CQ_COMMAND="bin/vm-catalog-test${*:+ $*}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; export DRY_RUN; shift ;;
@@ -84,6 +92,7 @@ while [[ $# -gt 0 ]]; do
     --no-prune) PRUNE=0; shift ;;
     --memory) VM_MEMORY=$2; shift 2 ;;
     --ref) REF=$2; shift 2 ;;
+    --qualification-out) QUAL_OUT=$2; shift 2 ;;
     -h|--help) grep -E '^# ' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown arg: $1" ;;
   esac
@@ -104,6 +113,8 @@ export HTTP_TIMEOUT
 source "$(dirname "${BASH_SOURCE[0]}")/lib/app-test.sh"
 # First-boot settle (#574): wait out cloud-init's package upgrade + reboot before bootstrap.
 source "$(dirname "${BASH_SOURCE[0]}")/lib/vm-settle.sh"
+# Qualification runs per app (spec 017), written only with --qualification-out.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/qualification-row.sh"
 
 # --- paths / per-run state --------------------------------------------------
 LOG_DIR="$ROOT_DIR/logs/vm-catalog-test"
@@ -389,7 +400,8 @@ resolve_apps() {
     local list="${ONLY_APPS:-vaultwarden uptime-kuma gitea}"; echo "${list//,/ }"; return 0
   fi
   local ids
-  ids=$(at_cli catalog --json 2>"$LOG_DIR/catalog.err" | jq -r '.items[]?.id' 2>/dev/null || true)
+  at_cli catalog --json >"$LOG_DIR/catalog.json" 2>"$LOG_DIR/catalog.err" || true
+  ids=$(jq -r '.items[]?.id' "$LOG_DIR/catalog.json" 2>/dev/null || true)
   [[ -n "$ids" ]] || { err "could not read catalog from the server (see $LOG_DIR/catalog.err)"; return 1; }
   echo "$ids" | tr '\n' ' ' > "$LOG_DIR/catalog-apps.txt"
   local app out=()
@@ -399,6 +411,29 @@ resolve_apps() {
     out+=("$app")
   done
   echo "${out[*]}"
+}
+
+# --qualification-out: the run facts that are the same for every app, read once.
+qual_setup() {
+  [[ -n "$QUAL_OUT" ]] || return 0
+  mkdir -p "$QUAL_OUT"
+  CQ_HARNESS_REF="try-hola/hola@$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  CQ_ENV_DESC="Proxmox VM ${VMID:-?} (mode=authentik, server image=${SERVER_IMAGE}, restart=${AT_TEST_RESTART}, stop=${AT_TEST_STOP})"
+  if [[ "$SERVER_IMAGE" == local ]]; then CQ_PLATFORM=""; CQ_PLATFORM_REASON="server image built from the working tree, not a Hola release"
+  elif [[ -n "$REF" ]]; then CQ_PLATFORM="$REF"
+  else CQ_PLATFORM=""; CQ_PLATFORM_REASON="the released server pinned to the CLI version; pass --ref to record which"; fi
+  CQ_OS=""; CQ_ARCH=""
+  if ! is_dry; then
+    CQ_OS=$("$BIN_DIR/vm-ssh" --vmid "$VMID" -- '. /etc/os-release && echo "$ID-$VERSION_ID"' 2>/dev/null || true)
+    CQ_ARCH=$("$BIN_DIR/vm-ssh" --vmid "$VMID" -- 'dpkg --print-architecture' 2>/dev/null || true)
+  fi
+  export CQ_HARNESS_REF CQ_ENV_DESC CQ_PLATFORM CQ_PLATFORM_REASON CQ_OS CQ_ARCH CQ_COMMAND
+}
+
+qual_row() {  # qual_row <app> <PASS|FAIL|SKIP|DRY> <stage|-> <note> <seconds>
+  [[ -n "$QUAL_OUT" ]] || return 0
+  CQ_BUNDLE_VERSION=$(jq -r --arg a "$1" '[.items[]? | select(.id == $a)][0].version // "0.0.0"' "$LOG_DIR/catalog.json" 2>/dev/null || echo 0.0.0) \
+    cq_write_row "$QUAL_OUT" "$@" || warn "  could not write the qualification run for $1"
 }
 
 # ===========================================================================
@@ -434,12 +469,13 @@ echo "# catalog sweep: ${#APP_ARR[@]} app(s) on VM $VMID (mode=authentik, restar
 
 # Export globals the per-app library reads.
 export ROOT_DIR BIN_DIR VMID DASHBOARD_URL API_KEY DOMAIN_BASE HTTP_TIMEOUT AT_TEST_RESTART AT_TEST_STOP
+qual_setup
 
 for app in "${APP_ARR[@]}"; do
   app_log="$LOG_DIR/$app"; mkdir -p "$app_log"
   start=$(date +%s)
   if is_dry; then
-    log "DRY_RUN: at_run_app $app"; emit PASS "$app" "-" 0; continue
+    log "DRY_RUN: at_run_app $app"; emit PASS "$app" "-" 0; qual_row "$app" DRY - - 0; continue
   fi
   # Verbose per-step trace for THIS app → its own run.log (keeps stdout terse).
   # errexit-safe call (|| rc=$?) so one app's failure never aborts the sweep.
@@ -447,9 +483,9 @@ for app in "${APP_ARR[@]}"; do
   at_run_app "$app" "$app_log" 2>"$app_log/run.log" || rc=$?
   secs=$(( $(date +%s) - start ))
   case "$rc" in
-    0) emit PASS "$app" "${AT_NOTE:--}" "$secs" ;;
-    2) emit SKIP "$app" "${AT_SKIP_REASON:-needs config}" "$secs" ;;
-    *) emit FAIL "$app" "${AT_LAST_STAGE:-?}" "$secs" ;;
+    0) emit PASS "$app" "${AT_NOTE:--}" "$secs"; qual_row "$app" PASS - "${AT_NOTE:--}" "$secs" ;;
+    2) emit SKIP "$app" "${AT_SKIP_REASON:-needs config}" "$secs"; qual_row "$app" SKIP skip "${AT_SKIP_REASON:-needs config}" "$secs" ;;
+    *) emit FAIL "$app" "${AT_LAST_STAGE:-?}" "$secs"; qual_row "$app" FAIL "${AT_LAST_STAGE:-?}" - "$secs" ;;
   esac
   # Reclaim disk between apps: the just-uninstalled app's images are now unused, and
   # without this a long sweep fills the VM disk — which trips the preflight disk

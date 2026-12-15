@@ -148,6 +148,9 @@ services:
       - HOLA_API_KEY=${HOLA_API_KEY:-}
       # Base domain that deployed apps are exposed under (e.g. gitea.${HOLA_BASE_DOMAIN}).
       - HOLA_BASE_DOMAIN=${HOLA_BASE_DOMAIN:-local.hola}
+      # The bare base domain redirects to https://${HOLA_DOMAIN} (hola#603);
+      # set to `off` to emit no route for it. The name stays reserved either way.
+      - HOLA_ROOT_REDIRECT=${HOLA_ROOT_REDIRECT:-}
       # App network isolation (spec 012): `enforce` (default, blank) gives every
       # app its own network; `legacy` is the host-wide rollback to the shared
       # `hola` network. Re-attach interval for Traefik/channels (ms, 0 = off).

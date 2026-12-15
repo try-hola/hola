@@ -7,7 +7,7 @@
 //
 // Keep this in sync with packages/compose/.env.example (the documented template).
 
-import { combine, isDomain, isEmail, isEmailOrEmpty, isUrlOrEmpty, optionalSecret, required } from './validate';
+import { combine, isDomain, isDomainOrEmpty, isEmail, isEmailOrEmpty, isUrlOrEmpty, optionalSecret, required } from './validate';
 
 export type FieldType = 'text' | 'select' | 'secret' | 'confirm';
 
@@ -75,14 +75,14 @@ export const INSTALL_SCHEMA: InstallField[] = [
   {
     key: 'TRAEFIK_DASHBOARD_DOMAIN',
     type: 'text',
-    prompt: 'Domain for the Traefik dashboard',
+    prompt: 'Domain for the Traefik dashboard (optional — leave blank to not publish it)',
     // F07: the dashboard is Traefik's own api@internal and has no authentication
     // of its own, so install.sh generates a Basic-auth password for it and the
     // server refuses to publish the route without one. Say so here — an operator
     // typing a domain should know they are about to need a credential to use it.
-    help: 'Protected by Basic auth (user: admin); install.sh generates the password into .env',
-    default: (c) => (c.HOLA_BASE_DOMAIN ? `traefik.${c.HOLA_BASE_DOMAIN}` : ''),
-    validate: isDomain,
+    help: 'Opt-in (hola#546). If set, it is protected by Basic auth (user: admin); install.sh generates the password into .env',
+    default: () => '',
+    validate: isDomainOrEmpty,
   },
   {
     key: 'LETSENCRYPT_EMAIL',

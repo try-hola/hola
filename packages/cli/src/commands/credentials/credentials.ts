@@ -5,7 +5,8 @@ import { clackPrompter, PromptCancelled, type Prompter } from '../../install/pro
 import { parseEnv } from '../../install/render-env';
 import type { ConfigMap } from '../../install/schema';
 import { chownGuidance, remoteFailureMessage } from '../../lib/remote-failure';
-import { systemRunner, type Runner } from '../../lib/runner';
+import { systemRunner, type Runner, type RunResult } from '../../lib/runner';
+import { credentialsDir } from '../../lib/saved-credentials';
 import { shq } from '../../lib/shell-quote';
 import { createSpinner, colors } from '../../lib/ui';
 
@@ -16,6 +17,11 @@ export interface CredentialsOptions {
   /** Reveal the akadmin fallback password without prompting (no named admin). */
   showPassword?: boolean;
   json?: boolean;
+  /**
+   * From `--wait <minutes>` (spec 016, #617): how long to wait for the SSO
+   * password-setup link. Default 10; 0 checks once and does not wait.
+   */
+  wait?: number | string;
 }
 
 export interface CredentialsResult {
@@ -26,6 +32,23 @@ export interface CredentialsResult {
   /** The one-time SSO password-setup link, when a named admin is configured. */
   recoveryLink?: string;
   adminEmail?: string;
+  /** The link wait ran out before the link appeared (#617). */
+  linkTimedOut?: boolean;
+}
+
+/** Default bound on the SSO password-setup link wait (#617). */
+export const DEFAULT_LINK_WAIT_MS = 10 * 60_000;
+/** Default bound on each SSH step (#617). */
+export const DEFAULT_STEP_TIMEOUT_MS = 60_000;
+
+/** A remote step that did not finish within its bound (#617). */
+export class StepTimeout extends Error {}
+
+function timeoutMessage(step: string, ms: number, host: string): string {
+  return (
+    `timed out after ${formatElapsed(ms)}: ${step} on ${host}.\n` +
+    `The host may be unreachable or the command may be waiting for input. Resume with: hola credentials --host ${host}`
+  );
 }
 
 const DEFAULT_DIR = '/opt/hola';
@@ -72,9 +95,13 @@ export interface HandoffContext {
   credsDir: string;
   /** Pre-answer the akadmin reveal (the standalone command's --show-password). */
   showPassword?: boolean;
-  /** Poll budget for the recovery link. Default is unbounded (wait until ready). */
+  /** Poll budget for the recovery link (tests). Default: `linkWaitMs / linkIntervalMs`. */
   linkAttempts?: number;
   linkIntervalMs?: number;
+  /** Bound on the link wait; 0 = check once (#617). Default DEFAULT_LINK_WAIT_MS. */
+  linkWaitMs?: number;
+  /** Bound on each SSH step (#617). Default DEFAULT_STEP_TIMEOUT_MS. */
+  stepTimeoutMs?: number;
   /** Injectable delay so tests don't actually wait. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -94,9 +121,13 @@ export async function handoffCredentials(config: ConfigMap, ctx: HandoffContext)
   const wait = ctx.sleep ?? sleep;
   const result: CredentialsResult = { host };
 
-  const ssh = async (title: string, cmd: string) => {
+  const stepTimeoutMs = ctx.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
+  // Every step is printed as it starts and bounded, so nothing hangs silently (#617).
+  const ssh = async (title: string, cmd: string): Promise<RunResult> => {
     out(colors.dim(`==> ${title}`));
-    return runner.ssh(host, cmd);
+    const r = await runner.ssh(host, cmd, { timeoutMs: stepTimeoutMs });
+    if (r.timedOut) throw new StepTimeout(timeoutMessage(title, stepTimeoutMs, host));
+    return r;
   };
 
   // 1) CLI credential: fetch the generated admin API key and save it locally.
@@ -112,6 +143,7 @@ export async function handoffCredentials(config: ConfigMap, ctx: HandoffContext)
     if (apiKey && config.HOLA_DOMAIN) {
       const apiUrl = `https://${config.HOLA_DOMAIN}`;
       const credsPath = path.join(credsDir, `hola-${hostSlug(host)}.env`);
+      await fs.mkdir(credsDir, { recursive: true, mode: 0o700 });
       await fs.writeFile(
         credsPath,
         `# Hola CLI credentials for ${host}. Source this file (or export the vars) to use the CLI.\n` +
@@ -122,7 +154,7 @@ export async function handoffCredentials(config: ConfigMap, ctx: HandoffContext)
       result.credsPath = credsPath;
       result.apiUrl = apiUrl;
       out(`\n${colors.green('✔')} Saved CLI credentials to ${colors.bold(credsPath)} ${colors.dim('(chmod 600)')}.`);
-      out(`  Use them:  ${colors.cyan(`source ${credsPath}`)}   ${colors.dim('# then e.g. hola catalog')}`);
+      out(`  ${colors.dim('hola uses this file automatically when it is the only saved host; otherwise')} ${colors.cyan(`source ${credsPath}`)}`);
     } else {
       out(`\n${colors.yellow('!')} The admin API key was not ready yet (the server may still be starting).`);
       out(`  Re-run ${colors.cyan(`hola credentials --host ${host}`)} in a moment to fetch it.`);
@@ -135,11 +167,12 @@ export async function handoffCredentials(config: ConfigMap, ctx: HandoffContext)
       result.adminEmail = config.HOLA_ADMIN_EMAIL.trim();
       out(`\nWeb dashboard admin: sign in as ${colors.bold(result.adminEmail)} via SSO.`);
       // Surface the escape hatch BEFORE waiting: SSO provisioning (Authentik
-      // migrations + provider setup) can take minutes, so tell the user how to
-      // bail and resume later — then wait indefinitely until the link is logged.
-      out(`  ${colors.dim('SSO provisioning can take several minutes — this will keep waiting.')}`);
+      // migrations + provider setup) can take minutes. The wait is bounded
+      // (#617) and says what it is waiting for and how to resume.
+      const waitMs = ctx.linkWaitMs ?? DEFAULT_LINK_WAIT_MS;
+      out(colors.dim(`==> Wait for the SSO password-setup link in the server log${waitMs > 0 ? ` (up to ${formatElapsed(waitMs)})` : ' (one check)'}`));
       out(`  ${colors.dim('Press Ctrl-C to stop; resume anytime with')} ${colors.cyan(`hola credentials --host ${host}`)}`);
-      const { link, failed } = await pollRecoveryLink(ctx, wait);
+      const { link, failed, timedOut } = await pollRecoveryLink(ctx, wait);
       if (link) {
         result.recoveryLink = link;
         out(`  ${colors.green('Open this one-time link to set your password:')}`);
@@ -150,9 +183,11 @@ export async function handoffCredentials(config: ConfigMap, ctx: HandoffContext)
         out(`  ${colors.yellow('!')} Authentik could not provision the password-setup link.`);
         out(`  Sign in as akadmin instead:  ${colors.cyan(`hola credentials --host ${host} --show-password`)}`);
       } else {
-        // Only reachable when a finite poll budget is injected (tests). In normal
-        // use the poll waits until the link appears or the server reports failure.
-        out(`  ${colors.yellow('!')} Not ready yet — resume with ${colors.cyan(`hola credentials --host ${host}`)}.`);
+        result.linkTimedOut = true;
+        out(
+          `  ${colors.yellow('!')} ${timedOut ? `Timed out after ${formatElapsed(waitMs)} waiting for the SSO password-setup link.` : 'The SSO password-setup link is not ready yet.'}` +
+            ` Resume with: ${colors.cyan(`hola credentials --host ${host}`)}`,
+        );
       }
     } else {
       // akadmin fallback → reveal the password only on explicit opt-in.
@@ -202,10 +237,13 @@ export function formatElapsed(ms: number): string {
 async function pollRecoveryLink(
   ctx: HandoffContext,
   wait: (ms: number) => Promise<void>,
-): Promise<{ link?: string; failed?: boolean }> {
+): Promise<{ link?: string; failed?: boolean; timedOut?: boolean }> {
   const { host, composeDir, runner } = ctx;
-  const maxAttempts = ctx.linkAttempts ?? Infinity; // default: never give up
   const intervalMs = ctx.linkIntervalMs ?? 3000;
+  const waitMs = ctx.linkWaitMs ?? DEFAULT_LINK_WAIT_MS;
+  // Bounded (#617): at least one check, then as many as fit in the wait.
+  const maxAttempts = ctx.linkAttempts ?? Math.max(1, Math.floor(waitMs / intervalMs) + 1);
+  const stepTimeoutMs = ctx.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
   // One read of the server log per poll. The server logs structured JSON, so the
   // marker and the link sit on the SAME physical line ("…setup ===\\n<url>"); a
   // naive "line after the marker" grep misses it. Match the marker line + the one
@@ -218,7 +256,12 @@ async function pollRecoveryLink(
   const spin = createSpinner('Waiting for SSO provisioning to finish…');
   let elapsedMs = 0;
   for (let i = 0; i < maxAttempts; i++) {
-    const out = (await runner.ssh(host, grab)).stdout;
+    const r = await runner.ssh(host, grab, { timeoutMs: stepTimeoutMs });
+    if (r.timedOut) {
+      spin.fail('Reading the server log timed out.');
+      throw new StepTimeout(timeoutMessage('Read the server log for the password-setup link', stepTimeoutMs, host));
+    }
+    const out = r.stdout;
     const link = out.split('\n').map((l) => l.trim()).find((l) => /^https?:\/\//.test(l));
     if (link) {
       spin.succeed('Password-setup link is ready.');
@@ -233,7 +276,7 @@ async function pollRecoveryLink(
     if (i < maxAttempts - 1) await wait(intervalMs);
   }
   spin.fail('Password-setup link not available yet.');
-  return {};
+  return { timedOut: maxAttempts > 1 };
 }
 
 /**
@@ -243,7 +286,14 @@ async function pollRecoveryLink(
  */
 export async function runCredentials(
   opts: CredentialsOptions,
-  injected?: { prompter?: Prompter; runner?: Runner; credsDir?: string; sleep?: (ms: number) => Promise<void> },
+  injected?: {
+    prompter?: Prompter;
+    runner?: Runner;
+    credsDir?: string;
+    sleep?: (ms: number) => Promise<void>;
+    linkIntervalMs?: number;
+    stepTimeoutMs?: number;
+  },
 ): Promise<CredentialsResult | undefined> {
   const prompter = injected?.prompter ?? clackPrompter();
   const runner = injected?.runner ?? systemRunner();
@@ -254,8 +304,17 @@ export async function runCredentials(
   try {
     if (!host) throw new CredentialsAbort('--host user@vm is required.');
 
-    // Read the host's .env to recover the deployment config.
-    const read = await runner.ssh(host, buildReadEnvCommand(composeDir));
+    const waitMinutes = opts.wait === undefined || opts.wait === '' ? undefined : Number(opts.wait);
+    if (waitMinutes !== undefined && (!Number.isFinite(waitMinutes) || waitMinutes < 0)) {
+      throw new CredentialsAbort(`--wait must be a number of minutes (0 or more), got '${opts.wait}'.`);
+    }
+    const stepTimeoutMs = injected?.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
+
+    // Read the host's .env to recover the deployment config. Printed before it
+    // starts and bounded, like every other step (#617).
+    out(colors.dim(`==> Read install config (${composeDir}/.env on ${host})`));
+    const read = await runner.ssh(host, buildReadEnvCommand(composeDir), { timeoutMs: stepTimeoutMs });
+    if (read.timedOut) throw new StepTimeout(timeoutMessage('Read install config', stepTimeoutMs, host));
     if (read.code === ENV_UNREADABLE_EXIT) {
       const who = parseUnreadable(read.stderr);
       throw new CredentialsAbort(
@@ -281,15 +340,20 @@ export async function runCredentials(
       runner,
       prompter,
       out,
-      credsDir: injected?.credsDir ?? process.cwd(),
+      credsDir: injected?.credsDir ?? credentialsDir(),
       showPassword: opts.showPassword,
       sleep: injected?.sleep,
+      linkWaitMs: waitMinutes === undefined ? undefined : waitMinutes * 60_000,
+      linkIntervalMs: injected?.linkIntervalMs,
+      stepTimeoutMs,
     });
 
     if (opts.json) console.log(JSON.stringify(result, null, 2));
+    // The link never appeared within the wait: not a success (#617).
+    if (result.linkTimedOut) process.exitCode = 1;
     return result;
   } catch (err) {
-    if (err instanceof CredentialsAbort || err instanceof PromptCancelled) {
+    if (err instanceof CredentialsAbort || err instanceof PromptCancelled || err instanceof StepTimeout) {
       console.error(err.message);
       process.exitCode = 1;
       return undefined;

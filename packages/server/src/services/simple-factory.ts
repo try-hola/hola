@@ -33,6 +33,9 @@ import { RealDeploymentService, MockDeploymentService, type DeploymentService } 
 import { RealAuthentikProvisionerService, MockProvisionerService, NoneProvisionerService, type ProvisionerService } from './core/provisioner';
 import { RealTailscaleIngressService, MockTailscaleIngressService, type TailscaleIngressService } from './core/tailscale-ingress';
 import { authConfig } from '../config/auth';
+import { resolveOidcConfig } from '../config/oidc';
+import { createRealDiagnosticsService, MockDiagnosticsService, type DiagnosticsService } from './core/diagnostics';
+import { rootRedirectHost } from './core/routing';
 
 /**
  * Service collection interface
@@ -64,6 +67,8 @@ export interface Services {
   /** Drives the opt-in private-ingress companion (spec 010). */
   tailscaleIngress: TailscaleIngressService;
   deployments: DeploymentService;
+  /** Measured diagnostics for `hola doctor` and the operations overview (spec 016). */
+  diagnostics: DiagnosticsService;
 }
 
 /**
@@ -111,6 +116,7 @@ export function createServices(env: ServiceEnvironment): Services {
       provisioner: new MockProvisionerService(),
       tailscaleIngress: new MockTailscaleIngressService(),
       deployments: new MockDeploymentService(jobs),
+      diagnostics: new MockDiagnosticsService(),
     };
   }
 
@@ -183,6 +189,7 @@ export function createServices(env: ServiceEnvironment): Services {
       provisioner,
       tailscaleIngress,
       deployments,
+      diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }),
     };
   }
 
@@ -272,7 +279,26 @@ export function createServices(env: ServiceEnvironment): Services {
     provisioner,
     tailscaleIngress,
     deployments,
+    diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }),
   };
+}
+
+function realDiagnostics(s: Pick<Services, 'systemMonitoring' | 'catalog' | 'jobs' | 'deployments' | 'routing'>): DiagnosticsService {
+  return createRealDiagnosticsService(
+    {
+      systemMonitoring: s.systemMonitoring,
+      catalog: s.catalog,
+      jobs: s.jobs,
+      deployments: s.deployments,
+      routedHosts: async () => Object.values(await s.routing.getRoutingMap()).map(r => ({ deploymentId: r.deploymentId, host: r.host })),
+    },
+    {
+      authMode: authConfig.mode,
+      authentikUrl: authConfig.authentikUrl,
+      oidcIssuer: () => resolveOidcConfig().issuer,
+      rootRedirect: Boolean(rootRedirectHost()),
+    },
+  );
 }
 
 /**
