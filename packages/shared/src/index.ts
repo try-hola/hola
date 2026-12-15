@@ -1030,6 +1030,53 @@ export type GetSummaryResponse = {
  */
 export type CatalogSourceTrust = 'verified' | 'custom';
 
+/**
+ * Which trust root judged a bundle's signature (spec 013):
+ *   - `official`  the built-in root of the official `hola` catalog — the
+ *                 try-hola/apps publishing workflow's keyless identity.
+ *   - `operator`  the operator's `HOLA_SIGNATURE_TRUST_*` configuration.
+ *   - `none`      no trust root applies to this source; nothing was checked.
+ */
+export type TrustSource = 'official' | 'operator' | 'none';
+
+/** F05 three-state verdict. `verified` is the ONLY state that means "signed by a trusted identity". */
+export type BundleSignatureStatus = 'verified' | 'unsigned' | 'unverifiable';
+
+/**
+ * A bundle's signature verdict plus its provenance (spec 013), carried from the
+ * bundle pull through the draft onto the deployment's release record.
+ */
+export type BundleSignatureRecord = {
+  status: BundleSignatureStatus;
+  /** Why — always present, plain language (never claims more than `status`). */
+  reason: string;
+  /** Pinned digest the verdict is about (`sha256:…`), when known. */
+  digest?: string;
+  trustSource: TrustSource;
+  /** Fingerprint of the trust root that judged it; server-internal, never served by the API. */
+  trustFingerprint?: string;
+  /** Human description of that trust root (identity/issuer or key path). */
+  trustDescription?: string;
+  /** Policy in force when judged (`none` means verification was not attempted). */
+  policy: 'none' | 'optional' | 'required';
+  /** True when a persisted verified verdict was reused for an unchanged digest + trust root. */
+  fromCache: boolean;
+  checkedAt: string;
+};
+
+/**
+ * The verdict as served on a deployment (spec 013): the record of the ACTIVE
+ * release minus the internal fingerprint, plus `trustChanged` when the trust
+ * root that would apply now differs from the one recorded. `not-recorded` is a
+ * release created before verdicts were recorded.
+ */
+export type DeploymentSignature =
+  | (Omit<BundleSignatureRecord, 'trustFingerprint'> & { trustChanged: boolean })
+  | { status: 'not-recorded' };
+
+/** Trust root that applies to a catalog source's bundles (spec 013). */
+export type CatalogSourceSignatureTrust = { source: TrustSource; description: string };
+
 export type CatalogApp = {
   id: string;
   name: string;
@@ -1145,6 +1192,8 @@ export type CatalogSourceRecord = {
   allowRegistries?: string[];
   trust: CatalogSourceTrust;
   enabled: boolean;
+  /** Which signature trust root applies to this source's bundles (spec 013); derived, read-only. */
+  signatureTrust?: CatalogSourceSignatureTrust;
 };
 
 export type AddCatalogSourceRequest = {
@@ -1462,6 +1511,8 @@ export type GetCatalogAppVersionDetailResponse = {
   // persist a real version rather than an unknown one — which is what drives the
   // installed-version display and per-app update detection.
   version: string;
+  // Signature verdict of the pulled bundle (spec 013), carried into the draft.
+  bundleSignature?: BundleSignatureRecord;
   defaultEnv: AppEnvVar[];
   defaults: DraftDefaults;
   // The bundle's compose.yaml, used to seed a catalog-created draft's
@@ -1733,6 +1784,9 @@ export type Draft = {
   draftId: string;
   appId: string;
   version?: string;
+  // Signature verdict of the bundle this draft was created from (spec 013);
+  // finalize copies it onto the manifest, and the release records it.
+  bundleSignature?: BundleSignatureRecord;
   // Catalog source id this draft's app came from (defaults to `hola`). Carried
   // through finalize so the deployment record knows which source to check for
   // updates and, with `credentialRef`, how to authenticate the runtime image pull.
@@ -1919,6 +1973,8 @@ export type DeploymentListItem = {
   // projected from the record written at create time. Absent means
   // single-instance.
   multiInstance?: boolean;
+  // Signature verdict of the active release (spec 013).
+  signature?: DeploymentSignature;
   resources?: { cpu: string; memory: string };
   ports: string[];
   lastUpdated: string;
@@ -1981,6 +2037,8 @@ export type DeploymentDetail = {
   // projected from the record written at create time. Absent means
   // single-instance.
   multiInstance?: boolean;
+  // Signature verdict of the active release (spec 013).
+  signature?: DeploymentSignature;
   // Restore-on-install (spec 007), projected from the stored record — see
   // EnhancedDeploymentDetail below for the full field-by-field description.
   // All optional; a record written before this feature reads them as
@@ -2518,6 +2576,9 @@ export type Release = {
   images: Array<{ name: string; tag: string; digest?: string }>;
   ports: Array<{ host?: number; container: number; protocol: 'tcp' | 'udp'; purpose?: string }>;
   filesChecksums: Record<string, string>; // path -> sha256
+  // Bundle signature verdict recorded when this release was created (spec 013).
+  // Absent on releases created before verdicts were recorded.
+  signature?: BundleSignatureRecord;
   healthCheck?: {
     type: 'http' | 'tcp' | 'none';
     endpoint?: string;

@@ -80,6 +80,7 @@ import { getServices, resetServices } from './services/simple-factory';
 import { coreRoutesFromEnv, traefikDashboardStatus } from './services/core/routing';
 import { parsePreflightIntent } from './services/core/validation';
 import { mergeUpgradeAppEnv } from './services/core/upgrade-env';
+import { sourceSignatureTrust } from './services/core/signature-surface';
 import { resolveUpgradeTargetFresh } from './services/core/upgrade-target';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
 
@@ -769,7 +770,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
   // be removed.
   if (pathname === API.catalogSources.base && req.method === 'GET') {
     try {
-      const items = await getServices().catalogSources.list();
+      const items = (await getServices().catalogSources.list()).map((record) => ({
+        ...record,
+        // Spec 013: which signature trust root applies to this source's bundles.
+        signatureTrust: sourceSignatureTrust(record.id),
+      }));
       return json({ items } satisfies ListCatalogSourcesResponse);
     } catch (error) {
       logger.error('Failed to list catalog sources', error as Error);

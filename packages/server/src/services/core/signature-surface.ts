@@ -1,0 +1,79 @@
+/**
+ * Spec 013 — how a recorded bundle-signature verdict is served.
+ *
+ * The verdict belongs to the RELEASE it was recorded on (install/promote); the
+ * deployment surfaces show the active release's. Serving adds one computed
+ * fact, `trustChanged`: the trust root that would judge this bundle today is
+ * not the one that judged it then (rotated operator identity, operator trust
+ * added or removed, a new official root). The fingerprint itself is never
+ * served.
+ */
+
+import type {
+  BundleSignatureRecord,
+  CatalogSourceSignatureTrust,
+  DeploymentSignature,
+} from '@hola/shared';
+import { catalogConfig, type SignatureTrust } from '../../config/catalog';
+import { OFFICIAL_SOURCE_ID, OFFICIAL_TRUST, type OfficialTrust } from '../../config/official-trust';
+import { describeTrust, isTrustConfigured, trustFingerprint } from './bundle-signature';
+
+/** The trust configuration in force now. Injectable for tests. */
+export interface CurrentTrust {
+  envTrust: SignatureTrust;
+  official?: OfficialTrust;
+}
+
+export function currentTrust(): CurrentTrust {
+  return { envTrust: catalogConfig.signatureTrust, official: OFFICIAL_TRUST };
+}
+
+function officialFingerprints(official: OfficialTrust): Set<string> {
+  return new Set([
+    trustFingerprint({ identity: official.stableIdentity, issuer: official.issuer }),
+    trustFingerprint({ identityRegexp: official.prereleaseIdentityRegexp, issuer: official.issuer }),
+  ]);
+}
+
+/** Would the trust root that judged `record` judge it the same way today? */
+export function trustChangedSince(record: BundleSignatureRecord, now: CurrentTrust): boolean {
+  switch (record.trustSource) {
+    case 'official':
+      return !now.official || !record.trustFingerprint || !officialFingerprints(now.official).has(record.trustFingerprint);
+    case 'operator':
+      return !isTrustConfigured(now.envTrust) || trustFingerprint(now.envTrust) !== record.trustFingerprint;
+    case 'none':
+      // Nothing judged it; trust has changed if the operator has since configured some.
+      return record.policy !== 'none' && isTrustConfigured(now.envTrust);
+  }
+}
+
+/** The API shape for a release's recorded verdict (or `not-recorded`). */
+export function toDeploymentSignature(
+  record: BundleSignatureRecord | undefined,
+  now: CurrentTrust = currentTrust(),
+): DeploymentSignature {
+  if (!record) return { status: 'not-recorded' };
+  const { trustFingerprint: _fp, ...served } = record;
+  void _fp;
+  return { ...served, trustChanged: trustChangedSince(record, now) };
+}
+
+/** Which trust root applies to a catalog source's bundles (catalog-source surface). */
+export function sourceSignatureTrust(sourceId: string, now: CurrentTrust = currentTrust()): CatalogSourceSignatureTrust {
+  if (sourceId === OFFICIAL_SOURCE_ID && now.official) {
+    return {
+      source: 'official',
+      description:
+        `Official catalog: bundles under ${now.official.namespace} must be signed by ${now.official.stableIdentity} ` +
+        `(pre-releases: identity matching ${now.official.prereleaseIdentityRegexp}), issued by ${now.official.issuer}.`,
+    };
+  }
+  if (isTrustConfigured(now.envTrust)) {
+    return { source: 'operator', description: `Operator-configured trust root: ${describeTrust(now.envTrust)}.` };
+  }
+  return {
+    source: 'none',
+    description: 'No trust root applies to this source, so its bundles cannot be verified (set HOLA_SIGNATURE_TRUST_*).',
+  };
+}

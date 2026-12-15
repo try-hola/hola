@@ -4,6 +4,12 @@ import { dirname, join } from 'node:path';
 
 import { isNewerVersion } from '@hola/shared';
 
+import {
+  enforceReleasePolicy,
+  realReleaseVerifier,
+  verifyAsset,
+  type ReleaseVerifier,
+} from '../../lib/release-verify';
 import { colors } from '../../lib/ui';
 
 /**
@@ -31,6 +37,11 @@ export interface SelfUpdateEnv {
   spawn: (cmd: string, args: string[], env: NodeJS.ProcessEnv) => Promise<number>;
   exit: (code: number) => never;
   out: (msg: string) => void;
+  /**
+   * Release verifier (spec 013). Defaults to the real in-process Sigstore
+   * verifier; tests inject a mock.
+   */
+  verifyRelease?: ReleaseVerifier;
 }
 
 export interface SelfUpdateArgs {
@@ -38,6 +49,8 @@ export interface SelfUpdateArgs {
   latestVersion: string;
   currentVersion: string;
   dryRun?: boolean;
+  /** Explicit per-invocation opt-in to install an unsigned/unverifiable release. */
+  allowUnverified?: boolean;
 }
 
 /** Release asset name for a platform/arch, or null if unsupported (mirrors cli-install.sh). */
@@ -73,7 +86,7 @@ export async function selfUpdateCli(args: SelfUpdateArgs, env: SelfUpdateEnv): P
   const binPath = env.execPath;
   env.out(colors.dim(`==> Upgrade CLI ${currentVersion} → ${latestVersion}`));
   if (dryRun) {
-    env.out(`  would download ${asset} and replace ${binPath}`);
+    env.out(`  would download ${asset}, verify it against the signed SHA256SUMS of cli-v${latestVersion}, and replace ${binPath}`);
     return 'skipped';
   }
 
@@ -100,6 +113,15 @@ export async function selfUpdateCli(args: SelfUpdateArgs, env: SelfUpdateEnv): P
   if (bytes.length < 1_000_000) {
     throw new Error(`Downloaded CLI looks corrupt (${bytes.length} bytes) from ${url}`);
   }
+
+  // Spec 013: the binary must match the signed SHA256SUMS of its release before
+  // it is written next to (let alone renamed over) the running CLI.
+  const verifier = env.verifyRelease ?? realReleaseVerifier;
+  const listed = await verifier({ version: latestVersion, repoBase: releaseBase(repo), fetchImpl: env.fetchImpl, env: env.baseEnv });
+  const verdict = verifyAsset(listed, asset, bytes);
+  const { warning } = enforceReleasePolicy(verdict, `the CLI self-update to ${latestVersion}`, args.allowUnverified === true);
+  if (warning) env.out(colors.yellow(warning));
+  else env.out(colors.dim(`  verified: ${verdict.reason}`));
 
   const tmp = join(dir, `.hola-update-${latestVersion}.tmp`);
   try {

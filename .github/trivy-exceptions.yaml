@@ -1,0 +1,15 @@
+# Reviewed exceptions to the image-scan gate (spec 013; policy: docs/DEPENDENCY_AUDIT.md,
+# "Container images"). Read by .github/workflows/cli-release.yml and image-scan.yml.
+#
+# The gate fails on any FIXABLE CRITICAL finding in the server or web image that is not
+# listed here. An entry is added only in a reviewed pull request and MUST carry:
+#   - id:          the advisory id (CVE-/GHSA-)
+#   - statement:   why it does not apply or cannot be fixed yet, and the owner
+#   - expired_at:  a review date at most 90 days out; Trivy stops honouring the entry then
+#   - paths/purls: (optional) narrow it to the affected package
+# Example (do not uncomment without review):
+#   vulnerabilities:
+#     - id: CVE-0000-00000
+#       statement: "Unreachable: the vulnerable code path needs X, which hola never calls. Owner: @maintainer"
+#       expired_at: 2027-03-01
+vulnerabilities: []

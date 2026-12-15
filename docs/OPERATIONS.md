@@ -204,20 +204,26 @@ hola install <appId>
 
 #### Bundle signature verification
 
-**Read this first: no bundle Hola ships with is signed.** The official
-`try-hola/apps` catalog does not sign its OCI bundles, so there is nothing for
-signature verification to check, and **no bundle should be understood as
-cryptographically verified today.** What the allowlist above gives you is a
-typo-squat guard plus registry TLS and GHCR's own integrity — not publisher
-authentication. (The catalog-source badge in Settings reads **first-party** for
-Hola's own catalog for the same reason: the underlying value is the word
-`verified`, but it is a provenance label with no bearing on signatures, and a
-green "verified" badge next to a catalog invited exactly the wrong reading.)
+**Where things stand.** Since spec 013 the official `try-hola/apps` catalog signs every
+bundle it publishes (keyless Sigstore, from its `build-and-publish` workflow), and the
+server carries the **official trust root built in** for Hola's own catalog source. Until
+the catalog's first signed publish and backfill (see
+[`docs/release/ARTIFACT_TRUST.md`](release/ARTIFACT_TRUST.md#release-order-first-signed-catalog-and-compatible-server)),
+existing bundles carry no signature and report **`unsigned`** — honestly, and without
+blocking under the default policy. What the allowlist above gives you on its own is a
+typo-squat guard plus registry TLS and GHCR's own integrity, not publisher
+authentication. (The catalog-source badge in Settings reads **first-party** for Hola's own
+catalog: the underlying value is the word `verified`, but it is a provenance label with no
+bearing on signatures. The source's Settings entry states its signature trust root
+separately.)
 
-Until [#527](https://github.com/try-hola/hola/issues/527) lands (the catalog
-publishing cosign signatures), the platform's job is to say so honestly rather
-than to imply a guarantee it cannot make. Before F05 it did the opposite:
-`verifySignature` ran `cosign version` and reported every bundle verified.
+**Which trust root applies** depends on where the bundle came from, and the verdict
+records it (`official`, `operator` or `none`):
+
+| Source | Trust root |
+| --- | --- |
+| Hola's own catalog (`hola`, refs under `ghcr.io/try-hola/`) | **Built in** (`official`): a stable version must be signed by `https://github.com/try-hola/apps/.github/workflows/build-and-publish.yml@refs/heads/main`; a pre-release version may also come from a same-repo pull request (an anchored pattern, never accepted for a stable version). Issuer `https://token.actions.githubusercontent.com`. Operator settings cannot replace or weaken it. |
+| A custom catalog source, or `hola install <ociRef>` | Only what you configure with `HOLA_SIGNATURE_TRUST_*` (`operator`). Without it: **no** trust root (`none`), so the verdict is `unverifiable`. |
 
 `HOLA_SIGNATURE_POLICY` decides what the host does with the verdict:
 
@@ -245,19 +251,34 @@ checked" — and that conflation was the bug:
 - **`unverifiable`** — unknown: no trust root configured, no digest resolvable,
   cosign missing, registry unreachable. Never treated as success.
 
-**Configuring a trust root.** There is deliberately no default — a built-in key
-or identity would look like verification while proving nothing about who signed.
-Set **either** key-based **or** keyless trust, never both:
+**Configuring a trust root for custom sources.** There is deliberately no default for
+anything but Hola's own catalog: a built-in key or identity for an arbitrary publisher
+would look like verification while proving nothing about who signed. Set **either**
+key-based **or** keyless trust, never both:
 
 ```bash
 # key-based
 HOLA_SIGNATURE_TRUST_KEY=/etc/hola/cosign.pub
 
 # keyless (Sigstore); an identity with no issuer is not a trust root, so both
-# are required
-HOLA_SIGNATURE_TRUST_IDENTITY=https://github.com/try-hola/apps/.github/workflows/release.yml@refs/heads/main
+# are required. Use the exact identity...
+HOLA_SIGNATURE_TRUST_IDENTITY=https://github.com/acme/catalog/.github/workflows/publish.yml@refs/heads/main
 HOLA_SIGNATURE_TRUST_ISSUER=https://token.actions.githubusercontent.com
+# ...or, instead of the exact identity, an ANCHORED pattern (must start with ^ and end
+# with $, with any | inside a group, since ^a|b$ anchors each side at one end only;
+# setting both IDENTITY and IDENTITY_REGEXP is a configuration error):
+# HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP=^https://github\.com/acme/catalog/\.github/workflows/publish\.yml@refs/heads/main$
 ```
+
+**Seeing the verdict.** The verdict is recorded on the release when an app is installed or
+updated, so it follows rollbacks: the deployment detail API (`signature`), the dashboard's
+deployment page (a badge: **Signature verified**, **Not signed by a trusted identity**, or
+**Signature not checked** for `unverifiable`, shown neutrally because it means "unknown",
+never "tampered"), and the CLI (`hola show <id>`, and the TRUST column of
+`hola deployments`: `verified` / `unsigned` / `unchecked`, with `*` for a trust change). Each records which trust
+root produced it, whether it came from the cached verdict, and is marked **trust changed
+since recorded** when the trust root in force now differs from the one that produced it.
+Releases installed before this version read `not-recorded` (**Signature not recorded**).
 
 Verification provenance is stamped beside the bundle in the cache
 (`.signature-verdict.json`, alongside the existing `.oras-digest` marker). Only
@@ -267,16 +288,18 @@ re-pointing `HOLA_SIGNATURE_TRUST_*`, rotating the key file in place, or a
 same-tag republish all force re-evaluation. A negative verdict is never
 persisted, so it can never go stale into a false refusal.
 
-**What `required` costs you today.** It needs all three of a signed catalog, a
-configured trust root, and cosign in the server image — and the stock image
-deliberately ships without cosign (see `packages/server/Dockerfile`). Setting
-`required` now therefore stops every new install, with an error naming the
-missing piece; already-installed apps keep running and stay manageable. That is
-the intended fail-closed behaviour, not a bug. The server does **not** refuse to
-start on it: the setting only affects bundle pulls, and taking the host down
-would also remove start/stop/logs/backup for apps you already run. An
-unsatisfiable configuration is instead logged at `error` on startup, reported by
-the bundle service's health check, and repeated in every install it blocks.
+**What `required` costs you.** It needs a signed bundle, a trust root that covers the
+bundle's source, and cosign — which the server image now ships (v3.1.6, the version CI
+signs with, checksum-verified at build time). For Hola's own catalog the first two arrive
+with the catalog's first signed publish; for a custom source you also configure the trust
+root. Until then `required` stops new installs with an error naming the missing piece;
+already-installed apps keep running and stay manageable. That is the intended fail-closed
+behaviour, not a bug. The server does **not** refuse to start on it: the setting only
+affects bundle pulls, and taking the host down would also remove
+start/stop/logs/backup for apps you already run. An unsatisfiable configuration is instead
+logged at `error` on startup, reported by the bundle service's health check, and repeated
+in every install it blocks. Keyless verification needs to reach Sigstore (TUF and Rekor);
+offline, the verdict is `unverifiable`.
 
 An unrecognised `HOLA_SIGNATURE_POLICY` value (a typo like `requird`) resolves
 to **`required`**, not to the default — it used to be cast blindly and behave as

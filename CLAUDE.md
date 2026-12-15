@@ -292,7 +292,24 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   'custom'` is a provenance label ("Hola's own catalog") that predates any
   signature work, so the dashboard now renders it as **first-party** (wire value
   unchanged). Catalog signing is #527; surfacing the verdict beyond the server
-  log is #528.
+  log is #528. **Spec 013 supersedes two points above:** the official `hola` source
+  now has a built-in trust root (`config/official-trust.ts`; custom sources still
+  get none), and the server image now ships cosign v3.1.6, checksum-verified.
+- **Release and catalog artifacts are signed and verified (spec 013).** Keyless
+  Sigstore, issuer `https://token.actions.githubusercontent.com`; identities are
+  defined once (`packages/cli/src/lib/trust/identities.ts`,
+  `packages/server/src/config/official-trust.ts`) and quoted in
+  `docs/release/ARTIFACT_TRUST.md` — change them there together. The CLI verifies the
+  signed `SHA256SUMS` in-process against an embedded Sigstore root before it renames,
+  re-execs or extracts anything: `required` by default, `failed` (checksum, signature,
+  identity) is never overridable, `--allow-unverified` is a per-invocation flag only
+  (never an env var). Versions are immutable: the release workflow refuses an existing
+  image tag or a release with assets (never `--clobber`), `:latest` moves only for a
+  stable version, and the apps push script refuses different bytes under an existing
+  version. The bundle verdict is recorded on the RELEASE (so it follows rollback) and
+  served as `signature` with `trustChanged`; never render `unverifiable` as a failure
+  nor say "verified" for anything but `verified`. Workflows stay SHA-pinned with a
+  read-only default token (`workflow-hardening.test.ts`).
 - **Destructive transitions prove they are safe, and one deployment runs one
   operation at a time (F09 + F10).** These are one fix, not two. F09's gaps were
   each a destructive step taken without the proof it needed: the data-aware
@@ -842,5 +859,5 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/015-compat-ingress-tailscale/plan.md`
+`specs/013-artifact-trust-publishing/plan.md`
 <!-- SPECKIT END -->

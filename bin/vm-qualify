@@ -5,8 +5,13 @@
 #
 # Usage: bin/vm-qualify --candidate cli-vX.Y.Z[-rc.N] [--from cli-vA.B.C]
 #                       [--phase fresh|update|all] [--also-from-prerelease]
-#                       [--app vaultwarden] [--keep-on-fail]
+#                       [--app vaultwarden] [--keep-on-fail] [--allow-unverified]
 #                       [--report PATH] [--dry-run] [-h]
+#
+# --allow-unverified passes the CLI's explicit opt-in (spec 013) to the candidate's
+# bootstrap and update, for qualifying a candidate published before release signing.
+# Without it the working-tree CLI refuses an unsigned candidate. It is never passed to
+# the previous release's own CLI (which predates verification).
 #
 # Two phases, each on its OWN fresh Authentik-mode VM:
 #   fresh   create -> ssh -> bootstrap (the candidate) -> core stack health -> Authentik
@@ -109,7 +114,7 @@ q_abort_after() {
 
 # --- args ---------------------------------------------------------------------
 CANDIDATE=""; FROM_REF="cli-v0.10.0"; PHASE="all"; ALSO_PRE=0; APP="vaultwarden"; KEEP_ON_FAIL=0
-REPORT=""; PRERELEASE_FROM=""
+REPORT=""; PRERELEASE_FROM=""; ALLOW_UNVERIFIED=0
 is_dry() { [[ "${DRY_RUN:-0}" == "1" ]]; }
 
 usage() { grep -E '^# ' "$BIN_DIR/vm-qualify" | sed -n '2,40p' | sed 's/^# \{0,1\}//'; }
@@ -124,6 +129,7 @@ parse_args() {
       --prerelease-from) PRERELEASE_FROM=${2:?}; shift 2 ;;
       --app) APP=${2:?--app needs a value}; shift 2 ;;
       --keep-on-fail) KEEP_ON_FAIL=1; shift ;;
+      --allow-unverified) ALLOW_UNVERIFIED=1; shift ;;
       --report) REPORT=${2:?--report needs a value}; shift 2 ;;
       --dry-run) DRY_RUN=1; export DRY_RUN; shift ;;
       -h|--help) usage; return 9 ;;
@@ -199,11 +205,16 @@ q_wait_http() {
 # bootstrap <cli-command...> — runs one bootstrap, log to $1.
 q_bootstrap_with() {
   local logfile=$1 ref=$2; shift 2
-  timeout "$BOOTSTRAP_TIMEOUT" "$@" bootstrap --host "$ALIAS" --env-file "$HOLA_ENV_OUT" --ref "$ref" > "$logfile" 2>&1 \
+  timeout "$BOOTSTRAP_TIMEOUT" "$@" bootstrap --host "$ALIAS" --env-file "$HOLA_ENV_OUT" --ref "$ref" ${Q_BOOT_EXTRA:-} > "$logfile" 2>&1 \
     || { Q_REASON="hola bootstrap --ref $ref failed (see ${logfile#"$ROOT_DIR"/})"; return 1; }
 }
+# Spec 013: the working-tree CLI verifies the candidate release's signed SHA256SUMS.
+# --allow-unverified passes the CLI's explicit opt-in, for qualifying a candidate
+# published before release signing (never for the previous release's own CLI).
+q_cand_extra() { [[ "$ALLOW_UNVERIFIED" == 1 ]] && printf '%s' '--allow-unverified'; return 0; }
 q_bootstrap_candidate() {
-  if is_dry; then log "DRY_RUN: hola bootstrap --host $ALIAS --env-file $HOLA_ENV_OUT --ref $CANDIDATE"; return 0; fi
+  if is_dry; then log "DRY_RUN: hola bootstrap --host $ALIAS --env-file $HOLA_ENV_OUT --ref $CANDIDATE $(q_cand_extra)"; return 0; fi
+  local Q_BOOT_EXTRA; Q_BOOT_EXTRA=$(q_cand_extra)
   q_bootstrap_with "$LOG_DIR/$1/bootstrap.log" "$CANDIDATE" \
     env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 bun --cwd "$ROOT_DIR/packages/cli" src/index.ts
 }
@@ -438,9 +449,10 @@ q_seed_sentinels() {
   UP_DEP_ID=$AT_DEPLOY_ID
 }
 q_update() {
-  if is_dry; then log "DRY_RUN: hola update --host $ALIAS --ref $CANDIDATE --no-self-update --keep-auth-mode"; return 0; fi
+  if is_dry; then log "DRY_RUN: hola update --host $ALIAS --ref $CANDIDATE --no-self-update --keep-auth-mode $(q_cand_extra)"; return 0; fi
+  # shellcheck disable=SC2046 # q_cand_extra is one flag or nothing
   timeout "$BOOTSTRAP_TIMEOUT" env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 \
-    bun --cwd "$ROOT_DIR/packages/cli" src/index.ts update --host "$ALIAS" --ref "$CANDIDATE" --no-self-update --keep-auth-mode \
+    bun --cwd "$ROOT_DIR/packages/cli" src/index.ts update --host "$ALIAS" --ref "$CANDIDATE" --no-self-update --keep-auth-mode $(q_cand_extra) \
     > "$LOG_DIR/$UPD_DIR/update.log" 2>&1 || { Q_REASON="hola update --ref $CANDIDATE failed (see logs/vm-qualify/$UPD_DIR/update.log)"; return 1; }
 }
 # q_ensure_secret_keys < install.sh — the keys the installer fills via ensure_secret, one

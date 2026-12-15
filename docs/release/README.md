@@ -61,12 +61,33 @@ bun run --cwd packages/release governance check --repo try-hola/hola --out docs/
 A read-only measurement (every GitHub call is a GET) of branch protection, required
 checks and reviews, force-push protection, secret scanning, push protection, Dependabot
 alerts, private vulnerability reporting, and the community files (CODEOWNERS,
-SECURITY.md, CONTRIBUTING.md, code of conduct, dependency-update config). Each control
+SECURITY.md, CONTRIBUTING.md, code of conduct, dependency-update config), plus two
+supply-chain controls from spec 013: every workflow action pinned to a commit SHA
+(`actions-pinned`) and a read-only default workflow token (`default-token-read-only`). Each control
 comes back `present`, `absent` or `unverifiable` (for example, a 403 the token cannot
 see through). It changes nothing in either repository. It needs `gh` authenticated with
 read access to the repository settings; with less, controls come back `unverifiable`,
 and each one is a blocker on ledger task 38. The Hangar-side governance run is not
 performed by this tool and is recorded as its own blocker.
+
+## Artifact trust (signing, verification, GHCR)
+
+[`ARTIFACT_TRUST.md`](ARTIFACT_TRUST.md) is the reference for what each release and catalog
+artifact is signed with, by which identity, how the CLI, the installer and the server
+check it, and the maintainer settings it depends on. Two read-only checks back it:
+
+```bash
+bun run --cwd packages/release artifacts check --catalog /path/to/apps/catalog.json   # writes docs/release/artifact-trust.json
+bun run --cwd packages/release workflows .github/workflows --id-token cli-release.yml
+```
+
+`artifacts check` asks GHCR, anonymously, whether every catalog bundle and the
+server/web `:latest` images can be pulled without credentials and whether each digest
+carries a cosign signature (the `.sig` tag, the referrers API or the referrers fallback
+tag). `workflows` lints a workflow directory for unpinned actions, a missing or writable
+default token, `id-token: write` outside the signing workflow, and untrusted input
+interpolated into a shell step; the same rules run on every pull request
+(`packages/release/src/__tests__/workflow-hardening.test.ts`).
 
 ## Run qualification locally and in CI
 

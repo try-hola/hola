@@ -128,6 +128,8 @@ import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draf
 import { mergeAppEnv } from './draft';
 import type { RegistryCredentialService } from './registry-credentials';
 import type { PullCredentials } from './bundles';
+import type { DeploymentSignature } from '@hola/shared';
+import { toDeploymentSignature } from './signature-surface';
 import type { CatalogService } from './catalog';
 import type { EventBus } from './event-bus';
 import type { RoutingService } from './routing';
@@ -2137,12 +2139,23 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       const items = filtered.map(toListItem);
       await this.enrichUpdateInfo(items);
       const kept = items.filter(isPrereleaseItem);
-      return paginateListItems(kept, request);
+      const page = paginateListItems(kept, request);
+      this.attachSignatures(page.items);
+      return page;
     }
 
     const page = filterAndPaginateDeployments(all, request);
     await this.enrichUpdateInfo(page.items);
+    this.attachSignatures(page.items);
     return page;
+  }
+
+  /** Spec 013: each item's verdict is its ACTIVE release's recorded one. */
+  private attachSignatures(items: Array<{ id: string; signature?: DeploymentSignature }>): void {
+    for (const item of items) {
+      const releaseId = this.deployments.get(item.id)?.currentReleaseId;
+      item.signature = toDeploymentSignature(releaseId ? this.releases.get(releaseId)?.signature : undefined);
+    }
   }
 
   async getDeployment(deploymentId: string): Promise<GetDeploymentResponse> {
@@ -2150,6 +2163,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     this.logger.info('Getting deployment', { deploymentId });
     const deployment = this.requireDeployment(deploymentId);
     const detail = toDetailResponse(deployment);
+    this.attachSignatures([detail]);
     const contracts = await this.readDeploymentContracts(deployment);
     if (Object.keys(contracts).length > 0) detail.contracts = contracts;
     const siblings = this.deploymentSiblings(deployment);
@@ -8302,6 +8316,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       images: [],
       ports: (manifest?.ports ?? []).map(p => ({ host: p.host, container: p.container, protocol: p.protocol })),
       filesChecksums,
+      // Spec 013: the bundle signature verdict this release was created from.
+      signature: manifest?.bundleSignature,
       // `largeUploads` (spec 015, hola#623) rides the release so routing can
       // scope the upload lane to the release that declared it.
       metadata: manifest ? { checksum: manifest.checksum, ...(manifest.largeUploads === true ? { largeUploads: true } : {}) } : undefined,

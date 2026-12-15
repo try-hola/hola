@@ -20,6 +20,7 @@ check() { local what=$1; shift; if "$@"; then ok; else bad "$what"; fi; }
 cat > "$T/path/bun" <<'STUB'
 #!/usr/bin/env bash
 args="$*"
+echo "$args" >> "$QS_DIR/bun-calls"
 case "$args" in
   *" bootstrap "*) [[ -n "${QS_FAIL_BOOTSTRAP:-}" ]] && { echo "boom: bootstrap" >&2; exit 1; }; exit 0 ;;
   *" update "*) touch "$QS_DIR/updated"; exit 0 ;;
@@ -310,6 +311,14 @@ QS_TRUSTED_TLS=1 run_q carequested on --phase fresh
 check "carequested: exit 0" test "$rc" = 0
 QS_TRUSTED_TLS=0 run_q caoff off --phase fresh
 check "caoff: exit 1 (trusted-tls SKIP)" test "$rc/$(case_field fresh trusted-tls result)" = 1/SKIP
+
+# 12. spec 013: --allow-unverified reaches the candidate's bootstrap and update only
+run_q verifydefault on --phase all
+check "verify: default passes no opt-in" bash -c "! grep -q -- '--allow-unverified' '$T/run-verifydefault/bun-calls'"
+run_q allowunv on --phase all --allow-unverified
+check "verify: opt-in exit 0" test "$rc" = 0
+check "verify: candidate bootstrap gets --allow-unverified" bash -c "grep -E ' bootstrap .*--ref cli-v0.11.0-rc.18 --allow-unverified' '$T/run-allowunv/bun-calls'"
+check "verify: candidate update gets --allow-unverified" bash -c "grep -E ' update .*--allow-unverified' '$T/run-allowunv/bun-calls'"
 
 # 11. the existing suites are untouched
 if bash "$HERE/lib/untrusted-golden.selftest.sh" >/dev/null 2>&1; then ok; else bad "untrusted-golden.selftest.sh"; fi

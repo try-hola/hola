@@ -11,6 +11,12 @@
 # environment variables when set, otherwise the script prompts (falling back to
 # defaults when run non-interactively).
 #
+# Trust (spec 013, docs/release/ARTIFACT_TRUST.md): this path consumes NO signed
+# release artifact. It trusts the git transport to github.com for the branch it
+# clones and builds everything from that source, so nothing here is covered by
+# release signatures or SHA256SUMS. For a verified, version-pinned install use
+# `hola bootstrap`, which verifies the release's signed SHA256SUMS first.
+#
 # Environment overrides:
 #   HOLA_HOME           install directory                 (default: /opt/hola)
 #   HOLA_DOMAIN         UI/API domain                     (e.g. app.example.com)
@@ -28,6 +34,8 @@ HOLA_HOME="${HOLA_HOME:-/opt/hola}"
 info() { printf '\033[1;36m[hola]\033[0m %s\n' "$1"; }
 warn() { printf '\033[1;33m[hola]\033[0m %s\n' "$1" >&2; }
 die()  { printf '\033[1;31m[hola] error:\033[0m %s\n' "$1" >&2; exit 1; }
+
+info "From-source install: builds the '${BRANCH}' branch of ${REPO}; no signed release artifact is used (see 'hola bootstrap' for a verified install)."
 
 # --- prerequisites ---------------------------------------------------------
 command -v git >/dev/null 2>&1 || die "git not found. Install git and re-run."

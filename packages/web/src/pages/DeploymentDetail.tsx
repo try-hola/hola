@@ -40,6 +40,7 @@ import { StatusDot, StatusBadge } from '../components/ui/StatusBadge';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { defaultRestoreData } from '../utils/rollback';
 import { ChannelPill, pillFor } from '../components/ui/ChannelPill';
+import { SignatureBadge } from '../components/ui/SignatureBadge';
 import { ParamField } from '../components/ui/fields/ParamField';
 import { useDeploymentDetailApi, useDeploymentHistoryApi, useDeploymentConfigApi, useDeploymentUpdateCheckApi } from '../hooks/useDeploymentDetailApi';
 import { useCatalogAppApi } from '../hooks/useCatalogApi';
@@ -685,6 +686,11 @@ export const DeploymentDetail: React.FC = () => {
                   ? `Running ${deployment.version}, a ${deployment.versionChannel} build`
                   : `Running ${deployment.version}`}
               </div>
+              {deployment.signature && (
+                <div className="mt-2">
+                  <SignatureBadge signature={deployment.signature} />
+                </div>
+              )}
 
               {/* FR-012: sibling sentences replace the old Instance fact. The
                   operator-override note describes THIS copy (why it exists

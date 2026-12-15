@@ -5,6 +5,7 @@ import type { GetDeploymentsResponse } from '@hola/shared';
 import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { streamSSE } from '../../lib/sse';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
+import { signatureCell } from '../../lib/signature-text';
 
 export interface DeploymentsListOptions {
   status?: string;
@@ -40,7 +41,9 @@ export async function runDeploymentsList(
     const nameWidth = Math.max(4, ...res.items.map(d => nameCell(d).length));
     for (const d of res.items) {
       const url = d.url ? `  ${d.url}` : '';
-      console.log(`${d.id.padEnd(idWidth)}  ${nameCell(d).padEnd(nameWidth)}  ${d.status.padEnd(10)}${url}`);
+      // Spec 013: bundle signature verdict of the active release.
+      const trust = `  ${signatureCell(d.signature).padEnd(10)}`;
+      console.log(`${d.id.padEnd(idWidth)}  ${nameCell(d).padEnd(nameWidth)}  ${d.status.padEnd(10)}${trust}${url}`);
     }
     console.log(`\n${res.total} deployment(s).`);
     await maybeNotifyUpdate(sdk, opts);

@@ -23,6 +23,8 @@ on:
     branches: [ main ]
     paths:
       - 'bin/**'
+      - 'cli-install.sh'
+      - 'packages/compose/scripts/**'
       - '.claude/skills/vm-e2e/**'
       - '.github/workflows/harness-selftest.yml'
   workflow_dispatch:
@@ -41,7 +43,7 @@ jobs:
       - name: Run harness selftests
         run: |
           set -uo pipefail
-          mapfile -t tests < <(find bin -name '*.selftest.sh' -type f | sort)
+          mapfile -t tests < <(find bin packages/compose/scripts -name '*.selftest.sh' -type f | sort)
           if [[ ${#tests[@]} -eq 0 ]]; then
             echo "::error::no bin/**/*.selftest.sh files found"
             exit 1

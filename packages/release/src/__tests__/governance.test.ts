@@ -244,3 +244,75 @@ describe('governance cli', () => {
     expect(parseInclude('HTTP/2.0 204 No Content\nX: y\n\n')).toEqual({ status: 204, body: null });
   });
 });
+
+describe('supply-chain controls (spec 013)', () => {
+  const SHA = 'c'.repeat(40);
+  const b64 = (s: string) => Buffer.from(s).toString('base64');
+  /** Wraps the base stub with the workflow directory and the token-permission endpoint. */
+  function supply(o: { dir?: GhResponse; files?: Record<string, GhResponse>; perms?: GhResponse }): GhRunner {
+    const { run: base } = stub({ admin: true, protection: protectedBody });
+    return async (args) => {
+      const path = args[3]!;
+      expect(args.slice(0, 3)).toEqual(['api', '-X', 'GET']);
+      if (path === 'repos/o/r/contents/.github/workflows') return o.dir ?? { status: 404, body: null };
+      const f = /^repos\/o\/r\/contents\/(\.github\/workflows\/.*)$/.exec(path);
+      if (f) return o.files?.[f[1]!] ?? { status: 404, body: null };
+      if (path === 'repos/o/r/actions/permissions/workflow') return o.perms ?? { status: 403, body: null };
+      return base(args);
+    };
+  }
+  const dir: GhResponse = {
+    status: 200,
+    body: [
+      { type: 'file', path: '.github/workflows/a.yml' },
+      { type: 'file', path: '.github/workflows/b.yaml' },
+      { type: 'file', path: '.github/workflows/README.md' },
+    ],
+  };
+  const file = (text: string): GhResponse => ({ status: 200, body: { content: b64(text) } });
+
+  test('actions-pinned is present when every uses: is a SHA, local or digest-pinned', async () => {
+    const run = supply({
+      dir,
+      files: {
+        '.github/workflows/a.yml': file(`jobs:\n  x:\n    steps:\n      - uses: actions/checkout@${SHA} # v7\n      - uses: ./.github/actions/local\n`),
+        '.github/workflows/b.yaml': file(`jobs:\n  y:\n    steps:\n      - uses: docker://alpine@sha256:${'d'.repeat(64)}\n`),
+      },
+    });
+    const c = byId((await probeRepo(run, 'o/r')).controls)['actions-pinned']!;
+    expect(c.outcome).toBe('present');
+    expect(c.observed).toBe('2 workflow(s), every uses: pinned');
+  });
+
+  test('actions-pinned is absent and names each unpinned action', async () => {
+    const run = supply({
+      dir,
+      files: {
+        '.github/workflows/a.yml': file('steps:\n  - uses: actions/checkout@v7\n  - uses: actions/checkout@v7\n'),
+        '.github/workflows/b.yaml': file(`steps:\n  - uses: docker/login-action@${SHA}\n  - uses: oras-project/setup-oras@v2\n`),
+      },
+    });
+    const c = byId((await probeRepo(run, 'o/r')).controls)['actions-pinned']!;
+    expect(c.outcome).toBe('absent');
+    expect(c.observed).toBe('unpinned: a.yml: actions/checkout@v7, b.yaml: oras-project/setup-oras@v2');
+  });
+
+  test('actions-pinned is unverifiable on an HTTP error', async () => {
+    expect(byId((await probeRepo(supply({ dir: { status: 403, body: null } }), 'o/r')).controls)['actions-pinned']!.outcome).toBe('unverifiable');
+    const partial = supply({ dir, files: { '.github/workflows/a.yml': file('x: 1\n') } });
+    const c = byId((await probeRepo(partial, 'o/r')).controls)['actions-pinned']!;
+    expect(c.outcome).toBe('unverifiable');
+    expect(c.observed).toBe('.github/workflows/b.yaml: HTTP 404');
+  });
+
+  test('default-token-read-only: read → present, write → absent, 403 → unverifiable', async () => {
+    const outcome = async (perms: GhResponse) => byId((await probeRepo(supply({ perms }), 'o/r')).controls)['default-token-read-only']!;
+    expect((await outcome({ status: 200, body: { default_workflow_permissions: 'read' } })).outcome).toBe('present');
+    const w = await outcome({ status: 200, body: { default_workflow_permissions: 'write' } });
+    expect(w.outcome).toBe('absent');
+    expect(w.observed).toBe('default_workflow_permissions: write');
+    const f = await outcome({ status: 403, body: null });
+    expect(f.outcome).toBe('unverifiable');
+    expect(f.observed).toBe('HTTP 403 (needs admin access)');
+  });
+});
