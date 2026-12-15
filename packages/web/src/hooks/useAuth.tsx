@@ -10,6 +10,7 @@ import {
   setTokenRefresher,
   setUnauthorizedHandler,
 } from '../utils/auth-token';
+import { markFreshLogin, recordUnauthorized } from '../utils/sso-guard';
 
 /**
  * Dashboard authentication. Reads /api/auth/config at boot to learn the mode:
@@ -234,6 +235,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     setUnauthorizedHandler(() => {
       accessTokenRef.current = undefined;
+      // hola#452: a 401 right after a fresh sign-in means the server rejected a
+      // token the IdP just issued. Forget the stored user so a reload does not
+      // replay it, and let the login screen explain instead of looping.
+      if (mode === 'oidc' && recordUnauthorized()) {
+        void managerRef.current?.removeUser().catch(() => undefined);
+      }
       // 'none' mode can't 401; ignore so we never trap a no-auth dev server.
       setStatus((s) => (mode === 'none' ? s : 'unauthenticated'));
     });
@@ -289,6 +296,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const m = managerRef.current;
     if (!m) throw new Error('OIDC is not configured');
     const u = await m.signinRedirectCallback();
+    markFreshLogin();
     applyOidcUser(u);
   }, [applyOidcUser]);
 

@@ -167,6 +167,8 @@ export const API = {
     status: '/api/system/status',
     health: '/api/system/health',
     updateCheck: '/api/system/update-check',
+    /** Admin-only measured diagnostics (spec 016); see `./diagnostics`. */
+    diagnostics: '/api/system/diagnostics',
     healthz: '/healthz',
     readyz: '/readyz',
     metrics: '/metrics',
@@ -1137,6 +1139,9 @@ export type CatalogApp = {
   // to offer a channel choice without a versions drill-down. The server always
   // emits this; optional in the type only so pre-existing typed fixtures compile.
   channels?: string[];
+  // Official catalog only (source `hola`, spec 017): how well the app is known
+  // to work. Display-only — no install, upgrade or policy decision reads it.
+  qualification?: CatalogQualification;
 };
 
 export type GetCatalogAppsRequest = PageRequest & {
@@ -2418,6 +2423,14 @@ export type LogEntry = {
 export type GetLogsResponse = {
   items: LogEntry[];
   nextSince?: string;
+  /**
+   * Deployment logs only (spec 016, #618): whether the compose project has any
+   * container output. `none` means no containers exist (never started, or
+   * removed), so `items` holds lifecycle events instead.
+   */
+  containers?: 'none' | 'present';
+  /** The newest failed lifecycle job for the deployment, when there are no containers. */
+  lastJobError?: { jobId: string; type?: string; error: string; at?: string };
 };
 
 // SSE Events for real-time logs
@@ -2621,7 +2634,11 @@ export type MetricsResponse = {
 // ------------------------------------------------------
 export * from './docs';
 export * from './tailscale-ingress';
+export * from './diagnostics';
+export * from './redact';
+export * from './catalog-qualification';
 import type { TailscaleIngressSetting, TailscaleIngressSummary } from './tailscale-ingress';
+import type { CatalogQualification } from './catalog-qualification';
 
 // ------------------------------------------------------
 // Phase 7 core types - simplified for production use

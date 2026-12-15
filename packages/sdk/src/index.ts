@@ -40,6 +40,9 @@ import {
   GetMeResponse, GetLogsResponse,
   // System types
   GetUpdateCheckResponse,
+  GetDiagnosticsResponse,
+  GetJobsRequest,
+  GetJobsResponse,
   // Restore-on-install (spec 007)
   ListRestoreCandidatesResponse,
   // Browser sessions (spec 012)
@@ -288,6 +291,8 @@ export class HolaSdk {
   };
 
   jobs = {
+    /** List jobs, newest first, optionally by deployment/status (spec 016: last failure for `hola logs`). */
+    list: (qs?: GetJobsRequest) => this.get<GetJobsResponse>(`${API.jobs.base}${buildQuery(qs as Record<string, string | number | boolean | undefined>)}`),
     byId: (jobId: string) => this.get(API.jobs.byId(jobId)),
     logs: (jobId: string, qs?: Record<string, string | number | boolean | undefined>) => this.get<GetLogsResponse>(`${API.jobs.logs(jobId)}${buildQuery(qs)}`),
     // Clear finished (completed/failed/cancelled) jobs, optionally scoped by
@@ -301,6 +306,8 @@ export class HolaSdk {
     status: () => this.get(API.system.status),
     health: () => this.get(API.system.health),
     updateCheck: () => this.get<GetUpdateCheckResponse>(API.system.updateCheck),
+    /** Admin-only measured diagnostics (spec 016, `hola doctor`). */
+    diagnostics: () => this.get<GetDiagnosticsResponse>(API.system.diagnostics),
   };
 
   // Dashboard-wide system settings (env vars, docker/tls/notifications config,

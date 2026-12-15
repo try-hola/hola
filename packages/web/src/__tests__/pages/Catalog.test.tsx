@@ -242,4 +242,22 @@ describe('Catalog', () => {
         .toHaveAttribute('href', '/deployments/webtop-ab12cd34');
     });
   });
+  // Spec 017: one call site, official apps only.
+  describe('qualification badge', () => {
+    it('shows the level for an official app and nothing for a custom source', async () => {
+      mockApi([
+        app({ qualification: { level: 'experimental', criteriaVersion: 1, limitations: [{ summary: 'boot race', severity: 'blocking', issues: [] }] } }),
+        app({ id: 'cms', name: 'Acme CMS', source: 'acme', trust: 'community', qualification: { level: 'verified', criteriaVersion: 1, limitations: [] } }),
+        app({ id: 'plain', name: 'Plain App' }),
+      ]);
+
+      renderCatalog();
+
+      await waitFor(() => expect(screen.getByText('Acme CMS')).toBeInTheDocument());
+      const badges = screen.getAllByTestId('qualification-badge');
+      expect(badges.map((b) => b.querySelector('summary')?.getAttribute('data-level'))).toEqual(['experimental', 'none']);
+      expect(screen.getByText('Experimental · 1 limitation')).toBeInTheDocument();
+      expect(screen.queryByText('Verified')).not.toBeInTheDocument();
+    });
+  });
 });

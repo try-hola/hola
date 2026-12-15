@@ -1,11 +1,16 @@
 import { HolaSdk } from '@hola/sdk';
 import type { DeploymentDetail, DeploymentGrantChangeResponse } from '@hola/shared';
 
+import type { Prompter } from '../../install/prompter';
+import { requireConfirmation, reportConfirmationError } from '../../lib/confirm';
 import { reportDeployError, printJsonError, watchJob } from '../../lib/deploy-flow';
+import { reportJobFailure } from '../../lib/job-failure';
 
 export interface GrantsOptions {
   noStream?: boolean;
   json?: boolean;
+  /** Skip the confirmation `revoke` asks for (spec 016, #616). */
+  yes?: boolean;
 }
 
 /** A provider role is a contract ref (`backup@1`); an elevated permission is `<type>:<service>`. */
@@ -50,7 +55,7 @@ export async function runGrants(
   deploymentId: string,
   grantId: string | undefined,
   opts: GrantsOptions,
-  injected?: { sdk?: HolaSdk },
+  injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean },
 ): Promise<DeploymentDetail | DeploymentGrantChangeResponse | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   const out = (m: string) => {
@@ -75,6 +80,16 @@ export async function runGrants(
       process.exitCode = 1;
       return undefined;
     }
+    // Revoking takes access away from a running app and restarts it (#616).
+    if (action === 'revoke') {
+      await requireConfirmation({
+        yes: opts.yes,
+        action: `revoke grants on ${deploymentId}`,
+        message: `Revoke ${grantId} on ${deploymentId}? The app loses that access and is restarted.`,
+        prompter: injected?.prompter,
+        isTTY: injected?.isTTY,
+      });
+    }
     out(`${action === 'add' ? 'Granting' : 'Revoking'} ${grantId} on ${deploymentId}…`);
     const res =
       action === 'add'
@@ -82,11 +97,13 @@ export async function runGrants(
         : await sdk.deployments.grants.revoke(deploymentId, grantId);
     let status: string | undefined;
     if (res.jobId && !opts.noStream) status = await watchJob(sdk, res.jobId, (m) => out(m));
-    if (opts.json) console.log(JSON.stringify({ ...res, ...(status ? { status } : {}) }, null, 2));
+    const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
+    if (opts.json) console.log(JSON.stringify({ ...res, ...(status ? { status } : {}), ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
     else out(res.jobId ? `Done (${status ?? 'restart queued'}).` : 'Done (the app is not running; it applies at the next start).');
     if (status === 'failed') process.exitCode = 1;
     return res;
   } catch (err) {
+    if (reportConfirmationError(err, opts.json)) return undefined;
     return reportDeployError(err, { json: opts.json });
   }
 }

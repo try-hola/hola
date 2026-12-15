@@ -8,8 +8,14 @@ system design see [ARCHITECTURE.md](ARCHITECTURE.md); for authentication see
 
 ## Install
 
-Prerequisites: a host with **Docker**, the **Docker Compose v2** plugin, and
-**git**, with DNS pointing your domains at the host.
+New to Hola? Follow [Getting started](GETTING_STARTED.md) — requirements (RAM,
+disk, ports), install, DNS/TLS including LAN-only hosts, first app.
+
+Prerequisites: a host with **Docker** and the **Docker Compose v2** plugin, with
+DNS pointing your domains at the host, and the RAM and disk listed in
+[Getting started → Requirements](GETTING_STARTED.md#1-requirements). The
+one-line installer below also needs **git**; `hola bootstrap` does not (it
+downloads a release bundle with `curl` and `tar`).
 
 ### One-line install (recommended)
 
@@ -405,10 +411,41 @@ you have seen the refusal and understand why.
 SSO is the default. `HOLA_AUTH_MODE=authentik` deploys **Authentik** alongside the
 stack and has Hola auto-provision each catalog app's auth on install (OIDC today);
 `hola init` always sets it and `install.sh` generates the bootstrap secrets and
-activates the `authentik` compose profile. Authentik needs ~2 GB RAM + Postgres.
+activates the `authentik` compose profile. Authentik needs ~2 GB RAM + Postgres,
+which is why a host with SSO needs at least 3 GiB of RAM (6 GiB recommended).
 Setting `HOLA_AUTH_MODE=none` by hand opts out (apps deploy without auth wiring) —
 an advanced/dev escape hatch, not offered by the installer. See the SSO notes in the
 compose [README](../packages/compose/README.md#authentication--sso).
+
+#### What SSO covers
+
+Hola wires each catalog app into Authentik according to what the app supports
+(its manifest's `auth` block). Users sign in once, at Authentik:
+
+| App integration | How sign-in works | Notes |
+| --- | --- | --- |
+| `native-oidc` | The app is an OIDC client of Authentik; Hola provisions the client on install | Users and groups come from Authentik; the app keeps its own per-user data |
+| `forward-auth` | Traefik asks Authentik before every request reaches the app | For apps without SSO of their own; `allowedGroups` restricts who gets in |
+| `native-ldap` | The app binds to Authentik's LDAP outpost (`authentik-ldap:3389`, internal only) | Same usernames and passwords as the dashboard |
+| `none` | The app is published with its own login only | Hola shows this on the app's page |
+
+The Hola dashboard itself is an OIDC client of the same Authentik.
+
+#### Recovering access
+
+- **Lost the admin password / never set it:** run `hola credentials --host
+  <user@host>` again; it prints a fresh one-time password-setup link (it waits up
+  to `--wait` minutes for the server to mint one and says how to resume if it
+  times out).
+- **Sign-in loops back to the login screen or says the server did not accept
+  it:** the server cannot verify Authentik's tokens — usually an untrusted
+  certificate on a LAN-only host. Run `hola doctor`; the `auth-oidc-discovery`
+  check names the URL that failed. See
+  [LAN-only TLS](GETTING_STARTED.md#lan-only-without-a-public-ip-or-port-forwarding).
+- **Authentik is down:** the CLI keeps working with the admin API key (`hola
+  credentials` saves it under `~/.config/hola/`), so you can still inspect and
+  manage apps; `hola doctor` reports Authentik's health and the containers to
+  look at.
 
 #### Upgrade note: Hola may add permissions to its own Authentik provisioner account
 
@@ -499,10 +536,28 @@ and **Hola's API authentication is not on that request path**. Setting
 - `hola update` re-runs the installer, so a host that configured a dashboard
   before this change keeps it across the upgrade — now authenticated.
 - To turn the dashboard off entirely, leave `TRAEFIK_DASHBOARD_DOMAIN` blank.
+  That is the default for new installs: `hola init`/`hola bootstrap` offer the
+  domain as optional and leave it blank unless you type one (hola#546).
 
 Rotate the credential by editing `TRAEFIK_DASHBOARD_PASSWORD` in `.env` and
 restarting the `server` container (it hashes the password and re-emits
 `core.yml` at startup). The plaintext never reaches the file Traefik reads.
+
+### Base-domain redirect
+
+Browsing to the bare base domain (`HOLA_BASE_DOMAIN`, e.g. `example.com` when
+the dashboard is `apps.example.com`) redirects to the dashboard with a
+**temporary** (302) redirect that keeps the path and query string. Details:
+
+- It is on by default whenever the base domain and `HOLA_DOMAIN` differ. Set
+  `HOLA_ROOT_REDIRECT=off` in `.env` and restart the `server` container to emit
+  no route for it.
+- The bare base domain is reserved for the platform either way, so no app can
+  claim it.
+- For the redirect to have a trusted certificate, the bare name needs its own
+  DNS A record pointing at the host (a wildcard `*.example.com` record does not
+  cover `example.com`). With DNS-01 the wildcard certificate already includes it.
+- `hola doctor` reports the redirect's certificate and any route conflict.
 
 ## Data layout
 
@@ -611,6 +666,9 @@ rollback release's, nor any image another app uses).
 
 ## Logs
 
+- **An app's logs:** `hola logs <deploymentId>`. For a deployment whose
+  containers do not exist yet it says so and shows the last failed job's error
+  instead of an empty result.
 - **Server / stack logs:** `./scripts/logs.sh` or
   `docker compose logs -f traefik server web`.
 - **Per-deployment job logs** stream through the API/dashboard (SSE) and are
@@ -907,6 +965,14 @@ configuration — except the two Compose writes absolute host paths into
 (`com.docker.compose.project.working_dir` and `.config_files`), which would
 otherwise walk straight past the emptied mount fields.
 
+Container **stats** (`/containers/{id}/stats`, CPU and memory) are not in the
+`container-logs@1` envelope today: the proxy answers `403 not permitted by the
+container-logs grant`. Dozzle therefore shows no CPU or memory graphs, and its own
+log repeats a "container stats stream ended, retrying" warning per container every
+30 seconds; logs, grouping and streaming are unaffected. Whether stats belong in the
+envelope is undecided (hola#547, try-hola/apps#161), and the official catalog records it
+as a `degraded` limitation on Dozzle's qualification badge.
+
 ## Upgrade
 
 The supported upgrade path is `hola update` — it brings an existing install up to
@@ -1169,7 +1235,19 @@ Hint: restoring from 'mealie-7f61df68' leaves that copy running, so this install
 ## Troubleshooting
 
 The [compose README](../packages/compose/README.md#troubleshooting) has the full
-list. Common cases:
+list. Start with:
+
+```bash
+hola doctor                         # this machine, the server, certificates, auth, catalog, failed jobs
+hola doctor --host user@your-host   # plus memory, disk, ports and container states on the host
+hola doctor --export hola-support.json   # a redacted bundle you review before sharing
+```
+
+Every warning or failure comes with what to do next. The support bundle never
+contains passwords, tokens, keys or cookies, is shown to you before it is
+written, and is never uploaded anywhere.
+
+Common cases:
 
 - **502 from the UI** — the `server` container isn't healthy yet;
   `docker compose logs server`.

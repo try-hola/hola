@@ -187,6 +187,7 @@ import {
 import type { ContractDefinition, ProviderGrantKind } from '@hola/shared/contracts';
 import { acceptorBlocksPresent, buildContractRollup } from './contracts';
 import { BackupBrokerStateStore, isPrepareExpired, prepareTimeoutMs, hookLockWaitMs, type BrokerParticipationRef } from './backup-broker-state';
+import { logsLastJobError } from './logs-job-error';
 import { parse as parseYaml } from 'yaml';
 import type { ContractTokenService } from '../auth/contract-tokens';
 
@@ -3449,7 +3450,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       this.projectName(deploymentId),
       options
     );
-    if (entries.length > 0) return { items: entries };
+    if (entries.length > 0) return { items: entries, containers: 'present' };
 
     // No container logs — the app's containers never started (a deploy that failed
     // BEFORE `compose up`, e.g. an error in provisionAuth/materializeCompose, or a
@@ -3461,7 +3462,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const events = this.loggingService
       .recentLogs({ kind: 'deployment', id: deploymentId }, options?.tail)
       .map((e) => ({ timestamp: e.timestamp, service: e.service, level: e.level, message: e.message }));
-    return { items: events };
+    // The event log above is in memory, so it is gone after a server restart;
+    // the job record is not. Name the latest job's failure too (#618), and say
+    // when no compose project exists at all, so the CLI can print "no
+    // containers yet" instead of an unexplained empty result.
+    const noProject = !(await this.storageService.fileExists(`deployments/${deploymentId}/runtime/docker-compose.yml`));
+    const lastJobError = await logsLastJobError(this.jobService, deploymentId);
+    return {
+      items: events,
+      ...(noProject ? { containers: 'none' as const } : {}),
+      ...(lastJobError ? { lastJobError } : {}),
+    };
   }
 
   /** Live stream of the deployment's compose-project container stdout. */
@@ -8383,10 +8394,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const targetReleaseId = (ctx.payload.targetReleaseId as string | undefined)
       ?? (ctx.payload.releaseId as string | undefined);
     if (targetReleaseId && deployment.currentReleaseId && deployment.currentReleaseId !== targetReleaseId) {
-      throw new Error(
+      const refusal =
         `Refusing ${action}: this job targets release ${targetReleaseId} but ${deployment.currentReleaseId} is now ` +
-          `active. Another operation changed the active release after this one was queued.`,
-      );
+        `active. Another operation changed the active release after this one was queued.`;
+      // Recorded on the deployment too, so `hola logs` can show it (#618).
+      await logBoth('error', refusal);
+      throw new Error(refusal);
     }
 
     await logBoth('info', `Starting deployment action: ${action}`);

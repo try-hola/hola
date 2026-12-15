@@ -13,6 +13,8 @@ export interface RunResult {
    * like a failed remote command and left the caller nothing to report.
    */
   signal?: NodeJS.Signals | null;
+  /** Set when `RunOptions.timeoutMs` elapsed and the child was killed (code 124). */
+  timedOut?: boolean;
 }
 
 export interface RunOptions {
@@ -20,6 +22,12 @@ export interface RunOptions {
   input?: string;
   /** Called with each complete output line as it arrives. */
   stream?: (line: string) => void;
+  /**
+   * Kill the child after this many milliseconds and resolve with code 124 and
+   * `timedOut: true` (spec 016, #617: a remote step must never wait silently
+   * without bound). Unset = no limit.
+   */
+  timeoutMs?: number;
 }
 
 export interface Runner {
@@ -41,9 +49,18 @@ export function systemRunner(extraSshArgs: string[] = []): Runner {
         const onErr = lineEmitter((l) => opts?.stream?.(l));
         child.stdout?.on('data', (d) => { const s = String(d); stdout += s; onOut(s); });
         child.stderr?.on('data', (d) => { const s = String(d); stderr += s; onErr(s); });
-        child.on('error', reject);
+        let timedOut = false;
+        const timer = opts?.timeoutMs && opts.timeoutMs > 0
+          ? setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, opts.timeoutMs)
+          : undefined;
+        child.on('error', (e) => { if (timer) clearTimeout(timer); reject(e); });
         child.on('close', (code, signal) => {
+          if (timer) clearTimeout(timer);
           onOut('\n'); onErr('\n');
+          if (timedOut) {
+            resolve({ code: 124, stdout, stderr, signal: signal ?? null, timedOut: true });
+            return;
+          }
           resolve({ code: code ?? 1, stdout, stderr, signal: signal ?? null });
         });
         if (opts?.input != null) child.stdin?.write(opts.input);
@@ -53,9 +70,17 @@ export function systemRunner(extraSshArgs: string[] = []): Runner {
 
   return {
     ssh: (host, remoteCmd, opts) =>
-      run('ssh', [...extraSshArgs, '-o', 'ConnectTimeout=10', host, remoteCmd], opts),
+      run('ssh', [...extraSshArgs, ...sshNonInteractiveArgs(), '-o', 'ConnectTimeout=10', host, remoteCmd], opts),
     local: (cmd, args, opts) => run(cmd, args, opts),
   };
+}
+
+/**
+ * Without a terminal nobody can answer a password or host-key prompt, so ssh
+ * would wait on it invisibly (#617). `BatchMode=yes` makes it fail instead.
+ */
+export function sshNonInteractiveArgs(isTTY: boolean = Boolean(process.stdin.isTTY)): string[] {
+  return isTTY ? [] : ['-o', 'BatchMode=yes'];
 }
 
 /** Buffer partial chunks and emit each complete line (trailing newline flushes). */

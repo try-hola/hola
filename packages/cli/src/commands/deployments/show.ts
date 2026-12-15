@@ -3,6 +3,7 @@ import type { GetDeploymentResponse, NetworkIsolationMode } from '@hola/shared';
 
 import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { signatureLines } from '../../lib/signature-text';
+import { connectionHint } from '../../lib/saved-credentials';
 
 export interface ShowOptions {
   json?: boolean;
@@ -48,7 +49,7 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`Failed: ${msg}`);
     if (isUnauthorizedError(err)) console.error('Hint: set HOLA_TOKEN to your admin API key.');
-    if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) console.error('Hint: set HOLA_API_URL (default http://localhost:3001).');
+    if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) console.error(connectionHint());
     process.exitCode = 1;
   }
 }

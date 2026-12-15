@@ -17,6 +17,7 @@ import {
 import type { SummaryJob, Job, JobType } from '@hola/shared';
 import { useWorkingApi } from '../hooks/useWorkingApi';
 import { statusMeta } from '../components/ui/status';
+import { OperationsOverview } from '../components/dashboard/OperationsOverview';
 
 // Helper functions for formatting and display
 const formatBytes = (bytes: number): string => {
@@ -285,6 +286,8 @@ export const Dashboard: React.FC = () => {
           </div>
         )}
       </div>
+
+      <OperationsOverview />
 
       {/* Lower section: recent activity + (health / telemetry) */}
       <div className="grid grid-cols-1 lg:grid-cols-[1.6fr_1fr] gap-4">

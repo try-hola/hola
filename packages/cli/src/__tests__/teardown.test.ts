@@ -89,7 +89,7 @@ describe('hola teardown', () => {
     // Wrong confirmation → scriptedPrompter throws via the validator → abort, no ssh.
     const res = await runTeardown(
       { host: 'me@vm' },
-      { prompter: scriptedPrompter({ _confirm: 'nope' }), runner }
+      { prompter: scriptedPrompter({ _confirm: 'nope' }), runner, isTTY: true }
     );
     expect(res).toBeUndefined();
     expect(runner.calls).toHaveLength(0);
@@ -100,7 +100,7 @@ describe('hola teardown', () => {
     const runner = makeRunner();
     const res = await runTeardown(
       { host: 'me@vm' },
-      { prompter: scriptedPrompter({ _confirm: 'me@vm' }), runner }
+      { prompter: scriptedPrompter({ _confirm: 'me@vm' }), runner, isTTY: true }
     );
     expect(res?.host).toBe('me@vm');
     expect(has(runner.calls, /docker compose down -v/)).toBe(true);
@@ -110,7 +110,7 @@ describe('hola teardown', () => {
     const runner = makeRunner();
     const res = await runTeardown(
       { host: 'me@vm', keepData: true },
-      { prompter: scriptedPrompter({ _confirm: 'false' }), runner }
+      { prompter: scriptedPrompter({ _confirm: 'false' }), runner, isTTY: true }
     );
     expect(res).toBeUndefined();
     expect(runner.calls).toHaveLength(0);
@@ -151,5 +151,20 @@ describe('hola teardown: remote probe failures (#604)', () => {
   it('exit 255 is still a connection failure', async () => {
     const msg = await errorOf(failing({ code: 255, stderr: 'Connection refused' }));
     expect(msg).toContain('Could not connect to me@vm (ssh exit 255): Connection refused');
+  });
+
+  it('refuses without a terminal and without --yes, and never connects (spec 016, #616)', async () => {
+    const runner = makeRunner();
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    try {
+      const res = await runTeardown({ host: 'me@vm' }, { prompter: scriptedPrompter({}), runner, isTTY: false });
+      expect(res).toBeUndefined();
+      expect(runner.calls).toHaveLength(0);
+      expect(process.exitCode).toBe(1);
+      expect(errs).toContain('refusing to tear down me@vm non-interactively; pass --yes');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

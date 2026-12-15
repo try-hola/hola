@@ -78,7 +78,8 @@ describe('deployment lifecycle actions', () => {
   // #584: data-aware rollback was unreachable from every client.
   it('rollback --restore-data sends restoreData: true', async () => {
     const sdk = makeSdk();
-    await runRollback('dep1', { restoreData: true, noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    // --restore-data replaces the app's data, so it needs --yes without a terminal (#616).
+    await runRollback('dep1', { restoreData: true, yes: true, noStream: true }, { sdk: sdk as unknown as HolaSdk });
     expect(sdk.deployments.rollback).toHaveBeenCalledWith('dep1', { restoreData: true });
   });
 
@@ -202,6 +203,7 @@ describe('deployment lifecycle actions', () => {
     const res = await runUninstall('dep1', {}, {
       sdk: sdk as unknown as HolaSdk,
       prompter: scriptedPrompter({ confirm: 'true' }),
+      isTTY: true,
     });
     expect(sdk.deployments.byId).toHaveBeenCalledWith('dep1');
     expect(sdk.deployments.delete).toHaveBeenCalledWith('dep1', { force: false });
@@ -233,6 +235,7 @@ describe('deployment lifecycle actions', () => {
     const res = await runUninstall('dep1', { force: true }, {
       sdk: sdk as unknown as HolaSdk,
       prompter: prompter as unknown as ReturnType<typeof scriptedPrompter>,
+      isTTY: true,
     });
     expect(sdk.deployments.delete).toHaveBeenCalledWith('dep1', { force: true });
     expect(prompts[0]).toMatch(/FORCE uninstall/);
@@ -245,10 +248,14 @@ describe('deployment lifecycle actions', () => {
     const res = await runUninstall('dep1', {}, {
       sdk: sdk as unknown as HolaSdk,
       prompter: scriptedPrompter({ confirm: 'false' }),
+      isTTY: true,
     });
     expect(sdk.deployments.delete).not.toHaveBeenCalled();
     expect(res).toBeUndefined();
-    expect(process.exitCode).toBe(0);
+    // A declined destructive command did nothing, so it must not look like a
+    // success (spec 016, #616): "Aborted." and exit 1.
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith('Aborted.');
   });
 
   it('uninstall --yes skips the prompt and deletes', async () => {
@@ -293,5 +300,54 @@ describe('deployment lifecycle actions', () => {
     expect(res).toBeUndefined();
     expect(sdk.deployments.delete).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
+  });
+
+  // --- spec 016: explicit confirmation without a terminal (#616) -------------
+
+  it('uninstall without a terminal and without --yes refuses, deletes nothing, exits 1', async () => {
+    const sdk = makeSdk();
+    const res = await runUninstall('dep1', {}, { sdk: sdk as unknown as HolaSdk, isTTY: false });
+    expect(res).toBeUndefined();
+    expect(sdk.deployments.delete).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith('refusing to uninstall dep1 non-interactively; pass --yes');
+  });
+
+  it('rollback --restore-data without a terminal and without --yes refuses before calling the server', async () => {
+    const sdk = makeSdk();
+    const res = await runRollback('dep1', { restoreData: true, noStream: true }, { sdk: sdk as unknown as HolaSdk, isTTY: false });
+    expect(res).toBeUndefined();
+    expect(sdk.deployments.rollback).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith('refusing to restore data for dep1 non-interactively; pass --yes');
+  });
+
+  it('rollback --restore-data declined on a terminal does nothing and exits 1', async () => {
+    const sdk = makeSdk();
+    await runRollback('dep1', { restoreData: true, noStream: true }, {
+      sdk: sdk as unknown as HolaSdk,
+      prompter: scriptedPrompter({ confirm: 'false' }),
+      isTTY: true,
+    });
+    expect(sdk.deployments.rollback).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('an image-only rollback needs no confirmation', async () => {
+    const sdk = makeSdk();
+    await runRollback('dep1', { noStream: true }, { sdk: sdk as unknown as HolaSdk, isTTY: false });
+    expect(sdk.deployments.rollback).toHaveBeenCalled();
+    expect(process.exitCode).toBe(0);
+  });
+
+  // --- spec 016: job failure detail (#619) -----------------------------------
+
+  it('a failed restart prints the job id, its error and the next command', async () => {
+    const sdk = makeSdk();
+    sdk.jobs.byId = vi.fn(async () => ({ status: 'failed', error: 'container exited with code 137' })) as never;
+    await runDeploymentAction('restart', 'dep1', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^Job \S+ failed: container exited with code 137$/));
+    expect(console.error).toHaveBeenCalledWith('Next: hola logs dep1');
   });
 });

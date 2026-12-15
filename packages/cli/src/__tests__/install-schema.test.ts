@@ -4,7 +4,7 @@ import { join } from 'path';
 
 import { INSTALL_SCHEMA, defaultFor, secretKeys, systemTimeZone } from '../install/schema';
 import { parseEnv, renderEnv, schemaTemplate } from '../install/render-env';
-import { interdependencyErrors, isDomain, isEmail, isEmailOrEmpty, optionalSecret } from '../install/validate';
+import { interdependencyErrors, isDomain, isDomainOrEmpty, isEmail, isEmailOrEmpty, optionalSecret } from '../install/validate';
 import { toClackValidate } from '../install/prompter';
 
 describe('install schema', () => {
@@ -97,6 +97,29 @@ describe('install schema', () => {
     for (const field of INSTALL_SCHEMA) {
       expect(example, `missing ${field.key} in .env.example`).toHaveProperty(field.key);
     }
+  });
+});
+
+describe('Traefik dashboard is opt-in (hola#546)', () => {
+  const field = INSTALL_SCHEMA.find((f) => f.key === 'TRAEFIK_DASHBOARD_DOMAIN')!;
+
+  it('defaults to blank, so a wizard run that accepts defaults publishes nothing', () => {
+    expect(defaultFor(field, { HOLA_BASE_DOMAIN: 'hola.example.com' })).toBe('');
+  });
+
+  it('accepts blank and a valid domain, rejects a malformed one', () => {
+    expect(field.validate!('', {})).toBeUndefined();
+    expect(field.validate!('   ', {})).toBeUndefined();
+    expect(field.validate!('traefik.hola.example.com', {})).toBeUndefined();
+    expect(field.validate!('https://traefik.example.com', {})).toBeDefined();
+    expect(field.validate!('not a domain', {})).toBeDefined();
+    expect(isDomainOrEmpty('', {})).toBeUndefined();
+  });
+
+  it('ships blank in .env.example', () => {
+    const example = readFileSync(join(__dirname, '../../../compose/.env.example'), 'utf8');
+    expect(example).toMatch(/^TRAEFIK_DASHBOARD_DOMAIN=$/m);
+    expect(example).toMatch(/^HOLA_ROOT_REDIRECT=$/m);
   });
 });
 

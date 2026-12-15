@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+
+import { isSecretKey, newRedactionContext, redactConfig, redactDeep, redactForDisplay, redactText } from '../lib/redact';
+import { FIXTURE_CONFIG, FIXTURE_TEXT, PLANTED } from './fixtures/redaction-fixture';
+
+const survivors = (out: string) => Object.entries(PLANTED).filter(([, v]) => out.includes(v)).map(([k]) => k);
+
+describe('redaction (spec 016, SC-004)', () => {
+  it('plants at least ten distinct secret forms', () => {
+    expect(Object.keys(PLANTED).length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('removes every planted secret from config + free text, leaving context intact', () => {
+    const { values, ctx } = redactConfig(FIXTURE_CONFIG);
+    const text = redactText(FIXTURE_TEXT, ctx);
+    const all = JSON.stringify(values) + '\n' + text;
+    expect(survivors(all)).toEqual([]);
+    // Non-secret context survives.
+    expect(values.HOLA_DOMAIN).toBe('apps.example.test');
+    expect(values.HOLA_AUTH_MODE).toBe('authentik');
+    expect(text).toContain('gitea-ab12cd34');
+    expect(text).toContain('registry.example.test');
+    // Every removal is marked, and counted.
+    expect(text).toContain('[REDACTED:');
+    expect(values.HOLA_API_KEY).toBe('[REDACTED:key]');
+    expect(Object.values(ctx.counts).reduce((a, b) => a + (b ?? 0), 0)).toBeGreaterThanOrEqual(10);
+  });
+
+  it('catches secrets by shape even when the value was never seen', () => {
+    const out = redactForDisplay(FIXTURE_TEXT);
+    for (const k of ['bearerOnly', 'jwt', 'urlPassword', 'cookie', 'flowToken', 'privateKeyBody', 'awsAccessKeyId', 'paramSecret'] as const) {
+      expect(out).not.toContain(PLANTED[k]);
+    }
+  });
+
+  it('is idempotent', () => {
+    const { ctx } = redactConfig(FIXTURE_CONFIG);
+    const once = redactText(FIXTURE_TEXT, ctx);
+    const twice = redactText(once, newRedactionContext(ctx.knownSecrets));
+    expect(twice).toBe(once);
+  });
+
+  it('deep-redacts JSON, blanking secret-named keys', () => {
+    const { ctx } = redactConfig(FIXTURE_CONFIG);
+    const out = redactDeep({ job: { error: `bad ${PLANTED.apiKey}` }, nested: [{ password: 'hunter2hunter2' }], version: '1.2.3' }, ctx);
+    expect(JSON.stringify(out)).not.toContain(PLANTED.apiKey);
+    expect(JSON.stringify(out)).not.toContain('hunter2hunter2');
+    expect(out.version).toBe('1.2.3');
+  });
+
+  it('classifies secret config keys', () => {
+    for (const k of ['HOLA_API_KEY', 'HOLA_TOKEN', 'CF_DNS_API_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'AWS_ACCESS_KEY_ID', 'TRAEFIK_DASHBOARD_PASSWORD', 'AUTHENTIK_SECRET_KEY', 'PG_PASS']) {
+      expect(isSecretKey(k)).toBe(true);
+    }
+    for (const k of ['HOLA_DOMAIN', 'HOLA_BASE_DOMAIN', 'HOLA_AUTH_MODE', 'ACME_DNS_PROVIDER', 'HOLA_OIDC_CLIENT_ID', 'TRAEFIK_DASHBOARD_USER']) {
+      expect(isSecretKey(k)).toBe(false);
+    }
+  });
+
+  it('does not redact short values by value (only by key)', () => {
+    const { values, ctx } = redactConfig({ DB_PASSWORD: 'admin', HOLA_DOMAIN: 'admin.example.test' });
+    expect(values.DB_PASSWORD).toBe('[REDACTED:key]');
+    expect(redactText('user admin logged in', ctx)).toBe('user admin logged in');
+  });
+
+  // Review of spec 016: forms that used to pass through untouched.
+  describe('bypass forms', () => {
+    const SECRET = 'hunter2-s3cret-value';
+    const basic = Buffer.from(`admin:${SECRET}`).toString('base64');
+    const ghToken = `ghp_${'A1b2C3d4'.repeat(5)}`;
+    const tsKey = `tskey-auth-k${SECRET.replace(/-/g, '')}CNTRL-${SECRET.replace(/-/g, '')}`;
+    // [name, text, the part that must not survive]
+    const cases: Array<[string, string, string]> = [
+      ['JSON key/value', `upstream said {"password":"${SECRET}","user":"admin"}`, SECRET],
+      ['JSON quoted inside a string', `error: "{\\"client_secret\\":\\"${SECRET}\\"}"`, SECRET],
+      ['quoted value with spaces', `password: "${SECRET} with spaces"`, SECRET],
+      ['Authorization: Basic', `Authorization: Basic ${basic}`, basic],
+      ['Authorization: token', `authorization: token ${SECRET}`, SECRET],
+      ['short bearer inside Authorization', `Authorization: Bearer ${SECRET.slice(0, 6)}`, SECRET.slice(0, 6)],
+      ['empty URL user', `redis://:${SECRET}@redis:6379/0`, SECRET],
+      ['@ inside a URL password', `postgres://hola:${SECRET}@x@db:5432/hola`, SECRET],
+      ['truncated private key', `-----BEGIN OPENSSH PRIVATE KEY-----\n${SECRET}\n(message truncated)`, SECRET],
+      ['GitHub token', ghToken, ghToken],
+      ['Tailscale auth key', tsKey, tsKey],
+      ['Authentik session cookie outside a header', `authentik_session=${SECRET}; Path=/`, SECRET],
+    ];
+    for (const [name, text, secretPart] of cases) {
+      it(`removes the secret: ${name}`, () => {
+        const out = redactForDisplay(text);
+        expect(out).not.toContain(secretPart);
+        expect(out).toContain('[REDACTED:');
+        expect(redactForDisplay(out)).toBe(out); // still idempotent
+      });
+    }
+
+    it('keeps the surrounding text of a redacted URL', () => {
+      expect(redactForDisplay(`postgres://hola:${SECRET}@x@db:5432/hola`)).toBe('postgres://[REDACTED:userinfo]@db:5432/hola');
+      expect(redactForDisplay('{"password":"' + SECRET + '","user":"admin"}')).toBe('{"password":"[REDACTED:param]","user":"admin"}');
+    });
+
+    it('removes a known secret that was percent-encoded or JSON-escaped', () => {
+      const secret = 'hk_live_a+b/c=d?e&f"g';
+      const { ctx } = redactConfig({ HOLA_API_KEY: secret });
+      const out = redactText(
+        `url ?k=${encodeURIComponent(secret)} json ${JSON.stringify(secret)} slashed ${JSON.stringify(secret).replace(/\//g, '\\/')}`,
+        ctx,
+      );
+      expect(out).not.toContain(encodeURIComponent(secret));
+      expect(out).not.toContain(JSON.stringify(secret).slice(1, -1));
+      expect(out).not.toContain('hk_live_a+b');
+    });
+
+    it('blanks an Authorization header value in JSON by its key', () => {
+      const out = redactDeep({ headers: { Authorization: `Basic ${SECRET}` } }, newRedactionContext());
+      expect(JSON.stringify(out)).not.toContain(SECRET);
+      for (const k of ['TS_AUTHKEY', 'HOLA_BACKUP_PASSPHRASE', 'AUTHORIZATION']) expect(isSecretKey(k)).toBe(true);
+    });
+  });
+});
+
