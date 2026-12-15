@@ -903,10 +903,15 @@ export type DeploymentGrantChangeResponse = { deploymentId: string; jobId?: stri
 /** One browser session, as listed to an administrator (spec 012). Never carries the session secret. */
 export type BrowserSessionSummary = {
   id: string;
+  principalId: string;
+  principalName?: string;
   createdAt: string;
   lastSeenAt: string;
+  expiresAt: string;
   userAgent?: string;
-  current: boolean;
+  ip?: string;
+  /** Set on the listing: this is the session the request was made with. */
+  current?: boolean;
 };
 export type ListSessionsResponse = { items: BrowserSessionSummary[] };
 

@@ -15,6 +15,7 @@ import { RealAuthService, MockAuthService, type AuthService } from './auth/auth-
 import { resolveAdminApiKey, createAdminApiKeyProvider } from './auth/api-key-config';
 import { RealContractTokenService, createContractTokenAuthProvider } from './auth/contract-tokens';
 import { createOidcAuthProvider } from './auth/oidc-provider';
+import { RealSessionService, MockSessionService, LoginRateLimiter, keyFingerprint, type SessionService } from './auth/session-store';
 import { RealDockerService, MockDockerService, type DockerService } from './core/docker';
 import { RealSystemMonitoringService, MockSystemMonitoringService, type SystemMonitoringService } from './core/system-monitoring';
 import { RealUpdateCheckService, MockUpdateCheckService, type UpdateCheckService } from './core/update-check';
@@ -42,6 +43,10 @@ export interface Services {
   database: DatabaseService;
   databaseConfig: DatabaseConfigService;
   auth: AuthService;
+  /** Opaque, revocable admin-key browser sessions (spec 012). */
+  sessions: SessionService;
+  /** Failed-login throttle for the admin-key login (spec 012). */
+  loginLimiter: LoginRateLimiter;
   docker: DockerService;
   systemMonitoring: SystemMonitoringService;
   updateCheck: UpdateCheckService;
@@ -88,6 +93,8 @@ export function createServices(env: ServiceEnvironment): Services {
       database,
       databaseConfig: new RealDatabaseConfigService(database),
       auth: new MockAuthService(),
+      sessions: new MockSessionService(),
+      loginLimiter: new LoginRateLimiter(),
       docker: new MockDockerService(),
       systemMonitoring: new MockSystemMonitoringService(),
       updateCheck: new MockUpdateCheckService(),
@@ -157,6 +164,9 @@ export function createServices(env: ServiceEnvironment): Services {
       database,
       databaseConfig: new RealDatabaseConfigService(database),
       auth: authService,
+      // Dev runs with auth disabled; the store still works if it is turned on.
+      sessions: new RealSessionService(storage.resolveHolaPath('config', 'sessions.json'), keyFingerprint(process.env.HOLA_API_KEY?.trim() || 'development')),
+      loginLimiter: new LoginRateLimiter(),
       docker,
       systemMonitoring,
       updateCheck: new MockUpdateCheckService(),
@@ -199,8 +209,11 @@ export function createServices(env: ServiceEnvironment): Services {
   // OIDC provider runs second and validates dashboard Bearer JWTs. The OIDC
   // provider self-disables until an issuer/clientId is configured (e.g. after
   // startup self-provisioning), so registering it unconditionally is safe.
-  authService.registerProvider(createAdminApiKeyProvider(resolveAdminApiKey()));
+  const adminKey = resolveAdminApiKey();
+  authService.registerProvider(createAdminApiKeyProvider(adminKey));
   authService.registerProvider(createOidcAuthProvider());
+  // Browser sessions are bound to this admin key: rotating it ends them (spec 012).
+  const sessions = new RealSessionService(storage.resolveHolaPath('config', 'sessions.json'), keyFingerprint(adminKey));
   // Contract-scoped tokens (ADR 0004 §6): a provider app calling its own contract
   // endpoints. Registered last — it only ever matches its own `hct_` prefix, so it
   // costs nothing for the admin/dashboard paths that resolve above it.
@@ -241,6 +254,8 @@ export function createServices(env: ServiceEnvironment): Services {
     database,
     databaseConfig: new RealDatabaseConfigService(database),
     auth: authService,
+    sessions,
+    loginLimiter: new LoginRateLimiter(),
     docker,
     systemMonitoring,
     updateCheck: new RealUpdateCheckService(),

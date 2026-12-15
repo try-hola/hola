@@ -2,6 +2,7 @@ import {
   API,
   AUTH_API,
   type GetAuthMeResponse,
+  type ListSessionsResponse,
   type AuthConfigResponse,
   type AuthLoginResponse,
   type HealthResponse,
@@ -93,7 +94,12 @@ import {
   sessionCookieHeader,
   expiredSessionCookieHeader,
   expiredLegacySessionCookieHeader,
+  readCookie,
+  SESSION_COOKIE,
 } from './middleware/auth';
+import { loginClientKey } from './services/auth/session-store';
+import { knownSecretValues, redactKnownSecrets } from './services/core/secret-redaction';
+import { ADMIN_KEY_PROVIDER } from './services/auth/installer-identity';
 import { createOriginGuardMiddleware } from './middleware/origin-guard';
 import { resolveOidcConfig, setProvisionedOidc } from './config/oidc';
 import { ldapOutpostTokenPath, persistLdapOutpostToken } from './services/auth/ldap-outpost-config';
@@ -306,6 +312,33 @@ function canReadSecrets(req: Request): boolean {
 }
 
 /**
+ * How log text is shown to this caller (spec 012): verbatim to a principal
+ * holding `read:secrets`, and with every secret Hola knows for the deployment
+ * replaced by `[REDACTED]` to anyone else. Logs are the app's own output, so
+ * this is the only place its echoed credentials can be withheld.
+ */
+async function logRedactor(req: Request, deploymentId: string | undefined): Promise<(message: string) => string> {
+  if (canReadSecrets(req)) return (m) => m;
+  if (!deploymentId) return (m) => m;
+  const services = getServices();
+  const appSecrets = await services.deployments
+    .getConfig(deploymentId)
+    .then((config) => (config.appEnv ?? []).filter((e) => e.isSecret && typeof e.value === 'string').map((e) => e.value as string))
+    .catch(() => [] as string[]);
+  const secrets = await knownSecretValues(services.storage, deploymentId, appSecrets);
+  return (m) => redactKnownSecrets(m, secrets);
+}
+
+/** The deployment a job belongs to, for log redaction. */
+async function jobDeploymentId(jobId: string): Promise<string | undefined> {
+  try {
+    return (await getServices().jobs.getJob(jobId))?.deploymentId ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The deployment a brokered-contract call is being made BY (#501): the id the
  * presented `hct_*` token was minted for, carried on the authenticated
  * principal's metadata (`services/auth/contract-tokens.ts`).
@@ -488,13 +521,36 @@ export async function route(url: URL, req: Request): Promise<Response> {
     if (!key) {
       return json({ error: { code: 'BAD_REQUEST', message: 'key is required' } }, { status: 400 });
     }
-    const { auth } = getServices();
+    const { auth, sessions, loginLimiter } = getServices();
+    // Failed-login throttle (spec 012): a guessing client is told when to come back.
+    const client = loginClientKey(req);
+    const wait = loginLimiter.retryAfter(client);
+    if (wait > 0) {
+      return json(
+        { error: { code: 'RATE_LIMITED', message: `Too many failed sign-in attempts; try again in ${wait}s` } },
+        { status: 429, headers: { 'retry-after': String(wait) } },
+      );
+    }
     const result = await auth.authenticate(key, { path: pathname, method: req.method });
-    if (!result.success || !result.principal) {
+    // Only the ADMIN KEY opens a browser session (spec 012). Any other credential
+    // the API accepts — a contract token minted into an app container, an IdP
+    // access token — is refused here, so a leaked app credential can never be
+    // turned into a dashboard session.
+    if (!result.success || !result.principal || result.principal.metadata?.provider !== ADMIN_KEY_PROVIDER) {
+      loginLimiter.fail(client);
       return json({ error: { code: 'UNAUTHORIZED', message: 'Invalid key' } }, { status: 401 });
     }
-    // Session cookie carries the key itself. `HttpOnly` keeps it out of JS, and
-    // `Secure` off plaintext.
+    loginLimiter.succeed(client);
+    let session: Awaited<ReturnType<typeof sessions.create>>;
+    try {
+      session = await sessions.create(result.principal, { userAgent: req.headers.get('user-agent') ?? undefined, ip: client });
+    } catch (error) {
+      // Fail closed: no session we cannot record (and so cannot revoke).
+      logger.error('Could not record a browser session', error as Error);
+      return json({ error: { code: 'SESSION_STORE_UNAVAILABLE', message: 'Could not start a session; try again' } }, { status: 503 });
+    }
+    // The cookie carries an opaque session id (spec 012) — never the key.
+    // `HttpOnly` keeps it out of JS, and `Secure` off plaintext.
     //
     // `SameSite=Strict` is NOT a same-origin control and never was (F04): Hola
     // apps live at `<app>.<HOLA_BASE_DOMAIN>` and the dashboard at
@@ -504,19 +560,52 @@ export async function route(url: URL, req: Request): Promise<Response> {
     // *setting* this cookie is the `__Host-` prefix in `SESSION_COOKIE`. Keep
     // `Strict` anyway — it still closes genuinely cross-site requests.
     return jsonWithCookies({ ok: true, principal: result.principal } satisfies AuthLoginResponse, [
-      sessionCookieHeader(key),
+      sessionCookieHeader(session.token),
       // Retire any pre-F04, domain-scoped `hola_session` this browser still
       // holds, so an upgraded install stops sending a cookie we ignore.
       expiredLegacySessionCookieHeader(),
     ]);
   }
 
-  // Public: clear the admin-key session cookie.
+  // Public: end the admin-key session (server-side too, spec 012) and clear the cookie.
   if (pathname === AUTH_API.logout && req.method === 'POST') {
+    const cookie = readCookie(req, SESSION_COOKIE);
+    if (cookie) {
+      const { sessions } = getServices();
+      const id = await sessions.idFor(cookie).catch(() => null);
+      if (id) await sessions.revoke(id).catch(() => false);
+    }
     return jsonWithCookies({ ok: true }, [
       expiredSessionCookieHeader(),
       expiredLegacySessionCookieHeader(),
     ]);
+  }
+
+  // Browser sessions (spec 012): list, revoke all, revoke one. `manage:users`
+  // (enforced by the capability table in middleware/auth.ts).
+  if (pathname === AUTH_API.sessions && req.method === 'GET') {
+    const { sessions } = getServices();
+    const cookie = readCookie(req, SESSION_COOKIE);
+    const currentId = cookie ? await sessions.idFor(cookie).catch(() => null) : null;
+    try {
+      const items = (await sessions.list()).map((s) => ({ ...s, current: s.id === currentId }));
+      return json({ items } satisfies ListSessionsResponse);
+    } catch (error) {
+      logger.error('Could not read the session store', error as Error);
+      return json({ error: { code: 'SESSION_STORE_UNAVAILABLE', message: 'Could not read sessions' } }, { status: 503 });
+    }
+  }
+  if (pathname === AUTH_API.sessions && req.method === 'DELETE') {
+    const revoked = await getServices().sessions.revokeAll();
+    return json({ ok: true, revoked });
+  }
+  {
+    const m = req.method === 'DELETE' ? pathname.match(/^\/api\/auth\/sessions\/([^/]+)$/) : null;
+    if (m) {
+      const ok = await getServices().sessions.revoke(decodeURIComponent(m[1]));
+      if (!ok) return json({ error: { code: 'NOT_FOUND', message: 'No such session' } }, { status: 404 });
+      return json({ ok: true });
+    }
   }
 
   // Summary — computed from real deployments, jobs, and system status.
@@ -1595,7 +1684,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const services = getServices();
       const payload = await services.deployments.getDeploymentLogs(deploymentId, { tail });
-      return json(payload);
+      const redact = await logRedactor(req, deploymentId);
+      return json({ ...payload, items: payload.items.map((e) => ({ ...e, message: redact(e.message) })) });
     } catch (err) {
       return errorResponse(req, err);
     }
@@ -1606,6 +1696,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (deploymentLogsStreamMatch && req.method === 'GET') {
     const deploymentId = deploymentLogsStreamMatch[1];
     const services = getServices();
+    const redact = await logRedactor(req, deploymentId);
     const stream = createSSEStream({
       logger,
       onSubscribe(controller) {
@@ -1621,7 +1712,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
               timestamp: entry.timestamp,
               service: entry.service,
               level: entry.level,
-              message: entry.message,
+              message: redact(entry.message),
             },
           });
         });
@@ -1640,7 +1731,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
                 timestamp: entry.timestamp,
                 service: entry.service,
                 level: entry.level,
-                message: entry.message,
+                message: redact(entry.message),
               },
             });
           })
@@ -1746,13 +1837,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
   const jobLogsMatch = pathname.match(/^\/api\/jobs\/([^/]+)\/logs$/);
   if (jobLogsMatch && req.method === 'GET') {
     const jobId = jobLogsMatch[1];
+    const redact = await logRedactor(req, await jobDeploymentId(jobId));
     const items = getServices().logging
       .recentLogs({ kind: 'job', id: jobId })
       .map(entry => ({
         timestamp: entry.timestamp,
         service: entry.service,
         level: entry.level,
-        message: entry.message,
+        message: redact(entry.message),
       }));
     return json({ items });
   }
@@ -1763,6 +1855,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const jobId = jobLogsStreamMatch[1];
     try {
       const services = getServices();
+      const redact = await logRedactor(req, await jobDeploymentId(jobId));
       const stream = createSSEStream({
         logger,
         onSubscribe(controller) {
@@ -1776,7 +1869,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
                 timestamp: entry.timestamp,
                 service: entry.service,
                 level: entry.level,
-                message: entry.message,
+                message: redact(entry.message),
               },
             });
           }
@@ -1787,7 +1880,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
                 timestamp: entry.timestamp,
                 service: entry.service,
                 level: entry.level,
-                message: entry.message,
+                message: redact(entry.message),
               },
             });
           });

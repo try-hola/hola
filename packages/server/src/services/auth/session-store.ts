@@ -1,0 +1,287 @@
+/**
+ * Browser sessions for the admin-key login (spec 012, US4).
+ *
+ * The dashboard cookie used to carry the admin key itself, so a stolen cookie
+ * was the admin key — usable from anywhere, forever, and revocable only by
+ * rotating the key. A session is now an opaque, random, server-side record:
+ *
+ * - the cookie holds a 256-bit random id; only its SHA-256 is stored, so the
+ *   sessions file is not a list of usable credentials;
+ * - it expires after 12 h idle and 30 days absolute;
+ * - it is bound to the admin key it was opened with (a fingerprint): rotating
+ *   the key ends every session opened with the old one;
+ * - it can be listed and revoked, one at a time or all at once.
+ *
+ * Storage FAILS CLOSED, unlike `JsonRecordStore` (which reads a corrupt file as
+ * empty): a sessions file that cannot be read authenticates nobody, and a
+ * session that cannot be persisted is not issued. Losing every browser session
+ * costs a login; accepting an unverifiable one costs the host.
+ */
+
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { dirname } from 'path';
+
+import type { BrowserSessionSummary } from '@hola/shared';
+import type { Principal } from './auth-service';
+import { getLogger } from '../../lib/logger';
+
+/** Idle timeout: a session unused this long is over (12 h). */
+export const SESSION_IDLE_MS = 12 * 60 * 60 * 1000;
+/** Absolute lifetime, however active (30 days) — also the cookie's Max-Age. */
+export const SESSION_ABSOLUTE_MS = 30 * 24 * 60 * 60 * 1000;
+/** `lastSeenAt` is persisted at most this often, so a busy dashboard does not rewrite the file per request. */
+const TOUCH_PERSIST_MS = 60 * 1000;
+
+export interface SessionRecord {
+  /** Public handle (listing, revocation). Not the credential. */
+  id: string;
+  /** SHA-256 (hex) of the cookie value. */
+  tokenHash: string;
+  /** SHA-256 (hex) of the admin key the session was opened with. */
+  keyFingerprint: string;
+  principal: Principal;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  userAgent?: string;
+  /** The client address as Traefik reported it, for the operator's eye only. */
+  ip?: string;
+}
+
+export interface SessionService {
+  /** Open a session; returns the cookie value (shown once, never stored). */
+  create(principal: Principal, meta?: { userAgent?: string; ip?: string }): Promise<{ token: string; session: BrowserSessionSummary }>;
+  /** The principal for a cookie value, or null (unknown, expired, revoked, key rotated, store unreadable). */
+  resolve(token: string): Promise<Principal | null>;
+  /** The session a cookie value names, for "current session" marking. */
+  idFor(token: string): Promise<string | null>;
+  list(): Promise<BrowserSessionSummary[]>;
+  /** Revoke one session by its public id. False when there was no such session. */
+  revoke(id: string): Promise<boolean>;
+  /** Revoke every session; returns how many. */
+  revokeAll(): Promise<number>;
+}
+
+export function hashToken(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+/** Fingerprint of an admin key: what a session is bound to. */
+export function keyFingerprint(key: string): string {
+  return createHash('sha256').update(`hola-admin-key:${key}`, 'utf8').digest('hex');
+}
+
+function sameHex(a: string, b: string): boolean {
+  const x = Buffer.from(a, 'hex');
+  const y = Buffer.from(b, 'hex');
+  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+}
+
+function summary(r: SessionRecord): BrowserSessionSummary {
+  return {
+    id: r.id,
+    principalId: r.principal.id,
+    principalName: r.principal.name,
+    createdAt: r.createdAt,
+    lastSeenAt: r.lastSeenAt,
+    expiresAt: r.expiresAt,
+    userAgent: r.userAgent,
+    ip: r.ip,
+  };
+}
+
+/**
+ * Shared session semantics over an abstract record store. `load` throws when
+ * the store cannot be read — callers treat that as "no valid session".
+ */
+abstract class BaseSessionService implements SessionService {
+  protected readonly logger = getLogger().child({ service: 'SessionService' });
+  private readonly lastPersisted = new Map<string, number>();
+
+  constructor(
+    /** Fingerprint of the CURRENT admin key; sessions opened under another are dead. */
+    protected readonly currentKeyFingerprint: string,
+    protected readonly now: () => number = Date.now,
+  ) {}
+
+  protected abstract load(): Promise<SessionRecord[]>;
+  protected abstract save(records: SessionRecord[]): Promise<void>;
+
+  private live(r: SessionRecord, at: number): boolean {
+    if (!sameHex(r.keyFingerprint, this.currentKeyFingerprint)) return false;
+    if (Date.parse(r.expiresAt) <= at) return false;
+    return at - Date.parse(r.lastSeenAt) < SESSION_IDLE_MS;
+  }
+
+  async create(principal: Principal, meta: { userAgent?: string; ip?: string } = {}) {
+    const records = await this.load(); // throws → no session issued (fail closed)
+    const at = this.now();
+    const token = randomBytes(32).toString('base64url');
+    const record: SessionRecord = {
+      id: randomBytes(9).toString('base64url'),
+      tokenHash: hashToken(token),
+      keyFingerprint: this.currentKeyFingerprint,
+      principal,
+      createdAt: new Date(at).toISOString(),
+      lastSeenAt: new Date(at).toISOString(),
+      expiresAt: new Date(at + SESSION_ABSOLUTE_MS).toISOString(),
+      userAgent: meta.userAgent?.slice(0, 200),
+      ip: meta.ip?.slice(0, 64),
+    };
+    // Expired/rotated records are pruned on every write.
+    await this.save([...records.filter((r) => this.live(r, at)), record]);
+    return { token, session: summary(record) };
+  }
+
+  private async find(token: string): Promise<{ records: SessionRecord[]; record: SessionRecord } | null> {
+    if (!token) return null;
+    let records: SessionRecord[];
+    try {
+      records = await this.load();
+    } catch (error) {
+      this.logger.error('Session store unreadable; refusing every browser session', error as Error);
+      return null;
+    }
+    const hash = hashToken(token);
+    const record = records.find((r) => sameHex(r.tokenHash, hash));
+    return record ? { records, record } : null;
+  }
+
+  async resolve(token: string): Promise<Principal | null> {
+    const found = await this.find(token);
+    if (!found) return null;
+    const at = this.now();
+    if (!this.live(found.record, at)) return null;
+    found.record.lastSeenAt = new Date(at).toISOString();
+    const last = this.lastPersisted.get(found.record.id) ?? 0;
+    if (at - last >= TOUCH_PERSIST_MS) {
+      this.lastPersisted.set(found.record.id, at);
+      try {
+        await this.save(found.records);
+      } catch (error) {
+        // The session itself is valid; only the idle clock could not advance on disk.
+        this.logger.warn('Could not persist session activity', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return found.record.principal;
+  }
+
+  async idFor(token: string): Promise<string | null> {
+    const found = await this.find(token);
+    return found && this.live(found.record, this.now()) ? found.record.id : null;
+  }
+
+  async list(): Promise<BrowserSessionSummary[]> {
+    const at = this.now();
+    return (await this.load()).filter((r) => this.live(r, at)).map(summary);
+  }
+
+  async revoke(id: string): Promise<boolean> {
+    const records = await this.load();
+    const kept = records.filter((r) => r.id !== id);
+    if (kept.length === records.length) return false;
+    await this.save(kept);
+    return true;
+  }
+
+  async revokeAll(): Promise<number> {
+    const records = await this.load();
+    const at = this.now();
+    const count = records.filter((r) => this.live(r, at)).length;
+    await this.save([]);
+    return count;
+  }
+}
+
+/** File-backed (`config/sessions.json`, mode 0600, atomic rename). */
+export class RealSessionService extends BaseSessionService {
+  constructor(
+    private readonly path: string,
+    currentKeyFingerprint: string,
+    now?: () => number,
+  ) {
+    super(currentKeyFingerprint, now);
+  }
+
+  protected async load(): Promise<SessionRecord[]> {
+    if (!existsSync(this.path)) return [];
+    const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as { version?: number; sessions?: unknown };
+    if (parsed?.version !== 1 || !Array.isArray(parsed.sessions)) throw new Error(`unrecognised sessions file ${this.path}`);
+    return parsed.sessions as SessionRecord[];
+  }
+
+  protected async save(records: SessionRecord[]): Promise<void> {
+    mkdirSync(dirname(this.path), { recursive: true });
+    const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ version: 1, sessions: records }), { mode: 0o600 });
+    renameSync(tmp, this.path);
+  }
+}
+
+/** In-memory, same semantics (tests, and the test service graph). */
+export class MockSessionService extends BaseSessionService {
+  private records: SessionRecord[] = [];
+  /** Make the store unreadable, as a corrupt file would. */
+  failLoad = false;
+
+  constructor(currentKeyFingerprint = keyFingerprint('mock-admin-key'), now?: () => number) {
+    super(currentKeyFingerprint, now);
+  }
+
+  protected async load(): Promise<SessionRecord[]> {
+    if (this.failLoad) throw new Error('[mock] sessions store unreadable');
+    return this.records.map((r) => ({ ...r }));
+  }
+
+  protected async save(records: SessionRecord[]): Promise<void> {
+    this.records = records.map((r) => ({ ...r }));
+  }
+}
+
+/**
+ * Failed-login throttle: at most `max` failures per client per `windowMs`;
+ * beyond that, logins from that client are refused (429) until the window
+ * slides. In memory — a restart forgives, which is fine for a 5-minute window.
+ */
+export class LoginRateLimiter {
+  private readonly failures = new Map<string, number[]>();
+
+  constructor(
+    private readonly max = 10,
+    private readonly windowMs = 5 * 60 * 1000,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  private recent(client: string): number[] {
+    const at = this.now();
+    const kept = (this.failures.get(client) ?? []).filter((t) => at - t < this.windowMs);
+    if (kept.length) this.failures.set(client, kept);
+    else this.failures.delete(client);
+    return kept;
+  }
+
+  /** Seconds until this client may try again, or 0 when it may now. */
+  retryAfter(client: string): number {
+    const recent = this.recent(client);
+    if (recent.length < this.max) return 0;
+    return Math.max(1, Math.ceil((recent[0] + this.windowMs - this.now()) / 1000));
+  }
+
+  fail(client: string): void {
+    const recent = this.recent(client);
+    recent.push(this.now());
+    this.failures.set(client, recent);
+  }
+
+  succeed(client: string): void {
+    this.failures.delete(client);
+  }
+}
+
+/** The client a login attempt is counted against (Traefik's forwarded address, else one shared bucket). */
+export function loginClientKey(req: Request): string {
+  const fwd = req.headers.get('x-forwarded-for');
+  const first = fwd?.split(',')[0]?.trim();
+  return first || req.headers.get('x-real-ip')?.trim() || 'unknown';
+}
