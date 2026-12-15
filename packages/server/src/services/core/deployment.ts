@@ -158,7 +158,7 @@ import type { ProvisionerService, ProvisionResult } from './provisioner';
 import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN } from '@hola/shared/compose-validate';
 import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
 import { attachToHolaNetwork, attachContractServicesToHolaNetwork, attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, injectEnvironment, isolateProjectNetworks, projectNetworkName } from './compose-network';
-import { PlatformAttachmentReconciler, attachIntervalMs, desiredAttachments, platformContainers, resolveIsolationMode, type ReconcileTarget } from './platform-attachments';
+import { DEFAULT_INTERNAL_API_URL, PlatformAttachmentReconciler, attachIntervalMs, desiredAttachments, platformContainers, resolveIsolationMode, type ReconcileTarget } from './platform-attachments';
 import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
@@ -225,12 +225,8 @@ type BackupParticipant = {
  */
 type HookVocabulary = 'backup' | 'restore';
 
-/**
- * Where a provider app reaches the server from inside the `hola` network. Not the
- * public URL: that would send an in-cluster call out through Traefik and the
- * forward-auth gate for no reason. Overridable for non-standard stacks.
- */
-const DEFAULT_INTERNAL_API_URL = 'http://hola-server:3001';
+// Where a provider reaches the contract channel (`DEFAULT_INTERNAL_API_URL`) is
+// defined beside the gateway attachment that makes it resolve (hola#660).
 
 /** Default host base for per-app data roots when HOLA_APPS_BIND_ROOT is unset. */
 const DEFAULT_APPS_BIND_ROOT = '/srv/hola/apps';
@@ -4069,10 +4065,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * Mint this install's contract-scoped token and the API base to reach the
    * server, as compose env for the provider app's bolt-on to use.
    *
-   * `HOLA_API_URL` is the server's in-network address: the app's ingress service
-   * is already on the `hola` network for Traefik, so the bolt-on talks to the
-   * server directly rather than back out through the public hostname (no TLS, no
-   * forward-auth gate, no dependence on DNS resolving from inside the host).
+   * `HOLA_API_URL` is an in-network address, not the public hostname (no TLS, no
+   * forward-auth gate, no dependence on DNS resolving from inside the host). In
+   * `enforce` mode its host resolves, on the provider's own network, to the
+   * contract gateway, which forwards only `/api/contracts/` (hola#660).
    *
    * Returns `{}` for the overwhelming majority of apps — those holding no
    * consented provider grant get no token at all, not an unusable one.

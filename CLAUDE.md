@@ -798,7 +798,8 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
 - **App network isolation (spec 012, ADR 0008 — Proposed).** No app joins `hola`
   under `HOLA_APP_NETWORK_ISOLATION=enforce` (default). `platform-attachments.ts`
   `desiredAttachments` is the ONLY place platform containers get onto an app network
-  (Traefik if routed; `hola-server` for a brokered grant; `authentik-ldap`/`-server` by
+  (Traefik if routed; the `/api/contracts/`-only gateway `hola-contracts`, aliased
+  `hola-server`, for a brokered grant — hola#660; `authentik-ldap`/`-server` by
   auth mode); the reconciler runs after every `composeUp`, at boot and every 60 s.
   **Any new `composeDown` site must call `detachPlatformAttachments` first**, or Docker
   refuses to remove the app network. Authentik's Postgres is on internal `hola-identity`.

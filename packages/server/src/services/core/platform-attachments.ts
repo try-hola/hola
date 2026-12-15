@@ -12,8 +12,15 @@
  *
  *  - `routing`   — Traefik, for every deployment with a Traefik route. Traefik is
  *                  the only platform member attached to every routed app.
- *  - `contract`  — the API server, for a consented brokered-contract provider
- *                  (it holds a contract token and calls `/api/contracts/*`).
+ *  - `contract`  — the contract GATEWAY (`hola-contracts`), for a consented
+ *                  brokered-contract provider (it holds a contract token and
+ *                  calls `/api/contracts/*`). Never the API server itself
+ *                  (hola#660): the gateway is a proxy that forwards ONLY
+ *                  `/api/contracts/` to the server over `hola` and answers 404
+ *                  for every other path, so a provider cannot even reach a
+ *                  non-contract route. On the provider's network it carries the
+ *                  host of the API URL the provider is given (`hola-server`) as
+ *                  an alias, so that URL reaches the gateway unchanged.
  *  - `directory` — the LDAP outpost, for a `native-ldap` app.
  *  - `identity`  — the identity provider, for a `native-oidc` app ONLY when no
  *                  public identity-provider URL is configured (the issuer then
@@ -52,6 +59,36 @@ export interface PlatformContainers {
   server: string;
   ldap: string;
   identity: string;
+  /** The contract channel gateway (hola#660). */
+  contracts: string;
+  /** The name the gateway answers to on a provider's network: the API URL's host. */
+  contractsAlias: string;
+}
+
+/**
+ * The provider's API URL (`HOLA_API_URL`, minted with the contract token). Its
+ * host is the alias the gateway takes on a provider network, and its port must
+ * be the one the gateway listens on (3001, `packages/compose/docker-compose.yml`).
+ */
+export const DEFAULT_INTERNAL_API_URL = 'http://hola-server:3001';
+
+/**
+ * The server's own name on `hola` that the gateway forwards to. Distinct from
+ * the alias the gateway itself answers to on provider networks — were it the
+ * same, the gateway would resolve its own alias first (`app-*` sorts before
+ * `hola`) and forward to itself.
+ */
+export const CONTRACTS_UPSTREAM_ALIAS = 'hola-api';
+
+function contractsAliasFrom(rawUrl: string | undefined): string {
+  let host: string;
+  try {
+    host = new URL(rawUrl?.trim() || DEFAULT_INTERNAL_API_URL).hostname.toLowerCase();
+  } catch {
+    host = new URL(DEFAULT_INTERNAL_API_URL).hostname;
+  }
+  // Fail closed to the default rather than build a forwarding loop.
+  return host && host !== CONTRACTS_UPSTREAM_ALIAS ? host : new URL(DEFAULT_INTERNAL_API_URL).hostname;
 }
 
 /**
@@ -67,6 +104,8 @@ export function platformContainers(env: Record<string, string | undefined> = pro
     server: pick('HOLA_SERVER_CONTAINER', 'hola-server'),
     ldap: pick('HOLA_AUTHENTIK_LDAP_CONTAINER', 'authentik-ldap'),
     identity: pick('HOLA_AUTHENTIK_SERVER_CONTAINER', 'authentik-server'),
+    contracts: pick('HOLA_CONTRACTS_CONTAINER', 'hola-contracts'),
+    contractsAlias: contractsAliasFrom(env.HOLA_INTERNAL_API_URL),
   };
 }
 
@@ -76,6 +115,8 @@ export interface DesiredAttachment {
   container: string;
   network: string;
   reason: AttachmentReason;
+  /** DNS names the container answers to on that network only. */
+  aliases?: string[];
 }
 
 export interface AttachmentInput {
@@ -98,7 +139,9 @@ export function desiredAttachments(input: AttachmentInput, containers: PlatformC
   const out: DesiredAttachment[] = [];
   const add = (container: string, reason: AttachmentReason) => out.push({ container, network: input.network, reason });
   if (input.traefikRoute) add(containers.traefik, 'routing');
-  if (input.contractChannel) add(containers.server, 'contract');
+  if (input.contractChannel) {
+    out.push({ container: containers.contracts, network: input.network, reason: 'contract', aliases: [containers.contractsAlias] });
+  }
   if (input.ssoEnabled && input.authMode === 'native-ldap') add(containers.ldap, 'directory');
   if (input.ssoEnabled && input.authMode === 'native-oidc' && !input.identityPublicUrlSet) add(containers.identity, 'identity');
   return out;
@@ -154,7 +197,11 @@ export class PlatformAttachmentReconciler {
   ) {}
 
   private managed(): string[] {
-    return [...new Set([this.containers.traefik, this.containers.server, this.containers.ldap, this.containers.identity])];
+    // The API server stays managed although nothing attaches it any more
+    // (hola#660): a provider network it joined before the gateway existed is
+    // detached on the next pass, which is the migration.
+    const { traefik, server, ldap, identity, contracts } = this.containers;
+    return [...new Set([traefik, server, ldap, identity, contracts])];
   }
 
   /**
@@ -172,7 +219,7 @@ export class PlatformAttachmentReconciler {
     // case-insensitive). A Compose SERVICE name is a DNS alias on the network
     // too, so an app container whose service is called `authentik-server` would
     // answer for that name as surely as one whose container is.
-    const platformNames = new Set([...platform, ...PLATFORM_HOLA_ALIASES].map((n) => n.toLowerCase()));
+    const platformNames = new Set([...platform, this.containers.contractsAlias, ...PLATFORM_HOLA_ALIASES].map((n) => n.toLowerCase()));
     const members = await this.docker.containersOnNetwork(target.network);
     for (const c of members) {
       if (platform.has(c.name) && c.project !== target.projectName) continue; // the real platform container
@@ -217,7 +264,7 @@ export class PlatformAttachmentReconciler {
           result.errors.push(`platform container '${container}' does not exist; cannot attach it to ${target.network} (${want.reason})`);
           continue;
         }
-        const res = await this.docker.connectNetwork(target.network, container);
+        const res = await this.docker.connectNetwork(target.network, container, want.aliases);
         if (res.success) result.connected.push(want);
         else result.errors.push(`could not attach ${container} to ${target.network}: ${res.output}`);
       } else if (!want && attached) {

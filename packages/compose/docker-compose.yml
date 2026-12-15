@@ -235,6 +235,46 @@ services:
       - ${HOLA_RESTORE_STAGING_ROOT:-/srv/hola/restore}:${HOLA_RESTORE_STAGING_ROOT:-/srv/hola/restore}
     # Internal only: reached through the web container's /api proxy. Not routed by
     # Traefik (no Docker provider; only core.yml/app routes are served).
+    networks:
+      default:
+        # The name the contract gateway below forwards to (hola#660). Never the
+        # name a provider is given (`hola-server`), which on a provider's network
+        # IS the gateway: forwarding there would loop.
+        aliases: [hola-api]
+
+  # Contract channel gateway (hola#660, ADR 0008). A consented backup@1/restore@1
+  # provider is never attached to the API server: the server attaches THIS
+  # container to the provider's own network instead, under the alias
+  # `hola-server`, so the provider's HOLA_API_URL (http://hola-server:3001)
+  # reaches it unchanged. It forwards `/api/contracts/` and nothing else to the
+  # server over `hola`; every other path, including `..` and `%2e%2e` traversal
+  # (Traefik resolves dot segments before matching), is a 404 from the proxy,
+  # so a provider cannot reach a non-contract route even with a valid token.
+  # Same image as `traefik` (no extra pull), file provider only: no API, no
+  # dashboard, no Docker provider, no published port. The routing file is
+  # written inline so the bundle ships nothing beside this compose file.
+  contracts:
+    image: traefik:v3.5
+    container_name: hola-contracts
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        cat > /tmp/contracts.yml <<'ROUTES'
+        http:
+          routers:
+            contracts:
+              entryPoints: [contracts]
+              rule: PathPrefix(`/api/contracts/`)
+              service: hola-api
+          services:
+            hola-api:
+              loadBalancer:
+                servers:
+                  - url: http://hola-api:3001
+        ROUTES
+        exec traefik --providers.file.filename=/tmp/contracts.yml --entrypoints.contracts.address=:3001 --log.level=WARN
 
   web:
     # Prebuilt, version-pinned image (see the server service above for HOLA_VERSION
