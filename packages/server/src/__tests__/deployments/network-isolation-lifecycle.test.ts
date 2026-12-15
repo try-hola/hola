@@ -83,9 +83,9 @@ describe('network isolation lifecycle', () => {
     return { storage, jobs, drafts, deployments, docker };
   }
 
-  async function install(sys: ReturnType<typeof makeSystem>, appId = 'myapp') {
+  async function install(sys: ReturnType<typeof makeSystem>, appId = 'myapp', compose = COMPOSE) {
     const { draftId } = await sys.drafts.createDraft({ appId, version: '1.0.0' });
-    await sys.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
+    await sys.drafts.updateDraft(draftId, { composeOverride: compose });
     await sys.drafts.finalizeDraft(draftId);
     const created = await sys.deployments.createFromDraft({ draftId, name: appId });
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
@@ -210,6 +210,50 @@ describe('network isolation lifecycle', () => {
     expect(await jobCount(moved)).toBe(1);
     // Boot also attached Traefik to every routed app's own network.
     expect(docker.containerAttachments.get('traefik')!.has(`app-${moved}`)).toBe(true);
+  });
+
+  // #667: a pre-012 package that joins `hola` through its own compose stays
+  // there after any render, so the boot pass found it on `hola` and queued a
+  // restart on EVERY boot. Only what a restart actually moves counts.
+  test('start-up under enforce does not restart an app the package itself keeps on hola', async () => {
+    const OWN_HOLA = 'services:\n  web:\n    image: nginx:1.27\n  db:\n    image: postgres:16\nnetworks:\n  default:\n    name: hola\n    external: true\n';
+    const first = makeSystem();
+    const id = await install(first, 'myapp', OWN_HOLA);
+
+    for (let boot = 0; boot < 2; boot++) {
+      const docker = new MockDockerService();
+      docker.existingNetworks.set('hola', [
+        { id: 'c1', name: `hola-${id}-web-1`, project: `hola-${id}`, service: 'web', state: 'running' },
+        { id: 'c2', name: `hola-${id}-db-1`, project: `hola-${id}`, service: 'db', state: 'running' },
+      ]);
+      const next = makeSystem(docker);
+      await next.deployments.listDeployments({});
+      await next.deployments.networkIsolationStarted();
+      expect((await next.jobs.listJobs({ deploymentId: id })).length).toBe(1); // the install's own
+    }
+  });
+
+  test('start-up under enforce restarts once for a service an older render put on hola, not for the package\'s own', async () => {
+    const WORKER_ON_HOLA = 'services:\n  web:\n    image: nginx:1.27\n  worker:\n    image: busybox:1.36\n    networks: [hola]\nnetworks:\n  hola:\n    external: true\n';
+    const first = makeSystem();
+    const id = await install(first, 'myapp', WORKER_ON_HOLA);
+    const worker = { id: 'c2', name: `hola-${id}-worker-1`, project: `hola-${id}`, service: 'worker', state: 'running' };
+
+    // Before the restart: the ingress service is on hola too (the old render's attach).
+    let docker = new MockDockerService();
+    docker.existingNetworks.set('hola', [{ id: 'c1', name: `hola-${id}-web-1`, project: `hola-${id}`, service: 'web', state: 'running' }, worker]);
+    let next = makeSystem(docker);
+    await next.deployments.listDeployments({});
+    await next.deployments.networkIsolationStarted();
+    expect((await next.jobs.listJobs({ deploymentId: id })).length).toBe(2);
+
+    // After it: only the package's own service is left there; the next boot queues nothing more.
+    docker = new MockDockerService();
+    docker.existingNetworks.set('hola', [worker]);
+    next = makeSystem(docker);
+    await next.deployments.listDeployments({});
+    await next.deployments.networkIsolationStarted();
+    expect((await next.jobs.listJobs({ deploymentId: id })).length).toBe(2);
   });
 
   test('start-up with Docker unreachable queues nothing and still boots', async () => {

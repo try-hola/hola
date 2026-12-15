@@ -158,7 +158,7 @@ import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
 import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN } from '@hola/shared/compose-validate';
 import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
-import { attachToHolaNetwork, attachContractServicesToHolaNetwork, attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, injectEnvironment, isolateProjectNetworks, projectNetworkName } from './compose-network';
+import { attachToHolaNetwork, attachContractServicesToHolaNetwork, attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, injectEnvironment, isolateProjectNetworks, projectNetworkName, servicesOnHolaByOwnDeclaration } from './compose-network';
 import { PlatformAttachmentReconciler, attachIntervalMs, desiredAttachments, platformContainers, resolveIsolationMode, type ReconcileTarget } from './platform-attachments';
 import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
@@ -8516,21 +8516,38 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /**
    * Queue one restart for each running deployment on the wrong side of the mode:
-   * under `enforce`, one with a container still on `hola`; under `legacy`, a
-   * routed one with none on it. Idempotent across boots (a moved app is skipped).
+   * under `enforce`, one with a container still on `hola` that a restart takes
+   * off it; under `legacy`, a routed one with none on it. Idempotent across
+   * boots (a moved app is skipped).
+   *
+   * A pre-012 package can join `hola` through its OWN compose (`external` /
+   * `name: hola`), which no render undoes. Such a service is not counted: a
+   * restart cannot move it, and counting it restarted the app on every boot
+   * (#667). The app is still restarted once while any OTHER service is on
+   * `hola` — what an older render attached there, which the restart removes.
    */
   private async queueIsolationMigrations(): Promise<void> {
-    let onHola: Set<string>;
+    const onHola = new Map<string, Set<string>>();
     try {
-      onHola = new Set((await this.dockerService.containersOnNetwork('hola')).map((c) => c.project).filter(Boolean));
+      for (const c of await this.dockerService.containersOnNetwork('hola')) {
+        if (!c.project) continue;
+        const services = onHola.get(c.project) ?? new Set<string>();
+        services.add(c.service);
+        onHola.set(c.project, services);
+      }
     } catch (error) {
       this.logger.warn('Could not list containers on the hola network; no isolation migration queued', { error: error instanceof Error ? error.message : String(error) });
       return;
     }
     for (const deployment of this.deployments.values()) {
       if (!deployment.currentReleaseId || deployment.status !== 'running') continue;
-      const attachedToHola = onHola.has(this.projectName(deployment.id));
-      const needsMove = this.isolation.mode === 'enforce' ? attachedToHola : !attachedToHola && hasTraefikRoute(deployment.tailscaleIngress);
+      const servicesOnHola = onHola.get(this.projectName(deployment.id));
+      let needsMove: boolean;
+      if (this.isolation.mode === 'enforce') {
+        needsMove = servicesOnHola !== undefined && (await this.holaServicesARestartMoves(deployment, servicesOnHola)).length > 0;
+      } else {
+        needsMove = !servicesOnHola && hasTraefikRoute(deployment.tailscaleIngress);
+      }
       if (!needsMove) continue;
       try {
         await this.executeAction(deployment.id, { action: 'restart' });
@@ -8539,6 +8556,34 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         this.logger.warn('Could not queue the isolation migration restart', { deploymentId: deployment.id, error: error instanceof Error ? error.message : String(error) });
       }
     }
+  }
+
+  /**
+   * Of the services of `deployment` found on `hola`, those a restart under
+   * `enforce` takes off it: every one its active release's own compose does not
+   * join to `hola`. A release compose that cannot be read counts them all (a
+   * restart is what the operator would otherwise have to ask for). The ones the
+   * package keeps there itself are logged: isolation is not in force for them.
+   */
+  private async holaServicesARestartMoves(deployment: EnhancedDeploymentDetail, onHola: ReadonlySet<string>): Promise<string[]> {
+    let own = new Set<string>();
+    try {
+      const src = `deployments/${deployment.id}/releases/${deployment.currentReleaseId}/compose-override.yml`;
+      own = servicesOnHolaByOwnDeclaration(await this.storageService.readFileAsString(src));
+    } catch (error) {
+      this.logger.warn('Could not read the active release compose; assuming a restart moves the app off hola', {
+        deploymentId: deployment.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    const kept = [...onHola].filter((s) => own.has(s));
+    if (kept.length) {
+      this.logger.warn('App joins the shared hola network through its own compose; a restart cannot isolate it. It is isolated once an upgrade drops that network.', {
+        deploymentId: deployment.id,
+        services: kept,
+      });
+    }
+    return [...onHola].filter((s) => !own.has(s));
   }
 
   /**
