@@ -159,6 +159,9 @@ export interface FinalizedArtifacts {
  * given draft specification always produces the same string (and thus the same
  * checksum) regardless of property insertion order.
  */
+/** Bundle-seeded draft fields spec 015 enforces on; never settable via PATCH. */
+const DRAFT_READ_ONLY_SPEC_015_KEYS = ['minHolaVersion', 'largeUploads', 'multiInstance'] as const;
+
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(',')}]`;
@@ -679,9 +682,9 @@ export class RealDraftService implements DraftService {
       // at all", never on a channel mismatch).
       const defaults = await this.getDraftDefaults(request.appId, request.version, source, requestedChannel);
 
-      // Resolve `${HOLA_APP_HOST}`/`${HOLA_BASE_DOMAIN}` in the seeded env values
-      // to this install's concrete host/domain, so the wizard shows a real
-      // prefilled value rather than a raw platform token.
+      // Resolve `${HOLA_BASE_DOMAIN}` in the seeded env values; `${HOLA_APP_HOST}`
+      // stays literal until the deployment's host is known (spec 015 — see
+      // resolvePlatformTokens). The wizard previews it from the entered name.
       let appEnv = this.resolvePlatformTokens(request.appId, defaults.env);
 
       // Restore-on-install (spec 007, R1): the ONLY point a restore choice is
@@ -862,8 +865,8 @@ export class RealDraftService implements DraftService {
       const composeOverride = detail.composeOverride ?? '';
       assertComposeParses(composeOverride, 'oci bundle');
 
-      // Resolve `${HOLA_APP_HOST}`/`${HOLA_BASE_DOMAIN}` in the seeded env values
-      // to this install's concrete host/domain (see createDraft).
+      // Resolve `${HOLA_BASE_DOMAIN}` in the seeded env values; `${HOLA_APP_HOST}`
+      // stays literal (see createDraft / resolvePlatformTokens).
       const appEnv = this.resolvePlatformTokens(appId, detail.defaultEnv);
 
       const draft: Draft = {
@@ -958,9 +961,16 @@ export class RealDraftService implements DraftService {
     const hardenedPatch: PatchDraftRequest = patch.appEnv
       ? { ...patch, appEnv: hardenAppEnv(record.draft.appEnv, patch.appEnv) }
       : patch;
+    // The route hands the request body through uncast-checked, so a PATCH could
+    // carry the bundle-seeded fields spec 015 enforces on. They are read-only:
+    // `{"minHolaVersion": null}` would otherwise strip the platform floor before
+    // finalize/create judge it, `largeUploads: true` would put any app on the
+    // upload lane, and `multiInstance: true` would silence the singleton guard.
+    const safePatch: Partial<Draft> = { ...hardenedPatch };
+    for (const key of DRAFT_READ_ONLY_SPEC_015_KEYS) delete safePatch[key];
 
     // Apply patch (preserve file metadata managed by upload/delete).
-    record.draft = { ...record.draft, ...hardenedPatch };
+    record.draft = { ...record.draft, ...safePatch };
     record.updatedAt = new Date().toISOString();
     this.drafts.set(draftId, record);
     await this.persistRecord(record);

@@ -28,3 +28,4 @@ tcp:
 
 - When no rule qualifies, no `tcp` key is emitted, so the output is byte-identical to today.
 - Lane off: no `uploads` entrypoint and no `tcp` key; one warning names the declaring deployments.
+- Wildcard (DNS-01) mode (`HOLA_TLS_CERT_RESOLVER` set): treated as lane off even when advertised. One `*.<base>` certificate lets browsers coalesce HTTP/2 connections across app hosts, so a coalesced request for another host on a lane connection would find no router (404). Per-host HTTP-01 certificates cannot be coalesced.

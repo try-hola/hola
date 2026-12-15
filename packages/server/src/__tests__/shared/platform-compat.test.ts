@@ -42,6 +42,14 @@ describe('checkPlatformCompat', () => {
     expect(checkPlatformCompat('0.11.0-rc.9', '0.11.0-rc.10').ok).toBe(false);
   });
 
+  test('a hyphen inside the prerelease is part of it, not a truncation point', () => {
+    // HOLA_VERSION_PATTERN admits `-` in the prerelease; the whole identifier
+    // must be compared, or rc-1 and rc-2 read as equal.
+    expect(checkPlatformCompat('0.12.0-rc-1', '0.12.0-rc-2').ok).toBe(false);
+    expect(checkPlatformCompat('0.12.0-rc-2', '0.12.0-rc-1').ok).toBe(true);
+    expect(checkPlatformCompat('0.12.0-rc-2', '0.12.0-rc-2').ok).toBe(true);
+  });
+
   test('a leading v is accepted on either side', () => {
     expect(checkPlatformCompat('v0.11.0', '0.11.0').ok).toBe(true);
     expect(checkPlatformCompat('0.11.0', 'v0.11.0').ok).toBe(true);

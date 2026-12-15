@@ -1211,6 +1211,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       });
       return json(payload);
     } catch (error) {
+      // A platform-floor refusal (spec 015, FR-003) is a 400 whose
+      // `details.code`/`required`/`running` clients act on; the blanket 500
+      // below would discard them. Other typed 400s gain their reason the same way.
+      if (error instanceof ValidationError) return errorResponse(req, error);
       const draftId = draftFinalizeMatch[1];
       const codeVal = (error as ServiceError)?.code;
       const status = codeVal === 'NOT_FOUND' ? 404 : codeVal === 'CONFLICT' ? 409 : 500;

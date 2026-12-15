@@ -47,7 +47,10 @@ services:
       # readTimeout is bounded (1h) and replaces websecure's 60s default for
       # those hosts only; PROXY protocol is trusted from loopback alone so the
       # client IP survives the hop. Every other entrypoint keeps its defaults.
-      # The server learns the lane exists from HOLA_INGRESS_UPLOAD_LANE below.
+      # The server learns the lane exists from HOLA_INGRESS_UPLOAD_LANE, but in
+      # this wildcard-certificate mode it does NOT route to it (HTTP/2 connection
+      # coalescing across hosts sharing one cert would 404 other apps on a lane
+      # connection; see routing.ts laneUsable). Defined so the two files agree.
       - --entrypoints.uploads.address=127.0.0.1:8443
       - --entrypoints.uploads.transport.respondingTimeouts.readTimeout=3600s
       - --entrypoints.uploads.proxyProtocol.trustedIPs=127.0.0.1/32

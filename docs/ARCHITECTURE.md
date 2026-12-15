@@ -265,6 +265,10 @@ timeout, PROXY protocol trusted from loopback only) and sets
 declares `ingress.largeUploads`, the server emits a TLS-passthrough TCP router
 on that host's SNI to the lane, and the host's HTTP routers (same middlewares)
 also listen there. Without the env var the flag is ignored with one warning.
+The lane is also not used in wildcard (DNS-01) mode (`HOLA_TLS_CERT_RESOLVER`
+set): one `*.<base>` certificate lets browsers coalesce HTTP/2 connections
+across app hosts, and an SNI-routed lane would then 404 other hosts' requests;
+those hosts keep the platform window, with the same one warning.
 Hola adds no body-size cap. Real-host upload qualification is tracked as a
 blocker in the readiness ledger (task 20).
 

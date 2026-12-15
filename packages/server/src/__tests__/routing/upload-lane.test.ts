@@ -100,6 +100,22 @@ describe('upload lane', () => {
     expect(parseYAML(withFlag).tcp).toBeUndefined();
   });
 
+  test('lane on in wildcard (DNS-01) mode: not used, byte-identical to lane off', async () => {
+    // One `*.<base>` certificate lets browsers coalesce connections across app
+    // hosts, so an SNI-routed lane would 404 other hosts' coalesced requests.
+    const wildcard = new RealRoutingService(storage, { baseDomain: 'local.hola', certResolver: 'le', uploadLane: true });
+    await wildcard.activateRoute({ ...wildcard.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    const laneOn = await storage.readFileAsString(DYNAMIC);
+
+    const other = new MockStorageService();
+    const off = new RealRoutingService(other, { baseDomain: 'local.hola', certResolver: 'le', uploadLane: false });
+    await off.activateRoute({ ...off.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    expect(laneOn).toBe(await other.readFileAsString(DYNAMIC));
+    const dynamic = parseYAML(laneOn);
+    expect(dynamic.tcp).toBeUndefined();
+    expect(dynamic.http.routers['immich-a'].entryPoints).toEqual(['websecure']);
+  });
+
   test('lane on with no declaring host: byte-identical to lane off', async () => {
     const on = service(true);
     await on.activateRoute(on.generateRule({ deploymentId: 'gitea-a', appName: 'gitea', port: 3000 }));

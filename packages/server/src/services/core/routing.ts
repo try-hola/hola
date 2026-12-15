@@ -346,7 +346,8 @@ function hashBasicAuthSecret(secret: string): string {
  * release declared `ingress.largeUploads`, a TLS-passthrough TCP router on
  * `websecure` (keyed on that host's SNI) hands the raw connection to the
  * lane, and the host's HTTP routers — the same middlewares, gate and identity
- * strip — also listen there. Nothing changes for any other host.
+ * strip — also listen there. Nothing changes for any other host. Not used in
+ * wildcard (DNS-01) mode — see `RealRoutingService.laneUsable`.
  */
 export const UPLOAD_LANE_ENTRYPOINT = 'uploads';
 export const UPLOAD_LANE_SERVICE = 'hola-upload-lane';
@@ -591,6 +592,20 @@ export class RealRoutingService implements RoutingService {
     this.uploadLane = options?.uploadLane ?? uploadLaneEnabled();
   }
 
+  /**
+   * Whether declaring hosts may actually be handed to the lane. Not in
+   * wildcard (DNS-01) mode: every app host is then served from ONE
+   * `*.<base>` certificate, so browsers coalesce HTTP/2 connections across
+   * hosts. A connection opened to a declaring host is SNI-routed to the lane,
+   * and a coalesced request for any OTHER host on it would find no router
+   * there (404); the reverse coalescing silently drops the declaring host
+   * back to the platform window. Per-host certificates (HTTP-01) cannot be
+   * coalesced, so the SNI split is sound there.
+   */
+  private laneUsable(): boolean {
+    return this.uploadLane && !this.certResolver;
+  }
+
   async healthCheck(): Promise<ServiceHealth> {
     try {
       await this.storageService.ensureDir('runtime/traefik');
@@ -696,19 +711,23 @@ export class RealRoutingService implements RoutingService {
     await this.storageService.ensureDir('runtime/traefik');
     const ordered = sortedMap(Object.values(this.map));
     await this.storageService.writeFile(ROUTING_MAP_PATH, JSON.stringify(ordered, null, 2));
-    if (!this.uploadLane) {
+    const laneUsable = this.laneUsable();
+    if (!laneUsable) {
       // Degradable feature: the app is served on the standard entrypoint with
       // the platform defaults. Say so once per deployment rather than on every
       // re-emit.
       const declaring = Object.values(ordered).filter(r => r.largeUploads === true && !r.held && !this.warnedLaneOff.has(r.deploymentId));
       if (declaring.length > 0) {
         for (const r of declaring) this.warnedLaneOff.add(r.deploymentId);
-        this.logger.warn('Apps declare ingress.largeUploads but this stack has no upload lane (HOLA_INGRESS_UPLOAD_LANE is not on); serving them with the platform request timeout', {
+        const why = this.uploadLane
+          ? 'the upload lane is not used with a wildcard (DNS-01) certificate, where browsers share one connection across app hosts'
+          : 'this stack has no upload lane (HOLA_INGRESS_UPLOAD_LANE is not on)';
+        this.logger.warn(`Apps declare ingress.largeUploads but ${why}; serving them with the platform request timeout`, {
           deployments: declaring.map(r => r.deploymentId),
         });
       }
     }
-    await this.storageService.writeFile(DYNAMIC_CONFIG_PATH, renderDynamicConfig(ordered, this.domain, this.certResolver, this.uploadLane));
+    await this.storageService.writeFile(DYNAMIC_CONFIG_PATH, renderDynamicConfig(ordered, this.domain, this.certResolver, laneUsable));
   }
 }
 

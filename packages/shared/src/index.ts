@@ -188,7 +188,13 @@ export const API = {
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
     const cleaned = v.trim().replace(/^cli-v/, '').replace(/^v/, '');
-    const [core, pre = ''] = cleaned.split('-', 2);
+    // Split at the FIRST hyphen only: a prerelease may itself contain hyphens
+    // (`1.0.0-rc-2`), and `split('-', 2)` would truncate it to `rc`, making
+    // rc-1 and rc-2 compare equal (a platform floor of 0.12.0-rc-2 would then
+    // pass on a 0.12.0-rc-1 host).
+    const dash = cleaned.indexOf('-');
+    const core = dash < 0 ? cleaned : cleaned.slice(0, dash);
+    const pre = dash < 0 ? '' : cleaned.slice(dash + 1);
     const nums = core.split('.').map((n) => parseInt(n, 10) || 0);
     return { nums, pre };
   };

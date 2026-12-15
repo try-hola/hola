@@ -115,6 +115,20 @@ describe('minHolaVersion enforcement', () => {
     expect(err.details).toMatchObject({ code: 'HOLA_VERSION_TOO_OLD', required: '0.12.0', running: '0.11.0-rc.18' });
   });
 
+  test('a PATCH cannot strip the floor (or forge the other bundle-seeded spec 015 fields)', async () => {
+    setRunningHolaVersionForTests('0.11.0');
+    const draftId = await draftFor('2.0.0');
+    // The route casts the raw body, so anything a client sends arrives here.
+    const forged = { minHolaVersion: null, largeUploads: true, multiInstance: true } as unknown as Parameters<RealDraftService['updateDraft']>[1];
+    const patched = await drafts.updateDraft(draftId, forged);
+    expect(patched.draft.minHolaVersion).toBe('0.12.0');
+    expect(patched.draft.largeUploads).toBeUndefined();
+    expect(patched.draft.multiInstance).toBeUndefined();
+
+    const err = await refusal(drafts.finalizeDraft(draftId));
+    expect(err.details).toMatchObject({ code: 'HOLA_VERSION_TOO_OLD', required: '0.12.0' });
+  });
+
   test('a prerelease of the floor is still too old (semver ordering)', async () => {
     setRunningHolaVersionForTests('0.12.0-rc.1');
     const err = await refusal(drafts.finalizeDraft(await draftFor('2.0.0')));

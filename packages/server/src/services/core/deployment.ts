@@ -3154,11 +3154,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // `defaultEnv` default and pair it with a compose fallback. Written verbatim to
       // `.env`, which Compose reads literally (no recursive interpolation of values),
       // so the token must be resolved here rather than left for Compose. Belt-and-
-      // braces: also resolve `${HOLA_APP_HOST}`/`${HOLA_BASE_DOMAIN}` here — the draft
-      // service already resolves these at seed time (draft.ts createDraft), but a
-      // draft created before that existed, or a promote's carried-forward value, may
-      // still carry the literal token; this is the last chance to resolve it before
-      // it leaks into the running container's env.
+      // braces: also resolve `${HOLA_APP_HOST}`/`${HOLA_BASE_DOMAIN}` here — drafts
+      // keep `${HOLA_APP_HOST}` literal on purpose (spec 015: the host is only known
+      // now), and a promote's carried-forward value may still carry either token;
+      // this is the last chance to resolve it before it leaks into the container's env.
       const dotenv = interpKeys
         // #506: drop a key whose value is only a Compose interpolation of
         // itself — see `isSelfReferentialInterpolation`. Writing it would hand
