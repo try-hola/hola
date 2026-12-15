@@ -8,8 +8,10 @@
 //   2. by KNOWN VALUE — every secret value from the config being exported is
 //                       replaced wherever else it appears (a token echoed in a
 //                       URL or an error message);
-//   3. by FORMAT     — bearer tokens, private-key blocks, URL userinfo, cookies,
-//                       JWTs, AWS key ids, recovery flow tokens, `key=value`
+//   3. by FORMAT     — bearer tokens and other Authorization values, private-key
+//                       blocks (complete or truncated), URL userinfo, cookies,
+//                       JWTs, AWS key ids, GitHub/Tailscale tokens, recovery
+//                       flow tokens, `key=value` and JSON `"key":"value"`
 //                       secrets — caught even when the value was never seen.
 // Every replacement is marked `[REDACTED:<rule>]` so a reader knows something
 // was removed, and counted per rule for the bundle's summary.
@@ -19,10 +21,12 @@ export type RedactionRule =
   | 'known-value'
   | 'private-key'
   | 'bearer'
+  | 'authorization'
   | 'jwt'
   | 'url-userinfo'
   | 'cookie'
   | 'aws-key-id'
+  | 'vendor-token'
   | 'flow-token'
   | 'param';
 
@@ -30,7 +34,7 @@ export type RedactionCounts = Partial<Record<RedactionRule, number>>;
 
 /** Config keys whose values are secrets. Matched case-insensitively. */
 export const SECRET_KEY_RE =
-  /(TOKEN|SECRET|PASSWORD|PASSWD|PASS$|_PASS_|_KEY$|_KEY_|APIKEY|API_KEY|CREDENTIAL|COOKIE|PRIVATE|SESSION|SALT|AUTH_KEY)/i;
+  /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|PASS$|_PASS_|_KEY$|_KEY_|APIKEY|API_KEY|CREDENTIAL|COOKIE|PRIVATE|SESSION|SALT|AUTH_KEY|AUTHKEY|AUTHORIZATION)/i;
 
 /** Values shorter than this are redacted by key only (redacting "admin" everywhere would shred the bundle). */
 export const MIN_KNOWN_VALUE_LENGTH = 8;
@@ -46,10 +50,31 @@ export interface RedactionContext {
 }
 
 export function newRedactionContext(knownSecrets: Iterable<string> = []): RedactionContext {
-  const uniq = [...new Set([...knownSecrets].filter((v) => typeof v === 'string' && v.length >= MIN_KNOWN_VALUE_LENGTH))];
+  const all = new Set<string>();
+  for (const v of knownSecrets) {
+    if (typeof v !== 'string' || v.length < MIN_KNOWN_VALUE_LENGTH) continue;
+    // A secret is also caught where it was percent-encoded (a URL query) or
+    // JSON-escaped (an error body quoted inside a message).
+    for (const form of [v, encodedForm(v), JSON.stringify(v).slice(1, -1), jsonSlashEscapedForm(v)]) if (form) all.add(form);
+  }
+  const uniq = [...all];
   // Longest first: a secret that contains another must be replaced whole.
   uniq.sort((a, b) => b.length - a.length);
   return { knownSecrets: uniq, counts: {} };
+}
+
+function encodedForm(v: string): string | undefined {
+  try {
+    return encodeURIComponent(v);
+  } catch {
+    return undefined; // a lone surrogate cannot be encoded, so it cannot appear encoded either
+  }
+}
+
+function jsonSlashEscapedForm(v: string): string | undefined {
+  // Some encoders also escape `/` as `\/`.
+  const escaped = JSON.stringify(v).slice(1, -1).replace(/\//g, '\\/');
+  return escaped === v ? undefined : escaped;
 }
 
 const bump = (ctx: RedactionContext, rule: RedactionRule, n = 1) => {
@@ -62,17 +87,39 @@ type FormatRule = { rule: RedactionRule; re: RegExp; replace: (m: string, ...gro
 
 // Order matters: whole private-key blocks first (their bodies look like other
 // things), then the specific token shapes, then the generic `key=value` catch-all.
-const FORMAT_RULES: FormatRule[] = [
+const AUTH_SCHEMES = '(?:Basic|Bearer|Token|Digest|Negotiate|NTLM|Key|ApiKey|Api-Key|SSWS)';
+const PRIVATE_KEY_RULES: FormatRule[] = [
   {
     rule: 'private-key',
     re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
     replace: () => '[REDACTED:private-key]',
   },
+  {
+    // A block cut off before its END line (a truncated message or log tail):
+    // everything from BEGIN on is key material.
+    rule: 'private-key',
+    re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*$/g,
+    replace: () => '[REDACTED:private-key]',
+  },
+];
+const FORMAT_RULES: FormatRule[] = [
   { rule: 'bearer', re: /\b(Bearer)\s+(?!\[REDACTED)[A-Za-z0-9._~+/=-]{8,}/gi, replace: (_m, word) => `${word} [REDACTED:bearer]` },
+  {
+    // Any Authorization header value, whatever the scheme (`Basic`, `token`, …)
+    // and however short; the `bearer` rule above keeps its own marker.
+    rule: 'authorization',
+    re: new RegExp(
+      `\\b((?:Proxy-)?Authorization\\\\?["']?\\s*[:=][ \\t]*\\\\?["']?)(?!(?:${AUTH_SCHEMES}[ \\t]+)?\\[REDACTED)((?:${AUTH_SCHEMES}[ \\t]+)?)([^\\s"'\\\\,;]+)`,
+      'gi',
+    ),
+    replace: (_m, head, scheme) => `${head}${scheme}[REDACTED:authorization]`,
+  },
   { rule: 'jwt', re: /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g, replace: () => '[REDACTED:jwt]' },
   {
+    // The password may itself contain `@` (common in DSNs), and the user may be
+    // empty (`redis://:pw@host`): everything up to the LAST `@` of the authority.
     rule: 'url-userinfo',
-    re: /\b([a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED)[^\s/@:]+:[^\s/@]+@/gi,
+    re: /\b([a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED)[^\s/@:"'<>]*:[^\s/"'<>]+@/gi,
     replace: (_m, scheme) => `${scheme}[REDACTED:userinfo]@`,
   },
   {
@@ -82,15 +129,25 @@ const FORMAT_RULES: FormatRule[] = [
   },
   {
     rule: 'cookie',
-    re: /\b(__Host-hola_session|hola_session)=(?!\[REDACTED)[^;\s]+/g,
+    re: /\b(__Host-hola_session|hola_session|authentik_session)=(?!\[REDACTED)[^;\s]+/g,
     replace: (_m, name) => `${name}=[REDACTED:cookie]`,
   },
   { rule: 'aws-key-id', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, replace: () => '[REDACTED:aws-key-id]' },
+  {
+    // Credentials Hola handles by name: GitHub tokens (ghcr.io registry
+    // credentials) and Tailscale auth keys (private ingress).
+    rule: 'vendor-token',
+    re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,}|tskey-[a-z]+-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/g,
+    replace: () => '[REDACTED:vendor-token]',
+  },
   { rule: 'flow-token', re: /\b(flow_token=)(?!\[REDACTED)[^&\s"']+/g, replace: (_m, head) => `${head}[REDACTED:flow-token]` },
   {
+    // `name=value`, `name: value`, and the JSON forms `"name":"value"` and
+    // `\"name\":\"value\"` (a JSON body quoted inside a message). A quoted value
+    // is removed whole, spaces included.
     rule: 'param',
-    re: /\b([A-Za-z0-9_-]*(?:api[_-]?key|token|secret|password|passwd)[A-Za-z0-9_-]*)(\s*[=:]\s*)(?!\s*"?\[REDACTED)("?)([^\s"&,;]{4,})\3/gi,
-    replace: (_m, name, sep, q) => `${name}${sep}${q}[REDACTED:param]${q}`,
+    re: /\b([A-Za-z0-9_-]*(?:api[_-]?key|token|secret|password|passwd)[A-Za-z0-9_-]*)(\\?["']?\s*[=:]\s*)(?:(\\?["'])(?!\[REDACTED)((?:(?!\3)[^\r\n])+?)\3|(?!\[REDACTED|["'\\])([^\s"'&,;]{4,}))/gi,
+    replace: (_m, name, sep, q) => (q ? `${name}${sep}${q}[REDACTED:param]${q}` : `${name}${sep}[REDACTED:param]`),
   },
 ];
 
@@ -98,7 +155,7 @@ const FORMAT_RULES: FormatRule[] = [
 export function redactText(text: string, ctx: RedactionContext): string {
   let out = text;
   // Private keys before known values so a key's body is removed as one block.
-  out = applyRule(out, FORMAT_RULES[0], ctx);
+  for (const rule of PRIVATE_KEY_RULES) out = applyRule(out, rule, ctx);
   for (const secret of ctx.knownSecrets) {
     const re = new RegExp(escapeRe(secret), 'g');
     const n = (out.match(re) ?? []).length;
@@ -107,7 +164,7 @@ export function redactText(text: string, ctx: RedactionContext): string {
       bump(ctx, 'known-value', n);
     }
   }
-  for (const rule of FORMAT_RULES.slice(1)) out = applyRule(out, rule, ctx);
+  for (const rule of FORMAT_RULES) out = applyRule(out, rule, ctx);
   return out;
 }
 

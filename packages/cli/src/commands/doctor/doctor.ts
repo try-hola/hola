@@ -12,6 +12,7 @@ import { lookup as dnsLookup } from 'dns/promises';
 
 import { HolaSdk } from '@hola/sdk';
 import {
+  isSecretKey,
   newRedactionContext,
   overallStatus,
   redactDeep,
@@ -200,7 +201,9 @@ export async function runDoctor(opts: DoctorOptions, deps: DoctorDeps = {}): Pro
   }
 
   // The token in use is a known secret everywhere in the output.
-  const ctx = newRedactionContext([env.HOLA_TOKEN ?? '', ...Object.entries(config ?? {}).filter(([k]) => /TOKEN|SECRET|PASSWORD|_KEY/i.test(k)).map(([, v]) => v)]);
+  // Same key rule as the support bundle, so a value the export would remove is
+  // never printed either (e.g. AUTHENTIK_PG_PASS).
+  const ctx = newRedactionContext([env.HOLA_TOKEN ?? '', ...Object.entries(config ?? {}).filter(([k]) => isSecretKey(k)).map(([, v]) => v)]);
   const redacted = redactDeep(checks, ctx);
   const report: DiagnosticsReport = { generatedAt: now.toISOString(), version: CLI_VERSION, checks: redacted, overall: overallStatus(redacted) };
 

@@ -145,6 +145,16 @@ describe('hola doctor', () => {
       expect(r!.checks.some((c) => c.id.startsWith('host-port'))).toBe(false);
     });
 
+    it('never prints a host secret the server echoed, whatever its key is called', async () => {
+      const pgPass = 'pg-pass-value-0f9e8d7c';
+      const sdk = sdkWith({ diagnostics: async () => serverReport({
+        checks: [{ id: 'auth-provider', area: 'auth', status: 'fail', summary: 'Authentik is not healthy', evidence: `db auth failed for ${pgPass}` }],
+      }) });
+      await runDoctor({ host: 'admin@h', json: true }, { sdk, env: ENV, lookup: okLookup, runner: runner(`HOLA_AUTH_MODE=authentik\nAUTHENTIK_PG_PASS=${pgPass}\n`), ...io() });
+      expect(out.join('\n')).not.toContain(pgPass);
+      expect(out.join('\n')).toContain('[REDACTED:value]');
+    });
+
     it('unreachable SSH is one failing check', async () => {
       const dead = { ssh: vi.fn(async () => ({ code: 255, stdout: '', stderr: 'ssh: connect to host h port 22: Connection refused' })), local: vi.fn() } as unknown as Runner;
       const r = await runDoctor({ host: 'admin@h' }, { sdk: sdkWith(), env: ENV, lookup: okLookup, runner: dead, ...io() });

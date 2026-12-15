@@ -62,4 +62,59 @@ describe('redaction (spec 016, SC-004)', () => {
     expect(values.DB_PASSWORD).toBe('[REDACTED:key]');
     expect(redactText('user admin logged in', ctx)).toBe('user admin logged in');
   });
+
+  // Review of spec 016: forms that used to pass through untouched.
+  describe('bypass forms', () => {
+    const SECRET = 'hunter2-s3cret-value';
+    const basic = Buffer.from(`admin:${SECRET}`).toString('base64');
+    const ghToken = `ghp_${'A1b2C3d4'.repeat(5)}`;
+    const tsKey = `tskey-auth-k${SECRET.replace(/-/g, '')}CNTRL-${SECRET.replace(/-/g, '')}`;
+    // [name, text, the part that must not survive]
+    const cases: Array<[string, string, string]> = [
+      ['JSON key/value', `upstream said {"password":"${SECRET}","user":"admin"}`, SECRET],
+      ['JSON quoted inside a string', `error: "{\\"client_secret\\":\\"${SECRET}\\"}"`, SECRET],
+      ['quoted value with spaces', `password: "${SECRET} with spaces"`, SECRET],
+      ['Authorization: Basic', `Authorization: Basic ${basic}`, basic],
+      ['Authorization: token', `authorization: token ${SECRET}`, SECRET],
+      ['short bearer inside Authorization', `Authorization: Bearer ${SECRET.slice(0, 6)}`, SECRET.slice(0, 6)],
+      ['empty URL user', `redis://:${SECRET}@redis:6379/0`, SECRET],
+      ['@ inside a URL password', `postgres://hola:${SECRET}@x@db:5432/hola`, SECRET],
+      ['truncated private key', `-----BEGIN OPENSSH PRIVATE KEY-----\n${SECRET}\n(message truncated)`, SECRET],
+      ['GitHub token', ghToken, ghToken],
+      ['Tailscale auth key', tsKey, tsKey],
+      ['Authentik session cookie outside a header', `authentik_session=${SECRET}; Path=/`, SECRET],
+    ];
+    for (const [name, text, secretPart] of cases) {
+      it(`removes the secret: ${name}`, () => {
+        const out = redactForDisplay(text);
+        expect(out).not.toContain(secretPart);
+        expect(out).toContain('[REDACTED:');
+        expect(redactForDisplay(out)).toBe(out); // still idempotent
+      });
+    }
+
+    it('keeps the surrounding text of a redacted URL', () => {
+      expect(redactForDisplay(`postgres://hola:${SECRET}@x@db:5432/hola`)).toBe('postgres://[REDACTED:userinfo]@db:5432/hola');
+      expect(redactForDisplay('{"password":"' + SECRET + '","user":"admin"}')).toBe('{"password":"[REDACTED:param]","user":"admin"}');
+    });
+
+    it('removes a known secret that was percent-encoded or JSON-escaped', () => {
+      const secret = 'hk_live_a+b/c=d?e&f"g';
+      const { ctx } = redactConfig({ HOLA_API_KEY: secret });
+      const out = redactText(
+        `url ?k=${encodeURIComponent(secret)} json ${JSON.stringify(secret)} slashed ${JSON.stringify(secret).replace(/\//g, '\\/')}`,
+        ctx,
+      );
+      expect(out).not.toContain(encodeURIComponent(secret));
+      expect(out).not.toContain(JSON.stringify(secret).slice(1, -1));
+      expect(out).not.toContain('hk_live_a+b');
+    });
+
+    it('blanks an Authorization header value in JSON by its key', () => {
+      const out = redactDeep({ headers: { Authorization: `Basic ${SECRET}` } }, newRedactionContext());
+      expect(JSON.stringify(out)).not.toContain(SECRET);
+      for (const k of ['TS_AUTHKEY', 'HOLA_BACKUP_PASSPHRASE', 'AUTHORIZATION']) expect(isSecretKey(k)).toBe(true);
+    });
+  });
 });
+
