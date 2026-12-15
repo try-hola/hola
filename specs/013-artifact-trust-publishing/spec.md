@@ -32,6 +32,17 @@ Measured 2026-12-15 (read-only):
 - In `try-hola/apps`, actions are tag-pinned, a manual-dispatch input is interpolated straight into a shell step, every publish overwrites `:<version>` with whatever bytes it has, and nothing is signed.
 - Anonymous pulls work: all 24 `catalog.json` references (22 apps) and `ghcr.io/try-hola/{server,web}` answer an anonymous manifest request with 200. `server:latest` and `web:latest` equal `:0.10.0`, the latest stable; no rc moved them. None of the 24 bundle digests has a signature.
 
+## Clarifications
+
+### Session 2026-12-15
+
+Unattended run: each question was answered with its recommended option.
+
+- Q: Can the opt-in for unsigned or unverifiable releases be made persistent (an environment variable or config file), or only per invocation? → A: Per invocation only, as a command-line flag (`--allow-unverified`). There is no environment or config equivalent, because a persistent opt-in silently turns the default policy into verify-if-present. The installer script's `HOLA_ALLOW_UNSIGNED=1` is the one exception: it is the only input channel `curl | sh` has, and it applies to that single run.
+- Q: Which verdict does a deployment show after a promote or a rollback? → A: The verdict belongs to the release record. A promote records a fresh verdict on the new release. A rollback shows the verdict already recorded on the release it returns to. The deployment surface always shows the **active** release's verdict.
+- Q: Should this feature add a host-wide summary of how many installed apps are verified? → A: No. This feature ships the per-deployment surface (detail and list) only. The host summary suggested in hola#528 becomes a follow-up issue.
+- Q: Does a critical image finding with no fix available block a release? → A: No. Only a **fixable** critical finding that is not listed as an exception blocks. Unfixable critical findings and all high findings are recorded in the scan report attached to the release, and the release continues.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 — Release artifacts are verified before they are installed or extracted (Priority: P1)
@@ -151,6 +162,7 @@ A maintainer, an operator or an auditor can read in one place: what is signed, b
 - **Identical re-publish of a bundle**: a no-op that still reports the digest, so a missed signature can be added without new bytes.
 - **Archive digests versus image tags**: the Compose archive references images by digest, so a re-pointed image tag cannot change what a verified archive installs.
 - **Custom source that copies an official bundle**: judged by the custom source's trust (none or operator), never by the official identity.
+- **Host-wide verification summary**: out of scope. It is a follow-up issue (hola#528 sketch item 4).
 - **Verdict on apps installed before this feature**: shown as "not recorded", distinct from the three verdicts. Never inferred.
 
 ## Requirements *(mandatory)*
@@ -169,7 +181,7 @@ A maintainer, an operator or an auditor can read in one place: what is signed, b
 
 - **FR-006**: The CLI MUST verify, before replacing itself, that the downloaded binary's SHA-256 appears in the checksum list, and that the list's signature verifies against the release workflow identity for that exact version and the GitHub Actions issuer, using trust material shipped with the CLI. An override location for that trust material MUST be supported.
 - **FR-007**: `hola bootstrap` and `hola update` MUST verify the checksum list the same way, and the host-side fetch MUST compare the archive's SHA-256 with the verified value before extraction, failing with its own exit code and message.
-- **FR-008**: Release verification outcomes MUST be one of `verified`, `unsigned`, `unverifiable` or `failed`. `failed` (checksum mismatch, invalid signature, wrong identity or issuer) MUST always stop the operation, with no override. `unsigned` and `unverifiable` MUST stop it unless the operator passes the explicit per-invocation opt-in, and then MUST print what was not verified.
+- **FR-008**: Release verification outcomes MUST be one of `verified`, `unsigned`, `unverifiable` or `failed`. `failed` (checksum mismatch, invalid signature, wrong identity or issuer) MUST always stop the operation, with no override. `unsigned` and `unverifiable` MUST stop it unless the operator passes the explicit per-invocation opt-in flag `--allow-unverified`, which has no environment or config equivalent. When the flag is used, the CLI MUST print what was not verified.
 - **FR-009**: The installer script MUST always verify the checksum when the release publishes a list. It MUST verify the signature when a verifier is available, and treat a failure as fatal. It MUST state precisely what was and was not verified. It MUST support a strict mode that requires the signature. It MUST refuse a release with no checksum list unless explicitly allowed. It MUST build from source only when explicitly asked.
 - **FR-010**: The from-source server installer MUST document that it consumes no release artifact and what it trusts instead.
 
@@ -183,7 +195,7 @@ A maintainer, an operator or an auditor can read in one place: what is signed, b
 **Verdict surface**
 
 - **FR-015**: The bundle pull result MUST carry its verdict, including whether it was served from a persisted verification.
-- **FR-016**: The verdict MUST be snapshotted onto the deployment's release record when the release is created by an install or a promote. It holds: status, reason, digest, trust source, trust fingerprint, policy, from-cache and time.
+- **FR-016**: The verdict MUST be snapshotted onto the deployment's release record when the release is created by an install or a promote. It holds: status, reason, digest, trust source, trust fingerprint, policy, from-cache and time. A rollback MUST NOT re-verify: it shows the verdict already recorded on the target release. Deployment surfaces MUST show the active release's verdict.
 - **FR-017**: The deployment detail and list API MUST expose the recorded verdict read-only, plus a `trustChanged` indicator computed against the current trust configuration. Shared and SDK types MUST describe it.
 - **FR-018**: The dashboard MUST show the verdict on the deployment detail with three visually distinct states plus "not recorded" and "trust changed". `unverifiable` MUST NOT be rendered as an error. The word "verified" MUST NOT be used unless the status is `verified`.
 - **FR-019**: `hola show` and `hola list` MUST show the verdict using the same vocabulary.
@@ -207,7 +219,7 @@ A maintainer, an operator or an auditor can read in one place: what is signed, b
 **Runtime image and scanning**
 
 - **FR-030**: The server runtime image MUST exclude development dependencies and the web, CLI and Compose sources and tests. It MUST boot and pass its own health check.
-- **FR-031**: Images MUST be scanned on a schedule, on pull requests that change an image definition, and in every release. The release MUST stop on any fixable critical finding not listed as an exception. Exceptions MUST live only in a reviewed workflow file and be documented with reason, owner and review date.
+- **FR-031**: Images MUST be scanned on a schedule, on pull requests that change an image definition, and in every release. The release MUST stop on any fixable critical finding not listed as an exception. Exceptions MUST live only in a reviewed workflow file and be documented with reason, owner and review date. Unfixable critical findings and all high findings MUST be recorded in the scan report attached to the release, and they MUST NOT block it.
 - **FR-032**: Third-party binaries downloaded into images MUST be checksum-verified.
 
 **Documentation, evidence and governance**
