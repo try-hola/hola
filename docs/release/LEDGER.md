@@ -8,8 +8,8 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | Status | Tasks | Gates |
 | --- | --- | --- |
-| Not started | 27 | 10 |
-| In progress | 14 | 2 |
+| Not started | 23 | 10 |
+| In progress | 18 | 2 |
 | In review | 4 | 0 |
 | Verified | 0 | 0 |
 | Deferred | 0 | 0 |
@@ -62,11 +62,11 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 26 | Qualify each of the 22 official catalog entries: anonymous pulls, install, ingress, auth, persistence, updates, backup/restore, privileges, resources, architecture and docs; record not applicable and not tested explicitly. | TBD | Not started | 07 | G07 | - | 0 | 0 |
-| 27 | Define qualification status Verified / Community / Experimental independent of stable/RC/beta version channels; never label untested apps verified. | TBD | Not started | 07 | G07, G09 | - | 0 | 0 |
-| 28 | Flagship deep qualification: Gitea, Immich, Paperless-ngx, Mealie, Backrest, Homepage, Dozzle, Omnigraph; keep Omnigraph private-ingress demo contingent on real-tailnet validation. | TBD | Not started | 07 | G07 | - | 0 | 0 |
+| 26 | Qualify each of the 22 official catalog entries: anonymous pulls, install, ingress, auth, persistence, updates, backup/restore, privileges, resources, architecture and docs; record not applicable and not tested explicitly. | TBD | In progress | 07 | G07 | - | 3 | 4 |
+| 27 | Define qualification status Verified / Community / Experimental independent of stable/RC/beta version channels; never label untested apps verified. | TBD | In progress | 07 | G07, G09 | - | 2 | 2 |
+| 28 | Flagship deep qualification: Gitea, Immich, Paperless-ngx, Mealie, Backrest, Homepage, Dozzle, Omnigraph; keep Omnigraph private-ingress demo contingent on real-tailnet validation. | TBD | In progress | 07 | G07 | - | 1 | 3 |
 | 29 | Harden publishing: protected main with catalog regeneration exception, SHA-pinned actions, immutable release versions, public GHCR visibility, signed bundles; Renovate notify-only. | TBD | In progress | 03 | G05 | - | 4 | 3 |
-| 30 | Reconcile stale app requests and build contributor packaging tutorial, manifest/schema reference, update and review checklist. | TBD | Not started | 07 | G12 | [apps#25](https://github.com/try-hola/apps/issues/25), [apps#27](https://github.com/try-hola/apps/issues/27), [apps#28](https://github.com/try-hola/apps/issues/28), [apps#33](https://github.com/try-hola/apps/issues/33), [apps#34](https://github.com/try-hola/apps/issues/34) | 0 | 0 |
+| 30 | Reconcile stale app requests and build contributor packaging tutorial, manifest/schema reference, update and review checklist. | TBD | In progress | 07 | G12 | [apps#25](https://github.com/try-hola/apps/issues/25), [apps#27](https://github.com/try-hola/apps/issues/27), [apps#28](https://github.com/try-hola/apps/issues/28), [apps#33](https://github.com/try-hola/apps/issues/33), [apps#34](https://github.com/try-hola/apps/issues/34) | 2 | 2 |
 
 ### Documentation and governance
 
@@ -294,6 +294,53 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-15: No real large upload has been run: Immich and Paperless uploads over the upload lane are unverified (try-hola/hola#643). Removable by: hola#643 resolved with a recorded VM run.
 - Blocker (open) since 2026-12-15: The upload-lane window is fixed at 3600s with no bounded operator override (try-hola/hola#641). Removable by: hola#641 resolved.
 
+#### Task 26: Qualify each of the 22 official catalog entries: anonymous pulls, install, ingress, auth, persistence, updates, backup/restore, privileges, resources, architecture and docs; record not applicable and not tested explicitly.
+
+- Notes: Spec 017 US2/US3. 22 dated qualification records in try-hola/apps qualification/, schema + validator in CI, registry check for anonymous pull / pins / architecture, harness rows via vm-catalog-test --qualification-out. 0 Verified: every host case is not-run with its reason.
+- Evidence `pass` (pass 11, fail 0, skip 0) at `dca5b63` on 2026-12-15: `node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators]
+  - try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works.
+  - https://github.com/try-hola/apps/commit/dca5b63
+  - https://github.com/try-hola/apps/commit/58d07d6
+- Evidence `blocked` (pass 15, fail 0, skip 7) at `dca5b63` on 2026-12-15: `node bin/check-registry.mjs --record 2026-12-15 (try-hola/apps)` [devcontainer (Linux), no Docker daemon, no VM/Proxmox, no tailnet; anonymous registry API over the session egress proxy]
+  - Registry API measurement for 3 of 15 cases across 22 apps: image-pins 22/22 pass; anonymous-pull 15 pass, 7 blocked (lscr.io unreachable: calibre-web, webtop; bundle versions not yet published on integration: gitea 3.0.1, immich 2.1.4, paperless-ngx 3.0.4, running-man 0.1.5, webtop 1.1.5); architecture 20 pass, 2 blocked; omnigraph and running-man are amd64-only. The 12 host cases are recorded not-run per app. Counts are anonymous-pull per app (skip = blocked).
+  - https://github.com/try-hola/apps/commit/dca5b63
+  - https://github.com/try-hola/hola/blob/017-catalog-qualification/specs/017-catalog-qualification/evidence/registry-check-2026-12-15.md
+- Evidence `pass` (pass 3307, fail 0, skip 6) at `c313599` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bash bin/**/*.selftest.sh; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators]
+  - Hola gate green on branch 017-catalog-qualification: server 2306 pass / 0 fail, web 447 passed, cli 484 passed + 6 skipped, release 70 pass / 0 fail; build ok; 13 bin selftests ok (incl. bin/lib/qualification-row.selftest.sh); bun audit: no vulnerabilities. Spec 017 tests: catalog-qualification.test.ts (11), CLI qualification suffix (2), QualificationBadge (5) + Catalog page qualification (1).
+  - https://github.com/try-hola/hola/commit/71c6070
+  - https://github.com/try-hola/hola/commit/caa177e
+  - https://github.com/try-hola/hola/commit/c313599
+- Blocker (open) since 2026-12-15: No real per-app qualification run: install, ingress, auth, initialization, persistence-restart, upgrade, uninstall-reinstall, backup, restore, privileges, resources and documentation are not-run for all 22 apps (no Docker daemon, VM, Proxmox or tailnet in the implementing environment) Removable by: A bin/vm-catalog-test --lifecycle --qualification-out sweep on a disposable Proxmox VM, recorded in try-hola/apps qualification/ (apps#254)
+- Blocker (open) since 2026-12-15: vm-catalog-test rows carry bundleDigest null, so no harness run can qualify an app as Verified Removable by: Harness records the installed bundle digest (hola#679)
+- Blocker (open) since 2026-12-15: anonymous-pull/architecture blocked for 7 apps: lscr.io unreachable from the implementing environment; 5 bundle versions on integration/specs-012-015 not yet published Removable by: Re-run node bin/check-registry.mjs --record from a host that reaches lscr.io after the apps integration branch merges to main and CI publishes the bundles
+- Blocker (open) since 2026-12-15: try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge Removable by: Review and merge both PRs (hola first, then apps)
+
+#### Task 27: Define qualification status Verified / Community / Experimental independent of stable/RC/beta version channels; never label untested apps verified.
+
+- Notes: Spec 017 US1. Levels Verified/Community/Experimental are separate from release channels, defined in apps docs/qualification.md and enforced by validate-qualification (Verified needs a qualifying VM run with every case pass or not-applicable). Shown in API/CLI/catalog page for the official source only, lowered for another Hola release; display-only.
+- Evidence `pass` (pass 3307, fail 0, skip 6) at `c313599` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bash bin/**/*.selftest.sh; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators]
+  - Hola gate green on branch 017-catalog-qualification: server 2306 pass / 0 fail, web 447 passed, cli 484 passed + 6 skipped, release 70 pass / 0 fail; build ok; 13 bin selftests ok (incl. bin/lib/qualification-row.selftest.sh); bun audit: no vulnerabilities. Spec 017 tests: catalog-qualification.test.ts (11), CLI qualification suffix (2), QualificationBadge (5) + Catalog page qualification (1).
+  - https://github.com/try-hola/hola/commit/71c6070
+  - https://github.com/try-hola/hola/commit/caa177e
+  - https://github.com/try-hola/hola/commit/c313599
+- Evidence `pass` (pass 11, fail 0, skip 0) at `dca5b63` on 2026-12-15: `node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators]
+  - try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works.
+  - https://github.com/try-hola/apps/commit/dca5b63
+  - https://github.com/try-hola/apps/commit/58d07d6
+- Blocker (open) since 2026-12-15: try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge Removable by: Review and merge both PRs (hola first, then apps)
+- Blocker (open) since 2026-12-15: No app has reached Verified yet, so the Verified path is exercised only by validator selftest and unit tests, not by a real record Removable by: First real qualifying run (apps#254, hola#679)
+
+#### Task 28: Flagship deep qualification: Gitea, Immich, Paperless-ngx, Mealie, Backrest, Homepage, Dozzle, Omnigraph; keep Omnigraph private-ingress demo contingent on real-tailnet validation.
+
+- Notes: Spec 017 US4. The 8 flagship records carry persistence, backup-restore, auth and upgrade scenarios (plus provider / private-ingress). All not-run except immich postgres-lockstep (static pin check vs upstream v3.4.1 compose, pass). Omnigraph private-ingress blocked on task 14.
+- Evidence `pass` (pass 11, fail 0, skip 0) at `dca5b63` on 2026-12-15: `node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators]
+  - try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works.
+  - https://github.com/try-hola/apps/commit/dca5b63
+  - https://github.com/try-hola/apps/commit/58d07d6
+- Blocker (open) since 2026-12-15: Flagship scenarios not run: no VM, Docker daemon or tailnet in the implementing environment Removable by: Run each scenario on a disposable VM and record it (apps#255)
+- Blocker (open) since 2026-12-15: Omnigraph private-ingress demo depends on real-tailnet validation Removable by: Task 14 evidence on a real tailnet
+- Blocker (open) since 2026-12-15: try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge Removable by: Review and merge both PRs (hola first, then apps)
+
 #### Task 29: Harden publishing: protected main with catalog regeneration exception, SHA-pinned actions, immutable release versions, public GHCR visibility, signed bundles; Renovate notify-only.
 
 - Evidence `pass` (pass 68) at `ae1a57e` on 2026-12-15: `bun run --cwd packages/release test` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing]
@@ -311,6 +358,19 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-15: try-hola/apps hardening (SHA pins, least privilege, immutable push script, fork guard, signing, Renovate notify-only) is in an open PR, not on main. Removable by: Maintainer reviews and merges the try-hola/apps PR for spec 013.
 - Blocker (open) since 2026-12-15: Settings-only items unverified: immutable releases on try-hola/hola; default workflow token read-only on both repos; an apps ruleset requiring review with a bypass for the catalog-regeneration bot; apps required reviews, secret scanning and push protection; GHCR package visibility public. Removable by: Maintainer verifies each in repository/org settings (checklist in docs/release/ARTIFACT_TRUST.md and the hola#375 comment).
 - Blocker (open) since 2026-12-15: RC and stable publication, immutable re-runs and catalog regeneration have not been exercised in a disposable non-production namespace. Removable by: Owner authorises and runs the disposable fork test described in hola#652 step 2.
+
+#### Task 30: Reconcile stale app requests and build contributor packaging tutorial, manifest/schema reference, update and review checklist.
+
+- Notes: Spec 017 US5/US6. Contributor quickstart, manifest reference, review checklist, release policy and hello-hola sample in try-hola/apps, kept in step by bin/check-docs.mjs in CI. Anchors apps#25/27/28/33/34 reconciled: shipped in apps PR #35 but kept open pending per-app evidence; no issue closed.
+- Evidence `pass` (pass 11, fail 0, skip 0) at `dca5b63` on 2026-12-15: `node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators]
+  - try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works.
+  - https://github.com/try-hola/apps/commit/dca5b63
+  - https://github.com/try-hola/apps/commit/58d07d6
+- Evidence `pass` (pass 12, fail 0, skip 0) at `c313599` on 2026-12-15: `gh api repos/try-hola/{apps,hola}/issues/<n> and /comments (read-only) for the 12 spec 017 anchors` [devcontainer (Linux), no Docker daemon, no VM/Proxmox, no tailnet; anonymous registry API over the session egress proxy]
+  - Reconciliation of apps#25 #27 #28 #33 #34 #45 #84 #134 #148 #161 and hola#466 #547: 9 keep open, 2 blocked (apps#84 on a Hola release, apps#161 on hola#547), 1 proposed for closure (apps#148 once integration/specs-012-015 reaches main). No issue closed.
+  - https://github.com/try-hola/hola/blob/017-catalog-qualification/specs/017-catalog-qualification/evidence/reconciliation.md
+- Blocker (open) since 2026-12-15: try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge Removable by: Review and merge both PRs (hola first, then apps)
+- Blocker (open) since 2026-12-15: Stale app requests apps#25/27/28/33/34 cannot be closed on evidence yet: per-app qualification runs pending Removable by: Real runs (apps#254) and maintainer decision
 
 #### Task 38: Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies.
 
