@@ -1,22 +1,8 @@
-# Docker-gated integration tests (`bun run test:integration`, the `*.it.ts` files).
-#
-# This job is deliberately NOT a required status check (spec 011, Clarification Q4):
-# it needs a Docker daemon and external images, so a registry or daemon outage would
-# otherwise block every merge. Promote it to required only after ten consecutive green
-# runs on main (tracked by try-hola/hola#635, an owner action).
-#
-# Rules this job holds to:
-#   * It never reports a skip as a pass. If there is no Docker daemon the guard step
-#     fails the job loudly instead of running zero tests.
-#   * `*.it.ts` stay out of the default `bun run test`; this is their only automatic
-#     run, so it must stay honest.
+# TEMPORARY diagnostic (spec 012 integration lane): measures Docker embedded-DNS
+# negative-lookup latency on the hosted runner. Branch is deleted after use.
 name: Integration
 
 on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
   workflow_dispatch:
 
 permissions:
@@ -25,39 +11,35 @@ permissions:
 jobs:
   integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install
-        run: bun install --frozen-lockfile
-
-      - name: Require a Docker daemon
+      - name: Probe
+        shell: bash
         run: |
-          if ! docker version --format '{{.Server.Version}}'; then
-            echo "integration requires a Docker daemon; refusing to report a skip as a pass" >&2
-            exit 1
-          fi
-
-      - name: Integration tests
-        run: |
-          set -o pipefail
-          bun run test:integration 2>&1 | tee integration.log
-
-      - name: Summarize
-        if: always()
-        run: |
-          {
-            echo "### Integration tests"
-            for k in pass fail skip; do
-              n=$(grep -E "^ *[0-9]+ $k\$" integration.log 2>/dev/null | awk '{s+=$1} END{print s+0}')
-              echo "- $k: $n"
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -x
+          docker version --format '{{.Server.Version}}'
+          cat /etc/resolv.conf
+          cat /run/systemd/resolve/resolv.conf || true
+          cat /etc/docker/daemon.json || true
+          resolvectl status | head -40 || true
+          docker network create diagnet
+          docker network create diagnet2
+          docker run -d --name d1 --network diagnet alpine:3.20 sleep 600
+          docker run -d --name d2 --network diagnet2 alpine:3.20 sleep 600
+          docker exec d1 cat /etc/resolv.conf
+          time docker exec d1 getent hosts d1; echo rc=$?
+          time docker exec d1 getent hosts nosuchname-xyz; echo rc=$?
+          time docker exec d1 getent hosts d2; echo rc=$?
+          time docker exec d1 getent hosts nosuch.example.invalid; echo rc=$?
+          time docker exec d1 getent hosts example.com; echo rc=$?
+          time docker exec d1 nslookup nosuchname-xyz; echo rc=$?
+          time docker exec d1 nslookup -type=a nosuchname-xyz; echo rc=$?
+          time docker exec d1 timeout 3 getent hosts nosuchname-xyz; echo rc=$?
+          time docker exec d1 timeout 3 getent hosts d1; echo rc=$?
+          D2IP=$(docker inspect d2 --format '{{(index .NetworkSettings.Networks "diagnet2").IPAddress}}')
+          time docker exec d1 ping -c1 -W2 $D2IP; echo rc=$?
+          docker run --rm alpine:3.20 sh -c 'cat /etc/resolv.conf; time getent hosts nosuchname-xyz; echo rc=$?' || true
+          time docker run --rm --network diagnet busybox:1.36 nslookup nosuchname-xyz; echo rc=$?
+          docker run --rm --network diagnet nicolaka/netshoot:v0.13 sh -c 'time dig nosuchname-xyz @127.0.0.11; time dig AAAA nosuchname-xyz @127.0.0.11; time dig d1 @127.0.0.11' || true
+          sudo journalctl -u docker --since "-5min" --no-pager | tail -40 || true
+          docker rm -f d1 d2
