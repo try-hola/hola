@@ -8,9 +8,9 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | Status | Tasks | Gates |
 | --- | --- | --- |
-| Not started | 42 | 10 |
+| Not started | 38 | 10 |
 | In progress | 3 | 2 |
-| In review | 0 | 0 |
+| In review | 4 | 0 |
 | Verified | 0 | 0 |
 | Deferred | 0 | 0 |
 
@@ -20,10 +20,10 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 01 | Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety. | TBD | Not started | 02 | G03, G04 | [hola#480](https://github.com/try-hola/hola/issues/480) | 0 | 0 |
-| 02 | Replace privileged-container warning with declared, narrowly scoped operator consent; Gitea runner and Running Man need explicit policy or safe alternatives. | TBD | Not started | 02 | G03, G04 | [hola#522](https://github.com/try-hola/hola/issues/522) | 0 | 0 |
-| 03 | Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants. | TBD | Not started | 02 | G03, G04 | [hola#531](https://github.com/try-hola/hola/issues/531), [hola#500](https://github.com/try-hola/hola/issues/500) | 0 | 0 |
-| 04 | Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction. | TBD | Not started | 02 | G03 | [hola#478](https://github.com/try-hola/hola/issues/478), [hola#525](https://github.com/try-hola/hola/issues/525), [hola#438](https://github.com/try-hola/hola/issues/438) | 0 | 0 |
+| 01 | Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety. | TBD | In review | 02 | G03, G04 | [hola#480](https://github.com/try-hola/hola/issues/480) | 2 | 4 |
+| 02 | Replace privileged-container warning with declared, narrowly scoped operator consent; Gitea runner and Running Man need explicit policy or safe alternatives. | TBD | In review | 02 | G03, G04 | [hola#522](https://github.com/try-hola/hola/issues/522) | 1 | 3 |
+| 03 | Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants. | TBD | In review | 02 | G03, G04 | [hola#531](https://github.com/try-hola/hola/issues/531), [hola#500](https://github.com/try-hola/hola/issues/500) | 1 | 2 |
+| 04 | Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction. | TBD | In review | 02 | G03 | [hola#478](https://github.com/try-hola/hola/issues/478), [hola#525](https://github.com/try-hola/hola/issues/525), [hola#438](https://github.com/try-hola/hola/issues/438) | 1 | 5 |
 | 05 | Sign CLI, Compose archives, platform images and official catalog OCI bundles; publish checksums, SBOMs, provenance, image scans and visible verification verdicts; define custom vs official trust. | TBD | Not started | 03 | G05 | [hola#527](https://github.com/try-hola/hola/issues/527), [hola#528](https://github.com/try-hola/hola/issues/528), [hola#552](https://github.com/try-hola/hola/issues/552), [hola#551](https://github.com/try-hola/hola/issues/551) | 0 | 0 |
 | 06 | Revalidate all 16 September findings against release candidate; real-host negative tests, no unresolved high-impact risks. | TBD | Not started | 08 | G03 | - | 0 | 0 |
 
@@ -111,6 +111,46 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | G12 | Support, contribution and private vulnerability reporting are ready. | In progress | 30, 34, 35, 36, 37, 38, 39, 44 | 1 | 19 |
 
 ## Evidence and blockers
+
+#### Task 01: Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety.
+
+- Notes: Spec 012 US1. PR stacked on 011. Per-app networks, Traefik/hola-server/Authentik attached per app, identity DB on internal network, HOLA_APP_NETWORK_ISOLATION=legacy rollback.
+- Evidence `pass` (pass 2995, fail 0, skip 6) at `04519ed` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: compose-network/platform-attachment/compose-validate unit tests, isolation migration tests (packages/server/src/__tests__)
+- Evidence `blocked` at `04519ed` on 2026-12-15: `bun --cwd packages/server test src/__tests__/integration/app-network-isolation.it.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - NOT RUN: Docker-gated real-network test (cross-app denial, identity-DB denial, ingress, contract channel, re-attach, detach); no Docker daemon here.
+- Blocker (open) since 2026-12-15: Docker-gated app-network-isolation.it.ts (8 cases) not run: no Docker daemon in the implementing environment Removable by: A CI or host run with Docker executing the integration suite
+- Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
+- Blocker (open) since 2026-12-15: ADR 0008 is Proposed and the Principle I constitution amendment is drafted, not applied Removable by: Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md
+- Blocker (open) since 2026-12-15: Deferred hardening: path-scoped contract channel (hola#660); spec 002 MCP must use a declared attachment (hola#661) Removable by: Those issues closed or explicitly deferred by the owner
+
+#### Task 02: Replace privileged-container warning with declared, narrowly scoped operator consent; Gitea runner and Running Man need explicit policy or safe alternatives.
+
+- Notes: Spec 012 US2. privileged is a declared, consented per-service grant; undeclared refused, unconsented refused, missing grant at materialize composes down.
+- Evidence `pass` (pass 2995, fail 0, skip 6) at `04519ed` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-model.test.ts (14), compose-validate privileged cases, InstallWizard.elevated.test.tsx
+- Blocker (open) since 2026-12-15: Catalog manifests declaring privileged services (gitea 3.0.1, running-man 0.1.5) not yet published Removable by: Merge of the try-hola/apps 012-app-isolation-grants PR and the catalog publish workflow
+- Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
+- Blocker (open) since 2026-12-15: Gitea runner and Running Man still need privileged (consented, not removed): hola#657 Removable by: Safer runtime found or documented per hola#657
+
+#### Task 03: Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants.
+
+- Notes: Spec 012 US3. Upgrade grant delta with 409 GRANT_CONSENT_REQUIRED, grant/revoke endpoints with restart, append-only grantHistory, legacy grants decay on release change.
+- Evidence `pass` (pass 2995, fail 0, skip 6) at `04519ed` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-lifecycle.test.ts (9), auth/credential-boundaries.test.ts grant-capability cases, cli grants.test.ts (6), DeploymentDetail upgrade-grants test
+- Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
+- Blocker (open) since 2026-12-15: Dashboard grants panel (revoke / grant / history) deferred: hola#662; API, SDK and CLI ship it Removable by: hola#662 closed
+
+#### Task 04: Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction.
+
+- Notes: Spec 012 US4. Opaque revocable sessions (existing sessions logged out once on upgrade), login throttle, log redaction by value, non-admin authz sweep, #438 discovery documented, #648 draft PATCH allowlist.
+- Evidence `pass` (pass 2995, fail 0, skip 6) at `04519ed` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
+  - Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: auth sessions/login-limit/redaction tests, auth/credential-boundaries.test.ts (21), drafts/read-only-fields.test.ts (3)
+- Blocker (open) since 2026-12-15: env.json is plaintext at rest (location and 0600 documented): hola#656 needs spec 014 key custody Removable by: hola#656 closed
+- Blocker (open) since 2026-12-15: Snapshot archives embedding env.json not yet 0600: hola#659 (spec 014 owns snapshot-fs.ts) Removable by: hola#659 closed by spec 014
+- Blocker (open) since 2026-12-15: #478 item 3 (identity record describes attempted release, omits grants): hola#658 Removable by: hola#658 closed
+- Blocker (open) since 2026-12-15: No generic response-body secret sweep over every GET: hola#663 Removable by: hola#663 closed
+- Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
 
 #### Task 13: Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes.
 

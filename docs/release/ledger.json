@@ -18,7 +18,7 @@
       "group": "security-trust",
       "priority": "P0",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "02",
       "contributingPrompts": [],
       "anchors": [
@@ -28,8 +28,56 @@
         "G03",
         "G04"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "04519ed",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2995,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: compose-network/platform-attachment/compose-validate unit tests, isolation migration tests (packages/server/src/__tests__)"
+        },
+        {
+          "ref": "04519ed",
+          "command": "bun --cwd packages/server test src/__tests__/integration/app-network-isolation.it.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: Docker-gated real-network test (cross-app denial, identity-DB denial, ingress, contract channel, re-attach, detach); no Docker daemon here."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Docker-gated app-network-isolation.it.ts (8 cases) not run: no Docker daemon in the implementing environment",
+          "removableBy": "A CI or host run with Docker executing the integration suite",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Real-host migration enforce <-> legacy and rollback not exercised",
+          "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "ADR 0008 is Proposed and the Principle I constitution amendment is drafted, not applied",
+          "removableBy": "Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Deferred hardening: path-scoped contract channel (hola#660); spec 002 MCP must use a declared attachment (hola#661)",
+          "removableBy": "Those issues closed or explicitly deferred by the owner",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 012 US1. PR stacked on 011. Per-app networks, Traefik/hola-server/Authentik attached per app, identity DB on internal network, HOLA_APP_NETWORK_ISOLATION=legacy rollback."
     },
     {
       "id": "02",
@@ -37,7 +85,7 @@
       "group": "security-trust",
       "priority": "P0",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "02",
       "contributingPrompts": [],
       "anchors": [
@@ -47,8 +95,42 @@
         "G03",
         "G04"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "04519ed",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2995,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-model.test.ts (14), compose-validate privileged cases, InstallWizard.elevated.test.tsx"
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Catalog manifests declaring privileged services (gitea 3.0.1, running-man 0.1.5) not yet published",
+          "removableBy": "Merge of the try-hola/apps 012-app-isolation-grants PR and the catalog publish workflow",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Real-host migration enforce <-> legacy and rollback not exercised",
+          "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Gitea runner and Running Man still need privileged (consented, not removed): hola#657",
+          "removableBy": "Safer runtime found or documented per hola#657",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 012 US2. privileged is a declared, consented per-service grant; undeclared refused, unconsented refused, missing grant at materialize composes down."
     },
     {
       "id": "03",
@@ -56,7 +138,7 @@
       "group": "security-trust",
       "priority": "P0",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "02",
       "contributingPrompts": [],
       "anchors": [
@@ -67,8 +149,36 @@
         "G03",
         "G04"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "04519ed",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2995,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-lifecycle.test.ts (9), auth/credential-boundaries.test.ts grant-capability cases, cli grants.test.ts (6), DeploymentDetail upgrade-grants test"
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Real-host migration enforce <-> legacy and rollback not exercised",
+          "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Dashboard grants panel (revoke / grant / history) deferred: hola#662; API, SDK and CLI ship it",
+          "removableBy": "hola#662 closed",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 012 US3. Upgrade grant delta with 409 GRANT_CONSENT_REQUIRED, grant/revoke endpoints with restart, append-only grantHistory, legacy grants decay on release change."
     },
     {
       "id": "04",
@@ -76,7 +186,7 @@
       "group": "security-trust",
       "priority": "P0",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "02",
       "contributingPrompts": [],
       "anchors": [
@@ -87,8 +197,54 @@
       "gates": [
         "G03"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "04519ed",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2995,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: auth sessions/login-limit/redaction tests, auth/credential-boundaries.test.ts (21), drafts/read-only-fields.test.ts (3)"
+        }
+      ],
+      "blockers": [
+        {
+          "what": "env.json is plaintext at rest (location and 0600 documented): hola#656 needs spec 014 key custody",
+          "removableBy": "hola#656 closed",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Snapshot archives embedding env.json not yet 0600: hola#659 (spec 014 owns snapshot-fs.ts)",
+          "removableBy": "hola#659 closed by spec 014",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "#478 item 3 (identity record describes attempted release, omits grants): hola#658",
+          "removableBy": "hola#658 closed",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No generic response-body secret sweep over every GET: hola#663",
+          "removableBy": "hola#663 closed",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Real-host migration enforce <-> legacy and rollback not exercised",
+          "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 012 US4. Opaque revocable sessions (existing sessions logged out once on upgrade), login throttle, log redaction by value, non-admin authz sweep, #438 discovery documented, #648 draft PATCH allowlist."
     },
     {
       "id": "05",

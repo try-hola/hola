@@ -82,9 +82,9 @@ Independent test: T035–T037 green.
 - [x] T043 [P] Residual trust model + isolation topology + rollback setting + collector discovery (docs/ARCHITECTURE.md, docs/OPERATIONS.md); correct isolation claims (docs/HOLA_PRD.md); `.env.example`/compose env passthrough for `HOLA_APP_NETWORK_ISOLATION`
 - [x] T044 [P] Correct the #622 baseline label (packages/release/src/baseline/features.ts) and its test if any
 - [x] T045 CLAUDE.md: one architecture bullet each for isolation/grants/sessions (localized)
-- [ ] T046 Ledger: tasks 01–04 evidence (test names, commit) + blockers (real-Docker it test NOT RUN, real-host migration NOT RUN, catalog publish pending); `ledger render` (docs/release/ledger.json, LEDGER.md)
-- [ ] T047 Gate: `bun run lint && bun run typecheck && bun run test && bun run build`; `bun audit`; apps repo validation
-- [ ] T048 Deferred issues (duplicate search first): D1–D6 from research.md; any review findings not fixed
+- [x] T046 Ledger: tasks 01–04 evidence (test names, commit) + blockers (real-Docker it test NOT RUN, real-host migration NOT RUN, catalog publish pending); `ledger render` (docs/release/ledger.json, LEDGER.md)
+- [x] T047 Gate: `bun run lint && bun run typecheck && bun run test && bun run build`; `bun audit`; apps repo validation
+- [x] T048 Deferred issues (duplicate search first): D1–D8 from research.md filed as hola#656–#663; the one self-review finding (malformed consent answer skipping the capability check) fixed in 04519ed
 
 ## Deferred Work
 
