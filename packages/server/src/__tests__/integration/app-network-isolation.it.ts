@@ -25,7 +25,7 @@
  * other `*.it.ts` files: skipped, visibly, when no daemon answers. Not part of
  * the default suite (`bun run test`); run with
  * `bun test ./src/__tests__/integration/app-network-isolation.it.ts`.
- * Needs `alpine:3.20`, `traefik:v3.5` and `traefik/whoami:v1.11.0` (pulled on first use).
+ * Needs `alpine:3.20`, `traefik:v3.5.6` and `traefik/whoami:v1.11.0` (pulled on first use).
  */
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { exec, execFile } from 'child_process';
@@ -79,7 +79,7 @@ const CONTAINERS: PlatformContainers = {
 };
 const WEB = `${RUN}-hola-web`;
 const PG = `${RUN}-authentik-postgres`;
-const GATEWAY_IMG = 'traefik:v3.5';
+const GATEWAY_IMG = 'traefik:v3.5.6';
 /** Answers 200 for EVERY path, echoing the request line: the API server stand-in. */
 const ECHO_IMG = 'traefik/whoami:v1.11.0';
 

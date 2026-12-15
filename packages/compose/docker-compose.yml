@@ -262,7 +262,7 @@ services:
   # dashboard, no Docker provider, no published port. The routing file is
   # written inline so the bundle ships nothing beside this compose file.
   contracts:
-    image: traefik:v3.5
+    image: traefik:v3.5.6
     container_name: hola-contracts
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
