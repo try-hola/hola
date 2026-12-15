@@ -1,0 +1,790 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/try-hola/apps/schemas/manifest.schema.json",
+  "title": "Hola app manifest.json",
+  "description": "Shape of src/<name>/src/manifest.json, the per-app metadata the Hola server reads at deploy time. See README.md for full field docs. additionalProperties:false is used at the top level and for defaultEnv entries because the Hola server's manifest coercion silently drops unknown/malformed fields instead of erroring -- a typo'd field name is otherwise a silent no-op, not a CI failure.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "version",
+    "title",
+    "description",
+    "ingress"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "App id; should match the package name."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Hola bundle version (describes impact on the Hola user, not upstream's version)."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "icon": {
+      "type": "string",
+      "description": "Emoji or an icon URL."
+    },
+    "category": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "service",
+        "port"
+      ],
+      "properties": {
+        "service": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Compose service Traefik routes to and that receives injected SSO/auth env. Must name a real service in compose.yaml. Never blank: the Hola server ignores a whitespace-only value (try-hola/hola#642)."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Container port that service listens on."
+        },
+        "largeUploads": {
+          "type": "boolean",
+          "description": "Ask for Hola's large-upload lane on this app's own host: a longer request window (one hour, instead of the platform's 60 s) for slow uploads such as photo or document imports (try-hola/hola spec 015, #623). Optional and degradable: on a host without the lane the app installs normally with the platform window. Hola adds no body-size cap either way. The server honours only a literal true."
+        }
+      }
+    },
+    "defaultEnv": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/appEnvVar"
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "container"
+            ],
+            "properties": {
+              "host": {
+                "type": "integer"
+              },
+              "container": {
+                "type": "integer"
+              },
+              "protocol": {
+                "type": "string",
+                "enum": [
+                  "tcp",
+                  "udp"
+                ]
+              }
+            }
+          }
+        },
+        "volumes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "containerPath"
+            ],
+            "properties": {
+              "hostPath": {
+                "type": "string"
+              },
+              "containerPath": {
+                "type": "string"
+              },
+              "readOnly": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "description": "SSO integration. Permissive on nested shapes -- this block is not part of the typed-defaultEnv contract and the server's coercion is deliberately forward-compatible about extra fields.",
+      "additionalProperties": true,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "none",
+            "native-oidc",
+            "forward-auth",
+            "native-ldap"
+          ]
+        },
+        "fallback": {
+          "type": "string",
+          "enum": [
+            "forward-auth"
+          ],
+          "description": "Gates a native-oidc/none app behind proxy login too; can coexist with any mode."
+        },
+        "oidc": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "redirectPath": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "properties": {
+                "issuer": {
+                  "type": "string"
+                },
+                "clientId": {
+                  "type": "string"
+                },
+                "clientSecret": {
+                  "type": "string"
+                },
+                "redirectUri": {
+                  "type": "string"
+                },
+                "authUrl": {
+                  "type": "string"
+                },
+                "tokenUrl": {
+                  "type": "string"
+                },
+                "userinfoUrl": {
+                  "type": "string"
+                }
+              }
+            },
+            "staticEnv": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "setup": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "command"
+              ],
+              "properties": {
+                "service": {
+                  "type": "string"
+                },
+                "user": {
+                  "type": "string"
+                },
+                "check": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "checkMatch": {
+                  "type": "string"
+                },
+                "command": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "extraRedirectUris": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "credentialsFile": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              }
+            },
+            "roleClaim": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": [
+                "claim"
+              ],
+              "properties": {
+                "claim": {
+                  "type": "string"
+                },
+                "adminGroup": {
+                  "type": "string"
+                },
+                "adminValue": {
+                  "type": "string"
+                },
+                "memberValue": {
+                  "type": "string"
+                },
+                "scope": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "ldap": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "env"
+          ],
+          "properties": {
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "required": [
+                "host",
+                "port",
+                "bindDn",
+                "bindPassword",
+                "baseDn"
+              ],
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "string"
+                },
+                "bindDn": {
+                  "type": "string"
+                },
+                "bindPassword": {
+                  "type": "string"
+                },
+                "baseDn": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "forwardAuth": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "allowedGroups": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "identitySecretEnv": {
+              "type": "string",
+              "description": "Name of a defaultEnv key (normally a generated secret) whose value Hola sends as the X-Hola-Identity-Secret request header on the SSO-gated route only, never on bypass or protected-bypass routes, where it and every X-authentik-* header are stripped. An app that trusts X-authentik-username for login checks this secret too, so a request from another container on the shared network, which never passed the gate, cannot impersonate a user. Needs Hola 0.11.0-rc.11 or later; older servers ignore it, so the header never arrives and header login simply never succeeds."
+            }
+          }
+        }
+      }
+    },
+    "consumes": {
+      "description": "Cross-app capability(ies) this app consumes, e.g. 'app-registry'. A bare string or an array of strings. NOTE: 'apps-data' is deprecated here -- it is now the provider grant of the 'backup@1' contract, so a backup engine declares `provides: [\"backup@1\"]` instead and the operator consents to the grant at install. See ADR 0004.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "minHolaVersion": {
+      "type": "string",
+      "pattern": "^v?\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$",
+      "description": "Oldest Hola release this bundle version runs on: a floor, not a range (try-hola/hola spec 015, #417). Declare it only for a required-class feature (auth, consumes, provides, accepts, security, backup, restore) introduced at or after the enforcement release, never for an optional one (push, profiles, multiInstance, ingress.largeUploads, upgrade). Enforcing hosts refuse install and upgrade below it; bin/build-catalog.sh lists the version under gatedVersions so older hosts never see it. Prerelease ordering follows semver (0.11.0-rc.18 < 0.11.0)."
+    },
+    "multiInstance": {
+      "type": "boolean",
+      "description": "Opt this app out of Hola's single-instance-by-default guard (hola#246): when true, a second install of the same app on the same channel needs no operator override. Declare it only when two copies share nothing host-wide -- each has its own data root, subdomain and per-deployment auth -- e.g. Calibre-Web, one copy per Calibre library. Leave it off for apps that act on the whole host (a backup provider, Homepage's app registry). The server honours only a literal true."
+    },
+    "provides": {
+      "description": "Capability contract(s) this app PERFORMS for other apps (ADR 0004) -- e.g. 'backup@1' for a backup engine, or 'restore@1' (Hola spec 008: restore-provider) for a restore source such as `backrest`. A contract's provider grant is elevated access the server injects because of the role, disclosed to the operator for consent at install: 'backup@1' grants a read-only mount of every app's data; 'restore@1' grants a writable staging mount -- see try-hola/hola specs/008-restore-provider/contracts/manifest.md §0. Only contracts with an app-side provider may be declared; 'auth@1' and 'push@1' are provided by the platform itself, and an app claiming them is a manifest error. See Capability contracts in README.md.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/appProvidedContractRef"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/appProvidedContractRef"
+          }
+        }
+      ]
+    },
+    "accepts": {
+      "description": "Capability contract(s) this app OPTS IN to being a subject of (ADR 0004) -- 'backup@1' means \"back me up\". Acceptance is DECLARED, never inferred from the typed block: the block ('backup') says HOW an app participates, 'accepts' says WHETHER it does, and they are different facts. An app that needs no hooks at all (SQLite, flat-file) must still declare `accepts` -- without it Hola cannot tell a genuinely-covered app from one nobody ever considered, and the coverage view reads it as uncovered rather than fine.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/acceptableContractRef"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/acceptableContractRef"
+          }
+        }
+      ]
+    },
+    "upgrade": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "breaking": {
+          "type": "boolean"
+        },
+        "minFromVersion": {
+          "type": "string"
+        },
+        "waypoints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "upgradeNotesUrl": {
+          "type": "string"
+        },
+        "preUpgradeBackup": {
+          "type": "string",
+          "enum": [
+            "required",
+            "recommended",
+            "none"
+          ]
+        }
+      }
+    },
+    "backup": {
+      "description": "How this app participates in backup@1. Either a single participation (the object form, normalised server-side to one participation named \"default\") or a list of them — an app with two stateful services declares two, each with its own id and hooks. Requires \"backup@1\" in accepts[].",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "preHook": {
+              "$ref": "#/$defs/backupHook"
+            },
+            "postHook": {
+              "$ref": "#/$defs/backupHook"
+            }
+          }
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/backupParticipation"
+          }
+        }
+      ]
+    },
+    "restore": {
+      "type": "array",
+      "description": "Per-backup-participation restore declarations -- the ACCEPTOR side of `restore@1` (Hola spec 007: restore-on-install), unchanged by Hola spec 008 (restore-provider), which only adds a PROVIDER side (`provides: [\"restore@1\"]`, see #/$defs/appProvidedContractRef and try-hola/hola specs/008-restore-provider/contracts/manifest.md §0) -- nothing here changes for an app that merely accepts being restored. Each entry names the BACKUP participation id it restores (\"default\" for the legacy singular `backup` block above, which every app in this catalog currently uses), the data-root-relative paths to discard after the restored files land and before any container starts, and an optional hook -- reusing the exact `#/$defs/backupHook` shape, run after discards against the started-and-healthy service. An app that declares `accepts: [\"restore@1\"]` with NO entry here is restored by plain file copy (nothing discarded, no hook) -- meaningfully distinct from an app that doesn't declare `restore@1` at all, which isn't offered as restorable.",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The backup participation id this restores (\"default\" for the legacy singular `backup` block)."
+          },
+          "discard": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Data-root-relative paths removed after the restored files land, before any container starts. A file-level tar of a LIVE Postgres data dir is only crash-consistent (a smear across the capture window); discarding it and loading the pg_dump the restore hook applies is what makes the restored data correct rather than merely present."
+          },
+          "hook": {
+            "$ref": "#/$defs/backupHook",
+            "description": "Run after discards, against the started-and-healthy service (Hola waits on the service's OWN declared healthcheck, not a bespoke poll)."
+          },
+          "requiresEnv": {
+            "type": "boolean",
+            "description": "true turns a restore candidate's missing captured configuration from a warning into a REFUSAL -- for an app that cannot sensibly restore without it. Default false."
+          }
+        }
+      }
+    },
+    "push": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Directories this app accepts bulk data into, pushed with `hola app data push`. For data too big or too structured for the app's own upload (an ebook library, a media tree, a document archive). Omit unless the app has such a directory.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "description": "Stable identifier the CLI takes as an argument (e.g. `library`). Unique within this app."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Human-friendly name shown by `hola app data push <app> --list`."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the operator should point at this target."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\s][^\\s]*$",
+            "description": "Directory RELATIVE to the app's data root (e.g. `books` for a /books bind under ${HOLA_APP_DATA}). Never absolute, never a container path, and never containing `..` — the server resolves it against the data root and rejects anything that escapes."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "mirror",
+              "additive"
+            ],
+            "default": "additive",
+            "description": "mirror: rsync --delete, so the server copy matches the local one exactly (files only on the server are DELETED). additive (default): copy in without deleting. Declare mirror only when the directory genuinely is a replica of the operator's copy."
+          },
+          "quiesce": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "none"
+            ],
+            "default": "none",
+            "description": "stop: stop the app for the duration of the push and start it after — for apps that hold open handles on this data (e.g. a SQLite database read at startup). none (default): leave it running."
+          },
+          "postHook": {
+            "$ref": "#/$defs/backupHook",
+            "description": "Run in one of the app's own services after the push — a reindex/reconnect, for apps that would otherwise need a `quiesce: stop` bounce. Same exec-form shape as a backup hook, and subject to the same ~60s budget."
+          }
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Elevated container permissions this app requests. Each relaxes the platform's default container hardening and is surfaced in the install wizard for explicit operator consent. Omit for the fully-hardened default.",
+      "properties": {
+        "elevated": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "reason"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "allow-privilege-escalation",
+                  "privileged"
+                ],
+                "description": "allow-privilege-escalation: drop no-new-privileges so setuid escalation (sudo) works -- on the ingress service unless `services` names others. Needed by browser-desktop apps. privileged: run the named `services` with `privileged: true` (e.g. a Docker-in-Docker sidecar). Hola (spec 012) refuses to start any privileged service that is not declared here AND consented to by an administrator, per service."
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Why the app needs this grant. Shown next to the consent checkbox so the operator can make an informed decision."
+              },
+              "services": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+                },
+                "description": "The compose services this grant applies to. Required for `privileged`; for `allow-privilege-escalation` it defaults to the ingress service. The operator consents to each `<type>:<service>` separately."
+              }
+            },
+            "if": {
+              "properties": { "type": { "const": "privileged" } }
+            },
+            "then": {
+              "required": ["services"]
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "contractRef": {
+      "type": "string",
+      "description": "A value an app may declare in a contract list. Every ref is a capability contract (`<id>@<version>`) the server BROKERS -- a promise about *server* behavior, so matching two strings does nothing unless Hola implements the middle; these mirror CONTRACTS in try-hola/hola packages/shared/src/contracts.ts, and adding a contract there is what makes one declarable here. `restore@1`'s acceptor side (`accepts` + the top-level `restore` block below) is exactly Hola spec 007 (restore-on-install) and is unchanged by this note. As of Hola spec 008 (restore-provider), `restore@1` also has a real provider side -- a catalog app (e.g. `backrest`) may declare it in `provides` -- so it is a brokered contract like the others, not a bare participation marker; see try-hola/hola specs/008-restore-provider/contracts/manifest.md §0. Enumerated rather than left open because the server drops an unrecognized ref with a warning (ADR 0003 forward-compat), which would make a typo'd `backups@1` a silent no-op instead of a CI failure.",
+      "enum": [
+        "auth@1",
+        "backup@1",
+        "container-logs@1",
+        "push@1",
+        "restore@1"
+      ]
+    },
+    "acceptableContractRef": {
+      "type": "string",
+      "description": "The subset of #/$defs/contractRef an app can OPT IN to, i.e. those whose participation is `declared` -- `restore@1` included, and its acceptor shape unchanged by the provider role Hola spec 008 (restore-provider) adds (see #/$defs/appProvidedContractRef). An `implicit` contract (container-logs@1) has no acceptor side: every install is a subject by virtue of running, and the server drops an `accepts` naming one with a warning, so declaring it here is a manifest error rather than a silent no-op.",
+      "enum": [
+        "auth@1",
+        "backup@1",
+        "push@1",
+        "restore@1"
+      ]
+    },
+    "appProvidedContractRef": {
+      "type": "string",
+      "description": "The subset of #/$defs/contractRef whose provider is a catalog app rather than the platform, and which may therefore appear in `provides`. `restore@1` joined this list in Hola spec 008 (restore-provider) -- a catalog app (e.g. `backrest`) may now declare `provides: [\"restore@1\"]` to fill the restore-provider role; see try-hola/hola specs/008-restore-provider/contracts/manifest.md §0 for the provider-side shape and what the grant means.",
+      "enum": [
+        "backup@1",
+        "container-logs@1",
+        "restore@1"
+      ]
+    },
+    "backupHook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "service",
+        "command"
+      ],
+      "properties": {
+        "service": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Compose service the hook runs in (via docker compose exec)."
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Exec-form argv, not a shell string."
+        }
+      }
+    },
+    "paramType": {
+      "type": "string",
+      "enum": [
+        "string",
+        "integer",
+        "port",
+        "boolean",
+        "enum",
+        "url",
+        "email",
+        "timezone"
+      ]
+    },
+    "paramGenerate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "hex",
+            "base64",
+            "fernet"
+          ]
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Bytes; default 32."
+        }
+      }
+    },
+    "paramEnumOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "appEnvVar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value",
+        "isSecret"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string"
+        },
+        "isSecret": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/paramType"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Tri-state: true/false/absent. Absent means legacy \"isSecret implies required\"."
+        },
+        "advanced": {
+          "type": "boolean"
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string",
+          "description": "string type: regex the value must match."
+        },
+        "minLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min": {
+          "type": "integer",
+          "description": "integer/port type."
+        },
+        "max": {
+          "type": "integer",
+          "description": "integer/port type."
+        },
+        "options": {
+          "type": "array",
+          "description": "enum type.",
+          "items": {
+            "$ref": "#/$defs/paramEnumOption"
+          }
+        },
+        "trueValue": {
+          "type": "string",
+          "description": "boolean type."
+        },
+        "falseValue": {
+          "type": "string",
+          "description": "boolean type."
+        },
+        "httpsOnly": {
+          "type": "boolean",
+          "description": "url type."
+        },
+        "generate": {
+          "$ref": "#/$defs/paramGenerate",
+          "description": "Only meaningful when isSecret is true."
+        }
+      }
+    },
+    "backupParticipation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifies this participation in hook ordering and failure reports. Unique within the array (bin/validate-manifest.mjs enforces uniqueness). Name the thing it quiesces, e.g. 'app-db', 'temporal-db'."
+        },
+        "preHook": {
+          "$ref": "#/$defs/backupHook"
+        },
+        "postHook": {
+          "$ref": "#/$defs/backupHook"
+        }
+      }
+    }
+  }
+}
