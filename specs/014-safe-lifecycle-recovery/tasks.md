@@ -90,9 +90,9 @@ Test commands: `bun --cwd packages/server test <files>`; full gate `bun run lint
 
 - [x] T038 Add one architecture note for this spec to `CLAUDE.md` (lock discipline of the broker, finalize ownership, startup reconciliation, job deadline, bounded pull, durable moves) — concise, appended after the F11 note
 - [x] T039 Docker-gated integration test `packages/server/src/__tests__/integration/pull-bounded.it.ts` (beside the other `*.it.ts`, registered in `test:integration`; skipIf no Docker): pull of a nonexistent image settles failed within the timeout, and `composeHealth` reports a crashed service's exit code
-- [ ] T040 Duplicate-search then file deferred issues with `gh api` (search `repo:try-hola/hola` first): (a) #538 full parameter threading through `materializeCompose`/`provisionAuth`/`writeInstanceMarkers` (blocked on spec 012 ownership); (b) real-Docker full-disk pull reproduction on a VM (#573 root-cause confirmation); (c) the DR drill on disposable VMs (task 11); (d) apps#45 per-app upgrade metadata population if not addressed in apps. Bodies end with the Claude Code footer
-- [ ] T041 Update `docs/release/ledger.json` tasks 07–11: status `In progress`, evidence items (hermetic test runs with sha, command, environment, date, result `pass`), blockers (VM drill NOT RUN; real-Docker full-disk NOT RUN; host reboot on real host NOT RUN), then `bun run --cwd packages/release ledger render` and `ledger check`
-- [ ] T042 Run the full gate and `bun audit`; fix every failure
+- [x] T040 Duplicate-search then file deferred issues with `gh api` (search `repo:try-hola/hola` first): (a) #538 full parameter threading through `materializeCompose`/`provisionAuth`/`writeInstanceMarkers` (blocked on spec 012 ownership); (b) real-Docker full-disk pull reproduction on a VM (#573 root-cause confirmation); (c) the DR drill on disposable VMs (task 11); (d) apps#45 per-app upgrade metadata population if not addressed in apps. Bodies end with the Claude Code footer
+- [x] T041 Update `docs/release/ledger.json` tasks 07–11: status `In progress`, evidence items (hermetic test runs with sha, command, environment, date, result `pass`), blockers (VM drill NOT RUN; real-Docker full-disk NOT RUN; host reboot on real host NOT RUN), then `bun run --cwd packages/release ledger render` and `ledger check`
+- [x] T042 Run the full gate and `bun audit`; fix every failure
 
 ## Fault matrix (SC-001)
 
@@ -123,3 +123,7 @@ T005, T006, T007 (US1 tests) in parallel; T012–T017 (US2 tests) in parallel; T
 ## Implementation Strategy
 
 MVP = US1 (refusal before activation). Then US2 and US3 (data safety, P1), then US4/US5 (operational recovery), then US6 (docs) and Phase 9.
+
+## Execution notes
+
+- T040: filed #646 (DR drill on VMs) and #647 (reverted promote leaves `previousReleaseId` naming the failed release); #538 and #573 stay open with a comment naming what remains (no duplicate issue filed); apps#45 already tracks the metadata population.
