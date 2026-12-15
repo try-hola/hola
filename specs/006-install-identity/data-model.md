@@ -45,6 +45,33 @@ Written on every materialization of an install that has a data root.
 | `accepts` | `string[]` | yes | `manifest?.accepts ?? []` | Versioned contract refs verbatim, e.g. `["backup@1"]` (ADR 0004). Empty array, never null. |
 | `participations` | `object` | yes | see below | Backup participation ids keyed by contract ref. `{}` when none. |
 
+### Running release, attempt and held grants (hola#658, additive — `schema` stays `1`)
+
+Written in two phases. `materializeCompose` (before `compose pull`/`up`) is the
+**attempt** write; `runLifecycleJob` **confirms** after a successful `compose up`.
+Until confirmation the release-describing fields keep naming the release that is
+actually running, so a capture taken while an upgrade is pulling, or after it
+failed, is attributed to the containers that produced it.
+
+| Field | Type | Required | Source expression | Notes |
+| --- | --- | --- | --- | --- |
+| `releaseId` | `string \| null` | yes | `deployment.currentReleaseId` | The release the fields above describe. |
+| `provides` | `string[]` | yes | `manifest?.provides ?? []` | Provider roles, versioned refs verbatim. |
+| `grants` | `object` | yes | see below | Grants held for that release. |
+| `startedAt` | `string \| null` | yes | confirmation time | When `compose up` confirmed this release. `null` when the fields describe a release never confirmed (first install in flight or failed, a restored tree carrying another install's record, a pre-hola#658 record). |
+| `attempt` | `object` | no | attempt write | `{ releaseId, appVersion, channel, source, attemptedAt }` of a DIFFERENT release being brought up; left in place when that job fails, removed on confirmation. |
+
+`grants` = `{ contracts, privileges, elevated, legacyPrivileges, legacyElevated }`:
+consented contract refs the release still provides, the `ProviderGrantKind`s
+they grant (live kind ∩ recorded at consent, #496), consented elevated
+permissions as `{ type, service }`, and the migrated-legacy counterparts (F06,
+spec 012) — kept apart, never folded into the consented ones. Every member is an
+array, empty when none.
+
+The environment record is written only on confirmation, so it describes the env
+of the running containers too. A write that fails at the attempt phase is not
+retried at confirmation (one warning per job, FR-016).
+
 ### `participations`
 
 Keyed by versioned contract ref so a reader knows which contract version an id
@@ -166,6 +193,7 @@ captures taken before Sequence 5 ships already carry the field.
 | App with no `${HOLA_APP_DATA}` | Neither record created; neither directory either (FR-015). |
 | Pre-upgrade snapshot | The archive tars the data root only, so it carries the identity record and **never** the environment record — which is why `data.tar.gz`, written world-readable under the process umask, holds no secrets (#478 item 2). |
 | Write failure | Neither record updated; one warning naming the install; **deploy proceeds** (FR-016). |
+| Failed lifecycle job (hola#658) | Identity record keeps the confirmed release and names the failed one in `attempt`; environment record untouched. |
 
 ## Invariants
 

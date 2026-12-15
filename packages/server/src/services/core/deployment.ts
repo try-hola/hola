@@ -354,6 +354,49 @@ interface InstallIdentityRecord {
    *  e.g. `{ "backup@1": ["app-db"] }`. Key absent when the manifest declares
    *  no backup block — never present with an empty array. */
   participations: Record<string, string[]>;
+  // ---- Additive (hola#658; no `schema` bump, compatibility rule 2) --------
+  /** The release the fields above describe. */
+  releaseId: string | null;
+  /** Contract refs the release provides (its provider roles), verbatim. */
+  provides: string[];
+  /** The grants the install holds for that release (hola#658 item 2). */
+  grants: InstallIdentityGrants;
+  /**
+   * When `compose up` last confirmed THIS release started. `null` while the
+   * fields above describe a release that has never been confirmed — a first
+   * install still in flight or one that failed before it came up.
+   */
+  startedAt: string | null;
+  /**
+   * Present while a lifecycle job is bringing up a DIFFERENT release than the
+   * one confirmed above, and left in place if that job fails: the previous
+   * containers are still the ones running, so the record keeps describing them
+   * and names what was attempted beside them (hola#658 item 1).
+   */
+  attempt?: InstallIdentityAttempt;
+}
+
+/** The grants an install holds, split the way the detail view splits them:
+ *  consented, and migrated-legacy (never consented, never folded in). */
+interface InstallIdentityGrants {
+  /** Consented contract refs the release still provides. */
+  contracts: string[];
+  /** Privilege kinds those refs grant (live kind ∩ recorded at consent, #496). */
+  privileges: ProviderGrantKind[];
+  /** Consented elevated permissions, per service (spec 012). */
+  elevated: Array<{ type: ElevatedPermissionType; service: string }>;
+  /** Privileges held through the migrated legacy declaration (F06). */
+  legacyPrivileges: ProviderGrantKind[];
+  /** Elevated use migrated from a pre-012 install, while it runs that release. */
+  legacyElevated: Array<{ type: ElevatedPermissionType; service: string }>;
+}
+
+interface InstallIdentityAttempt {
+  releaseId: string | null;
+  appVersion: string | null;
+  channel: string | null;
+  source: string | null;
+  attemptedAt: string;
 }
 
 /**
@@ -3529,7 +3572,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       //      means the records always describe the release actually being
       //      brought up, never the one rolled away from (spec FR-006,
       //      SC-010). Moving this write earlier in the lifecycle job would
-      //      silently break that guarantee.
+      //      silently break that guarantee. (Since hola#658 this is the
+      //      ATTEMPT write; `runLifecycleJob` confirms it after `compose up`.)
       // Only the IDENTITY record lands under `appRoot`. The environment
       // record is written to a sibling outside every app's mount — see
       // `writeInstanceMarkers` — but the gating question, and therefore the
@@ -7074,6 +7118,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
+   * Bring-up records for the release a lifecycle job is about to start, and
+   * the job's own confirmation once it has (hola#658, #478 item 3). Keyed by
+   * deployment; only a successful attempt-phase write leaves an entry, so a
+   * fault that already warned once is not reported again on confirmation.
+   */
+  private readonly pendingIdentityConfirm = new Map<string, { appRoot: string; host: string; releaseId: string | null }>();
+
+  /**
    * Write this feature's two platform-authored JSON records for an install
    * (spec 006). They land in two DIFFERENT places, and the split is load-bearing:
    *
@@ -7100,85 +7152,96 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * two writes would still let a corrupt manifest propagate out of this
    * method and fail the deploy — exactly what FR-016 forbids, arriving by the
    * least obvious route.
+   *
+   * ATTEMPT phase (hola#658). Called from `materializeCompose`, i.e. BEFORE
+   * `composePull`/`composeUp`. Until hola#658 this wrote the full record for
+   * the release being materialized, so a deploy that then failed at pull left
+   * the record describing a release that never came up while the previous
+   * containers kept running — and a capture taken in that window was
+   * misattributed. Now the release-describing fields keep naming the release
+   * `compose up` last CONFIRMED (`startedAt`), and the release being brought
+   * up is named beside them in `attempt`. With no confirmed record for this
+   * install (first install, a restored tree carrying the SOURCE's record, or a
+   * record written before hola#658) there is nothing running to describe, so
+   * the fields describe the attempted release with `startedAt: null`.
+   *
+   * The environment record is NOT written here: it would otherwise describe
+   * the attempted release's env while the previous release's containers run.
+   * `confirmInstanceMarkers` writes it.
    */
   private async writeInstanceMarkers(
     deployment: EnhancedDeploymentDetail,
     appRoot: string,
     host: string,
   ): Promise<void> {
+    this.pendingIdentityConfirm.delete(deployment.id);
     try {
       await this.storageService.ensureDir(`${appRoot}/${INSTALL_MARKERS_DIR}`);
       const manifest = await this.readActiveManifest(deployment);
-
-      // ---- Install identity record (spec 006, US1; FR-001..FR-010) ------
-      //
-      // Field resolution order (research R4): the manifest is the frozen
-      // description of the release actually being materialized and wins for
-      // release facts (version/channel/source); the deployment record is the
-      // mutable description of the install and is the fallback. `source`
-      // lives on `deployment.metadata.source`, NOT top-level
-      // (`@hola/shared/index.ts` ~:2016-2075) — an easy and silent field to
-      // get wrong.
-      // `backupParticipations` normalises both the legacy singular
-      // `{ preHook?, postHook? }` block (one participation named `default`)
-      // and the plural array (spec 004) to the same shape, so this record's
-      // shape is identical for old and new manifests (research R6). Keyed by
-      // the versioned contract ref, never a bare id, so a future reader knows
-      // which contract version an id belongs to (spec FR-004).
-      //
-      // Gated on the RESULT being non-empty, not on `manifest.backup` merely
-      // being present: the data-model invariant is that the key is absent
-      // rather than present-with-an-empty-array, and a block can be present
-      // yet yield nothing — `backup: []`, `backup: {}` (no hooks),
-      // `backup: null` (JSON has no `undefined`, and the manifest is read via
-      // `JSON.parse ... as FinalizedManifest` with no runtime validation), or
-      // a plural array whose every entry is dropped for a missing id or
-      // missing hooks. `backupParticipations` takes `unknown` and answers `[]`
-      // for all of them, so the result is also the null-safe gate.
-      const participations: Record<string, string[]> = {};
-      const backupParticipationIds = backupParticipations(manifest?.backup).map((p) => p.id);
-      if (backupParticipationIds.length > 0) {
-        participations[BACKUP_CONTRACT_REF] = backupParticipationIds;
+      const facts = this.identityFacts(deployment, host, manifest);
+      const now = new Date().toISOString();
+      const prior = await this.readIdentityRecord(appRoot);
+      const confirmed = prior && prior.deploymentId === deployment.id && typeof prior.startedAt === 'string'
+        ? (prior as InstallIdentityRecord)
+        : undefined;
+      let identity: InstallIdentityRecord;
+      if (confirmed && confirmed.releaseId === facts.releaseId) {
+        // The confirmed release is the one being brought up (a restart, or a
+        // reverted promote re-rendering what still runs): nothing DIFFERENT is
+        // being attempted, so any stale attempt is dropped.
+        identity = { ...confirmed, schema: INSTANCE_RECORD_SCHEMA, writtenBy: getHolaVersion(), writtenAt: now };
+        delete identity.attempt;
+      } else {
+        const attempt: InstallIdentityAttempt = {
+          releaseId: facts.releaseId,
+          appVersion: facts.appVersion,
+          channel: facts.channel,
+          source: facts.source,
+          attemptedAt: now,
+        };
+        identity = confirmed
+          ? { ...confirmed, schema: INSTANCE_RECORD_SCHEMA, writtenBy: getHolaVersion(), writtenAt: now, attempt }
+          : { schema: INSTANCE_RECORD_SCHEMA, writtenBy: getHolaVersion(), writtenAt: now, ...facts, startedAt: null, attempt };
       }
+      await this.storageService.writeFile(
+        `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
+        JSON.stringify(identity, null, 2),
+        0o644,
+      );
+      this.pendingIdentityConfirm.set(deployment.id, { appRoot, host, releaseId: facts.releaseId });
+    } catch (error) {
+      this.logger.warn('Failed to write install identity/environment records', {
+        deploymentId: deployment.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * CONFIRM phase (hola#658): called by `runLifecycleJob` once `compose up`
+   * succeeded. Writes the identity record for the release now running
+   * (`startedAt` set, no `attempt`) and the environment record. Skipped when
+   * this job's attempt-phase write did not happen or targeted another release
+   * — the failure was already reported, and confirming a release the record
+   * never named would be a guess. Never throws (FR-016).
+   */
+  private async confirmInstanceMarkers(deployment: EnhancedDeploymentDetail): Promise<void> {
+    const pending = this.pendingIdentityConfirm.get(deployment.id);
+    this.pendingIdentityConfirm.delete(deployment.id);
+    if (!pending || pending.releaseId !== (deployment.currentReleaseId ?? null)) return;
+    try {
+      await this.storageService.ensureDir(`${pending.appRoot}/${INSTALL_MARKERS_DIR}`);
+      const manifest = await this.readActiveManifest(deployment);
+      const now = new Date().toISOString();
       const identity: InstallIdentityRecord = {
         schema: INSTANCE_RECORD_SCHEMA,
         writtenBy: getHolaVersion(),
-        writtenAt: new Date().toISOString(),
-        deploymentId: deployment.id,
-        // Sequence 5 (restore-on-install, spec 007) has now shipped and forced
-        // a `lineageId` onto the deployment record (`createFromDraft`, R4):
-        // the candidate's lineage on a restore, else the deployment's own id.
-        // The `??` fallback is what made this a zero-migration change — a
-        // record persisted before spec 007 reads `lineageId` as `undefined`
-        // and yields exactly the value this expression always wrote. The
-        // platform remains its sole writer: no settable field, request
-        // parameter, manifest field, or operator input.
-        lineageId: deployment.lineageId ?? deployment.id,
-        app: deployment.app,
-        appVersion: manifest?.version ?? deployment.version ?? null,
-        // `channel` INVERTS the manifest-wins order the two fields either side
-        // of it use, and deliberately so: it is the only one of the three that
-        // is mutable without minting a new manifest. `manifest.channel` is a
-        // draft-time SEED ("the channel this version was resolved against", so
-        // `createFromDraft` knows which channel the deployment should follow —
-        // `draft.ts`), whereas the FOLLOWED TRACK this record is defined to
-        // carry is `deployment.channel`. Spec 005's Join/Leave is a
-        // metadata-only `PATCH { channel }` (`updateDeployment`) that
-        // writes `deployment.channel` and creates no release — so reading the
-        // manifest first would report the channel the install was created on
-        // for every deploy after a Join, until some unrelated promote happened
-        // to mint a fresh manifest. The manifest stays the fallback for
-        // pre-#428 deployment records that carry no `channel` at all.
-        channel: deployment.channel ?? manifest?.channel ?? null,
-        source: manifest?.source ?? deployment.metadata.source ?? null,
-        name: deployment.name,
-        subdomain: deployment.subdomain ?? null,
-        host,
-        accepts: manifest?.accepts ?? [],
-        participations,
+        writtenAt: now,
+        ...this.identityFacts(deployment, pending.host, manifest),
+        startedAt: now,
       };
       await this.storageService.writeFile(
-        `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
+        `${pending.appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
         JSON.stringify(identity, null, 2),
         0o644,
       );
@@ -7282,6 +7345,119 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         deploymentId: deployment.id,
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+
+  /** The install-describing fields of the identity record for the ACTIVE release. Pure. */
+  private identityFacts(
+    deployment: EnhancedDeploymentDetail,
+    host: string,
+    manifest: FinalizedManifest | undefined,
+  ): Omit<InstallIdentityRecord, 'schema' | 'writtenBy' | 'writtenAt' | 'startedAt' | 'attempt'> {
+    // ---- Install identity record (spec 006, US1; FR-001..FR-010) ------
+    //
+    // Field resolution order (research R4): the manifest is the frozen
+    // description of the release actually being materialized and wins for
+    // release facts (version/channel/source); the deployment record is the
+    // mutable description of the install and is the fallback. `source`
+    // lives on `deployment.metadata.source`, NOT top-level
+    // (`@hola/shared/index.ts` ~:2016-2075) — an easy and silent field to
+    // get wrong.
+    // `backupParticipations` normalises both the legacy singular
+    // `{ preHook?, postHook? }` block (one participation named `default`)
+    // and the plural array (spec 004) to the same shape, so this record's
+    // shape is identical for old and new manifests (research R6). Keyed by
+    // the versioned contract ref, never a bare id, so a future reader knows
+    // which contract version an id belongs to (spec FR-004).
+    //
+    // Gated on the RESULT being non-empty, not on `manifest.backup` merely
+    // being present: the data-model invariant is that the key is absent
+    // rather than present-with-an-empty-array, and a block can be present
+    // yet yield nothing — `backup: []`, `backup: {}` (no hooks),
+    // `backup: null` (JSON has no `undefined`, and the manifest is read via
+    // `JSON.parse ... as FinalizedManifest` with no runtime validation), or
+    // a plural array whose every entry is dropped for a missing id or
+    // missing hooks. `backupParticipations` takes `unknown` and answers `[]`
+    // for all of them, so the result is also the null-safe gate.
+    const participations: Record<string, string[]> = {};
+    const backupParticipationIds = backupParticipations(manifest?.backup).map((p) => p.id);
+    if (backupParticipationIds.length > 0) {
+      participations[BACKUP_CONTRACT_REF] = backupParticipationIds;
+    }
+    return {
+      deploymentId: deployment.id,
+      // Sequence 5 (restore-on-install, spec 007) has now shipped and forced
+      // a `lineageId` onto the deployment record (`createFromDraft`, R4):
+      // the candidate's lineage on a restore, else the deployment's own id.
+      // The `??` fallback is what made this a zero-migration change — a
+      // record persisted before spec 007 reads `lineageId` as `undefined`
+      // and yields exactly the value this expression always wrote. The
+      // platform remains its sole writer: no settable field, request
+      // parameter, manifest field, or operator input.
+      lineageId: deployment.lineageId ?? deployment.id,
+      app: deployment.app,
+      appVersion: manifest?.version ?? deployment.version ?? null,
+      // `channel` INVERTS the manifest-wins order the two fields either side
+      // of it use, and deliberately so: it is the only one of the three that
+      // is mutable without minting a new manifest. `manifest.channel` is a
+      // draft-time SEED ("the channel this version was resolved against", so
+      // `createFromDraft` knows which channel the deployment should follow —
+      // `draft.ts`), whereas the FOLLOWED TRACK this record is defined to
+      // carry is `deployment.channel`. Spec 005's Join/Leave is a
+      // metadata-only `PATCH { channel }` (`updateDeployment`) that
+      // writes `deployment.channel` and creates no release — so reading the
+      // manifest first would report the channel the install was created on
+      // for every deploy after a Join, until some unrelated promote happened
+      // to mint a fresh manifest. The manifest stays the fallback for
+      // pre-#428 deployment records that carry no `channel` at all.
+      channel: deployment.channel ?? manifest?.channel ?? null,
+      source: manifest?.source ?? deployment.metadata.source ?? null,
+      name: deployment.name,
+      subdomain: deployment.subdomain ?? null,
+      host,
+      accepts: manifest?.accepts ?? [],
+      participations,
+      releaseId: deployment.currentReleaseId ?? null,
+      provides: manifest?.provides ?? [],
+      grants: this.identityGrants(deployment, manifest),
+    };
+  }
+
+  /**
+   * The grants the install holds for its ACTIVE release (hola#658 item 2), read
+   * from the deployment record the way materialisation and the detail view read
+   * them — no backfill and no warning here: `materializeCompose` already ran
+   * both for this release. Pure.
+   */
+  private identityGrants(
+    deployment: EnhancedDeploymentDetail,
+    manifest: FinalizedManifest | undefined,
+  ): InstallIdentityGrants {
+    const contracts = resolveGrantedContracts(manifest?.provides, deployment.grantedContracts);
+    const legacyElevated =
+      deployment.legacyElevated && deployment.legacyElevated.releaseId === deployment.currentReleaseId
+        ? deployment.legacyElevated.grants
+        : [];
+    return {
+      contracts,
+      privileges: resolveGrantKinds(contracts, deployment.grantedPrivileges, this.contractTable).kinds,
+      elevated: (deployment.grantedElevated ?? []).map((g) => ({ type: g.type, service: g.service })),
+      legacyPrivileges: (deployment.legacyGrantedPrivileges ?? []).filter(
+        (kind) => kind === 'apps-data' && (manifest?.consumes ?? []).includes(APPS_DATA_CAPABILITY),
+      ),
+      legacyElevated: legacyElevated.map((g) => ({ type: g.type, service: g.service })),
+    };
+  }
+
+  /** The identity record currently on disk, or `undefined` when absent or unreadable. */
+  private async readIdentityRecord(appRoot: string): Promise<Partial<InstallIdentityRecord> | undefined> {
+    const path = `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`;
+    try {
+      if (!(await this.storageService.fileExists(path))) return undefined;
+      const raw: unknown = JSON.parse(await this.storageService.readFileAsString(path));
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Partial<InstallIdentityRecord>) : undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -8222,6 +8398,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       deployment.lastUpdated = new Date().toISOString();
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
+      // `compose up` succeeded: the identity record may now name this release
+      // as the running one, and the env record its env (hola#658).
+      if (nextStatus === 'running') await this.confirmInstanceMarkers(deployment);
 
       // App-set / status changed → refresh the registry feed for consumers.
       await this.reconcileAppRegistry();
