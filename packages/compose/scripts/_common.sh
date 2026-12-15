@@ -58,6 +58,32 @@ load_release_images || { echo "[compose] refusing to start with a malformed $IMA
 # Read a key from .env without sourcing it (values may contain spaces/quotes).
 env_file_get() { [[ -f "$ENV_FILE" ]] && grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | xargs || true; }
 
+# Large-upload lane readTimeout (spec 015, hola#641). Both compose files hand
+# HOLA_UPLOAD_LANE_READ_TIMEOUT (default 3600s) to Traefik's `uploads` entrypoint,
+# which accepts any duration, so the bound is enforced here before `up`: a whole
+# number with an optional s/m/h unit (bare = seconds), between 60s and 6h. A bad
+# value is refused, never clamped. The server applies the same rule
+# (routing.ts parseUploadLaneReadTimeout) to a stack started without this script;
+# keep the two in step. Prints the reason and returns 1 when the value is refused.
+# The shell environment wins over .env, as it does for compose itself.
+upload_lane_read_timeout_error() {
+  local value n unit seconds
+  value="${HOLA_UPLOAD_LANE_READ_TIMEOUT:-$(env_file_get HOLA_UPLOAD_LANE_READ_TIMEOUT)}"
+  value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
+  [[ -n "$value" ]] || value="3600s"
+  if [[ ! "$value" =~ ^([1-9][0-9]{0,5})([smh]?)$ ]]; then
+    echo "HOLA_UPLOAD_LANE_READ_TIMEOUT='$value' is not a duration like 3600s, 90m or 2h; it must be between 60s and 6h"
+    return 1
+  fi
+  n=${BASH_REMATCH[1]}; unit=${BASH_REMATCH[2]}
+  case "$unit" in h) seconds=$((n * 3600)) ;; m) seconds=$((n * 60)) ;; *) seconds=$n ;; esac
+  if (( seconds < 60 || seconds > 21600 )); then
+    echo "HOLA_UPLOAD_LANE_READ_TIMEOUT='$value' is out of bounds; it must be between 60s and 6h"
+    return 1
+  fi
+  return 0
+}
+
 # Default to the PRODUCTION stack. The dev override (Bun dev servers, HTTP only,
 # auth disabled) is opt-in via HOLA_DEV=1, so a fresh-host install is correct.
 # The dev file is named *.dev.yml (not *.override.yml) so `docker compose` never

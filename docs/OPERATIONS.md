@@ -447,10 +447,13 @@ app's own network (`app-<deploymentId>`), where the ingress service answers to t
 deployment id; apps never join the shared `hola` network (spec 012, see
 [App network isolation](#app-network-isolation-spec-012) below). Traefik is the
 default ingress — apps do not publish host ports; the only other path is the
-opt-in private Tailscale address below.
+opt-in private Tailscale address below (experimental).
 
 An app can also be given an opt-in, per-app *private* address on your Tailscale network,
-beside its normal one; see [Private Tailscale ingress](TAILSCALE_INGRESS.md).
+beside its normal one; see [Private Tailscale ingress](TAILSCALE_INGRESS.md). **Experimental:**
+the real-tailnet validation in `specs/010-tailscale-ingress/validation.md` has not been run, so
+Hola makes no claim that it works on your tailnet; do not make it the only way into an app you
+depend on.
 
 ### App network isolation (spec 012)
 

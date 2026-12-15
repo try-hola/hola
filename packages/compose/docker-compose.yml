@@ -23,7 +23,7 @@ services:
   # 404 every host until manually restarted. This oneshot creates the dir read-write
   # and exits; it reuses the traefik image so it adds no extra pull.
   traefik-init:
-    image: traefik:v3.5
+    image: traefik:v3.5.6
     container_name: traefik-init
     entrypoint: ["/bin/sh", "-c", "mkdir -p /data/runtime/traefik"]
     restart: "no"
@@ -31,7 +31,11 @@ services:
       - hola-data:/data
 
   traefik:
-    image: traefik:v3.5
+    # An exact patch, not the floating `v3.5`: `compose up` never re-pulls a tag
+    # already cached on the host, and the upload lane's TCP serversTransport
+    # `proxyProtocol` (routing.ts) needs Traefik v3.5.2 or newer — an older one
+    # rejects the whole dynamic.yml. Keep traefik-init on the same tag (one pull).
+    image: traefik:v3.5.6
     container_name: traefik
     restart: unless-stopped
     depends_on:
@@ -63,12 +67,13 @@ services:
       # Large-upload lane (spec 015, hola#623). Loopback-only — never published —
       # so it is reachable solely through the TLS-passthrough TCP router the
       # server emits for an app that declared `ingress.largeUploads`. Its
-      # readTimeout is bounded (1h) and replaces websecure's 60s default for
-      # those hosts only; PROXY protocol is trusted from loopback alone so the
+      # readTimeout (HOLA_UPLOAD_LANE_READ_TIMEOUT, default 3600s, bounded to
+      # 60s..6h by scripts/up.sh and the server, hola#641) replaces websecure's
+      # 60s default for those hosts only; PROXY protocol is trusted from loopback alone so the
       # client IP survives the hop. Every other entrypoint keeps its defaults.
       # The server learns the lane exists from HOLA_INGRESS_UPLOAD_LANE below.
       - --entrypoints.uploads.address=127.0.0.1:8443
-      - --entrypoints.uploads.transport.respondingTimeouts.readTimeout=3600s
+      - --entrypoints.uploads.transport.respondingTimeouts.readTimeout=${HOLA_UPLOAD_LANE_READ_TIMEOUT:-3600s}
       - --entrypoints.uploads.proxyProtocol.trustedIPs=127.0.0.1/32
       - --entrypoints.uploads.http.tls.certresolver=le
       # Global HTTP -> HTTPS redirect at the entrypoint (no per-service middleware).
@@ -119,6 +124,9 @@ services:
       # (spec 015), so it may route apps that declare ingress.largeUploads there.
       # Set here, beside the entrypoint, so the two can never disagree.
       - HOLA_INGRESS_UPLOAD_LANE=on
+      # The lane's readTimeout, the same value Traefik's `uploads` entrypoint gets
+      # above: the server refuses to route to the lane when it is out of bounds.
+      - HOLA_UPLOAD_LANE_READ_TIMEOUT=${HOLA_UPLOAD_LANE_READ_TIMEOUT:-3600s}
       # container-logs@1 (spec 004, ADR 0004 §12): the injected `hola-docker-proxy`
       # sidecar defaults to `ghcr.io/try-hola/server:${HOLA_VERSION}` (this same
       # image) and the host's `/var/run/docker.sock`. Override either only for a

@@ -46,6 +46,10 @@ services:
       # The attachment reconciler's name for the API server (spec 012). Providers
       # reach it through the `contracts` gateway, never directly (hola#660).
       - HOLA_SERVER_CONTAINER=hola-server-dev
+      # The dev Traefik above defines no `uploads` entrypoint, so the lane the
+      # base file advertises does not exist here (#649). Off explicitly, or a
+      # largeUploads app would be routed to an entrypoint Traefik lacks.
+      - HOLA_INGRESS_UPLOAD_LANE=off
     volumes:
       - ../..:/app:cached
       - hola-data:/data
