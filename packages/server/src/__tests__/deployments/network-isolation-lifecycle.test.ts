@@ -107,6 +107,8 @@ describe('network isolation lifecycle', () => {
     expect(doc.networks.default.name).toBe(`app-${id}`);
     expect(raw).not.toContain('external: true');
     expect(sys.deployments.networkIsolationMode()).toBe('enforce');
+    // FR-010: the deployment detail carries the mode.
+    expect((await sys.deployments.getDeployment(id)).networkIsolation).toEqual({ mode: 'enforce' });
   });
 
   test('enforce: Traefik — and only Traefik — is attached to the app network after compose up', async () => {
@@ -130,6 +132,8 @@ describe('network isolation lifecycle', () => {
     expect(doc.services.web.networks?.hola?.aliases).toEqual([id]);
     expect(sys.docker.containerAttachments.get('traefik')!.has(`app-${id}`)).toBe(false);
     expect(sys.deployments.networkIsolationMode()).toBe('legacy');
+    // FR-010: the deployment detail says isolation is off.
+    expect((await sys.deployments.getDeployment(id)).networkIsolation).toEqual({ mode: 'legacy' });
   });
 
   test('stop detaches Traefik BEFORE compose down, so the network can be removed', async () => {

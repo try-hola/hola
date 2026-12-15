@@ -1,11 +1,21 @@
 import { HolaSdk } from '@hola/sdk';
-import type { GetDeploymentResponse } from '@hola/shared';
+import type { GetDeploymentResponse, NetworkIsolationMode } from '@hola/shared';
 
 import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { signatureLines } from '../../lib/signature-text';
 
 export interface ShowOptions {
   json?: boolean;
+}
+
+/**
+ * The host-wide app network isolation mode (spec 012, FR-010), worded so that
+ * `legacy` reads as isolation being OFF. Absent from a server that predates it.
+ */
+export function isolationText(mode: NetworkIsolationMode | undefined): string | undefined {
+  if (mode === 'enforce') return 'enforced (this app runs on its own network)';
+  if (mode === 'legacy') return 'OFF (host-wide legacy mode: every app shares the hola network; HOLA_APP_NETWORK_ISOLATION=legacy)';
+  return undefined;
 }
 
 /**
@@ -31,6 +41,8 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
       ['URL', d.url],
     ];
     for (const [k, v] of rows) if (v) console.log(`${`${k}:`.padEnd(13)}${v}`);
+    const isolation = isolationText(d.networkIsolation?.mode);
+    if (isolation) console.log(`${'Isolation:'.padEnd(13)}${isolation}`);
     for (const line of signatureLines(d.signature)) console.log(line);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

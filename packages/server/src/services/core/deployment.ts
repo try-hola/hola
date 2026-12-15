@@ -64,6 +64,7 @@ import type {
   GrantHistoryEntry,
   AddDeploymentGrantsRequest,
   DeploymentGrantChangeResponse,
+  NetworkIsolationMode,
 } from '@hola/shared';
 import {
   TAILSCALE_SERVICE,
@@ -2561,6 +2562,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     }
   }
 
+  /** The app network isolation mode in force (spec 012); RealDeploymentService resolves it once at start-up. */
+  networkIsolationMode(): NetworkIsolationMode {
+    return resolveIsolationMode().mode;
+  }
+
   async getDeployment(deploymentId: string): Promise<GetDeploymentResponse> {
     await this.ensureLoaded();
     this.logger.info('Getting deployment', { deploymentId });
@@ -2571,6 +2577,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (Object.keys(contracts).length > 0) detail.contracts = contracts;
     const siblings = this.deploymentSiblings(deployment);
     if (siblings) detail.siblings = siblings;
+    // Spec 012 FR-010: the mode is host-wide, but the detail must say when
+    // isolation is off — the operator reading one app is the one who needs to know.
+    detail.networkIsolation = { mode: this.networkIsolationMode() };
     await this.enrichUpdateInfo([detail]);
     // What a default rollback would do (#584), for the dashboard's rollback
     // dialog: the same assessment `rollback` refuses on, so the two cannot
@@ -3260,8 +3269,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /** Attaches Traefik and the channel services to each app's own network. */
   private readonly platformAttachments: PlatformAttachmentReconciler;
 
-  /** The isolation mode in force (surfaced on system status). */
-  networkIsolationMode(): 'enforce' | 'legacy' {
+  /** The isolation mode in force (surfaced on the deployment detail). */
+  override networkIsolationMode(): NetworkIsolationMode {
     return this.isolation.mode;
   }
 
