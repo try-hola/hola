@@ -29,6 +29,7 @@ import { useDraftUpload } from '../hooks/useDraftUpload';
 import { useDraftFinalization } from '../hooks/useDraftFinalization';
 import { usePrereleaseEnrolment } from '../hooks/usePrereleaseEnrolment';
 import { api } from '../utils/api-hybrid';
+import { ELEVATED_LABEL } from '../components/ui/elevated-labels';
 
 // Restore-on-install (spec 007, FR-038): forced to index 0 — Configuration
 // (env, below) renders `appEnv`, and `appEnv` is seeded by the restore choice
@@ -46,18 +47,11 @@ const steps = [
   { id: 'summary', name: 'Summary & Confirm', description: 'Review and confirm installation' },
 ];
 
-// Human-readable label + risk note for each elevated-permission type the wizard
-// surfaces for consent. Kept exhaustive so a new type added to the shared union
-// forces a decision here (TS narrows the default to `never`).
+// Human-readable label for each elevated-permission type the wizard surfaces
+// for consent; shared with the deployment grants panel (ELEVATED_LABEL is
+// exhaustive over the shared union).
 function elevatedPermissionLabel(type: AppSecurityConfig['elevated'][number]['type']): string {
-  switch (type) {
-    case 'allow-privilege-escalation':
-      return 'Allow privilege escalation (sudo / root)';
-    case 'privileged':
-      return 'Run privileged (full host access)';
-    default:
-      return type;
-  }
+  return ELEVATED_LABEL[type] ?? type;
 }
 
 /** Sources whose `allowRegistries` can't be patched: the built-in catalog and the
