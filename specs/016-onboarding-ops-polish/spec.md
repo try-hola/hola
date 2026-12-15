@@ -42,7 +42,15 @@ Everything in the right-hand column is recorded in the release ledger as a **blo
 
 ## Clarifications
 
-_(Populated by `/speckit-clarify`.)_
+### Session 2026-12-15
+
+_(Unattended run: each answer is the recommended option, auto-accepted.)_
+
+- Q: Who may read the server-side diagnostics that `hola doctor` and the dashboard use? → A: Only an authenticated principal holding the system-management capability (the administrator); the endpoint is never in the public-path list, and it returns no secret values, only key names and measured facts.
+- Q: Should the support export include the server's own container log lines? → A: No, not in this iteration. The export contains only what the authenticated API returns (doctor report, versions, sanitized configuration key list, recent failed-job summaries with sanitized errors). The guide tells the operator how to add `docker logs` output themselves after reviewing it; collecting host logs is a tracked follow-up.
+- Q: At what remaining lifetime should a platform certificate warn or fail in doctor and the overview? → A: Warn below 21 days (automatic renewal starts at 30 days, so 21 means renewal has been failing for over a week), fail when expired or below 7 days, unknown when the certificate cannot be read.
+- Q: When the CLI silently uses the single saved credentials file, should it announce that? → A: No line on success (keeps scripted output clean); `hola doctor` reports which credential source is in use (environment or the named saved file), and the unreachable-server hint names it.
+- Q: Where does the consolidated operations overview live in the dashboard? → A: On the existing Dashboard page (replacing its "add system status back" gap), reachable from the existing navigation; no new navigation item and no second overview page.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -75,7 +83,7 @@ An operator (or an agent driving the CLI) runs everyday commands. Each command e
 
 **Acceptance Scenarios**:
 
-1. **Given** the server's cached catalog does not yet list a requested app version (or the newest version), **When** the operator installs it, **Then** the server refreshes the catalog once and retries before answering; only a version still missing after the refresh is reported as not found, and the message says the catalog was refreshed.
+1. **Given** the server's cached catalog does not yet list a requested app (or app version), **When** the operator installs it, **Then** the server refreshes the catalog once and retries before answering; only an app/version still missing after the refresh is reported as not found, and the message says whether the catalog was refreshed. **Given** the operator wants the newest version published after the last cache, **When** they run `hola install <app> --refresh`, **Then** the catalog is refreshed before "latest" is resolved.
 2. **Given** the docs say `hola refresh`, **When** the operator runs `hola refresh` (optionally `--source <id>`), **Then** the catalog sources are force-refreshed and the command reports what was refreshed (and which sources failed, non-zero if any did).
 3. **Given** input is not an interactive terminal and `--yes` was not passed, **When** the operator runs `hola uninstall <id>` (or another destructive command), **Then** it changes nothing, prints "refusing to uninstall non-interactively; pass --yes" (wording per command) and exits non-zero.
 4. **Given** an interactive terminal, **When** the operator declines the confirmation, **Then** nothing changes and the command says "Aborted." and exits non-zero.
@@ -228,22 +236,22 @@ The operator opens the dashboard overview and sees, from real data: failed jobs 
 
 **CLI usability (Task 18)**
 
-- **FR-008**: Draft creation for an install MUST, when the requested (or latest) version is not in the cached catalog, force-refresh the catalog once and retry before returning "version not found"; the response MUST say whether a refresh happened and whether it succeeded.
+- **FR-008**: Draft creation for an install MUST, when the requested app or version is not in the cached catalog, force-refresh the catalog once and retry before returning "not found"; the response MUST say whether a refresh happened and whether it succeeded. "Latest" is resolved from the cache unless the operator passes `hola install --refresh` (a refresh on every install would put a network round-trip on the common path).
 - **FR-009**: The CLI MUST provide `hola refresh [--source <id>] [--json]` that force-refreshes catalog sources and reports per-source results, exiting non-zero if any requested source failed; the operations guide MUST match.
 - **FR-010**: Every destructive CLI command (at least: `uninstall`, `teardown`, `rollback --restore-data`, `grants revoke`, the support export) MUST, without `--yes` and without an interactive terminal, change nothing and exit non-zero with "refusing to <action> non-interactively; pass --yes"; a declined interactive confirmation MUST exit non-zero.
 - **FR-011**: `hola credentials --host` MUST print each step as it starts, bound every wait (documented default, overridable), state what it is waiting for, and on timeout exit non-zero naming the command that resumes; it MUST NOT print secrets unless explicitly asked.
 - **FR-012**: `hola logs` MUST show container output for a running deployment; for a deployment with no containers it MUST say so and show the last lifecycle job's failure reason; the server MUST NOT attempt to read container logs from a runtime directory that does not exist, and MUST NOT log an error for that case.
-- **FR-013**: A provisioning failure that happens before containers are created MUST be recorded as a deployment lifecycle event carrying the reason.
+- **FR-013**: A provisioning failure that happens before containers are created MUST be visible where the operator looks: recorded as a deployment lifecycle event carrying the reason when the server is running, and — because that event log does not survive a server restart — the deployment logs response MUST also carry the newest failed job's error for the deployment.
 - **FR-014**: Every CLI command that watches a job MUST, when the job fails, print the job id and the job's error and exit non-zero; `--json` output MUST include them.
-- **FR-015**: When neither API URL nor token is set in the environment, the CLI MUST use the saved credentials file if exactly one exists; when the server is unreachable, the hint MUST name the saved file(s) and how to select one (and the environment variables), and MUST NOT print any token.
+- **FR-015**: When neither API URL nor token is set in the environment, the CLI MUST use the saved credentials file if exactly one exists, without printing anything on success (doctor reports the source in use); when the server is unreachable, the hint MUST name the saved file(s) and how to select one (and the environment variables), and MUST NOT print any token.
 - **FR-016**: No CLI output, in any mode, may contain an API key, token, password or private key except where the operator explicitly requested reveal of that specific value.
 
 **Doctor and support export (Task 22)**
 
 - **FR-017**: The CLI MUST provide `hola doctor [--host <ssh>] [--json]` running checks in these areas: CLI configuration and connectivity, host (memory, OS, architecture), disk, Docker, DNS (dashboard, auth and base/wildcard names), TLS (trust, hostname match, expiry for the platform's names), authentication (identity provider reachable, token verification path, branding applied), catalog (each source reachable and last refresh time), and platform/app health (server version, failed jobs, unhealthy deployments).
 - **FR-018**: Each check MUST report one of pass / warn / fail / unknown, the evidence it used, and for each non-pass an action; "unknown" MUST say why. No check may report pass from a source that does not measure the thing (the unconditional health endpoint is excluded).
-- **FR-019**: The server MUST expose the server-side checks to an authenticated administrator through one typed API that the SDK and CLI use; the dashboard MAY render the same results.
-- **FR-020**: `hola doctor --export <file>` MUST produce a local support bundle (doctor results, versions, sanitized configuration keys, recent failed job summaries and recent sanitized server log lines), show the operator its contents before writing, require confirmation (or `--yes` without a terminal), refuse to overwrite without `--force`, and never upload anything.
+- **FR-019**: The server MUST expose the server-side checks through one typed API, readable only by a principal with the system-management capability and never public, returning measured facts and key names but no secret values; the SDK and CLI use it and the dashboard MAY render the same results.
+- **FR-020**: `hola doctor --export <file>` MUST produce a local support bundle (doctor results, versions, sanitized configuration key list, recent failed-job summaries with sanitized errors — no host or container log lines in this iteration), show the operator its contents before writing, require confirmation (or `--yes` without a terminal), refuse to overwrite without `--force`, and never upload anything.
 - **FR-021**: The export MUST remove secrets by key name (keys matching secret patterns), by known secret values (from the configuration being exported), and by format (bearer tokens, private-key blocks, credentials embedded in URLs, cookies), marking each removal; a redaction test fixture MUST prove none of its planted secrets survive.
 
 **Dashboard (Task 19)**
@@ -261,7 +269,7 @@ The operator opens the dashboard overview and sees, from real data: failed jobs 
 
 **Operations overview (Task 23)**
 
-- **FR-029**: The dashboard overview MUST show failed jobs, app health, backup coverage, certificate expiry for the platform's names, and available updates, each from a real source; anything not measurable MUST be shown as unknown with the reason. No notification engine is added.
+- **FR-029**: The existing Dashboard page (no new navigation item) MUST show failed jobs, app health, backup coverage, certificate expiry for the platform's names, and available updates, each from a real source; anything not measurable MUST be shown as unknown with the reason. No notification engine is added.
 
 **Front door (Task 24)**
 
@@ -278,7 +286,7 @@ The operator opens the dashboard overview and sees, from real data: failed jobs 
 
 - **Preflight check result**: name, status (pass/warn/fail), measured value, expected value, action. Shared by install preflight and doctor.
 - **Doctor check**: area (cli, host, disk, docker, dns, tls, auth, catalog, health), id, status (pass/warn/fail/unknown), summary, evidence, action. A doctor report is an ordered list plus overall status and generation time and versions.
-- **Support bundle**: doctor report, versions, sanitized configuration (keys and non-secret values), recent failed jobs (id, type, deployment, error), recent sanitized log lines, redaction summary (count per rule). Local file only.
+- **Support bundle**: doctor report, versions, sanitized configuration (keys and non-secret values), recent failed jobs (id, type, deployment, sanitized error), redaction summary (count per rule). Local file only; no host or container logs.
 - **Saved credentials profile**: host slug, file path, API URL; token never displayed.
 - **Operations overview item**: kind (failed-job, app-health, backup-coverage, certificate, update), status (ok/attention/unknown), reason, link.
 
@@ -293,7 +301,7 @@ The operator opens the dashboard overview and sees, from real data: failed jobs 
 - **SC-005**: Doctor reports a non-pass result with an action for each of the five deliberately broken areas (DNS, TLS, disk, auth, catalog) in automated fixtures.
 - **SC-006**: After a 401 following a fresh sign-in, the dashboard initiates at most one automatic sign-in redirect per back-off window (≥ 30 s) and zero polling requests while signed out, in automated tests.
 - **SC-007**: Every destructive action in the CLI and dashboard has a test proving it does nothing without explicit confirmation.
-- **SC-008**: Every tab set and dialog in the dashboard passes keyboard-navigation tests; every page renders without horizontal overflow at 375 px in tests.
+- **SC-008**: Every tab set and dialog in the dashboard passes keyboard-navigation tests; the small-screen navigation (drawer, menu button, Escape) passes component tests; actual layout overflow at 375 px is measured only in a real browser and is recorded as a ledger blocker until run.
 - **SC-009**: No overview or doctor item renders as healthy in a test fixture where its source is missing or failed.
 - **SC-010**: The ledger shows evidence for every owned task and an explicit NOT RUN blocker for each real-host, browser, LAN-only SSO and clean-install acceptance; zero owned tasks are Verified without real-host evidence.
 
@@ -311,6 +319,7 @@ The operator opens the dashboard overview and sees, from real data: failed jobs 
 - The Traefik dashboard domain defaults to **blank** (off) for new installs; existing installs keep their configured value.
 - Saved credentials are auto-used only when exactly one file exists; selection among several is by environment variable or by naming the file (no new `hola use` state is introduced).
 - Branding uses Option A from hola#408 (assets served by the dashboard container by URL); branded emails and per-flow layouts are out of scope.
+- Certificate thresholds: warn below 21 days remaining, fail when expired or below 7 days, unknown when unreadable.
 - Certificate expiry is measured by the server probing the TLS endpoints of its own platform names over the internal network; where that is impossible the row is "unknown".
 - Doctor's host-level checks run over SSH with `--host` (reusing the bootstrap SSH runner); without it they are reported "unknown".
 - Default credential-wait bound is 10 minutes, overridable by a flag.
