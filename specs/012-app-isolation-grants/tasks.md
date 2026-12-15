@@ -90,7 +90,7 @@ Independent test: T035–T037 green.
 
 - [ ] T049 [Deferral] (hola#656) env.json encryption at rest — research.md D1. Acceptance: record encrypted with a key whose custody spec 014's DR runbook covers; restore proven on a replacement host.
 - [ ] T050 [Deferral] (hola#657) Safer runtimes for gitea runner / running-man — research.md D2. Acceptance: both apps run without `privileged` or document why not.
-- [ ] T051 [Deferral] (hola#658) #478 item 3 — research.md D3. Acceptance: identity record written for the running release and names held grants.
+- [x] T051 [Deferral] (hola#658) #478 item 3 — research.md D3. Acceptance: identity record written for the running release and names held grants.
 - [ ] T052 [Deferral] (hola#659) Snapshot archives 0600 — research.md D4 (spec 014 owns `snapshot-fs.ts`).
 - [ ] T053 [Deferral] (hola#660) Path-scoped contract channel — research.md D5. Acceptance: provider cannot reach non-contract API paths at the network level.
 - [ ] T054 [Deferral] (hola#661) Spec 002 MCP network as a declared channel — research.md D6.
