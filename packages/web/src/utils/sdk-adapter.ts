@@ -39,12 +39,13 @@ import type {
   GetSettingsResponse, PatchSettingsRequest, PatchSettingsResponse,
   GetBackupSettingsResponse, PatchBackupSettingsRequest, PatchBackupSettingsResponse,
   // System types
-  GetSystemStatusResponse, GetUpdateCheckResponse,
+  GetSystemStatusResponse, GetUpdateCheckResponse, GetDiagnosticsResponse,
   // Restore-on-install (spec 007)
   ListRestoreCandidatesResponse,
   // Private Tailscale ingress (spec 010)
   GetTailscaleIngressResponse, SetTailscaleIngressRequest, SetTailscaleIngressResponse,
-  DisableTailscaleIngressResponse
+  DisableTailscaleIngressResponse,
+  PreflightDraftRequest,
 } from '@hola/shared';
 import { globalCache, CacheTTL } from './cache';
 import { safeFetchEnhanced, createEnhancedError, type EnhancedError } from './error-enhanced';
@@ -312,6 +313,8 @@ export class SdkAdapter {
       this.getWithCache('/api/system/status', () => this.sdk.get<GetSystemStatusResponse>('/api/system/status')),
     updateCheck: (): Promise<GetUpdateCheckResponse> =>
       this.getWithCache('/api/system/update-check', () => this.sdk.get<GetUpdateCheckResponse>('/api/system/update-check')),
+    // Not cached: every run re-measures (spec 016). Admin-only on the server.
+    diagnostics: (): Promise<GetDiagnosticsResponse> => this.sdk.get<GetDiagnosticsResponse>('/api/system/diagnostics'),
   };
 
   // Catalog with smart caching
@@ -466,9 +469,11 @@ export class SdkAdapter {
     // reservationToken }), NOT a ValidateDraftResponse ({ ok, errors, warnings }).
     // This used to be declared as the latter, which promised callers `errors`
     // and `warnings` arrays that are never on the wire.
-    preflight: (draftId: string): Promise<EnhancedPreflightResponse> => {
+    // `body` (spec 015): the intended install, so preflight judges the host
+    // and instance guard create will apply.
+    preflight: (draftId: string, body?: PreflightDraftRequest): Promise<EnhancedPreflightResponse> => {
       const path = `/api/drafts/${draftId}/preflight`;
-      return this.enhancedRequest('POST', path, () => this.sdk.drafts.preflight(draftId), undefined, false);
+      return this.enhancedRequest('POST', path, () => this.sdk.drafts.preflight(draftId, body), body, false);
     },
     
     finalize: (draftId: string): Promise<FinalizeDraftResponse> => {

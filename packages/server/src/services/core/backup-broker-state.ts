@@ -73,6 +73,30 @@ export interface BackupBrokerState {
   openJobId?: string;
   /** True when the last finalize was the server expiring a stranded prepare. */
   lastFinalizeWasExpiry?: boolean;
+  /**
+   * The participations whose preHook ran successfully in the open prepare
+   * (spec 014 FR-014) — exactly the set whose postHooks finalize/expiry owe.
+   * Absent on a record written before spec 014: callers then fall back to the
+   * current participants, the previous behaviour.
+   */
+  ran?: BrokerParticipationRef[];
+  /** Participations the open prepare skipped, and why (spec 014 FR-010). */
+  skipped?: Array<BrokerParticipationRef & { reason: 'busy' | 'removed' }>;
+}
+
+export interface BrokerParticipationRef {
+  deploymentId: string;
+  participationId: string;
+}
+
+/** How long finalize/expiry wait for one participant's lifecycle lock (spec 014 FR-012). */
+export const DEFAULT_HOOK_LOCK_WAIT_MS = 60_000;
+
+export function hookLockWaitMs(): number {
+  const raw = process.env.HOLA_BACKUP_HOOK_LOCK_WAIT_MS?.trim();
+  if (!raw) return DEFAULT_HOOK_LOCK_WAIT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_HOOK_LOCK_WAIT_MS;
 }
 
 /** Whether `state` has a prepare open past `timeoutMs`. */

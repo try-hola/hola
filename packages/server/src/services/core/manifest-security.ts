@@ -10,7 +10,10 @@ import type { AppSecurityConfig, ElevatedPermission, ElevatedPermissionType } fr
 // dropped (not granted): a manifest can't invent a privilege the platform hasn't
 // implemented, and forward-compat means a newer bundle on an older server simply
 // doesn't get the not-yet-supported grant rather than failing to install.
-const ELEVATED_TYPES: readonly ElevatedPermissionType[] = ['allow-privilege-escalation'];
+const ELEVATED_TYPES: readonly ElevatedPermissionType[] = ['allow-privilege-escalation', 'privileged'];
+
+// Compose service names (the validator's SERVICE_NAME_RE shape).
+const SERVICE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 
 function asRecord(v: unknown): Record<string, unknown> | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
@@ -29,7 +32,15 @@ function coerceElevated(v: unknown): ElevatedPermission | undefined {
   // an entry that doesn't justify itself rather than surface a bare checkbox.
   const reason = asString(rec.reason);
   if (!reason) return undefined;
-  return { type, reason };
+  // The services the grant applies to (spec 012). `privileged` must name them:
+  // a privileged grant with no services would be consent to nothing in
+  // particular, so it is dropped. Escalation without services keeps the
+  // pre-012 meaning (the ingress service), resolved at materialize time.
+  const services = Array.isArray(rec.services)
+    ? [...new Set(rec.services.filter((x): x is string => typeof x === 'string' && SERVICE_NAME.test(x.trim())).map((x) => x.trim()))]
+    : [];
+  if (type === 'privileged' && services.length === 0) return undefined;
+  return services.length ? { type, reason, services } : { type, reason };
 }
 
 /**
@@ -42,15 +53,31 @@ export function coerceManifestSecurity(raw: unknown): AppSecurityConfig | undefi
   const rec = asRecord(raw);
   if (!rec) return undefined;
   const list = Array.isArray(rec.elevated) ? rec.elevated : [];
-  const seen = new Set<ElevatedPermissionType>();
+  // Escalation is de-duplicated by type (first wins, as before). `privileged`
+  // is per service: a service already claimed by an earlier entry is dropped
+  // from a later one, so one (type, service) grant has exactly one reason.
+  const seen = new Set<string>();
   const elevated: ElevatedPermission[] = [];
   for (const entry of list) {
     const coerced = coerceElevated(entry);
-    if (!coerced || seen.has(coerced.type)) continue;
+    if (!coerced) continue;
+    if (coerced.type === 'privileged') {
+      const services = (coerced.services ?? []).filter((svc) => !seen.has(`privileged:${svc}`));
+      if (services.length === 0) continue;
+      for (const svc of services) seen.add(`privileged:${svc}`);
+      elevated.push({ ...coerced, services });
+      continue;
+    }
+    if (seen.has(coerced.type)) continue;
     seen.add(coerced.type);
     elevated.push(coerced);
   }
   return elevated.length ? { elevated } : undefined;
+}
+
+/** The services a manifest declares `privileged` (spec 012), for the validator. */
+export function declaredPrivilegedServices(security: AppSecurityConfig | undefined): string[] {
+  return [...new Set((security?.elevated ?? []).filter((e) => e.type === 'privileged').flatMap((e) => e.services ?? []))];
 }
 
 /** True when the app requests the privilege-escalation grant (drop no-new-privileges). */

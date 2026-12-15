@@ -14,8 +14,12 @@ import type {
   EnhancedPreflightCheck,
   RoutingConflict,
   ResourceLimits,
-  AppEnvVar
+  AppEnvVar,
+  InstanceCheckVerdict,
+  PreflightDraftRequest,
 } from '@hola/shared';
+import { slugifySubdomain } from '@hola/shared';
+import { platformCompatFor } from './platform-compat';
 
 import { getLogger } from '../../lib/logger';
 import type { HealthCheckable, ServiceHealth } from './types';
@@ -25,6 +29,7 @@ import type { RoutingService } from './routing';
 import type { StorageService } from './storage';
 import { parse as parseYAML } from 'yaml';
 import { validateComposeDocument } from '@hola/shared/compose-validate';
+import { declaredPrivilegedServices } from './manifest-security';
 import { validateParams } from '@hola/shared/param-validate';
 import type { ComposeFile, ComposeService } from './compose-parser';
 
@@ -40,10 +45,47 @@ function remapComposePath(issues: ValidationIssue[], source: string): Validation
   });
 }
 
+/**
+ * The install the operator intends (spec 015, hola#453), as preflight sees it:
+ * the requested name, and the single-instance guard's verdict for it (computed
+ * by the deployment service — validation stays free of deployment state).
+ */
+export type PreflightIntended = {
+  name?: string;
+  instance?: InstanceCheckVerdict;
+};
+
+/**
+ * Read the optional `POST /api/drafts/:id/preflight` body (spec 015). An
+ * absent, empty, non-JSON or non-object body means "no intended install"
+ * (today's behaviour); fields of the wrong type are dropped, not coerced.
+ */
+export function parsePreflightIntent(raw: string): PreflightDraftRequest | undefined {
+  if (!raw.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  const body = parsed as Record<string, unknown>;
+  const intent: PreflightDraftRequest = {};
+  if (typeof body.name === 'string' && body.name.trim()) intent.name = body.name;
+  if (typeof body.allowMultiple === 'boolean') intent.allowMultiple = body.allowMultiple;
+  return intent;
+}
+
+/** The subdomain create derives (deployment.ts `deriveSubdomain`), so the
+ *  routing check judges the host the install will actually claim. */
+function intendedSubdomain(name: string | undefined, appId: string): string {
+  return slugifySubdomain(name || '') || slugifySubdomain(appId) || 'app';
+}
+
 export interface ValidationService extends HealthCheckable {
   // Draft validation
   validateDraft(draft: Draft, files?: Map<string, DraftFile & { content?: Buffer }>): Promise<ValidationReport>;
-  preflightCheck(draft: Draft, files?: Map<string, DraftFile & { content?: Buffer }>): Promise<EnhancedPreflightResponse>;
+  preflightCheck(draft: Draft, files?: Map<string, DraftFile & { content?: Buffer }>, intended?: PreflightIntended): Promise<EnhancedPreflightResponse>;
   
   // Resource validation
   validatePorts(ports: Array<{ host?: number; container: number; protocol: 'tcp' | 'udp' }>): Promise<ValidationIssue[]>;
@@ -105,10 +147,14 @@ export class RealValidationService implements ValidationService {
       // Validate ports
       partition(await this.validatePorts(draft.ports));
 
+      // A privileged service must be declared by the manifest (spec 012, US2):
+      // undeclared `privileged` is an error here, not the old warning.
+      const composeOptions = { declaredPrivilegedServices: declaredPrivilegedServices(draft.security) };
+
       // Strict Compose schema + semantic validation of the override (#13).
       if (draft.composeOverride) {
         partition(
-          remapComposePath(validateComposeDocument(draft.composeOverride), 'composeOverride'),
+          remapComposePath(validateComposeDocument(draft.composeOverride, composeOptions), 'composeOverride'),
         );
       }
 
@@ -118,7 +164,7 @@ export class RealValidationService implements ValidationService {
           if (file.kind === 'composeOverride' && file.content) {
             const composeContent = file.content.toString('utf-8');
             partition(
-              remapComposePath(validateComposeDocument(composeContent), `files.${uploadId}`),
+              remapComposePath(validateComposeDocument(composeContent, composeOptions), `files.${uploadId}`),
             );
           }
         }
@@ -139,12 +185,56 @@ export class RealValidationService implements ValidationService {
     }
   }
 
-  async preflightCheck(draft: Draft, files?: Map<string, DraftFile & { content?: Buffer }>): Promise<EnhancedPreflightResponse> {
+  async preflightCheck(draft: Draft, files?: Map<string, DraftFile & { content?: Buffer }>, intended?: PreflightIntended): Promise<EnhancedPreflightResponse> {
     this.logger.info('Running preflight check', { draftId: draft.draftId });
     
     const checks: EnhancedPreflightCheck[] = [];
 
     try {
+      // Platform floor (spec 015, hola#417): the same verdict finalize and
+      // create enforce, reported early. Only emitted when the draft declares one.
+      if (draft.minHolaVersion !== undefined) {
+        const compat = platformCompatFor(draft.minHolaVersion);
+        checks.push(compat.ok
+          ? { name: 'platform-compat', type: 'platform', status: 'pass', detail: `Requires Hola ${draft.minHolaVersion} or newer; this host qualifies` }
+          : {
+            name: 'platform-compat',
+            type: 'platform',
+            status: 'fail',
+            code: compat.code,
+            detail: compat.message,
+            remediation: compat.code === 'hola-version-too-old'
+              ? `Upgrade Hola to ${compat.required} or newer, or install an earlier version of this app`
+              : 'Install a different version of this app',
+          });
+      }
+
+      // Single-instance guard (spec 015, hola#453/apps#148) for the intended
+      // install — the verdict create would reach. Absent when the caller has
+      // no deployment service to ask.
+      if (intended?.instance) {
+        const verdict = intended.instance;
+        checks.push(verdict.ok
+          ? {
+            name: 'instance',
+            type: 'instance',
+            status: 'pass',
+            detail: verdict.reason === 'channel'
+              ? 'Allowed as a copy on a different channel'
+              : verdict.reason === 'operator-override'
+                ? 'Allowed as an additional instance (override)'
+                : 'No conflicting install',
+          }
+          : {
+            name: 'instance',
+            type: 'instance',
+            status: 'fail',
+            code: 'ALREADY_INSTALLED',
+            detail: verdict.message,
+            remediation: 'Install another copy explicitly (allow multiple) under a distinct name, or manage the existing install',
+          });
+      }
+
       // Check Docker availability
       try {
         const dockerHealth = await this.dockerService.healthCheck();
@@ -252,7 +342,9 @@ export class RealValidationService implements ValidationService {
       // Check Traefik routing conflicts via the routing service (host-based ingress).
       if (this.routingService) {
         try {
-          const rule = this.routingService.generateRule({ deploymentId: 'preflight', appName: draft.appId });
+          // The host create will claim: the intended name's subdomain (#453),
+          // else the app id — never the app id when a name was given.
+          const rule = this.routingService.generateRule({ deploymentId: 'preflight', appName: draft.appId, subdomain: intendedSubdomain(intended?.name, draft.appId) });
           const routingConflicts: RoutingConflict[] = await this.routingService.validateRule(rule);
 
           if (routingConflicts.length === 0) {
@@ -268,7 +360,7 @@ export class RealValidationService implements ValidationService {
               type: 'routing',
               status: 'fail',
               detail: routingConflicts.map(c => c.message).join(', '),
-              remediation: 'Choose a different app name or remove the conflicting deployment',
+              remediation: 'Choose a different name or remove the conflicting deployment',
             });
           }
         } catch (error) {

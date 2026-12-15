@@ -49,8 +49,9 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
 ## Architecture notes that matter
 
 - **Traefik is the default ingress.** Apps have **no host ports**; the server emits Traefik
-  file-provider config (`/data/runtime/traefik/dynamic.yml`) and joins each app's
-  ingress service to the external `hola` network. The compose **validator rejects
+  file-provider config (`/data/runtime/traefik/dynamic.yml`) and attaches Traefik to
+  each routed app's own default network (spec 012; `legacy` isolation mode joins the
+  ingress service to `hola` instead). The compose **validator rejects
   host ports** and requires pinned image tags. The one exception is the opt-in,
   platform-injected private Tailscale companion (spec 010, below).
 - **Compose policy is enforced twice (F02).** The validator refuses
@@ -292,7 +293,24 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   'custom'` is a provenance label ("Hola's own catalog") that predates any
   signature work, so the dashboard now renders it as **first-party** (wire value
   unchanged). Catalog signing is #527; surfacing the verdict beyond the server
-  log is #528.
+  log is #528. **Spec 013 supersedes two points above:** the official `hola` source
+  now has a built-in trust root (`config/official-trust.ts`; custom sources still
+  get none), and the server image now ships cosign v3.1.6, checksum-verified.
+- **Release and catalog artifacts are signed and verified (spec 013).** Keyless
+  Sigstore, issuer `https://token.actions.githubusercontent.com`; identities are
+  defined once (`packages/cli/src/lib/trust/identities.ts`,
+  `packages/server/src/config/official-trust.ts`) and quoted in
+  `docs/release/ARTIFACT_TRUST.md` — change them there together. The CLI verifies the
+  signed `SHA256SUMS` in-process against an embedded Sigstore root before it renames,
+  re-execs or extracts anything: `required` by default, `failed` (checksum, signature,
+  identity) is never overridable, `--allow-unverified` is a per-invocation flag only
+  (never an env var). Versions are immutable: the release workflow refuses an existing
+  image tag or a release with assets (never `--clobber`), `:latest` moves only for a
+  stable version, and the apps push script refuses different bytes under an existing
+  version. The bundle verdict is recorded on the RELEASE (so it follows rollback) and
+  served as `signature` with `trustChanged`; never render `unverifiable` as a failure
+  nor say "verified" for anything but `verified`. Workflows stay SHA-pinned with a
+  read-only default token (`workflow-hardening.test.ts`).
 - **Destructive transitions prove they are safe, and one deployment runs one
   operation at a time (F09 + F10).** These are one fix, not two. F09's gaps were
   each a destructive step taken without the proof it needed: the data-aware
@@ -468,6 +486,19 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   by the crash, which only `runLifecycleJob` ever clears — is **not** here: the
   job service sits below the deployment service and cannot reach a deployment
   record. That is #542.
+- **Lifecycle safety (spec 014).** The deployment half of F11 lives in
+  `startup-reconcile.ts` + `reconcileInterruptedDeployments`: a transient
+  status with no queued/running job is decided from `composeHealth`, never
+  guessed. Pointer moves (promote/rollback) run inside the same `runExclusive`
+  hold as capture and job creation (#538). The backup broker never nests
+  deployment locks: prepare try-acquires each participant (busy = skipped and
+  reported), finalize/expiry wait at most `HOLA_BACKUP_HOOK_LOCK_WAIT_MS`, one
+  in-process owner closes an open prepare, and `openSince` is cleared only
+  after post-hooks (#539/#637). Job deadlines free the SLOT, not the
+  deployment lock (`slotReleased` guards the double release). Child processes
+  that can outlive their pipes go through `bounded-process.ts`, which settles
+  on exit, not stdio close (#573). `landDirInto`/`restoreTarGzInto` set the
+  destination aside and remove it only after a verified, flushed landing (#540).
 - **The backup API is reads only, because that is all this host can do (F12).**
   `POST /api/backups` answered 200 with a freshly minted `jobId`/`backupId` and
   `DELETE /api/backups/:id` with `{ ok: true }`, neither having called a
@@ -753,6 +784,54 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   acknowledgement and a FRESH `connected` status, so it is two steps (enable as
   `both`, then switch); it is refused for `native-oidc`/`forward-auth` releases, and
   disabling or switching back restores the route in the same job.
+  It is labelled **Experimental** in the card, CLI and docs
+  (`TAILSCALE_INGRESS_EXPERIMENTAL_NOTE`) until real-tailnet evidence exists (spec 015).
+- **Platform floor, gated catalog, upload lane (spec 015).** `minHolaVersion` is
+  judged only by `services/core/platform-compat.ts` (`assertPlatformCompat`),
+  called at finalize, `createFromDraft` and `promote`, never at start/restart.
+  Floored versions live in the catalog's `gatedVersions[]` (old servers never read
+  it); `catalog.ts` merges them and filters by floor, so `latest` is the newest
+  COMPATIBLE version. `${HOLA_APP_HOST}` stays literal in drafts and resolves only
+  at materialize. `ingress.largeUploads` rides `release.metadata` into
+  `routingRuleFor`; routing emits the loopback `uploads` lane only when
+  `HOLA_INGRESS_UPLOAD_LANE=on`. See `docs/ARCHITECTURE.md`.
+- **App network isolation (spec 012, ADR 0008 — Proposed).** No app joins `hola`
+  under `HOLA_APP_NETWORK_ISOLATION=enforce` (default). `platform-attachments.ts`
+  `desiredAttachments` is the ONLY place platform containers get onto an app network
+  (Traefik if routed; `hola-server` for a brokered grant; `authentik-ldap`/`-server` by
+  auth mode); the reconciler runs after every `composeUp`, at boot and every 60 s.
+  **Any new `composeDown` site must call `detachPlatformAttachments` first**, or Docker
+  refuses to remove the app network. Authentik's Postgres is on internal `hola-identity`.
+- **Elevated permissions are declared, consented grants (spec 012, #522).**
+  `security.elevated[]` declares `privileged` (with `services`) or escalation; each
+  `<type>:<service>` needs its own consent (`elevatedConsents` on create,
+  `grantedElevated` on the record). `materializeCompose` → `assertElevatedGranted`
+  refuses a privileged service not declared AND held. Pre-012 use was migrated once
+  (`config/legacy-elevated-migration.json` fence) as `legacyElevated`, valid only for
+  its release. Upgrades compute a grant delta (`grant-lifecycle.ts`); an added grant
+  must be answered (`GRANT_CONSENT_REQUIRED`); legacy grants are never carried; every
+  change appends to `grantHistory`. Grant/decline/revoke need `manage:grants`. A promote
+  reverted before `up` (spec 014) reverts its grants too: `promote` snapshots them into the
+  job payload (`revertGrants`) under the lock; `revertUnstartedPromote` restores them before
+  re-rendering, never re-granting one revoked meanwhile (grant changes take no lock), and
+  appends one `reverted` entry.
+- **Draft PATCH is an allowlist (#648).** `operatorDraftPatch` keeps only
+  `systemOverrides`/`appEnv`/`ports`/`composeOverride`; every manifest-seeded field
+  (`security`, `provides`, `auth`, …) is read-only, because the consent model reads it.
+- **Browser sessions are opaque (spec 012, #525).** The cookie holds a random token;
+  `config/sessions.json` (0600) stores only its sha256, bound to the admin key's
+  fingerprint (rotating the key ends every session). Idle 12 h / absolute 30 d; login
+  is admin-key-only and throttled (10 per 5 min per client → 429). The middleware never
+  passes a cookie to `authenticate()`. Logs (deployment + job, snapshot and SSE) are
+  redacted by value for principals without `read:secrets` (`secret-redaction.ts`).
+- **Catalog qualification is display-only (spec 017).** try-hola/apps publishes
+  `apps[].qualification` (Verified/Community/Experimental, limitations, evidence) from
+  `qualification/<app>.json`. `catalog.ts` attaches it ONLY for source `hola`, through
+  `coerceCatalogQualification` + `displayedQualification` (`@hola/shared`), which only
+  ever LOWER a level (other Hola major.minor, unknown release, missing evidence). Nothing
+  that installs, upgrades or decides policy may read it. The one web render is
+  `QualificationBadge` (wording in `qualification-labels.ts`); reuse it, never re-derive.
+  `bin/vm-catalog-test --qualification-out` writes runs in the apps format.
 
 ## Conventions
 
@@ -784,6 +863,9 @@ cover everything. Use them like this:
   runs the whole loop: create VM → `hola bootstrap --host hola-vm-<id>` (the CLI's
   own SSH installer) → verify the stack → `bin/vm-web-check` →
   snapshot-on-fail / destroy-on-pass. Prefer it over hand-stitching the steps.
+- **Release qualification** — `bin/vm-qualify --candidate cli-vX.Y.Z` runs the fresh
+  and update phases on disposable VMs and writes one verdict report; see
+  `docs/MCP_VM_TESTING.md` ("Release qualification") and `docs/release/README.md`.
 - **Deterministic regression suites** — `bin/vm-e2e-suite` asserts the whole
   single-app product flow on a `mode=none` VM. `bin/vm-catalog-test` installs
   **every** catalog app on one Authentik VM and verifies each comes up, using the
@@ -815,5 +897,5 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/010-tailscale-ingress/plan.md`
+`specs/017-catalog-qualification/plan.md`
 <!-- SPECKIT END -->

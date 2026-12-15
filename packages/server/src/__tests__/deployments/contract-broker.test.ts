@@ -426,7 +426,8 @@ describe('capability contract broker: backup@1', () => {
       const finalized = await sys.finalize();
       expect(finalized.ok).toBe(false);
       expect(finalized.results).toEqual([
-        { deploymentId: postiz, participationId: 'app-db', ok: false, output: expect.any(String) },
+        // spec 014 FR-013: a failed entry names why.
+        { deploymentId: postiz, participationId: 'app-db', ok: false, reason: 'hook-failed', output: expect.any(String) },
         { deploymentId: postiz, participationId: 'temporal-db', ok: true, output: expect.any(String) },
       ]);
     });
@@ -506,24 +507,80 @@ describe('capability contract broker: backup@1', () => {
       expect(docker.execsFor('post')).toHaveLength(0);
     });
 
+    /**
+     * Replace the expiry timer with a capture (hola#532). The callback only runs when the test
+     * fires it, so the assertions no longer race a wall-clock timeout. The returned handle is a
+     * real, unref'd timer so `clearTimeout` in the product code still has something to clear.
+     */
+    function captureExpiry(deployments: RealDeploymentService): Array<() => void> {
+      const captured: Array<() => void> = [];
+      deployments.prepareExpiryScheduler = (fn) => {
+        captured.push(fn);
+        const handle = setTimeout(() => {}, 2 ** 30);
+        handle.unref?.();
+        return handle;
+      };
+      return captured;
+    }
+
     test('finalize closes it, so nothing expires afterwards', async () => {
       // Finalize must also DISARM the timer, or a healthy run has its postHooks
       // re-run half an hour later for no reason.
-      process.env.HOLA_BACKUP_PREPARE_TIMEOUT_MS = '40';
+      process.env.HOLA_BACKUP_PREPARE_TIMEOUT_MS = '1';
       const sys = makeSystem({ accepts: ['backup@1'], backup: PG_BACKUP });
+      const expiries = captureExpiry(sys.deployments);
       await install(sys, 'paperless');
 
       const first = await sys.prepare();
       expect((await waitForJob(sys.jobs, first.jobId!)).status).toBe('completed');
+      expect(expiries).toHaveLength(1);
       await sys.finalize();
       expect(docker.execsFor('post')).toHaveLength(1);
 
-      await new Promise(r => setTimeout(r, 120)); // well past the timeout
+      // Past the 1 ms timeout, so `isPrepareExpired` WOULD be true if anything were still open.
+      await Bun.sleep(5);
+      expiries[0]!(); // the timer fires anyway
+      await Bun.sleep(20); // let the expiry run to completion
       expect(docker.execsFor('post')).toHaveLength(1); // the timer was disarmed
 
       const second = await sys.prepare();
       expect((await waitForJob(sys.jobs, second.jobId!)).status).toBe('completed');
       expect(docker.execsFor('post')).toHaveLength(1); // nothing was open to expire
+    });
+
+    test('an expiry firing while finalize runs the postHooks runs them exactly once (#532)', async () => {
+      // The product race behind the flake: finalize used to close the prepare only AFTER its
+      // postHooks, so an expiry that fired mid-finalize still saw it open and ran them again.
+      process.env.HOLA_BACKUP_PREPARE_TIMEOUT_MS = '1';
+      const sys = makeSystem({ accepts: ['backup@1'], backup: PG_BACKUP });
+      const expiries = captureExpiry(sys.deployments);
+      await install(sys, 'paperless');
+
+      const first = await sys.prepare();
+      expect((await waitForJob(sys.jobs, first.jobId!)).status).toBe('completed');
+      expect(expiries).toHaveLength(1);
+
+      let postStarted!: () => void;
+      const started = new Promise<void>(r => { postStarted = r; });
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      docker.onExec = async (e) => {
+        if (e.command.includes('rm')) {
+          postStarted();
+          await gate;
+        }
+      };
+
+      const finalizing = sys.finalize();
+      await started; // finalize is paused INSIDE its postHook
+      await Bun.sleep(5); // past the 1 ms timeout, so the prepare would read as expired
+      expiries[0]!(); // the expiry fires inside the window
+      await Bun.sleep(20); // let it reach its own postHooks, if it is going to
+      release();
+      await finalizing;
+      await Bun.sleep(20);
+
+      expect(docker.execsFor('post')).toHaveLength(1);
     });
 
     test('a prepare with nothing to run opens nothing to expire', async () => {

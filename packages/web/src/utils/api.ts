@@ -1,5 +1,5 @@
 import { API } from '@hola/shared';
-import type { ErrorResponse } from '@hola/shared';
+import type { ErrorResponse, PreflightDraftRequest, PromoteDeploymentRequest } from '@hola/shared';
 import { safeFetchEnhanced } from './error-enhanced';
 import { globalCache, CacheTTL } from './cache';
 import { nodeEnv, nodeProcess } from './runtime-env';
@@ -355,8 +355,8 @@ export const api = {
     validate: (draftId: string) => 
       apiClient.post(API.drafts.validate(draftId)),
     
-    preflight: (draftId: string) => 
-      apiClient.post(API.drafts.preflight(draftId)),
+    preflight: (draftId: string, body?: PreflightDraftRequest) =>
+      apiClient.post(API.drafts.preflight(draftId), body),
     
     finalize: (draftId: string) => 
       apiClient.post(API.drafts.finalize(draftId)),
@@ -385,7 +385,7 @@ export const api = {
     // Upgrade to a newer catalog version (#284 Phase 2). The server carries the
     // current env/secrets forward and runs the upgrade skip-guard + pre-upgrade
     // snapshot before switching the active release.
-    promote: (deploymentId: string, body?: { version?: string; snapshot?: boolean }) =>
+    promote: (deploymentId: string, body?: PromoteDeploymentRequest) =>
       apiClient.post(API.deployments.promote(deploymentId), body ?? {}),
 
     // Full teardown: stop + deprovision + release the Traefik route + remove the

@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import type { CreateDeploymentFromDraftRequest, CreateDraftResponse, Draft } from '@hola/shared';
 import { globalCache } from '../../utils/cache';
+import { clickNext as wizardNext } from '../helpers/wizard';
 
 // ADR 0004: an app that declares a privileged capability contract role (a backup
 // app performs `backup@1`, which needs read access to every OTHER app's data)
@@ -78,11 +79,10 @@ async function renderWizard() {
   return utils;
 }
 
-/** Advance one step, using the pre-advance draft save as the transition signal. */
-async function clickNext() {
-  const before = draftsApi.update.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: /next/i }));
-  await waitFor(() => expect(draftsApi.update.mock.calls.length).toBeGreaterThan(before));
+/** Advance one step and wait for `expectStep` to render before asserting the pre-advance draft
+ *  save (shared helper, hola#543). */
+async function clickNext(expectStep: string) {
+  await wizardNext({ draftsApi, expectStep });
 }
 
 beforeEach(() => {
@@ -116,11 +116,11 @@ describe('InstallWizard privileged contract grants (ADR 0004)', () => {
     expect(screen.getByRole('button', { name: /next/i })).not.toBeDisabled();
 
     // Configuration (0) → Summary (5).
-    await clickNext();
-    await clickNext();
-    await clickNext();
-    await clickNext();
-    await clickNext();
+    await clickNext('Compose Override');
+    await clickNext('Additional Files');
+    await clickNext('Advanced Options');
+    await clickNext('Validate & Preflight');
+    await clickNext('Summary & Confirm');
 
     fireEvent.click(screen.getByRole('button', { name: /^install$/i }));
 
@@ -209,11 +209,11 @@ describe('InstallWizard privileged contract grants (ADR 0004)', () => {
     const checkbox = label.querySelector('input[type="checkbox"]') as HTMLInputElement;
     fireEvent.click(checkbox);
 
-    await clickNext();
-    await clickNext();
-    await clickNext();
-    await clickNext();
-    await clickNext();
+    await clickNext('Compose Override');
+    await clickNext('Additional Files');
+    await clickNext('Advanced Options');
+    await clickNext('Validate & Preflight');
+    await clickNext('Summary & Confirm');
 
     fireEvent.click(screen.getByRole('button', { name: /^install$/i }));
 

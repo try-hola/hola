@@ -94,6 +94,9 @@ export const API = {
     actions: (deploymentId: string) => `/api/deployments/${deploymentId}/actions`,
     rollback: (deploymentId: string) => `/api/deployments/${deploymentId}/rollback`,
     promote: (deploymentId: string) => `/api/deployments/${deploymentId}/promote`,
+    // Grant changes on a running deployment (spec 012).
+    grants: (deploymentId: string) => `/api/deployments/${deploymentId}/grants`,
+    grant: (deploymentId: string, grantId: string) => `/api/deployments/${deploymentId}/grants/${encodeURIComponent(grantId)}`,
     // Active release's full config (typed appEnv rows + system overrides), for the
     // DeploymentDetail Configuration tab.
     config: (deploymentId: string) => `/api/deployments/${deploymentId}/config`,
@@ -164,6 +167,8 @@ export const API = {
     status: '/api/system/status',
     health: '/api/system/health',
     updateCheck: '/api/system/update-check',
+    /** Admin-only measured diagnostics (spec 016); see `./diagnostics`. */
+    diagnostics: '/api/system/diagnostics',
     healthz: '/healthz',
     readyz: '/readyz',
     metrics: '/metrics',
@@ -188,7 +193,13 @@ export const API = {
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
     const cleaned = v.trim().replace(/^cli-v/, '').replace(/^v/, '');
-    const [core, pre = ''] = cleaned.split('-', 2);
+    // Split at the FIRST hyphen only: a prerelease may itself contain hyphens
+    // (`1.0.0-rc-2`), and `split('-', 2)` would truncate it to `rc`, making
+    // rc-1 and rc-2 compare equal (a platform floor of 0.12.0-rc-2 would then
+    // pass on a 0.12.0-rc-1 host).
+    const dash = cleaned.indexOf('-');
+    const core = dash < 0 ? cleaned : cleaned.slice(0, dash);
+    const pre = dash < 0 ? '' : cleaned.slice(dash + 1);
     const nums = core.split('.').map((n) => parseInt(n, 10) || 0);
     return { nums, pre };
   };
@@ -676,7 +687,24 @@ export type UpgradePathResult =
       message: string;
       /** The version the caller should promote to first, before retrying the target. */
       suggestedVersion: string;
+    }
+  | {
+      ok: false;
+      /**
+       * The target declares a `minFromVersion`/`waypoints` constraint but a version
+       * involved has no numeric order (missing, `latest`, a branch name), so the
+       * path cannot be proven safe (spec 014 FR-004). There is no next step to
+       * suggest; the operator pins concrete versions.
+       */
+      code: 'upgrade-path-unverifiable';
+      message: string;
+      suggestedVersion?: undefined;
     };
+
+/** Whether a version string has a numeric order to judge (`latest`, `main` do not). */
+function isOrderableVersion(v: string | undefined): v is string {
+  return !!v && /^(?:cli-)?v?\d/.test(v.trim());
+}
 
 /**
  * Validate a catalog-app upgrade against the target version's upgrade metadata
@@ -684,16 +712,43 @@ export type UpgradePathResult =
  * skipping past a required `waypoint` — with an actionable next version.
  *
  * Only enforced for an actual forward upgrade (`toVersion` newer than
- * `fromVersion`) with both versions and metadata known. Same-version re-promotes,
- * downgrades/rollbacks, and unknown versions pass through — those paths are the
- * caller's concern, not a skip-guard's.
+ * `fromVersion`). Same-version re-promotes and downgrades/rollbacks pass
+ * through — those paths are the caller's concern, not a skip-guard's.
+ *
+ * Fails CLOSED (spec 014 FR-004, #284): when the target declares a
+ * `minFromVersion` or `waypoints` constraint and the current version, the
+ * target version or a constraint version has no numeric order, the path cannot
+ * be proven safe and is refused (`upgrade-path-unverifiable`). It used to pass
+ * through, which let exactly the jump the constraint exists to stop proceed
+ * whenever a version string was unusual. Targets with no such constraint are
+ * unaffected.
  */
 export function checkUpgradePath(
   fromVersion: string | undefined,
   toVersion: string | undefined,
   meta?: AppUpgradeMeta,
 ): UpgradePathResult {
-  if (!meta || !fromVersion || !toVersion) return { ok: true };
+  const waypoints = meta?.waypoints ?? [];
+  const constrained = Boolean(meta?.minFromVersion) || waypoints.length > 0;
+  if (!meta || !constrained) return { ok: true };
+  // A same-version re-promote crosses no constraint, whatever the version string.
+  if (fromVersion !== undefined && fromVersion === toVersion) return { ok: true };
+  const unorderable = [fromVersion, toVersion, meta.minFromVersion, ...waypoints]
+    .filter((v, i) => i < 2 || v !== undefined)
+    .filter((v) => !isOrderableVersion(v));
+  if (unorderable.length > 0) {
+    const shown = unorderable.map((v) => (v ? `'${v}'` : '(none)')).join(', ');
+    return {
+      ok: false,
+      code: 'upgrade-path-unverifiable',
+      message:
+        `This version declares an upgrade path (minimum starting version or required waypoints), ` +
+        `but ${shown} has no comparable version number, so the path from ${fromVersion ?? '(unknown)'} ` +
+        `to ${toVersion ?? '(unknown)'} cannot be checked. Pin concrete versions and try again.`,
+    };
+  }
+  // Narrowed by the orderability check above.
+  if (!fromVersion || !toVersion) return { ok: true };
   if (!isNewerVersion(toVersion, fromVersion)) return { ok: true };
 
   // Floor (H2): the deployment must already be at/above minFromVersion.
@@ -710,7 +765,7 @@ export function checkUpgradePath(
 
   // Waypoints (H2): can't skip past one. The next required stop is the lowest
   // waypoint strictly between the current and target versions.
-  const next = (meta.waypoints ?? [])
+  const next = waypoints
     .filter((w) => isNewerVersion(w, fromVersion) && isNewerVersion(toVersion, w))
     .sort(compareVersions)[0];
   if (next) {
@@ -724,6 +779,84 @@ export function checkUpgradePath(
     };
   }
 
+  return { ok: true };
+}
+
+// ------------------------------------------------------
+// Platform compatibility (spec 015, hola#417)
+// ------------------------------------------------------
+
+/**
+ * A Hola version string a bundle may name as its floor, and a running version
+ * the server may compare against: `MAJOR.MINOR.PATCH[-PRERELEASE]`, optionally
+ * with a leading `v`. Anything else (`latest`, `main`, `1.2`, `unknown`) is not a
+ * version. The try-hola/apps validator (`checkMinHolaVersion` in
+ * bin/validate-manifest.mjs) applies this same pattern — keep them in step.
+ */
+export const HOLA_VERSION_PATTERN = /^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
+export function isValidHolaVersion(v: unknown): v is string {
+  return typeof v === 'string' && HOLA_VERSION_PATTERN.test(v.trim());
+}
+
+/** Result of {@link checkPlatformCompat}. */
+export type PlatformCompatResult =
+  | { ok: true }
+  | {
+      ok: false;
+      code: 'hola-version-too-old' | 'min-hola-version-malformed' | 'hola-version-unknown';
+      message: string;
+      /** The floor as declared (verbatim, even when malformed). */
+      required: string;
+      /** The running Hola version, or `unknown`. */
+      running: string;
+    };
+
+/**
+ * Judge a bundle version's declared platform floor (`minHolaVersion`) against
+ * the running Hola version. Mirrors {@link checkUpgradePath}'s typed style.
+ *
+ * Fails CLOSED in both directions a requirement can be unreadable:
+ * - a malformed floor is refused, not treated as "no floor" — the author
+ *   declared a requirement this host cannot read, and ignoring it is exactly the
+ *   fail-open behaviour the field exists to end;
+ * - an unknown/unparseable running version is refused for any floored bundle —
+ *   "could not check" is never "compatible".
+ *
+ * No floor (absent/empty) is always compatible: existing bundles are untouched.
+ * Ordering is {@link compareVersions}: `0.11.0-rc.18` is OLDER than `0.11.0`.
+ */
+export function checkPlatformCompat(running: string | undefined, minHolaVersion: string | undefined): PlatformCompatResult {
+  if (minHolaVersion === undefined || minHolaVersion === null || minHolaVersion === '') return { ok: true };
+  const required = String(minHolaVersion);
+  const run = running && running.trim() ? running.trim() : 'unknown';
+  if (!isValidHolaVersion(required)) {
+    return {
+      ok: false,
+      code: 'min-hola-version-malformed',
+      message: `This app version declares an unreadable minimum Hola version ('${required}'), so this host cannot tell whether it can run it. The package must declare a version like 0.11.0.`,
+      required,
+      running: run,
+    };
+  }
+  if (!isValidHolaVersion(run)) {
+    return {
+      ok: false,
+      code: 'hola-version-unknown',
+      message: `This app version requires Hola ${required} or newer, but this host cannot determine its own Hola version ('${run}').`,
+      required,
+      running: run,
+    };
+  }
+  if (compareVersions(run, required) < 0) {
+    return {
+      ok: false,
+      code: 'hola-version-too-old',
+      message: `This app version requires Hola ${required} or newer; this host runs ${run}. Update Hola, or install an earlier version of the app.`,
+      required,
+      running: run,
+    };
+  }
   return { ok: true };
 }
 
@@ -808,6 +941,9 @@ export const CAPABILITIES = {
   // Management operations
   MANAGE_SYSTEM: 'manage:system',
   MANAGE_USERS: 'manage:users',
+  // Granting, declining and revoking privileges on a deployment (spec 012).
+  // Held only by `*`/admin; read-only principals can see grants but not change them.
+  MANAGE_GRANTS: 'manage:grants',
   
   // Special capabilities
   ADMIN: 'admin',
@@ -826,6 +962,9 @@ export const AUTH_API = {
   config: '/api/auth/config',
   login: '/api/auth/login',
   logout: '/api/auth/logout',
+  // Admin-key browser sessions (spec 012): list / revoke all, and revoke one.
+  sessions: '/api/auth/sessions',
+  session: (id: string) => `/api/auth/sessions/${encodeURIComponent(id)}`,
 } as const;
 
 export type GetAuthMeResponse = Principal;
@@ -878,7 +1017,33 @@ export type SystemStatus = {
   version: { hola: string; compose: string };
   oras?: { ok: boolean; version?: string };
   authentik?: { ok: boolean };
+  /**
+   * App network isolation (spec 012): `enforce` keeps every app on its own
+   * network; `legacy` is the operator's rollback to the shared network.
+   */
+  networkIsolation?: { mode: NetworkIsolationMode };
 };
+
+export type NetworkIsolationMode = 'enforce' | 'legacy';
+
+/** Grant changes on a running deployment (spec 012). */
+export type AddDeploymentGrantsRequest = { grants?: string[]; elevatedConsents?: string[] };
+export type DeploymentGrantChangeResponse = { deploymentId: string; jobId?: string };
+
+/** One browser session, as listed to an administrator (spec 012). Never carries the session secret. */
+export type BrowserSessionSummary = {
+  id: string;
+  principalId: string;
+  principalName?: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  userAgent?: string;
+  ip?: string;
+  /** Set on the listing: this is the session the request was made with. */
+  current?: boolean;
+};
+export type ListSessionsResponse = { items: BrowserSessionSummary[] };
 
 export type GetSummaryResponse = {
   deploymentsCount: number;
@@ -901,6 +1066,53 @@ export type GetSummaryResponse = {
  * `verified` as "first-party"; the wire value is kept for compatibility.
  */
 export type CatalogSourceTrust = 'verified' | 'custom';
+
+/**
+ * Which trust root judged a bundle's signature (spec 013):
+ *   - `official`  the built-in root of the official `hola` catalog — the
+ *                 try-hola/apps publishing workflow's keyless identity.
+ *   - `operator`  the operator's `HOLA_SIGNATURE_TRUST_*` configuration.
+ *   - `none`      no trust root applies to this source; nothing was checked.
+ */
+export type TrustSource = 'official' | 'operator' | 'none';
+
+/** F05 three-state verdict. `verified` is the ONLY state that means "signed by a trusted identity". */
+export type BundleSignatureStatus = 'verified' | 'unsigned' | 'unverifiable';
+
+/**
+ * A bundle's signature verdict plus its provenance (spec 013), carried from the
+ * bundle pull through the draft onto the deployment's release record.
+ */
+export type BundleSignatureRecord = {
+  status: BundleSignatureStatus;
+  /** Why — always present, plain language (never claims more than `status`). */
+  reason: string;
+  /** Pinned digest the verdict is about (`sha256:…`), when known. */
+  digest?: string;
+  trustSource: TrustSource;
+  /** Fingerprint of the trust root that judged it; server-internal, never served by the API. */
+  trustFingerprint?: string;
+  /** Human description of that trust root (identity/issuer or key path). */
+  trustDescription?: string;
+  /** Policy in force when judged (`none` means verification was not attempted). */
+  policy: 'none' | 'optional' | 'required';
+  /** True when a persisted verified verdict was reused for an unchanged digest + trust root. */
+  fromCache: boolean;
+  checkedAt: string;
+};
+
+/**
+ * The verdict as served on a deployment (spec 013): the record of the ACTIVE
+ * release minus the internal fingerprint, plus `trustChanged` when the trust
+ * root that would apply now differs from the one recorded. `not-recorded` is a
+ * release created before verdicts were recorded.
+ */
+export type DeploymentSignature =
+  | (Omit<BundleSignatureRecord, 'trustFingerprint'> & { trustChanged: boolean })
+  | { status: 'not-recorded' };
+
+/** Trust root that applies to a catalog source's bundles (spec 013). */
+export type CatalogSourceSignatureTrust = { source: TrustSource; description: string };
 
 export type CatalogApp = {
   id: string;
@@ -927,6 +1139,9 @@ export type CatalogApp = {
   // to offer a channel choice without a versions drill-down. The server always
   // emits this; optional in the type only so pre-existing typed fixtures compile.
   channels?: string[];
+  // Official catalog only (source `hola`, spec 017): how well the app is known
+  // to work. Display-only — no install, upgrade or policy decision reads it.
+  qualification?: CatalogQualification;
 };
 
 export type GetCatalogAppsRequest = PageRequest & {
@@ -1017,6 +1232,8 @@ export type CatalogSourceRecord = {
   allowRegistries?: string[];
   trust: CatalogSourceTrust;
   enabled: boolean;
+  /** Which signature trust root applies to this source's bundles (spec 013); derived, read-only. */
+  signatureTrust?: CatalogSourceSignatureTrust;
 };
 
 export type AddCatalogSourceRequest = {
@@ -1156,6 +1373,11 @@ export type CatalogAppVersion = {
   // catalog entry means `stable`. The server always emits it (resolved);
   // optional in the type only so pre-existing typed fixtures compile.
   channel?: string;
+  // Platform floor the catalog index advertises for this version (spec 015,
+  // `gatedVersions[]`), and whether the running host satisfies it. Both are
+  // present only for a floored entry; an unfloored entry is always compatible.
+  minHolaVersion?: string;
+  compatible?: boolean;
 };
 
 export type GetCatalogAppVersionsResponse = {
@@ -1329,6 +1551,8 @@ export type GetCatalogAppVersionDetailResponse = {
   // persist a real version rather than an unknown one — which is what drives the
   // installed-version display and per-app update detection.
   version: string;
+  // Signature verdict of the pulled bundle (spec 013), carried into the draft.
+  bundleSignature?: BundleSignatureRecord;
   defaultEnv: AppEnvVar[];
   defaults: DraftDefaults;
   // The bundle's compose.yaml, used to seed a catalog-created draft's
@@ -1357,6 +1581,15 @@ export type GetCatalogAppVersionDetailResponse = {
   // second install unless the operator opts in per-install. `true` (e.g. a browser
   // desktop) lets a user run N independent instances at distinct subdomains.
   multiInstance?: boolean;
+  // Oldest Hola release this bundle version runs on (spec 015, hola#417), read
+  // from the bundle manifest — the authoritative copy. `platformCompat` is the
+  // running host's verdict against it; both are absent when no floor is declared.
+  minHolaVersion?: string;
+  platformCompat?: PlatformCompatResult;
+  // The app accepts large, slow uploads (spec 015, hola#623): on a host whose
+  // stack advertises the upload lane its host gets the long request window.
+  // Optional/degradable. Only a literal `true` in the manifest sets it.
+  largeUploads?: true;
   // The compose service Traefik should route to and that receives injected auth
   // env, for multi-service apps whose web/ingress service isn't named after the
   // app id (the default heuristic). Sourced from the bundle manifest's
@@ -1556,7 +1789,14 @@ export type AppAuthConfig = {
 //   an interactive shell with admin access. This is the ONLY type today; the
 //   underlying `no_new_privs` flag is a single kernel boolean and is not further
 //   subdivisible (granular grants would be Linux capabilities — a future type).
-export type ElevatedPermissionType = 'allow-privilege-escalation';
+//
+// - `privileged` (spec 012, #522): run the named services with Docker's
+//   `privileged: true` — every capability, every host device, the ability to
+//   mount host filesystems. Host-equivalent. Declared PER SERVICE (`services`
+//   is required) and consented per service; a compose service that runs
+//   privileged without a matching declaration is a validation error, and one
+//   without a recorded consent never starts.
+export type ElevatedPermissionType = 'allow-privilege-escalation' | 'privileged';
 
 export type ElevatedPermission = {
   type: ElevatedPermissionType;
@@ -1564,6 +1804,121 @@ export type ElevatedPermission = {
   // an app must say WHY it needs the grant so the operator can make an informed
   // decision. Coercion drops any entry missing a non-empty reason.
   reason: string;
+  // The compose services the grant applies to (spec 012). Required and
+  // non-empty for `privileged`; for `allow-privilege-escalation` it defaults to
+  // the ingress service when absent (the pre-012 behaviour).
+  services?: string[];
+};
+
+/**
+ * What each elevated permission means for the HOST, in one place, so the API,
+ * the install wizard and the CLI show the operator the same words before they
+ * consent (spec 012 FR-025).
+ */
+export const ELEVATED_IMPACT: Record<ElevatedPermissionType, string> = {
+  privileged:
+    'Runs with every Linux capability and all host devices, and can mount host filesystems. A process in this container can take over the host. Grant it only to apps you trust as much as the host itself.',
+  'allow-privilege-escalation':
+    'Lets processes inside the container gain more privileges (for example with sudo or setuid programs). Inside the container that is root.',
+};
+
+/** The id one (type, service) elevated grant is consented, recorded and revoked by: `<type>:<service>`. */
+export function elevatedGrantId(type: ElevatedPermissionType, service: string): string {
+  return `${type}:${service}`;
+}
+
+/** One (type, service) grant a manifest declares, with what it means for the host. */
+export type DeclaredElevatedGrant = {
+  id: string;
+  type: ElevatedPermissionType;
+  service: string;
+  reason: string;
+  impact: string;
+};
+
+/**
+ * Every (type, service) grant a manifest's `security` block declares — the
+ * list the server checks consent against and the wizard asks about, so both
+ * name the same ids. Escalation with no services applies to the ingress
+ * service (the pre-012 meaning); `privileged` applies only to the services it
+ * names.
+ */
+export function declaredElevatedGrants(security: AppSecurityConfig | undefined, ingressService: string): DeclaredElevatedGrant[] {
+  const out: DeclaredElevatedGrant[] = [];
+  const seen = new Set<string>();
+  for (const e of security?.elevated ?? []) {
+    const services = e.services?.length ? e.services : e.type === 'allow-privilege-escalation' ? [ingressService] : [];
+    for (const service of services) {
+      const id = elevatedGrantId(e.type, service);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, type: e.type, service, reason: e.reason, impact: ELEVATED_IMPACT[e.type] });
+    }
+  }
+  return out;
+}
+
+/** An elevated permission the operator consented to for one service (spec 012). */
+export type ElevatedGrantRecord = {
+  id: string;
+  type: ElevatedPermissionType;
+  service: string;
+  reason: string;
+  consentedAt: string;
+  consentedBy?: string;
+  releaseId?: string;
+};
+
+/**
+ * Elevated use recorded once for an install that predates spec 012 — never
+ * consented by anyone. Honoured only while the deployment still runs
+ * `releaseId`; the next upgrade asks for consent instead.
+ */
+export type LegacyElevatedGrants = {
+  releaseId: string;
+  grants: Array<{ type: ElevatedPermissionType; service: string }>;
+  migratedAt: string;
+};
+
+/**
+ * One append-only entry in a deployment's consent history (spec 012 FR-035).
+ *
+ * `reverted` (spec 014 FR-003 × spec 012): an upgrade whose deploy job failed
+ * before any container was touched never happened, for grants too — the grants
+ * held before it were put back. The upgrade's own answers stay in the history;
+ * this entry records that they no longer apply.
+ */
+export type GrantHistoryAction = 'consented' | 'declined' | 'revoked' | 'carried' | 'dropped' | 'legacy-migrated' | 'reverted';
+/** The `grant` of a `reverted` entry: it covers every grant change of the upgrade on `releaseId`, not one grant. */
+export const GRANT_HISTORY_ALL_GRANTS = '*';
+export type GrantHistoryEntry = {
+  at: string;
+  action: GrantHistoryAction;
+  /**
+   * A contract ref (`backup@1`), an elevated id (`privileged:svc`) or a legacy
+   * id (`legacy:apps-data`); `*` ({@link GRANT_HISTORY_ALL_GRANTS}) on a
+   * `reverted` entry.
+   */
+  grant: string;
+  kinds?: string[];
+  principal?: string;
+  releaseId?: string;
+  note?: string;
+};
+
+/** One grant in an upgrade's delta (spec 012 FR-030). */
+export type GrantRef = {
+  id: string;
+  kind: 'contract' | 'elevated' | 'legacy';
+  /** What holding it means for the host or the other apps. */
+  impact: string;
+  privileges?: string[];
+};
+
+export type GrantDelta = {
+  carried: GrantRef[];
+  added: GrantRef[];
+  removed: GrantRef[];
 };
 
 export type AppSecurityConfig = {
@@ -1591,6 +1946,9 @@ export type Draft = {
   draftId: string;
   appId: string;
   version?: string;
+  // Signature verdict of the bundle this draft was created from (spec 013);
+  // finalize copies it onto the manifest, and the release records it.
+  bundleSignature?: BundleSignatureRecord;
   // Catalog source id this draft's app came from (defaults to `hola`). Carried
   // through finalize so the deployment record knows which source to check for
   // updates and, with `credentialRef`, how to authenticate the runtime image pull.
@@ -1624,6 +1982,11 @@ export type Draft = {
   // manifest and carried through finalize (read-only; not user-editable). Drives
   // the server's singleton-by-default guard at create time.
   multiInstance?: boolean;
+  // Platform floor and large-upload declaration (spec 015), seeded from the
+  // bundle manifest and carried through finalize (read-only). The floor is
+  // enforced at preflight, finalize, create and promote.
+  minHolaVersion?: string;
+  largeUploads?: boolean;
   // Elevated container permissions the app requests, seeded from the bundle
   // manifest and carried through finalize (read-only; not user-editable). The
   // install wizard surfaces each for consent; the deploy lifecycle relaxes the
@@ -1708,6 +2071,9 @@ export type CreateDraftResponse = {
   // manifest), so the install wizard can surface each for explicit operator
   // consent. Absent when the app requests none (the fully-hardened default).
   security?: AppSecurityConfig;
+  // The compose service an escalation grant with no named services applies to
+  // (spec 012), so the wizard names the same grant ids the server checks.
+  ingressService?: string;
   // Optional Compose profiles the app declares (#162), so the install wizard can
   // render one opt-in checkbox per profile. Absent when the app has none.
   profiles?: AppProfileConfig[];
@@ -1772,6 +2138,8 @@ export type DeploymentListItem = {
   // projected from the record written at create time. Absent means
   // single-instance.
   multiInstance?: boolean;
+  // Signature verdict of the active release (spec 013).
+  signature?: DeploymentSignature;
   resources?: { cpu: string; memory: string };
   ports: string[];
   lastUpdated: string;
@@ -1806,6 +2174,8 @@ export type DeploymentDetail = {
   // Capability contract roles this install fills (ADR 0004). Absent when the
   // active release declares none, which is the overwhelming majority of apps.
   contracts?: DeploymentContracts;
+  /** Append-only grant consent history (spec 012, FR-035); absent when empty. */
+  grantHistory?: GrantHistoryEntry[];
   // Release channel this deployment follows (#428); a record written before
   // this feature reads as `stable`. The server always emits it.
   channel?: string;
@@ -1834,6 +2204,8 @@ export type DeploymentDetail = {
   // projected from the record written at create time. Absent means
   // single-instance.
   multiInstance?: boolean;
+  // Signature verdict of the active release (spec 013).
+  signature?: DeploymentSignature;
   // Restore-on-install (spec 007), projected from the stored record — see
   // EnhancedDeploymentDetail below for the full field-by-field description.
   // All optional; a record written before this feature reads them as
@@ -2046,6 +2418,14 @@ export type LogEntry = {
 export type GetLogsResponse = {
   items: LogEntry[];
   nextSince?: string;
+  /**
+   * Deployment logs only (spec 016, #618): whether the compose project has any
+   * container output. `none` means no containers exist (never started, or
+   * removed), so `items` holds lifecycle events instead.
+   */
+  containers?: 'none' | 'present';
+  /** The newest failed lifecycle job for the deployment, when there are no containers. */
+  lastJobError?: { jobId: string; type?: string; error: string; at?: string };
 };
 
 // SSE Events for real-time logs
@@ -2249,7 +2629,11 @@ export type MetricsResponse = {
 // ------------------------------------------------------
 export * from './docs';
 export * from './tailscale-ingress';
+export * from './diagnostics';
+export * from './redact';
+export * from './catalog-qualification';
 import type { TailscaleIngressSetting, TailscaleIngressSummary } from './tailscale-ingress';
+import type { CatalogQualification } from './catalog-qualification';
 
 // ------------------------------------------------------
 // Phase 7 core types - simplified for production use
@@ -2281,6 +2665,12 @@ export type ComposeIssueCode =
   | 'HOST_PORT_NOT_ALLOWED'
   | 'HOST_NETWORK_MODE_NOT_ALLOWED'
   | 'FOREIGN_NETWORK_MODE_NOT_ALLOWED'
+  // App network isolation (spec 012).
+  | 'NETWORK_MODE_NOT_ALLOWED'
+  | 'NETWORK_EXTERNAL_NOT_ALLOWED'
+  | 'NETWORK_NAME_NOT_ALLOWED'
+  // Privileged services are a declared, consented grant (spec 012).
+  | 'PRIVILEGED_UNDECLARED'
   | 'NAMED_VOLUME_NOT_ALLOWED'
   | 'VOLUME_NOT_UNDER_APP_DATA'
   | 'VOLUME_ESCAPES_APP_DATA'
@@ -2371,6 +2761,9 @@ export type Release = {
   images: Array<{ name: string; tag: string; digest?: string }>;
   ports: Array<{ host?: number; container: number; protocol: 'tcp' | 'udp'; purpose?: string }>;
   filesChecksums: Record<string, string>; // path -> sha256
+  // Bundle signature verdict recorded when this release was created (spec 013).
+  // Absent on releases created before verdicts were recorded.
+  signature?: BundleSignatureRecord;
   healthCheck?: {
     type: 'http' | 'tcp' | 'none';
     endpoint?: string;
@@ -2390,7 +2783,28 @@ export type DraftFile = {
 };
 
 // Enhanced validation responses
-export type PreflightCheckType = 'env' | 'docker' | 'disk' | 'ports' | 'images' | 'network' | 'permissions' | 'routing';
+export type PreflightCheckType = 'env' | 'docker' | 'disk' | 'ports' | 'images' | 'network' | 'permissions' | 'routing' | 'platform' | 'instance';
+
+/**
+ * Optional body of `POST /api/drafts/:id/preflight` (spec 015, hola#453): the
+ * install the operator intends, so preflight judges the host and the
+ * single-instance guard the way `createFromDraft` will. Absent ⇒ the default
+ * name (the app id), exactly as before.
+ */
+export type PreflightDraftRequest = {
+  name?: string;
+  allowMultiple?: boolean;
+};
+
+/**
+ * The single-instance guard's verdict for an intended install, computed
+ * without creating anything (spec 015): the same rule `createFromDraft`
+ * enforces, so preflight and create cannot disagree. `details` is the
+ * `ALREADY_INSTALLED` conflict shape create would return.
+ */
+export type InstanceCheckVerdict =
+  | { ok: true; reason?: InstanceReason }
+  | { ok: false; message: string; details?: unknown };
 export type PreflightCheckStatus = 'pass' | 'warn' | 'fail';
 
 export type EnhancedPreflightCheck = {
@@ -2481,6 +2895,14 @@ export type EnhancedDeploymentDetail = DeploymentDetail & {
   // release that declares `provides` instead, this stamp stops granting anything
   // and the normal consent path takes over.
   legacyGrantedPrivileges?: ProviderGrantKind[];
+  // Elevated permissions (privileged / privilege escalation) the operator
+  // consented to, per service (spec 012). The deploy-time gate refuses any
+  // elevated service not held here or in `legacyElevated`.
+  grantedElevated?: ElevatedGrantRecord[];
+  // Elevated use migrated once from a pre-012 install (never consented).
+  legacyElevated?: LegacyElevatedGrants;
+  // Append-only consent history (spec 012 FR-035).
+  grantHistory?: GrantHistoryEntry[];
   // Release channel this deployment follows (#428): set from the finalized
   // manifest at create time, changed only via PATCH `{ channel }` (sticky
   // across promote/rollback). Optional in the type so pre-existing typed
@@ -2580,7 +3002,20 @@ export type ContractBackupPrepareResponse = {
 export type ContractBackupFinalizeResponse = {
   ok: boolean;
   /** One entry per participation (spec 004) — an app with two participations gets two entries. */
-  results: Array<{ deploymentId: string; participationId: string; ok: boolean; output?: string }>;
+  results: Array<{
+    deploymentId: string;
+    participationId: string;
+    ok: boolean;
+    output?: string;
+    /**
+     * Why a participation is `ok: false` (spec 014 FR-013): its postHook failed
+     * (`hook-failed`), its lock could not be had within the bound (`busy`), it
+     * was uninstalled or stopped since the prepare (`removed`), a lifecycle job
+     * ran on it while the prepare was open (`disturbed`), or its preHook never
+     * ran because it was busy at prepare (`skipped-at-prepare`).
+     */
+    reason?: 'hook-failed' | 'busy' | 'removed' | 'disturbed' | 'skipped-at-prepare';
+  }>;
 };
 
 /**
@@ -2665,6 +3100,12 @@ export type DeploymentContracts = {
    * "reads every app's data" privilege without ever having been asked.
    */
   legacyGranted?: ProviderGrantKind[];
+  /** Elevated permissions this install holds by consent (spec 012). */
+  elevated?: ElevatedGrantRecord[];
+  /** Elevated use held only through the pre-012 migration, for the running release. */
+  legacyElevated?: Array<{ type: ElevatedPermissionType; service: string }>;
+  /** Grants the active release declares that this install does not hold (spec 012 FR-036). */
+  declaredNotGranted?: string[];
   /**
    * Coverage judgement per accepted, declared contract that quiesces (spec 004).
    * Keyed by ref; only `backup@1` is populated today. Absent when the contract
@@ -2799,6 +3240,12 @@ export type CreateDeploymentFromDraftRequest = {
   // possible moment. Client-supplied — the wizard's consent checkboxes, the CLI's
   // `--grant`.
   grants?: string[];
+  // Elevated permissions the operator consents to (spec 012), as
+  // `<type>:<service>` ids — e.g. `["privileged:gitea-runner"]`. Every
+  // permission the manifest declares must be consented here or the install is
+  // refused (`ELEVATED_CONSENT_REQUIRED`). Client-supplied — the wizard's
+  // consent rows, the CLI's `--accept-elevated`.
+  elevatedConsents?: string[];
 };
 
 export type CreateDeploymentFromDraftResponse = {
@@ -2826,6 +3273,16 @@ export type CreateDeploymentFromDraftResponse = {
 export type PromoteDeploymentRequest = {
   /** Target catalog version. Defaults to the deployment's latest available version. */
   version?: string;
+  /**
+   * Answers to the upgrade's grant delta (spec 012): every grant the target
+   * adds must be consented (`grants` for contract refs, `elevatedConsents` for
+   * elevated ids) or explicitly declined, or the upgrade is refused with
+   * `GRANT_CONSENT_REQUIRED` and the delta in `details`.
+   */
+  grants?: string[];
+  declinedGrants?: string[];
+  elevatedConsents?: string[];
+  declinedElevated?: string[];
   /**
    * Force a pre-upgrade app-data snapshot even when the target doesn't declare
    * `upgrade.preUpgradeBackup: "required"` (which always snapshots).
@@ -2913,6 +3370,9 @@ export type TraefikRoutingRule = {
   // (private ingress in `tailscale-only` exposure, #596). The host stays
   // unclaimable by another app; Traefik gets no route for it.
   held?: boolean;
+  // The active release declares `ingress.largeUploads` (spec 015): when the
+  // stack advertises the upload lane, this host's routers also listen on it.
+  largeUploads?: boolean;
 };
 
 export type RoutingConflict = {

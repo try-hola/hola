@@ -50,3 +50,35 @@ describe('runChecks — route53 AWS credentials', () => {
     expect(awsCheck(results)!.status).toBe('warn');
   });
 });
+
+describe('runChecks — every non-pass check names an action (spec 016, FR-003)', () => {
+  it('a DNS miss names the record to create', async () => {
+    const results = await runChecks(
+      { HOLA_DOMAIN: 'hola.example.test' } as Record<string, string>,
+      deps({ lookup: async () => { throw new Error('ENOTFOUND'); } }),
+    );
+    const dns = results.find((r) => r.name === 'DNS: hola.example.test');
+    expect(dns?.status).toBe('warn');
+    expect(dns?.action).toMatch(/A record for hola\.example\.test/);
+  });
+
+  it('an unreachable catalog and a rejected Cloudflare token carry actions', async () => {
+    const results = await runChecks(
+      {
+        HOLA_CATALOG_URL: 'https://catalog.example.test/index.json',
+        ACME_DNS_PROVIDER: 'cloudflare',
+        CF_DNS_API_TOKEN: 'cf-token-value',
+      } as Record<string, string>,
+      deps({
+        fetchImpl: (async (url: string) =>
+          String(url).includes('cloudflare')
+            ? new Response('{}', { status: 401 })
+            : new Response('nope', { status: 404 })) as unknown as typeof fetch,
+      }),
+    );
+    for (const r of results.filter((x) => x.status !== 'pass')) {
+      expect(r.action, r.name).toBeTruthy();
+    }
+    expect(results.find((r) => r.name === 'Cloudflare token')?.status).toBe('fail');
+  });
+});

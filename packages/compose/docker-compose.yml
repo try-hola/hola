@@ -60,6 +60,17 @@ services:
       # server-emitted app routes) so none need a per-router certresolver label.
       # The DNS-01 overlay (docker-compose.dns01.yml) adds wildcard domains here.
       - --entrypoints.websecure.http.tls.certresolver=le
+      # Large-upload lane (spec 015, hola#623). Loopback-only — never published —
+      # so it is reachable solely through the TLS-passthrough TCP router the
+      # server emits for an app that declared `ingress.largeUploads`. Its
+      # readTimeout is bounded (1h) and replaces websecure's 60s default for
+      # those hosts only; PROXY protocol is trusted from loopback alone so the
+      # client IP survives the hop. Every other entrypoint keeps its defaults.
+      # The server learns the lane exists from HOLA_INGRESS_UPLOAD_LANE below.
+      - --entrypoints.uploads.address=127.0.0.1:8443
+      - --entrypoints.uploads.transport.respondingTimeouts.readTimeout=3600s
+      - --entrypoints.uploads.proxyProtocol.trustedIPs=127.0.0.1/32
+      - --entrypoints.uploads.http.tls.certresolver=le
       # Global HTTP -> HTTPS redirect at the entrypoint (no per-service middleware).
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
@@ -88,7 +99,9 @@ services:
     # HOLA_VERSION is exported by scripts/_common.sh from the bundle's VERSION
     # file (a source checkout has none, so it falls back to :latest). Build the
     # image locally instead with the opt-in overlay: HOLA_BUILD=1 ./scripts/up.sh --build.
-    image: ghcr.io/try-hola/server:${HOLA_VERSION:-latest}
+    # Spec 013: a release bundle pins the exact signed digest via its IMAGES file
+    # (scripts/_common.sh exports HOLA_SERVER_IMAGE); otherwise the version tag.
+    image: ${HOLA_SERVER_IMAGE:-ghcr.io/try-hola/server:${HOLA_VERSION:-latest}}
     container_name: hola-server
     restart: unless-stopped
     environment:
@@ -102,6 +115,10 @@ services:
       # The running version, surfaced in the dashboard / system status. Exported by
       # scripts/_common.sh from the bundle's VERSION file (same value as the image tag).
       - HOLA_VERSION=${HOLA_VERSION:-}
+      # Tells the server this stack's Traefik defines the `uploads` entrypoint
+      # (spec 015), so it may route apps that declare ingress.largeUploads there.
+      # Set here, beside the entrypoint, so the two can never disagree.
+      - HOLA_INGRESS_UPLOAD_LANE=on
       # container-logs@1 (spec 004, ADR 0004 §12): the injected `hola-docker-proxy`
       # sidecar defaults to `ghcr.io/try-hola/server:${HOLA_VERSION}` (this same
       # image) and the host's `/var/run/docker.sock`. Override either only for a
@@ -131,6 +148,14 @@ services:
       - HOLA_API_KEY=${HOLA_API_KEY:-}
       # Base domain that deployed apps are exposed under (e.g. gitea.${HOLA_BASE_DOMAIN}).
       - HOLA_BASE_DOMAIN=${HOLA_BASE_DOMAIN:-local.hola}
+      # The bare base domain redirects to https://${HOLA_DOMAIN} (hola#603);
+      # set to `off` to emit no route for it. The name stays reserved either way.
+      - HOLA_ROOT_REDIRECT=${HOLA_ROOT_REDIRECT:-}
+      # App network isolation (spec 012): `enforce` (default, blank) gives every
+      # app its own network; `legacy` is the host-wide rollback to the shared
+      # `hola` network. Re-attach interval for Traefik/channels (ms, 0 = off).
+      - HOLA_APP_NETWORK_ISOLATION=${HOLA_APP_NETWORK_ISOLATION:-}
+      - HOLA_PLATFORM_ATTACH_INTERVAL_MS=${HOLA_PLATFORM_ATTACH_INTERVAL_MS:-}
       # Remote app catalog (JSON). The turnkey default lives in .env.example; blank
       # disables the catalog. See README "App catalog".
       - HOLA_CATALOG_URL=${HOLA_CATALOG_URL:-}
@@ -217,7 +242,7 @@ services:
   web:
     # Prebuilt, version-pinned image (see the server service above for HOLA_VERSION
     # and the HOLA_BUILD=1 local-build overlay).
-    image: ghcr.io/try-hola/web:${HOLA_VERSION:-latest}
+    image: ${HOLA_WEB_IMAGE:-ghcr.io/try-hola/web:${HOLA_VERSION:-latest}}
     container_name: hola-web
     restart: unless-stopped
     depends_on:
@@ -245,6 +270,10 @@ services:
       POSTGRES_DB: authentik
     volumes:
       - authentik-postgres:/var/lib/postgresql/data
+    # Identity database on the internal identity network ONLY (spec 012, ADR
+    # 0008): nothing on `hola` — and so nothing the platform attaches to an
+    # app's network — can reach it; only authentik-server/worker can.
+    networks: [identity]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
       interval: 10s
@@ -274,6 +303,8 @@ services:
     volumes:
       - authentik-media:/media
       - authentik-templates:/templates
+    # `default` (hola) for Traefik and the LDAP outpost; `identity` for its database.
+    networks: [default, identity]
     # Routed by the server-emitted core.yml (Host=${HOLA_AUTHENTIK_DOMAIN} ->
     # authentik-server:9000) when HOLA_AUTH_MODE=authentik — not Docker labels.
 
@@ -303,6 +334,7 @@ services:
       - authentik-media:/media
       - authentik-templates:/templates
       - authentik-certs:/certs
+    networks: [default, identity]
 
   # LDAP outpost — serves the shared directory that `native-ldap` apps bind to,
   # reachable internally on the `hola` network at authentik-ldap:3389. The LDAP
@@ -335,6 +367,15 @@ volumes:
   authentik-templates:
   authentik-certs:
 
+# Network topology (spec 012, ADR 0008):
+#  - `hola` (default): the platform's own services. Apps are NEVER on it; the
+#    server attaches Traefik (and, per consented channel, hola-server /
+#    authentik-ldap / authentik-server) to each app's own `app-<id>` network.
+#  - `hola-identity` (internal, no egress): the identity database and the two
+#    Authentik processes that use it, and nothing else.
 networks:
   default:
     name: hola
+  identity:
+    name: hola-identity
+    internal: true

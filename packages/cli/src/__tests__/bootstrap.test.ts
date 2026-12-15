@@ -171,6 +171,49 @@ describe('hola bootstrap', () => {
     expect(runner.calls.some((c) => c.cmd.includes('install.sh'))).toBe(true);
   });
 
+  // --- Host requirements (spec 016, US1) -------------------------------------
+
+  it('aborts on a low-memory host after the probe, with the action, and touches nothing else', async () => {
+    const lowRam = OK_PREFLIGHT + `mem_kb=${1024 * 1024}\ndisk_kb=${50 * 1024 * 1024}\narch=x86_64\nport80=free\nport443=free\n`;
+    const runner = makeRunner(lowRam);
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    try {
+      const res = await runBootstrap(
+        { host: 'me@vm', skipChecks: true, json: true, ref: 'cli-v0.2.0' },
+        { prompter: scriptedPrompter(answers), runner }
+      );
+      expect(res).toBeUndefined();
+      expect(process.exitCode).toBe(1);
+      // Only the probe ran — no download, no .env, no installer.
+      expect(runner.calls).toHaveLength(1);
+      expect(runner.calls[0].cmd).toContain('/proc/meminfo');
+      const msg = errs.join('\n');
+      expect(msg).toContain('nothing was changed on me@vm');
+      expect(msg).toMatch(/Memory: 1\.0 GiB/);
+      // The wizard always installs SSO (HOLA_AUTH_MODE=authentik), so the SSO floor applies.
+      expect(msg).toMatch(/at least 3 GiB of RAM/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('aborts when port 443 is already taken on a fresh host', async () => {
+    const busy = OK_PREFLIGHT + `mem_kb=${8 * 1024 * 1024}\ndisk_kb=${50 * 1024 * 1024}\narch=x86_64\nport80=free\nport443=busy\n`;
+    const runner = makeRunner(busy);
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await runBootstrap(
+        { host: 'me@vm', skipChecks: true, json: true, ref: 'cli-v0.2.0' },
+        { prompter: scriptedPrompter(answers), runner }
+      );
+      expect(res).toBeUndefined();
+      expect(runner.calls.some((c) => c.cmd.includes('cat > '))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   // --- SSH connection multiplexing (#181) ------------------------------------
 
   it('shares one multiplexed SSH connection and tears the master down at the end (#181)', async () => {
@@ -207,6 +250,25 @@ describe('hola bootstrap', () => {
     const res = await runBootstrap({ skipChecks: true, json: true }, { prompter: scriptedPrompter(answers), runner: makeRunner() });
     expect(res).toBeUndefined();
     expect(process.exitCode).toBe(1);
+  });
+
+  it('checks the ports the config publishes on, not 80/443 (review of spec 016)', async () => {
+    // 80/443 are taken by something else; the operator moved Hola's proxy off them.
+    const probeOut = OK_PREFLIGHT + `mem_kb=${8 * 1024 * 1024}\ndisk_kb=${50 * 1024 * 1024}\narch=x86_64\nport80=busy\nport443=busy\nport8080=free\nport8443=free\n`;
+    const tmp = await mkdtemp(join(tmpdir(), 'hola-boot-ports-'));
+    const envPath = join(tmp, '.env');
+    await writeFile(envPath, 'HOLA_DOMAIN=apps.example.com\nHOLA_AUTH_MODE=none\nHOLA_API_KEY=pinned\nTRAEFIK_HTTP_PORT=8080\nTRAEFIK_HTTPS_PORT=8443\n');
+    try {
+      const runner = makeRunner(probeOut);
+      const res = await runBootstrap(
+        { host: 'me@vm', envFile: envPath, skipChecks: true, json: true, ref: 'cli-v0.2.0' },
+        { prompter: scriptedPrompter({}), runner, credsDir: tmp },
+      );
+      expect(res?.steps).toContain('Run install.sh');
+      expect(runner.calls[0].cmd).toContain('for p in 8080 8443;');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
   });
 
   // --- Credential handoff (interactive runs) ---------------------------------
@@ -397,5 +459,67 @@ describe('hola bootstrap: preflight probe failures (#604)', () => {
   it('exit 255 is still a connection failure', async () => {
     const msg = await errorOf({ code: 255, stderr: 'Permission denied (publickey)' });
     expect(msg).toContain('Could not connect to me@vm (ssh exit 255): Permission denied (publickey)');
+  });
+});
+
+describe('hola bootstrap release verification (spec 013)', () => {
+  beforeEach(() => { process.exitCode = 0; });
+  afterEach(() => { process.exitCode = 0; });
+  const SHA = 'c'.repeat(64);
+
+  it('pins the verified archive hash into the remote fetch before tar', async () => {
+    const runner = makeRunner();
+    const verifyRelease = vi.fn(async ({ version }: { version: string }) => ({
+      status: 'verified' as const,
+      version,
+      reason: 'ok',
+      sums: new Map([['hola-compose-0.2.0.tar.gz', SHA]]),
+    }));
+    const res = await runBootstrap(
+      { host: 'me@vm', skipChecks: true, json: true, ref: 'cli-v0.2.0' },
+      { prompter: scriptedPrompter(answers), runner, verifyRelease },
+    );
+    expect(res?.steps).toContain('Download Hola 0.2.0 stack into /opt/hola');
+    const fetch = runner.calls.find((c) => c.cmd.includes('hola-compose-0.2.0.tar.gz'))!;
+    expect(fetch.cmd.indexOf(SHA)).toBeGreaterThan(-1);
+    expect(fetch.cmd.indexOf(SHA)).toBeLessThan(fetch.cmd.indexOf('tar xzf'));
+  });
+
+  it('refuses a failed verification before any remote step, even with --allow-unverified', async () => {
+    const runner = makeRunner();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await runBootstrap(
+      { host: 'me@vm', skipChecks: true, json: true, ref: 'cli-v0.2.0', allowUnverified: true },
+      {
+        prompter: scriptedPrompter(answers),
+        runner,
+        verifyRelease: vi.fn(async ({ version }: { version: string }) => ({ status: 'failed' as const, version, reason: 'bad signature' })),
+      },
+    );
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+    expect(runner.calls).toHaveLength(0);
+    spy.mockRestore();
+  });
+
+  it('an unsigned legacy release needs --allow-unverified', async () => {
+    const unsigned = vi.fn(async ({ version }: { version: string }) => ({ status: 'unsigned' as const, version, reason: 'legacy' }));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refused = makeRunner();
+    await runBootstrap(
+      { host: 'me@vm', skipChecks: true, json: true, ref: 'cli-v0.10.0' },
+      { prompter: scriptedPrompter(answers), runner: refused, verifyRelease: unsigned },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(refused.calls).toHaveLength(0);
+    expect(spy.mock.calls.flat().join('\n')).toMatch(/--allow-unverified/);
+    spy.mockRestore();
+    process.exitCode = 0;
+    const allowed = makeRunner();
+    const res = await runBootstrap(
+      { host: 'me@vm', skipChecks: true, json: true, ref: 'cli-v0.10.0', allowUnverified: true },
+      { prompter: scriptedPrompter(answers), runner: allowed, verifyRelease: unsigned },
+    );
+    expect(res?.steps).toContain('Download Hola 0.10.0 stack into /opt/hola');
   });
 });

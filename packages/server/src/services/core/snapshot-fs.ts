@@ -8,8 +8,9 @@
  * consistent dumps are the per-app backup hooks tracked in #121.
  */
 import { spawn } from 'node:child_process';
-import { readdir, rm, mkdir, stat, lstat, realpath, rename, cp } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { readdir, rm, mkdir, stat, lstat, realpath, rename, cp, chmod } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 
 import { isStrictlyInside } from './path-containment';
 
@@ -106,7 +107,12 @@ export async function tarGzipDir(srcDir: string, destFile: string): Promise<void
   const tolerance = (await tarIsGnu())
     ? ['--warning=no-file-changed', '--ignore-failed-read']
     : [];
-  const created = await runTar(['-czf', destFile, ...tolerance, '-C', srcDir, '.']);
+  // The archive holds the app's whole data root — database files, `.env`-style
+  // secrets — so tar creates it under umask 077, i.e. 0600 from its first byte
+  // (spec 014 FR-022). At the process umask (0644) every snapshot was
+  // world-readable. The chmod afterwards covers a tar that ignores the umask.
+  const created = await runTar(['-czf', destFile, ...tolerance, '-C', srcDir, '.'], { privateUmask: true });
+  if (existsSync(destFile)) await chmod(destFile, 0o600);
   // exit >= 2 already threw inside runTar; 0 and 1 are both provisional.
   await assertArchiveUsable(destFile, created);
 }
@@ -119,9 +125,11 @@ interface TarRun {
 /** Like `run('tar', …)` but tolerant of tar's exit-1 "file changed as we read it"
  *  (expected when archiving a live data dir); only exit >= 2 is a real failure.
  *  Returns the tolerated outcome so the caller can prove what tar actually did. */
-function runTar(args: string[]): Promise<TarRun> {
+function runTar(args: string[], opts?: { privateUmask?: boolean }): Promise<TarRun> {
   return new Promise((resolve, reject) => {
-    const child = spawn('tar', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = opts?.privateUmask
+      ? spawn('sh', ['-c', 'umask 077 && exec tar "$@"', 'tar', ...args], { stdio: ['ignore', 'ignore', 'pipe'] })
+      : spawn('tar', args, { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr?.on('data', (d) => { stderr += String(d); });
     child.on('error', reject);
@@ -251,13 +259,16 @@ function listArchive(destFile: string): Promise<{ code: number; stderr: string; 
  * filesystem as `destDir` for the renames to be atomic, and only the caller
  * knows a platform-owned directory that qualifies. It must NOT be a path any
  * app container can reach — staging holds the operator's app data mid-swap.
- * (`EXDEV` is still tolerated, falling back to a copy, so a per-app filesystem
- * degrades in speed rather than failing.)
+ * Across filesystems (`EXDEV`) the original is set aside beside itself (a
+ * rename, never a copy) and the staged tree lands through
+ * {@link moveDirDurable}: copied to a hidden sibling, verified, flushed and
+ * renamed into place before the staged source is removed (spec 014 FR-021).
+ * A per-app filesystem therefore degrades in speed, never in safety.
  *
  * Callers MUST still stop the app's containers first: this proves the archive,
  * not that nothing is writing to the directory.
  */
-export async function restoreTarGzInto(srcFile: string, destDir: string, stagingParent: string): Promise<void> {
+export async function restoreTarGzInto(srcFile: string, destDir: string, stagingParent: string, ops: FsOps = realFsOps): Promise<void> {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const staged = join(stagingParent, `${basename(destDir)}.incoming-${stamp}`);
   const superseded = join(stagingParent, `${basename(destDir)}.superseded-${stamp}`);
@@ -277,30 +288,180 @@ export async function restoreTarGzInto(srcFile: string, destDir: string, staging
     throw err;
   }
 
-  const hadDest = await dirHasContents(destDir);
-  if (hadDest) await moveDir(destDir, superseded);
+  let aside: string | undefined;
   try {
-    await moveDir(staged, destDir);
+    aside = await setAside(destDir, superseded, ops);
+  } catch (err) {
+    await ops.rm(staged, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
+  try {
+    // `destDir` was moved aside above (even an empty-but-present one), so
+    // nothing is ever overwritten in place.
+    await moveDirDurable(staged, destDir, ops);
   } catch (err) {
     // Put the original back before surfacing the failure. Losing the data here
     // would be the very outcome the staging exists to prevent.
-    if (hadDest) await moveDir(superseded, destDir).catch(() => undefined);
-    await rm(staged, { recursive: true, force: true }).catch(() => undefined);
+    if (aside) await putBack(aside, destDir, err, ops);
+    await ops.rm(staged, { recursive: true, force: true }).catch(() => undefined);
     throw err;
   }
-  if (hadDest) await rm(superseded, { recursive: true, force: true }).catch(() => undefined);
+  if (aside) await ops.rm(aside, { recursive: true, force: true }).catch(() => undefined);
 }
 
-/** `rename`, falling back to copy+remove across filesystems (`EXDEV`). */
-async function moveDir(from: string, to: string): Promise<void> {
-  await rm(to, { recursive: true, force: true });
+/**
+ * Move an existing `destDir` aside by RENAME only — never a copy, so the
+ * original is never in two half-states. `preferred` (under the platform's
+ * staging dir) is used when it shares `destDir`'s filesystem; otherwise the
+ * original is set aside as a hidden sibling of itself, which always does.
+ * Returns where it went, or `undefined` when there was nothing to set aside.
+ */
+async function setAside(destDir: string, preferred: string, ops: FsOps): Promise<string | undefined> {
+  if (!(await pathExists(destDir, ops))) return undefined;
   try {
-    await rename(from, to);
+    await ops.rename(destDir, preferred);
+    return preferred;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
-    await cp(from, to, { recursive: true });
-    await rm(from, { recursive: true, force: true });
+    const sibling = join(dirname(destDir), `.${basename(preferred).replace(/^\.+/, '')}`);
+    await ops.rename(destDir, sibling);
+    return sibling;
   }
+}
+
+/** Rename the set-aside original back; if even that fails, say where it is preserved. */
+async function putBack(aside: string, destDir: string, cause: unknown, ops: FsOps): Promise<void> {
+  try {
+    await ops.rename(aside, destDir);
+  } catch (restoreErr) {
+    throw new Error(
+      `${cause instanceof Error ? cause.message : String(cause)}; the original data could not be moved back and is preserved at ${aside}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`,
+      { cause: restoreErr },
+    );
+  }
+}
+
+/**
+ * The filesystem operations the restore paths use, injectable so a test can
+ * fail any one of them (spec 014 FR-060). Production uses {@link realFsOps}.
+ */
+export interface FsOps {
+  rename(from: string, to: string): Promise<void>;
+  cp(from: string, to: string): Promise<void>;
+  rm(path: string, opts: { recursive: true; force: true }): Promise<void>;
+  /** Flush a directory tree's data to stable storage. */
+  flush(dir: string): Promise<void>;
+  /** Throw unless `copy` reproduces `original` (relative paths, entry types, file sizes). */
+  verify(original: string, copy: string): Promise<void>;
+  lstat(path: string): Promise<{ isDirectory(): boolean }>;
+}
+
+export const realFsOps: FsOps = {
+  rename: (from, to) => rename(from, to),
+  cp: (from, to) => cp(from, to, { recursive: true, preserveTimestamps: true }),
+  rm: (path, opts) => rm(path, opts),
+  flush: flushDir,
+  verify: verifyTreeCopy,
+  lstat: (path) => lstat(path),
+};
+
+async function pathExists(path: string, ops: FsOps): Promise<boolean> {
+  try {
+    await ops.lstat(path);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+/**
+ * Flush `dir` to stable storage before it is renamed into place (spec 014
+ * FR-021): a copy that only lives in the page cache is not "landed" — a power
+ * loss after the source is removed would lose both. `sync -f` syncs the
+ * filesystem holding `dir`; a `sync` without `-f` (older busybox) syncs all.
+ */
+export async function flushDir(dir: string): Promise<void> {
+  try {
+    await run('sync', ['-f', dir]);
+  } catch {
+    await run('sync', []);
+  }
+}
+
+/** Every entry under `root`, relative, with its type and (for files) size. */
+async function treeIndex(root: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  async function walk(dir: string): Promise<void> {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      const rel = relative(root, full);
+      if (entry.isDirectory()) {
+        out.set(rel, 'dir');
+        await walk(full);
+      } else if (entry.isSymbolicLink()) {
+        out.set(rel, 'link');
+      } else if (entry.isFile()) {
+        out.set(rel, `file:${(await lstat(full)).size}`);
+      } else {
+        out.set(rel, 'other');
+      }
+    }
+  }
+  await walk(root);
+  return out;
+}
+
+/**
+ * Prove a cross-filesystem copy is complete before the source is removed
+ * (spec 014 FR-021): the same relative paths, entry types and file sizes.
+ * Not a content hash — the copy is read back from the same kernel that wrote
+ * it, so a byte-level compare would mostly measure the page cache; what this
+ * catches is the real failure, a copy cut short (ENOSPC, a killed process).
+ */
+export async function verifyTreeCopy(original: string, copy: string): Promise<void> {
+  const [a, b] = await Promise.all([treeIndex(original), treeIndex(copy)]);
+  if (a.size !== b.size) {
+    throw new Error(`copy of ${original} is incomplete: ${b.size} of ${a.size} entries`);
+  }
+  for (const [rel, kind] of a) {
+    if (b.get(rel) !== kind) {
+      throw new Error(`copy of ${original} differs at ${rel}: expected ${kind}, found ${b.get(rel) ?? 'nothing'}`);
+    }
+  }
+}
+
+/**
+ * Move directory `from` to `to` (which must not exist) without ever leaving a
+ * partial tree at `to` or removing `from` before `to` is durable (spec 014
+ * FR-021, #540).
+ *
+ * Same filesystem: one `rename`. Across filesystems (`EXDEV`): copy into a
+ * hidden sibling of `to` (same filesystem as `to`, so the final step is an
+ * atomic rename), verify the copy against the source, flush it, rename it into
+ * place, and only then remove the source. Any failure before the rename
+ * removes the partial sibling and leaves `from` untouched.
+ */
+export async function moveDirDurable(from: string, to: string, ops: FsOps = realFsOps): Promise<{ copied: boolean }> {
+  try {
+    await ops.rename(from, to);
+    return { copied: false };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+  }
+  const partial = join(dirname(to), `.${basename(to)}.partial-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  try {
+    await ops.cp(from, partial);
+    await ops.verify(from, partial);
+    await ops.flush(partial);
+    await ops.rename(partial, to);
+  } catch (err) {
+    await ops.rm(partial, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
+  // Landed and durable. A source that cannot be removed costs disk, not data.
+  await ops.rm(from, { recursive: true, force: true }).catch(() => undefined);
+  return { copied: true };
 }
 
 /**
@@ -476,24 +637,45 @@ async function resolveOneLocationHint(
 }
 
 /**
- * Move `srcDir`'s CONTENTS into `destDir` (spec 008, FR-040): a rename when
- * both paths share a filesystem, falling back to a recursive copy (then
- * removing the source) on `EXDEV` — different filesystems, where `rename`
- * cannot work. `destDir` is wiped first, mirroring `restoreTarGzInto`'s own
- * "the restore is exact" contract. Returns which path was taken so the
- * caller can log it (FR-040 requires the slower path be visible, never silent).
+ * Land `srcDir` as `destDir` (spec 008, FR-040) WITHOUT destroying the
+ * existing destination first (spec 014 FR-020, #540).
+ *
+ * This used to `rm -rf destDir` and then rename (or, across filesystems, copy)
+ * the source in: a rename or copy that failed after the wipe left the app with
+ * neither its old data nor the delivered one. The sequence now is:
+ *
+ *  1. move an existing `destDir` aside (`.superseded-*`, under `stagingParent`
+ *     when given and on the same filesystem, else beside `destDir`);
+ *  2. land the source with {@link moveDirDurable} (rename, or verified + flushed
+ *     copy across filesystems);
+ *  3. only then remove the aside copy.
+ *
+ * Any failure in 2 puts the original back and leaves the source in place.
+ * Returns which path was taken so the caller can log it (FR-040 requires the
+ * slower path be visible, never silent).
  */
-export async function landDirInto(srcDir: string, destDir: string): Promise<{ copied: boolean }> {
-  await rm(destDir, { recursive: true, force: true });
+export async function landDirInto(
+  srcDir: string,
+  destDir: string,
+  stagingParent?: string,
+  ops: FsOps = realFsOps,
+): Promise<{ copied: boolean }> {
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const name = `.${basename(destDir)}.superseded-${stamp}`;
+  if (stagingParent) await mkdir(stagingParent, { recursive: true, mode: 0o700 });
+  const aside = await setAside(destDir, stagingParent ? join(stagingParent, name) : join(dirname(destDir), name), ops);
+  let landed: { copied: boolean };
   try {
-    await rename(srcDir, destDir);
-    return { copied: false };
+    landed = await moveDirDurable(srcDir, destDir, ops);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EXDEV') {
-      await cp(srcDir, destDir, { recursive: true });
-      await rm(srcDir, { recursive: true, force: true });
-      return { copied: true };
-    }
+    // `moveDirDurable` never leaves a partial tree at `destDir`, so the
+    // original can simply be renamed back. If even that fails the original is
+    // still intact at `aside` — never removed on this path — and the error
+    // says where.
+    if (aside) await putBack(aside, destDir, err, ops);
     throw err;
   }
+  // Landed and durable: only now is the superseded original discarded.
+  if (aside) await ops.rm(aside, { recursive: true, force: true }).catch(() => undefined);
+  return landed;
 }

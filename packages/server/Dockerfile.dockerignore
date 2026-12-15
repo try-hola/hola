@@ -1,0 +1,36 @@
+# Build-context ignore for packages/server/Dockerfile ONLY (BuildKit reads
+# <Dockerfile>.dockerignore in place of the root .dockerignore for this Dockerfile, so
+# the web image's context is unchanged). Spec 013 R11: the runtime image carries only the
+# server + shared sources; everything else, and every test, stays out of the context.
+# Keep the runtime-closure check (packages/server/scripts/runtime-closure-check.sh) in step.
+# Patterns apply in order and the last match wins: first narrow the context to the two
+# shipped workspaces plus every workspace manifest (the deps stage resolves the whole
+# workspace graph against the frozen lockfile), THEN exclude.
+packages/*/**
+!packages/*/package.json
+!packages/server/**
+!packages/shared/**
+# Never shipped, anywhere (after the re-includes above, so they win).
+**/node_modules
+**/dist
+**/.turbo
+**/coverage
+**/*.log
+**/.DS_Store
+.git
+.github
+.devcontainer
+.specify
+.claude
+specs
+docs
+bin
+logs
+# Tests and dev-only files inside the two shipped workspaces.
+**/__tests__
+**/*.test.ts
+**/*.it.ts
+**/*.selftest.sh
+packages/server/scripts
+packages/server/test-docker-compose.yml
+packages/*/.cache

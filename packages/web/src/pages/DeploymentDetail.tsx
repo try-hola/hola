@@ -32,6 +32,7 @@ import type {
   ValidationIssue
 } from '@hola/shared';
 import { STABLE_CHANNEL } from '@hola/shared';
+import type { GrantRef } from '@hola/shared';
 import { validateParams, generateSecretValue, hasParamSpec } from '@hola/shared/param-validate';
 import { BACKUP_CONTRACT_REF, CONTRACTS, providerGrantsFor } from '@hola/shared/contracts';
 import type { ProviderGrantKind } from '@hola/shared/contracts';
@@ -40,6 +41,7 @@ import { StatusDot, StatusBadge } from '../components/ui/StatusBadge';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { defaultRestoreData } from '../utils/rollback';
 import { ChannelPill, pillFor } from '../components/ui/ChannelPill';
+import { SignatureBadge } from '../components/ui/SignatureBadge';
 import { ParamField } from '../components/ui/fields/ParamField';
 import { useDeploymentDetailApi, useDeploymentHistoryApi, useDeploymentConfigApi, useDeploymentUpdateCheckApi } from '../hooks/useDeploymentDetailApi';
 import { useCatalogAppApi } from '../hooks/useCatalogApi';
@@ -179,6 +181,10 @@ export const DeploymentDetail: React.FC = () => {
   const [canForceRemove, setCanForceRemove] = useState(false);
   const [showUpgradeConfirm, setShowUpgradeConfirm] = useState(false);
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
+  // Spec 012 (#531): the grants an upgrade adds, as the server reported them on
+  // a GRANT_CONSENT_REQUIRED refusal, and the operator's answer to each.
+  const [upgradeGrants, setUpgradeGrants] = useState<GrantRef[] | null>(null);
+  const [upgradeAnswers, setUpgradeAnswers] = useState<Record<string, 'grant' | 'decline'>>({});
   // Rollback dialog (#584). `restoreData` is seeded from the server's
   // assessment each time the dialog opens (see `defaultRestoreData`).
   const [showRollbackConfirm, setShowRollbackConfirm] = useState(false);
@@ -396,17 +402,42 @@ export const DeploymentDetail: React.FC = () => {
   // system overrides forward and snapshots first when the target requires it.
   const confirmUpgrade = async (version?: string) => {
     if (!deployment || !deployment.updateAvailable) return;
+    if (upgradeGrants && upgradeGrants.some((g) => !upgradeAnswers[g.id])) {
+      setUpgradeError('Grant or decline each privilege this upgrade adds.');
+      return;
+    }
     setUpgradeError(null);
     setOperationLoading(prev => ({ ...prev, upgrade: true }));
     try {
       // #299: for a guided upgrade the target latest is unreachable in one hop
       // (server skip-guard rejects it), so promote to the next safe waypoint
       // version instead; a plain bump promotes straight to latest.
-      await upgradeDeployment(version ? { version } : undefined);
+      // Spec 012: once the server has named the grants this upgrade adds, send
+      // the operator's answer to each — consent or decline, never implied.
+      const answered = (kind: 'contract' | 'elevated', answer: 'grant' | 'decline') =>
+        (upgradeGrants ?? []).filter((g) => (g.kind === 'elevated') === (kind === 'elevated') && upgradeAnswers[g.id] === answer).map((g) => g.id);
+      const answers = upgradeGrants
+        ? {
+            grants: answered('contract', 'grant'),
+            declinedGrants: answered('contract', 'decline'),
+            elevatedConsents: answered('elevated', 'grant'),
+            declinedElevated: answered('elevated', 'decline'),
+          }
+        : {};
+      const body = { ...(version ? { version } : {}), ...answers };
+      await upgradeDeployment(Object.keys(body).length ? body : undefined);
       setShowUpgradeConfirm(false);
+      setUpgradeGrants(null);
+      setUpgradeAnswers({});
     } catch (error) {
       console.error('Error upgrading deployment:', error);
-      setUpgradeError(error instanceof Error ? error.message : 'Upgrade failed');
+      const details = (error as { details?: { code?: string; unanswered?: GrantRef[] } }).details;
+      if (details?.code === 'GRANT_CONSENT_REQUIRED' && details.unanswered?.length) {
+        setUpgradeGrants(details.unanswered);
+        setUpgradeError('This upgrade adds privileges. Grant or decline each one below, then confirm.');
+      } else {
+        setUpgradeError(error instanceof Error ? error.message : 'Upgrade failed');
+      }
     } finally {
       setOperationLoading(prev => ({ ...prev, upgrade: false }));
     }
@@ -685,6 +716,11 @@ export const DeploymentDetail: React.FC = () => {
                   ? `Running ${deployment.version}, a ${deployment.versionChannel} build`
                   : `Running ${deployment.version}`}
               </div>
+              {deployment.signature && (
+                <div className="mt-2">
+                  <SignatureBadge signature={deployment.signature} />
+                </div>
+              )}
 
               {/* FR-012: sibling sentences replace the old Instance fact. The
                   operator-override note describes THIS copy (why it exists
@@ -1288,8 +1324,33 @@ export const DeploymentDetail: React.FC = () => {
         busy={operationLoading.upgrade}
         error={upgradeError}
         onConfirm={() => confirmUpgrade(guidedPath ? guidedPath.suggestedVersion : undefined)}
-        onCancel={() => setShowUpgradeConfirm(false)}
+        onCancel={() => { setShowUpgradeConfirm(false); setUpgradeGrants(null); setUpgradeAnswers({}); }}
       >
+        {/* Spec 012: the privileges this upgrade adds, each answered explicitly. */}
+        {upgradeGrants && (
+          <div className="mt-4 border border-danger/40 bg-danger-weak rounded-[9px] p-3 space-y-3" data-testid="upgrade-grants">
+            {upgradeGrants.map((g) => (
+              <fieldset key={g.id} className="text-sm">
+                <legend className="font-semibold text-text-strong font-mono">{g.id}</legend>
+                <p className="text-text-muted mt-0.5">{g.impact}</p>
+                <div className="mt-1 flex gap-4">
+                  {(['grant', 'decline'] as const).map((answer) => (
+                    <label key={answer} className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name={`upgrade-grant-${g.id}`}
+                        checked={upgradeAnswers[g.id] === answer}
+                        onChange={() => setUpgradeAnswers((prev) => ({ ...prev, [g.id]: answer }))}
+                      />
+                      {answer === 'grant' ? 'Grant' : 'Decline'}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+          </div>
+        )}
+
         {/* #299 richness: what kind of upgrade this actually is. */}
         {guidedPath && (
           <div className="mt-4 flex items-start gap-2 text-sm text-warning bg-warning/10 border border-warning/30 rounded-[9px] p-3">

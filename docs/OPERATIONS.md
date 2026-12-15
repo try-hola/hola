@@ -8,8 +8,14 @@ system design see [ARCHITECTURE.md](ARCHITECTURE.md); for authentication see
 
 ## Install
 
-Prerequisites: a host with **Docker**, the **Docker Compose v2** plugin, and
-**git**, with DNS pointing your domains at the host.
+New to Hola? Follow [Getting started](GETTING_STARTED.md) — requirements (RAM,
+disk, ports), install, DNS/TLS including LAN-only hosts, first app.
+
+Prerequisites: a host with **Docker** and the **Docker Compose v2** plugin, with
+DNS pointing your domains at the host, and the RAM and disk listed in
+[Getting started → Requirements](GETTING_STARTED.md#1-requirements). The
+one-line installer below also needs **git**; `hola bootstrap` does not (it
+downloads a release bundle with `curl` and `tar`).
 
 ### One-line install (recommended)
 
@@ -204,20 +210,26 @@ hola install <appId>
 
 #### Bundle signature verification
 
-**Read this first: no bundle Hola ships with is signed.** The official
-`try-hola/apps` catalog does not sign its OCI bundles, so there is nothing for
-signature verification to check, and **no bundle should be understood as
-cryptographically verified today.** What the allowlist above gives you is a
-typo-squat guard plus registry TLS and GHCR's own integrity — not publisher
-authentication. (The catalog-source badge in Settings reads **first-party** for
-Hola's own catalog for the same reason: the underlying value is the word
-`verified`, but it is a provenance label with no bearing on signatures, and a
-green "verified" badge next to a catalog invited exactly the wrong reading.)
+**Where things stand.** Since spec 013 the official `try-hola/apps` catalog signs every
+bundle it publishes (keyless Sigstore, from its `build-and-publish` workflow), and the
+server carries the **official trust root built in** for Hola's own catalog source. Until
+the catalog's first signed publish and backfill (see
+[`docs/release/ARTIFACT_TRUST.md`](release/ARTIFACT_TRUST.md#release-order-first-signed-catalog-and-compatible-server)),
+existing bundles carry no signature and report **`unsigned`** — honestly, and without
+blocking under the default policy. What the allowlist above gives you on its own is a
+typo-squat guard plus registry TLS and GHCR's own integrity, not publisher
+authentication. (The catalog-source badge in Settings reads **first-party** for Hola's own
+catalog: the underlying value is the word `verified`, but it is a provenance label with no
+bearing on signatures. The source's Settings entry states its signature trust root
+separately.)
 
-Until [#527](https://github.com/try-hola/hola/issues/527) lands (the catalog
-publishing cosign signatures), the platform's job is to say so honestly rather
-than to imply a guarantee it cannot make. Before F05 it did the opposite:
-`verifySignature` ran `cosign version` and reported every bundle verified.
+**Which trust root applies** depends on where the bundle came from, and the verdict
+records it (`official`, `operator` or `none`):
+
+| Source | Trust root |
+| --- | --- |
+| Hola's own catalog (`hola`, refs under `ghcr.io/try-hola/`) | **Built in** (`official`): a stable version must be signed by `https://github.com/try-hola/apps/.github/workflows/build-and-publish.yml@refs/heads/main`; a pre-release version may also come from a same-repo pull request (an anchored pattern, never accepted for a stable version). Issuer `https://token.actions.githubusercontent.com`. Operator settings cannot replace or weaken it. |
+| A custom catalog source, or `hola install <ociRef>` | Only what you configure with `HOLA_SIGNATURE_TRUST_*` (`operator`). Without it: **no** trust root (`none`), so the verdict is `unverifiable`. |
 
 `HOLA_SIGNATURE_POLICY` decides what the host does with the verdict:
 
@@ -245,19 +257,34 @@ checked" — and that conflation was the bug:
 - **`unverifiable`** — unknown: no trust root configured, no digest resolvable,
   cosign missing, registry unreachable. Never treated as success.
 
-**Configuring a trust root.** There is deliberately no default — a built-in key
-or identity would look like verification while proving nothing about who signed.
-Set **either** key-based **or** keyless trust, never both:
+**Configuring a trust root for custom sources.** There is deliberately no default for
+anything but Hola's own catalog: a built-in key or identity for an arbitrary publisher
+would look like verification while proving nothing about who signed. Set **either**
+key-based **or** keyless trust, never both:
 
 ```bash
 # key-based
 HOLA_SIGNATURE_TRUST_KEY=/etc/hola/cosign.pub
 
 # keyless (Sigstore); an identity with no issuer is not a trust root, so both
-# are required
-HOLA_SIGNATURE_TRUST_IDENTITY=https://github.com/try-hola/apps/.github/workflows/release.yml@refs/heads/main
+# are required. Use the exact identity...
+HOLA_SIGNATURE_TRUST_IDENTITY=https://github.com/acme/catalog/.github/workflows/publish.yml@refs/heads/main
 HOLA_SIGNATURE_TRUST_ISSUER=https://token.actions.githubusercontent.com
+# ...or, instead of the exact identity, an ANCHORED pattern (must start with ^ and end
+# with $, with any | inside a group, since ^a|b$ anchors each side at one end only;
+# setting both IDENTITY and IDENTITY_REGEXP is a configuration error):
+# HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP=^https://github\.com/acme/catalog/\.github/workflows/publish\.yml@refs/heads/main$
 ```
+
+**Seeing the verdict.** The verdict is recorded on the release when an app is installed or
+updated, so it follows rollbacks: the deployment detail API (`signature`), the dashboard's
+deployment page (a badge: **Signature verified**, **Not signed by a trusted identity**, or
+**Signature not checked** for `unverifiable`, shown neutrally because it means "unknown",
+never "tampered"), and the CLI (`hola show <id>`, and the TRUST column of
+`hola deployments`: `verified` / `unsigned` / `unchecked`, with `*` for a trust change). Each records which trust
+root produced it, whether it came from the cached verdict, and is marked **trust changed
+since recorded** when the trust root in force now differs from the one that produced it.
+Releases installed before this version read `not-recorded` (**Signature not recorded**).
 
 Verification provenance is stamped beside the bundle in the cache
 (`.signature-verdict.json`, alongside the existing `.oras-digest` marker). Only
@@ -267,16 +294,18 @@ re-pointing `HOLA_SIGNATURE_TRUST_*`, rotating the key file in place, or a
 same-tag republish all force re-evaluation. A negative verdict is never
 persisted, so it can never go stale into a false refusal.
 
-**What `required` costs you today.** It needs all three of a signed catalog, a
-configured trust root, and cosign in the server image — and the stock image
-deliberately ships without cosign (see `packages/server/Dockerfile`). Setting
-`required` now therefore stops every new install, with an error naming the
-missing piece; already-installed apps keep running and stay manageable. That is
-the intended fail-closed behaviour, not a bug. The server does **not** refuse to
-start on it: the setting only affects bundle pulls, and taking the host down
-would also remove start/stop/logs/backup for apps you already run. An
-unsatisfiable configuration is instead logged at `error` on startup, reported by
-the bundle service's health check, and repeated in every install it blocks.
+**What `required` costs you.** It needs a signed bundle, a trust root that covers the
+bundle's source, and cosign — which the server image now ships (v3.1.6, the version CI
+signs with, checksum-verified at build time). For Hola's own catalog the first two arrive
+with the catalog's first signed publish; for a custom source you also configure the trust
+root. Until then `required` stops new installs with an error naming the missing piece;
+already-installed apps keep running and stay manageable. That is the intended fail-closed
+behaviour, not a bug. The server does **not** refuse to start on it: the setting only
+affects bundle pulls, and taking the host down would also remove
+start/stop/logs/backup for apps you already run. An unsatisfiable configuration is instead
+logged at `error` on startup, reported by the bundle service's health check, and repeated
+in every install it blocks. Keyless verification needs to reach Sigstore (TUF and Rekor);
+offline, the verdict is `unverifiable`.
 
 An unrecognised `HOLA_SIGNATURE_POLICY` value (a typo like `requird`) resolves
 to **`required`**, not to the default — it used to be cast blindly and behave as
@@ -372,10 +401,41 @@ you have seen the refusal and understand why.
 SSO is the default. `HOLA_AUTH_MODE=authentik` deploys **Authentik** alongside the
 stack and has Hola auto-provision each catalog app's auth on install (OIDC today);
 `hola init` always sets it and `install.sh` generates the bootstrap secrets and
-activates the `authentik` compose profile. Authentik needs ~2 GB RAM + Postgres.
+activates the `authentik` compose profile. Authentik needs ~2 GB RAM + Postgres,
+which is why a host with SSO needs at least 3 GiB of RAM (6 GiB recommended).
 Setting `HOLA_AUTH_MODE=none` by hand opts out (apps deploy without auth wiring) —
 an advanced/dev escape hatch, not offered by the installer. See the SSO notes in the
 compose [README](../packages/compose/README.md#authentication--sso).
+
+#### What SSO covers
+
+Hola wires each catalog app into Authentik according to what the app supports
+(its manifest's `auth` block). Users sign in once, at Authentik:
+
+| App integration | How sign-in works | Notes |
+| --- | --- | --- |
+| `native-oidc` | The app is an OIDC client of Authentik; Hola provisions the client on install | Users and groups come from Authentik; the app keeps its own per-user data |
+| `forward-auth` | Traefik asks Authentik before every request reaches the app | For apps without SSO of their own; `allowedGroups` restricts who gets in |
+| `native-ldap` | The app binds to Authentik's LDAP outpost (`authentik-ldap:3389`, internal only) | Same usernames and passwords as the dashboard |
+| `none` | The app is published with its own login only | Hola shows this on the app's page |
+
+The Hola dashboard itself is an OIDC client of the same Authentik.
+
+#### Recovering access
+
+- **Lost the admin password / never set it:** run `hola credentials --host
+  <user@host>` again; it prints a fresh one-time password-setup link (it waits up
+  to `--wait` minutes for the server to mint one and says how to resume if it
+  times out).
+- **Sign-in loops back to the login screen or says the server did not accept
+  it:** the server cannot verify Authentik's tokens — usually an untrusted
+  certificate on a LAN-only host. Run `hola doctor`; the `auth-oidc-discovery`
+  check names the URL that failed. See
+  [LAN-only TLS](GETTING_STARTED.md#lan-only-without-a-public-ip-or-port-forwarding).
+- **Authentik is down:** the CLI keeps working with the admin API key (`hola
+  credentials` saves it under `~/.config/hola/`), so you can still inspect and
+  manage apps; `hola doctor` reports Authentik's health and the containers to
+  look at.
 
 #### Upgrade note: Hola may add permissions to its own Authentik provisioner account
 
@@ -409,13 +469,41 @@ records an info line when Hola makes a grant, and a warning if a grant fails.
 When an app is deployed, the server writes a Traefik router/service for it into
 `/data/runtime/traefik/dynamic.yml` (and records canonical state in
 `routing-map.json`). Traefik watches that file and picks up the route
-automatically. For Traefik to reach the app, the app's Compose services join the
-external `hola` network under the service name Hola expects. Traefik is the
+automatically. For Traefik to reach the app, the server attaches Traefik to the
+app's own network (`app-<deploymentId>`), where the ingress service answers to the
+deployment id; apps never join the shared `hola` network (spec 012, see
+[App network isolation](#app-network-isolation-spec-012) below). Traefik is the
 default ingress — apps do not publish host ports; the only other path is the
 opt-in private Tailscale address below.
 
 An app can also be given an opt-in, per-app *private* address on your Tailscale network,
 beside its normal one; see [Private Tailscale ingress](TAILSCALE_INGRESS.md).
+
+### App network isolation (spec 012)
+
+Each app runs on its own Docker network. An app cannot reach another app, the Hola
+API, the dashboard or Authentik's database directly — only through its public URL,
+where single sign-on applies. The server connects platform containers to an app's
+network only when the app needs them: Traefik for routing, `hola-server` for a
+consented backup/restore provider, `authentik-ldap`/`authentik-server` for LDAP or
+OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
+
+- **Upgrading.** On the first start of this version every running app that is still
+  on the shared `hola` network gets a restart job (`Moving <id> off the shared
+  network`). Data and routes are untouched; each app is briefly restarted.
+- **Rolling back.** Set `HOLA_APP_NETWORK_ISOLATION=legacy` in `.env` and run
+  `docker compose up -d`; each app returns to the shared network on its next restart.
+  Any other value than `enforce`/`legacy` is treated as `enforce`, with a warning.
+  `GET /api/system/status` reports the mode in effect (`networkIsolation.mode`).
+- **Re-attachment.** Attachments are re-checked every 60 s
+  (`HOLA_PLATFORM_ATTACH_INTERVAL_MS`; `0` disables the periodic pass), so a recreated
+  Traefik is re-attached without restarting apps. A refused attachment (another
+  project's container, or a container named like a platform service, on the app's
+  network) is logged on the deployment.
+- **Package authors.** A compose may not declare an `external` network, a network
+  `name:`, or a `network_mode` other than `none` or `service:<sibling>` (a bare
+  network name — `hola`, `hola-identity`, another app's `app-<id>`, `bridge` —
+  would join that network directly).
 
 ### The Traefik dashboard requires a credential
 
@@ -434,10 +522,28 @@ and **Hola's API authentication is not on that request path**. Setting
 - `hola update` re-runs the installer, so a host that configured a dashboard
   before this change keeps it across the upgrade — now authenticated.
 - To turn the dashboard off entirely, leave `TRAEFIK_DASHBOARD_DOMAIN` blank.
+  That is the default for new installs: `hola init`/`hola bootstrap` offer the
+  domain as optional and leave it blank unless you type one (hola#546).
 
 Rotate the credential by editing `TRAEFIK_DASHBOARD_PASSWORD` in `.env` and
 restarting the `server` container (it hashes the password and re-emits
 `core.yml` at startup). The plaintext never reaches the file Traefik reads.
+
+### Base-domain redirect
+
+Browsing to the bare base domain (`HOLA_BASE_DOMAIN`, e.g. `example.com` when
+the dashboard is `apps.example.com`) redirects to the dashboard with a
+**temporary** (302) redirect that keeps the path and query string. Details:
+
+- It is on by default whenever the base domain and `HOLA_DOMAIN` differ. Set
+  `HOLA_ROOT_REDIRECT=off` in `.env` and restart the `server` container to emit
+  no route for it.
+- The bare base domain is reserved for the platform either way, so no app can
+  claim it.
+- For the redirect to have a trusted certificate, the bare name needs its own
+  DNS A record pointing at the host (a wildcard `*.example.com` record does not
+  cover `example.com`). With DNS-01 the wildcard certificate already includes it.
+- `hola doctor` reports the redirect's certificate and any route conflict.
 
 ## Data layout
 
@@ -531,8 +637,24 @@ Recovery is verified end-to-end by the smoke and integration tests
 the services over the same data dir and assert the deployment, release, and
 routing survive.
 
+An app the server was installing or upgrading when it stopped is **reconciled
+from Docker** at startup instead of staying `installing`: containers running →
+`running`; present but stopped → `stopped`; none, or Docker unreachable →
+`error` with the reason in the app's log. After a host reboot, one health pass
+(`HOLA_BOOT_HEAL_DELAY_MS`, default 3 minutes; `HOLA_BOOT_HEAL=off` disables)
+restarts, once, any app that came back unhealthy or crashed.
+
+Related knobs (spec 014): `HOLA_JOB_DEADLINE_MS` (default 2 h; a job past it is
+failed and its slot freed), `HOLA_MIN_FREE_DISK_MB` (default 2048; pulls and
+pre-upgrade snapshots are refused below it), `HOLA_IMAGE_KEEP_RELEASES`
+(unset = off; keeps the images of the newest N releases, never the active or
+rollback release's, nor any image another app uses).
+
 ## Logs
 
+- **An app's logs:** `hola logs <deploymentId>`. For a deployment whose
+  containers do not exist yet it says so and shows the last failed job's error
+  instead of an empty result.
 - **Server / stack logs:** `./scripts/logs.sh` or
   `docker compose logs -f traefik server web`.
 - **Per-deployment job logs** stream through the API/dashboard (SSE) and are
@@ -795,6 +917,9 @@ than the operator consented to. Both paths are set together in the stack's
 provider's own configuration holds the credentials that make its captures
 readable, so restoring it from one of its own captures is circular.
 
+The full replacement-host procedure — platform state, `.env`, ACME, SSO, the
+provider first, then the apps — is in [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md).
+
 ### Container logs
 
 `container-logs@1` is a **provisioned** contract: a log collector app from the
@@ -821,6 +946,14 @@ Labels are kept, because they are what makes grouping work without per-app
 configuration — except the two Compose writes absolute host paths into
 (`com.docker.compose.project.working_dir` and `.config_files`), which would
 otherwise walk straight past the emptied mount fields.
+
+Container **stats** (`/containers/{id}/stats`, CPU and memory) are not in the
+`container-logs@1` envelope today: the proxy answers `403 not permitted by the
+container-logs grant`. Dozzle therefore shows no CPU or memory graphs, and its own
+log repeats a "container stats stream ended, retrying" warning per container every
+30 seconds; logs, grouping and streaming are unaffected. Whether stats belong in the
+envelope is undecided (hola#547, try-hola/apps#161), and the official catalog records it
+as a `degraded` limitation on Dozzle's qualification badge.
 
 ## Upgrade
 
@@ -1084,7 +1217,19 @@ Hint: restoring from 'mealie-7f61df68' leaves that copy running, so this install
 ## Troubleshooting
 
 The [compose README](../packages/compose/README.md#troubleshooting) has the full
-list. Common cases:
+list. Start with:
+
+```bash
+hola doctor                         # this machine, the server, certificates, auth, catalog, failed jobs
+hola doctor --host user@your-host   # plus memory, disk, ports and container states on the host
+hola doctor --export hola-support.json   # a redacted bundle you review before sharing
+```
+
+Every warning or failure comes with what to do next. The support bundle never
+contains passwords, tokens, keys or cookies, is shown to you before it is
+written, and is never uploaded anywhere.
+
+Common cases:
 
 - **502 from the UI** — the `server` container isn't healthy yet;
   `docker compose logs server`.
@@ -1092,8 +1237,10 @@ list. Common cases:
   port 80. For private/homelab hosts use DNS-01 instead (set `ACME_DNS_PROVIDER` +
   provider credentials in `.env` for a wildcard cert — see the
   [compose README](../packages/compose/README.md#private--homelab-tls-dns-01)).
-- **Deployed app not routable** — confirm its Compose joined the `hola` network
-  and that `/data/runtime/traefik/dynamic.yml` contains its router.
+- **Deployed app not routable** — confirm Traefik is attached to the app's network
+  (`docker network inspect app-<deploymentId>` lists `traefik`; the deployment log
+  names any refused attachment) and that `/data/runtime/traefik/dynamic.yml`
+  contains its router. In `legacy` mode, confirm the app joined the `hola` network.
 - **Validate config** — `docker compose config` validates the merged `.env`.
 
 ## Security note

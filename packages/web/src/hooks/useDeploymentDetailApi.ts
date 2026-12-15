@@ -8,6 +8,7 @@ import type {
   GetDeploymentUpdateCheckResponse,
   PatchDeploymentRequest,
   PostDeploymentActionRequest,
+  PromoteDeploymentRequest,
   RollbackRequest
 } from '@hola/shared';
 
@@ -67,7 +68,7 @@ export function useDeploymentDetailApi(deploymentId: string | undefined) {
   // /api/deployments/:id/promote. The server carries env/secrets forward and runs
   // the upgrade skip-guard + pre-upgrade snapshot before switching the release.
   const upgradeDeploymentMutation = useMutation({
-    mutationFn: (body?: { version?: string; snapshot?: boolean }) => api.deployments.promote(deploymentId!, body),
+    mutationFn: (body?: PromoteDeploymentRequest) => api.deployments.promote(deploymentId!, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.deployments.detail(deploymentId!) });
       qc.invalidateQueries({ queryKey: queryKeys.deployments.all });
@@ -75,7 +76,7 @@ export function useDeploymentDetailApi(deploymentId: string | undefined) {
       qc.invalidateQueries({ queryKey: queryKeys.summary });
     },
   });
-  const upgradeDeployment = (body?: { version?: string; snapshot?: boolean }) =>
+  const upgradeDeployment = (body?: PromoteDeploymentRequest) =>
     upgradeDeploymentMutation.mutateAsync(body);
 
   // Roll back to a previous release (#584) via POST /api/deployments/:id/rollback.

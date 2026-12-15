@@ -8,11 +8,20 @@ import { secretKeys, type ConfigMap } from '../../install/schema';
 import { runWizard, WizardError } from '../../install/wizard';
 import type { CheckResult } from '../../install/checks';
 import { buildFetchBundleCommand, classifyFetch, fetchFailureMessage } from '../../lib/bundle-fetch';
+import {
+  defaultReleaseVerifier,
+  ReleaseVerificationError,
+  verifyComposeArchive,
+  type ReleaseVerifier,
+} from '../../lib/release-verify';
+
+import { evaluateHostPreflight, formatCheckProblems, hostRequirementsProbe, publishedPorts } from '../../lib/host-preflight';
 import { remoteFailureMessage } from '../../lib/remote-failure';
+import { credentialsDir } from '../../lib/saved-credentials';
 import { systemRunner, type Runner } from '../../lib/runner';
 import { shq } from '../../lib/shell-quote';
 import { createSpinner, formatComposeLine, parseComposePs, renderContainerTable, colors } from '../../lib/ui';
-import { handoffCredentials } from '../credentials/credentials';
+import { handoffCredentials, StepTimeout } from '../credentials/credentials';
 import { buildVerifyCommand, interpretVerify, verifyMessage } from './verify';
 import { CLI_VERSION } from '../../version';
 
@@ -35,6 +44,12 @@ export interface BootstrapOptions {
    * so the freshly-generated secrets and the volumes move together.
    */
   reinstall?: boolean;
+  /**
+   * Explicit per-invocation opt-in (spec 013): install a release that is
+   * unsigned (legacy, e.g. cli-v0.10.0) or whose signature cannot be evaluated.
+   * A FAILED verification (tampering, wrong signer) is never overridable.
+   */
+  allowUnverified?: boolean;
   dryRun?: boolean;
   json?: boolean;
 }
@@ -130,8 +145,10 @@ export async function runBootstrap(
     checks?: (c: ConfigMap) => Promise<CheckResult[]>;
     /** Locate a reusable .env (defaults to the init-produced compose/.env); injectable for tests. */
     findEnvFile?: () => Promise<string | null>;
-    /** Directory the local CLI-credentials file is written to (defaults to cwd); injectable for tests. */
+    /** Directory the local CLI-credentials file is written to (defaults to ~/.config/hola); injectable for tests. */
     credsDir?: string;
+    /** Release verifier (spec 013); defaults to the real offline Sigstore verifier. */
+    verifyRelease?: ReleaseVerifier;
   }
 ): Promise<BootstrapResult | undefined> {
   const prompter = injected?.prompter ?? clackPrompter();
@@ -159,6 +176,22 @@ export async function runBootstrap(
 
   try {
     if (!host) throw new BootstrapAbort('--host user@vm is required.');
+
+    // Verify the release's signed SHA256SUMS locally before asking anything or
+    // touching the host (spec 013); the archive hash is pinned into the fetch.
+    const verifyRelease = defaultReleaseVerifier(injected?.verifyRelease);
+    const archiveSha256 = verifyRelease
+      ? await verifyComposeArchive({
+          verifyRelease,
+          version,
+          ref,
+          repoBase: releaseBase(repo),
+          what: `bootstrap of ${ref}`,
+          allowUnverified: opts.allowUnverified === true,
+          dryRun: opts.dryRun,
+          out,
+        })
+      : undefined;
 
     // 1) Config → rendered .env: an explicit --env-file, else a detected
     //    init-produced .env we offer to reuse, else the wizard. Detection only
@@ -231,7 +264,9 @@ export async function runBootstrap(
       'docker compose version >/dev/null 2>&1 && echo compose=ok || echo compose=missing; ' +
       'docker ps >/dev/null 2>&1 && echo dockerperm=ok || echo dockerperm=fail; ' +
       `[ -f ${qEnvPath} ] && echo existing_env=present || echo existing_env=absent; ` +
-      "docker volume ls -q 2>/dev/null | grep -qE '^hola(_|-)' && echo existing_vol=present || echo existing_vol=absent";
+      "docker volume ls -q 2>/dev/null | grep -qE '^hola(_|-)' && echo existing_vol=present || echo existing_vol=absent; " +
+      // Host requirements (spec 016): memory, disk, arch, OS, ports 80/443.
+      hostRequirementsProbe(qdir, Object.values(publishedPorts(config)));
     if (opts.dryRun) {
       await ssh('Preflight host', probe);
       // Can't probe under --dry-run, so surface the reset step only when the
@@ -271,6 +306,25 @@ export async function runBootstrap(
             `  hola bootstrap --host ${host}${dirFlag} --reinstall`,
         );
       }
+
+      // 2b) Host requirements (spec 016, US1): memory, disk, architecture and
+      //     ports, each with the action to take. Any `fail` stops here — before
+      //     the reset below or any write to the host.
+      const requirements = evaluateHostPreflight(p, {
+        authMode: config.HOLA_AUTH_MODE === 'authentik' ? 'sso' : 'none',
+        freshInstall: !existing,
+        dir,
+        ports: publishedPorts(config),
+      });
+      const problems = formatCheckProblems(requirements);
+      if (problems.length) out(problems.join('\n'));
+      if (requirements.some((c) => c.status === 'fail')) {
+        throw new BootstrapAbort(
+          `The host does not meet Hola's requirements (nothing was changed on ${host}):\n` +
+            formatCheckProblems(requirements.filter((c) => c.status === 'fail')).join('\n') +
+            `\n\nFix the items above, then re-run bootstrap. Requirements: docs/GETTING_STARTED.md`,
+        );
+      }
       if (existing && opts.reinstall) {
         // Reset the stateful volumes BEFORE the new .env is written, using the
         // OLD .env/compose still on disk so the running stack (incl. the Authentik
@@ -303,7 +357,7 @@ export async function runBootstrap(
       `  else exit 13; fi; ` +
       `fi; ` +
       // Download to a temp file, then extract without restoring owners (see lib/bundle-fetch.ts, #599).
-      buildFetchBundleCommand(tarballUrl, dir);
+      buildFetchBundleCommand(tarballUrl, dir, archiveSha256);
     const fetchRes = await ssh(`Download Hola ${version} stack into ${composeDir}`, fetchStack, { stream: true });
     if (!opts.dryRun && fetchRes.code === 13) {
       throw new BootstrapAbort(
@@ -366,14 +420,21 @@ export async function runBootstrap(
     //    print secrets the operator reads once). install.sh stayed quiet (step 5).
     //    Shared with `hola credentials`, which is the way to retrieve these later.
     if (!opts.dryRun && !opts.json) {
-      await handoffCredentials(config, {
-        host,
-        composeDir,
-        runner,
-        prompter,
-        out,
-        credsDir: injected?.credsDir ?? process.cwd(),
-      });
+      try {
+        await handoffCredentials(config, {
+          host,
+          composeDir,
+          runner,
+          prompter,
+          out,
+          credsDir: injected?.credsDir ?? credentialsDir(),
+        });
+      } catch (err) {
+        // The install itself succeeded; a stalled credential step says how to
+        // resume instead of failing (or hanging) the whole bootstrap (#617).
+        if (!(err instanceof StepTimeout)) throw err;
+        out(`\n${colors.yellow('!')} ${err.message}`);
+      }
     }
 
     const result: BootstrapResult = { host, dir, ref, steps };
@@ -387,7 +448,12 @@ export async function runBootstrap(
     }
     return result;
   } catch (err) {
-    if (err instanceof BootstrapAbort || err instanceof WizardError || err instanceof PromptCancelled) {
+    if (
+      err instanceof BootstrapAbort ||
+      err instanceof WizardError ||
+      err instanceof PromptCancelled ||
+      err instanceof ReleaseVerificationError
+    ) {
       console.error(err.message);
       process.exitCode = 1;
       return undefined;

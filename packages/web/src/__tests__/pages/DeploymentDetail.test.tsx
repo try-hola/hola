@@ -594,6 +594,55 @@ describe('DeploymentDetail richer update check (#299)', () => {
     await waitFor(() => expect(deploymentsApi.promote).toHaveBeenCalledWith(deploymentId, undefined));
   });
 
+  // Spec 012 (#531): an upgrade that adds privileges is refused until each is
+  // answered; the dialog lists them and re-sends with the operator's answers.
+  it('asks to grant or decline each privilege the upgrade adds, then sends the answers', async () => {
+    deploymentsApi.updateCheck.mockResolvedValue({
+      installedVersion: '1.0.0',
+      latestVersion: '2.0.0',
+      updateAvailable: true,
+      path: { ok: true },
+    });
+    deploymentsApi.promote.mockRejectedValueOnce(
+      Object.assign(new Error('Upgrading adds privileges that need an answer'), {
+        code: 'CONFLICT',
+        details: {
+          code: 'GRANT_CONSENT_REQUIRED',
+          unanswered: [
+            { id: 'backup@1', kind: 'contract', impact: 'Reads every app’s data.' },
+            { id: 'privileged:runner', kind: 'elevated', impact: 'Can take over the host.' },
+          ],
+        },
+      }),
+    );
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: /upgrade to 2\.0\.0/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^upgrade to 2\.0\.0$/i }));
+
+    const grants = await within(dialog).findByTestId('upgrade-grants');
+    expect(within(grants).getByText('backup@1')).toBeInTheDocument();
+    expect(within(grants).getByText('Can take over the host.')).toBeInTheDocument();
+
+    // Unanswered: confirming again does not call the server.
+    fireEvent.click(within(dialog).getByRole('button', { name: /^upgrade to 2\.0\.0$/i }));
+    expect(await within(dialog).findByText(/grant or decline each privilege/i)).toBeInTheDocument();
+    expect(deploymentsApi.promote).toHaveBeenCalledTimes(1);
+
+    const radios = within(grants).getAllByRole('radio');
+    fireEvent.click(radios[0]!); // backup@1 → Grant
+    fireEvent.click(radios[3]!); // privileged:runner → Decline
+    fireEvent.click(within(dialog).getByRole('button', { name: /^upgrade to 2\.0\.0$/i }));
+    await waitFor(() =>
+      expect(deploymentsApi.promote).toHaveBeenLastCalledWith(deploymentId, {
+        grants: ['backup@1'],
+        declinedGrants: [],
+        elevatedConsents: [],
+        declinedElevated: ['privileged:runner'],
+      }),
+    );
+  });
+
   it('never calls update-check when no update is available', async () => {
     deploymentsApi.byId.mockResolvedValue(deployment); // updateAvailable unset
     renderDetail();
@@ -1371,6 +1420,22 @@ describe('private Tailscale ingress (spec 010)', () => {
     const c = await card();
     expect(await c.findByRole('button', { name: 'Enable' })).toBeInTheDocument();
     expect(c.queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument();
+  });
+
+  // Spec 015 (task 25): no real-tailnet evidence exists, so the card says
+  // "Experimental" whether the ingress is off or on.
+  it('is labelled experimental, off and on', async () => {
+    renderOverview();
+    let c = await card();
+    expect(await c.findByTestId('tailscale-experimental')).toHaveTextContent('Experimental');
+    expect(c.getByTestId('tailscale-experimental-note')).toHaveTextContent('not yet been validated on a real tailnet');
+    cleanup();
+
+    deploymentsApi.tailscaleIngress.get.mockImplementation(async () =>
+      tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443 }));
+    renderOverview();
+    c = await card();
+    expect(await c.findByTestId('tailscale-experimental')).toBeInTheDocument();
   });
 
   it('connected shows the address and the Edit/Disable/credential controls', async () => {

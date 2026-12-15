@@ -1,0 +1,717 @@
+#!/usr/bin/env bash
+# bin/vm-qualify — release qualification of a candidate Hola CLI/server build on
+# disposable Proxmox VMs, producing ONE machine-readable report and ONE verdict
+# (spec 011, specs/011-launch-baseline-qualification/contracts/commands.md).
+#
+# Usage: bin/vm-qualify --candidate cli-vX.Y.Z[-rc.N] [--from cli-vA.B.C]
+#                       [--phase fresh|update|all] [--also-from-prerelease]
+#                       [--app vaultwarden] [--keep-on-fail] [--allow-unverified]
+#                       [--report PATH] [--dry-run] [-h]
+#
+# --allow-unverified passes the CLI's explicit opt-in (spec 013) to the candidate's
+# bootstrap and update, for qualifying a candidate published before release signing.
+# Without it the working-tree CLI refuses an unsigned candidate. It is never passed to
+# the previous release's own CLI (which predates verification).
+#
+# Two phases, each on its OWN fresh Authentik-mode VM:
+#   fresh   create -> ssh -> bootstrap (the candidate) -> core stack health -> Authentik
+#           ready -> trusted TLS -> dashboard browser login (vm-web-check, OIDC) ->
+#           catalog browse -> install -> reach -> stop -> start -> restart -> restart the
+#           whole stack -> reach again -> uninstall.
+#   update  bootstrap the PREVIOUS release (--from, default cli-v0.10.0) with its own CLI
+#           binary -> install an app -> seed sentinels (a data-root file and, for
+#           vaultwarden, a real account) -> `hola update --ref <candidate>` -> the stack and
+#           the app are healthy -> the sentinels, the .env values, acme.json and the
+#           deployment all survived.
+#
+# VERDICT: QUALIFIED if and only if at least one CRITICAL case exists and every critical
+# case is PASS. A failed critical case, a SKIPPED critical case (including every case a
+# crashed step never reached) and a run with no critical case are all NOT QUALIFIED.
+# `trusted-tls` is critical in both phases: with no test CA (bin/vm-test-ca init) it is a
+# SKIP, so a run without the CA can never qualify a candidate. A teardown outcome is
+# recorded but never changes the verdict. Unresolved access is a blocker, not a pass.
+#
+# Exit codes: 0 QUALIFIED, 1 NOT QUALIFIED, 3 blocked before any VM exists (nothing ran,
+# the report's blockedReason says why): a PROXMOX_*/VM_TEMPLATE_ID prerequisite is missing;
+# trusted TLS was requested (VM_TRUSTED_TLS=1) but there is no test CA; or the candidate
+# tag is not on origin, or origin could not be asked (git ls-remote, so a clone without
+# local tags is not blocked). --dry-run fakes every step (no VM, no network, none of
+# these checks), still emits the full catalogue, and is for harness checks only.
+#
+# Output: STDOUT is the per-case line and the verdict. STDERR is the [vm] trace.
+# FILES: logs/vm-qualify/<phase>/... and the report (default logs/vm-qualify/report.json),
+# both scrubbed of known secret values (bin/lib/qualify-report.sh).
+#
+# CAVEAT: this QUALIFIES the published candidate artifacts (`hola bootstrap --ref` pulls
+# the release image); the client side is the CLI at this working tree. The honest record
+# of what was tested is the report's `harness` and `candidate` blocks.
+#
+# Committed reports live in docs/release/qualification/ (docs/release/README.md).
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
+
+# Timeouts first so they win over the libraries' own `:=` fallbacks.
+BOOTSTRAP_TIMEOUT="${BOOTSTRAP_TIMEOUT:-1200}"
+AUTHENTIK_TIMEOUT="${AUTHENTIK_TIMEOUT:-420}"
+HTTP_TIMEOUT="${HTTP_TIMEOUT:-240}"
+DEPLOY_READY_TIMEOUT="${DEPLOY_READY_TIMEOUT:-180}"
+export HTTP_TIMEOUT
+source "$BIN_DIR/lib/app-test.sh"
+source "$BIN_DIR/lib/vm-settle.sh"
+source "$BIN_DIR/lib/qualify-report.sh"
+
+# The case catalogue (data-model.md §4). Order IS the run order.
+FRESH_CASES=(create ssh bootstrap stack-health authentik-ready trusted-tls browser-login catalog-browse install reach stop start restart stack-restart post-stack-restart-reach uninstall)
+UPDATE_CASES=(from-bootstrap trusted-tls from-install seed-sentinels update post-update-health post-update-reach data-preserved env-preserved acme-preserved deployment-preserved)
+# .env keys the installer legitimately rewrites on an update (FR-017a); anything else must
+# keep its value. The one other exception, a blank value filled by the installer's
+# ensure_secret, is limited to the keys INSTALL_SH itself passes to ensure_secret
+# (q_installer_keys), so the list cannot drift from the installer.
+ENV_INSTALLER_MANAGED=(COMPOSE_FILE COMPOSE_PROFILES HOLA_AUTHENTIK_PUBLIC_URL)
+INSTALL_SH=packages/compose/scripts/install.sh   # repo-relative; the VM runs it as scripts/install.sh
+
+# --- result recording --------------------------------------------------------
+Q_REASON=""; Q_QUIET=0; Q_QFAIL=""; Q_ABORTED=0
+q_log_case() { # q_log_case <result> <id> <crit> <reason> <secs>
+  printf '%-4s %-26s %s%s\n' "$1" "$2" "$( [[ "$3" == 1 ]] && echo '' || echo '[non-critical] ')" "${4:-}"
+}
+# q_case <phase-list-name> <id> <critical 0|1> <fatal 0|1> <fn> [args...]
+#   Runs fn, records PASS/FAIL. A fatal FAIL records every later critical case of the
+#   phase as `not reached` and sets Q_ABORTED so the caller stops.
+q_case() {
+  local list=$1 id=$2 crit=$3 fatal=$4; shift 4
+  local t0=$SECONDS rc=0 secs
+  [[ "$Q_ABORTED" == 1 ]] && return 1
+  Q_REASON=""
+  "$@" || rc=$?
+  secs=$(( SECONDS - t0 ))
+  if (( rc == 0 )); then
+    if [[ "$Q_QUIET" == 1 ]]; then return 0; fi
+    qr_case "$id" "$crit" PASS "${Q_REASON:-ok}" "$secs"; q_log_case PASS "$id" "$crit" "${Q_REASON:-}" "$secs"
+    return 0
+  fi
+  Q_REASON=${Q_REASON:-"step failed (exit $rc)"}
+  if [[ "$Q_QUIET" == 1 ]]; then [[ -n "$Q_QFAIL" ]] || Q_QFAIL="$id: $Q_REASON"; else
+    qr_case "$id" "$crit" FAIL "$Q_REASON" "$secs"; q_log_case FAIL "$id" "$crit" "$Q_REASON" "$secs"
+  fi
+  if [[ "$fatal" == 1 ]]; then q_abort_after "$list" "$id"; fi
+  return 1
+}
+q_skip() { # q_skip <id> <critical> <reason>
+  qr_case "$1" "$2" SKIP "$3" 0; q_log_case SKIP "$1" "$2" "$3" 0
+}
+# q_abort_after <list-name> <id> — every critical case after <id> becomes `not reached`.
+q_abort_after() {
+  local -n _l=$1; local id=$2 seen=0 c
+  Q_ABORTED=1
+  [[ "$Q_QUIET" == 1 ]] && return 0
+  for c in "${_l[@]}"; do
+    if [[ "$seen" == 1 ]]; then qr_not_reached "$c"; q_log_case SKIP "$c" 1 "not reached: $c" 0; fi
+    [[ "$c" == "$id" ]] && seen=1
+  done
+  return 0
+}
+
+# --- args ---------------------------------------------------------------------
+CANDIDATE=""; FROM_REF="cli-v0.10.0"; PHASE="all"; ALSO_PRE=0; APP="vaultwarden"; KEEP_ON_FAIL=0
+REPORT=""; PRERELEASE_FROM=""; ALLOW_UNVERIFIED=0
+is_dry() { [[ "${DRY_RUN:-0}" == "1" ]]; }
+
+usage() { grep -E '^# ' "$BIN_DIR/vm-qualify" | sed -n '2,40p' | sed 's/^# \{0,1\}//'; }
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --candidate) CANDIDATE=${2:?--candidate needs a value}; shift 2 ;;
+      --from) FROM_REF=${2:?--from needs a value}; shift 2 ;;
+      --phase) PHASE=${2:?--phase needs a value}; shift 2 ;;
+      --also-from-prerelease) ALSO_PRE=1; shift ;;
+      --prerelease-from) PRERELEASE_FROM=${2:?}; shift 2 ;;
+      --app) APP=${2:?--app needs a value}; shift 2 ;;
+      --keep-on-fail) KEEP_ON_FAIL=1; shift ;;
+      --allow-unverified) ALLOW_UNVERIFIED=1; shift ;;
+      --report) REPORT=${2:?--report needs a value}; shift 2 ;;
+      --dry-run) DRY_RUN=1; export DRY_RUN; shift ;;
+      -h|--help) usage; return 9 ;;
+      *) err "unknown arg: $1"; return 2 ;;
+    esac
+  done
+  [[ -n "$CANDIDATE" ]] || { err "--candidate is required"; return 2; }
+  case "$PHASE" in fresh|update|all) ;; *) err "--phase must be fresh, update or all"; return 2 ;; esac
+  [[ "$CANDIDATE" =~ ^cli-v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || { err "--candidate must look like cli-vX.Y.Z[-rc.N]"; return 2; }
+  return 0
+}
+
+# --- per-run state --------------------------------------------------------------
+LOG_DIR=""; HOLA_ENV_OUT=""
+VMID=""; ALIAS=""; IP=""; DOMAIN_BASE=""; DASHBOARD_URL=""; AUTH_URL=""; API_KEY=""
+Q_VM_OPEN=0; Q_PHASE_FAILED=0; Q_FINISHED=0; Q_TRUSTED_OK=0
+
+q_dry_or() { is_dry; }
+
+# --- VM lifecycle (the same shapes as vm-catalog-test's setup_*) -----------------------
+q_create() {
+  if is_dry; then VMID="999999"; q_set_vmid; log "DRY_RUN: bin/vm-create"; return 0; fi
+  VMID=$("$BIN_DIR/vm-create" | tail -1) || { Q_REASON="vm-create failed"; return 1; }
+  [[ -n "$VMID" ]] || { Q_REASON="vm-create returned no VMID"; return 1; }
+  Q_VM_OPEN=1
+  q_set_vmid
+  state_set VM_IP ""
+  log "  test VM: $VMID"
+}
+q_wait_ssh() {
+  if is_dry; then IP="203.0.113.10"; ALIAS="hola-vm-$VMID"; vm_wait_settled "$VMID"; return 0; fi
+  "$BIN_DIR/vm-wait-ssh" --vmid "$VMID" || { Q_REASON="SSH never answered"; return 1; }
+  IP=$(state_get VM_IP); [[ -n "$IP" ]] || { Q_REASON="no VM IP after wait-ssh"; return 1; }
+  ALIAS=$(vm_alias "$VMID")
+  vm_wait_settled "$VMID" || { Q_REASON="VM did not settle after first boot"; return 1; }
+}
+q_render_env() {
+  DOMAIN_BASE="$IP.sslip.io"; DASHBOARD_URL="https://apps.$DOMAIN_BASE"; AUTH_URL="https://auth.$DOMAIN_BASE"
+  API_KEY=$( (openssl rand -hex 24 2>/dev/null) || (uuidgen | tr -d '-') )
+  qr_add_secret HOLA_API_KEY "$API_KEY"
+  if is_dry; then log "DRY_RUN: would write $HOLA_ENV_OUT (dashboard $DASHBOARD_URL)"; return 0; fi
+  # install.sh generates the AUTHENTIK_* secrets itself when HOLA_AUTH_MODE=authentik.
+  cat > "$HOLA_ENV_OUT" <<EOF
+# Generated by bin/vm-qualify for VM $VMID — disposable.
+COMPOSE_PROJECT_NAME=hola
+TRAEFIK_HTTP_PORT=80
+TRAEFIK_HTTPS_PORT=443
+TRAEFIK_DASHBOARD_DOMAIN=traefik.$DOMAIN_BASE
+LETSENCRYPT_EMAIL=e2e@example.com
+ACME_CA_SERVER=
+ACME_DNS_PROVIDER=
+HOLA_DOMAIN=apps.$DOMAIN_BASE
+HOLA_BASE_DOMAIN=$DOMAIN_BASE
+HOLA_CATALOG_URL=https://raw.githubusercontent.com/try-hola/apps/main/catalog.json
+HOLA_DEFAULT_TZ=UTC
+HOLA_USE_AUTH=true
+HOLA_API_KEY=$API_KEY
+HOLA_AUTH_MODE=authentik
+HOLA_AUTHENTIK_DOMAIN=auth.$DOMAIN_BASE
+EOF
+  chmod 600 "$HOLA_ENV_OUT"
+}
+q_wait_http() {
+  local url=$1 want=$2 timeout=$3 code deadline; deadline=$(( $(date +%s) + timeout ))
+  while :; do
+    code=$(at_http_code "$url")
+    if [[ "$code" =~ $want ]]; then log "  $url -> HTTP $code"; return 0; fi
+    if [[ $(date +%s) -ge $deadline ]]; then Q_REASON="$url -> HTTP $code after ${timeout}s"; return 1; fi
+    sleep 5
+  done
+}
+
+# bootstrap <cli-command...> — runs one bootstrap, log to $1.
+q_bootstrap_with() {
+  local logfile=$1 ref=$2; shift 2
+  timeout "$BOOTSTRAP_TIMEOUT" "$@" bootstrap --host "$ALIAS" --env-file "$HOLA_ENV_OUT" --ref "$ref" ${Q_BOOT_EXTRA:-} > "$logfile" 2>&1 \
+    || { Q_REASON="hola bootstrap --ref $ref failed (see ${logfile#"$ROOT_DIR"/})"; return 1; }
+}
+# Spec 013: the working-tree CLI verifies the candidate release's signed SHA256SUMS.
+# --allow-unverified passes the CLI's explicit opt-in, for qualifying a candidate
+# published before release signing (never for the previous release's own CLI).
+q_cand_extra() { [[ "$ALLOW_UNVERIFIED" == 1 ]] && printf '%s' '--allow-unverified'; return 0; }
+q_bootstrap_candidate() {
+  if is_dry; then log "DRY_RUN: hola bootstrap --host $ALIAS --env-file $HOLA_ENV_OUT --ref $CANDIDATE $(q_cand_extra)"; return 0; fi
+  local Q_BOOT_EXTRA; Q_BOOT_EXTRA=$(q_cand_extra)
+  q_bootstrap_with "$LOG_DIR/$1/bootstrap.log" "$CANDIDATE" \
+    env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 bun --cwd "$ROOT_DIR/packages/cli" src/index.ts
+}
+
+q_trust_runtime() { tt_enabled || return 0; is_dry && { log "DRY_RUN: tt_install_runtime $VMID $IP"; return 0; }; tt_install_runtime "$VMID" "$IP"; }
+q_trust_traefik() { tt_enabled || return 0; is_dry && { log "DRY_RUN: tt_install_traefik_cert $VMID $IP"; return 0; }; tt_install_traefik_cert "$VMID" "$IP"; }
+
+q_verify_stack() {
+  if is_dry; then return 0; fi
+  local ps svc ok=1
+  ps=$(at_ssh 'cd /opt/hola && docker compose ps --format "{{.Service}} {{.State}}"') || { Q_REASON="docker compose ps failed on the VM"; return 1; }
+  for svc in traefik server web; do
+    if grep -qiE "^$svc .*(running|up)" <<<"$ps"; then :; else Q_REASON="$svc not running"; ok=0; fi
+  done
+  [[ "$ok" == 1 ]] || return 1
+  q_wait_http "$DASHBOARD_URL" '^(200|30[0-9])$' "$HTTP_TIMEOUT"
+}
+q_authentik_ready() {
+  if is_dry; then return 0; fi
+  q_wait_http "$AUTH_URL" '^(200|30[0-9])$' "$AUTHENTIK_TIMEOUT" || return 1
+  local deadline streak=0
+  deadline=$(( $(date +%s) + DEPLOY_READY_TIMEOUT ))
+  while :; do
+    if at_ssh 'cd /opt/hola && docker compose exec -T server bun -e "process.exit(Bun.spawnSync([\"docker\",\"compose\",\"version\"]).success?0:1)"' >/dev/null; then
+      streak=$(( streak + 1 )); (( streak >= 3 )) && return 0
+    else streak=0; fi
+    if [[ $(date +%s) -ge $deadline ]]; then Q_REASON="server not deploy-ready in ${DEPLOY_READY_TIMEOUT}s"; return 1; fi
+    sleep "${QUALIFY_POLL_SECS:-3}"
+  done
+}
+# trusted-tls: PASS only when a test CA exists AND the auth host verifies against it.
+q_trusted_tls() {
+  if is_dry; then Q_REASON="dry run: simulated"; return 0; fi
+  if ! tt_enabled; then Q_REASON="test CA not configured"; return 77; fi
+  if tt_wait_trusted "$AUTH_URL/-/health/live/"; then Q_TRUSTED_OK=1; Q_REASON="auth host verifies against the test CA"; return 0; fi
+  Q_REASON="TLS to $AUTH_URL does not verify against the test CA"; return 1
+}
+# q_trusted_case <list> <fatal> — like q_case but rc 77 is a critical SKIP, not a FAIL.
+q_trusted_case() {
+  local list=$1 rc=0 t0=$SECONDS
+  [[ "$Q_ABORTED" == 1 ]] && return 1
+  Q_REASON=""; q_trusted_tls || rc=$?
+  if (( rc == 77 )); then
+    if [[ "$Q_QUIET" == 1 ]]; then [[ -n "$Q_QFAIL" ]] || Q_QFAIL="trusted-tls: $Q_REASON"; else q_skip trusted-tls 1 "$Q_REASON"; fi
+    return 0
+  fi
+  if (( rc == 0 )); then
+    [[ "$Q_QUIET" == 1 ]] || { qr_case trusted-tls 1 PASS "${Q_REASON:-ok}" $(( SECONDS - t0 )); q_log_case PASS trusted-tls 1 "$Q_REASON"; }
+    return 0
+  fi
+  [[ "$Q_QUIET" == 1 ]] && { [[ -n "$Q_QFAIL" ]] || Q_QFAIL="trusted-tls: $Q_REASON"; return 1; }
+  qr_case trusted-tls 1 FAIL "$Q_REASON" $(( SECONDS - t0 )); q_log_case FAIL trusted-tls 1 "$Q_REASON"
+  return 1
+}
+
+# --- fresh-phase steps ---------------------------------------------------------------
+q_browser_login() {
+  if is_dry; then log "DRY_RUN: vm-web-check --url $DASHBOARD_URL --vmid $VMID"; return 0; fi
+  mkdir -p "$LOG_DIR/fresh/web"
+  "$BIN_DIR/vm-web-check" --url "$DASHBOARD_URL" --key "$API_KEY" --vmid "$VMID" --out "$LOG_DIR/fresh/web" \
+    > "$LOG_DIR/fresh/web/vm-web-check.log" 2>&1 \
+    || { Q_REASON="vm-web-check could not sign in to the dashboard (logs/vm-qualify/fresh/web/)"; return 1; }
+}
+q_catalog_browse() {
+  if is_dry; then return 0; fi
+  local out; out=$(at_cli catalog --json 2>"$LOG_DIR/$1/catalog.err") || { Q_REASON="hola catalog failed"; return 1; }
+  echo "$out" > "$LOG_DIR/$1/catalog.json"
+  grep -q "\"$APP\"" <<<"$out" || { Q_REASON="catalog does not list $APP"; return 1; }
+}
+q_install() {
+  if is_dry; then AT_DEPLOY_ID="dry-dep"; AT_APP_URL="https://$APP.$DOMAIN_BASE"; return 0; fi
+  mkdir -p "$LOG_DIR/$1"
+  local rc=0; at_install "$APP" "$LOG_DIR/$1" || rc=$?
+  (( rc == 0 )) || { Q_REASON="install of $APP ${AT_SKIP_REASON:-failed} (logs/vm-qualify/$1/)"; return 1; }
+}
+q_reach() { is_dry && return 0; at_verify_up "$APP" "$LOG_DIR/$1" || { Q_REASON="$APP did not come up (logs/vm-qualify/$1/)"; return 1; }; }
+q_stop() { is_dry && return 0; at_stop "$APP" "$LOG_DIR/$1" || { Q_REASON="stop did not leave running"; return 1; }; }
+# `hola start` does not exist in the CLI: start is the deployment-actions API.
+q_start() {
+  if is_dry; then return 0; fi
+  local resp code deadline st
+  resp=$(curl $(tt_curl_tls) -sS --max-time 30 -X POST -H "Authorization: Bearer $API_KEY" \
+    -H 'Content-Type: application/json' -d '{"action":"start"}' -w '\n%{http_code}' \
+    "$DASHBOARD_URL/api/deployments/$AT_DEPLOY_ID/actions" 2>/dev/null) || { Q_REASON="start request failed"; return 1; }
+  code=${resp##*$'\n'}
+  [[ "$code" =~ ^2 ]] || { Q_REASON="start action answered HTTP $code"; return 1; }
+  deadline=$(( $(date +%s) + ACTION_TIMEOUT ))
+  while :; do
+    st=$(at_deploy_status "$AT_DEPLOY_ID")
+    [[ "$st" == "running" ]] && break
+    if [[ $(date +%s) -ge $deadline ]]; then Q_REASON="deployment is '${st:-missing}' ${ACTION_TIMEOUT}s after start"; return 1; fi
+    sleep "${QUALIFY_POLL_SECS:-3}"
+  done
+  at_wait_http "$AT_APP_URL" "$AT_HEALTHY_HTTP" "$HTTP_TIMEOUT" || { Q_REASON="app not reachable after start"; return 1; }
+}
+q_restart() { is_dry && return 0; at_restart "$APP" "$LOG_DIR/$1" || { Q_REASON="restart did not return to running"; return 1; }; }
+q_stack_restart() {
+  if is_dry; then return 0; fi
+  at_ssh 'cd /opt/hola && docker compose restart' > "$LOG_DIR/$1/stack-restart.log" 2>&1 || { Q_REASON="docker compose restart failed"; return 1; }
+  q_verify_stack || return 1
+  q_authentik_ready
+}
+q_uninstall() { is_dry && return 0; at_uninstall "$APP" "$LOG_DIR/$1" || { Q_REASON="uninstall left containers behind"; return 1; }; }
+
+# --- teardown (recorded, never affects the verdict) ----------------------------------
+q_teardown_phase() {
+  if is_dry || [[ "$Q_VM_OPEN" != 1 ]]; then qr_teardown none "${Q_TEARDOWN_NOTE:-no VM was created}"; return 0; fi
+  Q_VM_OPEN=0
+  remove_ssh_config "$VMID" 2>/dev/null || true
+  if [[ "$Q_PHASE_FAILED" == 1 && "$KEEP_ON_FAIL" == 1 ]]; then
+    if "$BIN_DIR/vm-snapshot" --vmid "$VMID" --name "qualify-fail-$(date -u +%Y%m%d-%H%M%S)" --desc "preserved by vm-qualify on failure" >/dev/null 2>&1; then
+      qr_teardown snapshotted "VM $VMID kept and snapshotted (--keep-on-fail)"
+    else
+      qr_teardown kept "VM $VMID kept; snapshot failed"
+    fi
+    return 0
+  fi
+  if FORCE=1 "$BIN_DIR/vm-destroy" --vmid "$VMID" >/dev/null 2>&1; then qr_teardown destroyed "VM $VMID destroyed"
+  else qr_teardown failed "VM $VMID could not be destroyed; remove it with bin/vm-destroy --vmid $VMID --yes"; warn "teardown failed for VM $VMID"; fi
+}
+
+q_reset_vm() { VMID=""; ALIAS=""; IP=""; DOMAIN_BASE=""; DASHBOARD_URL=""; AUTH_URL=""; API_KEY=""; Q_ABORTED=0; Q_PHASE_FAILED=0; AT_DEPLOY_ID=""; AT_APP_URL=""; }
+
+# --- the fresh phase -------------------------------------------------------------------
+run_fresh_phase() {
+  log "── phase: fresh (candidate $CANDIDATE)"
+  q_reset_vm; qr_phase fresh ""
+  mkdir -p "$LOG_DIR/fresh"
+  q_case FRESH_CASES create 1 1 q_create || true
+  q_case FRESH_CASES ssh 1 1 q_wait_ssh || true
+  q_case FRESH_CASES bootstrap 1 1 q_fresh_bootstrap || true
+  [[ "$Q_ABORTED" == 1 ]] || { q_trust_traefik || true; }
+  q_case FRESH_CASES stack-health 1 1 q_verify_stack || true
+  q_case FRESH_CASES authentik-ready 1 1 q_authentik_ready || true
+  q_trusted_case FRESH_CASES || true
+  q_case FRESH_CASES browser-login 1 0 q_browser_login || true
+  q_case FRESH_CASES catalog-browse 1 0 q_catalog_browse fresh || true
+  q_case FRESH_CASES install 1 1 q_install fresh || true
+  q_case FRESH_CASES reach 1 0 q_reach fresh || true
+  q_case FRESH_CASES stop 1 0 q_stop fresh || true
+  q_case FRESH_CASES start 1 0 q_start || true
+  q_case FRESH_CASES restart 1 0 q_restart fresh || true
+  q_case FRESH_CASES stack-restart 1 0 q_stack_restart fresh || true
+  q_case FRESH_CASES post-stack-restart-reach 1 0 q_reach fresh || true
+  q_case FRESH_CASES uninstall 1 0 q_uninstall fresh || true
+  q_phase_failed_check
+  q_teardown_phase
+}
+# Record the VM id in the open phase once it exists (qr_phase is called before create).
+q_set_vmid() {
+  local f; f=$(_qr_phase_file)
+  jq --arg v "$VMID" '.vmid = $v' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+q_fresh_bootstrap() {
+  q_render_env || { Q_REASON="env render failed"; return 1; }
+  q_trust_runtime || { Q_REASON="trusted-TLS runtime shim failed"; return 1; }
+  q_bootstrap_candidate fresh
+}
+q_phase_failed_check() {
+  local f; f=$(_qr_phase_file)
+  if [[ "$(jq '[.cases[] | select(.result != "PASS")] | length' "$f")" != 0 ]]; then Q_PHASE_FAILED=1; fi
+}
+
+# --- the update phase ----------------------------------------------------------------
+UP_SENTINEL_SHA=""; UP_SENTINEL_FILE=""; UP_REG_EMAIL=""; UP_REG_BODY=""; UP_ENV_BEFORE=""; UP_ACME_SHA=""; UP_ACME_MODE=""; UP_DEP_ID=""
+
+q_from_cli_bin() {
+  local arch bin url
+  if [[ -n "${QUALIFY_FROM_CLI_BIN:-}" ]]; then printf '%s' "$QUALIFY_FROM_CLI_BIN"; return 0; fi
+  case "$(uname -m)" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) Q_REASON="unsupported host arch $(uname -m)"; return 1 ;; esac
+  mkdir -p "$LOG_DIR/bin"; bin="$LOG_DIR/bin/hola-linux-$arch-$FROM_TAG"
+  url="https://github.com/try-hola/hola/releases/download/$FROM_TAG/hola-linux-$arch"
+  if [[ ! -x "$bin" ]]; then
+    curl -fsSL --max-time 300 -o "$bin.part" "$url" && mv "$bin.part" "$bin" && chmod +x "$bin" \
+      || { rm -f "$bin.part"; Q_REASON="could not download the $FROM_TAG CLI from the release"; return 1; }
+  fi
+  printf '%s' "$bin"
+}
+# Bootstrap the previous release with ITS OWN CLI binary. argv accepted by cli-v0.10.0
+# (packages/cli/src/index.ts at that tag): bootstrap --host <alias> --env-file <env> --ref <tag>.
+q_from_bootstrap() {
+  if is_dry; then log "DRY_RUN: $FROM_TAG bootstrap --host $ALIAS --env-file $HOLA_ENV_OUT --ref $FROM_TAG"; return 0; fi
+  # q_from_cli_bin runs in a subshell, so its Q_REASON does not survive: name the failure here.
+  local bin; bin=$(q_from_cli_bin) || { Q_REASON="could not obtain the $FROM_TAG CLI binary (download or unsupported host arch)"; return 1; }
+  q_create || return 1
+  q_wait_ssh || return 1
+  q_render_env || { Q_REASON="env render failed"; return 1; }
+  q_trust_runtime || { Q_REASON="trusted-TLS runtime shim failed"; return 1; }
+  q_bootstrap_with "$LOG_DIR/$UPD_DIR/bootstrap-from.log" "$FROM_TAG" env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 "$bin" || return 1
+  q_trust_traefik || { Q_REASON="trusted-TLS Traefik certificate failed"; return 1; }
+  q_verify_stack || return 1
+  q_authentik_ready
+}
+q_from_install() { q_install "$UPD_DIR"; }
+q_apps_root() {
+  local r; r=$(at_ssh "grep -E '^HOLA_APPS_BIND_ROOT=' /opt/hola/.env | cut -d= -f2-" | tr -d '\r\n' || true)
+  printf '%s' "${r:-/srv/hola/apps}"
+}
+q_rand() { (openssl rand -hex "${1:-12}" 2>/dev/null) || echo "q$RANDOM$RANDOM$RANDOM$RANDOM"; }
+q_register_body() {
+  jq -nc --arg e "$1" --arg h "$2" '{email:$e, masterPasswordHash:$h, masterPasswordHint:null, name:"qualify", kdf:0, kdfIterations:600000, key:"2.qualify|qualify|qualify", keys:{publicKey:"qualify", encryptedPrivateKey:"2.qualify|qualify|qualify"}}'
+}
+# q_register <body> — prints "<http-code> <body-text>" for POST /identity/accounts/register.
+q_register() {
+  local resp
+  resp=$(curl $(tt_curl_tls) -sS --max-time 30 -X POST -H 'Content-Type: application/json' -d "$1" -w '\n%{http_code}' \
+    "$AT_APP_URL/identity/accounts/register" 2>/dev/null) || { echo "000 request failed"; return 0; }
+  printf '%s %s\n' "${resp##*$'\n'}" "$(head -c 300 <<<"${resp%$'\n'*}" | tr '\n' ' ')"
+}
+q_capture_state() { # q_capture_state <env-out> -> sets UP_ACME_SHA / UP_ACME_MODE
+  at_ssh 'cat /opt/hola/.env' > "$1" || return 1
+  UP_ACME_SHA=$(at_ssh 'sha256sum /opt/hola/traefik/acme/acme.json' | awk '{print $1}' | head -1 || true)
+  UP_ACME_MODE=$(at_ssh 'stat -c %a /opt/hola/traefik/acme/acme.json' | tr -d '\r\n ' || true)
+}
+q_seed_sentinels() {
+  if is_dry; then return 0; fi
+  local root rnd
+  root=$(q_apps_root); rnd=$(q_rand 16)
+  UP_SENTINEL_FILE="$root/$AT_DEPLOY_ID/.hola-qualify-sentinel"
+  at_ssh "S=; [ \"\$(id -u)\" = 0 ] || S='sudo -n'; \$S mkdir -p '$root/$AT_DEPLOY_ID' && printf %s '$rnd' | \$S tee '$UP_SENTINEL_FILE' >/dev/null" \
+    || { Q_REASON="could not write the data-root sentinel"; return 1; }
+  UP_SENTINEL_SHA=$(at_ssh "\$(id -u | grep -qx 0 || echo 'sudo -n') sha256sum '$UP_SENTINEL_FILE'" | awk '{print $1}' | head -1 || true)
+  [[ -n "$UP_SENTINEL_SHA" ]] || { Q_REASON="could not hash the data-root sentinel"; return 1; }
+  if [[ "$APP" == "vaultwarden" ]]; then
+    UP_REG_EMAIL="qualify-$(q_rand 5)@example.com"
+    UP_REG_BODY=$(q_register_body "$UP_REG_EMAIL" "$(q_rand 32)")
+    local out; out=$(q_register "$UP_REG_BODY")
+    [[ "${out%% *}" =~ ^2 ]] || { Q_REASON="vaultwarden registration answered HTTP ${out%% *}"; return 1; }
+  fi
+  q_capture_state "$LOG_DIR/$UPD_DIR/env.before" || { Q_REASON="could not read /opt/hola/.env"; return 1; }
+  chmod 600 "$LOG_DIR/$UPD_DIR/env.before"
+  UP_DEP_ID=$AT_DEPLOY_ID
+}
+q_update() {
+  if is_dry; then log "DRY_RUN: hola update --host $ALIAS --ref $CANDIDATE --no-self-update --keep-auth-mode $(q_cand_extra)"; return 0; fi
+  # shellcheck disable=SC2046 # q_cand_extra is one flag or nothing
+  timeout "$BOOTSTRAP_TIMEOUT" env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 \
+    bun --cwd "$ROOT_DIR/packages/cli" src/index.ts update --host "$ALIAS" --ref "$CANDIDATE" --no-self-update --keep-auth-mode $(q_cand_extra) \
+    > "$LOG_DIR/$UPD_DIR/update.log" 2>&1 || { Q_REASON="hola update --ref $CANDIDATE failed (see logs/vm-qualify/$UPD_DIR/update.log)"; return 1; }
+}
+# q_ensure_secret_keys < install.sh — the keys the installer fills via ensure_secret, one
+# per line, sorted. Only real calls count: not the function definition, not a comment.
+q_ensure_secret_keys() {
+  awk '{ sub(/^[ \t]+/, "") } /^ensure_secret[ \t]+[A-Za-z_][A-Za-z0-9_]*([ \t;]|$)/ { k = $2; sub(/;.*/, "", k); print k }' | sort -u
+}
+# q_installer_keys — sets Q_ENSURE_KEYS (space-separated) and Q_ENSURE_FROM from INSTALL_SH
+# at the candidate tag when this clone has it, else from the working tree (the harness's own
+# checkout). Fails when neither yields a key, so the exemption is never silently empty.
+Q_ENSURE_KEYS=""; Q_ENSURE_FROM=""
+q_installer_keys() {
+  local text=""
+  Q_ENSURE_KEYS=""; Q_ENSURE_FROM=""
+  if [[ -n "${CANDIDATE:-}" ]] && text=$(git -C "$ROOT_DIR" show "refs/tags/$CANDIDATE:$INSTALL_SH" 2>/dev/null) && [[ -n "$text" ]]; then
+    Q_ENSURE_FROM="$INSTALL_SH at $CANDIDATE"
+  elif [[ -r "$ROOT_DIR/$INSTALL_SH" ]]; then
+    text=$(<"$ROOT_DIR/$INSTALL_SH"); Q_ENSURE_FROM="$INSTALL_SH (working tree)"
+  else
+    return 1
+  fi
+  Q_ENSURE_KEYS=$(q_ensure_secret_keys <<<"$text" | paste -sd' ' -)
+  [[ -n "$Q_ENSURE_KEYS" ]]
+}
+# q_env_diff <before> <after> [ensure-secret-keys] — prints one line per VIOLATION (key name
+# only, never a value). The optional third argument is the space-separated ensure_secret key
+# list; without it the list is derived from the installer (q_installer_keys).
+# Every pre-existing key must keep its value, except (FR-017a):
+#   * a blank value the installer filled, for a key install.sh fills via ensure_secret;
+#   * an installer-managed key, which may change only to its installer-computed value and
+#     is never removed: HOLA_AUTHENTIK_PUBLIC_URL is https://<HOLA_AUTHENTIK_DOMAIN>
+#     (install.sh's default domain auth.local.hola), COMPOSE_PROFILES keeps every profile it
+#     had (bar authentik-ldap, which install.sh stages out until its token exists), and
+#     COMPOSE_FILE is the candidate's own overlay set, so only its presence is checked.
+q_env_diff() {
+  local managed ensure; managed=" ${ENV_INSTALLER_MANAGED[*]} "
+  if (( $# >= 3 )); then ensure=$3; else q_installer_keys || true; ensure=$Q_ENSURE_KEYS; fi
+  ensure=" $ensure "
+  awk -v managed="$managed" -v ensure="$ensure" '
+    function parse(line,   k) { sub(/\r$/, "", line); if (line !~ /^[A-Za-z_][A-Za-z0-9_]*=/) return ""; k = line; sub(/=.*/, "", k); return k }
+    function trim(s) { gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", s); return s }
+    FILENAME == ARGV[1] { k = parse($0); if (k != "") { v = $0; sub(/^[^=]*=/, "", v); b[k] = v } next }
+    { k = parse($0); if (k != "") { v = $0; sub(/^[^=]*=/, "", v); sub(/\r$/, "", v); a[k] = v } }
+    END {
+      for (k in b) {
+        bv = b[k]; sub(/\r$/, "", bv)
+        if (!(k in a)) { print k " removed"; continue }
+        if (index(managed, " " k " ")) {
+          if (k == "HOLA_AUTHENTIK_PUBLIC_URL") {
+            d = trim(a["HOLA_AUTHENTIK_DOMAIN"]); if (d == "") d = "auth.local.hola"
+            if (trim(a[k]) != "https://" d) print k " changed"
+          } else if (k == "COMPOSE_PROFILES") {
+            split("", have); n = split(trim(a[k]), ap, ","); for (i = 1; i <= n; i++) have[trim(ap[i])] = 1
+            n = split(trim(bv), bp, ",")
+            for (i = 1; i <= n; i++) { p = trim(bp[i]); if (p != "" && p != "authentik-ldap" && !(p in have)) { print k " changed"; break } }
+          }
+          continue
+        }
+        if (a[k] == bv) continue
+        if (bv == "" && index(ensure, " " k " ")) continue
+        print k " changed"
+      }
+    }' "$1" "$2" | sort
+}
+q_post_update_health() { q_verify_stack && q_authentik_ready; }
+q_data_preserved() {
+  if is_dry; then return 0; fi
+  local now; now=$(at_ssh "\$(id -u | grep -qx 0 || echo 'sudo -n') sha256sum '$UP_SENTINEL_FILE'" | awk '{print $1}' | head -1 || true)
+  [[ "$now" == "$UP_SENTINEL_SHA" ]] || { Q_REASON="data-root sentinel missing or changed after update"; return 1; }
+  if [[ "$APP" == "vaultwarden" ]]; then
+    local out; out=$(q_register "$UP_REG_BODY")
+    # A database that survived refuses the duplicate; a fresh one would accept it (2xx).
+    [[ "${out%% *}" =~ ^4 && "$out" =~ [Aa]lready ]] \
+      || { Q_REASON="vaultwarden account did not survive the update (re-registration answered HTTP ${out%% *})"; return 1; }
+  fi
+}
+q_env_preserved() {
+  if is_dry; then return 0; fi
+  local after="$LOG_DIR/$UPD_DIR/env.after" bad
+  at_ssh 'cat /opt/hola/.env' > "$after" || { Q_REASON="could not read /opt/hola/.env after update"; return 1; }
+  chmod 600 "$after"
+  q_installer_keys || { Q_REASON="could not derive the ensure_secret keys from $INSTALL_SH"; return 1; }
+  bad=$(q_env_diff "$LOG_DIR/$UPD_DIR/env.before" "$after" "$Q_ENSURE_KEYS" | paste -sd, - || true)
+  [[ -z "$bad" ]] || { Q_REASON="operator values changed by the update: $bad"; return 1; }
+  Q_REASON="every pre-existing key kept (blank fills allowed only for ensure_secret keys in $Q_ENSURE_FROM)"
+}
+q_acme_preserved() {
+  if is_dry; then return 0; fi
+  [[ -n "$UP_ACME_SHA" ]] || { Q_REASON="acme.json absent before the update; nothing to verify"; return 1; }
+  local sha mode
+  sha=$(at_ssh 'sha256sum /opt/hola/traefik/acme/acme.json' | awk '{print $1}' | head -1 || true)
+  mode=$(at_ssh 'stat -c %a /opt/hola/traefik/acme/acme.json' | tr -d '\r\n ' || true)
+  [[ "$sha" == "$UP_ACME_SHA" ]] || { Q_REASON="acme.json checksum changed across the update"; return 1; }
+  [[ "$mode" == "600" ]] || { Q_REASON="acme.json mode is ${mode:-unknown}, expected 600"; return 1; }
+}
+q_deployment_preserved() {
+  if is_dry; then return 0; fi
+  local st; st=$(at_deploy_status "$UP_DEP_ID")
+  [[ "$st" == "running" ]] || { Q_REASON="deployment $UP_DEP_ID is '${st:-missing}' after the update (expected running)"; return 1; }
+}
+
+# run_update_flow <from-tag> <dir> — shared by the real phase and the prerelease rollup.
+UPD_DIR="update"; FROM_TAG=""
+run_update_flow() {
+  FROM_TAG=$1; UPD_DIR=$2
+  q_reset_vm; mkdir -p "$LOG_DIR/$UPD_DIR"
+  q_case UPDATE_CASES from-bootstrap 1 1 q_from_bootstrap || true
+  [[ "$Q_ABORTED" == 1 ]] || q_trusted_case UPDATE_CASES || true
+  q_case UPDATE_CASES from-install 1 1 q_from_install || true
+  q_case UPDATE_CASES seed-sentinels 1 1 q_seed_sentinels || true
+  q_case UPDATE_CASES update 1 1 q_update || true
+  q_case UPDATE_CASES post-update-health 1 0 q_post_update_health || true
+  q_case UPDATE_CASES post-update-reach 1 0 q_reach "$UPD_DIR" || true
+  q_case UPDATE_CASES data-preserved 1 0 q_data_preserved || true
+  q_case UPDATE_CASES env-preserved 1 0 q_env_preserved || true
+  q_case UPDATE_CASES acme-preserved 1 0 q_acme_preserved || true
+  q_case UPDATE_CASES deployment-preserved 1 0 q_deployment_preserved || true
+}
+run_update_phase() {
+  log "── phase: update ($FROM_REF -> $CANDIDATE)"
+  qr_phase update ""
+  run_update_flow "$FROM_REF" update
+  q_phase_failed_check
+  q_teardown_phase
+  if [[ "$ALSO_PRE" == 1 ]]; then run_prerelease_phase; fi
+}
+# Non-critical: the same flow from the latest prerelease tag, rolled up to ONE case.
+run_prerelease_phase() {
+  local pre=$PRERELEASE_FROM
+  if [[ -z "$pre" ]]; then
+    pre=$(git -C "$ROOT_DIR" tag --list 'cli-v*-rc*' --sort=-v:refname 2>/dev/null | grep -vx "$CANDIDATE" | head -1 || true)
+  fi
+  qr_phase update ""
+  if [[ -z "$pre" ]]; then q_skip update-from-prerelease 0 "no prerelease tag older than the candidate"; qr_teardown none "no VM was created"; return 0; fi
+  log "── phase: update from prerelease ($pre -> $CANDIDATE), non-critical"
+  Q_QUIET=1; Q_QFAIL=""
+  run_update_flow "$pre" update-prerelease
+  Q_QUIET=0
+  if [[ -z "$Q_QFAIL" && "$Q_ABORTED" != 1 ]]; then qr_case update-from-prerelease 0 PASS "updated from $pre" 0; q_log_case PASS update-from-prerelease 0 ""
+  else qr_case update-from-prerelease 0 FAIL "from $pre: ${Q_QFAIL:-aborted}" 0; q_log_case FAIL update-from-prerelease 0 "${Q_QFAIL:-aborted}"; Q_PHASE_FAILED=1; fi
+  Q_ABORTED=0
+  q_teardown_phase
+}
+
+# --- blockers (exit 3: checked before any VM exists) -------------------------------------
+# q_block <reason> — write the blocked report and the verdict line. The caller returns 3.
+q_block() {
+  err "blocked: $1 — nothing ran"
+  qr_blocked "$1" >/dev/null
+  echo "VERDICT: NOT QUALIFIED (blocked: $1)"
+  Q_FINISHED=1
+}
+# q_tls_blocker — prints a reason when trusted TLS was explicitly requested (VM_TRUSTED_TLS=1,
+# from the environment or mcp.env) but tt_enabled is false because the test CA is absent.
+# Unset VM_TRUSTED_TLS keeps the default (trusted when the CA exists, a critical
+# `trusted-tls` SKIP otherwise); VM_TRUSTED_TLS=0 forces untrusted.
+q_tls_blocker() {
+  [[ "${VM_TRUSTED_TLS:-}" == 1 ]] || return 0
+  tt_enabled && return 0
+  printf 'trusted TLS requested (VM_TRUSTED_TLS=1) but no test CA at %s/ca.pem (run bin/vm-test-ca init)' "$CA_DIR"
+}
+# q_tag_blocker — prints a reason unless origin has refs/tags/<candidate>. Asks the REMOTE,
+# so a clone without local tags is not blocked; an unreachable origin is a block, not a pass.
+q_tag_blocker() {
+  local ref="refs/tags/$CANDIDATE" out rc=0
+  out=$(GIT_TERMINAL_PROMPT=0 timeout "${QUALIFY_LS_REMOTE_TIMEOUT:-60}" \
+    git -C "$ROOT_DIR" ls-remote --tags --exit-code origin "$ref" 2>/dev/null) || rc=$?
+  if (( rc == 0 || rc == 2 )); then
+    awk -v r="$ref" '$2 == r { f = 1 } END { exit !f }' <<<"$out" && return 0
+    printf 'candidate tag %s does not exist on origin' "$CANDIDATE"; return 0
+  fi
+  printf 'could not verify candidate tag %s against origin (git ls-remote exit %s)' "$CANDIDATE" "$rc"
+}
+
+# --- main ------------------------------------------------------------------------------
+# An unfinished run (a signal, or a step that crashed the shell, e.g. an unbound variable)
+# tears its VM down AND still writes a report — one that can only be NOT QUALIFIED: the
+# cases it never reached were never recorded, so the cases it did record must not be read
+# as the whole run.
+q_on_exit() {
+  local rc=$?
+  [[ "$Q_FINISHED" != 1 && -n "${QR_FILE:-}" ]] || return "$rc"
+  Q_FINISHED=1
+  if [[ "$Q_VM_OPEN" == 1 ]]; then
+    warn "interrupted — tearing down VM $VMID"
+    Q_VM_OPEN=0
+    if FORCE=1 "$BIN_DIR/vm-destroy" --vmid "$VMID" >/dev/null 2>&1; then
+      qr_teardown destroyed "VM $VMID destroyed after the run was interrupted" 2>/dev/null || true
+    else
+      qr_teardown failed "VM $VMID could not be destroyed; remove it with bin/vm-destroy --vmid $VMID --yes" 2>/dev/null || true
+      warn "teardown failed for VM $VMID — destroy it manually."
+    fi
+  fi
+  if (( QR_PHASE_N > 0 )); then
+    qr_case harness-interrupted 1 FAIL "the run was interrupted (exit $rc) before every case ran" 0 2>/dev/null || true
+  fi
+  q_finish_and_scrub 2>/dev/null || true
+  warn "interrupted run: report written as NOT QUALIFIED ($REPORT)"
+  return "$rc"
+}
+
+qualify_main() {
+  local rc=0
+  parse_args "$@" || rc=$?
+  if (( rc == 9 )); then return 0; fi
+  (( rc == 0 )) || return "$rc"
+  LOG_DIR="${QUALIFY_LOG_DIR:-$ROOT_DIR/logs/vm-qualify}"
+  HOLA_ENV_OUT="${QUALIFY_ENV_OUT:-$ROOT_DIR/.devcontainer/hola-qualify.env}"   # gitignored (hola-*.env)
+  [[ -n "$REPORT" ]] || REPORT="$LOG_DIR/report.json"
+  mkdir -p "$LOG_DIR"
+  load_env
+  qr_init "$REPORT" "$CANDIDATE" "$( [[ "$PHASE" != fresh ]] && echo "$FROM_REF" || true )"
+  QR_CANDIDATE_SHA=$(git -C "$ROOT_DIR" rev-parse --verify --quiet "$CANDIDATE^{commit}" 2>/dev/null || true)
+  QR_TEMPLATE_ID="${VM_TEMPLATE_ID:-unknown}"
+  Q_FINISHED=0; Q_VM_OPEN=0; Q_TRUSTED_OK=0
+  if is_dry; then QR_TEMPLATE_ID="dry-run"; fi
+  # Prerequisites: a missing one is a BLOCKER (exit 3), never a pass.
+  if ! is_dry; then
+    local v missing=()
+    for v in PROXMOX_API_URL PROXMOX_NODE PROXMOX_TOKEN_ID PROXMOX_TOKEN_SECRET VM_TEMPLATE_ID; do [[ -n "${!v:-}" ]] || missing+=("$v"); done
+    if (( ${#missing[@]} )); then
+      err "blocked: missing ${missing[*]} — nothing ran"
+      qr_blocked "missing required configuration: ${missing[*]}" >/dev/null
+      echo "VERDICT: NOT QUALIFIED (blocked: missing ${missing[*]})"
+      Q_FINISHED=1; return 3
+    fi
+    [[ -n "${PROXMOX_TOKEN_SECRET:-}" ]] && qr_add_secret PROXMOX_TOKEN_SECRET "$PROXMOX_TOKEN_SECRET"
+    local why
+    why=$(q_tls_blocker); [[ -z "$why" ]] || { q_block "$why"; return 3; }
+    why=$(q_tag_blocker); [[ -z "$why" ]] || { q_block "$why"; return 3; }
+  fi
+  trap q_on_exit EXIT
+  tt_mode_line >&2 || true
+  [[ "$PHASE" == fresh || "$PHASE" == all ]] && run_fresh_phase
+  [[ "$PHASE" == update || "$PHASE" == all ]] && run_update_phase
+  [[ "$Q_TRUSTED_OK" == 1 ]] && QR_TRUSTED_TLS=1 || QR_TRUSTED_TLS=0
+  export QR_TRUSTED_TLS
+  Q_FINISHED=1
+  q_finish_and_scrub
+  cat "$LOG_DIR/.verdict"
+  [[ "$(qr_verdict "$REPORT")" == "QUALIFIED" ]]
+}
+
+# q_finish_and_scrub — write the report, then redact every kept log. The VM's own .env
+# snapshots (env.before / env.after) are secret SOURCES as well as files to scrub: their
+# AUTHENTIK_* and TRAEFIK_DASHBOARD_PASSWORD values are generated on the VM, so nothing
+# else tells qr_scrub what they are (FR-022).
+q_finish_and_scrub() {
+  local snapshots logfiles
+  snapshots=$(find "$LOG_DIR" -type f -name 'env.*' 2>/dev/null | tr '\n' ' ' || true)
+  QR_SECRET_FILES="$HOLA_ENV_OUT $snapshots"
+  qr_finish > "$LOG_DIR/.verdict" 2>&1 || true
+  logfiles=$(find "$LOG_DIR" -type f \( -name '*.log' -o -name '*.err' -o -name '*.json' -o -name 'env.*' \) ! -name 'report.json' 2>/dev/null || true)
+  # shellcheck disable=SC2086
+  [[ -z "$logfiles" ]] || qr_scrub $logfiles
+}
+
+# Sourced (by the selftest): define everything, run nothing.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+main_rc=0
+qualify_main "$@" || main_rc=$?
+case "$main_rc" in 0) exit 0 ;; 3) exit 3 ;; 2) exit 2 ;; *) exit 1 ;; esac

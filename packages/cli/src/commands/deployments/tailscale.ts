@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { HolaSdk } from '@hola/sdk';
-import { tailscaleExposureOf } from '@hola/shared';
+import { tailscaleExposureOf, TAILSCALE_INGRESS_EXPERIMENTAL_NOTE } from '@hola/shared';
 import type {
   DisableTailscaleIngressResponse,
   GetDeploymentResponse,
@@ -13,6 +13,7 @@ import type {
 
 import { watchJob, reportDeployError, DeployAbort } from '../../lib/deploy-flow';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
+import { reportJobFailure } from '../../lib/job-failure';
 import { clackPrompter, PromptCancelled, type Prompter } from '../../install/prompter';
 
 /**
@@ -186,6 +187,7 @@ export async function runTailscaleShow(
       console.log(JSON.stringify(res, null, 2));
     } else {
       const { setting, status } = res;
+      out(TAILSCALE_INGRESS_EXPERIMENTAL_NOTE);
       if (!setting) {
         out('Private Tailscale ingress: off');
         out(`Enable it with: hola tailscale enable ${deploymentId} --service svc:<name> --tag ${res.defaults.tag} --auth-key-file <path>`);
@@ -237,6 +239,7 @@ export async function runTailscaleEnable(
           'Re-run with --ack-tailscale-only to confirm. (The private address must already be connected: enable with --exposure both first.)',
       );
     }
+    if (!opts.json) out(TAILSCALE_INGRESS_EXPERIMENTAL_NOTE);
     const backend = opts.backend ? parseBackend(opts.backend) : undefined;
     const listenPort = intOpt('--port', opts.port);
 
@@ -333,8 +336,9 @@ export async function runTailscaleDisable(
 
     const res = (await sdk.deployments.tailscaleIngress.disable(deploymentId)) as DisableTailscaleIngressResponse;
     const status = await followJob(sdk, res.jobId, opts);
+    const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
     if (opts.json) {
-      console.log(JSON.stringify({ ...res, ...(status ? { status } : {}) }, null, 2));
+      console.log(JSON.stringify({ ...res, ...(status ? { status } : {}), ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
     } else {
       if (res.removal?.message) out(res.removal.message);
       out(status ? `Done (${status}).` : 'Done.');
@@ -355,8 +359,9 @@ async function applySetting(
 ): Promise<SetTailscaleIngressResponse> {
   const res = (await sdk.deployments.tailscaleIngress.set(deploymentId, body)) as SetTailscaleIngressResponse;
   const status = await followJob(sdk, res.jobId, opts);
+  const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
   if (opts.json) {
-    console.log(JSON.stringify({ ...res, ...(status ? { status } : {}) }, null, 2));
+    console.log(JSON.stringify({ ...res, ...(status ? { status } : {}), ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
   } else {
     for (const w of res.warnings ?? []) out(`Warning: ${w}`);
     out(status ? `Done (${status}).` : 'Done.');

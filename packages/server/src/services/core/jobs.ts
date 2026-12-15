@@ -88,6 +88,67 @@ export class DeploymentLocks {
       this.release(key);
     }
   }
+
+  /**
+   * Acquire `key` waiting at most `waitMs` (spec 014, FR-010/FR-012). `0` never
+   * waits. On timeout the waiter is REMOVED from the FIFO before resolving
+   * `false`, so a later `release` can never hand the key to a caller that has
+   * already given up — that would leak the lock for good.
+   */
+  acquireWithin(key: string, waitMs: number): Promise<boolean> {
+    if (this.tryAcquire(key)) return Promise.resolve(true);
+    if (waitMs <= 0) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const queue = this.waiters.get(key) ?? [];
+      const waiter = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        const current = this.waiters.get(key);
+        const index = current?.indexOf(waiter) ?? -1;
+        if (current && index !== -1) {
+          current.splice(index, 1);
+          if (current.length === 0) this.waiters.delete(key);
+        }
+        resolve(false);
+      }, waitMs);
+      queue.push(waiter);
+      this.waiters.set(key, queue);
+    });
+  }
+
+  /** {@link runExclusive} with a bounded wait; `{ ran: false }` when the key could not be had in time. */
+  async tryRunExclusive<T>(key: string, waitMs: number, fn: () => Promise<T>): Promise<TryRunResult<T>> {
+    if (!(await this.acquireWithin(key, waitMs))) return { ran: false };
+    try {
+      return { ran: true, value: await fn() };
+    } finally {
+      this.release(key);
+    }
+  }
+}
+
+const DEADLINE_EXCEEDED: unique symbol = Symbol('deadline-exceeded');
+
+/** Outcome of {@link JobService.tryRunExclusive}. */
+export type TryRunResult<T> = { ran: true; value: T } | { ran: false };
+
+/**
+ * Per-job wall-clock deadline (spec 014, FR-040, #573). A job whose executor
+ * never settles — the observed case is a pull that filled the disk and whose
+ * `await` never returned — used to hold one of `HOLA_JOBS_CONCURRENCY` (default
+ * 2) slots until the process restarted, and two of them stalled the whole host.
+ * `0` disables. Two hours is well past the longest legitimate job (a 30-minute
+ * pull, a 15-minute `up`, a restore).
+ */
+export const DEFAULT_JOB_DEADLINE_MS = 2 * 60 * 60 * 1000;
+
+export function jobDeadlineMs(): number {
+  const raw = process.env.HOLA_JOB_DEADLINE_MS?.trim();
+  if (!raw) return DEFAULT_JOB_DEADLINE_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_JOB_DEADLINE_MS;
 }
 
 /**
@@ -154,6 +215,14 @@ export interface JobService extends HealthCheckable {
    * against other callers; work for other deployments is unaffected.
    */
   runExclusive<T>(deploymentId: string, fn: () => Promise<T>): Promise<T>;
+  /**
+   * {@link runExclusive}, but giving up after `waitMs` (`0`: never wait) and
+   * reporting `{ ran: false }` instead of running `fn` (spec 014, FR-010). For
+   * work that must not hold anything while it waits — the backup broker takes
+   * one participant's lock at a time with this, so it can never be part of a
+   * lock-order cycle.
+   */
+  tryRunExclusive<T>(deploymentId: string, waitMs: number, fn: () => Promise<T>): Promise<TryRunResult<T>>;
   /**
    * Drop every still-queued job for a deployment and flag any running one for
    * cancellation. Called when the deployment is being removed: a job that
@@ -258,6 +327,24 @@ export class RealJobService implements JobService {
     return this.locks.runExclusive(deploymentId, fn).finally(() => this.tick());
   }
 
+  tryRunExclusive<T>(deploymentId: string, waitMs: number, fn: () => Promise<T>): Promise<TryRunResult<T>> {
+    return this.locks.tryRunExclusive(deploymentId, waitMs, fn).finally(() => this.tick());
+  }
+
+  /**
+   * Arms a job's deadline. A field so tests can capture and fire it
+   * deterministically instead of waiting on a wall clock (FR-040).
+   */
+  deadlineScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
+  /** Jobs failed by the deadline whose executor has not settled yet. */
+  private expired = new Set<string>();
+  /**
+   * Jobs whose concurrency slot the deadline already released. Separate from
+   * `expired` because the executor may settle (clearing `expired`) before
+   * `runJob`'s `finally` runs; that `finally` must still not release twice.
+   */
+  private slotReleased = new Set<string>();
+
   async discardDeploymentJobs(deploymentId: string): Promise<void> {
     const queued = this.queue.filter((e) => e.deploymentId === deploymentId);
     this.queue = this.queue.filter((e) => e.deploymentId !== deploymentId);
@@ -301,13 +388,16 @@ export class RealJobService implements JobService {
           payload: entity?.payload ?? {},
           log: (level, message, metadata) => this.logging.logJob(id, level, message, metadata),
           setProgress: async (percent) => {
+            // A job failed by its deadline must not be reported `running` again.
+            if (this.expired.has(id)) return;
             const p = Math.max(0, Math.min(100, Math.round(percent)));
             await this.repo.updateProgress(id, p);
             this.notify(id, { id, status: 'running', progress: p });
           },
           isCancelled: () => this.cancelled.has(id),
         };
-        const handled = await this.executor(ctx);
+        const handled = await this.raceDeadline(id, deploymentId, this.executor(ctx));
+        if (handled === DEADLINE_EXCEEDED) return;
         if (handled) {
           await this.markCompleted(id);
           this.cancelled.delete(id);
@@ -377,10 +467,75 @@ export class RealJobService implements JobService {
         await this.logging.logJob(id, 'error', 'Job failed', { error: error instanceof Error ? error.message : String(error) });
       }
     } finally {
-      this.running--;
-      if (deploymentId) this.locks.release(deploymentId);
+      if (this.slotReleased.delete(id)) {
+        // The deadline already failed this job and released its slot; its
+        // deployment lock is released by `raceDeadline` once the executor
+        // actually settles. Nothing to do here.
+      } else {
+        this.running--;
+        if (deploymentId) this.locks.release(deploymentId);
+      }
       this.tick();
     }
+  }
+
+  /**
+   * Race an executor against the job deadline (spec 014, FR-040, #573).
+   *
+   * On expiry the job is failed and its CONCURRENCY SLOT is released at once,
+   * so other deployments' work proceeds — but its DEPLOYMENT LOCK is kept until
+   * the executor really settles (see `runJob`'s `finally`). Releasing the lock
+   * early would let a second job act on a Compose project the first may still
+   * be touching, which is the F10 defect in a new place. A wedged deployment's
+   * own later jobs therefore wait; force removal is the operator's way out.
+   */
+  private async raceDeadline<T>(id: string, deploymentId: string | undefined, work: Promise<T>): Promise<T | typeof DEADLINE_EXCEEDED> {
+    const limit = jobDeadlineMs();
+    if (limit <= 0) return work;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<typeof DEADLINE_EXCEEDED>((resolve) => {
+      timer = this.deadlineScheduler(() => resolve(DEADLINE_EXCEEDED), limit);
+      timer?.unref?.();
+    });
+    try {
+      const winner = await Promise.race([work, deadline]);
+      if (winner !== DEADLINE_EXCEEDED) return winner;
+    } finally {
+      clearTimeout(timer);
+    }
+    const minutes = Math.round(limit / 60000);
+    const message = `Job exceeded its deadline of ${minutes} minute(s); its slot was released.`;
+    // Bookkeeping first and synchronously: a failing status write below must
+    // not leave the slot or the deployment lock held forever.
+    this.expired.add(id);
+    this.slotReleased.add(id);
+    this.cancelled.add(id);
+    this.running--;
+    // The executor keeps running. When it settles, release the deployment lock
+    // it was holding. Its late outcome goes to the job log only — never over the
+    // failure the operator was already shown.
+    const settle = (outcome: string) => {
+      this.expired.delete(id);
+      this.cancelled.delete(id);
+      void this.logging
+        .logJob(id, 'warn', `The executor settled after its deadline (${outcome}); its outcome was not recorded.`)
+        .catch(() => undefined);
+      if (deploymentId) this.locks.release(deploymentId);
+      this.tick();
+    };
+    work.then(
+      () => settle('success'),
+      (err: unknown) => settle(err instanceof Error ? err.message : String(err)),
+    );
+    try {
+      await this.repo.update(id, { status: 'failed', error: message });
+      this.notify(id, { id, status: 'failed', finishedAt: new Date().toISOString() });
+      await this.logging.logJob(id, 'error', message, deploymentId ? { deploymentId } : undefined);
+    } catch (err) {
+      this.logger.warn('Could not record a job deadline failure', { id, error: err instanceof Error ? err.message : String(err) });
+    }
+    this.tick();
+    return DEADLINE_EXCEEDED;
   }
 
   private async backoff(attempt: number) {
@@ -709,6 +864,11 @@ export class MockJobService implements JobService {
 
   async runExclusive<T>(_deploymentId: string, fn: () => Promise<T>): Promise<T> {
     return fn();
+  }
+
+  /** Always free, like {@link isDeploymentBusy}: the mock never holds a lock. */
+  async tryRunExclusive<T>(_deploymentId: string, _waitMs: number, fn: () => Promise<T>): Promise<TryRunResult<T>> {
+    return { ran: true, value: await fn() };
   }
 
   async discardDeploymentJobs(deploymentId: string): Promise<void> {

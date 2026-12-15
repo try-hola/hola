@@ -13,9 +13,13 @@ import { tmpdir } from 'os';
 import { getLogger } from '../../lib/logger';
 import type { ServiceHealth, HealthCheckable } from './types';
 import type { PullCredentials } from './bundles';
+import { runBounded } from './bounded-process';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
+
+/** Ceiling for one `docker compose pull` (large first-time pulls on a slow homelab link). */
+const PULL_TIMEOUT_MS = 1_800_000;
 
 export interface DockerInfo {
   available: boolean;
@@ -41,6 +45,53 @@ export interface ComposeService {
   status: string;
   image: string;
   ports: string[];
+}
+
+/**
+ * One container of a compose project as `composeHealth` sees it (spec 014).
+ * Unlike `composePs`, every container in ANY state is listed and the call
+ * THROWS when Docker cannot be asked: startup reconciliation must not read
+ * "Docker is down" as "the app has no containers".
+ */
+export interface ComposeHealthContainer {
+  /** Compose service name (falls back to the container name). */
+  name: string;
+  state: ComposeService['state'];
+  /** Docker's human status, e.g. `Up 3 minutes (unhealthy)`, `Exited (1) 2 minutes ago`. */
+  status: string;
+  /** Exit code parsed from an exited container's status. */
+  exitCode?: number;
+  /** Health from the status suffix, when the image declares a healthcheck. */
+  health?: 'healthy' | 'unhealthy' | 'starting';
+}
+
+/** Parse `docker ps --format '{{json .}}'` lines into health records (pure; exported for tests). */
+export function parseComposeHealthLines(stdout: string): ComposeHealthContainer[] {
+  const out: ComposeHealthContainer[] = [];
+  for (const line of stdout.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    let row: Record<string, unknown>;
+    try { row = JSON.parse(t) as Record<string, unknown>; } catch { continue; }
+    const status = typeof row.Status === 'string' ? row.Status : '';
+    const labels = typeof row.Labels === 'string' ? row.Labels : '';
+    const svc = /(?:^|,)com\.docker\.compose\.service=([^,]+)/.exec(labels)?.[1];
+    const rawState = (typeof row.State === 'string' ? row.State : '').toLowerCase();
+    const state: ComposeService['state'] =
+      rawState === 'running' || rawState === 'restarting' || rawState === 'exited' || rawState === 'dead' || rawState === 'created' || rawState === 'paused'
+        ? rawState
+        : 'stopped';
+    const exit = /^Exited \((-?\d+)\)/.exec(status);
+    const health = /\((healthy|unhealthy|health: starting)\)/.exec(status)?.[1];
+    out.push({
+      name: svc ?? (typeof row.Names === 'string' ? row.Names : 'unknown'),
+      state,
+      status,
+      ...(exit ? { exitCode: Number(exit[1]) } : {}),
+      ...(health ? { health: health === 'health: starting' ? 'starting' : (health as 'healthy' | 'unhealthy') } : {}),
+    });
+  }
+  return out;
 }
 
 export interface DockerLogs {
@@ -109,6 +160,14 @@ export interface DockerService {
    */
   composeConfig(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string; config?: unknown }>;
   composePs(projectPath: string, projectName: string): Promise<ComposeProject>;
+  /**
+   * Every container of the project in ANY state, with exit code and health
+   * (spec 014 startup reconciliation and boot health pass). THROWS when Docker
+   * cannot be asked: unknown is not absent.
+   */
+  composeHealth(projectName: string): Promise<ComposeHealthContainer[]>;
+  /** Remove one image by reference. Never forced: an image still used by a container is kept. */
+  removeImage(ref: string): Promise<{ success: boolean; output: string }>;
   composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: string[]): Promise<{ success: boolean; output: string }>;
   /** Run a command inside a running compose service (no shell). Used for post-deploy
    *  auth setup (e.g. `gitea admin auth add-oauth`). */
@@ -136,6 +195,19 @@ export interface DockerService {
    * THROWS when Docker cannot be asked.
    */
   containersOnNetwork(name: string): Promise<NetworkContainer[]>;
+  /**
+   * Attach an EXISTING container (a platform service: Traefik, the API server)
+   * to a network (spec 012). Idempotent: an already-attached container is a
+   * success. Never throws; `success: false` carries Docker's output.
+   */
+  connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }>;
+  /** Detach a container from a network (spec 012). Idempotent: not attached / absent is a success. */
+  disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }>;
+  /**
+   * The networks a container is attached to, or `null` when the container does
+   * not exist. THROWS when Docker cannot be asked: "unknown" is not "absent".
+   */
+  containerNetworks(container: string): Promise<string[] | null>;
 
   // Log operations
   getContainerLogs(containerName: string, since?: string, tail?: number): Promise<DockerLogs>;
@@ -340,19 +412,28 @@ export class RealDockerService implements DockerService, HealthCheckable {
       // `--quiet`: suppress per-layer progress (it produced ~100KB of noise and
       // buried real errors); only warnings/errors are printed. 30-minute ceiling
       // accommodates large first-time pulls on a slow homelab connection.
-      const { stdout, stderr } = await execFileAsync(
+      // `runBounded` (spec 014 FR-041, #573) settles on process EXIT rather than
+      // stdio close and escalates SIGTERM -> SIGKILL on timeout, so a pull that
+      // fails on a full disk while a grandchild holds the pipes cannot hang the job.
+      const r = await runBounded(
         'docker',
         ['compose', '-f', composeFile, '-p', projectName, 'pull', '--quiet'],
-        { cwd: projectPath, timeout: 1_800_000, maxBuffer: 16 * 1024 * 1024, env }
+        { cwd: projectPath, timeoutMs: PULL_TIMEOUT_MS, env }
       );
-      const output = [stdout, stderr].filter(Boolean).join('\n');
-      this.logger.info('Compose images pulled', { projectName, output: output.substring(0, 1000) });
-      return { success: true, output };
+      const output = [r.stdout, r.stderr].filter(Boolean).join('\n');
+      if (r.code === 0 && !r.timedOut) {
+        this.logger.info('Compose images pulled', { projectName, output: output.substring(0, 1000) });
+        return { success: true, output };
+      }
+      const cause = r.spawnError
+        ? `docker could not be started: ${r.spawnError}`
+        : r.timedOut
+          ? `Image pull exceeded ${Math.round(PULL_TIMEOUT_MS / 60_000)} minutes and was stopped (check free disk space and registry reachability)`
+          : `docker compose pull exited with ${r.code ?? r.signal}`;
+      this.logger.error('Failed to pull compose images', undefined, { projectName, cause });
+      return { success: false, output: [output, cause].filter(Boolean).join('\n') };
     } catch (error) {
-      // execFile rejects on non-zero exit (e.g. denied/manifest-unknown) or on
-      // timeout; surface stdout+stderr+message so the caller logs the real cause.
-      const e = error as { stdout?: string; stderr?: string; message?: string };
-      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n') || String(error);
+      const output = error instanceof Error ? error.message : String(error);
       this.logger.error('Failed to pull compose images', error instanceof Error ? error : undefined, { projectName });
       return { success: false, output };
     } finally {
@@ -485,6 +566,27 @@ export class RealDockerService implements DockerService, HealthCheckable {
         projectName,
       });
       return { success: false, output: errorMessage };
+    }
+  }
+
+  async composeHealth(projectName: string): Promise<ComposeHealthContainer[]> {
+    // `docker ps` by the compose project label needs no compose file, so it
+    // answers even when the runtime directory is gone. Errors propagate.
+    const { stdout } = await execFileAsync(
+      'docker',
+      ['ps', '-a', '--filter', `label=com.docker.compose.project=${projectName}`, '--format', '{{json .}}'],
+      { timeout: 30000, env: appComposeEnv({}) },
+    );
+    return parseComposeHealthLines(stdout);
+  }
+
+  async removeImage(ref: string): Promise<{ success: boolean; output: string }> {
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', ['image', 'rm', ref], { timeout: 120000, env: appComposeEnv({}) });
+      return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
+    } catch (error) {
+      const e = error as { stderr?: string; message?: string };
+      return { success: false, output: [e.stderr, e.message].filter(Boolean).join('\n') || String(error) };
     }
   }
 
@@ -659,6 +761,50 @@ export class RealDockerService implements DockerService, HealthCheckable {
       });
   }
 
+  async connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', ['network', 'connect', network, container], { timeout: 30000, env: appComposeEnv({}) });
+      return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      // Docker phrases an existing endpoint differently across versions.
+      if (/already exists in network|endpoint with name .* already exists|is already attached/i.test(output)) return { success: true, output };
+      this.logger.warn('Failed to connect container to network', { network, container, output: output.substring(0, 500) });
+      return { success: false, output };
+    }
+  }
+
+  async disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', ['network', 'disconnect', network, container], { timeout: 30000, env: appComposeEnv({}) });
+      return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      if (/is not connected|no such (network|container)|not found/i.test(output)) return { success: true, output };
+      this.logger.warn('Failed to disconnect container from network', { network, container, output: output.substring(0, 500) });
+      return { success: false, output };
+    }
+  }
+
+  async containerNetworks(container: string): Promise<string[] | null> {
+    try {
+      const { stdout } = await execFileAsync(
+        'docker',
+        ['inspect', '--type', 'container', '--format', '{{json .NetworkSettings.Networks}}', container],
+        { timeout: 30000, env: appComposeEnv({}) },
+      );
+      const parsed = JSON.parse(stdout.trim() || '{}') as Record<string, unknown> | null;
+      return Object.keys(parsed ?? {});
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      if (/no such (object|container)/i.test(output)) return null;
+      throw error;
+    }
+  }
+
   /** `docker <kind> rm <name>`, treating "no such object" as success (idempotent cleanup). */
   private async removeDockerObject(kind: 'volume' | 'network', name: string): Promise<{ success: boolean; output: string }> {
     try {
@@ -753,6 +899,13 @@ export class RealDockerService implements DockerService, HealthCheckable {
     options?: { tail?: number }
   ): Promise<DockerLogs> {
     const tail = options?.tail ?? 200;
+    // A deployment that never reached `compose up` has no runtime directory.
+    // That is "no containers yet", not an error: spawning with a missing cwd
+    // failed with a misleading ENOENT for `docker` itself (#618).
+    if (!existsSync(join(projectPath, 'docker-compose.yml'))) {
+      this.logger.debug('No compose project on disk; no container logs', { projectPath, projectName });
+      return { entries: [], hasMore: false };
+    }
     try {
       this.logger.debug('Getting compose project logs', { projectPath, projectName, tail });
       const composeFile = join(projectPath, 'docker-compose.yml');
@@ -975,6 +1128,15 @@ export class MockDockerService implements DockerService {
   readonly existingNetworks = new Map<string, NetworkContainer[]>();
   /** Make `networkExists` / `containersOnNetwork` fail, as when the daemon cannot be asked. */
   failNetworkChecks = false;
+  /**
+   * Platform-container network attachments (spec 012): container → networks.
+   * A container absent from the map does not exist (`containerNetworks` → null).
+   */
+  readonly containerAttachments = new Map<string, Set<string>>();
+  /** Every connect/disconnect, in order. */
+  readonly networkAttachCalls: Array<{ op: 'connect' | 'disconnect'; network: string; container: string }> = [];
+  /** Make a connect/disconnect fail for a (network, container) pair. */
+  failAttach?: (op: 'connect' | 'disconnect', network: string, container: string) => boolean;
 
   /**
    * Every app-directed lifecycle call, in order, with the project DIRECTORY —
@@ -1049,6 +1211,23 @@ export class MockDockerService implements DockerService {
   async composeConfig(projectPath: string, projectName: string, profiles?: string[]): Promise<{ success: boolean; output: string; config?: unknown }> {
     this.logger.debug('Mock compose config', { projectPath, projectName, profiles });
     return { success: true, output: `[mock] Project ${projectName} configuration resolved`, config: { services: {} } };
+  }
+
+  /** Containers `composeHealth` reports per project; unset projects report one running `app`. */
+  readonly healthByProject = new Map<string, ComposeHealthContainer[]>();
+  /** Make `composeHealth` throw, as when the daemon cannot be asked. */
+  failHealthChecks = false;
+  /** Every `removeImage` call, in order. */
+  readonly removedImages: string[] = [];
+
+  async composeHealth(projectName: string): Promise<ComposeHealthContainer[]> {
+    if (this.failHealthChecks) throw new Error('Cannot connect to the Docker daemon (mock)');
+    return this.healthByProject.get(projectName) ?? [{ name: 'app', state: 'running', status: 'Up (mock)' }];
+  }
+
+  async removeImage(ref: string): Promise<{ success: boolean; output: string }> {
+    this.removedImages.push(ref);
+    return { success: true, output: `[mock] removed ${ref}` };
   }
 
   async composePs(_projectPath: string, projectName: string): Promise<ComposeProject> {
@@ -1131,6 +1310,28 @@ export class MockDockerService implements DockerService {
   async containersOnNetwork(name: string): Promise<NetworkContainer[]> {
     if (this.failNetworkChecks) throw new Error('[mock] docker unavailable');
     return this.existingNetworks.get(name) ?? [];
+  }
+
+  async connectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+    this.networkAttachCalls.push({ op: 'connect', network, container });
+    if (this.failAttach?.('connect', network, container)) return { success: false, output: '[mock] connect failed' };
+    const set = this.containerAttachments.get(container) ?? new Set<string>();
+    set.add(network);
+    this.containerAttachments.set(container, set);
+    return { success: true, output: `[mock] connected ${container} to ${network}` };
+  }
+
+  async disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
+    this.networkAttachCalls.push({ op: 'disconnect', network, container });
+    if (this.failAttach?.('disconnect', network, container)) return { success: false, output: '[mock] disconnect failed' };
+    this.containerAttachments.get(container)?.delete(network);
+    return { success: true, output: `[mock] disconnected ${container} from ${network}` };
+  }
+
+  async containerNetworks(container: string): Promise<string[] | null> {
+    if (this.failNetworkChecks) throw new Error('[mock] docker unavailable');
+    const set = this.containerAttachments.get(container);
+    return set ? [...set] : null;
   }
 
   async getContainerLogs(containerName: string): Promise<DockerLogs> {

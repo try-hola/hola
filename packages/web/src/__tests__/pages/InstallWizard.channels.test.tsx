@@ -9,6 +9,7 @@ import type {
   PatchDeploymentRequest,
 } from '@hola/shared';
 import { globalCache } from '../../utils/cache';
+import { clickNext as wizardNext, STEP_RENDER_BUDGET_MS, STEPS_AFTER_CONFIGURATION } from '../helpers/wizard';
 
 // Spec 005 (beta channel UX), US1/US3/US4. Supersedes the old #428
 // `<select>`-based channel picker tests with a `RadioGroup`, gated on
@@ -127,24 +128,19 @@ async function renderWizard(query = '') {
       </Routes>
     </MemoryRouter>
   );
-  await waitFor(() => expect(screen.getByRole('button', { name: /next/i })).not.toBeDisabled());
+  // Render budget for a loaded machine, not a correctness wait: the assertion is about
+  // presence, and the default 1000 ms is below the ~2.5 s a first render takes under load
+  // (hola#543, research R12).
+  await waitFor(() => expect(screen.getByRole('button', { name: /next/i })).not.toBeDisabled(), {
+    timeout: STEP_RENDER_BUDGET_MS,
+  });
   fireEvent.click(screen.getByRole('button', { name: /next/i }));
   return utils;
 }
 
-async function clickNext() {
-  const before = draftsApi.update.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: /next/i }));
-  await waitFor(() => expect(draftsApi.update.mock.calls.length).toBeGreaterThan(before));
-}
-
-/** Walk from Configuration (0) through to Summary (5): five Next clicks. */
+/** Walk from Configuration (0) through to Summary (5): five Next clicks, each waiting for its step. */
 async function walkToSummary() {
-  await clickNext();
-  await clickNext();
-  await clickNext();
-  await clickNext();
-  await clickNext();
+  for (const expectStep of STEPS_AFTER_CONFIGURATION) await wizardNext({ draftsApi, expectStep });
   await waitFor(() => expect(screen.getByText('Summary & confirm')).toBeInTheDocument());
 }
 
@@ -421,7 +417,11 @@ describe('InstallWizard already-installed conflict (spec 005 US4)', () => {
     create.mockRejectedValueOnce(conflictError());
     await installAndHitConflict();
 
-    await waitFor(() => expect(screen.getByText(/gitea is already installed and follows stable\./)).toBeInTheDocument());
+    // Same render budget as renderWizard (hola#543): this test fails on a slow first render,
+    // not on a call-count race.
+    await waitFor(() => expect(screen.getByText(/gitea is already installed and follows stable\./)).toBeInTheDocument(), {
+      timeout: STEP_RENDER_BUDGET_MS,
+    });
     expect(screen.queryByText(/second live copy/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/keeps running/i)).not.toBeInTheDocument();
   });

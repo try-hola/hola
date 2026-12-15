@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { ChevronRight, ChevronDown, Check, Upload, X, Plus, AlertTriangle, Eye, EyeOff, RotateCw, FileText, Code, Download, Wand2, ShieldCheck } from 'lucide-react';
 import { AppIcon } from '../components/ui/AppIcon';
 import { ParamField } from '../components/ui/fields/ParamField';
+import { previewAppHost } from '../utils/app-host-preview';
 import { RadioGroup } from '../components/ui/fields/RadioGroup';
 import type {
   AppEnvVar,
@@ -19,7 +20,7 @@ import type {
   RestoreChoice,
 } from '@hola/shared';
 import { providerGrantsFor } from '@hola/shared/contracts';
-import { slugifySubdomain, STABLE_CHANNEL } from '@hola/shared';
+import { declaredElevatedGrants, slugifySubdomain, STABLE_CHANNEL } from '@hola/shared';
 import { validateParams, generateSecretValue, isEffectivelyRequired } from '@hola/shared/param-validate';
 import { useCreateDraft, useDraftApi } from '../hooks/useDraftApi';
 import { useCatalogAppApi } from '../hooks/useCatalogApi';
@@ -52,17 +53,10 @@ function elevatedPermissionLabel(type: AppSecurityConfig['elevated'][number]['ty
   switch (type) {
     case 'allow-privilege-escalation':
       return 'Allow privilege escalation (sudo / root)';
+    case 'privileged':
+      return 'Run privileged (full host access)';
     default:
       return type;
-  }
-}
-
-function elevatedPermissionRisk(type: AppSecurityConfig['elevated'][number]['type']): string {
-  switch (type) {
-    case 'allow-privilege-escalation':
-      return 'Risk: processes in this container can escalate to root (no-new-privileges is disabled for it).';
-    default:
-      return 'Relaxes this container’s security hardening.';
   }
 }
 
@@ -346,6 +340,9 @@ export const InstallWizard: React.FC = () => {
   const draftId = createDraftHook.data?.draftId || null;
   const validationResult = draftValidation.validation.data;
   const preflightResult = draftValidation.preflight.data;
+  // Spec 015 (hola#417): this app version needs a newer Hola than this host
+  // runs. Create would refuse it, so the wizard says so and blocks Install.
+  const platformRefusal = preflightResult?.checks.find((c) => c.name === 'platform-compat' && c.status === 'fail');
   
   // System-wide environment variables (loaded from draft creation)
   const [systemEnvVars, setSystemEnvVars] = useState<SystemEnvVar[]>([]);
@@ -378,7 +375,13 @@ export const InstallWizard: React.FC = () => {
   // operator's per-permission acknowledgements. Install is gated until every
   // requested permission is explicitly acknowledged (see canProceed, case 0).
   const [security, setSecurity] = useState<AppSecurityConfig | undefined>();
+  // The compose service an escalation grant with no named services applies to
+  // (spec 012): the draft's ingress service, else the app id — as the server
+  // resolves it, so the ids consented here are the ids it checks.
+  const [ingressService, setIngressService] = useState<string | undefined>();
+  // Acknowledged grant ids (`<type>:<service>`), sent as `elevatedConsents`.
   const [ackedPermissions, setAckedPermissions] = useState<Set<string>>(new Set());
+  const elevatedGrants = React.useMemo(() => declaredElevatedGrants(security, ingressService ?? appId ?? ''), [security, ingressService, appId]);
   // ADR 0004: capability contract roles the app declares. A role can carry
   // privilege — a backup app reads every other app's data — and unlike the
   // `security` block above, this consent is BINDING: it's sent as `grants` on
@@ -561,6 +564,7 @@ export const InstallWizard: React.FC = () => {
     setPorts(result.defaults.ports);
     setVolumes(result.defaults.volumes);
     setSecurity(result.security);
+    setIngressService(result.ingressService);
     setProvides(result.provides);
     // #162: surface the app's optional Compose profiles and pre-select the
     // ones the manifest marks `default`.
@@ -620,6 +624,7 @@ export const InstallWizard: React.FC = () => {
       setPorts([]);
       setVolumes([]);
       setSecurity(undefined);
+      setIngressService(undefined);
       setProvides(undefined);
       setProfiles(undefined);
       setSelectedProfiles(new Set());
@@ -677,6 +682,7 @@ export const InstallWizard: React.FC = () => {
       setPorts([]);
       setVolumes([]);
       setSecurity(undefined);
+      setIngressService(undefined);
       setProvides(undefined);
       setProfiles(undefined);
       setSelectedProfiles(new Set());
@@ -768,7 +774,12 @@ export const InstallWizard: React.FC = () => {
     if (!draftId) return false;
     
     try {
-      const result = await draftValidation.runPreflight(draftId);
+      // Spec 015 (hola#453): preflight judges the install being configured —
+      // its name's host and the single-instance guard — as create will.
+      const result = await draftValidation.runPreflight(draftId, {
+        name: instanceName.trim() || undefined,
+        allowMultiple,
+      });
       return result.ok;
     } catch (err) {
       console.error('Failed to run preflight:', err);
@@ -797,6 +808,9 @@ export const InstallWizard: React.FC = () => {
         // app declares. Sending only what was actually checked is the point —
         // the server treats a missing grant as a refusal, not a default.
         grants: [...ackedGrants],
+        // Spec 012: the per-service consent to each elevated permission. Like
+        // `grants`, binding — the server refuses the install without it.
+        elevatedConsents: elevatedGrants.filter((g) => ackedPermissions.has(g.id)).map((g) => g.id),
       });
       return true;
     } catch (err) {
@@ -868,7 +882,7 @@ export const InstallWizard: React.FC = () => {
         // Elevated permissions (if any) must each be explicitly acknowledged
         // before install can proceed — informed consent for relaxing container
         // hardening (see the elevated-permissions block below).
-        const permissionsAcked = (security?.elevated ?? []).every(p => ackedPermissions.has(p.type));
+        const permissionsAcked = elevatedGrants.every(g => ackedPermissions.has(g.id));
         // Privileged contract grants (ADR 0004) must each be consented to as
         // well — the server rejects the install otherwise, so blocking here
         // turns a late 400 into an obvious checkbox.
@@ -1405,7 +1419,7 @@ services:
             {/* Elevated permissions — the app's manifest requests relaxations of
                 the platform's default container hardening. Each must be explicitly
                 acknowledged (informed consent) before install can proceed. */}
-            {(security?.elevated ?? []).length > 0 && (
+            {elevatedGrants.length > 0 && (
               <div className="mb-6 border border-danger/50 bg-danger-weak rounded-[10px] p-[14px]">
                 <div className="flex items-center gap-2 mb-2">
                   <AlertTriangle className="w-4 h-4 text-danger" />
@@ -1415,30 +1429,30 @@ services:
                   Granting these relaxes container security for this app. Review each and confirm to continue.
                 </p>
                 <div className="space-y-2">
-                  {security!.elevated.map((perm) => (
+                  {elevatedGrants.map((grant) => (
                     <label
-                      key={perm.type}
+                      key={grant.id}
                       className="flex items-start gap-3 p-[12px] border border-danger/40 rounded-[8px] bg-surface-1 cursor-pointer"
                     >
                       <input
                         type="checkbox"
                         className="mt-[3px] accent-danger"
-                        checked={ackedPermissions.has(perm.type)}
+                        checked={ackedPermissions.has(grant.id)}
                         onChange={(e) => {
                           setAckedPermissions((prev) => {
                             const next = new Set(prev);
-                            if (e.target.checked) next.add(perm.type);
-                            else next.delete(perm.type);
+                            if (e.target.checked) next.add(grant.id);
+                            else next.delete(grant.id);
                             return next;
                           });
                         }}
                       />
                       <span>
                         <span className="block text-[13px] font-semibold text-text-strong">
-                          {elevatedPermissionLabel(perm.type)}
+                          {elevatedPermissionLabel(grant.type)} — service <code>{grant.service}</code>
                         </span>
-                        <span className="block text-[12.5px] text-text-muted mt-[2px]">{perm.reason}</span>
-                        <span className="block text-[12px] text-danger mt-[3px]">{elevatedPermissionRisk(perm.type)}</span>
+                        <span className="block text-[12.5px] text-text-muted mt-[2px]">{grant.reason}</span>
+                        <span className="block text-[12px] text-danger mt-[3px]">Risk: {grant.impact}</span>
                       </span>
                     </label>
                   ))}
@@ -1605,6 +1619,7 @@ services:
                       showSecret={showSecrets[env.key]}
                       onToggleSecret={() => toggleSecretVisibility(env.key)}
                       onGenerateSecret={env.isSecret ? () => generateSecret(index) : undefined}
+                      preview={previewAppHost(env.value, availability?.host)}
                     />
                   ))}
                 </div>
@@ -1636,6 +1651,7 @@ services:
                         showSecret={showSecrets[env.key]}
                         onToggleSecret={() => toggleSecretVisibility(env.key)}
                         onGenerateSecret={env.isSecret ? () => generateSecret(index) : undefined}
+                        preview={previewAppHost(env.value, availability?.host)}
                       />
                     ))}
                   </div>
@@ -2142,6 +2158,16 @@ services:
                 </div>
               )}
 
+              {platformRefusal && (
+                <div role="alert" data-testid="platform-compat-notice" className="flex items-start gap-2 px-3 py-2 rounded-[10px] bg-danger/10 text-[13px] text-text-strong">
+                  <AlertTriangle className="w-4 h-4 text-danger flex-none mt-px" />
+                  <span>
+                    {platformRefusal.detail ?? 'This app version needs a newer version of Hola.'}{' '}
+                    {platformRefusal.remediation}
+                  </span>
+                </div>
+              )}
+
               <div>
                 <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Deployment name &amp; address</h4>
                 <input
@@ -2450,7 +2476,7 @@ services:
               {isLastStep ? (
                 <button
                   onClick={() => void handleInstall()}
-                  disabled={isLoading || availability?.available === false}
+                  disabled={isLoading || availability?.available === false || Boolean(platformRefusal)}
                   className="h-[42px] px-[22px] flex items-center gap-2 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
                 >
                   {isLoading ? (

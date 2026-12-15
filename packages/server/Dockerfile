@@ -1,38 +1,64 @@
 # Hola API server image. Build context is the repository root.
 # Usage: docker build -f packages/server/Dockerfile -t hola/server:latest .
-FROM oven/bun:1 AS base
+#
+# Reduced runtime image (spec 013, hola#551): a `deps` stage installs ONLY the server's
+# production dependency closure; the runtime stage carries that closure plus the server
+# and shared sources (tests excluded, packages/server/Dockerfile.dockerignore) and the
+# CLIs the server shells out to. No web/cli/sdk sources, no devDependencies (vitest,
+# eslint, playwright, vite, typescript...). Re-check the closure without a daemon with
+# `bash packages/server/scripts/runtime-closure-check.sh`.
+
+# ---- deps: production install against the committed lockfile ----
+FROM oven/bun:1.3.14 AS deps
+WORKDIR /app
+# bun resolves the whole workspace graph against the frozen lockfile, so every
+# workspace manifest is needed; no workspace SOURCE is.
+COPY package.json bun.lock ./
+COPY packages/cli/package.json packages/cli/
+COPY packages/compose/package.json packages/compose/
+COPY packages/release/package.json packages/release/
+COPY packages/sdk/package.json packages/sdk/
+COPY packages/server/package.json packages/server/
+COPY packages/shared/package.json packages/shared/
+COPY packages/web/package.json packages/web/
+RUN bun install --frozen-lockfile --production --filter @hola/server
+
+# ---- runtime ----
+FROM oven/bun:1.3.14-slim AS runtime
 WORKDIR /app
 
 # Runtime CLIs the server shells out to: the Docker CLI + compose plugin (deploy
-# lifecycle) and ORAS (pulls catalog app bundles from GHCR via `oras pull`,
-# RealBundleService.ensurePulled). The oven/bun:1 base is Debian-based but ships
-# none of these, so install them here — before the source COPY so this layer
-# caches independently of application changes.
+# lifecycle), ORAS (pulls catalog app bundles from GHCR via `oras pull`,
+# RealBundleService.ensurePulled) and cosign (bundle signature verification, F05).
+# Installed before the source COPY so this layer caches independently of app changes.
 #
-# Signing (cosign) is intentionally NOT installed — and the reason this comment
-# used to give was dangerous (F05). It said a missing cosign "degrades
-# gracefully" and that adopting signaturePolicy=required just meant installing
-# cosign. The opposite was true: `verifySignature` ran `cosign version` and
-# returned verified=true, so cosign ABSENT failed closed while cosign PRESENT
-# passed having checked nothing. Installing it was what converted a safe error
-# into a false pass — the posture degraded the more diligent the operator was.
+# Every downloaded binary is checked against a pinned SHA-256 before it is unpacked
+# (values: specs/013-artifact-trust-publishing/research.md R4; cosign's were taken from
+# its release `cosign_checksums.txt`, itself verified against its Sigstore bundle).
 #
-# That inversion is fixed (cosign present with no configured trust root now
-# yields `unverifiable`, which `required` refuses), so cosign is no longer
-# harmful here — it is simply not yet useful: no bundle in the shipped catalog
-# is signed, so there is nothing for it to verify. Satisfying
-# HOLA_SIGNATURE_POLICY=required needs all three of a signed catalog, a
-# configured trust root (HOLA_SIGNATURE_TRUST_*), and cosign in this image; an
-# operator who has the first two can add the third in a derived image. Adding it
-# here before the catalog signs would only grow the image and imply a capability
-# the platform cannot yet use. See docs/OPERATIONS.md#bundle-signature-verification.
+# cosign (F05 history): it was once deliberately left out because a cosign PRESENT with no
+# trust root used to pass having checked nothing. That inversion is fixed (no trust root ->
+# `unverifiable`, which `required` refuses), and the official `hola` catalog source now
+# carries a built-in trust root (the try-hola/apps publishing workflow identity, spec 013),
+# so cosign is now useful here. It is the SAME version that signs in CI
+# (.github/workflows/cli-release.yml COSIGN_VERSION). Custom sources still need an
+# operator-configured HOLA_SIGNATURE_TRUST_*; see docs/OPERATIONS.md#bundle-signature-verification.
 #
 # GHCR auth: try-hola/* app packages are public, so no credentials / `oras login`
 # are needed. Pulling private packages would require a GHCR token + `oras login`
 # at startup — out of scope here.
-ARG ORAS_VERSION=1.2.3
+ARG ORAS_VERSION=1.3.6
+ARG ORAS_SHA256_AMD64=66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0
+ARG ORAS_SHA256_ARM64=b84269e78dfc2d5329a4aab373da3200de95e6c138338cf6c66c10c0a3f248c1
+ARG COSIGN_VERSION=3.1.6
+ARG COSIGN_SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+ARG COSIGN_SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
 RUN set -eux; \
     apt-get update; \
+    # Take the base image's pending Debian security/point-release fixes (e.g. perl-base,
+    # an Essential package the slim base ships). The image-scan gate fails on any FIXABLE
+    # CRITICAL, and the base tag can lag Debian's fixes by weeks.
+    apt-get upgrade -y --no-install-recommends; \
     apt-get install -y --no-install-recommends curl ca-certificates gnupg; \
     arch="$(dpkg --print-architecture)"; \
     # --- Docker CLI + compose plugin (from Docker's official apt repo) ---
@@ -47,22 +73,32 @@ RUN set -eux; \
     echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${codename} stable" > /etc/apt/sources.list.d/docker.list; \
     apt-get update; \
     apt-get install -y --no-install-recommends docker-ce-cli docker-compose-plugin; \
-    # --- ORAS CLI (pulls catalog app bundles from GHCR) ---
     case "$arch" in \
-      amd64) oras_arch="amd64" ;; \
-      arm64) oras_arch="arm64" ;; \
+      amd64) oras_sha="$ORAS_SHA256_AMD64"; cosign_sha="$COSIGN_SHA256_AMD64" ;; \
+      arm64) oras_sha="$ORAS_SHA256_ARM64"; cosign_sha="$COSIGN_SHA256_ARM64" ;; \
       *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac; \
+    # --- ORAS CLI (pulls catalog app bundles from GHCR), checksum-verified ---
     curl -fsSL -o /tmp/oras.tar.gz \
-      "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_${oras_arch}.tar.gz"; \
+      "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_${arch}.tar.gz"; \
+    echo "${oras_sha}  /tmp/oras.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/oras.tar.gz -C /usr/local/bin oras; \
     rm -f /tmp/oras.tar.gz; \
+    # --- cosign (bundle signature verification), checksum-verified ---
+    curl -fsSL -o /usr/local/bin/cosign \
+      "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-${arch}"; \
+    echo "${cosign_sha}  /usr/local/bin/cosign" | sha256sum -c -; \
+    chmod 0755 /usr/local/bin/cosign; \
+    # gnupg was only needed to fetch the apt key; curl stays for operator debugging.
+    apt-get purge -y --auto-remove gnupg; \
     rm -rf /var/lib/apt/lists/*; \
-    oras version; docker --version; docker compose version
+    oras version; cosign version; docker --version; docker compose version
 
-# Install workspace dependencies against the committed lockfile (reproducible).
-COPY . .
-RUN bun install --frozen-lockfile
+# The production dependency closure, then only the sources the server runs.
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
+COPY packages/shared packages/shared
+COPY packages/server packages/server
 
 ENV NODE_ENV=production \
     PORT=3001 \

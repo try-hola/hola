@@ -530,12 +530,49 @@ function validateNetworkMode(svc: RawService, name: string, issues: ValidationIs
   // `container:<id>` joins the network namespace of ANY container on the host —
   // including another app's, or the platform's own — reaching services that are
   // only bound to localhost inside it. The `service:<name>` form is confined to
-  // this app's own compose project and stays allowed, as do `none`/`bridge` and
-  // a named network.
+  // this app's own compose project and stays allowed, as does `none`.
   if (mode.startsWith('container:')) {
     issues.push(issue('FOREIGN_NETWORK_MODE_NOT_ALLOWED', 'error',
       `Service '${name}' uses '${svc.network_mode}', joining the network namespace of a container outside this app. Use 'service:<name>' for a sibling service in this compose, or a shared network.`,
       `services.${name}.network_mode`));
+    return;
+  }
+  if (mode === 'none' || mode.startsWith('service:')) return;
+  // Everything else is refused (spec 012): Compose hands any other value to the
+  // engine as the container's network, so `network_mode: hola` joins the
+  // platform's shared network, `hola-identity` the identity database's internal
+  // network and `app-<id>` another app's — with no `networks:` entry for the
+  // checks above to see. `bridge` (and `default`, its synonym) is Docker's
+  // shared `docker0` network, outside this app's isolated networks.
+  issues.push(issue('NETWORK_MODE_NOT_ALLOWED', 'error',
+    `Service '${name}' uses 'network_mode: ${svc.network_mode}', which puts it on a network this app does not own (Docker's shared bridge, the platform's network, or another app's). Remove it; services join the app's own network by default, and 'service:<name>' shares a sibling's.`,
+    `services.${name}.network_mode`));
+}
+
+/**
+ * Network definitions that would put an app on a network it does not own
+ * (spec 012, ADR 0008). Each app runs on its own `app-<id>` networks and a
+ * shared bridge has no intra-network policy, so membership IS reachability:
+ *
+ * - `external: true` joins a network created outside the app — another app's,
+ *   the platform's, or one an attacker pre-created.
+ * - `name:` fixes the Docker name, so two apps (or an app and the platform)
+ *   naming the same network share it; it also defeats the per-app renaming.
+ */
+function validateNetworkDefinitions(block: unknown, issues: ValidationIssue[]): void {
+  if (!isPlainObject(block)) return;
+  for (const [key, def] of Object.entries(block)) {
+    if (!isPlainObject(def)) continue;
+    if (def.external !== undefined && def.external !== null && def.external !== false) {
+      issues.push(issue('NETWORK_EXTERNAL_NOT_ALLOWED', 'error',
+        `Network '${key}' is external, which joins this app to a network it does not own (another app's, or the platform's). Apps run on their own isolated networks; declare the network without 'external'.`,
+        `networks.${key}.external`));
+    }
+    if (typeof def.name === 'string' && def.name.trim().length > 0) {
+      issues.push(issue('NETWORK_NAME_NOT_ALLOWED', 'error',
+        `Network '${key}' sets a fixed Docker name '${def.name}', which another app or the platform could share. Hola names each app's networks itself; remove 'name'.`,
+        `networks.${key}.name`));
+    }
   }
 }
 
@@ -633,7 +670,20 @@ function carriesValue(value: unknown): boolean {
   return value !== false;
 }
 
-function validatePrivileges(svc: RawService, name: string, issues: ValidationIssue[]): void {
+/** Context a caller with the app's manifest supplies (spec 012). */
+export interface ComposeValidationOptions {
+  /**
+   * The services the manifest declares under a `privileged` elevated
+   * permission. When given, a `privileged: true` service NOT in this list is an
+   * error (`PRIVILEGED_UNDECLARED`): privilege is a declared, consented grant,
+   * never something a compose line can take. When omitted (a caller with no
+   * manifest in hand, e.g. catalog CI over a bare compose), the pre-012
+   * warning is all that is reported.
+   */
+  declaredPrivilegedServices?: readonly string[];
+}
+
+function validatePrivileges(svc: RawService, name: string, issues: ValidationIssue[], opts: ComposeValidationOptions = {}): void {
   for (const { key, why } of PRIVILEGE_BEARING_KEYS) {
     if (!carriesValue(svc[key])) continue;
     issues.push(issue('PRIVILEGED_KEY_NOT_ALLOWED', 'error',
@@ -670,6 +720,12 @@ function validatePrivileges(svc: RawService, name: string, issues: ValidationIss
   // draft `/validate` report, and to the operator — and so the eventual
   // declared-and-consented grant has something to replace.
   if (svc.privileged !== undefined && svc.privileged !== null && svc.privileged !== false) {
+    if (opts.declaredPrivilegedServices && !opts.declaredPrivilegedServices.includes(name)) {
+      issues.push(issue('PRIVILEGED_UNDECLARED', 'error',
+        `Service '${name}' runs privileged but the app's manifest does not declare it under a 'privileged' elevated permission. Declare it (with a reason) so the operator can consent, or remove 'privileged'.`,
+        `services.${name}.privileged`));
+      return;
+    }
     issues.push(issue('PRIVILEGED_SERVICE', 'warning',
       `Service '${name}' runs privileged, which disables container confinement (all capabilities, all host devices). Only apps that genuinely cannot work otherwise (e.g. Docker-in-Docker) should do this.`,
       `services.${name}.privileged`));
@@ -707,7 +763,7 @@ function validateFileSources(
 /**
  * Validate a parsed Compose object. Returns all issues found (errors + warnings).
  */
-export function validateComposeObject(parsed: unknown): ValidationIssue[] {
+export function validateComposeObject(parsed: unknown, opts: ComposeValidationOptions = {}): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
   if (!isPlainObject(parsed)) {
@@ -746,6 +802,8 @@ export function validateComposeObject(parsed: unknown): ValidationIssue[] {
     }
   }
 
+  validateNetworkDefinitions(doc.networks, issues);
+
   for (const [name, rawSvc] of Object.entries(doc.services)) {
     if (!SERVICE_NAME_RE.test(name)) {
       issues.push(issue('INVALID_SERVICE_NAME', 'error', `Invalid service name '${name}'`, `services.${name}`));
@@ -766,7 +824,7 @@ export function validateComposeObject(parsed: unknown): ValidationIssue[] {
     validateImage(svc, name, issues);
     validatePorts(svc, name, issues);
     validateNetworkMode(svc, name, issues);
-    validatePrivileges(svc, name, issues);
+    validatePrivileges(svc, name, issues, opts);
     validateEnvironment(svc.environment, `services.${name}.environment`, issues);
     validateVolumes(svc.volumes, `services.${name}.volumes`, volumeNames, issues);
     validateNetworks(svc.networks, `services.${name}.networks`, networkNames, issues);
@@ -783,7 +841,7 @@ export function validateComposeObject(parsed: unknown): ValidationIssue[] {
  * @returns all validation issues; a YAML parse failure yields a single
  *          `INVALID_YAML` error and no further checks are attempted.
  */
-export function validateComposeDocument(yamlText: string): ValidationIssue[] {
+export function validateComposeDocument(yamlText: string, opts: ComposeValidationOptions = {}): ValidationIssue[] {
   let parsed: unknown;
   try {
     // Resolve YAML merge keys (`<<: *anchor`) so fields inherited via an anchor
@@ -797,7 +855,7 @@ export function validateComposeDocument(yamlText: string): ValidationIssue[] {
   if (parsed === null || parsed === undefined) {
     return [issue('NO_SERVICES', 'error', "Compose document is empty; define at least one service under 'services'", 'services')];
   }
-  const issues = validateComposeObject(parsed);
+  const issues = validateComposeObject(parsed, opts);
   validatePlatformTokens(yamlText, issues);
   return issues;
 }

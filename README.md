@@ -39,6 +39,7 @@ existing one (`HOLA_API_URL` + `HOLA_TOKEN`). See
 [CLI on another machine](#cli-on-another-machine) for details.
 
 Available documentation:
+- **Getting started (first install, requirements, LAN-only TLS, first app):** [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md)
 - Architecture overview: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Operations guide (install, deploy, recover): [`docs/OPERATIONS.md`](docs/OPERATIONS.md)
 - Authentication ADR: [`docs/adr/0001-authentication.md`](docs/adr/0001-authentication.md)

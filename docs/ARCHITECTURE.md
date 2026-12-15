@@ -45,15 +45,39 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   `<app>.<HOLA_BASE_DOMAIN>` (`dynamic.yml`). Traefik runs **no Docker provider and
   mounts no Docker socket** — only the server holds the socket.
 - **Ingress is Traefik by default.** (The one exception is the opt-in, platform-injected
-  private Tailscale companion; see ADR 0007.) Apps are reachable through Traefik routing, not
+  private Tailscale companion; see ADR 0007. It is **experimental** until the real-tailnet
+  validation in `specs/010-tailscale-ingress/validation.md` runs; see
+  [TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md).) Apps are reachable through Traefik routing, not
   by publishing host ports. There is no host-port registry; the Compose
   validator rejects `ports:` exposure (use `expose:` for container-internal
-  ports). The server attaches one **ingress service** to the `hola` network and
-  injects auth env into it; it uses the bundle manifest's `ingress.service`, else
+  ports). The server gives one **ingress service** the routing alias
+  `<deploymentId>` on the app's own default network, attaches Traefik to that network,
+  and injects auth env into it; it uses the bundle manifest's `ingress.service`, else
   the service named after the app id, else the first service. So a multi-service
   app whose web service is neither named after the app id nor listed first is
   routed correctly as long as its manifest declares `ingress.service`.
-- **Service names on the shared `hola` network (package authors, #622).**
+- **App network isolation (spec 012, ADR 0008 — Proposed).** With
+  `HOLA_APP_NETWORK_ISOLATION=enforce` (the default) no app container joins `hola`.
+  Each app keeps its own `app-<deploymentId>` network(s); the server attaches
+  platform containers to an app's default network only through declared channels:
+  Traefik (the app is routed), `hola-server` (the app holds a brokered-contract
+  grant), `authentik-ldap` (`native-ldap`), `authentik-server` (`native-oidc` with no
+  public issuer URL). A reconciler (`platform-attachments.ts`) applies that table after
+  every `compose up`, at start-up and every 60 s, detaches before every `compose down`,
+  and refuses to attach to a network that carries another project's container or a
+  container named like a platform service. Authentik's Postgres is only on the internal
+  `hola-identity` network. `legacy` restores the pre-012 topology (below) on each app's
+  next restart. Residual trust: a contract provider reaches the whole API on the network
+  level (its token is what limits it to contract routes), and Traefik itself sits on every
+  routed app's network.
+- **Container-logs collectors discover by identity (#438).** A `container-logs@1`
+  collector talks to the platform's redacting Docker proxy, which rebuilds container
+  list, inspect and event bodies from field allowlists (no environment, mounts or
+  network settings). Collectors must find containers by id and `sh.hola.*` labels and
+  read logs through the proxy; address-based discovery (scraping containers by IP, e.g.
+  Prometheus-style `docker_sd_configs` targets) is unsupported by design — under
+  isolation the collector cannot reach those addresses anyway.
+- **Service names on the shared `hola` network (package authors, #622; `legacy` mode).**
   Docker Compose gives every container an alias equal to its compose **service
   name** (and its `container_name`) on every network it joins, and Hola cannot
   switch that off per network. The ingress service of every app, and every
@@ -187,8 +211,9 @@ catalog ─▶ draft ─▶ configure ─▶ validate ─▶ preflight ─▶ fi
    and lifecycle `active`; on failure it lands in a truthful `error` state
    without corrupting the record.
 6. **Routing** — the deployment's release is given a Traefik router/service
-   written to `/data/runtime/traefik/dynamic.yml`; the app joins the external
-   `hola` network so Traefik can reach it.
+   written to `/data/runtime/traefik/dynamic.yml`; the server attaches Traefik to
+   the app's own network so Traefik can reach it (the app joins the external `hola`
+   network only in `legacy` isolation mode; ADR 0008).
 
 Lifecycle actions (start/stop/restart/delete) and rollback run as jobs through
 the same Deployment service, so list, detail, and history always read one
@@ -220,7 +245,55 @@ Two create-time guards (before any deployment state exists) bound what a
 deploy can become: the single-instance guard (per app and channel), and the
 one-provider-per-contract guard (spec 004) — a second install providing a
 contract a live deployment already provides is refused before a draft's
-consent is even checked.
+consent is even checked. Draft preflight accepts the intended install
+(`{name, allowMultiple}`) and reports the same single-instance verdict and the
+host that name will claim, so preflight and create cannot disagree (spec 015).
+
+`${HOLA_APP_HOST}` stays literal in a draft: the host is `<subdomain>.<base>`,
+and the subdomain comes from the name the operator gives at create. Only
+materialisation resolves it (compose text and `.env`), from the deployment's
+routing rule; the wizard previews it and the CLI prints `Host:` (spec 015).
+
+### Platform compatibility (`minHolaVersion`)
+
+A bundle version may declare `minHolaVersion`, the oldest Hola it runs on
+(spec 015). `services/core/platform-compat.ts` judges it against the running
+version (`HOLA_VERSION` when it is a version, else the server's own
+`package.json`); a malformed floor or an unknown running version fails closed.
+Finalize and preflight report it; `createFromDraft` and `promote` refuse it
+before any state changes (`400`, `details.code` `HOLA_VERSION_TOO_OLD`,
+`MIN_HOLA_VERSION_MALFORMED` or `HOLA_VERSION_UNKNOWN`). An installed
+deployment is never refused on start or restart.
+
+**Old hosts.** A host that predates enforcement ignores unknown manifest keys,
+so the catalog must not show it a floored version at all. The apps catalog
+builder lists floored versions under a per-app `gatedVersions[]`, which older
+servers never read, and keeps the newest floor-free version in `versions[]`.
+An enforcing server merges both, drops what its own version cannot run, and
+resolves `latest` to the newest compatible version. Old hosts keep installing
+the last version they can run; they are never handed one that silently loses
+a capability. Declare a floor only for a required-class feature (`auth`,
+`consumes`, `provides`, `accepts`, `security`, `backup`, `restore`), never for
+an optional/degradable one (`push`, `profiles`, `multiInstance`,
+`ingress.largeUploads`, `upgrade`). The cross-repo contract is
+`specs/015-compat-ingress-tailscale/contracts/manifest-fields.md`.
+
+### Large uploads
+
+Traefik's `readTimeout` covers a whole request body and exists per entrypoint
+only, so the platform-wide `websecure` default stays unchanged. The stack
+defines a second, loopback-only `uploads` entrypoint (bounded 1 h read
+timeout, PROXY protocol trusted from loopback only) and sets
+`HOLA_INGRESS_UPLOAD_LANE=on` on the server. For an app whose active release
+declares `ingress.largeUploads`, the server emits a TLS-passthrough TCP router
+on that host's SNI to the lane, and the host's HTTP routers (same middlewares)
+also listen there. Without the env var the flag is ignored with one warning.
+The lane is also not used in wildcard (DNS-01) mode (`HOLA_TLS_CERT_RESOLVER`
+set): one `*.<base>` certificate lets browsers coalesce HTTP/2 connections
+across app hosts, and an SNI-routed lane would then 404 other hosts' requests;
+those hosts keep the platform window, with the same one warning.
+Hola adds no body-size cap. Real-host upload qualification is tracked as a
+blocker in the readiness ledger (task 20).
 
 ## Data layout
 

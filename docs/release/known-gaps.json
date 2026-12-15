@@ -1,0 +1,46 @@
+[
+  {
+    "id": "gap-nonhermetic-catalog-oci",
+    "description": "Default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org (line 52) and its catch-all tests end in expect(true).toBe(true), so they cannot fail.",
+    "source": "packages/server/src/__tests__/bundles/catalog-oci.test.ts:52",
+    "trackedBy": "hola#634"
+  },
+  {
+    "id": "gap-no-update-or-login-case",
+    "description": "Neither bin/vm-e2e-suite nor bin/vm-catalog-test has an update case or a browser login case; both are added by bin/vm-qualify (spec 011).",
+    "source": "bin/vm-e2e-suite, bin/vm-catalog-test (no `hola update`, no bin/vm-web-check call)"
+  },
+  {
+    "id": "gap-no-ci-for-integration",
+    "description": "No workflow on main runs the *.it.ts integration suites; they are Docker-gated and only run by hand (spec 011 adds a non-required integration.yml).",
+    "source": ".github/workflows (ci-bun.yml runs `bun run test`, which excludes *.it.ts)",
+    "trackedBy": "hola#635"
+  },
+  {
+    "id": "gap-no-code-of-conduct",
+    "description": "try-hola/hola has no CODE_OF_CONDUCT file.",
+    "source": "repository root and .github/ (file absent)"
+  },
+  {
+    "id": "gap-no-docker-minimum",
+    "description": "No minimum Docker Engine or Compose version is documented, so the supported-host matrix (task 33) cannot yet distinguish tested from theoretical.",
+    "source": "docs/OPERATIONS.md prerequisites"
+  },
+  {
+    "id": "gap-arch-untested",
+    "description": "Every built architecture (CLI and images) is recorded tested:false: no qualification report has run on any architecture yet.",
+    "source": ".github/workflows/cli-release.yml, docs/release/qualification/ (empty)"
+  },
+  {
+    "id": "gap-required-reviews-zero",
+    "description": "Branch protection on try-hola/hola main requires 0 approving reviews (required_approving_review_count: 0); try-hola/apps main has no branch protection.",
+    "source": "docs/release/governance.json (GET repos/{r}/branches/main/protection)",
+    "trackedBy": "hola#375"
+  },
+  {
+    "id": "gap-bun-audit-advisories",
+    "description": "bun audit exits 1 on main with 8 advisories (1 critical, 5 high, 2 moderate: cross-spawn, minimatch, react-router) at generation time.",
+    "source": "bun audit (see Dependencies); policy in docs/DEPENDENCY_AUDIT.md",
+    "trackedBy": "hola#636"
+  }
+]

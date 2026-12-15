@@ -3,6 +3,7 @@ import sade from 'sade';
 
 import { CLI_VERSION } from './version';
 import { camelKeys, parseOpts, streamOpts } from './lib/opts';
+import { loadSavedCredentialsIntoEnv } from './lib/saved-credentials';
 
 // Lazy command loaders to avoid unnecessary dependencies until invoked
 const load = async <T,>(p: Promise<T>): Promise<T> => p;
@@ -42,6 +43,7 @@ prog
   .option('--env-file', 'Use an existing .env (skip the wizard)')
   .option('--skip-checks', 'Skip live DNS/credential/catalog validation', false)
   .option('--reinstall', 'Wipe an existing install (volumes + data) and reinstall from scratch', false)
+  .option('--allow-unverified', 'Install a release that is unsigned or cannot be verified (a FAILED verification is never allowed)', false)
   .option('--dry-run', 'Print the plan without connecting', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {
@@ -64,6 +66,7 @@ prog
   .option('--no-backup', 'Skip the pre-upgrade snapshot (.env + traefik/acme + hola-data volume)')
   .option('--backup-app-data', 'Also include the (large) app-data bind root in the pre-upgrade snapshot', false)
   .option('--check', 'Report CLI / installed / latest versions without changing anything', false)
+  .option('--allow-unverified', 'Proceed when a release is unsigned or cannot be verified (a FAILED verification is never allowed)', false)
   .option('--dry-run', 'Print the plan without connecting', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {
@@ -95,6 +98,7 @@ prog
   .option('--host', 'Target host, e.g. user@vm (required)')
   .option('--dir', 'Install directory on the host', '/opt/hola')
   .option('--show-password', 'Reveal the akadmin fallback password (only when there is no named admin)', false)
+  .option('--wait', 'Minutes to wait for the SSO password-setup link (0 = check once)', 10)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {
     const { runCredentials } = await load(import('./commands/credentials/credentials'));
@@ -114,6 +118,37 @@ prog
   .action(async (query, opts) => {
     const { runCatalog } = await load(import('./commands/catalog/catalog'));
     await runCatalog(query, camelKeys(opts));
+  });
+
+// refresh — re-fetch the catalog sources now (spec 016, #615)
+prog
+  .command('refresh')
+  .describe('Force the server to re-fetch its catalog sources now (the index is otherwise cached for 24h)')
+  .example('refresh                    # every source')
+  .example('refresh --source myorg     # judge only one source')
+  .option('--source', 'Only report this catalog source id')
+  .option('--json', 'Print the result as JSON', false)
+  .action(async (opts) => {
+    const { runRefresh } = await load(import('./commands/refresh/refresh'));
+    await runRefresh(camelKeys(opts));
+  });
+
+// doctor — measured diagnostics from this machine, the server and the host (spec 016)
+prog
+  .command('doctor')
+  .describe('Check this machine, the server and (with --host) the host; print what to do about each problem')
+  .example('doctor                                  # client + server checks')
+  .example('doctor --host admin@203.0.113.10        # also host requirements and containers over SSH')
+  .example('doctor --export hola-support.json       # review, then write a redacted support bundle')
+  .option('--host', 'Also check the host over SSH, e.g. user@host')
+  .option('--dir', 'Install directory on the host', '/opt/hola')
+  .option('--json', 'Print the report as JSON', false)
+  .option('--export', 'Write a redacted support bundle to this file after you review it')
+  .option('--yes, -y', 'Write the support bundle without asking (required non-interactively)', false)
+  .option('--force', 'Overwrite an existing support bundle file', false)
+  .action(async (opts) => {
+    const { runDoctor } = await load(import('./commands/doctor/doctor'));
+    await runDoctor(camelKeys(opts));
   });
 
 // source — manage catalog sources (the Homebrew-tap model)
@@ -162,6 +197,7 @@ prog
   .option('--set', 'Override an env var, KEY=VALUE (repeatable)')
   .option('--profile', 'Enable an optional Compose profile the app declares, e.g. elasticsearch (repeatable, or comma-separated)')
   .option('--grant', 'Consent to a privileged capability contract the app declares, e.g. backup@1 (repeatable, or comma-separated)')
+  .option('--accept-elevated', 'Consent to an elevated container permission the app declares, e.g. privileged:gitea-runner (repeatable, or comma-separated)')
   .option('--restore-from', 'Restore from an existing deployment of this app: a deployment id, or "latest" (refuses across two+ unrelated lineages)')
   .option('--no-restore', 'Explicitly install with no restore (the default when no restore flag is given at all)', false)
   .option('--restore-list', 'List restore candidates for this app and exit — installs nothing', false)
@@ -176,6 +212,7 @@ prog
   .option('--source', 'Catalog source id to install from (default: hola)')
   .option('--registry-cred', 'Stored registry credential id for the app\'s private image (catalog or OCI reference install)')
   .option('--strict', 'Fail on validation warnings', false)
+  .option('--refresh', 'Refresh the catalog before resolving the app and version', false)
   .option('--no-stream', 'Do not watch the deployment job', false)
   .option('--no-generate-secrets', 'Do not auto-fill empty secrets that have a generate recipe; fail validation instead', false)
   .option('--json', 'Print the result as JSON', false)
@@ -199,6 +236,16 @@ prog
   .action(async (action, id, opts) => {
     const { runRegistryCred } = await load(import('./commands/registry/registry'));
     await runRegistryCred(action, camelKeys(opts), { args: id ? [id] : [] });
+  });
+
+// show — one deployment, including its bundle signature verdict (spec 013)
+prog
+  .command('show <deploymentId>')
+  .describe('Show one deployment, including the signature verdict of its active release')
+  .option('--json', 'Print raw JSON output', false)
+  .action(async (deploymentId, opts) => {
+    const { runShow } = await load(import('./commands/deployments/show'));
+    await runShow(deploymentId, camelKeys(opts));
   });
 
 // deployments — list installed deployments
@@ -248,7 +295,7 @@ prog
 prog
   .command('uninstall <deploymentId>')
   .describe('Uninstall a deployment: stop it and remove its containers, data, and auth')
-  .option('--yes, -y', 'Skip the confirmation prompt', false)
+  .option('--yes, -y', 'Skip the confirmation prompt (required without a terminal)', false)
   .option('--force', 'Remove the deployment even if its containers cannot be stopped (may orphan containers)', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (deploymentId, opts) => {
@@ -266,6 +313,7 @@ prog
   .option('--reason', 'Reason recorded with the rollback')
   .option('--restore-data', 'Also restore the pre-upgrade data snapshot taken when the target release was last active', false)
   .option('--image-only', 'Roll back the containers only, even across a one-way (data-migrating) upgrade the server would otherwise refuse', false)
+  .option('--yes, -y', 'Skip the confirmation --restore-data asks for (required without a terminal)', false)
   .option('--no-stream', 'Do not watch the rollback job', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (deploymentId, opts) => {
@@ -282,11 +330,30 @@ prog
   .example('upgrade guacamole-ab12cd34 --app-version 2.0.0')
   .option('--app-version', 'Target catalog version (default: the latest available)')
   .option('--snapshot', 'Force a pre-upgrade data snapshot even if the target does not require one', false)
+  .option('--grant', 'Consent to a provider role the new version adds, e.g. backup@1 (repeatable, or comma-separated)')
+  .option('--decline-grant', 'Decline a provider role the new version adds (repeatable, or comma-separated)')
+  .option('--accept-elevated', 'Consent to an elevated permission the new version adds, e.g. privileged:runner (repeatable)')
+  .option('--decline-elevated', 'Decline an elevated permission the new version adds (repeatable)')
   .option('--no-stream', 'Do not watch the upgrade job', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (deploymentId, opts) => {
     const { runUpgrade } = await load(import('./commands/deployments/actions'));
     await runUpgrade(deploymentId, streamOpts(opts));
+  });
+
+// grants — what a deployment holds, and administrator-only grant/revoke (spec 012)
+prog
+  .command('grants <action> <deploymentId> [grantId]')
+  .describe("Show, grant or revoke a deployment's privileges: list | add | revoke")
+  .example('grants list gitea-ab12cd34')
+  .example('grants add gitea-ab12cd34 privileged:gitea-runner')
+  .example('grants revoke backrest-ab12cd34 backup@1')
+  .option('--yes, -y', 'Skip the confirmation revoke asks for (required without a terminal)', false)
+  .option('--no-stream', 'Do not watch the restart job', false)
+  .option('--json', 'Print the result as JSON', false)
+  .action(async (action, deploymentId, grantId, opts) => {
+    const { runGrants } = await load(import('./commands/deployments/grants'));
+    await runGrants(action, deploymentId, grantId, streamOpts(opts));
   });
 
 // config — view or edit a deployment's environment variables. Merge-by-key:
@@ -320,12 +387,13 @@ prog
     await runChannel(deploymentId, channel, camelKeys(opts));
   });
 
-// tailscale — opt-in private Tailscale ingress (spec 010). The credential is
+// tailscale — opt-in private Tailscale ingress (spec 010), EXPERIMENTAL until
+// real-tailnet validation runs (spec 015). The credential is
 // read from a file or stdin ONLY; there is deliberately no flag that takes it
 // as a value.
 prog
   .command('tailscale <deploymentId>')
-  .describe('Show private Tailscale ingress status and setup guidance')
+  .describe('[Experimental] Show private Tailscale ingress status and setup guidance')
   .example('tailscale omnigraph-ab12cd34')
   .option('--refresh', 'Bypass the 30-second status cache', false)
   .option('--json', 'Print raw JSON output', false)
@@ -336,7 +404,7 @@ prog
 
 prog
   .command('tailscale enable <deploymentId>')
-  .describe('Enable (or replace) private Tailscale ingress for a deployment')
+  .describe('[Experimental] Enable (or replace) private Tailscale ingress for a deployment')
   .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --auth-key-file ./ts.key')
   .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --auth-key-stdin --yes < ./ts.key')
   .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --exposure tailscale-only --ack-tailscale-only --yes')
@@ -360,7 +428,7 @@ prog
 
 prog
   .command('tailscale login <deploymentId>')
-  .describe('Supply a new Tailscale credential, leaving the setting unchanged')
+  .describe('[Experimental] Supply a new Tailscale credential, leaving the setting unchanged')
   .example('tailscale login omnigraph-ab12cd34 --auth-key-file ./ts.key')
   .option('--auth-key-file', 'Read the Tailscale credential from this file')
   .option('--auth-key-stdin', 'Read the Tailscale credential from standard input', false)
@@ -373,7 +441,7 @@ prog
 
 prog
   .command('tailscale disable <deploymentId>')
-  .describe('Disable private Tailscale ingress for a deployment')
+  .describe('[Experimental] Disable private Tailscale ingress for a deployment')
   .example('tailscale disable omnigraph-ab12cd34 --yes')
   .option('--yes', 'Skip the confirmation', false)
   .option('--no-stream', 'Do not watch the restart job', false)
@@ -415,6 +483,8 @@ prog
     await runAppDataPush(deploymentId, target, localPath, camelKeys(opts));
   });
 
+const SSH_ONLY_COMMANDS = new Set(['init', 'bootstrap', 'update', 'teardown', 'credentials']);
+
 // Fallback banner when no args
 if (process.argv.length <= 2) {
   // Minimal banner when no args. Lead with setup for first-time users, then the
@@ -422,6 +492,16 @@ if (process.argv.length <= 2) {
   console.log('Hola CLI. New here? Set up a server: hola bootstrap --host user@vm');
   console.log('Installed? Try: hola catalog · hola install <app> · hola deployments');
 } else {
+  // Commands that talk to the API use a single saved credentials file when
+  // neither HOLA_API_URL nor HOLA_TOKEN is set (spec 016, #620). Host-side
+  // commands (SSH) never need it.
+  if (!SSH_ONLY_COMMANDS.has(process.argv[2] ?? '')) {
+    try {
+      loadSavedCredentialsIntoEnv();
+    } catch {
+      // an unreadable file just means no saved credentials; the hint names it
+    }
+  }
   // `parseOpts()` classifies the tri-state `--carry-env` as a boolean without
   // giving it a default, which a `.option(…, false)` registration cannot do
   // (#488). See lib/opts.ts.

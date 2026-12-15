@@ -3,8 +3,9 @@
  *
  * Drives a minimal fixture bundle through the supported deployment service APIs
  * against a REAL Docker daemon and asserts on real Compose state: containers up,
- * isolated `hola` network membership with the routing alias, NO published host
- * ports, logs originating from the real container, plus restart / stop / rollback.
+ * membership of the app's OWN network only, with the routing alias, and Traefik
+ * attached to that network (spec 012 FR-001/FR-002), NO published host ports,
+ * logs originating from the real container, plus restart / stop / rollback.
  *
  * Gating: this file is named `*.it.ts` so the default `bun test` run (which only
  * collects `*.test.ts`) never picks it up — it runs only via `bun run
@@ -12,10 +13,11 @@
  * unavailable, so the hermetic baseline stays green on hosts without a daemon.
  *
  * In production the shared `hola` network is created by the main Compose stack
- * (packages/compose/docker-compose.yml → networks.default.name: hola). The
- * deployed app's compose declares it `external: true` (see compose-network.ts),
- * so this test must create that network itself before Compose up and remove it
- * afterwards (only if it created it).
+ * (packages/compose/docker-compose.yml → networks.default.name: hola) and holds
+ * the platform, Traefik included. Apps are not on it (spec 012); Traefik reaches
+ * an app because the platform attaches it to the app's network. So this test
+ * creates `hola` if absent (removing it afterwards only if it created it) and
+ * runs a Traefik stand-in on it (`PlatformStandIns`).
  */
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
@@ -35,6 +37,8 @@ import { RealDatabaseService } from '../../services/core/database';
 import { RealLoggingService } from '../../services/core/logging';
 import { RealJobService } from '../../services/core/jobs';
 import { RealDockerService } from '../../services/core/docker';
+import { projectNetworkName } from '../../services/core/compose-network';
+import { PlatformStandIns } from '../helpers/platform-stand-ins';
 
 const execAsync = promisify(exec);
 
@@ -129,17 +133,20 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
   let projects: string[];
   /** Every project created across the suite — the afterAll leak guard. */
   const allProjects: string[] = [];
+  const platform = new PlatformStandIns(`it19${Date.now().toString(36)}`);
 
   beforeAll(async () => {
-    // The deployed app's compose marks `hola` external; create it if absent.
+    // The platform's shared network, where the Traefik stand-in lives; create it if absent.
     const inspectHola = await sh('docker network inspect hola');
     if (!inspectHola.ok) {
       const created = await sh('docker network create hola');
       createdHolaNetwork = created.ok;
     }
+    await platform.start();
   });
 
   afterAll(async () => {
+    await platform.stop();
     if (createdHolaNetwork) {
       await sh('docker network rm hola');
     }
@@ -161,6 +168,8 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
   afterEach(async () => {
     // Reliable, compose-file-independent cleanup: remove every container of each
     // project (with anonymous volumes) and the project's default network.
+    // Traefik first: Docker will not remove a network it is still attached to.
+    await platform.detachFromApps();
     for (const project of projects) {
       const ids = await sh(`docker ps -aq --filter "label=com.docker.compose.project=${project}"`);
       const list = ids.stdout.trim().split('\n').filter(Boolean);
@@ -197,9 +206,12 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
   }
 
   test(
-    'deploy fixture: up, healthy, no host ports, isolated hola network, real logs, restart, stop, rollback',
+    'deploy fixture: up, healthy, no host ports, own network routed by Traefik, real logs, restart, stop, rollback',
     async () => {
       const { storage, jobs, drafts, deployments } = makeSystem();
+      // Let the boot-time attachment pass (spec 012) finish before anything is deployed.
+      await deployments.listDeployments({});
+      await deployments.networkIsolationStarted();
 
       // --- Create + start (Compose up) -------------------------------------
       const created = await deployments.createFromDraft({
@@ -235,11 +247,18 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
       expect(published).toHaveLength(0);
 
       // --- Isolated network membership with the routing alias --------------
+      // Spec 012: the app is on its own network ONLY (never `hola`, FR-001),
+      // answers to its routing name there, and Traefik is attached to that
+      // network and resolves the routing name to this container (FR-002).
       const expectedAlias = created.deploymentId;
+      const appNet = projectNetworkName(created.deploymentId, 'default');
       const netsJson = await inspect(cid, '{{json .NetworkSettings.Networks}}');
-      const nets = JSON.parse(netsJson) as Record<string, { Aliases?: string[] }>;
-      expect(Object.keys(nets)).toContain('hola');
-      expect(nets.hola.Aliases ?? []).toContain(expectedAlias);
+      const nets = JSON.parse(netsJson) as Record<string, { Aliases?: string[]; IPAddress?: string }>;
+      expect(Object.keys(nets)).toEqual([appNet]);
+      expect(nets[appNet].Aliases ?? []).toContain(expectedAlias);
+      expect(await platform.traefikNetworks()).toEqual(['hola', appNet].sort());
+      expect(nets[appNet].IPAddress).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
+      expect(await platform.traefikResolves(expectedAlias)).toEqual([nets[appNet].IPAddress ?? '']);
 
       // Cross-check the emitted Traefik artifacts agree with the live alias.
       const routingMap = await storage.readFileAsString('runtime/traefik/routing-map.json');
@@ -265,6 +284,9 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
       expect((await deployments.getDeployment(created.deploymentId)).status).toBe('stopped');
       const psAfterStop = await docker.composePs(runtimeDir, project);
       expect(psAfterStop.services.filter(s => s.state === 'running')).toHaveLength(0);
+      // Traefik was detached first, so `compose down` could remove the app network (FR-005).
+      expect(await platform.traefikNetworks()).toEqual(['hola']);
+      expect((await sh(`docker network inspect ${appNet}`)).ok).toBe(false);
 
       // --- Promote a second release, then roll back to the first -----------
       const firstReleaseId = (await deployments.getReleases(created.deploymentId))[0].id;
@@ -287,6 +309,8 @@ describe.skipIf(!dockerOk)('Docker/Compose orchestration (real daemon)', () => {
       // Compose re-converges to running on the rolled-back release.
       const psAfterRollback = await docker.composePs(runtimeDir, project);
       expect(psAfterRollback.services.find(s => s.name === 'fixture')?.state).toBe('running');
+      // ...and the reconcile after that deploy attached Traefik to the recreated network (FR-004).
+      expect(await platform.traefikNetworks()).toEqual(['hola', appNet].sort());
     },
     180_000
   );

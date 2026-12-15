@@ -1,0 +1,20 @@
+[
+  {
+    "id": "main-baseline",
+    "claim": "main ebe5cfb is the 0.10.0 baseline",
+    "source": "Notion plan of record, reviewed 2026-12-12",
+    "expected": "0.10.0"
+  },
+  {
+    "id": "stable-channel-entries",
+    "claim": "22 stable-channel app entries",
+    "source": "Notion plan of record, reviewed 2026-12-12",
+    "expected": 22
+  },
+  {
+    "id": "release-listing-rc18",
+    "claim": "release listing includes cli-v0.11.0-rc.18",
+    "source": "Notion plan of record, reviewed 2026-12-12",
+    "expected": "cli-v0.11.0-rc.18"
+  }
+]

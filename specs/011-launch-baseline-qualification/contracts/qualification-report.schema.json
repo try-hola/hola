@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hola release qualification report (bin/vm-qualify)",
+  "description": "verdict = QUALIFIED iff at least one critical case exists and every critical case is PASS (research.md R9). Teardown never affects the verdict.",
+  "type": "object",
+  "required": ["schemaVersion", "candidate", "harness", "host", "authMode", "trustedTls", "startedAt", "finishedAt", "phases", "verdict"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "candidate": { "type": "object", "required": ["ref"], "properties": { "ref": { "type": "string" }, "sha": { "type": "string" } } },
+    "from": { "type": "object", "required": ["ref"], "properties": { "ref": { "type": "string" } } },
+    "harness": { "type": "object", "required": ["sha", "dirty"], "properties": { "sha": { "type": "string" }, "dirty": { "type": "boolean" } } },
+    "host": { "type": "object", "required": ["templateId"], "properties": { "templateId": { "type": "string" }, "image": { "type": "string" }, "memoryMb": { "type": "integer" } } },
+    "authMode": { "const": "authentik" },
+    "trustedTls": { "type": "boolean" },
+    "startedAt": { "type": "string" },
+    "finishedAt": { "type": "string" },
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["name", "cases", "teardown"],
+        "properties": {
+          "name": { "enum": ["fresh", "update"] },
+          "vmid": { "type": "string" },
+          "cases": {
+            "type": "array",
+            "items": {
+              "type": "object", "required": ["id", "critical", "result", "reason", "seconds"], "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" }, "critical": { "type": "boolean" },
+                "result": { "enum": ["PASS", "FAIL", "SKIP"] }, "reason": { "type": "string" }, "seconds": { "type": "number" }
+              }
+            }
+          },
+          "teardown": { "type": "object", "required": ["action", "detail"], "properties": { "action": { "enum": ["destroyed", "snapshotted", "kept", "failed", "none"] }, "detail": { "type": "string" } } }
+        }
+      }
+    },
+    "verdict": { "enum": ["QUALIFIED", "NOT QUALIFIED"] },
+    "blockedReason": { "type": "string" }
+  }
+}

@@ -1,0 +1,1137 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-14T22:40:43.166Z",
+  "generator": {
+    "command": "bun run --cwd packages/release baseline generate",
+    "bunVersion": "1.3.14",
+    "gitVersion": "2.43.0"
+  },
+  "platform": {
+    "repo": "try-hola/hola",
+    "defaultBranch": "main",
+    "refs": [
+      {
+        "name": "main",
+        "kind": "branch",
+        "sha": "ebe5cfb7aabcdecc8fe94fd3e8f0f120653eef79",
+        "version": "0.11.0-rc.18",
+        "date": "2026-11-30T01:49:54-05:00",
+        "behindMain": 0,
+        "aheadOfMain": 0
+      },
+      {
+        "name": "cli-v0.10.0",
+        "kind": "stable-tag",
+        "sha": "d2f28d7e6067927581f5e36662652db67ed7f96c",
+        "version": "0.10.0",
+        "date": "2026-08-15T22:37:55-04:00",
+        "behindMain": 106,
+        "aheadOfMain": 0
+      },
+      {
+        "name": "cli-v0.11.0-rc.18",
+        "kind": "prerelease-tag",
+        "sha": "9339ef6f28c3dd3f7d88a94d28455fa0f579cca5",
+        "version": "0.11.0-rc.18",
+        "date": "2026-11-29T23:06:09-05:00",
+        "behindMain": 2,
+        "aheadOfMain": 0
+      }
+    ]
+  },
+  "catalog": {
+    "repo": "try-hola/apps",
+    "sha": "8e8a12908984f62d3e4e7cfa9c47939a9264e62e",
+    "entries": 22,
+    "stableChannelEntries": 22,
+    "fetchedAt": "2026-12-14T22:40:43.166Z"
+  },
+  "features": [
+    {
+      "id": "spec-001",
+      "title": "Web state freshness",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/001-web-state-freshness exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/001-web-state-freshness exists in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/001-web-state-freshness exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-002",
+      "title": "MCP aggregation",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/002-mcp-aggregation exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/002-mcp-aggregation exists in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/002-mcp-aggregation exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-003",
+      "title": "Release channels",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/003-release-channels exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "specs/003-release-channels absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/003-release-channels exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-004",
+      "title": "Contract cardinality",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/004-contract-cardinality exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "specs/004-contract-cardinality absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/004-contract-cardinality exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-005",
+      "title": "Beta channel UX",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/005-beta-channel-ux exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "specs/005-beta-channel-ux absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/005-beta-channel-ux exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-006",
+      "title": "Install identity",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/006-install-identity exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "specs/006-install-identity absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/006-install-identity exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-007",
+      "title": "Restore on install",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/007-restore-on-install exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "specs/007-restore-on-install absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/007-restore-on-install exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-008",
+      "title": "Restore provider",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/008-restore-provider exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "specs/008-restore-provider absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/008-restore-provider exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-009",
+      "title": "Trusted test TLS",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/009-trusted-test-tls exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "specs/009-trusted-test-tls absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/009-trusted-test-tls exists in tree"
+        }
+      }
+    },
+    {
+      "id": "spec-010",
+      "title": "Tailscale ingress",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/010-tailscale-ingress exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "specs/010-tailscale-ingress absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "specs/010-tailscale-ingress exists in tree"
+        }
+      }
+    },
+    {
+      "id": "F02",
+      "title": "Compose policy enforced twice",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"volumes_from\" found in packages/shared/src/compose-validate.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"volumes_from\" not found in packages/shared/src/compose-validate.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"volumes_from\" found in packages/shared/src/compose-validate.ts"
+        }
+      }
+    },
+    {
+      "id": "F03",
+      "title": "Secret-read authorization",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"authorizeRequest\" found in packages/server/src/middleware/auth.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"authorizeRequest\" not found in packages/server/src/middleware/auth.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"authorizeRequest\" found in packages/server/src/middleware/auth.ts"
+        }
+      }
+    },
+    {
+      "id": "F04",
+      "title": "Cookie mutations prove same-origin intent",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"judgeMutation\" found in packages/server/src/middleware/origin-guard.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"judgeMutation\" not found in packages/server/src/middleware/origin-guard.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"judgeMutation\" found in packages/server/src/middleware/origin-guard.ts"
+        }
+      }
+    },
+    {
+      "id": "F05",
+      "title": "Bundles not claimed verified unless they were",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"verifySignature\" found in packages/server/src/services/core/bundle-signature.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"verifySignature\" not found in packages/server/src/services/core/bundle-signature.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"verifySignature\" found in packages/server/src/services/core/bundle-signature.ts"
+        }
+      }
+    },
+    {
+      "id": "F06",
+      "title": "Legacy apps-data grant is not self-service",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"legacyGrantedPrivileges\" found in packages/server/src/services/core/deployment.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"legacyGrantedPrivileges\" not found in packages/server/src/services/core/deployment.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"legacyGrantedPrivileges\" found in packages/server/src/services/core/deployment.ts"
+        }
+      }
+    },
+    {
+      "id": "F07",
+      "title": "Traefik dashboard never published unauthenticated",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"traefikDashboardStatus\" found in packages/server/src/services/core/routing.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"traefikDashboardStatus\" not found in packages/server/src/services/core/routing.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"traefikDashboardStatus\" found in packages/server/src/services/core/routing.ts"
+        }
+      }
+    },
+    {
+      "id": "F08",
+      "title": "Docker proxy redacts list and event responses",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"redactInspect\" found in packages/server/src/lib/docker-proxy.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"redactInspect\" not found in packages/server/src/lib/docker-proxy.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"redactInspect\" found in packages/server/src/lib/docker-proxy.ts"
+        }
+      }
+    },
+    {
+      "id": "F09",
+      "title": "Destructive steps need proof (restore is staged)",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"superseded\" found in packages/server/src/services/core/snapshot-fs.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"superseded\" not found in packages/server/src/services/core/snapshot-fs.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"superseded\" found in packages/server/src/services/core/snapshot-fs.ts"
+        }
+      }
+    },
+    {
+      "id": "F10",
+      "title": "Per-deployment job serialization",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"DeploymentLocks\" found in packages/server/src/services/core/jobs.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"DeploymentLocks\" not found in packages/server/src/services/core/jobs.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"DeploymentLocks\" found in packages/server/src/services/core/jobs.ts"
+        }
+      }
+    },
+    {
+      "id": "F11",
+      "title": "Startup recovery reconciles before it resumes",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"markCompleted\" found in packages/server/src/services/core/jobs.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"markCompleted\" not found in packages/server/src/services/core/jobs.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"markCompleted\" found in packages/server/src/services/core/jobs.ts"
+        }
+      }
+    },
+    {
+      "id": "F12",
+      "title": "Backup API is reads only",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "tree",
+          "detail": "packages/server/src/__tests__/system/backup-mutation-routes.test.ts exists in tree"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "tree",
+          "detail": "packages/server/src/__tests__/system/backup-mutation-routes.test.ts absent in tree"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "tree",
+          "detail": "packages/server/src/__tests__/system/backup-mutation-routes.test.ts exists in tree"
+        }
+      }
+    },
+    {
+      "id": "F13",
+      "title": "Web typecheck checks files",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"tsconfig.app.json\" found in packages/web/package.json"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"tsconfig.app.json\" not found in packages/web/package.json"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"tsconfig.app.json\" found in packages/web/package.json"
+        }
+      }
+    },
+    {
+      "id": "F15",
+      "title": "Capture proves it produced an archive",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"assertArchiveUsable\" found in packages/server/src/services/core/snapshot-fs.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"assertArchiveUsable\" not found in packages/server/src/services/core/snapshot-fs.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"assertArchiveUsable\" found in packages/server/src/services/core/snapshot-fs.ts"
+        }
+      }
+    },
+    {
+      "id": "F16",
+      "title": "Dependency advisories cleared (react-router-dom floor)",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"^7.18.4\" found in packages/web/package.json"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"^7.18.4\" not found in packages/web/package.json"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"^7.18.4\" found in packages/web/package.json"
+        }
+      }
+    },
+    {
+      "id": "#496",
+      "title": "Grants record the privilege, not just the ref",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"grantedPrivileges\" found in packages/server/src/services/core/deployment.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"grantedPrivileges\" not found in packages/server/src/services/core/deployment.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"grantedPrivileges\" found in packages/server/src/services/core/deployment.ts"
+        }
+      }
+    },
+    {
+      "id": "#524",
+      "title": "A snapshot never taken is a refusal",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"writeSnapshotMeta\" found in packages/server/src/services/core/deployment.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"writeSnapshotMeta\" not found in packages/server/src/services/core/deployment.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"writeSnapshotMeta\" found in packages/server/src/services/core/deployment.ts"
+        }
+      }
+    },
+    {
+      "id": "#584",
+      "title": "Rollback says how it treats the data",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"restoreData\" found in packages/cli/src/commands/deployments/actions.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"restoreData\" not found in packages/cli/src/commands/deployments/actions.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"restoreData\" found in packages/cli/src/commands/deployments/actions.ts"
+        }
+      }
+    },
+    {
+      "id": "#596",
+      "title": "Tailscale-only exposure removes the Traefik route",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"hasTraefikRoute\" found in packages/shared/src/tailscale-ingress.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"hasTraefikRoute\" not found in packages/shared/src/tailscale-ingress.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"hasTraefikRoute\" found in packages/shared/src/tailscale-ingress.ts"
+        }
+      }
+    },
+    {
+      "id": "#622",
+      "title": "Per-app network isolation",
+      "presence": {
+        "main": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"isolateProjectNetworks\" found in packages/server/src/services/core/compose-network.ts"
+        },
+        "cli-v0.10.0": {
+          "present": false,
+          "method": "symbol",
+          "detail": "\"isolateProjectNetworks\" not found in packages/server/src/services/core/compose-network.ts"
+        },
+        "cli-v0.11.0-rc.18": {
+          "present": true,
+          "method": "symbol",
+          "detail": "\"isolateProjectNetworks\" found in packages/server/src/services/core/compose-network.ts"
+        }
+      }
+    }
+  ],
+  "architectures": [
+    {
+      "artifact": "cli",
+      "target": "linux-x64",
+      "built": true,
+      "tested": false
+    },
+    {
+      "artifact": "cli",
+      "target": "linux-arm64",
+      "built": true,
+      "tested": false
+    },
+    {
+      "artifact": "cli",
+      "target": "darwin-x64",
+      "built": true,
+      "tested": false
+    },
+    {
+      "artifact": "cli",
+      "target": "darwin-arm64",
+      "built": true,
+      "tested": false
+    },
+    {
+      "artifact": "server-image",
+      "target": "linux/amd64",
+      "built": true,
+      "tested": false
+    },
+    {
+      "artifact": "server-image",
+      "target": "linux/arm64",
+      "built": true,
+      "tested": false
+    },
+    {
+      "artifact": "web-image",
+      "target": "linux/amd64",
+      "built": true,
+      "tested": false
+    },
+    {
+      "artifact": "web-image",
+      "target": "linux/arm64",
+      "built": true,
+      "tested": false
+    }
+  ],
+  "dependencies": {
+    "bun": {
+      "pinned": "1.3.14",
+      "packageManager": "bun@1.3.14"
+    },
+    "node": "not pinned (test:web and test:cli run via npx vitest on the host Node)",
+    "docker": {
+      "documented": "Docker Engine required; no minimum version documented",
+      "source": "docs/OPERATIONS.md:11"
+    },
+    "compose": {
+      "documented": "Docker Compose v2 plugin required; no minimum version documented",
+      "source": "docs/OPERATIONS.md:11"
+    },
+    "workspace": [
+      {
+        "name": "@hola/cli",
+        "version": "0.11.0-rc.18",
+        "private": true
+      },
+      {
+        "name": "@hola/compose",
+        "version": "0.11.0-rc.18",
+        "private": true
+      },
+      {
+        "name": "@hola/release",
+        "version": "0.0.0",
+        "private": true
+      },
+      {
+        "name": "@hola/sdk",
+        "version": "0.11.0-rc.18",
+        "private": true
+      },
+      {
+        "name": "@hola/server",
+        "version": "0.11.0-rc.18",
+        "private": true
+      },
+      {
+        "name": "@hola/shared",
+        "version": "0.11.0-rc.18",
+        "private": true
+      },
+      {
+        "name": "@hola/web",
+        "version": "0.0.0",
+        "private": true
+      }
+    ],
+    "audit": {
+      "exitCode": 1,
+      "summary": "8 vulnerabilities (1 critical, 5 high, 2 moderate)",
+      "ranAt": "2026-12-14T22:40:43.166Z"
+    }
+  },
+  "issues": [
+    {
+      "anchor": "apps#134",
+      "state": "open",
+      "title": "postiz: backend dies on host boot — depends_on ordering is ignored by Docker restart policies",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "apps#148",
+      "state": "open",
+      "title": "Manifest schema rejects `multiInstance`, so no app can opt into multiple instances",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "apps#25",
+      "state": "open",
+      "title": "Add app: Immich (self-hosted photo & video management)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "apps#27",
+      "state": "open",
+      "title": "Add app: Paperless-ngx (document management)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "apps#28",
+      "state": "open",
+      "title": "Add app: Mealie (recipe manager & meal planner)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "apps#33",
+      "state": "open",
+      "title": "Add app: Apache Guacamole (clientless RDP/VNC/SSH jump box)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "apps#34",
+      "state": "open",
+      "title": "Add app: Ubuntu Desktop (webtop / KasmVNC)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "apps#45",
+      "state": "open",
+      "title": "Audit & annotate catalog bundles with upgrade-safety metadata (tracks try-hola/hola#284)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#244",
+      "state": "open",
+      "title": "End-to-end testing in CI: stack e2e (Playwright) + installer lifecycle (bootstrap/update)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#284",
+      "state": "open",
+      "title": "Safe stateful app upgrades: migration signaling, version-skip guards, pre-upgrade snapshots & data-aware rollback",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#375",
+      "state": "open",
+      "title": "Repo hygiene: enable remaining settings-level best practices",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#408",
+      "state": "open",
+      "title": "Brand the Authentik login/flow pages as Hola",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#413",
+      "state": "open",
+      "title": "Add configurable \"keep last N versions\" image retention + GC for orphaned containerd snapshots",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#417",
+      "state": "open",
+      "title": "Declare a minimum Hola version per app version (manifest `minHolaVersion`)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#438",
+      "state": "open",
+      "title": "container-logs proxy: decide whether GET /containers/json should be redacted like inspect",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#452",
+      "state": "open",
+      "title": "Dashboard SSO loops on a self-signed/sslip stack: bearer 401s trigger an authorize storm that exhausts Authentik's Postgres",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#453",
+      "state": "open",
+      "title": "CLI: `hola install --name <other>` cannot install a second copy — preflight checks the default subdomain before --name is applied",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#478",
+      "state": "open",
+      "title": "spec 006: env.json secret exposure surfaces the FR-014 justification never covers",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#480",
+      "state": "open",
+      "title": "All installed apps share one Docker network with the platform API and Authentik's database",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#499",
+      "state": "open",
+      "title": "Restoring a restore@1 provider from its own captures is circular — track the limitation",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#500",
+      "state": "open",
+      "title": "No per-grant consent revocation exists platform-wide (backup@1 and restore@1 both)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#522",
+      "state": "open",
+      "title": "F02 left privileged: true as a warning — two catalog apps need it and nothing can grant it",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#525",
+      "state": "open",
+      "title": "Replace the admin-key session cookie with an opaque server-side session (F04 follow-up)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#527",
+      "state": "open",
+      "title": "Decide and implement artifact signing: server/CLI releases first, then catalog bundles (keyless cosign)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#528",
+      "state": "open",
+      "title": "Surface the bundle signature verdict beyond the server log (F05 follow-up)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#531",
+      "state": "open",
+      "title": "promote has no grant-consent step: an upgrade silently loses (or never gains) a provider grant",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#532",
+      "state": "open",
+      "title": "Flaky test: contract-broker 'finalize closes it' races its own 40ms expiry under load",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#538",
+      "state": "open",
+      "title": "Lifecycle jobs still resolve the active release at dispatch instead of carrying an immutable target (F10 follow-up)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#539",
+      "state": "open",
+      "title": "The contract backup-prepare job is not serialized against per-deployment lifecycle work (F10 residual)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#540",
+      "state": "open",
+      "title": "landDirInto still wipes the destination before landing (F09 residual, spec 008 provider restore)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#542",
+      "state": "open",
+      "title": "A deployment left 'installing' by a crash is never reconciled at rehydration (F11 follow-up)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#543",
+      "state": "open",
+      "title": "Flaky web tests: InstallWizard.channels and DeploymentDetail #493 fail under load in the combined suite",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#546",
+      "state": "open",
+      "title": "Make the Traefik dashboard opt-in in `hola init` (currently a required prompt)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#551",
+      "state": "open",
+      "title": "Server runtime image ships the full development toolchain (F16 follow-up)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#552",
+      "state": "open",
+      "title": "Add container-image scanning to CI (F16 follow-up; needs CI to build the image first)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#562",
+      "state": "open",
+      "title": "Upgrading to a version the catalog doesn't list cuts a release with no compose file",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#573",
+      "state": "open",
+      "title": "Deploy job hangs at \"Pulling compose images\" (and holds a job slot) when the pull fails on a full disk",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#593",
+      "state": "open",
+      "title": "Run the spec 010 real-tailnet validation (V1-V10, SC-001, SC-009)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#603",
+      "state": "open",
+      "title": "Bare base domain (hola.get2know.io) 404s; add a platform-managed route to the dashboard",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#614",
+      "state": "open",
+      "title": "install doesn't refresh a stale catalog before concluding VERSION_NOT_FOUND",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#615",
+      "state": "open",
+      "title": "CLI: no `hola refresh`, though docs/OPERATIONS.md tells operators to run it",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#616",
+      "state": "open",
+      "title": "CLI: `hola uninstall` has no --yes, so it cannot run non-interactively",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#617",
+      "state": "open",
+      "title": "CLI: `hola credentials --host` can hang indefinitely with no output",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#618",
+      "state": "open",
+      "title": "`hola logs <deployment>` prints \"No logs.\" for a running deployment that has output",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#619",
+      "state": "open",
+      "title": "CLI: `hola install` reports \"job status: failed\" without the job's error",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#620",
+      "state": "open",
+      "title": "CLI: the \"Unable to connect\" hint ignores the credentials file bootstrap already saved",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#623",
+      "state": "open",
+      "title": "Manifest has no way to declare request-body or timeout needs for large uploads (Traefik default read timeout applies)",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#624",
+      "state": "open",
+      "title": "Install wizard resolves ${HOLA_APP_HOST} in defaultEnv from the app id, not the install's subdomain",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#634",
+      "state": "open",
+      "title": "Default test suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    },
+    {
+      "anchor": "hola#635",
+      "state": "open",
+      "title": "Owner action: make the `integration` check required after 10 consecutive green runs on main",
+      "readAt": "2026-12-14T22:40:43.166Z"
+    }
+  ],
+  "candidate": {
+    "proposedLine": "0.11",
+    "ref": "cli-v0.11.0-rc.18",
+    "inScope": [
+      "specs 003-010 (release channels through Tailscale ingress), as present on main",
+      "F02-F16 hardening",
+      "single-host, single-operator public beta"
+    ],
+    "outOfScope": [
+      "Tailscale ingress is experimental: excluded from supported claims until real-tailnet validation (task 14)",
+      "multi-host, HA and multi-tenant"
+    ],
+    "status": "proposal — awaiting owner decision"
+  },
+  "knownGaps": [
+    {
+      "id": "gap-nonhermetic-catalog-oci",
+      "description": "Default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org (line 52) and its catch-all tests end in expect(true).toBe(true), so they cannot fail.",
+      "source": "packages/server/src/__tests__/bundles/catalog-oci.test.ts:52",
+      "trackedBy": "hola#634"
+    },
+    {
+      "id": "gap-no-update-or-login-case",
+      "description": "Neither bin/vm-e2e-suite nor bin/vm-catalog-test has an update case or a browser login case; both are added by bin/vm-qualify (spec 011).",
+      "source": "bin/vm-e2e-suite, bin/vm-catalog-test (no `hola update`, no bin/vm-web-check call)"
+    },
+    {
+      "id": "gap-no-ci-for-integration",
+      "description": "No workflow on main runs the *.it.ts integration suites; they are Docker-gated and only run by hand (spec 011 adds a non-required integration.yml).",
+      "source": ".github/workflows (ci-bun.yml runs `bun run test`, which excludes *.it.ts)",
+      "trackedBy": "hola#635"
+    },
+    {
+      "id": "gap-no-code-of-conduct",
+      "description": "try-hola/hola has no CODE_OF_CONDUCT file.",
+      "source": "repository root and .github/ (file absent)"
+    },
+    {
+      "id": "gap-no-docker-minimum",
+      "description": "No minimum Docker Engine or Compose version is documented, so the supported-host matrix (task 33) cannot yet distinguish tested from theoretical.",
+      "source": "docs/OPERATIONS.md prerequisites"
+    },
+    {
+      "id": "gap-arch-untested",
+      "description": "Every built architecture (CLI and images) is recorded tested:false: no qualification report has run on any architecture yet.",
+      "source": ".github/workflows/cli-release.yml, docs/release/qualification/ (empty)"
+    },
+    {
+      "id": "gap-required-reviews-zero",
+      "description": "Branch protection on try-hola/hola main requires 0 approving reviews (required_approving_review_count: 0); try-hola/apps main has no branch protection.",
+      "source": "docs/release/governance.json (GET repos/{r}/branches/main/protection)",
+      "trackedBy": "hola#375"
+    },
+    {
+      "id": "gap-bun-audit-advisories",
+      "description": "bun audit exits 1 on main with 8 advisories (1 critical, 5 high, 2 moderate: cross-spawn, minimatch, react-router) at generation time.",
+      "source": "bun audit (see Dependencies); policy in docs/DEPENDENCY_AUDIT.md",
+      "trackedBy": "hola#636"
+    }
+  ],
+  "discrepancies": [
+    {
+      "claim": "main ebe5cfb is the 0.10.0 baseline",
+      "source": "Notion plan of record, reviewed 2026-12-12",
+      "measured": "main ebe5cfb is packages/cli 0.11.0-rc.18, 106 commits ahead of cli-v0.10.0 (0.10.0)",
+      "note": "The plan of record treats main as the 0.10.0 baseline, but main already carries the 0.11.0-rc.18 line."
+    }
+  ]
+}

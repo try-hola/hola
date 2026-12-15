@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
 
-import { tailscaleExposureOf } from '@hola/shared';
+import { tailscaleExposureOf, TAILSCALE_INGRESS_EXPERIMENTAL_NOTE } from '@hola/shared';
 import type {
   GetTailscaleIngressResponse,
   SetTailscaleIngressRequest,
@@ -83,6 +83,18 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
+/** Spec 015: the feature is labelled experimental until real-tailnet
+ *  validation exists; the title carries the full sentence. */
+const ExperimentalBadge: React.FC = () => (
+  <span
+    data-testid="tailscale-experimental"
+    title={TAILSCALE_INGRESS_EXPERIMENTAL_NOTE}
+    className="ml-1 inline-flex items-center px-1.5 py-px rounded-full bg-warning/10 text-warning text-[11px] font-semibold align-middle"
+  >
+    Experimental
+  </span>
+);
+
 /**
  * Private Tailscale ingress (spec 010) on the deployment Overview tab: state,
  * address, what the operator must do next, and the enable / edit / disable
@@ -103,7 +115,7 @@ export const TailscaleIngressCard: React.FC<{ deploymentId: string; appName: str
   if (!data) {
     return error ? (
       <div className="bg-surface-1 border border-border rounded-card p-5 text-[13px] text-text-muted">
-        <div className="font-semibold text-[13.5px] text-text-strong">Private Tailscale ingress</div>
+        <div className="font-semibold text-[13.5px] text-text-strong">Private Tailscale ingress <ExperimentalBadge /></div>
         <div className="mt-1">{`Could not load its status: ${error}`}</div>
       </div>
     ) : null;
@@ -217,12 +229,14 @@ export const TailscaleIngressCard: React.FC<{ deploymentId: string; appName: str
     <div className="bg-surface-1 border border-border rounded-card p-5" data-testid="tailscale-ingress-card">
       <div className="flex items-center gap-2 text-[13.5px] font-semibold">
         <span>Private Tailscale ingress</span>
+        <ExperimentalBadge />
         {enabled && (
           <span className={`text-xs font-semibold ${STATE_TONE[status.state] ?? 'text-text-muted'}`} data-testid="tailscale-state">
             {STATE_LABELS[status.state]}
           </span>
         )}
       </div>
+      <div className="text-[12px] text-text-muted mt-1" data-testid="tailscale-experimental-note">{TAILSCALE_INGRESS_EXPERIMENTAL_NOTE}</div>
 
       {removing ? (
         <div className="text-[13px] text-text-muted mt-1" data-testid="tailscale-removing">{status.message}</div>

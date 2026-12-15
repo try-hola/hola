@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hola repository governance check (read-only)",
+  "type": "object",
+  "required": ["schemaVersion", "checkedAt", "checker", "repos"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "checkedAt": { "type": "string" },
+    "checker": { "type": "object", "required": ["command"], "properties": { "command": { "type": "string" } } },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["repo", "adminAccess", "controls"],
+        "properties": {
+          "repo": { "type": "string" }, "adminAccess": { "type": "boolean" },
+          "controls": {
+            "type": "array",
+            "items": {
+              "type": "object", "required": ["id", "title", "outcome", "observed", "probe"],
+              "properties": {
+                "id": { "enum": ["branch-protection", "required-checks", "required-reviews", "force-push-blocked", "secret-scanning", "push-protection", "dependabot-alerts", "private-vuln-reporting", "codeowners", "security-policy", "contributing", "code-of-conduct", "dependency-updates", "hangar-run"] },
+                "title": { "type": "string" },
+                "outcome": { "enum": ["present", "absent", "unverifiable"] },
+                "observed": { "type": "string" }, "probe": { "type": "string" }, "note": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

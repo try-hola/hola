@@ -1,0 +1,74 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { HolaSdk } from '@hola/sdk';
+import type { DeploymentSignature } from '@hola/shared';
+
+import { runShow } from '../commands/deployments/show';
+import { runDeploymentsList } from '../commands/deployments/deployments';
+import { signatureCell } from '../lib/signature-text';
+
+const base = { reason: 'signature verified', trustSource: 'official' as const, policy: 'optional' as const, fromCache: false, checkedAt: 't', trustChanged: false };
+
+function sdkWith(signature?: DeploymentSignature) {
+  const d = { id: 'gitea-1', name: 'gitea', app: 'gitea', icon: '', status: 'running', version: '1.0.0', ports: [], lastUpdated: 'now', signature };
+  return {
+    deployments: {
+      byId: vi.fn(async () => d),
+      list: vi.fn(async () => ({ items: [d], page: 1, limit: 100, total: 1 })),
+    },
+  } as unknown as HolaSdk;
+}
+
+describe('hola show / deployments signature column (spec 013)', () => {
+  let logs: string[];
+  beforeEach(() => {
+    process.exitCode = 0;
+    logs = [];
+    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { logs.push(String(m)); });
+  });
+  afterEach(() => { vi.restoreAllMocks(); process.exitCode = 0; });
+
+  it('show prints the verdict with its trust root and cache provenance', async () => {
+    await runShow('gitea-1', {}, { sdk: sdkWith({ ...base, status: 'verified', fromCache: true, trustDescription: 'identity X' } as DeploymentSignature) });
+    const out = logs.join('\n');
+    expect(out).toContain('Signature:   Signature verified');
+    expect(out).toContain('official catalog trust root (identity X)');
+    expect(out).toContain('reused a persisted verification');
+  });
+
+  it('show never says verified for an unverifiable or unsigned bundle', async () => {
+    for (const status of ['unverifiable', 'unsigned'] as const) {
+      logs = [];
+      await runShow('gitea-1', {}, { sdk: sdkWith({ ...base, status, reason: 'no trust root' } as DeploymentSignature) });
+      const first = logs.find((l) => l.startsWith('Signature:'))!;
+      expect(first.toLowerCase()).not.toContain('verified');
+    }
+  });
+
+  it('show flags a trust change and handles not-recorded and old servers', async () => {
+    await runShow('gitea-1', {}, { sdk: sdkWith({ ...base, status: 'verified', trustChanged: true } as DeploymentSignature) });
+    expect(logs.join('\n')).toContain('trust configuration changed');
+    logs = [];
+    await runShow('gitea-1', {}, { sdk: sdkWith({ status: 'not-recorded' }) });
+    expect(logs.join('\n')).toContain('Signature not recorded');
+    logs = [];
+    await runShow('gitea-1', {}, { sdk: sdkWith(undefined) });
+    expect(logs.join('\n')).toContain('not reported by this server');
+  });
+
+  it('show --json passes the API response through', async () => {
+    await runShow('gitea-1', { json: true }, { sdk: sdkWith({ status: 'not-recorded' }) });
+    expect(JSON.parse(logs.join('\n')).signature).toEqual({ status: 'not-recorded' });
+  });
+
+  it('the list shows a short verdict cell', async () => {
+    await runDeploymentsList({}, { sdk: sdkWith({ ...base, status: 'unverifiable', trustChanged: true } as DeploymentSignature) });
+    expect(logs.join('\n')).toContain('unchecked*');
+  });
+
+  it('signatureCell vocabulary', () => {
+    expect(signatureCell(undefined)).toBe('—');
+    expect(signatureCell({ status: 'not-recorded' })).toBe('—');
+    expect(signatureCell({ ...base, status: 'verified' } as DeploymentSignature)).toBe('verified');
+    expect(signatureCell({ ...base, status: 'unsigned' } as DeploymentSignature)).toBe('unsigned');
+  });
+});

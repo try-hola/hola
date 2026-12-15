@@ -4,6 +4,8 @@ import type { CreateDraftResponse, GetDraftResponse, AppEnvVar, ListRestoreCandi
 import { validateParams, generateSecretValue } from '@hola/shared/param-validate';
 
 import { finalizeAndDeploy, reportDeployError, DeployAbort, type DeployResult } from '../../lib/deploy-flow';
+import { reportJobFailure } from '../../lib/job-failure';
+import { redactForDisplay } from '../../lib/redact';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
 
 export interface InstallOptions {
@@ -54,6 +56,13 @@ export interface InstallOptions {
    */
   grant?: string | string[];
   /**
+   * From `--accept-elevated <type:service>` (repeatable, spec 012): consent to
+   * an elevated container permission the app declares, e.g.
+   * `privileged:gitea-runner`. Required for every declared one — the server
+   * refuses the install otherwise, naming the ids to pass.
+   */
+  acceptElevated?: string | string[];
+  /**
    * From `--channel <name>` (#428): the release channel to follow. `latest`
    * (the default when no version is pinned) resolves to the newest version
    * eligible on this channel. Default: `stable`, or the pinned version's own
@@ -87,6 +96,12 @@ export interface InstallOptions {
   carryEnv?: boolean;
   /** From `--ack <code>` (repeatable, or comma-separated) — mirrors `--grant`. */
   ack?: string | string[];
+  /**
+   * From `--refresh` (spec 016, #614): force-refresh the catalog before
+   * resolving the app/version. Without it the server still refreshes once
+   * on VERSION_NOT_FOUND / APP_NOT_FOUND; `latest` uses the cached catalog.
+   */
+  refresh?: boolean;
 }
 
 /** Parse repeated/comma-separated `--profile` flags into a deduped key list. */
@@ -341,6 +356,14 @@ export async function runInstall(
       restoreFrom = await resolveRestoreChoice(sdk, appId, version, opts);
     }
 
+    if (opts.refresh && !isRef) {
+      out('Refreshing the catalog…');
+      const res = (await sdk.catalog.refresh(true)) as { sources?: Array<{ id: string; ok: boolean; error?: string }> } | undefined;
+      for (const r of res?.sources ?? []) {
+        if (!r.ok) console.error(`  catalog source ${r.id} could not be refreshed: ${r.error ? redactForDisplay(r.error) : 'unknown error'} (using its cached index)`);
+      }
+    }
+
     let draftId: string;
     if (isRef) {
       out(`Creating draft from OCI reference ${rawAppId}${opts.registryCred ? ` (credential: ${opts.registryCred})` : ''}`);
@@ -405,9 +428,11 @@ export async function runInstall(
       return undefined;
     }
 
-    const result = await finalizeAndDeploy(sdk, draftId, { name, strict: opts.strict, noStream: opts.noStream, allowMultiple: opts.allowMultiple, profiles: parseProfiles(opts.profile), grants: parseGrants(opts.grant) }, out);
+    const result = await finalizeAndDeploy(sdk, draftId, { name, strict: opts.strict, noStream: opts.noStream, allowMultiple: opts.allowMultiple, profiles: parseProfiles(opts.profile), grants: parseGrants(opts.grant), elevatedConsents: parseGrants(opts.acceptElevated) }, out);
 
-    if (opts.json) console.log(JSON.stringify(result, null, 2));
+    // #619: a failed job names its id, the reason and the next command.
+    const failure = await reportJobFailure(sdk, result.jobId, result.status, { deploymentId: result.deploymentId, json: opts.json });
+    if (opts.json) console.log(JSON.stringify(failure?.error ? { ...result, error: failure.error } : result, null, 2));
     else {
       out(`Done. ${appId} → job status: ${result.status}`);
       // #428: covers both an explicit --channel and a channel implied by a

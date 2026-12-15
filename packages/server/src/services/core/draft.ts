@@ -27,7 +27,10 @@ import type {
   AppRestoreDeclaration,
   AppPushTarget,
   AppProfileConfig,
-  RestoreChoice
+  RestoreChoice,
+  PreflightDraftRequest,
+  InstanceCheckVerdict,
+  BundleSignatureRecord,
 } from '@hola/shared';
 
 import { createHash } from 'crypto';
@@ -35,7 +38,8 @@ import { createHash } from 'crypto';
 import { STABLE_CHANNEL, withoutRedactionMarker } from '@hola/shared';
 import { getLogger } from '../../lib/logger';
 import { NotFoundError, ConflictError, ValidationError, DraftValidationError, BundleUnavailableError, assertValidChannelName } from '../../middleware/error-mapping';
-import { validateComposeDocument, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
+import { validateComposeDocument, BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
+import { assertPlatformCompat } from './platform-compat';
 import { mergeUpgradeAppEnv } from './upgrade-env';
 import { deriveEnvNotCarriedKeys, judgeRestoreChoice, judgeProviderRestoreChoice, parseCandidateId, type CandidateSource } from './restore-candidates';
 import type { HealthCheckable, ServiceHealth } from './types';
@@ -62,6 +66,8 @@ export interface FinalizedManifest {
   draftId: string;
   appId: string;
   version?: string;
+  // Bundle signature verdict at draft time (spec 013); the release records it.
+  bundleSignature?: BundleSignatureRecord;
   // App icon (emoji or image URL) and product display name carried from the
   // catalog so the deployment record can persist both without re-reading the
   // catalog at create time.
@@ -93,6 +99,13 @@ export interface FinalizedManifest {
   // createFromDraft can enforce the singleton-by-default guard without re-reading
   // the bundle.
   multiInstance?: boolean;
+  // Platform floor (spec 015, hola#417), carried so createFromDraft/promote can
+  // refuse an incompatible version without re-reading the bundle; and the
+  // large-upload declaration (hola#623), carried onto the release so routing
+  // can scope the upload lane to this app. Absent ⇒ not declared (and the
+  // finalize checksum is unchanged — stableStringify drops undefined).
+  minHolaVersion?: string;
+  largeUploads?: boolean;
   // Elevated container permissions the app requested (e.g. privilege escalation
   // for sudo); carried so the deploy lifecycle can relax the matching hardening
   // without re-reading the bundle.
@@ -149,6 +162,9 @@ export interface FinalizedArtifacts {
  * given draft specification always produces the same string (and thus the same
  * checksum) regardless of property insertion order.
  */
+/** Bundle-seeded draft fields spec 015 enforces on; never settable via PATCH. */
+const DRAFT_READ_ONLY_SPEC_015_KEYS = ['minHolaVersion', 'largeUploads', 'multiInstance'] as const;
+
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(',')}]`;
@@ -166,7 +182,11 @@ function stableStringify(value: unknown): string {
 // Temporary interface - will be replaced when ValidationService is properly integrated
 interface ValidationService {
   validateDraft(draft: Draft, files?: Map<string, DraftFile & { content?: Buffer }>): Promise<ValidateDraftResponse>;
-  preflightCheck(draft: Draft, files?: Map<string, DraftFile & { content?: Buffer }>): Promise<EnhancedPreflightResponse>;
+  preflightCheck(
+    draft: Draft,
+    files?: Map<string, DraftFile & { content?: Buffer }>,
+    intended?: { name?: string; instance?: InstanceCheckVerdict },
+  ): Promise<EnhancedPreflightResponse>;
 }
 
 export interface DraftService extends HealthCheckable {
@@ -182,7 +202,7 @@ export interface DraftService extends HealthCheckable {
   
   // Validation operations
   validateDraft(draftId: string): Promise<ValidateDraftResponse>;
-  preflightCheck(draftId: string): Promise<EnhancedPreflightResponse>;
+  preflightCheck(draftId: string, intended?: PreflightDraftRequest): Promise<EnhancedPreflightResponse>;
   
   // Finalization
   finalizeDraft(draftId: string): Promise<FinalizeDraftResponse>;
@@ -482,24 +502,26 @@ export class RealDraftService implements DraftService {
   }
 
   /**
-   * Replace `${HOLA_APP_HOST}`/`${HOLA_BASE_DOMAIN}` in seeded env values with
-   * this install's concrete values, so the wizard shows a real prefilled URL/
-   * domain (e.g. `https://vaultwarden.example.com`) instead of a raw token.
-   * The app's public host follows the same `<appId>.<baseDomain>` pattern used
-   * by `RoutingService.generateRule` (routing.ts's `buildRule`) — there's no
-   * deployment/deploymentId yet at draft-creation time, so this computes the
-   * host directly rather than calling `generateRule`.
+   * Replace `${HOLA_BASE_DOMAIN}` in seeded env values with the install's base
+   * domain — and deliberately leave `${HOLA_APP_HOST}` LITERAL (spec 015,
+   * hola#624).
+   *
+   * The app's public host is `<subdomain>.<base>`, and the subdomain is chosen
+   * per deployment (#246) from the name the operator types — which does not
+   * exist yet when the draft is seeded. Resolving it here from the app id
+   * stored another install's URL for every renamed install and second copy.
+   * Keeping the token preserves the intent until the final name is known;
+   * `materializeCompose` (compose text and `.env` values) resolves it with the
+   * deployment's real `rule.host`. The wizard previews it from the name being
+   * entered, and a value the operator types is never rewritten. The base
+   * domain is host-independent, so resolving it early stays correct.
    */
-  private resolvePlatformTokens(appId: string, env: AppEnvVar[]): AppEnvVar[] {
+  private resolvePlatformTokens(_appId: string, env: AppEnvVar[]): AppEnvVar[] {
     if (!this.routingService) return env;
     const baseDomain = this.routingService.baseDomain();
-    const appHost = `${appId}.${baseDomain}`;
     return env.map((e) => {
-      if (!e.value.includes(APP_HOST_TOKEN) && !e.value.includes(BASE_DOMAIN_TOKEN)) return e;
-      return {
-        ...e,
-        value: e.value.replaceAll(APP_HOST_TOKEN, appHost).replaceAll(BASE_DOMAIN_TOKEN, baseDomain),
-      };
+      if (!e.value.includes(BASE_DOMAIN_TOKEN)) return e;
+      return { ...e, value: e.value.replaceAll(BASE_DOMAIN_TOKEN, baseDomain) };
     });
   }
 
@@ -663,9 +685,9 @@ export class RealDraftService implements DraftService {
       // at all", never on a channel mismatch).
       const defaults = await this.getDraftDefaults(request.appId, request.version, source, requestedChannel);
 
-      // Resolve `${HOLA_APP_HOST}`/`${HOLA_BASE_DOMAIN}` in the seeded env values
-      // to this install's concrete host/domain, so the wizard shows a real
-      // prefilled value rather than a raw platform token.
+      // Resolve `${HOLA_BASE_DOMAIN}` in the seeded env values; `${HOLA_APP_HOST}`
+      // stays literal until the deployment's host is known (spec 015 — see
+      // resolvePlatformTokens). The wizard previews it from the entered name.
       let appEnv = this.resolvePlatformTokens(request.appId, defaults.env);
 
       // Restore-on-install (spec 007, R1): the ONLY point a restore choice is
@@ -730,6 +752,8 @@ export class RealDraftService implements DraftService {
         provides: defaults.provides,
         accepts: defaults.accepts,
         multiInstance: defaults.multiInstance,
+        minHolaVersion: defaults.minHolaVersion,
+        largeUploads: defaults.largeUploads,
         security: defaults.security,
         ingressService: defaults.ingressService,
         upgrade: defaults.upgrade,
@@ -747,6 +771,7 @@ export class RealDraftService implements DraftService {
         // FOLLOW an unpublished channel and receive stable-floor offers; it just
         // isn't a free second copy of a single-instance app.
         channelPublished: defaults.channels?.includes(resolvedChannel) === true,
+        bundleSignature: defaults.bundleSignature,
         // Restore-on-install choice (spec 007), already resolved/validated
         // above. Carried unchanged onto the finalized manifest (draft.ts
         // finalizeDraft, outside canonicalSpec beside `channel`).
@@ -787,6 +812,9 @@ export class RealDraftService implements DraftService {
         // Surface any elevated permissions the app requested so the wizard can
         // prompt for consent before install.
         security: defaults.security,
+        // The service an escalation grant without named services applies to, so
+        // the wizard consents to the same `<type>:<service>` ids the server checks (spec 012).
+        ...(defaults.ingressService ? { ingressService: defaults.ingressService } : {}),
         // Surface any optional Compose profiles so the wizard can render an opt-in
         // checkbox per profile (#162).
         profiles: defaults.profiles,
@@ -844,8 +872,8 @@ export class RealDraftService implements DraftService {
       const composeOverride = detail.composeOverride ?? '';
       assertComposeParses(composeOverride, 'oci bundle');
 
-      // Resolve `${HOLA_APP_HOST}`/`${HOLA_BASE_DOMAIN}` in the seeded env values
-      // to this install's concrete host/domain (see createDraft).
+      // Resolve `${HOLA_BASE_DOMAIN}` in the seeded env values; `${HOLA_APP_HOST}`
+      // stays literal (see createDraft / resolvePlatformTokens).
       const appEnv = this.resolvePlatformTokens(appId, detail.defaultEnv);
 
       const draft: Draft = {
@@ -865,6 +893,8 @@ export class RealDraftService implements DraftService {
         provides: detail.provides,
         accepts: detail.accepts,
         multiInstance: detail.multiInstance,
+        minHolaVersion: detail.minHolaVersion,
+        largeUploads: detail.largeUploads,
         security: detail.security,
         ingressService: detail.ingressService,
         upgrade: detail.upgrade,
@@ -877,6 +907,7 @@ export class RealDraftService implements DraftService {
         // channel never differentiates a second copy (#431, fail-closed).
         channel: STABLE_CHANNEL,
         channelPublished: false,
+        bundleSignature: detail.bundleSignature,
         files: [],
       };
 
@@ -903,6 +934,7 @@ export class RealDraftService implements DraftService {
         appEnv,
         defaults: detail.defaults,
         security: detail.security,
+        ...(detail.ingressService ? { ingressService: detail.ingressService } : {}),
         provides: detail.provides,
       };
     } catch (error) {
@@ -920,6 +952,8 @@ export class RealDraftService implements DraftService {
   async updateDraft(draftId: string, patch: PatchDraftRequest): Promise<PatchDraftResponse> {
     await this.ensureLoaded();
     const record = this.requireRecord(draftId);
+    // Only operator-editable fields survive a PATCH (spec 012, #648).
+    patch = operatorDraftPatch(patch, (dropped) => this.logger.warn('Ignoring read-only draft fields in PATCH', { draftId, dropped }));
 
     // Avoid logging secret env values; log which fields changed instead.
     this.logger.info('Updating draft', { draftId, fields: Object.keys(patch) });
@@ -938,9 +972,19 @@ export class RealDraftService implements DraftService {
     const hardenedPatch: PatchDraftRequest = patch.appEnv
       ? { ...patch, appEnv: hardenAppEnv(record.draft.appEnv, patch.appEnv) }
       : patch;
+    // The route hands the request body through uncast-checked, so a PATCH could
+    // carry the bundle-seeded fields spec 015 enforces on. They are read-only:
+    // `{"minHolaVersion": null}` would otherwise strip the platform floor before
+    // finalize/create judge it, `largeUploads: true` would put any app on the
+    // upload lane, and `multiInstance: true` would silence the singleton guard.
+    const safePatch: Partial<Draft> = { ...hardenedPatch };
+    for (const key of DRAFT_READ_ONLY_SPEC_015_KEYS) delete safePatch[key];
 
-    // Apply patch (preserve file metadata managed by upload/delete).
-    record.draft = { ...record.draft, ...hardenedPatch };
+    // Apply patch (preserve file metadata managed by upload/delete). The
+    // signature verdict is server-derived (spec 013) and never client-patchable:
+    // the route passes the raw JSON body, so drop it here rather than trust the type.
+    delete (safePatch as Partial<Draft> & { bundleSignature?: unknown }).bundleSignature;
+    record.draft = { ...record.draft, ...safePatch };
     record.updatedAt = new Date().toISOString();
     this.drafts.set(draftId, record);
     await this.persistRecord(record);
@@ -1069,15 +1113,26 @@ export class RealDraftService implements DraftService {
     }
   }
 
-  async preflightCheck(draftId: string): Promise<EnhancedPreflightResponse> {
+  async preflightCheck(draftId: string, intended?: PreflightDraftRequest): Promise<EnhancedPreflightResponse> {
     await this.ensureLoaded();
     const record = this.requireRecord(draftId);
 
     this.logger.info('Running preflight check', { draftId });
 
     try {
-      // Use validation service for preflight checks
-      return await this.validationService.preflightCheck(record.draft, await this.buildFilesMap(draftId));
+      // The intended install (spec 015, hola#453): with a body, preflight
+      // judges the requested name's host and asks the deployment service for
+      // the single-instance verdict create would reach. Without one, today's
+      // behaviour (the default name, no instance check).
+      const draft = record.draft;
+      const instance: InstanceCheckVerdict | undefined = intended && this.deploymentsService
+        ? await this.deploymentsService.checkInstance(draft.appId, draft.multiInstance, intended.allowMultiple, draft.channel ?? STABLE_CHANNEL, draft.channelPublished)
+        : undefined;
+      return await this.validationService.preflightCheck(
+        draft,
+        await this.buildFilesMap(draftId),
+        intended ? { name: intended.name, instance } : undefined,
+      );
     } catch (error) {
       this.logger.error('Preflight check failed', error as Error, { draftId });
       return {
@@ -1113,6 +1168,9 @@ export class RealDraftService implements DraftService {
       }
 
       const draft = record.draft;
+      // Platform floor (spec 015): refuse before any finalized artifact is
+      // written — the same verdict createFromDraft enforces authoritatively.
+      assertPlatformCompat(draft.minHolaVersion, { appId: draft.appId, version: draft.version });
       const filesMap = await this.buildFilesMap(draftId);
 
       // Deterministic spec: sorted files, no timestamps. This is the checksum input,
@@ -1140,6 +1198,8 @@ export class RealDraftService implements DraftService {
         provides: draft.provides,
         accepts: draft.accepts,
         multiInstance: draft.multiInstance,
+        minHolaVersion: draft.minHolaVersion,
+        largeUploads: draft.largeUploads,
         security: draft.security,
         ingressService: draft.ingressService,
         upgrade: draft.upgrade,
@@ -1188,7 +1248,7 @@ export class RealDraftService implements DraftService {
       // `restoreFrom` (spec 007) is the same kind of fact again: it names WHERE
       // the deployable spec's data comes from, not the spec itself, so two
       // finalizes differing only in the restore choice produce the same checksum.
-      const manifest = { ...canonicalSpec, icon: draft.icon, displayName: draft.displayName, source: draft.source, credentialRef: draft.credentialRef, channel: draft.channel, channelPublished: draft.channelPublished, restoreFrom: draft.restoreFrom, checksum, finalizedAt };
+      const manifest = { ...canonicalSpec, icon: draft.icon, displayName: draft.displayName, source: draft.source, credentialRef: draft.credentialRef, channel: draft.channel, channelPublished: draft.channelPublished, restoreFrom: draft.restoreFrom, bundleSignature: draft.bundleSignature, checksum, finalizedAt };
       await this.storageService.writeFile(
         `${finalizedDir}/manifest.json`,
         JSON.stringify(manifest, null, 2)
@@ -1238,7 +1298,7 @@ export class RealDraftService implements DraftService {
     };
   }
 
-  async getDraftDefaults(appId: string, version?: string, source?: string, channel?: string): Promise<{ env: AppEnvVar[]; defaults: DraftDefaults; composeOverride: string; auth?: AppAuthConfig; consumes?: string[]; provides?: string[]; accepts?: string[]; multiInstance?: boolean; security?: AppSecurityConfig; ingressService?: string; upgrade?: AppUpgradeMeta; backup?: AppBackupDeclaration; restore?: AppRestoreDeclaration[]; push?: AppPushTarget[]; profiles?: AppProfileConfig[]; resolvedVersion?: string; resolvedChannel?: string; channels?: string[] }> {
+  async getDraftDefaults(appId: string, version?: string, source?: string, channel?: string): Promise<{ env: AppEnvVar[]; defaults: DraftDefaults; composeOverride: string; auth?: AppAuthConfig; consumes?: string[]; provides?: string[]; accepts?: string[]; multiInstance?: boolean; minHolaVersion?: string; largeUploads?: boolean; security?: AppSecurityConfig; ingressService?: string; upgrade?: AppUpgradeMeta; backup?: AppBackupDeclaration; restore?: AppRestoreDeclaration[]; push?: AppPushTarget[]; profiles?: AppProfileConfig[]; resolvedVersion?: string; resolvedChannel?: string; channels?: string[]; bundleSignature?: BundleSignatureRecord }> {
     try {
       const versionDetail = await this.catalogService.getVersionDetail(appId, version || 'latest', source, channel);
       return {
@@ -1250,6 +1310,8 @@ export class RealDraftService implements DraftService {
         provides: versionDetail.provides,
         accepts: versionDetail.accepts,
         multiInstance: versionDetail.multiInstance,
+        minHolaVersion: versionDetail.minHolaVersion,
+        largeUploads: versionDetail.largeUploads,
         security: versionDetail.security,
         ingressService: versionDetail.ingressService,
         upgrade: versionDetail.upgrade,
@@ -1270,6 +1332,8 @@ export class RealDraftService implements DraftService {
         // fallback below, or a catalog that doesn't report it) means the draft
         // records `false` and the channel doesn't differentiate a second copy.
         channels: versionDetail.channels,
+        // Signature verdict of the pulled bundle (spec 013).
+        bundleSignature: versionDetail.bundleSignature,
       };
     } catch (error) {
       // Only "this app has no bundle at all" is a legitimate fallback. Everything
@@ -1285,7 +1349,12 @@ export class RealDraftService implements DraftService {
       // deploy job seconds later — with the real reason buried in a WARN. The
       // same reasoning applies to a channel mismatch: it must be reported as the
       // request error it is (spec FR-009), never silently substituted.
-      if (!(error instanceof BundleUnavailableError) || error.code === 'NO_VERSION_ON_CHANNEL') {
+      //
+      // A pinned version the catalog does not list (VERSION_NOT_FOUND) is the
+      // same kind of request error (spec 014 FR-001, #562): falling back cut a
+      // release for a version that does not exist and activated it. Only a
+      // listed version with no bundle reference (NO_OCI_REF) is the soft case.
+      if (!(error instanceof BundleUnavailableError) || error.code !== 'NO_OCI_REF') {
         this.logger.error('Failed to resolve app defaults from the catalog', error as Error, { appId, version, source, channel });
         throw error;
       }
@@ -1367,6 +1436,7 @@ export class MockDraftService implements DraftService {
   }
 
   async updateDraft(draftId: string, patch: PatchDraftRequest): Promise<PatchDraftResponse> {
+    patch = operatorDraftPatch(patch);
     this.logger.info('Mock: Updating draft', { draftId, patch });
     const existing = this.drafts.get(draftId);
     if (!existing) throw new Error(`Draft not found: ${draftId}`);
@@ -1477,4 +1547,29 @@ export class MockDraftService implements DraftService {
       },
     };
   }
+}
+
+/**
+ * The draft fields an operator may change with PATCH /api/drafts/:id (spec 012,
+ * #648). Everything else on a draft — `security`, `auth`, `consumes`,
+ * `provides`, `accepts`, `ingressService`, `backup`/`restore`, … — is seeded
+ * from the catalog bundle's manifest and is what the consent model reads: a
+ * client that could overwrite `security` or `provides` before finalize could
+ * grant itself a privilege, or hide one from the consent step. An allowlist, so
+ * a field added to the draft later is read-only until someone decides it isn't.
+ */
+export const OPERATOR_EDITABLE_DRAFT_KEYS = ['systemOverrides', 'appEnv', 'ports', 'composeOverride'] as const satisfies ReadonlyArray<keyof PatchDraftRequest>;
+
+/** `patch` reduced to the operator-editable keys; `onDropped` hears what was removed. */
+export function operatorDraftPatch(patch: PatchDraftRequest, onDropped?: (keys: string[]) => void): PatchDraftRequest {
+  const raw = (patch ?? {}) as Record<string, unknown>;
+  const allowed = new Set<string>(OPERATOR_EDITABLE_DRAFT_KEYS);
+  const kept: Record<string, unknown> = {};
+  const dropped: string[] = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (allowed.has(key)) kept[key] = value;
+    else dropped.push(key);
+  }
+  if (dropped.length && onDropped) onDropped(dropped);
+  return kept as PatchDraftRequest;
 }

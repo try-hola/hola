@@ -1,0 +1,2531 @@
+{
+  "schemaVersion": 1,
+  "planOfRecord": {
+    "url": "https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c",
+    "reviewed": "2026-12-12"
+  },
+  "statusVocabulary": [
+    "Not started",
+    "In progress",
+    "In review",
+    "Verified",
+    "Deferred"
+  ],
+  "tasks": [
+    {
+      "id": "01",
+      "title": "Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety.",
+      "group": "security-trust",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "02",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#480"
+      ],
+      "gates": [
+        "G03",
+        "G04"
+      ],
+      "evidence": [
+        {
+          "ref": "04519ed",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2995,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: compose-network/platform-attachment/compose-validate unit tests, isolation migration tests (packages/server/src/__tests__)"
+        },
+        {
+          "ref": "04519ed",
+          "command": "bun --cwd packages/server test src/__tests__/integration/app-network-isolation.it.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: Docker-gated real-network test (cross-app denial, identity-DB denial, ingress, contract channel, re-attach, detach); no Docker daemon here."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Docker-gated app-network-isolation.it.ts (8 cases) not run: no Docker daemon in the implementing environment",
+          "removableBy": "A CI or host run with Docker executing the integration suite",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Real-host migration enforce <-> legacy and rollback not exercised",
+          "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "ADR 0008 is Proposed and the Principle I constitution amendment is drafted, not applied",
+          "removableBy": "Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Deferred hardening: path-scoped contract channel (hola#660); spec 002 MCP must use a declared attachment (hola#661)",
+          "removableBy": "Those issues closed or explicitly deferred by the owner",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 012 US1. PR stacked on 011. Per-app networks, Traefik/hola-server/Authentik attached per app, identity DB on internal network, HOLA_APP_NETWORK_ISOLATION=legacy rollback."
+    },
+    {
+      "id": "02",
+      "title": "Replace privileged-container warning with declared, narrowly scoped operator consent; Gitea runner and Running Man need explicit policy or safe alternatives.",
+      "group": "security-trust",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "02",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#522"
+      ],
+      "gates": [
+        "G03",
+        "G04"
+      ],
+      "evidence": [
+        {
+          "ref": "04519ed",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2995,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-model.test.ts (14), compose-validate privileged cases, InstallWizard.elevated.test.tsx"
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Catalog manifests declaring privileged services (gitea 3.0.1, running-man 0.1.5) not yet published",
+          "removableBy": "Merge of the try-hola/apps 012-app-isolation-grants PR and the catalog publish workflow",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Real-host migration enforce <-> legacy and rollback not exercised",
+          "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Gitea runner and Running Man still need privileged (consented, not removed): hola#657",
+          "removableBy": "Safer runtime found or documented per hola#657",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 012 US2. privileged is a declared, consented per-service grant; undeclared refused, unconsented refused, missing grant at materialize composes down."
+    },
+    {
+      "id": "03",
+      "title": "Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants.",
+      "group": "security-trust",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "02",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#531",
+        "hola#500"
+      ],
+      "gates": [
+        "G03",
+        "G04"
+      ],
+      "evidence": [
+        {
+          "ref": "04519ed",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2995,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-lifecycle.test.ts (9), auth/credential-boundaries.test.ts grant-capability cases, cli grants.test.ts (6), DeploymentDetail upgrade-grants test"
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Real-host migration enforce <-> legacy and rollback not exercised",
+          "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Dashboard grants panel (revoke / grant / history) deferred: hola#662; API, SDK and CLI ship it",
+          "removableBy": "hola#662 closed",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 012 US3. Upgrade grant delta with 409 GRANT_CONSENT_REQUIRED, grant/revoke endpoints with restart, append-only grantHistory, legacy grants decay on release change."
+    },
+    {
+      "id": "04",
+      "title": "Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction.",
+      "group": "security-trust",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "02",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#478",
+        "hola#525",
+        "hola#438"
+      ],
+      "gates": [
+        "G03"
+      ],
+      "evidence": [
+        {
+          "ref": "04519ed",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2995,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: auth sessions/login-limit/redaction tests, auth/credential-boundaries.test.ts (21), drafts/read-only-fields.test.ts (3)"
+        }
+      ],
+      "blockers": [
+        {
+          "what": "env.json is plaintext at rest (location and 0600 documented): hola#656 needs spec 014 key custody",
+          "removableBy": "hola#656 closed",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Snapshot archives embedding env.json not yet 0600: hola#659 (spec 014 owns snapshot-fs.ts)",
+          "removableBy": "hola#659 closed by spec 014",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "#478 item 3 (identity record describes attempted release, omits grants): hola#658",
+          "removableBy": "hola#658 closed",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No generic response-body secret sweep over every GET: hola#663",
+          "removableBy": "hola#663 closed",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Real-host migration enforce <-> legacy and rollback not exercised",
+          "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 012 US4. Opaque revocable sessions (existing sessions logged out once on upgrade), login throttle, log redaction by value, non-admin authz sweep, #438 discovery documented, #648 draft PATCH allowlist."
+    },
+    {
+      "id": "05",
+      "title": "Sign CLI, Compose archives, platform images and official catalog OCI bundles; publish checksums, SBOMs, provenance, image scans and visible verification verdicts; define custom vs official trust.",
+      "group": "security-trust",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "03",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#527",
+        "hola#528",
+        "hola#552",
+        "hola#551"
+      ],
+      "gates": [
+        "G05"
+      ],
+      "evidence": [
+        {
+          "ref": "ae1a57e",
+          "command": "cd packages/cli && npx vitest run",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 463,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "links": [
+            "packages/cli/src/__tests__/release-verify.test.ts",
+            "packages/cli/src/__tests__/self-update.test.ts",
+            "packages/cli/src/__tests__/bundle-fetch.test.ts"
+          ],
+          "summary": "CLI release verification against a real cosign v3.1.6 Sigstore bundle and a committed trusted root: genuine verifies; tampered list, wrong identity and wrong issuer fail (never overridable); legacy/unsigned and unverifiable refuse without --allow-unverified; self-update verifies before rename; bootstrap/update verify SHA256SUMS locally and the host checks the archive sha256 before tar x (exit 44/45)."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bash packages/cli/scripts/verify-compiled.sh",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 4
+          },
+          "date": "2026-12-15",
+          "links": [
+            "specs/013-artifact-trust-publishing/evidence/compiled-verify.md"
+          ],
+          "summary": "The same verification inside a `bun build --compile` binary (91 MB): genuine verified; +1 byte, unexpected identity and unexpected issuer all failed."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun --cwd packages/server test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 2016
+          },
+          "date": "2026-12-15",
+          "links": [
+            "packages/server/src/__tests__/bundles/signature-trust-sources.test.ts",
+            "packages/server/src/__tests__/deployments/deployment-signature.test.ts"
+          ],
+          "summary": "Server: official catalog source carries a built-in trust root (exact main identity for stable, anchored PR pattern only for a pre-release tag); custom sources and install-by-ref get operator trust or none; the verdict (status, trust source, fromCache, policy) is recorded on the release and served on detail/list with trustChanged, including cache hits and trust changes; draft PATCH cannot forge it."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bash packages/server/scripts/runtime-closure-check.sh",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "specs/013-artifact-trust-publishing/evidence/runtime-closure.md"
+          ],
+          "summary": "Reduced server runtime closure reproduced without Docker: production-only node_modules (2.0 MB: jose, yaml, @hola/shared link) vs 321 MB before, no devDependency or other workspace present, boots to /healthz 200."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/artifact-trust.json",
+            "specs/013-artifact-trust-publishing/evidence/ghcr-anonymous.md"
+          ],
+          "summary": "Anonymous read-only GHCR check: 26/26 references (every catalog ref + server/web :latest) pullable without credentials; 0/26 signed (no .sig tag, no referrer, no fallback tag). Expected before the first signed release and the apps backfill; recorded as a blocker, not a pass."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No artifact has been keyless-signed yet: the first signed cli-v* release and real verification of its SHA256SUMS, image digests and attestations (cosign verify-blob / cosign verify / gh attestation verify) against the produced artifacts are owed.",
+          "removableBy": "Owner cuts the first release containing spec 013 and runs the commands in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" (hola#652).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Official catalog bundles are unsigned until the apps hardening PR merges and the signing backfill (workflow_dispatch on main, empty package) runs; artifacts check reads 0/26 signed.",
+          "removableBy": "Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Reduced server image not built for real: docker build (amd64+arm64), HEALTHCHECK, final size, the Trivy scan result on the built images and a bin/vm-qualify pass need a Docker daemon and the Proxmox lane.",
+          "removableBy": "Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Server verification against the real signed catalog (official stable + pre-release verified, custom source unverifiable, warm-cache fromCache) has not run on a VM.",
+          "removableBy": "Owner installs on a qualification VM after the backfill and records the verdicts (hola#652).",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "06",
+      "title": "Revalidate all 16 September findings against release candidate; real-host negative tests, no unresolved high-impact risks.",
+      "group": "security-trust",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G03"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "07",
+      "title": "Refuse unavailable versions before activation; qualify migration waypoints, required snapshots and data-aware rollback.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "04",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#562",
+        "hola#284",
+        "apps#45"
+      ],
+      "gates": [
+        "G03",
+        "G08"
+      ],
+      "evidence": [
+        {
+          "ref": "a1d79e9",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2956,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "a1d79e9",
+          "command": "bun --cwd packages/server test src/__tests__/lifecycle/version-refusal.test.ts src/__tests__/shared/upgrade-path.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Hermetic fault injection: unlisted version refused at draft creation (install and upgrade); compose-less release refused (RELEASE_INCOMPLETE) by promote and createFromDraft with pointer, version, releases and jobs unchanged; checkUpgradePath fails closed on unorderable constrained versions; rollback after migration refused without restoreData/imageOnly; data-aware rollback with no snapshot fails its job.",
+          "links": [
+            "specs/014-safe-lifecycle-recovery/spec.md"
+          ]
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here.",
+          "removableBy": "A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No real-host evidence: an upgrade across a declared waypoint and a data-aware rollback have not been run against a real app on a VM.",
+          "removableBy": "A bin/vm-qualify (or VM drill) run on a candidate built from this branch, recorded here.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "apps#45 (per-app upgrade-safety metadata) is catalog work in try-hola/apps; the platform now fails closed, but which apps declare waypoints/required snapshots is not populated here.",
+          "removableBy": "apps#45 closed with the catalog metadata audit.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "08",
+      "title": "Coordinate backup prepare/finalize with lifecycle locks; immutable release targets; atomic provider restore with original retained on failure.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "04",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#539",
+        "hola#540",
+        "hola#538"
+      ],
+      "gates": [
+        "G03"
+      ],
+      "evidence": [
+        {
+          "ref": "a1d79e9",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2956,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "a1d79e9",
+          "command": "bun --cwd packages/server test src/__tests__/lifecycle/broker-locks.test.ts src/__tests__/lifecycle/broker-ownership.test.ts src/__tests__/lifecycle/pointer-lock.test.ts src/__tests__/lifecycle/locks.test.ts src/__tests__/lifecycle/snapshot-fs-faults.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Hermetic fault injection: backup during upgrade (busy app skipped, never dumped, reported); uninstall during backup refused then reported removed; failed dump cleans up started participations only; disturbed and busy finalize results; single finalize/expiry owner and crash-safe openSince (hola#637); pointer moves under the deployment lock; failed extract/rename/copy and cross-filesystem landings leave the original intact; snapshot archives 0600.",
+          "links": [
+            "specs/014-safe-lifecycle-recovery/spec.md"
+          ]
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here.",
+          "removableBy": "A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "hola#538 is only partly addressed: pointer moves are serialized with jobs, but the target release is not yet threaded through materializeCompose/provisionAuth/writeInstanceMarkers (shared with spec 012).",
+          "removableBy": "The #538 follow-up lands (parameter threading) after spec 012's compose/env changes.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No real provider restore over a cross-filesystem staging root has been run against a real Backrest on a VM.",
+          "removableBy": "A VM run of restore-on-install from a provider capture with HOLA_RESTORE_STAGING_ROOT on a different filesystem, recorded here.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "09",
+      "title": "Reconcile interrupted deployment state with Docker at startup; actionable retry/recovery, host reboot behavior.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "04",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#542",
+        "apps#134"
+      ],
+      "gates": [
+        "G08"
+      ],
+      "evidence": [
+        {
+          "ref": "a1d79e9",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2956,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "a1d79e9",
+          "command": "bun --cwd packages/server test src/__tests__/lifecycle/startup-reconcile.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Hermetic fault injection (killed server, host reboot): a record left installing/updating is reconciled from Docker (running/stopped/error, Docker unreachable -> error with retry), persisted and logged; a queued job is left to settle it; the boot health pass restarts an unhealthy app exactly once, leaves healthy ones alone, and is disabled by HOLA_BOOT_HEAL=off.",
+          "links": [
+            "specs/014-safe-lifecycle-recovery/spec.md"
+          ]
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here.",
+          "removableBy": "A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Real host reboot NOT RUN: apps#134 (Postiz backend dies on boot) is addressed by a generic post-boot health pass, but no reboot of a real host running Postiz has been observed.",
+          "removableBy": "A VM reboot with Postiz installed shows the app healthy within the boot heal delay; evidence recorded here and on apps#134.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "10",
+      "title": "Handle full disk, pull hangs, bounded cancellation, queue recovery, storage preflight and safe retention.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "04",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#573",
+        "hola#413"
+      ],
+      "gates": [
+        "G03"
+      ],
+      "evidence": [
+        {
+          "ref": "a1d79e9",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 2956,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "a1d79e9",
+          "command": "bun --cwd packages/server test src/__tests__/lifecycle/bounded-process.test.ts src/__tests__/lifecycle/job-deadline.test.ts src/__tests__/lifecycle/disk-preflight.test.ts src/__tests__/lifecycle/image-retention.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Hermetic fault injection: a process that exits while a grandchild holds its pipes settles (the execFile hang was reproduced); timeout escalates TERM -> KILL; a never-settling job is failed and frees its slot while its deployment stays serialized; full disk refuses the pull and the snapshot before anything is written; a failed pull restores the previous release as active; image retention never removes active, rollback or shared images.",
+          "links": [
+            "specs/014-safe-lifecycle-recovery/spec.md"
+          ]
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here.",
+          "removableBy": "A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Real-Docker full-disk pull NOT RUN: the hola#573 root cause is not reproduced against a real daemon on a deliberately small filesystem; the fix removes the identified mechanism and bounds any other.",
+          "removableBy": "A VM run with the Docker data root on a small filesystem shows the pull failing promptly with INSUFFICIENT_DISK or a bounded failure; evidence recorded here and on hola#573.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "hola#413 is partly addressed: keep-N image retention is opt-in (HOLA_IMAGE_KEEP_RELEASES); orphaned containerd snapshot GC is not implemented.",
+          "removableBy": "The remaining #413 scope is implemented or explicitly deferred by the owner.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "11",
+      "title": "Demonstrate full replacement-host recovery of app data, state, secrets and authentication; solve/document backup provider bootstrap.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "04",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#499"
+      ],
+      "gates": [
+        "G06"
+      ],
+      "evidence": [
+        {
+          "ref": "a1d79e9",
+          "command": "docs/DISASTER_RECOVERY.md (review)",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Replacement-host runbook written: inventory of control-plane state, .env, ACME, Authentik and app data/env records (env record path owned by spec 012), protection of the off-host copies, provider-first recovery with a restic CLI alternate path, platform and SSO restore or re-provisioning, unavailable data, RPO/RTO table and limitations. Documentation only: no drill has been run.",
+          "links": [
+            "specs/014-safe-lifecycle-recovery/spec.md"
+          ]
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Replacement-host DR drill NOT RUN: no Proxmox endpoint here, so no app/database and platform has been restored onto a fresh VM; RPO/RTO are unmeasured.",
+          "removableBy": "The drill in docs/DISASTER_RECOVERY.md section 8 is run on disposable VMs and its report (sentinels, RPO/RTO, limitations) is recorded here.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Env record location is owned by spec 012; the runbook assumes <HOLA_APPS_BIND_ROOT>/.hola/<id>/env.json.",
+          "removableBy": "Spec 012 merges; the runbook is re-checked against its final env record path.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Restoring the backup provider from its own captures stays circular (hola#499); the runbook documents fresh-install + repository password and a restic CLI path instead.",
+          "removableBy": "Owner accepts the documented provider-first procedure, or a provider bootstrap path is built.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "12",
+      "title": "Enforce per-bundle version platform compatibility via minHolaVersion; unknown required capabilities fail closed, optional extras documented.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "05",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#417"
+      ],
+      "gates": [
+        "G08"
+      ],
+      "evidence": [
+        {
+          "ref": "08c7f6c",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "counts": {
+            "pass": 2945,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green: server 2040 pass / 0 fail, web 432 passed, cli 421 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "08c7f6c",
+          "command": "bun --cwd packages/server test src/__tests__/shared/platform-compat.test.ts src/__tests__/catalog/gated-versions.test.ts src/__tests__/deployments/platform-compat-enforcement.test.ts src/__tests__/deployments/update-info.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "specs/015-compat-ingress-tailscale/spec.md",
+            "docs/ARCHITECTURE.md"
+          ],
+          "summary": "Hermetic: checkPlatformCompat (semver incl. prerelease ordering, malformed floor and unknown running version fail closed); refusal at finalize, create (no deployment left behind) and promote, restart never refused; an old reader of versions[] never sees a floored version; latest/listing/update offers skip incompatible versions."
+        },
+        {
+          "ref": "try-hola/apps branch 015-compat-ingress-tailscale",
+          "command": "node bin/validate-manifest.mjs; node bin/validate-catalog.mjs; bash bin/build-catalog.selftest.sh; bash bin/validators.selftest.sh",
+          "environment": "devcontainer (Linux), Node, apps worktree off main 8e8a129",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "apps schema + validators accept minHolaVersion / gatedVersions and reject malformed floors; build-catalog moves floored versions into gatedVersions[] and carries the previous floor-free stable forward in versions[]; generated stable entries identical to the committed catalog.json."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "try-hola/apps#84 (switch Vaultwarden/Actual Budget defaults to ${HOLA_APP_HOST}, the first real minHolaVersion consumer) stays blocked until a Hola release containing spec 015 ships.",
+          "removableBy": "A tagged Hola release containing 08c7f6c, then apps#84 merged with minHolaVersion set to that release.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No real old-host/new-host pair has been run: that a pre-enforcement Hola keeps installing the carried-forward version and an enforcing Hola refuses an incompatible one is proven only hermetically.",
+          "removableBy": "A VM qualification run with one pre-015 and one 015+ host against a catalog containing gatedVersions[], recorded here.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Cross-repo manifest-field agreement between hola and try-hola/apps is not automated (try-hola/hola#642).",
+          "removableBy": "hola#642 resolved.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "13",
+      "title": "Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "01",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#244",
+        "hola#543",
+        "hola#532",
+        "hola#634",
+        "hola#635"
+      ],
+      "gates": [
+        "G02"
+      ],
+      "evidence": [
+        {
+          "ref": "d9d22ad",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad",
+          "result": "pass",
+          "counts": {
+            "pass": 2862,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-14",
+          "summary": "Full gate green: server 1976 pass / 0 fail, web 428 passed, cli 414 passed + 6 skipped, release 44 pass / 0 fail (main baseline: 1975 / 428 / 414+6)."
+        },
+        {
+          "ref": "d9d22ad",
+          "command": "bun run test (x5); InstallWizard vitest (x5); contract-broker test (x5)",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad",
+          "result": "pass",
+          "date": "2026-12-14",
+          "links": [
+            "specs/011-launch-baseline-qualification/evidence/flake-runs.md"
+          ],
+          "summary": "Five consecutive full-suite runs and five targeted runs of each flaky area, all green (hola#532 broker expiry, hola#543 wizard clickNext)."
+        },
+        {
+          "ref": "d9d22ad",
+          "command": "revert finalizeContractBackup ordering; bun --cwd packages/server test src/__tests__/deployments/contract-broker.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad",
+          "result": "pass",
+          "date": "2026-12-14",
+          "links": [
+            "specs/011-launch-baseline-qualification/evidence/flake-runs.md"
+          ],
+          "summary": "The new \"expiry firing while finalize runs the postHooks runs them exactly once (#532)\" test fails on the old ordering (Received length: 2) and passes on the fix: the flake was a product ordering bug, now fixed, not a test timing problem."
+        },
+        {
+          "ref": "d9d22ad",
+          "command": "for t in $(find bin -name \"*.selftest.sh\"); do bash \"$t\"; done; bin/vm-qualify --candidate cli-v0.11.0-rc.18 --dry-run",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad",
+          "result": "pass",
+          "counts": {
+            "pass": 10,
+            "fail": 0
+          },
+          "date": "2026-12-14",
+          "summary": "10 harness selftests pass (incl. vm-qualify 72 checks, qualify-report 33 checks, untrusted-golden byte-identical). Dry run: QUALIFIED, exit 0, 27 cases (16 fresh + 11 update). A dry run exercises the harness only and is NOT qualification evidence."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No Docker daemon in the authoring environment: `bun run test:integration` was not run here. Integration remains unverified until CI runs it.",
+          "removableBy": "The first CI run of integration.yml on the PR for this branch (green, with a Docker daemon).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "No Proxmox endpoint or self-hosted runner: no real `bin/vm-qualify` run exists, so there is no real-host bootstrap, update or recovery evidence.",
+          "removableBy": "Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634).",
+          "removableBy": "hola#634 resolved.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "`integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action).",
+          "removableBy": "Owner marks the check required after 10 green runs.",
+          "since": "2026-12-14",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "14",
+      "title": "Validate real-tailnet V1–V10 plus SC-001/009, or explicitly mark experimental and exclude from supported claims.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "05",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#593"
+      ],
+      "gates": [
+        "G09"
+      ],
+      "evidence": [
+        {
+          "ref": "08c7f6c",
+          "command": "bun run test (TailscaleIngressCard experimental badge in DeploymentDetail.test.tsx; cli tailscale.test.ts; existing FR-A1/FR-A3 routing and refusal tests)",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "specs/010-tailscale-ingress/validation.md",
+            "docs/TAILSCALE_INGRESS.md"
+          ],
+          "summary": "Tailscale private ingress is labelled Experimental in the web card, CLI help/output and docs; no supported claim is made. validation.md rebuilt: V1-V10, SC-001, SC-009, #596-A/B and P1-P9 each carry environment and exact steps, all NOT RUN."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No authorized disposable tailnet: every real-tailnet case in specs/010-tailscale-ingress/validation.md is NOT RUN. The feature stays Experimental and is excluded from supported claims.",
+          "removableBy": "Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "15",
+      "title": "Select and qualify a stable-channel public beta release; pin documented installs to tested artifacts and publish notes, rollback instructions and known limits.",
+      "group": "reliability-release",
+      "priority": "P0",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "01",
+      "contributingPrompts": [
+        "10"
+      ],
+      "anchors": [],
+      "gates": [
+        "G02"
+      ],
+      "evidence": [
+        {
+          "ref": "ebe5cfb",
+          "command": "bun run --cwd packages/release baseline generate",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad",
+          "result": "pass",
+          "date": "2026-12-14",
+          "links": [
+            "docs/release/baseline.json",
+            "docs/release/BASELINE.md",
+            "specs/011-launch-baseline-qualification/evidence/sc-002-spot-check.md"
+          ],
+          "summary": "Baseline generated against main ebe5cfb (cli 0.11.0-rc.18) from full git data; SC-002 spot-check of sampled cells against git all matched."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision.",
+          "removableBy": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.",
+          "since": "2026-12-14",
+          "open": true
+        }
+      ],
+      "notes": "Candidate proposal awaits an owner decision; nothing here tags, publishes or changes release settings."
+    },
+    {
+      "id": "16",
+      "title": "Guided first install with up-front Docker, DNS/TLS, resource and port checks.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "06",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#681",
+        "hola#684"
+      ],
+      "gates": [
+        "G01"
+      ],
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/cli && npx vitest run src/__tests__/host-preflight.test.ts src/__tests__/bootstrap.test.ts src/__tests__/checks.test.ts src/__tests__/docs-commands.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Bootstrap probes RAM, disk, CPU architecture and ports 80/443 before changing the host and aborts with an action (low-RAM abort makes exactly one SSH call); wizard DNS/catalog/DNS-provider warnings carry actions; every `hola <command>` in docs/GETTING_STARTED.md and docs/OPERATIONS.md is a registered command. Requirements (RAM 3/6 GiB with SSO, disk 10/20 GiB, supported OS/arch) documented in docs/GETTING_STARTED.md."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "Follow docs/GETTING_STARTED.md on a clean Ubuntu 24.04 amd64 VM; install a first app; restart; check persistence",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no VM or Docker daemon in the implementing environment (hola#681)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Clean supported host installed by following only the documented prompts; first app reachable and persists (NOT RUN)",
+          "removableBy": "A run of hola#681 item 1 on a clean VM",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Wizard does not yet warn when a domain resolves to an address other than the host's",
+          "removableBy": "hola#684",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "17",
+      "title": "Validate LAN-only installation with trusted TLS and SSO, no public IP/port-forward requirement.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "06",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#452",
+        "hola#681"
+      ],
+      "gates": [
+        "G01"
+      ],
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "bun --cwd packages/server test src/__tests__/auth/ ; cd packages/web && npx vitest run src/__tests__/pages/Login-storm.test.tsx src/__tests__/pages/Login.test.tsx",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Server fetches OIDC discovery/JWKS for the self-provisioned issuer over Authentik's internal URL while still validating the public issuer string (no untrusted public certificate on the key path); discovery failures warn at most once a minute. SPA: a 401 within 60 s of a fresh sign-in is recorded as a rejection, the stored user is dropped, and /login explains instead of redirecting; any automatic redirect is limited to one per 30 s (simulated loop: 1 redirect for 6 visits). LAN-only DNS-01 path documented."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "LAN-only install with DNS-01 wildcard certificate on private A records; sign in from a LAN browser; then the broken sslip/self-signed case",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no host, DNS provider or browser in the implementing environment (hola#681 item 2)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "LAN-only SSO validated in a browser, and the authorize storm confirmed absent against a real Authentik (NOT RUN)",
+          "removableBy": "A run of hola#681 item 2",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "18",
+      "title": "CLI usability sweep: stale catalog, refresh, credentials hangs, missing logs and job error, noninteractive uninstall, correct credentials hints.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "06",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#614",
+        "hola#615",
+        "hola#616",
+        "hola#617",
+        "hola#618",
+        "hola#619",
+        "hola#620",
+        "hola#681"
+      ],
+      "gates": [],
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/cli && npx vitest run ; bun --cwd packages/server test src/__tests__/drafts/draft-fresh.test.ts src/__tests__/docker/compose-logs-missing-dir.test.ts src/__tests__/deployments/deployment-logs-fallback.test.ts src/__tests__/deployments/auth-provisioning.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "#614 install refreshes a stale catalog once before VERSION_NOT_FOUND/APP_NOT_FOUND (and --refresh); #615 `hola refresh [--source]` exists; #616 uninstall/teardown/rollback --restore-data/grants revoke refuse non-interactively without --yes and exit 1 on decline; #617 credentials prints each step, bounds every SSH step and the link wait, says how to resume; #618 logs reads items, explains 'no containers yet' with the last failed job, no spawn in a missing runtime dir, provisioning refusal logged as a deployment event; #619 every job-watching command prints job id, error and next step; #620 a single saved credentials file is used automatically and the hint names saved files, never the token. Redaction fixture (13 planted forms): none survive."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "CLI fixes not exercised against a real host (credentials wait, logs of a running deployment) (NOT RUN)",
+          "removableBy": "A run of hola#681 item 1",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "19",
+      "title": "Dashboard navigation, states, accessibility, mobile, job progress, destructive confirmations.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "06",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#682",
+        "hola#673",
+        "hola#681"
+      ],
+      "gates": [],
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/web && npx vitest run src/__tests__/components/OperationsOverview.test.tsx src/__tests__/pages/Login-storm.test.tsx",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Partial: the new Operations checks section and the login rejection screen are keyboard-operable with text status labels and explicit not-checked/error states; CLI destructive confirmations unified (task 18). Accessible tabs, dialog focus management, shared page states, live-status freshness, small-screen navigation and the web destructive-action audit are NOT implemented (hola#682)."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "Keyboard and 375 px smoke in a real browser",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no browser against a real host (hola#681 item 4)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Dashboard navigation/states/accessibility/mobile/destructive-confirmation work not implemented",
+          "removableBy": "hola#682",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Keyboard and mobile smoke in a real browser (NOT RUN)",
+          "removableBy": "A run of hola#681 item 4",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "20",
+      "title": "Correct named instance/hostname resolution and schema/CLI multi-instance consistency.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "05",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#624",
+        "hola#453",
+        "apps#148"
+      ],
+      "gates": [],
+      "evidence": [
+        {
+          "ref": "08c7f6c",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "counts": {
+            "pass": 2945,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green: server 2040 pass / 0 fail, web 432 passed, cli 421 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "08c7f6c",
+          "command": "bun --cwd packages/server test src/__tests__/drafts/token-prefill.test.ts src/__tests__/deployments/named-install-host.test.ts src/__tests__/drafts/preflight-intended.test.ts; cd packages/web && npx vitest run src/__tests__/pages/InstallWizard.compat.test.tsx",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Hermetic: ${HOLA_APP_HOST} stays literal in the draft and resolves to the renamed/second instance host (budget.<base>, vault-family.<base>) in compose, .env and OIDC redirect URIs; preflight with {name, allowMultiple} checks the derived subdomain and the single-instance guard; wizard preview and CLI Host: line."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Renamed and second installs of Actual Budget and Vaultwarden, including the OIDC callback round-trip, are verified only hermetically; no real Docker/VM run exists.",
+          "removableBy": "A VM run installing both apps under a custom name and as a second instance, logging in through SSO, recorded here.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "21",
+      "title": "Hola-branded Authentik sign-in, understandable SSO modes and recovery.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "06",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#408"
+      ],
+      "gates": [
+        "G08"
+      ],
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "docs/OPERATIONS.md#single-sign-on-sso review",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Partial: SSO coverage (native-oidc, forward-auth, native-ldap, none) and access recovery documented; diagnostics report an auth-branding check when a branding status is supplied. Authentik login branding itself (ensureBrand) NOT implemented."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Hola-branded Authentik sign-in pages not implemented; needs a running Authentik 2025.10 to build against",
+          "removableBy": "hola#408",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "22",
+      "title": "Add doctor/diagnostic export with secrets removed, actionable errors.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "06",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#681"
+      ],
+      "gates": [],
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/cli && npx vitest run src/__tests__/doctor.test.ts src/__tests__/redact.test.ts ; bun --cwd packages/server test src/__tests__/system/diagnostics.test.ts src/__tests__/system/diagnostics-route.test.ts src/__tests__/system/cert-probe.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "`hola doctor [--host] [--json] [--export]` and admin-only GET /api/system/diagnostics: deliberate broken DNS (A-record action), untrusted TLS (LAN guide), disk thresholds, Authentik down, OIDC key discovery failure, expired/18-day/unreadable/default/staging certificates, failing catalog source, failed jobs, unhealthy deployments, SSH unreachable, stopped containers; unknown never reported as pass; /api/system/health never consulted. Support bundle: shown for review, refused non-interactively without --yes, declined → nothing written, no overwrite without --force, mode 0600, redaction fixture leaves 0 planted secrets."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "hola doctor against a deliberately broken real host; hand inspection of an exported bundle",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no host or Docker daemon (hola#681 item 3)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Doctor output on a deliberately broken real host (NOT RUN)",
+          "removableBy": "A run of hola#681 item 3",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "23",
+      "title": "Consolidated operational visibility: failed jobs, app health, backup coverage, certificates and updates.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "06",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#683",
+        "hola#681"
+      ],
+      "gates": [],
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "cd packages/web && npx vitest run src/__tests__/components/OperationsOverview.test.tsx",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Partial: Dashboard 'Operations checks' consolidates failed jobs (24 h), deployments in error, certificate expiry, auth and catalog from measured diagnostics; never fetched automatically; Unknown when not measurable. Backup coverage and update availability are NOT yet in it (hola#683)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Backup coverage and updates not consolidated in the overview",
+          "removableBy": "hola#683",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Overview not observed against a real host (NOT RUN)",
+          "removableBy": "A run of hola#681 item 4",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "24",
+      "title": "Traefik dashboard opt-in, base-domain landing, resource defaults.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In review",
+      "owningPrompt": "06",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#546",
+        "hola#603",
+        "hola#681"
+      ],
+      "gates": [],
+      "evidence": [
+        {
+          "ref": "5bf13c6",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "counts": {
+            "pass": 3449,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "summary": "Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "bun --cwd packages/server test src/__tests__/routing/ ; cd packages/cli && npx vitest run src/__tests__/install-schema.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "#546 TRAEFIK_DASHBOARD_DOMAIN optional (isDomainOrEmpty), default blank in the wizard and .env.example; dashboard still only emitted behind Basic auth (existing F07 tests). #603 bare base domain gets a 302 redirect to https://HOLA_DOMAIN preserving path and query, absent when equal or HOLA_ROOT_REDIRECT=off, base name reserved. RAM/disk defaults documented in docs/GETTING_STARTED.md."
+        },
+        {
+          "ref": "5bf13c6",
+          "command": "Real Traefik: redirect, opt-out, blank dashboard, 401 without credentials",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: no Docker daemon (hola#681 item 5)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Redirect and dashboard behavior on a real Traefik (NOT RUN)",
+          "removableBy": "A run of hola#681 item 5",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "25",
+      "title": "Qualify large uploads and safe scoped timeout/body settings.",
+      "group": "first-time-ux",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "05",
+      "contributingPrompts": [],
+      "anchors": [
+        "hola#623"
+      ],
+      "gates": [],
+      "evidence": [
+        {
+          "ref": "08c7f6c",
+          "command": "bun --cwd packages/server test src/__tests__/routing/upload-lane.test.ts src/__tests__/routing/upload-lane-compose.test.ts",
+          "environment": "devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "Hermetic: a largeUploads host gets a TLS-passthrough TCP router (HostSNI, PROXY v2) to the loopback uploads entrypoint and HTTP routers on websecure+uploads; held hosts and lane-off servers get nothing; both compose files bind uploads to 127.0.0.1:8443 with readTimeout 3600s and leave the public entrypoints' timeouts unchanged."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No real large upload has been run: Immich and Paperless uploads over the upload lane are unverified (try-hola/hola#643).",
+          "removableBy": "hola#643 resolved with a recorded VM run.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "The upload-lane window is fixed at 3600s with no bounded operator override (try-hola/hola#641).",
+          "removableBy": "hola#641 resolved.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "26",
+      "title": "Qualify each of the 22 official catalog entries: anonymous pulls, install, ingress, auth, persistence, updates, backup/restore, privileges, resources, architecture and docs; record not applicable and not tested explicitly.",
+      "group": "catalog",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "07",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G07"
+      ],
+      "evidence": [
+        {
+          "ref": "dca5b63",
+          "command": "node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators",
+          "result": "pass",
+          "counts": {
+            "pass": 11,
+            "fail": 0,
+            "skip": 0
+          },
+          "date": "2026-12-15",
+          "links": [
+            "https://github.com/try-hola/apps/commit/dca5b63",
+            "https://github.com/try-hola/apps/commit/58d07d6"
+          ],
+          "summary": "try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works."
+        },
+        {
+          "ref": "dca5b63",
+          "command": "node bin/check-registry.mjs --record 2026-12-15 (try-hola/apps)",
+          "environment": "devcontainer (Linux), no Docker daemon, no VM/Proxmox, no tailnet; anonymous registry API over the session egress proxy",
+          "result": "blocked",
+          "counts": {
+            "pass": 16,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "links": [
+            "https://github.com/try-hola/apps/commit/dca5b63",
+            "https://github.com/try-hola/hola/blob/017-catalog-qualification/specs/017-catalog-qualification/evidence/registry-check-2026-12-15.md"
+          ],
+          "summary": "Registry API measurement for 3 of 15 cases across 22 apps: image-pins 22/22 pass; anonymous-pull 16 pass, 6 blocked (lscr.io unreachable: calibre-web, webtop; bundle versions not yet published on integration: gitea 3.0.1, immich 2.1.4, paperless-ngx 3.0.4, running-man 0.1.5, webtop 1.1.5 — webtop is blocked for both reasons); architecture 20 pass, 2 blocked; omnigraph and running-man are amd64-only. The other 12 cases are recorded not-run (or not-applicable with a reason) per app. Counts are anonymous-pull per app (skip = blocked)."
+        },
+        {
+          "ref": "c313599",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bash bin/**/*.selftest.sh; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators",
+          "result": "pass",
+          "counts": {
+            "pass": 3307,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "links": [
+            "https://github.com/try-hola/hola/commit/71c6070",
+            "https://github.com/try-hola/hola/commit/caa177e",
+            "https://github.com/try-hola/hola/commit/c313599"
+          ],
+          "summary": "Hola gate green on branch 017-catalog-qualification: server 2306 pass / 0 fail, web 447 passed, cli 484 passed + 6 skipped, release 70 pass / 0 fail; build ok; 13 bin selftests ok (incl. bin/lib/qualification-row.selftest.sh); bun audit: no vulnerabilities. Spec 017 tests: catalog-qualification.test.ts (11), CLI qualification suffix (2), QualificationBadge (5) + Catalog page qualification (1)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No real per-app qualification run: install, ingress, auth, initialization, persistence-restart, upgrade, uninstall-reinstall, backup, restore, privileges, resources and documentation are not-run for all 22 apps (no Docker daemon, VM, Proxmox or tailnet in the implementing environment)",
+          "removableBy": "A bin/vm-catalog-test --lifecycle --qualification-out sweep on a disposable Proxmox VM, recorded in try-hola/apps qualification/ (apps#254)",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "vm-catalog-test rows carry bundleDigest null, so no harness run can qualify an app as Verified",
+          "removableBy": "Harness records the installed bundle digest (hola#679)",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "anonymous-pull/architecture blocked for 7 apps: lscr.io unreachable from the implementing environment; 5 bundle versions on integration/specs-012-015 not yet published",
+          "removableBy": "Re-run node bin/check-registry.mjs --record from a host that reaches lscr.io after the apps integration branch merges to main and CI publishes the bundles",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge",
+          "removableBy": "Review and merge both PRs (hola first, then apps)",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 017 US2/US3. 22 dated qualification records in try-hola/apps qualification/, schema + validator in CI, registry check for anonymous pull / pins / architecture, harness rows via vm-catalog-test --qualification-out. 0 Verified: every host case is not-run with its reason."
+    },
+    {
+      "id": "27",
+      "title": "Define qualification status Verified / Community / Experimental independent of stable/RC/beta version channels; never label untested apps verified.",
+      "group": "catalog",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "07",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G07",
+        "G09"
+      ],
+      "evidence": [
+        {
+          "ref": "c313599",
+          "command": "bun run lint && bun run typecheck && bun run test && bun run build; bash bin/**/*.selftest.sh; bun audit",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators",
+          "result": "pass",
+          "counts": {
+            "pass": 3307,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-15",
+          "links": [
+            "https://github.com/try-hola/hola/commit/71c6070",
+            "https://github.com/try-hola/hola/commit/caa177e",
+            "https://github.com/try-hola/hola/commit/c313599"
+          ],
+          "summary": "Hola gate green on branch 017-catalog-qualification: server 2306 pass / 0 fail, web 447 passed, cli 484 passed + 6 skipped, release 70 pass / 0 fail; build ok; 13 bin selftests ok (incl. bin/lib/qualification-row.selftest.sh); bun audit: no vulnerabilities. Spec 017 tests: catalog-qualification.test.ts (11), CLI qualification suffix (2), QualificationBadge (5) + Catalog page qualification (1)."
+        },
+        {
+          "ref": "dca5b63",
+          "command": "node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators",
+          "result": "pass",
+          "counts": {
+            "pass": 11,
+            "fail": 0,
+            "skip": 0
+          },
+          "date": "2026-12-15",
+          "links": [
+            "https://github.com/try-hola/apps/commit/dca5b63",
+            "https://github.com/try-hola/apps/commit/58d07d6"
+          ],
+          "summary": "try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge",
+          "removableBy": "Review and merge both PRs (hola first, then apps)",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No app has reached Verified yet, so the Verified path is exercised only by validator selftest and unit tests, not by a real record",
+          "removableBy": "First real qualifying run (apps#254, hola#679)",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 017 US1. Levels Verified/Community/Experimental are separate from release channels, defined in apps docs/qualification.md and enforced by validate-qualification (Verified needs a qualifying VM run with every case pass or not-applicable). Shown in API/CLI/catalog page for the official source only, lowered for another Hola release; display-only."
+    },
+    {
+      "id": "28",
+      "title": "Flagship deep qualification: Gitea, Immich, Paperless-ngx, Mealie, Backrest, Homepage, Dozzle, Omnigraph; keep Omnigraph private-ingress demo contingent on real-tailnet validation.",
+      "group": "catalog",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "07",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G07"
+      ],
+      "evidence": [
+        {
+          "ref": "dca5b63",
+          "command": "node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators",
+          "result": "pass",
+          "counts": {
+            "pass": 11,
+            "fail": 0,
+            "skip": 0
+          },
+          "date": "2026-12-15",
+          "links": [
+            "https://github.com/try-hola/apps/commit/dca5b63",
+            "https://github.com/try-hola/apps/commit/58d07d6"
+          ],
+          "summary": "try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Flagship scenarios not run: no VM, Docker daemon or tailnet in the implementing environment",
+          "removableBy": "Run each scenario on a disposable VM and record it (apps#255)",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Omnigraph private-ingress demo depends on real-tailnet validation",
+          "removableBy": "Task 14 evidence on a real tailnet",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge",
+          "removableBy": "Review and merge both PRs (hola first, then apps)",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 017 US4. The 8 flagship records carry persistence, backup-restore, auth and upgrade scenarios (plus provider / private-ingress). All not-run except immich postgres-lockstep (static pin check vs upstream v3.4.1 compose, pass). Omnigraph private-ingress blocked on task 14."
+    },
+    {
+      "id": "29",
+      "title": "Harden publishing: protected main with catalog regeneration exception, SHA-pinned actions, immutable release versions, public GHCR visibility, signed bundles; Renovate notify-only.",
+      "group": "catalog",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "03",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G05"
+      ],
+      "evidence": [
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 68
+          },
+          "date": "2026-12-15",
+          "links": [
+            "packages/release/src/__tests__/workflow-hardening.test.ts",
+            "packages/release/src/__tests__/governance.test.ts"
+          ],
+          "summary": "Workflow hardening is a hermetic test on every PR: every hola workflow SHA-pinned with a top-level read-only or empty permissions block, id-token only in cli-release jobs, no untrusted input in run:, cli-release never uses --clobber and moves :latest only for a stable version; governance controls actions-pinned and default-token-read-only unit-tested."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release workflows <apps>/.github/workflows --id-token build-and-publish.yml",
+          "environment": "devcontainer, Bun 1.3.14, try-hola/apps worktree branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "specs/013-artifact-trust-publishing/evidence/ghcr-anonymous.md"
+          ],
+          "summary": "try-hola/apps workflows on branch 013-artifact-trust-publishing: 28 findings before (tag-pinned actions, missing/writable top-level permissions, two script injections) and 0 after: SHA pins, permissions {}, inputs via env with a name grammar, fork PRs never publish, manual runs publish only from main, keyless sign + provenance per digest."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bash bin/push-oci-package.selftest.sh (try-hola/apps)",
+          "environment": "devcontainer, try-hola/apps worktree branch 013-artifact-trust-publishing",
+          "result": "pass",
+          "counts": {
+            "pass": 8
+          },
+          "date": "2026-12-15",
+          "summary": "Immutable publish script against a stub registry: absent -> published; identical digest or identical files -> no push, published digest reported for signing; different bytes -> IMMUTABLE_VERSION exit 3; registry error -> exit 4; pre-release never moves :latest; never a direct registry push."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/governance.json"
+          ],
+          "summary": "actions-pinned present for try-hola/hola main and absent for try-hola/apps main (fixed by the apps PR, not yet merged); default-token-read-only unverifiable for both (HTTP 403, needs admin)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "try-hola/apps hardening (SHA pins, least privilege, immutable push script, fork guard, signing, Renovate notify-only) is in an open PR, not on main.",
+          "removableBy": "Maintainer reviews and merges the try-hola/apps PR for spec 013.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Settings-only items unverified: immutable releases on try-hola/hola; default workflow token read-only on both repos; an apps ruleset requiring review with a bypass for the catalog-regeneration bot; apps required reviews, secret scanning and push protection; GHCR package visibility public.",
+          "removableBy": "Maintainer verifies each in repository/org settings (checklist in docs/release/ARTIFACT_TRUST.md and the hola#375 comment).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "RC and stable publication, immutable re-runs and catalog regeneration have not been exercised in a disposable non-production namespace.",
+          "removableBy": "Owner authorises and runs the disposable fork test described in hola#652 step 2.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "30",
+      "title": "Reconcile stale app requests and build contributor packaging tutorial, manifest/schema reference, update and review checklist.",
+      "group": "catalog",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "07",
+      "contributingPrompts": [],
+      "anchors": [
+        "apps#25",
+        "apps#27",
+        "apps#28",
+        "apps#33",
+        "apps#34"
+      ],
+      "gates": [
+        "G12"
+      ],
+      "evidence": [
+        {
+          "ref": "dca5b63",
+          "command": "node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators",
+          "result": "pass",
+          "counts": {
+            "pass": 11,
+            "fail": 0,
+            "skip": 0
+          },
+          "date": "2026-12-15",
+          "links": [
+            "https://github.com/try-hola/apps/commit/dca5b63",
+            "https://github.com/try-hola/apps/commit/58d07d6"
+          ],
+          "summary": "try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works."
+        },
+        {
+          "ref": "c313599",
+          "command": "gh api repos/try-hola/{apps,hola}/issues/<n> and /comments (read-only) for the 12 spec 017 anchors",
+          "environment": "devcontainer (Linux), no Docker daemon, no VM/Proxmox, no tailnet; anonymous registry API over the session egress proxy",
+          "result": "pass",
+          "counts": {
+            "pass": 12,
+            "fail": 0,
+            "skip": 0
+          },
+          "date": "2026-12-15",
+          "links": [
+            "https://github.com/try-hola/hola/blob/017-catalog-qualification/specs/017-catalog-qualification/evidence/reconciliation.md"
+          ],
+          "summary": "Reconciliation of apps#25 #27 #28 #33 #34 #45 #84 #134 #148 #161 and hola#466 #547: 9 keep open, 2 blocked (apps#84 on a Hola release, apps#161 on hola#547), 1 proposed for closure (apps#148 once integration/specs-012-015 reaches main). No issue closed."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge",
+          "removableBy": "Review and merge both PRs (hola first, then apps)",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Stale app requests apps#25/27/28/33/34 cannot be closed on evidence yet: per-app qualification runs pending",
+          "removableBy": "Real runs (apps#254) and maintainer decision",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "notes": "Spec 017 US5/US6. Contributor quickstart, manifest reference, review checklist, release policy and hello-hola sample in try-hola/apps, kept in step by bin/check-docs.mjs in CI. Anchors apps#25/27/28/33/34 reconciled: shipped in apps PR #35 but kept open pending per-app evidence; no issue closed."
+    },
+    {
+      "id": "31",
+      "title": "Reconcile README, operations, architecture, PRD, ADR statuses and Notion against actual release; distinguish manual platform backup from provider restore, native/forward-auth/LDAP coverage and experimental features.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G09",
+        "G11"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "32",
+      "title": "Tested public quickstart independent of maintainer knowledge.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G01"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "33",
+      "title": "Supported host OS, CPU architecture, Docker/Compose, RAM, disk, DNS/TLS matrix; distinguish tested from theoretical.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G09"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "34",
+      "title": "Operator handbook: install, update, backup, restore, migrate, credential rotation, troubleshoot, uninstall.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G12"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "35",
+      "title": "Security model: trusted operator, Docker socket, app isolation, grants, trust policy, exposure and authentication limits.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G12"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "36",
+      "title": "Extension docs: OCI bundles, manifests, capability contracts, custom catalogs, CLI/SDK/API, only existing MCP capabilities.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G12"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "37",
+      "title": "Release, support, security maintenance, changelog, prerelease and breaking-change policies.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G12"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "38",
+      "title": "Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "In progress",
+      "owningPrompt": "01",
+      "contributingPrompts": [
+        "03",
+        "08"
+      ],
+      "anchors": [
+        "hola#375"
+      ],
+      "gates": [
+        "G12"
+      ],
+      "evidence": [
+        {
+          "ref": "d9d22ad",
+          "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad",
+          "result": "blocked",
+          "date": "2026-12-14",
+          "links": [
+            "docs/release/governance.json"
+          ],
+          "summary": "Read-only GET measurement of both repositories; absent and unverifiable controls are listed as blockers below. The Hangar governance run was not performed."
+        },
+        {
+          "ref": "ae1a57e",
+          "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/governance.json",
+            "packages/release/src/governance/controls.ts"
+          ],
+          "summary": "Contributor evidence (prompt 03): governance gains two supply-chain controls, actions-pinned (present for try-hola/hola, absent for try-hola/apps until its PR merges) and default-token-read-only (unverifiable for both without admin). The Hangar run itself is unchanged and still not performed by this tool."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "try-hola/hola: required-reviews is absent (required_approving_review_count: 0).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)).",
+          "removableBy": "Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola: private-vuln-reporting is absent (enabled: false).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola: hangar-run is unverifiable (not performed by this check).",
+          "removableBy": "Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: branch-protection is absent (HTTP 404 (not configured)).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: required-checks is absent (HTTP 404 (not configured)).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: required-reviews is absent (HTTP 404 (not configured)).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: force-push-blocked is absent (HTTP 404 (not configured)).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: secret-scanning is absent (disabled).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: push-protection is absent (disabled).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)).",
+          "removableBy": "Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: private-vuln-reporting is absent (enabled: false).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: codeowners is absent (no CODEOWNERS file).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: security-policy is absent (no SECURITY.md).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: contributing is absent (files.contributing is null).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: code-of-conduct is absent (files.code_of_conduct is null).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: hangar-run is unverifiable (not performed by this check).",
+          "removableBy": "Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "Hangar governance run not performed: the Hangar tooling is not available to this environment.",
+          "removableBy": "Owner runs the Hangar governance checks across both repositories and records the result.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: actions-pinned is absent on main (14 tag-pinned uses across 3 workflows).",
+          "removableBy": "Maintainer merges the try-hola/apps PR for spec 013, then re-run governance check.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola and try-hola/apps: default-token-read-only is unverifiable (HTTP 403 (needs admin access)).",
+          "removableBy": "Owner verifies Settings -> Actions -> Workflow permissions = read, or re-runs governance check with an admin token.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "39",
+      "title": "Public content audit incl. history, logs, images and examples; redact secrets/private infrastructure details, rotate any confirmed exposed credentials, escalate destructive history rewrite for approval.",
+      "group": "docs-governance",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "08",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G12"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "40",
+      "title": "Refresh positioning around consolidated and integrated home lab rather than a Compose wrapper; update September announcement.",
+      "group": "marketing-community",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "09",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G11"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "41",
+      "title": "Finish minimal public website with release-specific install CTA, features, documentation, GitHub links and catalog preview generated from official catalog.",
+      "group": "marketing-community",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "09",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G11"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "42",
+      "title": "Create sanitized current screenshots, architecture diagram, short install GIF, 2–3 minute workflow demo, social assets and announcement copy.",
+      "group": "marketing-community",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "09",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G11"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "43",
+      "title": "Prepare article series: introduction, one front door, capability contracts, upgrade safety, agents/private MCP (conditional), app contribution.",
+      "group": "marketing-community",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "09",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "44",
+      "title": "Establish GitHub Discussions or a documented community channel, support and moderation workflow; defer Discord until demand.",
+      "group": "marketing-community",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "09",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G12"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "45",
+      "title": "Invitation-only preview with about 5–10 users across hardware/experience; observe unaided installation, collect feedback, fix blockers, requalify before announcing.",
+      "group": "marketing-community",
+      "priority": "P1",
+      "owner": "TBD",
+      "status": "Not started",
+      "owningPrompt": "10",
+      "contributingPrompts": [],
+      "anchors": [],
+      "gates": [
+        "G01",
+        "G10"
+      ],
+      "evidence": [],
+      "blockers": []
+    }
+  ],
+  "gates": [
+    {
+      "id": "G01",
+      "title": "An unfamiliar user installs Hola from public instructions and opens their first app without help.",
+      "status": "Not started",
+      "tasks": [
+        "16",
+        "17",
+        "32",
+        "45"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G02",
+      "title": "Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned.",
+      "status": "In progress",
+      "tasks": [
+        "13",
+        "15"
+      ],
+      "evidence": [
+        {
+          "ref": "d9d22ad",
+          "command": "see ledger task(s) 13, 15",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad",
+          "result": "blocked",
+          "date": "2026-12-14",
+          "summary": "Not verified. Mirrors the open blockers of task(s) 13, 15."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No Docker daemon in the authoring environment: `bun run test:integration` was not run here. Integration remains unverified until CI runs it.",
+          "removableBy": "The first CI run of integration.yml on the PR for this branch (green, with a Docker daemon).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "No Proxmox endpoint or self-hosted runner: no real `bin/vm-qualify` run exists, so there is no real-host bootstrap, update or recovery evidence.",
+          "removableBy": "Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634).",
+          "removableBy": "hola#634 resolved.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "`integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action).",
+          "removableBy": "Owner marks the check required after 10 green runs.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision.",
+          "removableBy": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.",
+          "since": "2026-12-14",
+          "open": true
+        }
+      ]
+    },
+    {
+      "id": "G03",
+      "title": "No unresolved critical/high-impact security or data-loss issues in supported configurations.",
+      "status": "Not started",
+      "tasks": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "06",
+        "07",
+        "08",
+        "10"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G04",
+      "title": "App/control-plane boundaries and privilege grants validated with positive and negative tests.",
+      "status": "Not started",
+      "tasks": [
+        "01",
+        "02",
+        "03"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G05",
+      "title": "Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy.",
+      "status": "Not started",
+      "tasks": [
+        "05",
+        "29"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G06",
+      "title": "Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling.",
+      "status": "Not started",
+      "tasks": [
+        "11"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G07",
+      "title": "Each advertised catalog entry meets published qualification status with dated evidence.",
+      "status": "Not started",
+      "tasks": [
+        "26",
+        "27",
+        "28"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G08",
+      "title": "Authentication, upgrades, rollback and uninstall work as documented, including interruption/failure.",
+      "status": "Not started",
+      "tasks": [
+        "07",
+        "09",
+        "12",
+        "21"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G09",
+      "title": "Experimental/unsupported features and known limitations are clearly identified.",
+      "status": "Not started",
+      "tasks": [
+        "14",
+        "27",
+        "31",
+        "33"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G10",
+      "title": "External preview users have successfully installed and operated Hola; critical feedback resolved and retested.",
+      "status": "Not started",
+      "tasks": [
+        "45"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G11",
+      "title": "Website, release, README, catalog and announcement describe the same qualified product.",
+      "status": "Not started",
+      "tasks": [
+        "31",
+        "40",
+        "41",
+        "42"
+      ],
+      "evidence": [],
+      "blockers": []
+    },
+    {
+      "id": "G12",
+      "title": "Support, contribution and private vulnerability reporting are ready.",
+      "status": "In progress",
+      "tasks": [
+        "30",
+        "34",
+        "35",
+        "36",
+        "37",
+        "38",
+        "39",
+        "44"
+      ],
+      "evidence": [
+        {
+          "ref": "d9d22ad",
+          "command": "see ledger task(s) 38",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad",
+          "result": "blocked",
+          "date": "2026-12-14",
+          "summary": "Not verified. Mirrors the open blockers of task(s) 38."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "try-hola/hola: required-reviews is absent (required_approving_review_count: 0).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)).",
+          "removableBy": "Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola: private-vuln-reporting is absent (enabled: false).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/hola: hangar-run is unverifiable (not performed by this check).",
+          "removableBy": "Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: branch-protection is absent (HTTP 404 (not configured)).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: required-checks is absent (HTTP 404 (not configured)).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: required-reviews is absent (HTTP 404 (not configured)).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: force-push-blocked is absent (HTTP 404 (not configured)).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: secret-scanning is absent (disabled).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: push-protection is absent (disabled).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)).",
+          "removableBy": "Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: private-vuln-reporting is absent (enabled: false).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: codeowners is absent (no CODEOWNERS file).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: security-policy is absent (no SECURITY.md).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: contributing is absent (files.contributing is null).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: code-of-conduct is absent (files.code_of_conduct is null).",
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: hangar-run is unverifiable (not performed by this check).",
+          "removableBy": "Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.",
+          "since": "2026-12-14",
+          "open": true
+        },
+        {
+          "what": "Hangar governance run not performed: the Hangar tooling is not available to this environment.",
+          "removableBy": "Owner runs the Hangar governance checks across both repositories and records the result.",
+          "since": "2026-12-14",
+          "open": true
+        }
+      ]
+    }
+  ]
+}

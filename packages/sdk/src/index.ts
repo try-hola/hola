@@ -6,7 +6,7 @@ import {
   CreateDraftRequest, CreateDraftResponse, GetDraftResponse,
   PatchDraftRequest, PatchDraftResponse,
   UploadDraftFileResponse, DeleteDraftFileResponse,
-  ValidateDraftResponse, EnhancedPreflightResponse, FinalizeDraftResponse,
+  ValidateDraftResponse, EnhancedPreflightResponse, FinalizeDraftResponse, PreflightDraftRequest,
   // Phase 7 Deployment types
   CreateDeploymentFromDraftRequest, CreateDeploymentFromDraftResponse,
   GetDeploymentsRequest, GetDeploymentsResponse, GetDeploymentResponse,
@@ -15,6 +15,7 @@ import {
   GetTailscaleIngressResponse, SetTailscaleIngressRequest, SetTailscaleIngressResponse, DisableTailscaleIngressResponse,
   RollbackRequest, RollbackResponse, GetDeploymentHistoryResponse,
   PromoteDeploymentRequest, PromoteDeploymentResponse,
+  AddDeploymentGrantsRequest, DeploymentGrantChangeResponse,
   GetDeploymentConfigResponse,
   GetDeploymentUpdateCheckResponse,
   GetDeploymentPushTargetsResponse,
@@ -39,8 +40,13 @@ import {
   GetMeResponse, GetLogsResponse,
   // System types
   GetUpdateCheckResponse,
+  GetDiagnosticsResponse,
+  GetJobsRequest,
+  GetJobsResponse,
   // Restore-on-install (spec 007)
-  ListRestoreCandidatesResponse
+  ListRestoreCandidatesResponse,
+  // Browser sessions (spec 012)
+  AUTH_API, ListSessionsResponse
 } from '@hola/shared';
 
 export type SdkInitOptions = {
@@ -216,7 +222,10 @@ export class HolaSdk {
     removeFile: (draftId: string, uploadId: string) => 
       this.delete<DeleteDraftFileResponse>(API.drafts.uploadById(draftId, uploadId)),
     validate: (draftId: string) => this.post<ValidateDraftResponse>(API.drafts.validate(draftId)),
-    preflight: (draftId: string) => this.post<EnhancedPreflightResponse>(API.drafts.preflight(draftId)),
+    // `body` (spec 015): the intended install — name and multi-instance
+    // override — so preflight judges the host and instance guard create will.
+    preflight: (draftId: string, body?: PreflightDraftRequest) =>
+      this.post<EnhancedPreflightResponse>(API.drafts.preflight(draftId), body),
     finalize: (draftId: string) => this.post<FinalizeDraftResponse>(API.drafts.finalize(draftId)),
   };
 
@@ -250,6 +259,16 @@ export class HolaSdk {
     action: (deploymentId: string, action: PostDeploymentActionRequest) => this.post<PostDeploymentActionResponse>(API.deployments.actions(deploymentId), action),
     rollback: (deploymentId: string, rollback: RollbackRequest) => this.post<RollbackResponse>(API.deployments.rollback(deploymentId), rollback),
     promote: (deploymentId: string, promote: PromoteDeploymentRequest = {}) => this.post<PromoteDeploymentResponse>(API.deployments.promote(deploymentId), promote),
+    // Grant lifecycle on a running deployment (spec 012): grant what the active
+    // release declares, or revoke one held grant by id (`backup@1`,
+    // `privileged:<svc>`, `legacy:apps-data`, `legacy:<type>:<svc>`). Both
+    // need the administrator-only `manage:grants` capability.
+    grants: {
+      add: (deploymentId: string, body: AddDeploymentGrantsRequest) =>
+        this.post<DeploymentGrantChangeResponse>(API.deployments.grants(deploymentId), body),
+      revoke: (deploymentId: string, grantId: string) =>
+        this.delete<DeploymentGrantChangeResponse>(API.deployments.grant(deploymentId, grantId)),
+    },
     logs: (deploymentId: string, qs?: Record<string, string | number | boolean | undefined>) => this.get<GetLogsResponse>(`${API.deployments.logs(deploymentId)}${buildQuery(qs)}`),
     config: (deploymentId: string) => this.get<GetDeploymentConfigResponse>(API.deployments.config(deploymentId)),
     // On-demand richer update check for one deployment (#299): safe-bump vs.
@@ -264,7 +283,16 @@ export class HolaSdk {
       this.post<PostDeploymentPushHookResponse>(API.deployments.pushHook(deploymentId), data),
   };
 
+  // Browser sessions (spec 012): list, revoke one, revoke all. Administrator only.
+  sessions = {
+    list: () => this.get<ListSessionsResponse>(AUTH_API.sessions),
+    revoke: (sessionId: string) => this.delete<{ ok: true }>(AUTH_API.session(sessionId)),
+    revokeAll: () => this.delete<{ ok: true; revoked?: number }>(AUTH_API.sessions),
+  };
+
   jobs = {
+    /** List jobs, newest first, optionally by deployment/status (spec 016: last failure for `hola logs`). */
+    list: (qs?: GetJobsRequest) => this.get<GetJobsResponse>(`${API.jobs.base}${buildQuery(qs as Record<string, string | number | boolean | undefined>)}`),
     byId: (jobId: string) => this.get(API.jobs.byId(jobId)),
     logs: (jobId: string, qs?: Record<string, string | number | boolean | undefined>) => this.get<GetLogsResponse>(`${API.jobs.logs(jobId)}${buildQuery(qs)}`),
     // Clear finished (completed/failed/cancelled) jobs, optionally scoped by
@@ -278,6 +306,8 @@ export class HolaSdk {
     status: () => this.get(API.system.status),
     health: () => this.get(API.system.health),
     updateCheck: () => this.get<GetUpdateCheckResponse>(API.system.updateCheck),
+    /** Admin-only measured diagnostics (spec 016, `hola doctor`). */
+    diagnostics: () => this.get<GetDiagnosticsResponse>(API.system.diagnostics),
   };
 
   // Dashboard-wide system settings (env vars, docker/tls/notifications config,

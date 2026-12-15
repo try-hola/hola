@@ -1,0 +1,63 @@
+# Docker-gated integration tests (`bun run test:integration`, the `*.it.ts` files).
+#
+# This job is deliberately NOT a required status check (spec 011, Clarification Q4):
+# it needs a Docker daemon and external images, so a registry or daemon outage would
+# otherwise block every merge. Promote it to required only after ten consecutive green
+# runs on main (tracked by try-hola/hola#635, an owner action).
+#
+# Rules this job holds to:
+#   * It never reports a skip as a pass. If there is no Docker daemon the guard step
+#     fails the job loudly instead of running zero tests.
+#   * `*.it.ts` stay out of the default `bun run test`; this is their only automatic
+#     run, so it must stay honest.
+name: Integration
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Require a Docker daemon
+        run: |
+          if ! docker version --format '{{.Server.Version}}'; then
+            echo "integration requires a Docker daemon; refusing to report a skip as a pass" >&2
+            exit 1
+          fi
+
+      - name: Integration tests
+        run: |
+          set -o pipefail
+          bun run test:integration 2>&1 | tee integration.log
+
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo "### Integration tests"
+            for k in pass fail skip; do
+              n=$(grep -E "^ *[0-9]+ $k\$" integration.log 2>/dev/null | awk '{s+=$1} END{print s+0}')
+              echo "- $k: $n"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

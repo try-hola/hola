@@ -3,11 +3,12 @@ import { promisify } from 'util';
 import { mkdirSync, existsSync, rmSync, statSync, mkdtempSync, writeFileSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { suggestRegistryGlob, type RefNotAllowedDetails } from '@hola/shared';
+import { suggestRegistryGlob, type BundleSignatureRecord, type RefNotAllowedDetails } from '@hola/shared';
 import { getLogger } from '../../lib/logger';
 import { getHolaDataDir } from '../../config/paths';
 import type { ServiceHealth, HealthCheckable } from './types';
 import { catalogConfig, type CatalogConfig, type SignaturePolicy, type SignatureTrust } from '../../config/catalog';
+import { OFFICIAL_TRUST, type OfficialTrust } from '../../config/official-trust';
 import { BundleError } from '../../middleware/error-mapping';
 import { BundleCacheManager } from './bundle-cache';
 import {
@@ -17,8 +18,10 @@ import {
   evaluateSignatureConfig,
   isTrustConfigured,
   pinRefToDigest,
+  resolveBundleTrust,
   shellEscape,
   trustFingerprint,
+  type ResolvedBundleTrust,
   type SignatureVerdict,
 } from './bundle-signature';
 
@@ -28,6 +31,12 @@ export type BundleInfo = {
   localPath: string;
   digest?: string;
   sizeBytes?: number;
+  /**
+   * Signature verdict for this pull (spec 013), on fresh pulls AND cache hits.
+   * Set by the real service on every successful pull; optional so the mock and
+   * pre-013 fixtures need not invent one.
+   */
+  signature?: BundleSignatureRecord;
 };
 
 /**
@@ -75,6 +84,13 @@ export type VerifySignatureRequest = {
   /** The manifest digest to pin verification to. Absent => `unverifiable`. */
   digest?: string;
   credentials?: PullCredentials;
+  /**
+   * Catalog source the bundle came from (spec 013). Only an EXPLICIT `hola`
+   * selects the official trust root; absent means "not known to be official".
+   */
+  source?: string;
+  /** Catalog version; a semver pre-release selects the official pre-release identity. */
+  version?: string;
 };
 
 export interface BundleService {
@@ -102,6 +118,17 @@ export interface SignatureSettings {
    * blocks — but deliberately NOT fatal at startup: see `enforceSignaturePolicy`.
    */
   configError?: string;
+  /**
+   * The malformed-`HOLA_SIGNATURE_POLICY` part of `configError`, kept apart so
+   * it still applies to official bundles while operator-trust errors do not.
+   */
+  policyConfigError?: string;
+  /**
+   * Built-in trust root of the official catalog (spec 013). Injected by
+   * `resolveSignatureSettings`; absent in hand-built settings, which then
+   * behave exactly as F05 (operator trust only).
+   */
+  official?: OfficialTrust;
 }
 
 export function resolveSignatureSettings(cfg: Pick<CatalogConfig, 'signaturePolicy' | 'signatureTrust' | 'signaturePolicyConfigError'> = catalogConfig): SignatureSettings {
@@ -110,7 +137,11 @@ export function resolveSignatureSettings(cfg: Pick<CatalogConfig, 'signaturePoli
   return {
     policy,
     trust,
-    configError: cfg.signaturePolicyConfigError ?? evaluateSignatureConfig(policy, trust),
+    // With the official root built in, `required` without operator trust is a
+    // working configuration (official bundles verify; others are refused).
+    configError: cfg.signaturePolicyConfigError ?? evaluateSignatureConfig(policy, trust, { officialTrust: true }),
+    policyConfigError: cfg.signaturePolicyConfigError,
+    official: OFFICIAL_TRUST,
   };
 }
 
@@ -217,8 +248,10 @@ export class RealBundleService implements BundleService, HealthCheckable {
           // presence": it re-resolves the remote digest and re-pulls when stale.
           // The gap was specifically that policy was never evaluated.)
           const served = cachedDigest ?? remoteDigest;
-          await this.enforceSignaturePolicy({ dest, ociRef: opts.ociRef, digest: served, credentials: opts.credentials });
-          return { localPath: dest, digest: served, ...this.safeStat(dest) };
+          const signature = await this.enforceSignaturePolicy({
+            dest, ociRef: opts.ociRef, digest: served, credentials: opts.credentials, source: opts.source, version: opts.version,
+          });
+          return { localPath: dest, digest: served, ...this.safeStat(dest), signature };
         }
         this.logger.info('Cached bundle digest is stale; re-pulling', {
           appId: opts.appId, version: opts.version, cachedDigest, remoteDigest,
@@ -272,9 +305,11 @@ export class RealBundleService implements BundleService, HealthCheckable {
       const pulledDigest = remoteDigest ?? await this.resolveDigest(opts.ociRef, opts.credentials);
       if (pulledDigest) this.writeDigestMarker(dest, pulledDigest);
 
-      await this.enforceSignaturePolicy({ dest, ociRef: opts.ociRef, digest: pulledDigest, credentials: opts.credentials });
+      const signature = await this.enforceSignaturePolicy({
+        dest, ociRef: opts.ociRef, digest: pulledDigest, credentials: opts.credentials, source: opts.source, version: opts.version,
+      });
 
-      return { localPath: dest, digest: pulledDigest, ...this.safeStat(dest) };
+      return { localPath: dest, digest: pulledDigest, ...this.safeStat(dest), signature };
     } finally {
       this.cacheManager.markNotInUse(cacheKey, opts.version);
     }
@@ -356,10 +391,16 @@ export class RealBundleService implements BundleService, HealthCheckable {
    * the policy gate decides whether a verdict blocks an install.
    */
   async verifySignature(req: VerifySignatureRequest): Promise<SignatureVerdict> {
-    const { trust, configError } = this.signature;
+    const { configError, policyConfigError } = this.signature;
+    const resolved = this.resolveTrust(req);
+    const trust = resolved.trust;
+    const provenance = { trustSource: resolved.trustSource, trustDescription: describeTrust(trust) };
 
-    if (configError) {
-      return { status: 'unverifiable', digest: req.digest, reason: configError };
+    // Operator-trust misconfiguration says nothing about the official root, so
+    // only a malformed policy blocks official bundles.
+    const blocking = resolved.trustSource === 'official' ? policyConfigError : configError;
+    if (blocking) {
+      return { status: 'unverifiable', digest: req.digest, reason: blocking, ...provenance };
     }
     if (!isTrustConfigured(trust)) {
       // No invented trust root: a hardcoded key or identity would look like
@@ -371,10 +412,12 @@ export class RealBundleService implements BundleService, HealthCheckable {
           'no signing trust root is configured, so there is nothing to verify against. Set ' +
           'HOLA_SIGNATURE_TRUST_KEY (a cosign public key), or both HOLA_SIGNATURE_TRUST_IDENTITY and ' +
           'HOLA_SIGNATURE_TRUST_ISSUER.',
+        ...provenance,
       };
     }
     if (!req.digest) {
       return {
+        ...provenance,
         status: 'unverifiable',
         reason:
           `could not resolve a manifest digest for ${req.ociRef}, and a mutable tag is not a verifiable ` +
@@ -392,11 +435,11 @@ export class RealBundleService implements BundleService, HealthCheckable {
       const cmd = buildCosignVerifyCommand(pinned, trust, { dockerConfigDir: authDir });
       const { stdout, stderr } = await this.run(cmd);
       this.logger.debug('cosign verify output', { stdout: stdout?.slice(0, 500), stderr: stderr?.slice(0, 500) });
-      return { status: 'verified', digest: req.digest, trust: trustFingerprint(trust) };
+      return { status: 'verified', digest: req.digest, trust: trustFingerprint(trust), ...provenance };
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error);
       const { status, reason } = classifyCosignFailure(raw);
-      return { status, digest: req.digest, reason };
+      return { status, digest: req.digest, reason, ...provenance };
     } finally {
       if (authDir) { try { rmSync(authDir, { recursive: true, force: true }); } catch { /* best effort */ } }
     }
@@ -421,28 +464,62 @@ export class RealBundleService implements BundleService, HealthCheckable {
     ociRef: string;
     digest?: string;
     credentials?: PullCredentials;
-  }): Promise<SignatureVerdict | undefined> {
-    const { policy, trust, configError } = this.signature;
-    if (policy === 'none') return undefined; // nothing attempted, nothing claimed
+    source?: string;
+    version?: string;
+  }): Promise<BundleSignatureRecord> {
+    const { policy, configError } = this.signature;
+    const checkedAt = new Date().toISOString();
+    if (policy === 'none') {
+      // Nothing attempted, nothing claimed — but recorded, so every surface can
+      // say "not checked" instead of implying anything (spec 013).
+      return {
+        status: 'unverifiable',
+        reason: 'signature verification is disabled on this server (HOLA_SIGNATURE_POLICY=none); nothing was checked',
+        digest: args.digest,
+        trustSource: 'none',
+        policy,
+        fromCache: false,
+        checkedAt,
+      };
+    }
 
+    const resolved = this.resolveTrust(args);
+    const trust = resolved.trust;
     // Reuse persisted provenance only when it is about THIS digest and THIS
     // trust material. Only `verified` is ever persisted, so a stale negative
     // can never be reused as a decision — every non-verified outcome is
     // re-evaluated on every pull.
-    let verdict = this.readVerdictMarker(args.dest, args.digest);
+    let verdict = this.readVerdictMarker(args.dest, args.digest, resolved);
     let fromCache = Boolean(verdict);
     if (!verdict) {
-      verdict = await this.verifySignature({ ociRef: args.ociRef, digest: args.digest, credentials: args.credentials });
+      verdict = await this.verifySignature({
+        ociRef: args.ociRef, digest: args.digest, credentials: args.credentials, source: args.source, version: args.version,
+      });
       if (verdict.status === 'verified') this.writeVerdictMarker(args.dest, verdict);
       else this.clearVerdictMarker(args.dest);
       fromCache = false;
     }
+    const configured = isTrustConfigured(trust);
+    const record: BundleSignatureRecord = {
+      status: verdict.status,
+      reason:
+        verdict.reason ??
+        (verdict.status === 'verified' ? `signature verified against ${describeTrust(trust)}` : 'not verified'),
+      digest: verdict.digest ?? args.digest,
+      trustSource: verdict.trustSource ?? resolved.trustSource,
+      trustFingerprint: configured ? trustFingerprint(trust) : undefined,
+      trustDescription: configured ? describeTrust(trust) : undefined,
+      policy,
+      fromCache,
+      checkedAt,
+    };
 
     if (verdict.status === 'verified') {
       this.logger.info('Bundle signature verified', {
-        ref: args.ociRef, digest: verdict.digest, trust: describeTrust(trust), policy, provenance: fromCache ? 'cached' : 'fresh',
+        ref: args.ociRef, digest: verdict.digest, trust: describeTrust(trust), trustSource: record.trustSource, policy,
+        provenance: fromCache ? 'cached' : 'fresh',
       });
-      return verdict;
+      return record;
     }
 
     if (policy === 'required') {
@@ -462,7 +539,18 @@ export class RealBundleService implements BundleService, HealthCheckable {
     this.logger.warn('Bundle is NOT cryptographically verified; HOLA_SIGNATURE_POLICY=optional does not block it', {
       ref: args.ociRef, digest: args.digest, status: verdict.status, reason: verdict.reason, trust: describeTrust(trust),
     });
-    return verdict;
+    return record;
+  }
+
+  /** The trust root for one bundle (spec 013): official, operator or none. */
+  private resolveTrust(req: { source?: string; ociRef: string; version?: string }): ResolvedBundleTrust {
+    return resolveBundleTrust({
+      source: req.source,
+      ociRef: req.ociRef,
+      version: req.version,
+      envTrust: this.signature.trust,
+      official: this.signature.official,
+    });
   }
 
   private verdictMarkerPath(dest: string): string {
@@ -476,14 +564,21 @@ export class RealBundleService implements BundleService, HealthCheckable {
    * forces re-evaluation — which is what makes a trust change invalidate a
    * previous decision.
    */
-  private readVerdictMarker(dest: string, digest: string | undefined): SignatureVerdict | undefined {
-    if (!digest) return undefined;
+  private readVerdictMarker(
+    dest: string,
+    digest: string | undefined,
+    resolved: ResolvedBundleTrust,
+  ): SignatureVerdict | undefined {
+    if (!digest || !isTrustConfigured(resolved.trust)) return undefined;
     try {
       const parsed = JSON.parse(readFileSync(this.verdictMarkerPath(dest), 'utf8')) as VerdictMarker;
       if (parsed?.status !== 'verified') return undefined;
       if (parsed.digest !== digest) return undefined;
-      if (parsed.trust !== trustFingerprint(this.signature.trust)) return undefined;
-      return { status: 'verified', digest: parsed.digest, trust: parsed.trust };
+      if (parsed.trust !== trustFingerprint(resolved.trust)) return undefined;
+      return {
+        status: 'verified', digest: parsed.digest, trust: parsed.trust,
+        trustSource: resolved.trustSource, trustDescription: describeTrust(resolved.trust),
+      };
     } catch {
       return undefined;
     }

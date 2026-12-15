@@ -21,6 +21,40 @@ if [[ -z "${HOLA_VERSION:-}" && -f "$VERSION_FILE" ]]; then
 fi
 export HOLA_VERSION=${HOLA_VERSION:-latest}
 
+# Spec 013: a release bundle also ships IMAGES, naming the exact server/web image
+# DIGESTS the release built, scanned and signed. The bundle itself is verified
+# (signed SHA256SUMS) before extraction, so pulling by these digests extends that
+# verification to the images. Only these two keys, only digest-pinned refs under
+# ghcr.io/try-hola; anything else is refused. An explicit HOLA_SERVER_IMAGE /
+# HOLA_WEB_IMAGE in the environment wins, and a local build (HOLA_BUILD) or the
+# dev stack ignores the file (they do not run the published images). The file names
+# its own VERSION: a stale IMAGES left behind by extracting an older bundle over a
+# newer one (tar never deletes) does not match and is ignored.
+IMAGES_FILE="$ROOT_DIR/IMAGES"
+load_release_images() {
+  [[ -f "$IMAGES_FILE" ]] || return 0
+  [[ "${HOLA_BUILD:-}" == "1" || "${HOLA_BUILD:-}" == "true" || "${HOLA_DEV:-}" == "1" || "${HOLA_DEV:-}" == "true" ]] && return 0
+  local line key val for_version
+  for_version=$(grep -E '^VERSION=' "$IMAGES_FILE" | head -1 | cut -d= -f2- | tr -d ' \t\r\n' || true)
+  if [[ "$for_version" != "$HOLA_VERSION" ]]; then
+    echo "[compose] IMAGES is for version '${for_version:-?}', not $HOLA_VERSION; ignoring it (images by tag)" >&2
+    return 0
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%$'\r'}
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    key=${line%%=*}; val=${line#*=}
+    case "$key" in
+      VERSION) continue ;;
+      HOLA_SERVER_IMAGE) [[ "$val" =~ ^ghcr\.io/try-hola/server@sha256:[0-9a-f]{64}$ ]] || { echo "[compose] IMAGES: malformed $key=$val" >&2; return 1; } ;;
+      HOLA_WEB_IMAGE)    [[ "$val" =~ ^ghcr\.io/try-hola/web@sha256:[0-9a-f]{64}$ ]]    || { echo "[compose] IMAGES: malformed $key=$val" >&2; return 1; } ;;
+      *) echo "[compose] IMAGES: unexpected key '$key'" >&2; return 1 ;;
+    esac
+    [[ -n "${!key:-}" ]] || export "$key=$val"
+  done < "$IMAGES_FILE"
+}
+load_release_images || { echo "[compose] refusing to start with a malformed $IMAGES_FILE" >&2; exit 1; }
+
 # Read a key from .env without sourcing it (values may contain spaces/quotes).
 env_file_get() { [[ -f "$ENV_FILE" ]] && grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | xargs || true; }
 

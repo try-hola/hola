@@ -1,7 +1,9 @@
 import { HolaApiError, HolaSdk } from '@hola/sdk';
 import { API } from '@hola/shared';
-import type { CreateDeploymentFromDraftResponse } from '@hola/shared';
+import type { CreateDeploymentFromDraftResponse, PreflightDraftRequest } from '@hola/shared';
 
+import { redactForDisplay } from './redact';
+import { connectionHint } from './saved-credentials';
 import { streamSSE } from './sse';
 
 /** Raised after a user-facing failure has been reported; callers set the exit code. */
@@ -26,7 +28,7 @@ export interface DeployResult {
 export async function finalizeAndDeploy(
   sdk: HolaSdk,
   draftId: string,
-  opts: { name?: string; strict?: boolean; noStream?: boolean; allowMultiple?: boolean; profiles?: string[]; grants?: string[] },
+  opts: { name?: string; strict?: boolean; noStream?: boolean; allowMultiple?: boolean; profiles?: string[]; grants?: string[]; elevatedConsents?: string[] },
   out: (msg: string) => void
 ): Promise<DeployResult> {
   out('Validating…');
@@ -40,7 +42,12 @@ export async function finalizeAndDeploy(
   }
 
   out('Preflight…');
-  const preflight = (await sdk.drafts.preflight(draftId)) as {
+  // The intended install (spec 015, hola#453): preflight judges the host and
+  // single-instance guard for THIS name, the way create will.
+  const intended: PreflightDraftRequest = {};
+  if (opts.name) intended.name = opts.name;
+  if (opts.allowMultiple !== undefined) intended.allowMultiple = opts.allowMultiple;
+  const preflight = (await sdk.drafts.preflight(draftId, intended)) as {
     ok?: boolean; checks?: Array<{ name: string; status: string; detail?: string }>;
   };
   for (const c of preflight.checks ?? []) {
@@ -60,8 +67,14 @@ export async function finalizeAndDeploy(
   out('Finalizing…');
   await sdk.drafts.finalize(draftId);
 
+  // Name the host the install will claim (spec 015, hola#624): any
+  // `${HOLA_APP_HOST}` value resolves to it. Best-effort: an older server or a
+  // failed lookup just skips the line.
+  const host = await intendedHost(sdk, opts.name);
+  if (host) out(`Host: ${host}`);
+
   out('Creating deployment…');
-  const dep = (await sdk.deployments.create({ draftId, name: opts.name, allowMultiple: opts.allowMultiple, profiles: opts.profiles, grants: opts.grants })) as CreateDeploymentFromDraftResponse;
+  const dep = (await sdk.deployments.create({ draftId, name: opts.name, allowMultiple: opts.allowMultiple, profiles: opts.profiles, grants: opts.grants, elevatedConsents: opts.elevatedConsents })) as CreateDeploymentFromDraftResponse;
   out(`Deployment ${dep.deploymentId} created (release ${dep.releaseId}).`);
 
   let status = 'created';
@@ -73,6 +86,59 @@ export async function finalizeAndDeploy(
   }
 
   return { deploymentId: dep.deploymentId, releaseId: dep.releaseId, jobId: dep.jobId, status, channel: dep.channel };
+}
+
+/** The `<subdomain>.<base>` an install named `name` will claim, or undefined. */
+async function intendedHost(sdk: HolaSdk, name: string | undefined): Promise<string | undefined> {
+  if (!name) return undefined;
+  try {
+    const res = await sdk.deployments.subdomainAvailable(name);
+    return typeof res?.host === 'string' && res.host ? res.host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The note for a catalog miss the server retried after a refresh (#614), from
+ * `details.catalogRefreshed` / `details.refreshError` — or undefined.
+ */
+export function catalogRefreshNote(details: unknown): string | undefined {
+  if (!details || typeof details !== 'object') return undefined;
+  const d = details as { catalogRefreshed?: unknown; refreshError?: unknown };
+  const why = typeof d.refreshError === 'string' && d.refreshError ? redactForDisplay(d.refreshError) : undefined;
+  if (d.catalogRefreshed === true) {
+    return why
+      ? `the catalog was refreshed, but some sources failed (${why}). Check them with 'hola refresh'.`
+      : `the catalog was refreshed, so this is what the catalog publishes now. List versions with 'hola catalog'.`;
+  }
+  if (d.catalogRefreshed === false) {
+    return `catalog refresh failed${why ? ` (${why})` : ''}; the cached catalog was used. Retry with 'hola refresh'.`;
+  }
+  return undefined;
+}
+
+/**
+ * The operator-facing sentence for a platform-floor refusal (spec 015,
+ * hola#417), from the error's structured `details` — or undefined when the
+ * error is not one.
+ */
+export function platformCompatHint(details: unknown): string | undefined {
+  if (!details || typeof details !== 'object') return undefined;
+  const d = details as { code?: unknown; required?: unknown; running?: unknown; newestCompatible?: unknown };
+  const required = typeof d.required === 'string' ? d.required : undefined;
+  const running = typeof d.running === 'string' ? d.running : 'an unknown version';
+  const fallback = typeof d.newestCompatible === 'string' ? ` The newest version this host can run is ${d.newestCompatible} (--app-version ${d.newestCompatible}).` : '';
+  if (d.code === 'HOLA_VERSION_TOO_OLD' && required) {
+    return `Hint: requires Hola ≥ ${required} (this host runs ${running}). Upgrade Hola, or install an earlier version of this app.${fallback}`;
+  }
+  if (d.code === 'HOLA_VERSION_UNKNOWN' && required) {
+    return `Hint: requires Hola ≥ ${required}, and this host cannot report its own version. Repair or reinstall Hola, or install an earlier version of this app.${fallback}`;
+  }
+  if (d.code === 'MIN_HOLA_VERSION_MALFORMED') {
+    return 'Hint: this app version declares a Hola requirement this host cannot read. Install a different version of this app.';
+  }
+  return undefined;
 }
 
 /** Stream job logs and poll until the job reaches a terminal state. */
@@ -140,7 +206,11 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
   const hints: string[] = [];
   const hint = (m: string) => { hints.push(m.replace(/^Hint: /, '')); };
   if (isUnauthorizedError(err)) hint('Hint: set HOLA_TOKEN to your admin API key.');
-  if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) hint('Hint: set HOLA_API_URL (default http://localhost:3001).');
+  // #614: the server refreshes the catalog once before reporting a missing
+  // app/version, and says whether that refresh happened.
+  const refreshNote = catalogRefreshNote(err instanceof HolaApiError ? err.details : undefined);
+  if (refreshNote) hint(`Hint: ${refreshNote}`);
+  if (/fetch failed|ECONNREFUSED|network|connect/i.test(msg)) hint(connectionHint());
 
   // Structured ALREADY_INSTALLED conflict (spec 005, contracts/cli.md): the
   // server names the existing copy in `details` rather than in the message
@@ -171,6 +241,9 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
         // TAILSCALE_ONLY_UNSUPPORTED_AUTH / TAILSCALE_ONLY_NOT_CONNECTED (#596).
         authMode?: string;
         state?: string;
+        // GRANT_CONSENT_REQUIRED / ELEVATED_CONSENT_REQUIRED (spec 012).
+        unanswered?: Array<{ id: string; kind: string; impact?: string }>;
+        elevated?: Array<{ id: string; reason?: string; impact?: string }>;
       } | undefined)
     : undefined;
   // Spec 010: the 400 codes are top-level, the 409 ones ride `details.code`
@@ -239,6 +312,21 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
         `with --name (e.g. --name ${details.subdomain ? `${details.subdomain}-restored` : 'myapp-restored'}).`,
     );
   }
+  // Spec 012: an upgrade that adds privileges, or an install declaring an
+  // elevated permission, needs an explicit answer per grant. The flags are
+  // built from `details`, one per id, so nothing is answered wholesale.
+  else if (details?.code === 'GRANT_CONSENT_REQUIRED' && details.unanswered?.length) {
+    for (const g of details.unanswered) hint(`Hint: ${g.id} — ${g.impact ?? 'needs an answer'}`);
+    const flag = (g: { id: string; kind: string }, yes: boolean) =>
+      g.kind === 'elevated' ? `--${yes ? 'accept' : 'decline'}-elevated ${g.id}` : `--${yes ? 'grant' : 'decline-grant'} ${g.id}`;
+    hint(
+      `Hint: answer each one: consent with ${details.unanswered.map((g) => flag(g, true)).join(' ')}, ` +
+        `or decline with ${details.unanswered.map((g) => flag(g, false)).join(' ')}.`,
+    );
+  } else if (details?.code === 'ELEVATED_CONSENT_REQUIRED' && details.elevated?.length) {
+    for (const g of details.elevated) hint(`Hint: ${g.id} — ${g.reason ?? ''}${g.impact ? ` (${g.impact})` : ''}`);
+    hint(`Hint: after reviewing the host impact, add ${details.elevated.map((g) => `--accept-elevated ${g.id}`).join(' ')}.`);
+  }
   // #584: an image-only rollback across a one-way (data-migrating) upgrade.
   // Built from `details`, like the codes above: whether a snapshot exists
   // decides which of the two ways forward is actually available.
@@ -287,6 +375,10 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
     );
   } else if (tsCode === 'DEPLOYMENT_BUSY') {
     hint('Hint: another operation is in flight for this deployment. Wait for it to finish, then retry.');
+  }
+  // Platform floor (spec 015): built from `details`, never the message.
+  else if (err instanceof HolaApiError && platformCompatHint(err.details)) {
+    hint(platformCompatHint(err.details)!);
   }
   // #246: a single-instance app already installed (older/untyped error shape,
   // e.g. a pre-spec-005 server) — the message already names the

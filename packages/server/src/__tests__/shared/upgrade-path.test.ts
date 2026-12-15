@@ -14,10 +14,38 @@ describe('checkUpgradePath (#284 Phase 0 skip-guard)', () => {
     expect(checkUpgradePath('1.0.0', '2.0.0', {})).toEqual({ ok: true });
   });
 
-  test('passes through when either version is unknown', () => {
+  // Spec 014 FR-004 (#284): this used to pass through. A constrained target
+  // whose path cannot be ordered is now refused — the deliberate fail-closed
+  // change; unconstrained targets still pass (first test above).
+  test('refuses (fail closed) when either version is unknown and the target is constrained', () => {
     const meta: AppUpgradeMeta = { minFromVersion: '5.0.0' };
-    expect(checkUpgradePath(undefined, '2.0.0', meta)).toEqual({ ok: true });
-    expect(checkUpgradePath('1.0.0', undefined, meta)).toEqual({ ok: true });
+    for (const r of [checkUpgradePath(undefined, '2.0.0', meta), checkUpgradePath('1.0.0', undefined, meta)]) {
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.code).toBe('upgrade-path-unverifiable');
+    }
+  });
+
+  test('refuses when a version or a constraint version has no numeric order', () => {
+    const cases: Array<[string | undefined, string | undefined, AppUpgradeMeta]> = [
+      ['latest', '2.0.0', { minFromVersion: '1.0.0' }],
+      ['1.0.0', 'main', { waypoints: ['1.5.0'] }],
+      ['1.0.0', '2.0.0', { waypoints: ['next'] }],
+      ['1.0.0', '2.0.0', { minFromVersion: 'stable' }],
+    ];
+    for (const [from, to, meta] of cases) {
+      const r = checkUpgradePath(from, to, meta);
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.code).toBe('upgrade-path-unverifiable');
+        expect(r.suggestedVersion).toBeUndefined();
+      }
+    }
+  });
+
+  test('unconstrained targets and same-version re-promotes still pass with unorderable versions', () => {
+    expect(checkUpgradePath('latest', 'main', { breaking: true })).toEqual({ ok: true });
+    expect(checkUpgradePath(undefined, undefined, { preUpgradeBackup: 'required' })).toEqual({ ok: true });
+    expect(checkUpgradePath('latest', 'latest', { minFromVersion: '1.0.0' })).toEqual({ ok: true });
   });
 
   test('passes through for a same-version re-promote or a downgrade', () => {

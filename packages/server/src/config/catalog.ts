@@ -32,6 +32,12 @@ export interface SignatureTrust {
   identity?: string;
   /** Keyless: the certificate's OIDC issuer, `--certificate-oidc-issuer`. */
   issuer?: string;
+  /**
+   * Keyless: an ANCHORED regular expression the certificate identity must match,
+   * `--certificate-identity-regexp` (spec 013). Mutually exclusive with
+   * `identity`; must start with `^` and end with `$`.
+   */
+  identityRegexp?: string;
 }
 
 /**
@@ -62,6 +68,7 @@ export function resolveSignatureTrust(env: Record<string, string | undefined> = 
   return {
     keyPath: read('HOLA_SIGNATURE_TRUST_KEY'),
     identity: read('HOLA_SIGNATURE_TRUST_IDENTITY'),
+    identityRegexp: read('HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP'),
     issuer: read('HOLA_SIGNATURE_TRUST_ISSUER'),
   };
 }

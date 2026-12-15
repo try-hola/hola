@@ -67,6 +67,32 @@ export interface CoreRoute {
    * its input, and bcrypt salts randomly.
    */
   basicAuthUsers?: string[];
+  /**
+   * Answer every request with a temporary redirect to this origin (path and
+   * query preserved) instead of proxying (hola#603). No upstream service.
+   */
+  redirectTo?: string;
+}
+
+/**
+ * Whether the bare base domain redirects to the dashboard (hola#603). On by
+ * default; `HOLA_ROOT_REDIRECT=off|false|0|no` opts out. Returns the base host
+ * to redirect, or undefined when there is nothing to do: no explicit base
+ * domain, no dashboard domain, the two are the same name, or another platform
+ * route (Authentik, the Traefik dashboard) is served on the bare name.
+ */
+export function rootRedirectHost(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const flag = env.HOLA_ROOT_REDIRECT?.trim().toLowerCase();
+  if (flag && ['off', 'false', '0', 'no'].includes(flag)) return undefined;
+  const base = env.HOLA_BASE_DOMAIN?.trim().toLowerCase();
+  const ui = env.HOLA_DOMAIN?.trim().toLowerCase();
+  if (!base || !ui || base === ui) return undefined;
+  // A platform service already answers on the bare name: a second router with
+  // the same Host rule would make Traefik pick one arbitrarily, so the redirect
+  // could shadow sign-in or the Traefik dashboard. Never emit it then.
+  const taken = [env.HOLA_AUTHENTIK_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN].map(h => h?.trim().toLowerCase());
+  if (taken.includes(base)) return undefined;
+  return base;
 }
 
 /** Default Basic-auth username for the Traefik dashboard (F07). */
@@ -138,7 +164,9 @@ export function traefikDashboardStatus(env: NodeJS.ProcessEnv = process.env): Da
  * no bcrypt work.
  */
 export function reservedCoreHosts(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  const hosts = [env.HOLA_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN, env.HOLA_AUTHENTIK_DOMAIN]
+  // The bare base domain is reserved whether or not the redirect is on
+  // (hola#603): no app may claim it, so opting back in never displaces one.
+  const hosts = [env.HOLA_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN, env.HOLA_AUTHENTIK_DOMAIN, env.HOLA_BASE_DOMAIN]
     .map(h => h?.trim())
     .filter((h): h is string => Boolean(h));
   return new Set(hosts);
@@ -172,6 +200,8 @@ export function coreRoutesFromEnv(env: NodeJS.ProcessEnv = process.env): CoreRou
     const authHost = env.HOLA_AUTHENTIK_DOMAIN?.trim();
     if (authHost) routes.push({ name: 'authentik', host: authHost, url: 'http://authentik-server:9000' });
   }
+  const rootHost = rootRedirectHost(env);
+  if (rootHost && uiHost) routes.push({ name: 'hola-root-redirect', host: rootHost, redirectTo: `https://${uiHost}` });
   return routes;
 }
 
@@ -334,18 +364,45 @@ function hashBasicAuthSecret(secret: string): string {
   return Bun.password.hashSync(secret, { algorithm: 'bcrypt', cost: BASIC_AUTH_BCRYPT_COST });
 }
 
+/**
+ * The large-upload lane (spec 015, hola#623).
+ *
+ * Traefik's `readTimeout` bounds a whole request INCLUDING its body and is set
+ * per entrypoint only — there is no per-router read timeout. Raising it on
+ * `websecure` would loosen every app on the host. The compose stack instead
+ * defines a second, loopback-only entrypoint `uploads` with a bounded longer
+ * timeout (and PROXY-protocol trust for loopback alone) and tells the server
+ * it exists with `HOLA_INGRESS_UPLOAD_LANE=on`. For a host whose active
+ * release declared `ingress.largeUploads`, a TLS-passthrough TCP router on
+ * `websecure` (keyed on that host's SNI) hands the raw connection to the
+ * lane, and the host's HTTP routers — the same middlewares, gate and identity
+ * strip — also listen there. Nothing changes for any other host. Not used in
+ * wildcard (DNS-01) mode — see `RealRoutingService.laneUsable`.
+ */
+export const UPLOAD_LANE_ENTRYPOINT = 'uploads';
+export const UPLOAD_LANE_SERVICE = 'hola-upload-lane';
+/** The lane's loopback listener; must match `--entrypoints.uploads.address`. */
+export const UPLOAD_LANE_ADDRESS = '127.0.0.1:8443';
+
+/** True when the stack advertises the lane. Anything but `on` is off. */
+export function uploadLaneEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.HOLA_INGRESS_UPLOAD_LANE?.trim().toLowerCase() === 'on';
+}
+
 /** Render the Traefik file-provider dynamic config for a routing map (deterministic). */
-function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certResolver?: string): string {
+function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certResolver?: string, uploadLane = false): string {
   const routers: Record<string, unknown> = {};
   const services: Record<string, unknown> = {};
   const middlewares: Record<string, unknown> = {};
+  const tcpRouters: Record<string, unknown> = {};
 
   for (const host of Object.keys(map).sort()) {
     const rule = map[host];
     // A held host is reserved for its deployment but has no route (private
     // ingress in `tailscale-only` exposure, #596): no router, service or
-    // middleware of any kind is emitted for it.
+    // middleware of any kind is emitted for it — the upload lane included.
     if (rule.held) continue;
+    const routersBefore = new Set(Object.keys(routers));
     const router: Record<string, unknown> = {
       rule: `Host(\`${host}\`)`,
       service: rule.serviceName,
@@ -466,11 +523,38 @@ function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certRes
         servers: [{ url: `http://${rule.serviceName}:${rule.port ?? 80}` }],
       },
     };
+
+    if (uploadLane && rule.largeUploads === true) {
+      // Every router this host just produced (app, outpost, bypasses) also
+      // listens on the lane, so the gate is identical whichever entrypoint a
+      // request arrives on.
+      for (const name of Object.keys(routers)) {
+        if (routersBefore.has(name)) continue;
+        (routers[name] as Record<string, unknown>).entryPoints = ['websecure', UPLOAD_LANE_ENTRYPOINT];
+      }
+      tcpRouters[`${rule.serviceName}-upload-lane`] = {
+        rule: `HostSNI(\`${host}\`)`,
+        entryPoints: ['websecure'],
+        service: UPLOAD_LANE_SERVICE,
+        tls: { passthrough: true },
+      };
+    }
   }
 
   const http: Record<string, unknown> = { routers, services };
   if (Object.keys(middlewares).length > 0) http.middlewares = middlewares;
-  return stringifyYAML({ http });
+  // No qualifying host ⇒ no `tcp` key, so the output is byte-identical to a
+  // stack without the lane.
+  if (Object.keys(tcpRouters).length === 0) return stringifyYAML({ http });
+  const tcp = {
+    routers: tcpRouters,
+    services: {
+      [UPLOAD_LANE_SERVICE]: {
+        loadBalancer: { proxyProtocol: { version: 2 }, servers: [{ address: UPLOAD_LANE_ADDRESS }] },
+      },
+    },
+  };
+  return stringifyYAML({ http, tcp });
 }
 
 /** Render the file-provider config for the platform's core routes (deterministic). */
@@ -483,7 +567,7 @@ function renderCoreConfig(routes: CoreRoute[], baseDomain: string, certResolver?
       rule: `Host(\`${route.host}\`)`,
       // Built-in services (api@internal) are referenced directly; everything else
       // gets a load balancer pointing at the upstream URL below.
-      service: route.service ?? route.name,
+      service: route.redirectTo ? 'noop@internal' : (route.service ?? route.name),
       entryPoints: ['websecure'],
       // `tls: {}` inherits the entrypoint default resolver (on-demand per-host);
       // in wildcard mode each router carries the wildcard domains. See routerTlsBlock.
@@ -507,8 +591,17 @@ function renderCoreConfig(routes: CoreRoute[], baseDomain: string, certResolver?
         },
       };
     }
+    if (route.redirectTo) {
+      // Temporary (302) so a later change of dashboard domain is not cached
+      // by browsers forever; path and query ride along in `$1`.
+      const mwName = `${route.name}-to-dashboard`;
+      router.middlewares = [...((router.middlewares as string[] | undefined) ?? []), mwName];
+      middlewares[mwName] = {
+        redirectRegex: { regex: '^https?://[^/]+/?(.*)$', replacement: `${route.redirectTo}/\${1}`, permanent: false },
+      };
+    }
     routers[route.name] = router;
-    if (!route.service) {
+    if (!route.service && !route.redirectTo) {
       services[route.name] = { loadBalancer: { servers: [{ url: route.url }] } };
     }
   }
@@ -522,15 +615,34 @@ export class RealRoutingService implements RoutingService {
   private logger = getLogger().child({ service: 'RoutingService' });
   private domain: string;
   private certResolver?: string;
+  private uploadLane: boolean;
+  private warnedLaneOff = new Set<string>();
   private map: TraefikRoutingMap = {};
   private loadPromise: Promise<void> | null = null;
 
-  constructor(private storageService: StorageService, options?: { baseDomain?: string; certResolver?: string }) {
+  constructor(private storageService: StorageService, options?: { baseDomain?: string; certResolver?: string; uploadLane?: boolean }) {
     this.domain = options?.baseDomain || process.env.HOLA_BASE_DOMAIN?.trim() || DEFAULT_BASE_DOMAIN;
     // Set (to the resolver name, e.g. `le`) only in wildcard/DNS-01 mode — the
     // compose dns01 overlay injects HOLA_TLS_CERT_RESOLVER on the server. When
     // set, emitted routers carry the wildcard `tls.domains` (see routerTlsBlock).
     this.certResolver = options?.certResolver ?? (process.env.HOLA_TLS_CERT_RESOLVER?.trim() || undefined);
+    // Set only by the compose file that also defines the `uploads` entrypoint,
+    // so a server never routes to a lane its Traefik does not have.
+    this.uploadLane = options?.uploadLane ?? uploadLaneEnabled();
+  }
+
+  /**
+   * Whether declaring hosts may actually be handed to the lane. Not in
+   * wildcard (DNS-01) mode: every app host is then served from ONE
+   * `*.<base>` certificate, so browsers coalesce HTTP/2 connections across
+   * hosts. A connection opened to a declaring host is SNI-routed to the lane,
+   * and a coalesced request for any OTHER host on it would find no router
+   * there (404); the reverse coalescing silently drops the declaring host
+   * back to the platform window. Per-host certificates (HTTP-01) cannot be
+   * coalesced, so the SNI split is sound there.
+   */
+  private laneUsable(): boolean {
+    return this.uploadLane && !this.certResolver;
   }
 
   async healthCheck(): Promise<ServiceHealth> {
@@ -638,7 +750,23 @@ export class RealRoutingService implements RoutingService {
     await this.storageService.ensureDir('runtime/traefik');
     const ordered = sortedMap(Object.values(this.map));
     await this.storageService.writeFile(ROUTING_MAP_PATH, JSON.stringify(ordered, null, 2));
-    await this.storageService.writeFile(DYNAMIC_CONFIG_PATH, renderDynamicConfig(ordered, this.domain, this.certResolver));
+    const laneUsable = this.laneUsable();
+    if (!laneUsable) {
+      // Degradable feature: the app is served on the standard entrypoint with
+      // the platform defaults. Say so once per deployment rather than on every
+      // re-emit.
+      const declaring = Object.values(ordered).filter(r => r.largeUploads === true && !r.held && !this.warnedLaneOff.has(r.deploymentId));
+      if (declaring.length > 0) {
+        for (const r of declaring) this.warnedLaneOff.add(r.deploymentId);
+        const why = this.uploadLane
+          ? 'the upload lane is not used with a wildcard (DNS-01) certificate, where browsers share one connection across app hosts'
+          : 'this stack has no upload lane (HOLA_INGRESS_UPLOAD_LANE is not on)';
+        this.logger.warn(`Apps declare ingress.largeUploads but ${why}; serving them with the platform request timeout`, {
+          deployments: declaring.map(r => r.deploymentId),
+        });
+      }
+    }
+    await this.storageService.writeFile(DYNAMIC_CONFIG_PATH, renderDynamicConfig(ordered, this.domain, this.certResolver, laneUsable));
   }
 }
 
