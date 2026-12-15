@@ -93,7 +93,8 @@ describe.skipIf(!dockerOk)('private Tailscale ingress (real daemon, unauthentica
   beforeAll(async () => {
     if (!(await sh('docker network inspect hola')).ok) createdHola = (await sh('docker network create hola')).ok;
     await platform.start();
-  });
+    // platform.start() pulls the probe image on a cold cache; see docker-orchestration.it.ts.
+  }, 120_000);
   afterAll(async () => {
     await platform.stop();
     if (createdHola) await sh('docker network rm hola');
