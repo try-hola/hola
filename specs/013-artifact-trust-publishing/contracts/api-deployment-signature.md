@@ -1,0 +1,37 @@
+# Contract: verdict on the deployment API (read-only)
+
+`GET /api/deployments` items and `GET /api/deployments/:id` gain an optional `signature`. Its value is one of:
+
+```jsonc
+{ "status": "verified" | "unsigned" | "unverifiable",
+  "reason": "…",                // absent when verified
+  "digest": "sha256:…",
+  "trustSource": "official" | "operator" | "none",
+  "trustDescription": "identity https://github.com/… issued by https://token.actions.githubusercontent.com",
+  "policy": "optional",
+  "fromCache": false,
+  "checkedAt": "2026-12-15T…Z",
+  "trustChanged": false }
+```
+
+```jsonc
+{ "status": "not-recorded" }   // release created before spec 013
+```
+
+- `trustFingerprint` is NOT exposed; it is internal.
+- The verdict always describes the active release (`currentReleaseId`). After a rollback it describes the target release's recorded verdict. It is never re-verified on read.
+- The verdict has no write path. `PATCH /api/deployments/:id` ignores the field.
+
+Catalog sources: `GET /api/catalog-sources` items (and `GET /api/catalog-sources/:id`) gain `signatureTrust: { source: 'official' | 'operator' | 'none', description: string }`. The existing `trust: 'verified' | 'custom'` wire value is unchanged.
+
+## UI vocabulary (web + CLI)
+
+| status | badge text | tone |
+|---|---|---|
+| verified | "Signature verified" (+ "official" / "operator key/identity") | positive |
+| unsigned | "Not signed by a trusted identity" | warning |
+| unverifiable | "Signature not checked" + reason | neutral, never error-red |
+| not-recorded | "Not recorded (installed before signature tracking)" | neutral |
+| trustChanged | additional "Trust configuration changed since install" | warning |
+
+No surface uses the word "verified" for any status other than `verified`.

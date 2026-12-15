@@ -198,7 +198,7 @@ A maintainer, an operator or an auditor can read in one place: what is signed, b
 - **FR-016**: The verdict MUST be snapshotted onto the deployment's release record when the release is created by an install or a promote. It holds: status, reason, digest, trust source, trust fingerprint, policy, from-cache and time. A rollback MUST NOT re-verify: it shows the verdict already recorded on the target release. Deployment surfaces MUST show the active release's verdict.
 - **FR-017**: The deployment detail and list API MUST expose the recorded verdict read-only, plus a `trustChanged` indicator computed against the current trust configuration. Shared and SDK types MUST describe it.
 - **FR-018**: The dashboard MUST show the verdict on the deployment detail with three visually distinct states plus "not recorded" and "trust changed". `unverifiable` MUST NOT be rendered as an error. The word "verified" MUST NOT be used unless the status is `verified`.
-- **FR-019**: `hola show` and `hola list` MUST show the verdict using the same vocabulary.
+- **FR-019**: The CLI deployment list (`hola deployments`) and a new single-deployment view (`hola show <deploymentId>`) MUST show the verdict using the same vocabulary. The CLI has no `show` command today, and its list command is `hola deployments`.
 - **FR-020**: The catalog-source surface MUST state which trust root applies to each source (official built-in, or operator/none).
 
 **Immutability and publishing hygiene (try-hola/apps)**
