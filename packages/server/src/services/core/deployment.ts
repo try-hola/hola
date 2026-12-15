@@ -3380,17 +3380,72 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     authEnv: Record<string, string>,
     logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
     projectName: string,
+    opts: { stop: boolean } = { stop: true },
   ): Promise<string> {
     try {
       return await this.materializeCompose(deployment, authEnv, logBoth);
     } catch (err) {
-      if (err instanceof ElevatedGrantMissingError) {
-        await logBoth('error', `${err.message} Stopping the app's containers so nothing runs with an ungranted privilege.`);
-        await this.detachPlatformAttachments(deployment.id);
-        await this.dockerService.composeDown(this.runtimeDir(deployment.id), projectName, deployment.selectedProfiles);
-      }
+      await this.onElevatedRefusal(err, deployment, logBoth, projectName, opts.stop);
       throw err;
     }
+  }
+
+  /**
+   * The deploy-time elevated gate (spec 012) on its own, run before a job
+   * touches any container (#668): a release that needs a privilege nobody
+   * holds is refused before a data-aware rollback stops the app, before the
+   * private-ingress companion is removed, and before anything is rendered or
+   * pulled. `materializeCompose` still runs the same gate on the rendered file;
+   * this one only moves the refusal ahead of the teardown. A file that is
+   * missing or unreadable is left to `materializeCompose`, which reports it.
+   */
+  private async preflightElevatedGrantsOrStop(
+    deployment: EnhancedDeploymentDetail,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    projectName: string,
+    opts: { stop: boolean },
+  ): Promise<void> {
+    const releaseId = deployment.currentReleaseId;
+    if (!releaseId) return;
+    const src = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
+    if (!(await this.storageService.fileExists(src))) return;
+    try {
+      const raw = await this.storageService.readFileAsString(src);
+      const ingressService = (await this.readActiveIngressService(deployment)) ?? deployment.app;
+      const security = await this.readActiveSecurity(deployment);
+      assertElevatedGranted(raw, declaredElevatedGrants(security, ingressService), heldElevated(deployment, releaseId));
+    } catch (err) {
+      await this.onElevatedRefusal(err, deployment, logBoth, projectName, opts.stop);
+      throw err;
+    }
+  }
+
+  /**
+   * What a job does when the elevated gate refuses its release. `stop`: take
+   * the running containers down — a restart after a revocation must not leave
+   * the previous, privileged containers running with a privilege that is no
+   * longer granted. Not for a promote's deploy job (#668): the containers that
+   * run are the PREVIOUS release's, under the grants it still holds, and the
+   * job's failure reverts the pointer to that release (spec 014 FR-003, "a
+   * promote that fails before `up` leaves the previous release running"). A
+   * grant revoked meanwhile queued its own restart, which takes them down if
+   * they need it.
+   */
+  private async onElevatedRefusal(
+    err: unknown,
+    deployment: EnhancedDeploymentDetail,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    projectName: string,
+    stop: boolean,
+  ): Promise<void> {
+    if (!(err instanceof ElevatedGrantMissingError)) return;
+    if (!stop) {
+      await logBoth('error', `${err.message} The upgrade did not start; the running release's containers were not touched.`);
+      return;
+    }
+    await logBoth('error', `${err.message} Stopping the app's containers so nothing runs with an ungranted privilege.`);
+    await this.detachPlatformAttachments(deployment.id);
+    await this.dockerService.composeDown(this.runtimeDir(deployment.id), projectName, deployment.selectedProfiles);
   }
 
   /** Write the active release's compose file into the deployment runtime dir. */
@@ -8096,6 +8151,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       } else {
         // deploy / start / rollback -> pull images, then compose up
 
+        // The elevated gate first, before anything below touches a container
+        // (#668). A promote's deploy job leaves the running containers alone
+        // when refused: they are the previous release's, and the failure
+        // reverts the pointer to it (`revertUnstartedPromote`).
+        const elevatedRefusal = { stop: !(action === 'deploy' && typeof ctx.payload.revertToReleaseId === 'string') };
+        await this.preflightElevatedGrantsOrStop(deployment, logBoth, projectName, elevatedRefusal);
+
         // Data-aware rollback (#284 Phase 1): before bringing the target release
         // up, stop the current containers and restore the app-data snapshot taken
         // when the target was last active. Stopping first is essential — we wipe
@@ -8134,7 +8196,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
         const provisioned = await this.provisionAuth(deployment);
-        const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName);
+        const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName, elevatedRefusal);
         // Drop the provisioned OIDC creds file into the data root before `up` so a
         // bundle sidecar can render the app's SSO config for first boot (e.g. Immich).
         // Restore-on-install (FR-019, research R10): a restore's OWN extraction

@@ -384,6 +384,39 @@ describe('grant lifecycle (spec 012)', () => {
     ]);
   });
 
+  // #668: the refusal came from the gate inside `materializeComposeOrStop`,
+  // which stopped the app's containers first — the PREVIOUS release's, which
+  // nothing had touched yet. The revert then put the pointer back on a release
+  // that was no longer running. The mock's containers survive a `down` unless
+  // told otherwise, so this one stops them the way Docker would.
+  test('declining a privilege on an upgrade leaves the previous release running', async () => {
+    const sys = makeSystem({ 'gitea@1.0.0': {}, 'gitea@2.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER } });
+    const created = await install(sys, 'gitea');
+    expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
+    const id = created.deploymentId;
+
+    const down = sys.docker.composeDown.bind(sys.docker);
+    sys.docker.composeDown = (async (...args: Parameters<typeof down>) => {
+      sys.docker.healthByProject.set(args[1], [{ name: 'app', state: 'exited', status: 'Exited (0)' }]);
+      return down(...args);
+    }) as typeof sys.docker.composeDown;
+    const callsBefore = sys.docker.composeCalls.length;
+
+    const res = await promote(sys, id, 'gitea', '2.0.0', { declinedElevated: ['privileged:runner'] });
+    const failed = await waitForJob(sys.jobs, res.jobId!);
+    expect(failed.status).toBe('failed');
+    expect(JSON.stringify(failed)).toContain('privileged:runner');
+
+    // Nothing of the running project was touched: no down, no pull, no up.
+    expect(sys.docker.composeCalls.slice(callsBefore)).toEqual([]);
+    const detail = await sys.deployments.getDeployment(id);
+    expect(detail.version).toBe('1.0.0');
+    expect(detail.status).toBe('running');
+    const log = deploymentLog(sys, id);
+    expect(log).toContain('the running release\'s containers were not touched');
+    expect(log).toContain('is active again and still running');
+  });
+
   test('a role the upgrade drops is removed and the drop is recorded; carried grants are recorded too', async () => {
     const sys = makeSystem({
       'backrest@1.0.0': { provides: ['backup@1', 'restore@1'] },
