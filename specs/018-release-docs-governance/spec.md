@@ -221,6 +221,12 @@ The owner receives a private report of any credential, token, private hostname/I
 
 ## Dependencies
 
+> **Update 2026-12-15:** #678 merged into `main` at `2ecb3d8` (specs 011–017; the
+> real-Docker lane is green there), and #677 merged at `0abcc02`. This branch merged both, and
+> its PR targets `main`. Specs 016 and 017 are merged but untagged and unreleased. The
+> "pending" items below therefore resolved to direct links. The list is kept as written at
+> clarify time.
+
 - **Base**: `integration/specs-012-015` @12ff052 (specs 011–015).
 - **#677 issue sweep** (apps #252), not in base: dashboard signature summary, Permissions tab, browser Sessions page, login throttle on TCP peer, contracts gateway, upload-lane timeout, CLI host preview + wizard preflight, manifest agreement check. Documentation describing these is marked pending on #677.
 - **#678** (integration into `main`): the real-Docker integration lane currently fails 7 of 49; cited as failing wherever CI status is mentioned.

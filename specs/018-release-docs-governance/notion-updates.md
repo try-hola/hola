@@ -9,7 +9,7 @@ these has been applied.
 Page id `3e2acfdc54e8818194f0db73767a37ed`. Add this to the dated log, **without** changing
 any finding's status:
 
-> 2026-12-15 — **F01–F16 regression re-run (spec 018).** At `96f3d73` (`main` `2ecb3d8`
+> 2026-12-15 — **F01–F16 regression re-run (spec 018).** At `f9f5217` (`main` `0abcc02`
 > plus spec 018), hermetic only: Linux dev container, Bun 1.3.14, no Docker. Every
 > regression test passed, with 0 failures and 0 skips. New invariant tests cover F13, F14 and
 > F16 (`packages/release/src/__tests__/september-findings.test.ts`). `bun audit`: no

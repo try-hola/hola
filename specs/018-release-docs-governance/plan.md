@@ -114,6 +114,9 @@ SECURITY.md, CODE_OF_CONDUCT.md, SUPPORT.md, CONTRIBUTING.md (pointer),
 
 ## Interfaces
 
+> **Update 2026-12-15:** 016, 017 and #677 merged to `main` during the run, so the docs link
+> them directly and the "pending" fallback below was not used.
+
 - **Needed from 016**: final path/anchors of `docs/GETTING_STARTED.md` (§1 Requirements) and
   the `hola doctor`/`hola refresh` commands. Until 016 merges, owned docs name them in plain
   text as "pending spec 016"; the docs check's command rule therefore only sees commands

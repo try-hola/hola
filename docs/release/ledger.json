@@ -368,15 +368,49 @@
       "group": "security-trust",
       "priority": "P0",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
-      "anchors": [],
+      "anchors": [
+        "hola#691",
+        "hola#536",
+        "hola#549",
+        "hola#551",
+        "hola#552",
+        "hola#534",
+        "hola#535"
+      ],
       "gates": [
         "G03"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "bun test <F01-F12,F15 regression files> (packages/server); bunx vitest run <3 page suites> (packages/web); bunx vitest run src/__tests__/deployment-actions.test.ts (packages/cli); bun run typecheck (packages/web); bun audit; bun test src/__tests__/september-findings.test.ts (packages/release)",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/security/september-findings.md",
+            "packages/release/src/__tests__/september-findings.test.ts"
+          ],
+          "summary": "Hermetic regression of all 16 September findings on the candidate: server 347 pass (F01 17, F02 41, F03 39, F04 28, F05 43, F06 9, F07 28, F08 37, F09/F10 68, F11 6, F12 6, F15 25), web 96, CLI 28, web typecheck exit 0, bun audit no vulnerabilities, 5 new F13/F14/F16 invariant tests; 0 fail, 0 skip. Real-host re-verification NOT RUN for any finding."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Real-host regression of the 13 host-dependent September findings (F01-F12, F15) has not been run against the release candidate; hermetic evidence only.",
+          "removableBy": "A real-host run per hola#691 (Docker host, browser, signed registry, host restart with a backup provider), recorded here with the candidate SHA.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Open residual issues from the September findings: #536 (F13 residue), #549 (F15 non-GNU tar); #551 and #552 were addressed by spec 013 but remain open.",
+          "removableBy": "Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "07",
@@ -1819,7 +1853,7 @@
       "group": "docs-governance",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
       "anchors": [],
@@ -1827,8 +1861,39 @@
         "G09",
         "G11"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "README.md",
+            "docs/ARCHITECTURE.md",
+            "docs/OPERATIONS.md",
+            "docs/HOLA_PRD.md",
+            "docs/adr/0001-authentication.md",
+            "docs/adr/0005-release-channels.md",
+            "docs/adr/0008-app-network-isolation.md"
+          ],
+          "summary": "Stale public claims corrected in place (README roadmap/SSO/backup/install path/CLI entry link; ARCHITECTURE SSO and session cookie; OPERATIONS three-way backup distinction and from-source install note); dated status notes on the PRD and ADRs 0001, 0002, 0005, 0007, 0008 without rewriting history; all eight ADR statuses reviewed. Docs check: 22 documents, 0 issues."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "ADR 0005 (release channels) is implemented but still Proposed, and ADR 0008 (app network isolation) awaits ratification; the docs note this but cannot resolve it.",
+          "removableBy": "Owner ratifies (or records why not) ADRs 0005 and 0008.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Proposed Notion edits (tracker log entry, project status, backup and MCP wording) are not applied; only the queue row was edited.",
+          "removableBy": "Owner applies or rejects specs/018-release-docs-governance/notion-updates.md.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "32",
@@ -1836,15 +1901,44 @@
       "group": "docs-governance",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
-      "anchors": [],
+      "anchors": [
+        "hola#692",
+        "hola#695"
+      ],
       "gates": [
         "G01"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/quickstart.md",
+            "README.md"
+          ],
+          "summary": "docs/quickstart.md (91 lines) is linked from the top of the README and defers to docs/GETTING_STARTED.md for requirement numbers; every hola command it names is registered in the CLI and every link resolves. Written from code and docs, not from a fresh-user run."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "The quickstart has not been followed by anyone independent of the maintainers.",
+          "removableBy": "An independent fresh-user run per hola#692, attached here.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "The documented installer refuses every published release: none carries SHA256SUMS, so a fresh user must set HOLA_ALLOW_UNSIGNED=1; hola doctor is not in the latest stable CLI.",
+          "removableBy": "The first signed release containing spec 013 (hola#652), or the callout in README/GETTING_STARTED per hola#695.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "33",
@@ -1852,15 +1946,35 @@
       "group": "docs-governance",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
       "anchors": [],
       "gates": [
         "G09"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/host-support.md",
+            "docs/GETTING_STARTED.md"
+          ],
+          "summary": "Host matrix separates tested (Ubuntu 24.04 amd64 disposable Proxmox VM, private test CA, pre-batch) from expected-untested (other distributions, arm64 hosts, Let's Encrypt HTTP-01/DNS-01) and not supported; memory/disk/port figures are linked to spec 016's GETTING_STARTED requirements, not restated."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No host shape has been run against this release candidate; every 'tested' row is pre-batch evidence, and arm64 hosts and real Let's Encrypt issuance have no recorded run.",
+          "removableBy": "Run the candidate on the listed host shapes (see hola#681 for the clean-host install) and record each here.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "34",
@@ -1868,15 +1982,42 @@
       "group": "docs-governance",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
-      "anchors": [],
+      "anchors": [
+        "hola#693"
+      ],
       "gates": [
         "G12"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/operator-handbook.md"
+          ],
+          "summary": "Operator handbook covers install, update, backup (three-way distinction), restore, migrate, credential rotation, uninstall and troubleshoot, linking the authoritative OPERATIONS/DISASTER_RECOVERY sections and marking each unverified procedure."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Admin API key, DNS-01 credential and Authentik secret rotation have no documented, tested procedure.",
+          "removableBy": "Procedures exercised on a disposable host or a command, per hola#693.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Restore, migrate and disaster-recovery procedures have not been run end to end against this candidate.",
+          "removableBy": "The replacement-host drill (hola#646) recorded on the candidate.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "35",
@@ -1884,15 +2025,41 @@
       "group": "docs-governance",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
       "anchors": [],
       "gates": [
         "G12"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/security/threat-model.md",
+            "SECURITY.md"
+          ],
+          "summary": "Security model: trusted operator and host, Docker socket as root, app isolation, consented grants, contracts, signature trust policy, release verification, session and CSRF controls, each cited to code or tests, with ten residual risks."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Every control in the security model is backed by hermetic tests only; none is re-verified on a real host for this candidate.",
+          "removableBy": "Real-host runs per hola#691.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "SECURITY.md's private reporting channel does not work: private vulnerability reporting is disabled on both repositories.",
+          "removableBy": "Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1).",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "36",
@@ -1900,15 +2067,34 @@
       "group": "docs-governance",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
       "anchors": [],
       "gates": [
         "G12"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/extending.md"
+          ],
+          "summary": "Extension guide: OCI bundles and manifests (pointing at the apps contributor docs), custom catalog sources and registry allowlists, signature trust for custom sources, server-defined capability contracts, CLI/API/SDK (SDK is a private workspace package), and only the per-app MCP endpoints that exist; platform MCP aggregation stated as a draft with no implementation."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No interface (CLI, API, manifest, contracts) has an approved compatibility promise; the proposed breaking-change policy awaits the owner.",
+          "removableBy": "Owner approves or amends docs/release/POLICY.md.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "37",
@@ -1916,15 +2102,42 @@
       "group": "docs-governance",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
       "anchors": [],
       "gates": [
         "G12"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/POLICY.md",
+            "CHANGELOG.md",
+            "SUPPORT.md"
+          ],
+          "summary": "Release, prerelease, support window, security maintenance and breaking-change policy written with current practice separated from proposed defaults (latest stable + latest prerelease supported, security fixes on latest stable, 90-day disclosure); CHANGELOG.md with an Unreleased section for specs 011-018, the 0.11.0 prereleases and 0.10.0."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "The release and support policy is proposed, not approved.",
+          "removableBy": "Owner approves or amends docs/release/POLICY.md.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "The security-maintenance policy depends on a private reporting channel that is disabled.",
+          "removableBy": "Owner enables private vulnerability reporting on both repositories.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "38",
@@ -1967,6 +2180,19 @@
             "packages/release/src/governance/controls.ts"
           ],
           "summary": "Contributor evidence (prompt 03): governance gains two supply-chain controls, actions-pinned (present for try-hola/hola, absent for try-hola/apps until its PR merges) and default-token-read-only (unverifiable for both without admin). The Hangar run itself is unchanged and still not performed by this tool."
+        },
+        {
+          "ref": "0d84dbd",
+          "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/governance.json",
+            "docs/release/GOVERNANCE.md",
+            "hola#375"
+          ],
+          "summary": "Contributor evidence (prompt 08): three new controls (issue-templates, org-2fa, support-policy), the Hangar 32-check mapping and an owner settings checklist (also posted on #375). try-hola/apps actions-pinned now reads present (apps#253), so that open blocker can be closed by the task owner. Spec 018 adds hola CODE_OF_CONDUCT/SUPPORT and apps SECURITY/CoC/SUPPORT/CODEOWNERS/templates in its PRs; they read absent until merged. Hangar run still not performed."
         }
       ],
       "blockers": [
@@ -2095,6 +2321,24 @@
           "removableBy": "Owner verifies Settings -> Actions -> Workflow permissions = read, or re-runs governance check with an admin token.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "try-hola/hola and try-hola/apps: support-policy is absent (no SUPPORT.md).",
+          "removableBy": "Merge the spec 018 PRs that add SUPPORT.md, then re-run governance check.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "try-hola/apps: issue-templates is absent (no .github/ISSUE_TEMPLATE, no pull-request template).",
+          "removableBy": "Merge the spec 018 apps PR, then re-run governance check.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Organization try-hola: org-2fa is unverifiable (HTTP 403, needs organization owner); #375 records it as enabled by the owner, unconfirmed by the checker.",
+          "removableBy": "Organization owner confirms Settings → Authentication security → Require two-factor authentication, or re-runs the checker with an owner token.",
+          "since": "2026-12-15",
+          "open": true
         }
       ]
     },
@@ -2104,15 +2348,42 @@
       "group": "docs-governance",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In review",
       "owningPrompt": "08",
       "contributingPrompts": [],
-      "anchors": [],
+      "anchors": [
+        "hola#694"
+      ],
       "gates": [
         "G12"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "f9f5217",
+          "command": "scripted secret and private-infrastructure pattern scan over tracked files and full git history of try-hola/hola and try-hola/apps, plus image metadata, examples and committed evidence JSON",
+          "environment": "devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "hola#694"
+          ],
+          "summary": "Public-content audit run on 2026-12-15: 4 findings, reported privately to the owner (details are deliberately not recorded in the repository). Nothing was rotated, redacted from history or deleted."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "4 public-content audit findings await owner triage (any rotation or redaction is the owner's decision; no history rewrite without approval).",
+          "removableBy": "Owner triages the private findings referenced by hola#694.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Issue and pull-request comments, Actions logs and published image layers were not covered by the audit.",
+          "removableBy": "A follow-up audit of those surfaces by someone with access.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "40",

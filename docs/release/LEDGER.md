@@ -8,9 +8,9 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | Status | Tasks | Gates |
 | --- | --- | --- |
-| Not started | 15 | 10 |
+| Not started | 6 | 10 |
 | In progress | 21 | 2 |
-| In review | 9 | 0 |
+| In review | 18 | 0 |
 | Verified | 0 | 0 |
 | Deferred | 0 | 0 |
 
@@ -25,7 +25,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | 03 | Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants. | TBD | In review | 02 | G03, G04 | [hola#531](https://github.com/try-hola/hola/issues/531), [hola#500](https://github.com/try-hola/hola/issues/500) | 1 | 2 |
 | 04 | Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction. | TBD | In review | 02 | G03 | [hola#478](https://github.com/try-hola/hola/issues/478), [hola#525](https://github.com/try-hola/hola/issues/525), [hola#438](https://github.com/try-hola/hola/issues/438) | 1 | 5 |
 | 05 | Sign CLI, Compose archives, platform images and official catalog OCI bundles; publish checksums, SBOMs, provenance, image scans and visible verification verdicts; define custom vs official trust. | TBD | In progress | 03 | G05 | [hola#527](https://github.com/try-hola/hola/issues/527), [hola#528](https://github.com/try-hola/hola/issues/528), [hola#552](https://github.com/try-hola/hola/issues/552), [hola#551](https://github.com/try-hola/hola/issues/551) | 5 | 4 |
-| 06 | Revalidate all 16 September findings against release candidate; real-host negative tests, no unresolved high-impact risks. | TBD | Not started | 08 | G03 | - | 0 | 0 |
+| 06 | Revalidate all 16 September findings against release candidate; real-host negative tests, no unresolved high-impact risks. | TBD | In review | 08 | G03 | [hola#691](https://github.com/try-hola/hola/issues/691), [hola#536](https://github.com/try-hola/hola/issues/536), [hola#549](https://github.com/try-hola/hola/issues/549), [hola#551](https://github.com/try-hola/hola/issues/551), [hola#552](https://github.com/try-hola/hola/issues/552), [hola#534](https://github.com/try-hola/hola/issues/534), [hola#535](https://github.com/try-hola/hola/issues/535) | 1 | 2 |
 
 ### Reliability and release
 
@@ -72,15 +72,15 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 31 | Reconcile README, operations, architecture, PRD, ADR statuses and Notion against actual release; distinguish manual platform backup from provider restore, native/forward-auth/LDAP coverage and experimental features. | TBD | Not started | 08 | G09, G11 | - | 0 | 0 |
-| 32 | Tested public quickstart independent of maintainer knowledge. | TBD | Not started | 08 | G01 | - | 0 | 0 |
-| 33 | Supported host OS, CPU architecture, Docker/Compose, RAM, disk, DNS/TLS matrix; distinguish tested from theoretical. | TBD | Not started | 08 | G09 | - | 0 | 0 |
-| 34 | Operator handbook: install, update, backup, restore, migrate, credential rotation, troubleshoot, uninstall. | TBD | Not started | 08 | G12 | - | 0 | 0 |
-| 35 | Security model: trusted operator, Docker socket, app isolation, grants, trust policy, exposure and authentication limits. | TBD | Not started | 08 | G12 | - | 0 | 0 |
-| 36 | Extension docs: OCI bundles, manifests, capability contracts, custom catalogs, CLI/SDK/API, only existing MCP capabilities. | TBD | Not started | 08 | G12 | - | 0 | 0 |
-| 37 | Release, support, security maintenance, changelog, prerelease and breaking-change policies. | TBD | Not started | 08 | G12 | - | 0 | 0 |
-| 38 | Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies. | TBD | In progress | 01 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375) | 2 | 21 |
-| 39 | Public content audit incl. history, logs, images and examples; redact secrets/private infrastructure details, rotate any confirmed exposed credentials, escalate destructive history rewrite for approval. | TBD | Not started | 08 | G12 | - | 0 | 0 |
+| 31 | Reconcile README, operations, architecture, PRD, ADR statuses and Notion against actual release; distinguish manual platform backup from provider restore, native/forward-auth/LDAP coverage and experimental features. | TBD | In review | 08 | G09, G11 | - | 1 | 2 |
+| 32 | Tested public quickstart independent of maintainer knowledge. | TBD | In review | 08 | G01 | [hola#692](https://github.com/try-hola/hola/issues/692), [hola#695](https://github.com/try-hola/hola/issues/695) | 1 | 2 |
+| 33 | Supported host OS, CPU architecture, Docker/Compose, RAM, disk, DNS/TLS matrix; distinguish tested from theoretical. | TBD | In review | 08 | G09 | - | 1 | 1 |
+| 34 | Operator handbook: install, update, backup, restore, migrate, credential rotation, troubleshoot, uninstall. | TBD | In review | 08 | G12 | [hola#693](https://github.com/try-hola/hola/issues/693) | 1 | 2 |
+| 35 | Security model: trusted operator, Docker socket, app isolation, grants, trust policy, exposure and authentication limits. | TBD | In review | 08 | G12 | - | 1 | 2 |
+| 36 | Extension docs: OCI bundles, manifests, capability contracts, custom catalogs, CLI/SDK/API, only existing MCP capabilities. | TBD | In review | 08 | G12 | - | 1 | 1 |
+| 37 | Release, support, security maintenance, changelog, prerelease and breaking-change policies. | TBD | In review | 08 | G12 | - | 1 | 2 |
+| 38 | Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies. | TBD | In progress | 01 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375) | 3 | 24 |
+| 39 | Public content audit incl. history, logs, images and examples; redact secrets/private infrastructure details, rotate any confirmed exposed credentials, escalate destructive history rewrite for approval. | TBD | In review | 08 | G12 | [hola#694](https://github.com/try-hola/hola/issues/694) | 1 | 2 |
 
 ### Marketing and community
 
@@ -177,6 +177,15 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-15: Official catalog bundles are unsigned until the apps hardening PR merges and the signing backfill (workflow_dispatch on main, empty package) runs; artifacts check reads 0/26 signed. Removable by: Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652).
 - Blocker (open) since 2026-12-15: Reduced server image not built for real: docker build (amd64+arm64), HEALTHCHECK, final size, the Trivy scan result on the built images and a bin/vm-qualify pass need a Docker daemon and the Proxmox lane. Removable by: Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552).
 - Blocker (open) since 2026-12-15: Server verification against the real signed catalog (official stable + pre-release verified, custom source unverifiable, warm-cache fromCache) has not run on a VM. Removable by: Owner installs on a qualification VM after the backfill and records the verdicts (hola#652).
+
+#### Task 06: Revalidate all 16 September findings against release candidate; real-host negative tests, no unresolved high-impact risks.
+
+- Evidence `pass` at `f9f5217` on 2026-12-15: `bun test <F01-F12,F15 regression files> (packages/server); bunx vitest run <3 page suites> (packages/web); bunx vitest run src/__tests__/deployment-actions.test.ts (packages/cli); bun run typecheck (packages/web); bun audit; bun test src/__tests__/september-findings.test.ts (packages/release)` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Hermetic regression of all 16 September findings on the candidate: server 347 pass (F01 17, F02 41, F03 39, F04 28, F05 43, F06 9, F07 28, F08 37, F09/F10 68, F11 6, F12 6, F15 25), web 96, CLI 28, web typecheck exit 0, bun audit no vulnerabilities, 5 new F13/F14/F16 invariant tests; 0 fail, 0 skip. Real-host re-verification NOT RUN for any finding.
+  - docs/security/september-findings.md
+  - packages/release/src/__tests__/september-findings.test.ts
+- Blocker (open) since 2026-12-15: Real-host regression of the 13 host-dependent September findings (F01-F12, F15) has not been run against the release candidate; hermetic evidence only. Removable by: A real-host run per hola#691 (Docker host, browser, signed registry, host restart with a backup provider), recorded here with the candidate SHA.
+- Blocker (open) since 2026-12-15: Open residual issues from the September findings: #536 (F13 residue), #549 (F15 non-GNU tar); #551 and #552 were addressed by spec 013 but remain open. Removable by: Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013.
 
 #### Task 07: Refuse unavailable versions before activation; qualify migration waypoints, required snapshots and data-aware rollback.
 
@@ -449,6 +458,71 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-15: try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge Removable by: Review and merge both PRs (hola first, then apps)
 - Blocker (open) since 2026-12-15: Stale app requests apps#25/27/28/33/34 cannot be closed on evidence yet: per-app qualification runs pending Removable by: Real runs (apps#254) and maintainer decision
 
+#### Task 31: Reconcile README, operations, architecture, PRD, ADR statuses and Notion against actual release; distinguish manual platform backup from provider restore, native/forward-auth/LDAP coverage and experimental features.
+
+- Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Stale public claims corrected in place (README roadmap/SSO/backup/install path/CLI entry link; ARCHITECTURE SSO and session cookie; OPERATIONS three-way backup distinction and from-source install note); dated status notes on the PRD and ADRs 0001, 0002, 0005, 0007, 0008 without rewriting history; all eight ADR statuses reviewed. Docs check: 22 documents, 0 issues.
+  - README.md
+  - docs/ARCHITECTURE.md
+  - docs/OPERATIONS.md
+  - docs/HOLA_PRD.md
+  - docs/adr/0001-authentication.md
+  - docs/adr/0005-release-channels.md
+  - docs/adr/0008-app-network-isolation.md
+- Blocker (open) since 2026-12-15: ADR 0005 (release channels) is implemented but still Proposed, and ADR 0008 (app network isolation) awaits ratification; the docs note this but cannot resolve it. Removable by: Owner ratifies (or records why not) ADRs 0005 and 0008.
+- Blocker (open) since 2026-12-15: Proposed Notion edits (tracker log entry, project status, backup and MCP wording) are not applied; only the queue row was edited. Removable by: Owner applies or rejects specs/018-release-docs-governance/notion-updates.md.
+
+#### Task 32: Tested public quickstart independent of maintainer knowledge.
+
+- Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - docs/quickstart.md (91 lines) is linked from the top of the README and defers to docs/GETTING_STARTED.md for requirement numbers; every hola command it names is registered in the CLI and every link resolves. Written from code and docs, not from a fresh-user run.
+  - docs/quickstart.md
+  - README.md
+- Blocker (open) since 2026-12-15: The quickstart has not been followed by anyone independent of the maintainers. Removable by: An independent fresh-user run per hola#692, attached here.
+- Blocker (open) since 2026-12-15: The documented installer refuses every published release: none carries SHA256SUMS, so a fresh user must set HOLA_ALLOW_UNSIGNED=1; hola doctor is not in the latest stable CLI. Removable by: The first signed release containing spec 013 (hola#652), or the callout in README/GETTING_STARTED per hola#695.
+
+#### Task 33: Supported host OS, CPU architecture, Docker/Compose, RAM, disk, DNS/TLS matrix; distinguish tested from theoretical.
+
+- Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Host matrix separates tested (Ubuntu 24.04 amd64 disposable Proxmox VM, private test CA, pre-batch) from expected-untested (other distributions, arm64 hosts, Let's Encrypt HTTP-01/DNS-01) and not supported; memory/disk/port figures are linked to spec 016's GETTING_STARTED requirements, not restated.
+  - docs/host-support.md
+  - docs/GETTING_STARTED.md
+- Blocker (open) since 2026-12-15: No host shape has been run against this release candidate; every 'tested' row is pre-batch evidence, and arm64 hosts and real Let's Encrypt issuance have no recorded run. Removable by: Run the candidate on the listed host shapes (see hola#681 for the clean-host install) and record each here.
+
+#### Task 34: Operator handbook: install, update, backup, restore, migrate, credential rotation, troubleshoot, uninstall.
+
+- Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Operator handbook covers install, update, backup (three-way distinction), restore, migrate, credential rotation, uninstall and troubleshoot, linking the authoritative OPERATIONS/DISASTER_RECOVERY sections and marking each unverified procedure.
+  - docs/operator-handbook.md
+- Blocker (open) since 2026-12-15: Admin API key, DNS-01 credential and Authentik secret rotation have no documented, tested procedure. Removable by: Procedures exercised on a disposable host or a command, per hola#693.
+- Blocker (open) since 2026-12-15: Restore, migrate and disaster-recovery procedures have not been run end to end against this candidate. Removable by: The replacement-host drill (hola#646) recorded on the candidate.
+
+#### Task 35: Security model: trusted operator, Docker socket, app isolation, grants, trust policy, exposure and authentication limits.
+
+- Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Security model: trusted operator and host, Docker socket as root, app isolation, consented grants, contracts, signature trust policy, release verification, session and CSRF controls, each cited to code or tests, with ten residual risks.
+  - docs/security/threat-model.md
+  - SECURITY.md
+- Blocker (open) since 2026-12-15: Every control in the security model is backed by hermetic tests only; none is re-verified on a real host for this candidate. Removable by: Real-host runs per hola#691.
+- Blocker (open) since 2026-12-15: SECURITY.md's private reporting channel does not work: private vulnerability reporting is disabled on both repositories. Removable by: Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1).
+
+#### Task 36: Extension docs: OCI bundles, manifests, capability contracts, custom catalogs, CLI/SDK/API, only existing MCP capabilities.
+
+- Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Extension guide: OCI bundles and manifests (pointing at the apps contributor docs), custom catalog sources and registry allowlists, signature trust for custom sources, server-defined capability contracts, CLI/API/SDK (SDK is a private workspace package), and only the per-app MCP endpoints that exist; platform MCP aggregation stated as a draft with no implementation.
+  - docs/extending.md
+- Blocker (open) since 2026-12-15: No interface (CLI, API, manifest, contracts) has an approved compatibility promise; the proposed breaking-change policy awaits the owner. Removable by: Owner approves or amends docs/release/POLICY.md.
+
+#### Task 37: Release, support, security maintenance, changelog, prerelease and breaking-change policies.
+
+- Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Release, prerelease, support window, security maintenance and breaking-change policy written with current practice separated from proposed defaults (latest stable + latest prerelease supported, security fixes on latest stable, 90-day disclosure); CHANGELOG.md with an Unreleased section for specs 011-018, the 0.11.0 prereleases and 0.10.0.
+  - docs/release/POLICY.md
+  - CHANGELOG.md
+  - SUPPORT.md
+- Blocker (open) since 2026-12-15: The release and support policy is proposed, not approved. Removable by: Owner approves or amends docs/release/POLICY.md.
+- Blocker (open) since 2026-12-15: The security-maintenance policy depends on a private reporting channel that is disabled. Removable by: Owner enables private vulnerability reporting on both repositories.
+
 #### Task 38: Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies.
 
 - Evidence `blocked` at `d9d22ad` on 2026-12-14: `bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
@@ -458,6 +532,11 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - Contributor evidence (prompt 03): governance gains two supply-chain controls, actions-pinned (present for try-hola/hola, absent for try-hola/apps until its PR merges) and default-token-read-only (unverifiable for both without admin). The Hangar run itself is unchanged and still not performed by this tool.
   - docs/release/governance.json
   - packages/release/src/governance/controls.ts
+- Evidence `blocked` at `0d84dbd` on 2026-12-15: `bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Contributor evidence (prompt 08): three new controls (issue-templates, org-2fa, support-policy), the Hangar 32-check mapping and an owner settings checklist (also posted on #375). try-hola/apps actions-pinned now reads present (apps#253), so that open blocker can be closed by the task owner. Spec 018 adds hola CODE_OF_CONDUCT/SUPPORT and apps SECURITY/CoC/SUPPORT/CODEOWNERS/templates in its PRs; they read absent until merged. Hangar run still not performed.
+  - docs/release/governance.json
+  - docs/release/GOVERNANCE.md
+  - hola#375
 - Blocker (open) since 2026-12-14: try-hola/hola: required-reviews is absent (required_approving_review_count: 0). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
 - Blocker (open) since 2026-12-14: try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
 - Blocker (open) since 2026-12-14: try-hola/hola: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
@@ -479,6 +558,17 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-14: Hangar governance run not performed: the Hangar tooling is not available to this environment. Removable by: Owner runs the Hangar governance checks across both repositories and records the result.
 - Blocker (open) since 2026-12-15: try-hola/apps: actions-pinned is absent on main (14 tag-pinned uses across 3 workflows). Removable by: Maintainer merges the try-hola/apps PR for spec 013, then re-run governance check.
 - Blocker (open) since 2026-12-15: try-hola/hola and try-hola/apps: default-token-read-only is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies Settings -> Actions -> Workflow permissions = read, or re-runs governance check with an admin token.
+- Blocker (open) since 2026-12-15: try-hola/hola and try-hola/apps: support-policy is absent (no SUPPORT.md). Removable by: Merge the spec 018 PRs that add SUPPORT.md, then re-run governance check.
+- Blocker (open) since 2026-12-15: try-hola/apps: issue-templates is absent (no .github/ISSUE_TEMPLATE, no pull-request template). Removable by: Merge the spec 018 apps PR, then re-run governance check.
+- Blocker (open) since 2026-12-15: Organization try-hola: org-2fa is unverifiable (HTTP 403, needs organization owner); #375 records it as enabled by the owner, unconfirmed by the checker. Removable by: Organization owner confirms Settings → Authentication security → Require two-factor authentication, or re-runs the checker with an owner token.
+
+#### Task 39: Public content audit incl. history, logs, images and examples; redact secrets/private infrastructure details, rotate any confirmed exposed credentials, escalate destructive history rewrite for approval.
+
+- Evidence `blocked` at `f9f5217` on 2026-12-15: `scripted secret and private-infrastructure pattern scan over tracked files and full git history of try-hola/hola and try-hola/apps, plus image metadata, examples and committed evidence JSON` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
+  - Public-content audit run on 2026-12-15: 4 findings, reported privately to the owner (details are deliberately not recorded in the repository). Nothing was rotated, redacted from history or deleted.
+  - hola#694
+- Blocker (open) since 2026-12-15: 4 public-content audit findings await owner triage (any rotation or redaction is the owner's decision; no history rewrite without approval). Removable by: Owner triages the private findings referenced by hola#694.
+- Blocker (open) since 2026-12-15: Issue and pull-request comments, Actions logs and published image layers were not covered by the audit. Removable by: A follow-up audit of those surfaces by someone with access.
 
 #### Gate G02
 

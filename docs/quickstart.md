@@ -7,6 +7,12 @@ HTTPS address, and you sign in once for all of them.
 Hola is a **single-host, single-operator public beta**. The latest tagged stable release is
 `cli-v0.10.0`. Newer work on `main` is merged but not yet in a tagged release.
 
+> **This page describes the next release, which is the code on `main`.** Two things differ
+> until that release is tagged. No published release carries a signed `SHA256SUMS` yet
+> ([#652](https://github.com/try-hola/hola/issues/652)), so installing means explicitly
+> accepting an unverified release: `HOLA_ALLOW_UNSIGNED=1` for the installer, and
+> `--allow-unverified` for `hola bootstrap`. And `hola doctor` is not in `cli-v0.10.0`.
+
 > This page is the short version. [Getting started](GETTING_STARTED.md) is the full first-run
 > guide, with requirements, LAN-only TLS and troubleshooting. Nobody outside the project has
 > tested this quickstart from start to finish yet. If a step does not match what you see,
@@ -44,8 +50,8 @@ hola bootstrap --host user@your-server --dry-run   # shows every step, changes n
 hola bootstrap --host user@your-server
 ```
 
-`hola bootstrap` asks for your domains, checks the server, downloads the signed release
-bundle, writes the configuration and starts Hola. When it finishes, it prints a sign-in link.
+`hola bootstrap` asks for your domains, checks the server, downloads the release bundle and
+verifies its signature, writes the configuration and starts Hola. When it finishes, it prints a sign-in link.
 
 ## 3. Sign in
 

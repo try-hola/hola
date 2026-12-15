@@ -4,6 +4,12 @@ All anchors below were verified by reading the files at `integration/specs-012-0
 (branch `018-release-docs-governance`), on 2026-12-15. No subagent was available in this run,
 so the anchor check was done in-session rather than by a separate Explore agent.
 
+> **Update 2026-12-15:** #678 (`2ecb3d8`) and #677 (`0abcc02`) merged into `main`, and this
+> branch merged them. The "Pending on …" rows below are now on `main`: merged, but untagged
+> and unreleased. Found during T031: no published release (`cli-v0.10.0`,
+> `cli-v0.11.0-rc.18`) carries `SHA256SUMS`, so `main`'s `cli-install.sh` refuses all of them
+> without `HOLA_ALLOW_UNSIGNED=1` (#695).
+
 ## R1 — What is true at this base (the capability inventory)
 
 | Capability | Status at base | Evidence |

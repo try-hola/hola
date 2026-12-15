@@ -47,7 +47,7 @@ findings, and whether they still hold, are in [september-findings.md](september-
 | App → another app's data | Cross-app data access (F06) | Only through capability contracts (`auth@1`, `backup@1`, `restore@1`, `push@1`, `container-logs@1`) with operator consent | [ADR 0004](../adr/0004-capability-contracts.md); `packages/server/src/__tests__/deployments/legacy-apps-data-grant.test.ts` |
 | Log collector → Docker | Leaking host paths and environment through the Docker API (F08) | A read-only Docker proxy with an allowlist of fields | `packages/server/src/__tests__/lib/docker-proxy.test.ts` |
 | Catalog → server | Tampered or substituted bundle (F05) | Registry allowlist per source. Signature verdict `verified`, `unsigned` or `unverifiable`. `HOLA_SIGNATURE_POLICY=required` blocks anything not verified. The default `optional` only warns | `packages/server/src/__tests__/bundles/signature-verification.test.ts`; [OPERATIONS.md](../OPERATIONS.md#bundle-signature-verification) |
-| Release → operator | Tampered CLI binary or compose bundle | `cli-install.sh` and `hola bootstrap` check `SHA256SUMS`, which has a keyless Sigstore signature. The from-source `install.sh` uses no signed artifact | [ARTIFACT_TRUST.md](../release/ARTIFACT_TRUST.md); `cli-install.sh` header; `install.sh` header |
+| Release → operator | Tampered CLI binary or compose bundle | `cli-install.sh` and `hola bootstrap` check `SHA256SUMS`, which has a keyless Sigstore signature. **No published release carries `SHA256SUMS` yet** ([#652](https://github.com/try-hola/hola/issues/652)): until one does, the installer refuses unless `HOLA_ALLOW_UNSIGNED=1`, and an install made that way is unverified. The from-source `install.sh` uses no signed artifact | [ARTIFACT_TRUST.md](../release/ARTIFACT_TRUST.md); `cli-install.sh` header; `install.sh` header |
 | Laptop → host (SSH) | Secrets on the command line | `hola bootstrap` writes `.env` over stdin | [GETTING_STARTED.md](../GETTING_STARTED.md#2-install-the-cli-and-bootstrap-the-host) |
 | Server → data | Lying about backups and snapshots (F12, F15) | Unimplemented backup mutations are deleted. Snapshots prove their archive exists | `packages/server/src/__tests__/system/backup-mutation-routes.test.ts`; `packages/server/src/__tests__/deployments/snapshot-capture.test.ts` |
 
@@ -56,7 +56,7 @@ findings, and whether they still hold, are in [september-findings.md](september-
 1. **The Docker socket is root.** A server compromise is a host compromise. This is by
    design and is not mitigated ([OPERATIONS.md](../OPERATIONS.md#security-note)).
 2. **Signatures are not enforced by default.** `optional` gates exactly like `none` while
-   bundles are unsigned. Catalog signing is tracked in #527.
+   bundles are unsigned. Catalog signing is tracked in [#527](https://github.com/try-hola/hola/issues/527).
 3. **Consented privilege is real privilege.** A `privileged` app, or one with a host-mount
    grant, can take over the host once you consent.
 4. **Same-origin script defeats the CSRF guard.** An XSS on the dashboard origin is not
@@ -70,7 +70,9 @@ findings, and whether they still hold, are in [september-findings.md](september-
 8. **Real-host verification is missing for this candidate.** Every control above is backed
    by hermetic tests. None has been re-run on a real host against the current code; see
    [september-findings.md](september-findings.md).
-9. **No private disclosure channel is enabled.** GitHub private vulnerability reporting is
+9. **No signed release exists yet.** The verification above applies from the first release
+   that contains spec 013 ([#652](https://github.com/try-hola/hola/issues/652)). Every release published so far is unsigned.
+10. **No private disclosure channel is enabled.** GitHub private vulnerability reporting is
    off for this repository (see [GOVERNANCE.md](../release/GOVERNANCE.md)), so the channel
    [SECURITY.md](../../SECURITY.md) names does not work until the owner enables it.
 

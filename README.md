@@ -23,8 +23,14 @@ any release tag yet; see [CHANGELOG.md](CHANGELOG.md).
 
 ## Install the CLI
 
-Install the `hola` command with one line (downloads the prebuilt binary for your
-platform from the latest release; builds from source with Bun if none is published):
+Install the `hola` command with one line. It downloads the prebuilt binary for your
+platform from the latest release, and checks it against the release's signed `SHA256SUMS`.
+It builds from source only if you pass `--from-source`.
+
+> **Until the first signed release exists** ([#652](https://github.com/try-hola/hola/issues/652)),
+> no published release carries `SHA256SUMS`, so the installer stops and names
+> `HOLA_ALLOW_UNSIGNED=1` as the way to install an unverified release
+> ([#695](https://github.com/try-hola/hola/issues/695)).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh | sh
@@ -180,8 +186,8 @@ origin (`https://<HOLA_DOMAIN>`); the server port is not published directly.
 
 ### CLI on another machine
 
-Install the `hola` command with one line (downloads a prebuilt binary, or builds one with
-Bun if no release is published yet):
+Install the `hola` command with one line (it downloads a prebuilt binary; see
+[Install the CLI](#install-the-cli) about verification):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh | sh

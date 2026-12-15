@@ -64,6 +64,6 @@ release. See each tag's notes on the [releases page](https://github.com/try-hola
 ### Added
 
 - `hola app data push`: push a local directory into a data directory that an app declares
-  as pushable (#410).
+  as pushable ([#410](https://github.com/try-hola/hola/issues/410)).
 
 Earlier releases: see the [releases page](https://github.com/try-hola/hola/releases).

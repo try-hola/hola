@@ -5,9 +5,9 @@ The September 2026 security and code-quality review found 16 issues (F01–F16) 
 This page records whether those fixes still hold on the release candidate, and what has not
 been tested on a real host.
 
-- **Re-run:** 2026-12-15, at `96f3d73`. That is branch `018-release-docs-governance` with
-  `main` at `2ecb3d8` merged in, so it includes specs 011–017. No release tag exists for this
-  code yet: it is merged to `main`, but untagged and unreleased.
+- **Re-run:** 2026-12-15, at `f9f5217`. That is branch `018-release-docs-governance` with
+  `main` at `0abcc02` merged in, so it includes specs 011–017 and the issue sweep [#677](https://github.com/try-hola/hola/issues/677). No
+  release tag exists for this code yet: it is merged to `main`, but untagged and unreleased.
 - **Environment:** Linux x86_64 dev container, Bun 1.3.14, **no Docker daemon, no browser, no
   real host**.
 - **Result:** every regression test below passed: 0 failures, 0 skips. The three findings
@@ -39,7 +39,7 @@ been tested on a real host.
 | F15 | pass (25) | NOT RUN |
 | F16 | pass (invariant + `bun audit`: no vulnerabilities) | NOT RUN (not host-dependent) |
 
-The three web page suites (95 tests in total) were run together:
+The three web page suites (96 tests in total) were run together:
 `packages/web/src/__tests__/pages/DeploymentDetail.test.tsx`,
 `packages/web/src/__tests__/pages/Settings.catalogSources.test.tsx` and
 `packages/web/src/__tests__/pages/Backups.noMutations.test.tsx`.
@@ -50,7 +50,7 @@ rows: `bunx vitest run <files>` in `packages/web` or `packages/cli`.
 ## F01
 
 **App Compose could read the orchestrator's environment, including platform credentials (P1).**
-Fixed by #508 (`b98e999`). Every app-directed `docker compose` call now gets an explicit
+Fixed by [#508](https://github.com/try-hola/hola/issues/508) (`b98e999`). Every app-directed `docker compose` call now gets an explicit
 environment allowlist.
 
 - **Tests:** `packages/server/src/__tests__/docker/compose-env.test.ts`,
@@ -67,7 +67,7 @@ environment allowlist.
 ## F02
 
 **Compose policy did not constrain the configuration Docker finally ran (P1).** Fixed by
-#512 (`20cf425`). The policy now checks the rendered configuration.
+[#512](https://github.com/try-hola/hola/issues/512) (`20cf425`). The policy now checks the rendered configuration.
 
 - **Tests:** `packages/server/src/__tests__/validation/compose-policy-f02.test.ts`
 - **Hermetic:** pass (41).
@@ -79,7 +79,7 @@ environment allowlist.
 
 ## F03
 
-**Read-only dashboard users could retrieve application secrets (P1).** Fixed by #523
+**Read-only dashboard users could retrieve application secrets (P1).** Fixed by [#523](https://github.com/try-hola/hola/issues/523)
 (`d06d8a8`).
 
 - **Tests:** `packages/server/src/__tests__/auth/secret-read-authorization.test.ts`,
@@ -92,7 +92,7 @@ environment allowlist.
 ## F04
 
 **Cookie-authenticated mutations accepted requests from sibling app origins (P1).** Fixed by
-#526 (`5a99217`). A mutation carrying the session cookie must come from the dashboard origin.
+[#526](https://github.com/try-hola/hola/issues/526) (`5a99217`). A mutation carrying the session cookie must come from the dashboard origin.
 
 - **Tests:** `packages/server/src/__tests__/auth/csrf-origin-guard.test.ts`
 - **Hermetic:** pass (28).
@@ -105,7 +105,7 @@ environment allowlist.
 
 ## F05
 
-**"Required" bundle signature verification did not verify a signature (P1).** Fixed by #529
+**"Required" bundle signature verification did not verify a signature (P1).** Fixed by [#529](https://github.com/try-hola/hola/issues/529)
 (`e8cdb85`). Unsigned and unverifiable bundles now fail under `required`.
 
 - **Tests:** `packages/server/src/__tests__/bundles/signature-verification.test.ts`,
@@ -114,11 +114,11 @@ environment allowlist.
 - **Hermetic:** pass (43 server; web suite passed).
 - **Real host:** NOT RUN. Needs a real signed bundle in a real registry, verified by the
   server. The only proof that "trusted digest verification succeeds" uses a stubbed command
-  runner. Catalog signing is tracked in #527 (open).
+  runner. Catalog signing is tracked in [#527](https://github.com/try-hola/hola/issues/527) (open).
 
 ## F06
 
-**The legacy apps-data branch bypassed explicit cross-app data consent (P1).** Fixed by #533
+**The legacy apps-data branch bypassed explicit cross-app data consent (P1).** Fixed by [#533](https://github.com/try-hola/hola/issues/533)
 (`d18666c`).
 
 - **Tests:** `packages/server/src/__tests__/deployments/legacy-apps-data-grant.test.ts`
@@ -131,7 +131,7 @@ environment allowlist.
 ## F07
 
 **The Traefik administration API and dashboard were exposed without authentication (P2).**
-Fixed by #548 (`200c0e2`). They now need a credential (`docs/OPERATIONS.md` "The Traefik
+Fixed by [#548](https://github.com/try-hola/hola/issues/548) (`200c0e2`). They now need a credential (`docs/OPERATIONS.md` "The Traefik
 dashboard requires a credential").
 
 - **Tests:** `packages/server/src/__tests__/routing/routing-service.test.ts`
@@ -146,7 +146,7 @@ dashboard requires a credential").
 ## F08
 
 **The Docker log proxy redacted inspect responses but leaked the same fields through
-container listing (P2).** Fixed by #548 (`200c0e2`).
+container listing (P2).** Fixed by [#548](https://github.com/try-hola/hola/issues/548) (`200c0e2`).
 
 - **Tests:** `packages/server/src/__tests__/lib/docker-proxy.test.ts`
 - **Hermetic:** pass (37).
@@ -159,7 +159,7 @@ container listing (P2).** Fixed by #548 (`200c0e2`).
 ## F09
 
 **Destructive data operations went ahead without proving that teardown and restore were safe
-(P1).** Fixed by #541 (`5181947`).
+(P1).** Fixed by [#541](https://github.com/try-hola/hola/issues/541) (`5181947`).
 
 - **Tests:** `packages/server/src/__tests__/deployments/lifecycle-safety.test.ts`,
   `packages/server/src/__tests__/deployments/management.test.ts`,
@@ -167,11 +167,11 @@ container listing (P2).** Fixed by #548 (`200c0e2`).
 - **Hermetic:** pass (68 server, shared with F10; 28 CLI).
 - **Real host:** NOT RUN. Needs a real Docker host: roll back with `--restore-data` and
   uninstall, while a container is still holding the volume.
-- **Residual:** #540 (provider restore wiped its destination first) is closed.
+- **Residual:** [#540](https://github.com/try-hola/hola/issues/540) (provider restore wiped its destination first) is closed.
 
 ## F10
 
-**Lifecycle jobs for one deployment could run at the same time (P1).** Fixed by #541
+**Lifecycle jobs for one deployment could run at the same time (P1).** Fixed by [#541](https://github.com/try-hola/hola/issues/541)
 (`5181947`). Jobs are now serialized per deployment.
 
 - **Tests:** `packages/server/src/__tests__/deployments/lifecycle-safety.test.ts`,
@@ -179,11 +179,11 @@ container listing (P2).** Fixed by #548 (`200c0e2`).
 - **Hermetic:** pass (68, shared with F09).
 - **Real host:** NOT RUN. Needs a real Docker host: send concurrent restart and upgrade
   requests for one deployment.
-- **Residual:** #539 (the backup-prepare job was not serialized) is closed.
+- **Residual:** [#539](https://github.com/try-hola/hola/issues/539) (the backup-prepare job was not serialized) is closed.
 
 ## F11
 
-**Startup recovery marked newly resumed jobs as interrupted (P2).** Fixed by #544 (`f2bdb6e`).
+**Startup recovery marked newly resumed jobs as interrupted (P2).** Fixed by [#544](https://github.com/try-hola/hola/issues/544) (`f2bdb6e`).
 
 - **Tests:** `packages/server/src/__tests__/jobs/startup-recovery.test.ts`
 - **Hermetic:** pass (6).
@@ -194,8 +194,8 @@ container listing (P2).** Fixed by #548 (`200c0e2`).
 
 ## F12
 
-**Backup and restore endpoints reported success that never happened (P1).** Fixed by #504 and
-#545 (`e5a64dd`). The fabricated mutations were deleted.
+**Backup and restore endpoints reported success that never happened (P1).** Fixed by [#504](https://github.com/try-hola/hola/issues/504) and
+[#545](https://github.com/try-hola/hola/issues/545) (`e5a64dd`). The fabricated mutations were deleted.
 
 - **Tests:** `packages/server/src/__tests__/system/backup-mutation-routes.test.ts`,
   `packages/web/src/__tests__/pages/Backups.noMutations.test.tsx`
@@ -205,18 +205,18 @@ container listing (P2).** Fixed by #548 (`200c0e2`).
 
 ## F13
 
-**The web typecheck command did nothing (P1).** Fixed by #537 (`fc6f9ec`). It now checks the
+**The web typecheck command did nothing (P1).** Fixed by [#537](https://github.com/try-hola/hola/issues/537) (`fc6f9ec`). It now checks the
 app, node and test TypeScript projects.
 
 - **Tests:** `packages/release/src/__tests__/september-findings.test.ts` (asserts that all
   three projects are named), plus `bun run typecheck` in `packages/web` (exit 0).
 - **Hermetic:** pass.
 - **Real host:** NOT RUN (not host-dependent).
-- **Residual:** #536 (open). `skipLibCheck` is still on, and the check still has blind spots.
+- **Residual:** [#536](https://github.com/try-hola/hola/issues/536) (open). `skipLibCheck` is still on, and the check still has blind spots.
 
 ## F14
 
-**CI left out the CLI test suite (P2).** Verified on 2026-09-22 with #505. The root `test`
+**CI left out the CLI test suite (P2).** Verified on 2026-09-22 with [#505](https://github.com/try-hola/hola/issues/505). The root `test`
 script runs `test:cli`, and CI runs `bun run test`.
 
 - **Tests:** `packages/release/src/__tests__/september-findings.test.ts`
@@ -226,7 +226,7 @@ script runs `test:cli`, and CI runs `bun run test`.
 
 ## F15
 
-**Snapshot creation could report success without producing an archive (P2).** Fixed by #550
+**Snapshot creation could report success without producing an archive (P2).** Fixed by [#550](https://github.com/try-hola/hola/issues/550)
 (`d2f76fa`). The archive is now checked after it is written.
 
 - **Tests:** `packages/server/src/__tests__/deployments/snapshot-capture.test.ts`,
@@ -234,11 +234,11 @@ script runs `test:cli`, and CI runs `bun run test`.
 - **Hermetic:** pass (25).
 - **Real host:** NOT RUN. Needs a real Docker host: take a pre-upgrade snapshot of a real
   volume, then restore it.
-- **Residual:** #549 (open). CI only exercises GNU tar.
+- **Residual:** [#549](https://github.com/try-hola/hola/issues/549) (open). CI only exercises GNU tar.
 
 ## F16
 
-**The lockfile had known dependency advisories that needed triage (P2).** Fixed by #553
+**The lockfile had known dependency advisories that needed triage (P2).** Fixed by [#553](https://github.com/try-hola/hola/issues/553)
 (`fc128bd`). CI runs `bun audit` (`.github/workflows/audit.yml`).
 
 - **Tests:** `packages/release/src/__tests__/september-findings.test.ts`. A live `bun audit`
@@ -246,10 +246,10 @@ script runs `test:cli`, and CI runs `bun run test`.
 - **Hermetic:** pass.
 - **Real host:** NOT RUN (not host-dependent).
 - **Residual:** `bun audit` sees npm advisories only. The image scan (`image-scan.yml`) and
-  the reduced server image both landed in spec 013, but their issues, #552 and #551, are
+  the reduced server image both landed in spec 013, but their issues, [#552](https://github.com/try-hola/hola/issues/552) and [#551](https://github.com/try-hola/hola/issues/551), are
   still open until the owner confirms them.
 
 ## Structural follow-ups (not security findings)
 
-#534 (two HTTP clients in the web app) and #535 (server-side docs tooling in the browser
+[#534](https://github.com/try-hola/hola/issues/534) (two HTTP clients in the web app) and [#535](https://github.com/try-hola/hola/issues/535) (server-side docs tooling in the browser
 bundle) are still open. They are maintenance items, not open security findings.
