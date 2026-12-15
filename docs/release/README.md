@@ -98,6 +98,7 @@ CI stages and what each one reports:
 | `ci-bun.yml` (`build`) | lint, typecheck, `bun run test` (server, web, cli and the release package), build | yes | the merge gate |
 | `harness-selftest.yml` | every `bin/**/*.selftest.sh` (offline, seconds), on PRs touching `bin/` | no | harness regressions |
 | `audit.yml` | `bun audit`, on PRs touching the lockfile | no | dependency advisories |
+| `sigstore-trusted-root.yml` | weekly: the CLI's embedded Sigstore trusted root against `sigstore/root-signing` (`bun run --cwd packages/release trusted-root`) | no | report-only: opens or updates one tracking issue on drift, never commits |
 | `integration.yml` | `bun run test:integration` (Docker-gated `*.it.ts`) | **no** | fails if there is no Docker daemon; never reports a skip as a pass. Make it required after 10 consecutive green runs on `main` (try-hola/hola#635) |
 | `qualify.yml` | `bin/vm-qualify` on a self-hosted runner, manual dispatch only | no | the qualification report as an artifact; its `preflight` job fails with `blocked: missing <names>` when the infrastructure below is absent |
 

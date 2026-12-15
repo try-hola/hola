@@ -9,5 +9,7 @@
   `HOLA_SIGSTORE_TRUSTED_ROOT=<path>`.
 
 Refresh it before a release (procedure: `docs/release/ARTIFACT_TRUST.md`, "Trust
-material") in its own reviewed pull request. A stale snapshot never yields a false
+material") in its own reviewed pull request. A weekly report-only workflow
+(`sigstore-trusted-root.yml`) opens a tracking issue when the snapshot drifts from
+upstream; check by hand with `bun run --cwd packages/release trusted-root`. A stale snapshot never yields a false
 `verified`: a certificate from a CA it does not know reports `unverifiable`.

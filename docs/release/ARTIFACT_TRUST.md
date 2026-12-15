@@ -59,6 +59,20 @@ cd packages/cli && npx vitest run src/__tests__/release-verify.test.ts   # fixtu
 
 Commit the change in its own pull request; the diff is the review.
 
+**Staleness check (hola#651).** `.github/workflows/sigstore-trusted-root.yml` compares the
+snapshot with upstream every week (and on any pull request that touches it). It is
+report-only: on drift it opens, or updates in place, one tracking issue titled "Refresh the
+CLI embedded Sigstore trusted root" that names each added, removed or changed CA, log and
+timestamp authority; it never writes the file or commits. Run the same check locally:
+
+```bash
+bun run --cwd packages/release trusted-root                       # exit 0 current, 1 drift, 2 could not compare
+bun run --cwd packages/release trusted-root --upstream <file|https-url> --report <out.md>
+```
+
+A failed fetch, or a document that is not a trusted root, exits 2 and fails the scheduled
+run; it is never reported as current. Formatting-only differences are not drift.
+
 ## Rotation
 
 - **Signing identity**: nothing to rotate; every certificate is minted per run. A change
