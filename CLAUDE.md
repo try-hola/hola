@@ -824,6 +824,14 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   is admin-key-only and throttled (10 per 5 min per client → 429). The middleware never
   passes a cookie to `authenticate()`. Logs (deployment + job, snapshot and SSE) are
   redacted by value for principals without `read:secrets` (`secret-redaction.ts`).
+- **Catalog qualification is display-only (spec 017).** try-hola/apps publishes
+  `apps[].qualification` (Verified/Community/Experimental, limitations, evidence) from
+  `qualification/<app>.json`. `catalog.ts` attaches it ONLY for source `hola`, through
+  `coerceCatalogQualification` + `displayedQualification` (`@hola/shared`), which only
+  ever LOWER a level (other Hola major.minor, unknown release, missing evidence). Nothing
+  that installs, upgrades or decides policy may read it. The one web render is
+  `QualificationBadge` (wording in `qualification-labels.ts`); reuse it, never re-derive.
+  `bin/vm-catalog-test --qualification-out` writes runs in the apps format.
 
 ## Conventions
 

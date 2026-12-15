@@ -261,6 +261,26 @@ VM if any app failed (default: always destroy so reruns stay cheap).
 > generated tokens and SKIPs apps that need non-secret manual config, but it can't
 > invent a valid external token.
 
+#### Recording catalog qualification runs (spec 017)
+
+```bash
+bin/vm-catalog-test --lifecycle --ref cli-v0.12.0 --qualification-out logs/qualification
+```
+
+writes `logs/qualification/<app>.run.json` per app: one run in the try-hola/apps
+qualification format (all fifteen cases; criteria in that repo's
+`docs/qualification.md`). Append it to `qualification/<app>.json` in try-hola/apps in a
+pull request and run `node bin/validate-qualification.mjs` there. The mapping
+(`bin/lib/qualification-row.sh`, self-tested) never claims more than the sweep proved:
+install and ingress can `pass`; restart is recorded as `persistence-restart: skipped`
+(the data is not checked) and uninstall as `uninstall-reinstall: skipped` (reinstall is
+not exercised); a case after the first failing stage is `not-run`; every other case is
+`not-run`, for you to fill in from what you exercised by hand, with evidence. Two
+things a person must add before a run can carry Verified: the **bundle digest** (from
+the deployment's signature verdict — the harness leaves it null) and, for any `fail`, a
+limitation or issue. Pass `--ref` so the Hola release is recorded; without it (or with
+`--server-image local`) `platform.release` is null and the run cannot qualify.
+
 ---
 
 ## Release qualification (`bin/vm-qualify`)
