@@ -33,6 +33,9 @@ export const api = {
   // Catalog sources (multi-catalog Slice 2) — SDK-only.
   catalogSources: sdkAdapter.catalogSources,
 
+  // Browser sessions (spec 012) — SDK-only, administrator only.
+  sessions: sdkAdapter.sessions,
+
   deployments: sdkAdapter.deployments,
   jobs: sdkAdapter.jobs,
   backups: sdkAdapter.backups,

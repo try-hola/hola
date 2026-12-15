@@ -46,6 +46,8 @@ import type {
   GetTailscaleIngressResponse, SetTailscaleIngressRequest, SetTailscaleIngressResponse,
   DisableTailscaleIngressResponse,
   PreflightDraftRequest,
+  // Grant lifecycle + browser sessions (spec 012)
+  AddDeploymentGrantsRequest, DeploymentGrantChangeResponse, ListSessionsResponse,
 } from '@hola/shared';
 import { globalCache, CacheTTL } from './cache';
 import { safeFetchEnhanced, createEnhancedError, type EnhancedError } from './error-enhanced';
@@ -592,6 +594,22 @@ export class SdkAdapter {
       },
     },
 
+    // Grant lifecycle on a running deployment (spec 012, #662): grant what the
+    // active release declares, or revoke one held grant by id. Never deduped
+    // (each is a deliberate, recorded consent change) and never cached; the
+    // mutation path drops the cached deployment reads so the panel re-reads
+    // the grants the server now holds.
+    grants: {
+      add: (deploymentId: string, body: AddDeploymentGrantsRequest): Promise<DeploymentGrantChangeResponse> => {
+        const path = `/api/deployments/${deploymentId}/grants`;
+        return this.enhancedRequest('POST', path, () => this.sdk.deployments.grants.add(deploymentId, body), body, false);
+      },
+      revoke: (deploymentId: string, grantId: string): Promise<DeploymentGrantChangeResponse> => {
+        const path = `/api/deployments/${deploymentId}/grants/${encodeURIComponent(grantId)}`;
+        return this.enhancedRequest('DELETE', path, () => this.sdk.deployments.grants.revoke(deploymentId, grantId), undefined, false);
+      },
+    },
+
     // On-demand richer update check (#299): safe-bump vs. guided upgrade, with the
     // target's breaking/backup/notes + a skip-guard path verdict. Distinct from the
     // cheap latestVersion/updateAvailable that already rides on byId/list — this
@@ -600,6 +618,13 @@ export class SdkAdapter {
       const path = `/api/deployments/${deploymentId}/update-check`;
       return this.getWithCache(path, () => this.sdk.deployments.updateCheck(deploymentId));
     },
+  };
+
+  // Browser sessions (spec 012, #662). Administrator only. Never cached: the
+  // page that lists them is where an operator checks who is signed in now.
+  sessions = {
+    list: (): Promise<ListSessionsResponse> => this.sdk.sessions.list(),
+    revoke: (sessionId: string): Promise<{ ok: true }> => this.sdk.sessions.revoke(sessionId),
   };
 
   // Jobs with frequent updates

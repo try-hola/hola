@@ -1163,6 +1163,33 @@ describe('DeploymentDetail backup coverage + grants (spec 004)', () => {
   });
 });
 
+// #662: the standing grants surface (spec 012) lives on its own tab.
+describe('DeploymentDetail Permissions tab (#662)', () => {
+  it('renders the grants panel from the detail: held, declared and the consent history with notes', async () => {
+    deploymentsApi.byId.mockResolvedValueOnce({
+      ...deployment,
+      contracts: { granted: ['container-logs@1'], declaredNotGranted: ['backup@1'] },
+      grantHistory: [
+        { at: '2026-12-03T00:00:00.000Z', action: 'reverted', grant: '*', releaseId: 'rel-2', note: 'upgrade never started' },
+      ],
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={[`/deployments/${deploymentId}?tab=permissions`]}>
+          <Routes>
+            <Route path="/deployments/:deploymentId" element={<DeploymentDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const panel = await screen.findByTestId('grants-panel');
+    expect(within(panel).getByRole('button', { name: 'Revoke Read the logs of every container on this host' })).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: /^Grant / })).toBeInTheDocument();
+    expect(within(panel).getByText('upgrade never started')).toBeInTheDocument();
+  });
+});
+
 // #446: the remove confirmation is the shared `ConfirmDialog` with `danger`,
 // not a hand-rolled modal — same copy, same handlers, same busy/error states.
 describe('DeploymentDetail remove confirmation (#446)', () => {
