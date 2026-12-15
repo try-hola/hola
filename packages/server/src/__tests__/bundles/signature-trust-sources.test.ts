@@ -24,6 +24,7 @@ import {
   buildCosignVerifyCommand,
   evaluateSignatureConfig,
   isPrereleaseVersion,
+  refTag,
   resolveBundleTrust,
 } from '../../services/core/bundle-signature';
 import {
@@ -94,8 +95,14 @@ describe('resolveBundleTrust', () => {
   test('stable gets the exact main identity; only pre-releases get the anchored pattern', () => {
     const stable = resolveBundleTrust({ source: 'hola', ociRef: OFFICIAL_REF, version: '1.0.0', envTrust: {}, official: OFFICIAL_TRUST });
     expect(stable.trust).toEqual({ identity: OFFICIAL_STABLE_IDENTITY, issuer: OFFICIAL_ISSUER });
-    const rc = resolveBundleTrust({ source: 'hola', ociRef: OFFICIAL_REF, version: '1.1.0-rc.1', envTrust: {}, official: OFFICIAL_TRUST });
+    const rc = resolveBundleTrust({ source: 'hola', ociRef: 'ghcr.io/try-hola/actual:1.1.0-rc.1', version: '1.1.0-rc.1', envTrust: {}, official: OFFICIAL_TRUST });
     expect(rc.trust).toEqual({ identityRegexp: OFFICIAL_PRERELEASE_IDENTITY_REGEXP, issuer: OFFICIAL_ISSUER });
+    // A digest-only ref has no tag to contradict the version.
+    const byDigest = resolveBundleTrust({ source: 'hola', ociRef: `ghcr.io/try-hola/actual@sha256:${'e'.repeat(64)}`, version: '1.1.0-rc.1', envTrust: {}, official: OFFICIAL_TRUST });
+    expect(byDigest.trust.identityRegexp).toBe(OFFICIAL_PRERELEASE_IDENTITY_REGEXP);
+    // A pre-release LABEL on a stable TAG is held to the exact main identity.
+    const mislabelled = resolveBundleTrust({ source: 'hola', ociRef: OFFICIAL_REF, version: '1.1.0-rc.1', envTrust: {}, official: OFFICIAL_TRUST });
+    expect(mislabelled.trust).toEqual({ identity: OFFICIAL_STABLE_IDENTITY, issuer: OFFICIAL_ISSUER });
     // Non-semver versions are treated as stable (strictest).
     expect(resolveBundleTrust({ source: 'hola', ociRef: OFFICIAL_REF, version: 'latest', envTrust: {}, official: OFFICIAL_TRUST }).trust.identity)
       .toBe(OFFICIAL_STABLE_IDENTITY);
@@ -106,6 +113,13 @@ describe('resolveBundleTrust', () => {
     expect(o.trustSource).toBe('official');
     const c = resolveBundleTrust({ source: 'acme', ociRef: 'ghcr.io/acme/x:1', version: '1', envTrust: ENV_TRUST, official: OFFICIAL_TRUST });
     expect(c).toEqual({ trustSource: 'operator', trust: ENV_TRUST });
+  });
+
+  test('refTag reads the tag, ignoring a registry port and a digest', () => {
+    expect(refTag('ghcr.io/try-hola/actual:1.0.0')).toBe('1.0.0');
+    expect(refTag('localhost:5000/a/b:2.0.0-rc.1@sha256:abc')).toBe('2.0.0-rc.1');
+    expect(refTag('localhost:5000/a/b')).toBeUndefined();
+    expect(refTag('ghcr.io/a/b@sha256:abc')).toBeUndefined();
   });
 
   test('isPrereleaseVersion', () => {

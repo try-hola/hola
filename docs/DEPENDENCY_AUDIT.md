@@ -150,3 +150,42 @@ set had a server-runtime reachability path.
 
 **Not covered by F16:** container-image scanning (the server image's OS and base
 layers, not the npm tree) — #552.
+
+## Container images (spec 013, #551, #552)
+
+`bun audit` covers the npm tree. The server and web **images** — their OS packages,
+base layers and the binaries installed into them — are scanned separately with Trivy.
+
+**Where it runs.**
+
+- `.github/workflows/cli-release.yml`, job `scan`: on the exact image digests the release
+  built, **before** they are tagged or signed. A failure stops the release.
+- `.github/workflows/image-scan.yml`: weekly, on demand, and on pull requests that touch a
+  Dockerfile, a `.dockerignore` or the exception file. It builds the images locally
+  (amd64, no push). Not a required check: the release gate is the one that blocks.
+
+Both keep the full JSON report (all severities) as a workflow artifact, and
+`image-scan.yml` summarises it by severity on the run page.
+
+**The rule.** A **fixable CRITICAL** finding blocks. Everything else — HIGH, and CRITICAL
+with no fixed version — is recorded in the report and reviewed, not gated: a gate the
+team cannot satisfy by upgrading is a gate that gets switched off.
+
+**Exceptions.** Only in `.github/trivy-exceptions.yaml`, only through a reviewed pull
+request, and each entry carries the advisory id, a `statement` (why it is unreachable or
+cannot be fixed yet, and who owns it) and an `expired_at` review date at most 90 days out,
+after which Trivy stops honouring it and the gate fails again. There is no other way to
+silence a finding: no `--skip`, no severity change in the workflow.
+
+**What the server image contains now** (#551). It used to be `oven/bun:1` plus
+`COPY . .` and a full workspace install: every package's sources (web, cli, sdk, tests)
+and every devDependency (vitest, eslint, playwright, vite, typescript, …), 321 MB of
+`node_modules` in this checkout. The image is now two stages: a `deps` stage installs only
+the server's production closure (`bun install --frozen-lockfile --production --filter
+@hola/server`), and the runtime stage (`oven/bun:1.3.14-slim`) carries that closure — 2.0
+MB: `jose`, `yaml` and the `@hola/shared` workspace link — plus the server and shared
+sources with tests excluded (`packages/server/Dockerfile.dockerignore`), the Docker CLI and
+compose plugin, and checksum-verified ORAS and cosign. `bash
+packages/server/scripts/runtime-closure-check.sh` reproduces that closure without a Docker
+daemon, fails if any workspace devDependency is present, and boots it to `/healthz`. The
+web image was already reduced (a build stage and a pinned `nginx:alpine` runtime).

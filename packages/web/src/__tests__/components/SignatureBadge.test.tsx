@@ -2,7 +2,8 @@ import { render, screen, cleanup } from '@testing-library/react';
 import { describe, it, expect, afterEach } from 'vitest';
 import type { DeploymentSignature } from '@hola/shared';
 
-import { SignatureBadge, SIGNATURE_LABEL, signatureDetail } from '../../components/ui/SignatureBadge';
+import { SignatureBadge } from '../../components/ui/SignatureBadge';
+import { SIGNATURE_LABEL, signatureDetail } from '../../components/ui/signature-labels';
 
 afterEach(cleanup);
 

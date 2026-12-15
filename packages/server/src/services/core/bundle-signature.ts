@@ -244,6 +244,14 @@ export interface ResolvedBundleTrust {
 }
 
 /** A semver pre-release (`1.2.3-rc.1`). Anything else — including non-semver — is treated as stable (strictest identity). */
+/** The tag of an OCI reference (`repo:tag` or `repo:tag@sha256:…`), or undefined when it has none. */
+export function refTag(ociRef: string): string | undefined {
+  const noDigest = ociRef.trim().split('@')[0] ?? '';
+  const lastSlash = noDigest.lastIndexOf('/');
+  const colon = noDigest.indexOf(':', lastSlash + 1);
+  return colon > lastSlash && colon >= 0 ? noDigest.slice(colon + 1) || undefined : undefined;
+}
+
 export function isPrereleaseVersion(version: string | undefined): boolean {
   return !!version && /^v?\d+\.\d+\.\d+-[0-9A-Za-z.-]+(\+[0-9A-Za-z.-]+)?$/.test(version.trim());
 }
@@ -266,9 +274,14 @@ export function resolveBundleTrust(o: {
 }): ResolvedBundleTrust {
   const ref = o.ociRef.trim().toLowerCase();
   if (o.official && o.source === OFFICIAL_SOURCE_ID && ref.startsWith(o.official.namespace.toLowerCase())) {
+    // The pull-request identity is accepted only for a pre-release, and the version
+    // label alone does not decide that: when the ref carries a tag, the tag must be a
+    // pre-release too, so a stable `:1.2.3` is always held to the exact `main` identity.
+    const tag = refTag(o.ociRef);
+    const prerelease = isPrereleaseVersion(o.version) && (tag === undefined || isPrereleaseVersion(tag));
     return {
       trustSource: 'official',
-      trust: isPrereleaseVersion(o.version)
+      trust: prerelease
         ? { identityRegexp: o.official.prereleaseIdentityRegexp, issuer: o.official.issuer }
         : { identity: o.official.stableIdentity, issuer: o.official.issuer },
     };

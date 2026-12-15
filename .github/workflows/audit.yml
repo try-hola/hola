@@ -37,6 +37,11 @@ on:
     - cron: '17 6 * * 1'
   workflow_dispatch:
 
+# Least privilege: the default token only reads (spec 013, governance control
+# `default-token-read-only`).
+permissions:
+  contents: read
+
 jobs:
   audit:
     runs-on: ubuntu-latest

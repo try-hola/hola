@@ -9,7 +9,9 @@
     "test": "bun test src",
     "ledger": "bun src/ledger/cli.ts",
     "baseline": "bun src/baseline/cli.ts",
-    "governance": "bun src/governance/cli.ts"
+    "governance": "bun src/governance/cli.ts",
+    "workflows": "bun src/workflows/cli.ts",
+    "artifacts": "bun src/artifacts/cli.ts"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

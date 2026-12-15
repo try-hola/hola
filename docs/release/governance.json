@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-12-14T22:10:31.770Z",
+  "checkedAt": "2026-12-15T01:46:36.938Z",
   "checker": {
     "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps"
   },
@@ -99,6 +99,20 @@
           "outcome": "present",
           "observed": ".github/dependabot.yml",
           "probe": "repos/try-hola/hola/contents/.github/dependabot.yml | repos/try-hola/hola/contents/renovate.json | repos/try-hola/hola/contents/.github/renovate.json"
+        },
+        {
+          "id": "actions-pinned",
+          "title": "Third-party actions pinned to commit SHAs",
+          "outcome": "present",
+          "observed": "6 workflow(s), every uses: pinned",
+          "probe": "repos/try-hola/hola/contents/.github/workflows + each file"
+        },
+        {
+          "id": "default-token-read-only",
+          "title": "Default workflow token is read-only",
+          "outcome": "unverifiable",
+          "observed": "HTTP 403 (needs admin access)",
+          "probe": "repos/try-hola/hola/actions/permissions/workflow"
         },
         {
           "id": "hangar-run",
@@ -204,6 +218,20 @@
           "outcome": "present",
           "observed": "renovate.json",
           "probe": "repos/try-hola/apps/contents/.github/dependabot.yml | repos/try-hola/apps/contents/renovate.json | repos/try-hola/apps/contents/.github/renovate.json"
+        },
+        {
+          "id": "actions-pinned",
+          "title": "Third-party actions pinned to commit SHAs",
+          "outcome": "absent",
+          "observed": "unpinned: build-and-publish.yml: actions/checkout@v7, build-and-publish.yml: docker/login-action@v4, build-and-publish.yml: oras-project/setup-oras@v2, build-and-publish.yml: actions/setup-node@v7, craft-apps-image.yml: actions/checkout@v7, craft-apps-image.yml: actions/setup-node@v7, craft-apps-image.yml: actions/upload-artifact@v7, craft-apps-image.yml: docker/login-action@v4, craft-apps-image.yml: docker/setup-buildx-action@v4, craft-apps-image.yml: docker/build-push-action@v7, craft-apps-image.yml: peter-evans/create-pull-request@v8, version-bump.yml: actions/checkout@v7, version-bump.yml: actions/setup-node@v7, version-bump.yml: peter-evans/create-pull-request@v8",
+          "probe": "repos/try-hola/apps/contents/.github/workflows + each file"
+        },
+        {
+          "id": "default-token-read-only",
+          "title": "Default workflow token is read-only",
+          "outcome": "unverifiable",
+          "observed": "HTTP 403 (needs admin access)",
+          "probe": "repos/try-hola/apps/actions/permissions/workflow"
         },
         {
           "id": "hangar-run",

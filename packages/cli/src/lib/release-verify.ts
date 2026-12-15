@@ -65,7 +65,7 @@ export function loadTrustedRoot(env: NodeJS.ProcessEnv = process.env): unknown {
   try {
     return JSON.parse(readFileSync(override, 'utf8'));
   } catch (err) {
-    throw new Error(`HOLA_SIGSTORE_TRUSTED_ROOT=${override} could not be read as JSON: ${(err as Error).message}`);
+    throw new Error(`HOLA_SIGSTORE_TRUSTED_ROOT=${override} could not be read as JSON: ${(err as Error).message}`, { cause: err });
   }
 }
 

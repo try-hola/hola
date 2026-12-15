@@ -11,3 +11,7 @@ traefik/acme/
 # Release version stamp — written into the bundle by CI (cli-release.yml), read
 # by scripts/_common.sh to pin image tags on the host. Never committed.
 VERSION
+
+# Release image digests — written into the bundle by CI alongside VERSION (spec 013);
+# scripts/_common.sh pins the server/web images to them. Never committed.
+IMAGES

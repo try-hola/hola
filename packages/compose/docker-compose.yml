@@ -88,7 +88,9 @@ services:
     # HOLA_VERSION is exported by scripts/_common.sh from the bundle's VERSION
     # file (a source checkout has none, so it falls back to :latest). Build the
     # image locally instead with the opt-in overlay: HOLA_BUILD=1 ./scripts/up.sh --build.
-    image: ghcr.io/try-hola/server:${HOLA_VERSION:-latest}
+    # Spec 013: a release bundle pins the exact signed digest via its IMAGES file
+    # (scripts/_common.sh exports HOLA_SERVER_IMAGE); otherwise the version tag.
+    image: ${HOLA_SERVER_IMAGE:-ghcr.io/try-hola/server:${HOLA_VERSION:-latest}}
     container_name: hola-server
     restart: unless-stopped
     environment:
@@ -217,7 +219,7 @@ services:
   web:
     # Prebuilt, version-pinned image (see the server service above for HOLA_VERSION
     # and the HOLA_BUILD=1 local-build overlay).
-    image: ghcr.io/try-hola/web:${HOLA_VERSION:-latest}
+    image: ${HOLA_WEB_IMAGE:-ghcr.io/try-hola/web:${HOLA_VERSION:-latest}}
     container_name: hola-web
     restart: unless-stopped
     depends_on:

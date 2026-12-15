@@ -1,96 +1,287 @@
 name: CLI Release
 
-# On a `cli-v*` tag, build the release artifacts that all track the same version:
-#   1. multi-arch server + web images, pushed to GHCR (ghcr.io/try-hola/{server,web})
-#   2. the compose bundle tarball (hola-compose-<version>.tar.gz)
-#   3. standalone `hola` CLI binaries
-# (2) and (3) are attached to the GitHub Release; the host downloads (2) and
-# `docker compose up` pulls the pinned images from (1) — no build on the host.
+# On a `cli-v*` tag, build, scan, sign and publish the release artifacts that all
+# track the same version (spec 013, docs/release/ARTIFACT_TRUST.md):
+#   1. multi-arch server + web images, pushed to GHCR BY DIGEST, scanned, then tagged
+#      (`:<version>`; `:latest` only for a stable version) and keyless-signed
+#   2. the compose bundle (hola-compose-<version>.tar.gz) carrying VERSION and IMAGES
+#      (the exact signed image digests the host pulls; scripts/_common.sh)
+#   3. standalone `hola` CLI binaries + SPDX SBOMs
+#   4. SHA256SUMS over every asset, keyless-signed as SHA256SUMS.sigstore.json, plus
+#      GitHub build-provenance attestations
+# Signing identity: https://github.com/try-hola/hola/.github/workflows/cli-release.yml@refs/tags/cli-v<version>
+# issued by https://token.actions.githubusercontent.com. There are no long-lived keys.
+#
+# IMMUTABLE VERSIONS: a version that already has image tags, or a release that already
+# has assets, is REFUSED, never overwritten. If the `release` job fails after the images
+# were published, use "Re-run failed jobs" (images are not rebuilt); to change bytes, cut
+# a new version.
 #
 # BEFORE tagging: run `bun --cwd packages/server run test:integration` against a real
 # Docker daemon (no workflow runs the `*.it.ts` suites; see CONTRIBUTING.md).
 #
-# Trigger by pushing a tag like `cli-v0.1.0`:
+# Trigger by pushing a tag like `cli-v0.1.0` (a stable tag must be on main):
 #   git tag cli-v0.1.0 && git push origin cli-v0.1.0
 #
-# ONE-TIME SETUP: GHCR packages are created private. After the first run, set
-# `ghcr.io/try-hola/server` and `ghcr.io/try-hola/web` to Public in the org's
-# package settings so hosts pull them without authentication.
+# ONE-TIME SETUP: GHCR packages are created private. `ghcr.io/try-hola/server` and
+# `ghcr.io/try-hola/web` must be Public so hosts pull them without authentication
+# (maintainer setting; see docs/release/ARTIFACT_TRUST.md).
 on:
   push:
     tags:
       - 'cli-v*'
 
-permissions:
-  contents: write
-  packages: write
+# Least privilege: nothing by default; each job is granted only what it uses.
+permissions: {}
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Same cosign the server image verifies with (packages/server/Dockerfile).
+  COSIGN_VERSION: v3.1.6
 
 jobs:
-  # 1) Build + push the version-pinned platform images to GHCR.
+  # 1) Build + push the platform images BY DIGEST (no tags yet), with buildx SBOM and
+  #    max-mode provenance attestations attached to each digest.
   images:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      stable: ${{ steps.ver.outputs.stable }}
+      server_digest: ${{ steps.server.outputs.digest }}
+      web_digest: ${{ steps.web.outputs.digest }}
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Resolve version
+      - name: Resolve version and check the tag
         id: ver
         run: |
           VERSION="${GITHUB_REF_NAME#cli-v}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+            || { echo "::error::tag $GITHUB_REF_NAME is not cli-v<semver>"; exit 1; }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          # A pre-release version (e.g. 0.5.0-rc.1) must not move the :latest tag —
-          # only stable releases become the default a fresh `docker compose up` pulls.
+          # A pre-release version (e.g. 0.5.0-rc.1) never moves :latest; only stable
+          # releases become the default a fresh `docker compose up` pulls.
           if [[ "$VERSION" == *-* ]]; then
-            echo "server_tags=ghcr.io/try-hola/server:$VERSION" >> "$GITHUB_OUTPUT"
-            echo "web_tags=ghcr.io/try-hola/web:$VERSION" >> "$GITHUB_OUTPUT"
+            echo "stable=false" >> "$GITHUB_OUTPUT"
           else
-            echo "server_tags=ghcr.io/try-hola/server:$VERSION,ghcr.io/try-hola/server:latest" >> "$GITHUB_OUTPUT"
-            echo "web_tags=ghcr.io/try-hola/web:$VERSION,ghcr.io/try-hola/web:latest" >> "$GITHUB_OUTPUT"
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+            # A stable release is cut only from main.
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+              || { echo "::error::stable tag $GITHUB_REF_NAME ($GITHUB_SHA) is not on main"; exit 1; }
           fi
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & push server image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      - name: Refuse an existing version (immutable tags)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          for repo in server web; do
+            if docker buildx imagetools inspect "ghcr.io/try-hola/$repo:$VERSION" >/dev/null 2>&1; then
+              echo "::error::ghcr.io/try-hola/$repo:$VERSION already exists; versions are immutable. Cut a new version."
+              exit 1
+            fi
+          done
+
+      - name: Build & push server image (by digest)
+        id: server
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: packages/server/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.ver.outputs.server_tags }}
+          outputs: type=image,name=ghcr.io/try-hola/server,push-by-digest=true,name-canonical=true,push=true
+          sbom: true
+          provenance: mode=max
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Build & push web image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      - name: Build & push web image (by digest)
+        id: web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: packages/web/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.ver.outputs.web_tags }}
+          outputs: type=image,name=ghcr.io/try-hola/web,push-by-digest=true,name-canonical=true,push=true
+          sbom: true
+          provenance: mode=max
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # 2) Compose bundle + CLI binaries, attached to the Release. Runs after the
-  #    images so the published Release only ever points at images that exist.
-  release:
+  # 2) Scan the exact digests. A fixable CRITICAL finding not listed in
+  #    .github/trivy-exceptions.yaml stops the release (policy: docs/DEPENDENCY_AUDIT.md).
+  #    The full report (all severities) is kept as an artifact either way.
+  scan:
     needs: images
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: [server, web]
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve image
+        id: img
+        env:
+          SERVER: ${{ needs.images.outputs.server_digest }}
+          WEB: ${{ needs.images.outputs.web_digest }}
+          REPO: ${{ matrix.repo }}
+        run: |
+          if [[ "$REPO" == server ]]; then d="$SERVER"; else d="$WEB"; fi
+          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $REPO"; exit 1; }
+          echo "ref=ghcr.io/try-hola/$REPO@$d" >> "$GITHUB_OUTPUT"
+
+      - name: Full report (all severities, recorded)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.img.outputs.ref }}
+          format: json
+          output: trivy-${{ matrix.repo }}.json
+          exit-code: '0'
+
+      - name: Gate (fixable CRITICAL, minus reviewed exceptions)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.img.outputs.ref }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          trivyignores: .github/trivy-exceptions.yaml
+          exit-code: '1'
+          skip-setup-trivy: true
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-${{ matrix.repo }}-${{ needs.images.outputs.version }}
+          path: trivy-${{ matrix.repo }}.json
+          if-no-files-found: error
+
+  # 3) Tag the scanned digests and sign them keylessly. `:latest` only for stable.
+  publish-images:
+    needs: [images, scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag and sign
+        env:
+          VERSION: ${{ needs.images.outputs.version }}
+          STABLE: ${{ needs.images.outputs.stable }}
+          SERVER: ${{ needs.images.outputs.server_digest }}
+          WEB: ${{ needs.images.outputs.web_digest }}
+        run: |
+          set -euo pipefail
+          for pair in "server=$SERVER" "web=$WEB"; do
+            repo=${pair%%=*}; digest=${pair#*=}
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::bad digest for $repo"; exit 1; }
+            img="ghcr.io/try-hola/$repo"
+            # Re-check immediately before tagging: never move an existing version.
+            if docker buildx imagetools inspect "$img:$VERSION" >/dev/null 2>&1; then
+              echo "::error::$img:$VERSION appeared since the build; refusing to overwrite it."
+              exit 1
+            fi
+            tags=(-t "$img:$VERSION")
+            if [[ "$STABLE" == "true" ]]; then tags+=(-t "$img:latest"); fi
+            docker buildx imagetools create "${tags[@]}" "$img@$digest"
+            cosign sign --yes "$img@$digest"
+            cosign verify "$img@$digest" \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/cli-release.yml@refs/tags/$GITHUB_REF_NAME" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+          done
+
+      - name: Attest server image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/try-hola/server
+          subject-digest: ${{ needs.images.outputs.server_digest }}
+          push-to-registry: true
+
+      - name: Attest web image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/try-hola/web
+          subject-digest: ${{ needs.images.outputs.web_digest }}
+          push-to-registry: true
+
+  # 4) Binaries + compose bundle + SBOMs + signed SHA256SUMS, published ONCE. Runs
+  #    after the images are tagged so a Release only names images that exist.
+  release:
+    needs: [images, publish-images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse a release that already has assets (immutable)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets | length' 2>/dev/null || echo 0)
+          if [[ "$n" != "0" ]]; then
+            echo "::error::release $GITHUB_REF_NAME already has $n asset(s); assets are never overwritten. Cut a new version."
+            exit 1
+          fi
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -100,13 +291,10 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      - name: Resolve version
-        id: ver
-        run: |
-          VERSION="${GITHUB_REF_NAME#cli-v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          # Pre-release versions (e.g. 0.5.0-rc.1) are published as GitHub prereleases.
-          [[ "$VERSION" == *-* ]] && echo "prerelease=true" >> "$GITHUB_OUTPUT" || echo "prerelease=false" >> "$GITHUB_OUTPUT"
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
 
       - name: Compile binaries (cross-target)
         run: |
@@ -119,48 +307,116 @@ jobs:
           done
           ls -lh dist-bin
 
-      - name: Package compose bundle
+      - name: Package compose bundle (pinned to the signed image digests)
+        env:
+          VERSION: ${{ needs.images.outputs.version }}
+          SERVER: ${{ needs.images.outputs.server_digest }}
+          WEB: ${{ needs.images.outputs.web_digest }}
         run: |
-          VERSION="${{ steps.ver.outputs.version }}"
-          # Stamp the version so scripts/_common.sh pins the image tags on the host.
+          set -euo pipefail
+          # VERSION pins the tags; IMAGES pins the exact digests (scripts/_common.sh).
           printf '%s\n' "$VERSION" > packages/compose/VERSION
-          mkdir -p dist-bin
+          {
+            printf 'VERSION=%s\n' "$VERSION"
+            printf 'HOLA_SERVER_IMAGE=ghcr.io/try-hola/server@%s\n' "$SERVER"
+            printf 'HOLA_WEB_IMAGE=ghcr.io/try-hola/web@%s\n' "$WEB"
+          } > packages/compose/IMAGES
           tar czf "dist-bin/hola-compose-$VERSION.tar.gz" -C packages/compose \
             --exclude=./node_modules --exclude=./data --exclude=./logs \
-            --exclude=./traefik --exclude=./.env .
+            --exclude=./traefik --exclude=./.env --exclude='*.selftest.sh' .
           ls -lh dist-bin
 
-      - name: Publish release
+      # The CLI binary embeds exactly @hola/cli's production dependency closure; install
+      # that closure alone (same lockfile) so the SBOM lists what ships, not dev tooling.
+      - name: CLI production closure (SBOM input)
+        run: |
+          set -euo pipefail
+          d=sbom-cli
+          mkdir -p "$d"
+          cp package.json bun.lock "$d/"
+          for p in packages/*/package.json; do mkdir -p "$d/$(dirname "$p")"; cp "$p" "$d/$p"; done
+          (cd "$d" && bun install --frozen-lockfile --production --ignore-scripts --filter @hola/cli)
+
+      - name: SBOM (CLI)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: sbom-cli
+          format: spdx-json
+          output-file: dist-bin/hola-cli-${{ needs.images.outputs.version }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: SBOM (compose bundle)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: packages/compose
+          format: spdx-json
+          output-file: dist-bin/hola-compose-${{ needs.images.outputs.version }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Checksums + keyless signature
+        run: |
+          set -euo pipefail
+          cd dist-bin
+          sha256sum hola-* > SHA256SUMS
+          cat SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          # Self-check with the exact identity the CLI and installer expect
+          # (packages/cli/src/lib/trust/identities.ts): a mismatch fails the release
+          # here instead of every user's verification later.
+          cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/cli-release.yml@refs/tags/$GITHUB_REF_NAME" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          sha256sum -c SHA256SUMS
+
+      - name: Attest build provenance (every asset)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist-bin/SHA256SUMS
+
+      - name: Publish release (once, never clobbered)
         env:
           GH_TOKEN: ${{ github.token }}
+          STABLE: ${{ needs.images.outputs.stable }}
+          SERVER: ${{ needs.images.outputs.server_digest }}
+          WEB: ${{ needs.images.outputs.web_digest }}
         run: |
-          # Create the release if it does not exist, then upload (clobbering) the assets.
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            # Auto-generate a PR-based changelog, anchored at the last STABLE
-            # (non-rc) release so a release's notes cover the WHOLE range since the
-            # previous stable. Without an explicit start tag, GitHub diffs against
-            # the immediately preceding tag — usually the last rc — so a
-            # stable→stable upgrader (and `hola update`, which prints this body)
-            # would only see the final hop and miss everything the rc's introduced.
-            # The changelog goes FIRST, followed by a sentinel comment and the
-            # install snippet: `hola update` prints everything up to the sentinel.
-            PREV_STABLE="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              -q "[.[] | select(.prerelease==false) | .tag_name] | map(select(. != \"$GITHUB_REF_NAME\")) | .[0] // empty" 2>/dev/null || true)"
-            PREV_ARGS=()
-            if [ -n "$PREV_STABLE" ]; then PREV_ARGS=(-f "previous_tag_name=$PREV_STABLE"); fi
-            CHANGELOG="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-              -f tag_name="$GITHUB_REF_NAME" "${PREV_ARGS[@]}" -q .body 2>/dev/null || true)"
-            {
-              if [ -n "$CHANGELOG" ]; then printf '%s\n\n' "$CHANGELOG"; fi
-              printf '<!-- hola:changelog-end -->\n'
-              printf 'Standalone `hola` CLI binaries. Install with:\n'
-              printf '```\n'
-              printf 'curl -fsSL https://raw.githubusercontent.com/%s/main/cli-install.sh | sh\n' "$GITHUB_REPOSITORY"
-              printf '```\n'
-            } > release-notes.md
-            gh release create "$GITHUB_REF_NAME" \
-              ${{ steps.ver.outputs.prerelease == 'true' && '--prerelease' || '' }} \
-              --title "Hola CLI $GITHUB_REF_NAME" \
-              --notes-file release-notes.md
+          set -euo pipefail
+          # Auto-generate a PR-based changelog, anchored at the last STABLE (non-rc)
+          # release so a release's notes cover the WHOLE range since the previous
+          # stable. Without an explicit start tag, GitHub diffs against the immediately
+          # preceding tag (usually the last rc), so a stable->stable upgrader (and
+          # `hola update`, which prints this body) would only see the final hop.
+          # The changelog goes FIRST, followed by a sentinel comment: `hola update`
+          # prints everything up to the sentinel.
+          PREV_STABLE="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            -q "[.[] | select(.prerelease==false) | .tag_name] | map(select(. != \"$GITHUB_REF_NAME\")) | .[0] // empty" 2>/dev/null || true)"
+          PREV_ARGS=()
+          if [ -n "$PREV_STABLE" ]; then PREV_ARGS=(-f "previous_tag_name=$PREV_STABLE"); fi
+          CHANGELOG="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="$GITHUB_REF_NAME" "${PREV_ARGS[@]}" -q .body 2>/dev/null || true)"
+          {
+            if [ -n "$CHANGELOG" ]; then printf '%s\n\n' "$CHANGELOG"; fi
+            printf '<!-- hola:changelog-end -->\n'
+            printf 'Standalone `hola` CLI binaries. Install with:\n'
+            printf '```\n'
+            printf 'curl -fsSL https://raw.githubusercontent.com/%s/main/cli-install.sh | sh\n' "$GITHUB_REPOSITORY"
+            printf '```\n\n'
+            printf '### Provenance\n'
+            printf -- '- Commit: `%s`\n' "$GITHUB_SHA"
+            printf -- '- Server image: `ghcr.io/try-hola/server@%s`\n' "$SERVER"
+            printf -- '- Web image: `ghcr.io/try-hola/web@%s`\n' "$WEB"
+            printf -- '- Every asset is listed in `SHA256SUMS`, keyless-signed by `https://github.com/%s/.github/workflows/cli-release.yml@refs/tags/%s` (`SHA256SUMS.sigstore.json`). See docs/release/ARTIFACT_TRUST.md.\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+          } > release-notes.md
+          assets=(dist-bin/hola-* dist-bin/SHA256SUMS dist-bin/SHA256SUMS.sigstore.json)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # An asset-less release created by hand: attach the assets once, never overwriting.
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${assets[@]}"
+          else
+            flags=()
+            if [[ "$STABLE" != "true" ]]; then flags+=(--prerelease --latest=false); fi
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+              --verify-tag --title "Hola CLI $GITHUB_REF_NAME" --notes-file release-notes.md \
+              "${assets[@]}"
           fi
-          gh release upload "$GITHUB_REF_NAME" dist-bin/hola-* --clobber

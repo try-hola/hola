@@ -5,6 +5,8 @@
  * exports no write path: there is no function here that can issue another verb.
  */
 
+import { isPinnedUses, usesRefs } from '../workflows/lint';
+
 export type Outcome = 'present' | 'absent' | 'unverifiable';
 
 export const CONTROL_IDS = [
@@ -21,6 +23,8 @@ export const CONTROL_IDS = [
   'contributing',
   'code-of-conduct',
   'dependency-updates',
+  'actions-pinned',
+  'default-token-read-only',
   'hangar-run',
 ] as const;
 export type ControlId = (typeof CONTROL_IDS)[number];
@@ -181,6 +185,48 @@ async function branchProtection(run: GhRunner, repo: string, branch: string, adm
   ];
 }
 
+/**
+ * `actions-pinned` (spec 013 R13): every `uses:` in `.github/workflows/*` is a local action,
+ * a digest-pinned docker image, or ends in a full 40-hex commit SHA.
+ */
+async function actionsPinned(run: GhRunner, repo: string): Promise<Control> {
+  const id = 'actions-pinned';
+  const title = 'Third-party actions pinned to commit SHAs';
+  const dir = `repos/${repo}/contents/.github/workflows`;
+  const list = await ghGet(run, dir);
+  if (list.status === 404) return ctl(id, title, 'present', 'no .github/workflows directory', dir);
+  if (list.status !== 200 || !Array.isArray(list.body)) return ctl(id, title, 'unverifiable', `HTTP ${list.status}`, dir);
+  const files = list.body
+    .map((e) => obj(e))
+    .filter((e) => e.type === 'file' && typeof e.path === 'string' && /\.ya?ml$/.test(e.path as string))
+    .map((e) => e.path as string)
+    .sort();
+  const unpinned: string[] = [];
+  for (const f of files) {
+    const r = await ghGet(run, `repos/${repo}/contents/${f}`);
+    const b = obj(r.body);
+    if (r.status !== 200 || typeof b.content !== 'string') return ctl(id, title, 'unverifiable', `${f}: HTTP ${r.status}`, `${dir} + each file`);
+    const text = Buffer.from(b.content, 'base64').toString('utf8');
+    for (const ref of usesRefs(text)) if (!isPinnedUses(ref)) unpinned.push(`${f.split('/').pop()}: ${ref}`);
+  }
+  const probe = `${dir} + each file`;
+  if (unpinned.length === 0) return ctl(id, title, 'present', `${files.length} workflow(s), every uses: pinned`, probe);
+  return ctl(id, title, 'absent', `unpinned: ${[...new Set(unpinned)].join(', ')}`, probe);
+}
+
+/** `default-token-read-only` (spec 013 R13): the repository's default GITHUB_TOKEN permission is read. */
+async function defaultTokenReadOnly(run: GhRunner, repo: string): Promise<Control> {
+  const id = 'default-token-read-only';
+  const title = 'Default workflow token is read-only';
+  const path = `repos/${repo}/actions/permissions/workflow`;
+  const r = await ghGet(run, path);
+  if (r.status !== 200) return ctl(id, title, 'unverifiable', `HTTP ${r.status} (needs admin access)`, path);
+  const p = obj(r.body).default_workflow_permissions;
+  if (p === 'read') return ctl(id, title, 'present', 'default_workflow_permissions: read', path);
+  if (p === 'write') return ctl(id, title, 'absent', 'default_workflow_permissions: write', path);
+  return ctl(id, title, 'unverifiable', `default_workflow_permissions: ${String(p)}`, path);
+}
+
 export async function probeRepo(run: GhRunner, repo: string): Promise<RepoGovernance> {
   const repoRes = await ghGet(run, `repos/${repo}`);
   if (repoRes.status !== 200) throw new Error(`repos/${repo}: HTTP ${repoRes.status}`);
@@ -266,6 +312,9 @@ export async function probeRepo(run: GhRunner, repo: string): Promise<RepoGovern
         ? ctl('dependency-updates', 'Dependency update automation', 'absent', 'no dependabot.yml or renovate.json', du.probe)
         : ctl('dependency-updates', 'Dependency update automation', 'unverifiable', `HTTP ${du.status}`, du.probe),
   );
+
+  controls.push(await actionsPinned(run, repo));
+  controls.push(await defaultTokenReadOnly(run, repo));
 
   controls.push(
     ctl('hangar-run', 'Hangar governance run', 'unverifiable', 'not performed by this check', 'n/a (manual)', 'Run the Hangar policy check (hola#375) manually and record the result in ledger task 38.'),
