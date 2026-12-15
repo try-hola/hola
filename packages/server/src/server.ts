@@ -88,7 +88,7 @@ import { resolveUpgradeTargetFresh } from './services/core/upgrade-target';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
 
 // Phase 1: Enhanced observability imports
-import { mapErrorToResponse, asPromoteValidationError, ValidationError, ForbiddenError } from './middleware/error-mapping';
+import { mapErrorToResponse, asPromoteValidationError, ValidationError, ForbiddenError, decodePathSegment } from './middleware/error-mapping';
 
 // Phase 3: Authentication imports
 import {
@@ -699,7 +699,13 @@ export async function route(url: URL, req: Request): Promise<Response> {
   {
     const m = req.method === 'DELETE' ? pathname.match(/^\/api\/auth\/sessions\/([^/]+)$/) : null;
     if (m) {
-      const ok = await getServices().sessions.revoke(decodeURIComponent(m[1]));
+      let sessionId: string;
+      try {
+        sessionId = decodePathSegment(m[1], 'session id');
+      } catch (err) {
+        return errorResponse(req, err);
+      }
+      const ok = await getServices().sessions.revoke(sessionId);
       if (!ok) return json({ error: { code: 'NOT_FOUND', message: 'No such session' } }, { status: 404 });
       return json({ ok: true });
     }
@@ -1780,7 +1786,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const payload: DeploymentGrantChangeResponse = await getServices().deployments.revokeGrant(
         deploymentGrantMatch[1],
-        decodeURIComponent(deploymentGrantMatch[2]),
+        decodePathSegment(deploymentGrantMatch[2], 'grant id'),
         grantActor(req),
       );
       return json(payload);
