@@ -48,6 +48,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/trusted-tls.sh"
 # server reports. Read by the other at_* steps and by callers for summaries.
 AT_DEPLOY_ID=""
 AT_APP_URL=""
+# Extra `hola install` flags for the next at_install (e.g. --grant backup@1). Empty by default.
+AT_INSTALL_EXTRA=()
 
 # --- low-level helpers ------------------------------------------------------
 # Run the working-tree CLI against the VM's server, trusting the test CA (or, with no
@@ -111,7 +113,7 @@ _at_install_exec() {
   timeout "$INSTALL_TIMEOUT" \
     env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 \
       HOLA_API_URL="$DASHBOARD_URL" HOLA_TOKEN="$API_KEY" \
-      bun --cwd "$ROOT_DIR/packages/cli" src/index.ts install "$app" "$@" --json 2>"$errf"
+      bun --cwd "$ROOT_DIR/packages/cli" src/index.ts install "$app" "${AT_INSTALL_EXTRA[@]}" "$@" --json 2>"$errf"
 }
 
 # at_install <app> <logdir> — install the app, retrying the first deploy on the

@@ -294,6 +294,7 @@ the release ledger's evidence links to (`docs/release/README.md`).
 bin/vm-qualify --candidate cli-v0.11.0-rc.18                 # fresh + update phases
 bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase fresh   # one phase
 bin/vm-qualify --candidate cli-v0.11.0-rc.18 --dry-run       # harness check, no VM
+bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase full    # + recovery and catalog phases
 ```
 
 - **fresh**: bootstrap the candidate, core stack health, Authentik ready, trusted TLS,
@@ -305,6 +306,40 @@ bin/vm-qualify --candidate cli-v0.11.0-rc.18 --dry-run       # harness check, no
   a real account), `hola update --ref <candidate>`, then require health, reach and that
   the sentinels, the `.env` values, `acme.json` and the deployment all survived.
   `--also-from-prerelease` adds a non-critical update from the latest `-rc` tag.
+- **fresh, real-host cases** (hola#716). After the app lifecycle the phase also runs:
+  - `api-unauthenticated`: no credential and a bad bearer get 401; only `/api/system/status` is public.
+  - `api-cross-origin`: a cookie-authenticated mutation from a foreign or missing Origin gets 403.
+  - `grant-consent-required` / `grant-applied`: the backup provider (`--provider-app`, default
+    `backrest`) is refused without `--grant backup@1` and leaves no deployment; with consent it
+    installs, `hola grants list` shows the grant, and its `HOLA_CONTRACT_TOKEN` is read from the container.
+  - `isolation-platform` / `isolation-peer`: from a throwaway probe container sharing the app's network
+    namespace (`--probe-image`, default `alpine:3.20`, env `QUALIFY_PROBE_IMAGE`; it must be pullable on the VM),
+    the control plane, the auth DB and the other app are unreachable; the app is not on the `hola` network.
+  - `api-underprivileged`: the provider's contract token gets 403 on `/api/deployments`,
+    `/api/auth/sessions`, `/api/settings` and a mutation, and is accepted on its own contract route.
+  - `provider-gateway-scope`: the contract gateway answers 404 for anything but `/api/contracts/`.
+  - `provider-remove` is non-critical cleanup.
+  - `host-reboot` (fatal): records `boot_id` and seeds data, reboots the VM itself, waits for a new
+    `boot_id` on the same address, then `post-reboot-stack`, `post-reboot-reach`, `post-reboot-data`
+    and `post-reboot-login` (all critical) require the stack, routes, data and OIDC login to be back.
+    Tunables: `QUALIFY_REBOOT_TIMEOUT`, `QUALIFY_REBOOT_RECOVERY`.
+- **recovery** (opt-in: `--phase recovery` or `full`; replacement host, DISASTER_RECOVERY.md): host A is
+  bootstrapped and seeded (data-root sentinel, a vaultwarden account, an Authentik user), cold archives of
+  `hola-data`, the Authentik volumes, `.env`, `acme.json` and the apps data root are taken off the VM into a
+  0700 temp dir outside the logs, A is destroyed, a fresh host B (`vm-create --no-start`, NIC copied from A so
+  it keeps A's address) is prepared and the archives restored (section 7 hand-copy path for apps). Then
+  `restored-platform`, `restored-secrets`, `restored-sso`, `restored-apps` verify health, `.env`/`acme.json`
+  hashes, the Authentik user and the app account. If B does not come up on A's address the case is a critical
+  `skip` with the reason, never a pass. `backup-provider-restore` is ALWAYS a critical `skip`: it needs an
+  owner-provided off-host restic repository, so a recovery run never qualifies on its own. The SQL-dump
+  path of DR section 6 is not exercised (its `pg_dump` restore lacks `--clean`). A read-only OIDC user is
+  also not exercised. None of this has been run on a real host.
+- **catalog** (opt-in): bootstrap, then `bundle-install:<app>`, `bundle-route:<app>`, `bundle-remove:<app>`
+  per entry of `--bundles` (default `vaultwarden,uptime-kuma`; `app[@version][=sha256:<64hex>]`), reusing the
+  `bin/lib/app-test.sh` primitives. The install row carries `detail.bundle` (`app`, `version`, `digest`,
+  `signature`, `pinnedDigest`); a missing digest, version mismatch or pin mismatch fails. Row `detail` is an
+  optional object in the report schema; `packages/release` reads only `verdict`, `host.templateId`,
+  `candidate`. Per-app sweeps stay in `vm-catalog-test` (hola#679).
 - **Verdict**: `QUALIFIED` only if at least one critical case exists and every critical
   case is PASS. A critical FAIL or SKIP is `NOT QUALIFIED`, so a run with **no test CA**
   (`trusted-tls` is critical in both phases) can never qualify a candidate. Exit codes:

@@ -154,6 +154,8 @@ Locally:
 bin/vm-qualify --candidate cli-v0.11.0-rc.18 --dry-run    # no VM: harness check, full case catalogue
 bin/vm-qualify --candidate cli-v0.11.0-rc.18              # fresh + update phases on real VMs
 bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase update --also-from-prerelease
+bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase recovery   # opt-in replacement-host recovery
+bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase catalog --bundles vaultwarden,uptime-kuma
 for t in $(find bin -name '*.selftest.sh'); do bash "$t" || echo "FAIL $t"; done
 ```
 
@@ -182,6 +184,8 @@ ledger, and the cost of its absence is stated so the choice is informed.
 | Template VM | `VM_TEMPLATE_ID` (a repository variable in CI): the cloud-init template `bin/vm-create` clones, with SSH, Docker prerequisites and a guest agent | same: exit 3 |
 | Self-hosted runner | a runner labelled `hola-qualify` that can reach the Proxmox host and the VMs' network | `qualify.yml` cannot run in CI; qualification stays a manual local run |
 | Test CA (needed to qualify) | `bin/vm-test-ca init`, plus `VM_TEST_CA_DIR` on the runner | `trusted-tls` is a critical `SKIP` in both phases, so the verdict can never be `QUALIFIED` |
+| Replacement-host recovery (opt-in) | the same address for the replacement VM (a DHCP reservation for the template MAC, or a static range), and an off-host restic repository reachable from both VMs | the `recovery` phase records a critical `skip` (address) and `backup-provider-restore` is always a critical `skip`; G06 stays blocked |
+| Probe image on the VM | `--probe-image` (default `alpine:3.20`) pullable from the VM, e.g. via a mirror when Docker Hub rate-limits | `isolation-*` and `provider-gateway-scope` fail |
 | `integration` required check | a repository setting, changed by the owner after 10 green runs (try-hola/hola#635) | Docker-gated tests stay advisory; the pre-tag manual gate in `CONTRIBUTING.md` still applies |
 
 The first real run on this infrastructure is also the first time the update phase's

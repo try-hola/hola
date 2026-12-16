@@ -13,7 +13,7 @@
 # Public functions (contracts/commands.md):
 #   qr_init <report-path> <candidate> [from]   create the working files
 #   qr_phase <name> <vmid>                      start a phase (fresh|update)
-#   qr_case <id> <critical 0|1> <PASS|FAIL|SKIP> <reason> <secs>
+#   qr_case <id> <critical 0|1> <PASS|FAIL|SKIP> <reason> <secs> [detail-json]
 #   qr_not_reached <case-id>...                 critical SKIPs, reason "not reached: <id>"
 #   qr_teardown <action> <detail>               teardown of the current phase (not a case)
 #   qr_finish                                   write the report, print the verdict line
@@ -55,15 +55,19 @@ qr_phase() {
     '{name: $name, vmid: $vmid, cases: [], teardown: {action: "none", detail: ""}}' > "$(_qr_phase_file)"
 }
 
+# The optional detail is a JSON object recorded on the case row as `detail` (for example the
+# catalog bundle's version and digest). A row without one is byte-identical to before.
 qr_case() {
-  local id=$1 critical=$2 result=$3 reason=${4:-} secs=${5:-0}
+  local id=$1 critical=$2 result=$3 reason=${4:-} secs=${5:-0} detail=${6:-}
   (( QR_PHASE_N > 0 )) || { echo "qr_case: no phase started" >&2; return 1; }
   case "$result" in PASS|FAIL|SKIP) ;; *) echo "qr_case: bad result '$result'" >&2; return 1 ;; esac
   [[ "$secs" =~ ^[0-9]+(\.[0-9]+)?$ ]] || secs=0
   local crit=false; [[ "$critical" == "1" || "$critical" == "true" ]] && crit=true
+  if [[ -z "$detail" ]]; then detail='{}'; fi
+  jq -e 'type == "object"' <<<"$detail" >/dev/null 2>&1 || { echo "qr_case: detail must be a JSON object" >&2; return 1; }
   local f; f=$(_qr_phase_file)
-  jq --arg id "$id" --argjson crit "$crit" --arg result "$result" --arg reason "$reason" --argjson secs "$secs" \
-    '.cases += [{id: $id, critical: $crit, result: $result, reason: $reason, seconds: $secs}]' "$f" > "$f.tmp" \
+  jq --arg id "$id" --argjson crit "$crit" --arg result "$result" --arg reason "$reason" --argjson secs "$secs" --argjson detail "$detail" \
+    '.cases += [{id: $id, critical: $crit, result: $result, reason: $reason, seconds: $secs} + (if ($detail | length) > 0 then {detail: $detail} else {} end)]' "$f" > "$f.tmp" \
     && mv "$f.tmp" "$f"
 }
 
