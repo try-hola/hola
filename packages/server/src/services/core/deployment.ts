@@ -2275,8 +2275,16 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         // finalized manifest, so the launcher and registry feed have a stable
         // icon without a live catalog lookup. Falls back to a generic glyph.
         icon: artifacts?.manifest.icon || '📦',
-        status: 'installing',
-        lifecycleState: 'releasing',
+        // `installing` means a start job is on its way. With `autoStart: false`
+        // none is queued (`maybeStartJob`), so the app is recorded `stopped`
+        // until someone starts it (#723): every "the operator does not want
+        // this running" guard (`isStopped`, an env, grant, ingress or profile
+        // change saved without a restart) then applies to it, a later `start`
+        // runs the first deploy, and startup reconciliation does not mistake
+        // it for an install the restart interrupted.
+        ...(request.options?.autoStart === false
+          ? { status: 'stopped' as const, lifecycleState: 'stopped' as const }
+          : { status: 'installing' as const, lifecycleState: 'releasing' as const }),
         draftId: request.draftId,
         rollbackAvailable: false,
         resources: { cpu: '0%', memory: '0MB' },

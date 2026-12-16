@@ -402,6 +402,28 @@ describe('Changing profiles on an installed app (#702)', () => {
     expect(sys.docker.composeCalls.filter((c) => c.command === 'up').map((c) => c.profiles)).toEqual([['metrics']]);
   });
 
+  test('an `autoStart: false` app never started saves the change and runs nothing; `start` then brings up the new set (#723)', async () => {
+    const sys = makeSystem();
+    const { draftId } = await sys.drafts.createDraft({ appId: 'gitea', version: '1.0.0' });
+    await sys.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
+    await sys.drafts.finalizeDraft(draftId);
+    const created = await sys.deployments.createFromDraft({ draftId, name: 'gitea', profiles: ['elasticsearch'], options: { autoStart: false } });
+    expect(created.jobId).toBeUndefined();
+    const id = created.deploymentId;
+
+    const res = await sys.deployments.setProfiles(id, { profiles: ['metrics'] });
+    expect(res.jobId).toBeUndefined();
+    expect(res.warnings).toEqual(['The app is stopped; the new profiles take effect the next time it starts.']);
+    expect(await sys.jobs.listJobs({ deploymentId: id })).toEqual([]);
+    expect(sys.docker.composeCalls).toEqual([]);
+    expect((await sys.deployments.getDeployment(id)).status).toBe('stopped');
+
+    const start = await sys.deployments.executeAction(id, { action: 'start' });
+    expect((await waitForJob(sys.jobs, start.jobId!)).status).toBe('completed');
+    expect(sys.docker.composeCalls.filter((c) => c.command === 'up').map((c) => c.profiles)).toEqual([['metrics']]);
+    expect((await sys.deployments.getDeployment(id)).status).toBe('running');
+  });
+
   test('a removal that fails fails the job and marks the deployment errored, in the log', async () => {
     const sys = makeSystem();
     const id = await install(sys, ['elasticsearch']);

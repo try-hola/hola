@@ -157,6 +157,22 @@ describe('rehydration reconciles interrupted deployments (killed server)', () =>
     expect(lines.some((l) => l.includes('Startup reconciliation'))).toBe(true);
   });
 
+  it('an `autoStart: false` app never started is not an interrupted install: it stays stopped across a restart (#723)', async () => {
+    const draftId = await finalizedDraft(sys, '1.0.0');
+    const created = await sys.deployments.createFromDraft({ draftId, name: 'fixture', options: { autoStart: false } });
+    expect(created.jobId).toBeUndefined();
+    const { deploymentId } = created;
+
+    const docker = new ControlledDocker();
+    docker.healthByProject.set(`hola-${deploymentId}`, []);
+    const next = restart(docker);
+    await next.deployments.warmUp();
+
+    expect((await next.deployments.getDeployment(deploymentId)).status).toBe('stopped');
+    const lines = next.logging.recentLogs({ kind: 'deployment', id: deploymentId }).map((l) => JSON.stringify(l));
+    expect(lines.some((l) => l.includes('Startup reconciliation'))).toBe(false);
+  });
+
   it('Docker unreachable at startup -> error with a retry instruction (never left installing)', async () => {
     const { deploymentId } = await installApp(sys, '1.0.0');
     await crashMidOperation(deploymentId, 'updating');

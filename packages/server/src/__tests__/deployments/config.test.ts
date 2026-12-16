@@ -356,6 +356,42 @@ describe('Deployment configuration (getConfig + real updateDeployment)', () => {
     );
   });
 
+  test('an env change on an `autoStart: false` app never started is saved without starting it; `start` then runs it (#723)', async () => {
+    const { drafts, deployments, jobs, docker, logging, storage } = makeSystem();
+    const { draftId } = await drafts.createDraft({ appId: 'myapp', version: '1.0.0' });
+    await drafts.updateDraft(draftId, { composeOverride: 'services:\n  myapp:\n    image: myapp:1.0.0\n' });
+    await drafts.finalizeDraft(draftId);
+    const created = await deployments.createFromDraft({ draftId, name: 'myapp', options: { autoStart: false } });
+    expect(created.jobId).toBeUndefined();
+    const deploymentId = created.deploymentId;
+    expect((await deployments.getDeployment(deploymentId)).status).toBe('stopped');
+
+    const result = await deployments.updateDeployment(deploymentId, {
+      env: [{ key: 'MAX_CONNECTIONS', value: '70', isSecret: false }],
+    });
+    expect(result.ok).toBe(true);
+    expect(result.jobId).toBeUndefined();
+    expect(result.warnings).toEqual(['The app is stopped; the change takes effect the next time it starts.']);
+
+    // No job was queued, nothing ran, and the change is saved.
+    expect(await jobs.listJobs({ deploymentId })).toEqual([]);
+    expect(docker.composeCalls).toEqual([]);
+    expect((await deployments.getDeployment(deploymentId)).status).toBe('stopped');
+    const config = await deployments.getConfig(deploymentId);
+    expect(config.appEnv.find((e) => e.key === 'MAX_CONNECTIONS')?.value).toBe('70');
+    expect(deploymentLog(logging, deploymentId)).toContain(
+      'The configuration change is saved. The app is stopped; the change applies the next time it starts.',
+    );
+
+    // An operator's start runs the first deploy, with the saved change.
+    const start = await deployments.executeAction(deploymentId, { action: 'start' });
+    expect((await waitForJob(jobs, start.jobId!)).status).toBe('completed');
+    expect(docker.composeCalls.map((c) => c.command)).toContain('up');
+    expect((await deployments.getDeployment(deploymentId)).status).toBe('running');
+    const dotenv = await storage.readFileAsString(`deployments/${deploymentId}/runtime/.env`);
+    expect(dotenv).toContain('MAX_CONNECTIONS="70"');
+  });
+
   test('a no-op update (no env, no systemOverrides) does not trigger a redeploy', async () => {
     const { drafts, deployments, jobs } = makeSystem();
     const deploymentId = await createRunningDeployment(drafts, deployments, jobs);

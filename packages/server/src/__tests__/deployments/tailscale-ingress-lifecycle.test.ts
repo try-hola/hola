@@ -320,6 +320,35 @@ describe('a stop accepted while a private-ingress job waits for the lock (#712)'
   });
 });
 
+describe('an `autoStart: false` app that was never started (#723)', () => {
+  test('enable saves the setting and starts nothing; `start` then runs the app and applies it', async () => {
+    const { draftId } = await sys.drafts.createDraft({ appId: 'app', version: '1.0.0' });
+    await sys.drafts.updateDraft(draftId, { composeOverride: DEFAULT_COMPOSE });
+    await sys.drafts.finalizeDraft(draftId);
+    const created = await sys.deployments.createFromDraft({ draftId, name: 'app', options: { autoStart: false } });
+    expect(created.jobId).toBeUndefined();
+    const { deploymentId } = created;
+    expect(sys.record(deploymentId).status).toBe('stopped');
+    sys.events.length = 0;
+
+    const res = await sys.deployments.setTailscaleIngress(deploymentId, BODY);
+    expect(res.jobId).toBeUndefined();
+    expect(res.warnings).toContain('The app is not running; private ingress takes effect the next time it starts.');
+    expect(await sys.jobs.listJobs({ deploymentId })).toEqual([]);
+    expect(sys.events).toEqual([]);
+    expect(sys.record(deploymentId).status).toBe('stopped');
+    expect(sys.record(deploymentId).tailscaleIngress).toMatchObject({ enabled: true, serviceName: 'svc:omnigraph' });
+    expect(existsSync(credFile(deploymentId))).toBe(true);
+
+    const start = await sys.deployments.executeAction(deploymentId, { action: 'start' });
+    expect((await sys.runningJob(start.jobId!)).status).toBe('completed');
+    expect(sys.events).toContain('up');
+    expect(sys.events).toContain('ts:signIn');
+    expect(sys.record(deploymentId).status).toBe('running');
+    expect(await sys.rendered(deploymentId)).toContain('hola-tailscale');
+  });
+});
+
 describe('disable and uninstall', () => {
   const vol = (id: string) => `rmvolume:hola-${id}_hola-ts-state`;
 
