@@ -4800,10 +4800,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * Real env/system-override PATCH (#325 Configuration tab): validates the
    * incoming `appEnv` against its own typed spec (re-imposed from the stored
    * manifest — a client only ever owns `value`, mirroring the draft PATCH
-   * hardening in `draft.ts`), rewrites the active release's manifest, and — if
-   * anything actually changed — triggers a real restart so
-   * `materializeCompose` regenerates `runtime/.env` from the freshly-rewritten
-   * manifest and `docker compose up` applies it. Previously a logged no-op.
+   * hardening in `draft.ts`), rewrites the active release's manifest, and —
+   * when the request carries an env or system-override change — queues a real
+   * restart so `materializeCompose` regenerates `runtime/.env` from the
+   * freshly-rewritten manifest and `docker compose up` applies it. A stopped
+   * app is not restarted: the change is saved, the response carries a warning
+   * and no `jobId`, and the next start applies it. Previously a logged no-op.
    */
   override async updateDeployment(deploymentId: string, request: PatchDeploymentRequest): Promise<PatchDeploymentResponse> {
     await this.ensureLoaded();
