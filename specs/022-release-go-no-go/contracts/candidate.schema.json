@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "candidate.schema.json",
+  "title": "Hola release candidate freeze record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "frozenOn", "version", "tagToBe", "platform", "artifacts", "catalog", "fingerprint", "verification"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "frozenOn": { "$ref": "#/$defs/date" },
+    "version": { "type": ["string", "null"], "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "tagToBe": { "type": ["string", "null"], "pattern": "^cli-v\\d+\\.\\d+\\.\\d+$" },
+    "tagReason": { "type": "string", "minLength": 1 },
+    "platform": {
+      "type": "object", "additionalProperties": false, "required": ["repo", "commit"],
+      "properties": { "repo": { "const": "try-hola/hola" }, "commit": { "$ref": "#/$defs/sha40" } }
+    },
+    "artifacts": { "type": "array", "items": { "$ref": "#/$defs/artifact" } },
+    "catalog": {
+      "type": "object", "additionalProperties": false, "required": ["repo", "commit", "bundles"],
+      "properties": {
+        "repo": { "const": "try-hola/apps" },
+        "commit": { "$ref": "#/$defs/sha40" },
+        "bundles": { "type": "array", "items": { "$ref": "#/$defs/bundle" } }
+      }
+    },
+    "fingerprint": { "$ref": "#/$defs/hex64" },
+    "verification": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/verification" }] }
+  },
+  "$defs": {
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "sha40": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "hex64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "artifact": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "state", "checksum"],
+          "properties": {
+            "id": { "enum": ["cli-linux-x64", "cli-linux-arm64", "cli-darwin-x64", "cli-darwin-arm64", "compose-bundle", "image-server", "image-web"] },
+            "state": { "const": "built" }, "checksum": { "$ref": "#/$defs/digest" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "state", "reason"],
+          "properties": {
+            "id": { "enum": ["cli-linux-x64", "cli-linux-arm64", "cli-darwin-x64", "cli-darwin-arm64", "compose-bundle", "image-server", "image-web"] },
+            "state": { "const": "notBuilt" }, "reason": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "bundle": {
+      "type": "object", "additionalProperties": false, "required": ["app", "version", "channel", "oci", "digest", "qualification"],
+      "properties": {
+        "app": { "type": "string", "minLength": 1 }, "version": { "type": "string", "minLength": 1 },
+        "channel": { "enum": ["stable", "beta"] }, "oci": { "type": "string", "pattern": "^ghcr\\.io/" },
+        "digest": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }] },
+        "digestReason": { "type": "string", "minLength": 1 },
+        "qualification": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false, "required": ["level", "assessedBy", "assessedAt"],
+              "properties": {
+                "level": { "type": "string" }, "assessedBy": { "type": "string" },
+                "assessedAt": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/date" }] }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "verification": {
+      "type": "object", "additionalProperties": false, "required": ["checkedOn", "command", "refs"],
+      "properties": {
+        "checkedOn": { "$ref": "#/$defs/date" }, "command": { "type": "string", "minLength": 1 },
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["ref", "kind", "result"],
+            "properties": {
+              "ref": { "type": "string", "minLength": 1 }, "kind": { "enum": ["commit", "tag", "digest"] },
+              "result": { "enum": ["present", "missing", "unverified"] }, "detail": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

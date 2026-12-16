@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "preview-outcomes.schema.json",
+  "title": "Hola external preview outcome record (anonymous)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "authorization", "candidate", "participants", "issues"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "authorization": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["approvedBy", "approvedOn", "channel", "minParticipants", "maxParticipants"],
+          "properties": {
+            "approvedBy": { "type": "string", "minLength": 1 }, "approvedOn": { "$ref": "#/$defs/date" },
+            "channel": { "type": "string", "minLength": 1 },
+            "minParticipants": { "type": "integer", "minimum": 5 }, "maxParticipants": { "type": "integer", "maximum": 10 }
+          }
+        }
+      ]
+    },
+    "candidate": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/hex64" }] },
+    "participants": { "type": "array", "items": { "$ref": "#/$defs/participant" } },
+    "issues": { "type": "array", "items": { "$ref": "#/$defs/issue" } }
+  },
+  "$defs": {
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "hex64": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "outcome": { "enum": ["pass", "fail", "assisted", "not-attempted"] },
+    "participant": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "hardware", "experience", "os", "consent", "steps", "diagnostics"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^P\\d{2}$" },
+        "hardware": { "enum": ["x86_64-mini-pc", "x86_64-server", "arm64-sbc", "vm", "other"] },
+        "experience": { "enum": ["new", "intermediate", "experienced"] },
+        "os": { "type": "string", "minLength": 1 },
+        "consent": {
+          "type": "object", "additionalProperties": false, "required": ["given", "withdrawn"],
+          "properties": { "given": { "$ref": "#/$defs/date" }, "withdrawn": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/date" }] } }
+        },
+        "steps": {
+          "type": "object", "additionalProperties": false, "required": ["install", "firstApp", "update", "backup"],
+          "properties": {
+            "install": { "$ref": "#/$defs/outcome" }, "firstApp": { "$ref": "#/$defs/outcome" },
+            "update": { "$ref": "#/$defs/outcome" }, "backup": { "$ref": "#/$defs/outcome" }
+          }
+        },
+        "diagnostics": { "enum": ["none", "shared-sanitized"] }
+      }
+    },
+    "issue": {
+      "type": "object", "additionalProperties": false, "required": ["id", "severity", "links", "participants", "retest"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^PV-\\d{3}$" },
+        "severity": { "enum": ["critical", "major", "minor"] },
+        "links": { "type": "array", "items": { "type": "string", "pattern": "^https://github\\.com/try-hola/" } },
+        "participants": { "type": "array", "items": { "type": "string", "pattern": "^P\\d{2}$" } },
+        "retest": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false, "required": ["candidate", "result", "date"],
+              "properties": { "candidate": { "$ref": "#/$defs/hex64" }, "result": { "enum": ["pass", "fail"] }, "date": { "$ref": "#/$defs/date" } }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -49,6 +49,27 @@
           "result": "blocked",
           "date": "2026-12-15",
           "summary": "NOT RUN: Docker-gated real-network test (cross-app denial, identity-DB denial, ingress, contract channel, re-attach, detach); no Docker daemon here."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#480 closed. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-host negative isolation (an app container cannot reach the platform API or Authentik database). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -75,9 +96,22 @@
           "removableBy": "Those issues closed or explicitly deferred by the owner",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-host negative isolation (an app container cannot reach the platform API or Authentik database).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
       ],
-      "notes": "Spec 012 US1. PR stacked on 011. Per-app networks, Traefik/hola-server/Authentik attached per app, identity DB on internal network, HOLA_APP_NETWORK_ISOLATION=legacy rollback."
+      "notes": "Spec 012 US1. PR stacked on 011. Per-app networks, Traefik/hola-server/Authentik attached per app, identity DB on internal network, HOLA_APP_NETWORK_ISOLATION=legacy rollback. Anchors re-read with gh api on 2026-12-15: hola#480 closed.",
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "hola#480"
+        ]
+      }
     },
     {
       "id": "02",
@@ -108,6 +142,27 @@
           },
           "date": "2026-12-15",
           "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-model.test.ts (14), compose-validate privileged cases, InstallWizard.elevated.test.tsx"
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#522 closed. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-host check that a privileged service needs and receives explicit operator consent. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -128,9 +183,22 @@
           "removableBy": "Safer runtime found or documented per hola#657",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-host check that a privileged service needs and receives explicit operator consent.",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
       ],
-      "notes": "Spec 012 US2. privileged is a declared, consented per-service grant; undeclared refused, unconsented refused, missing grant at materialize composes down."
+      "notes": "Spec 012 US2. privileged is a declared, consented per-service grant; undeclared refused, unconsented refused, missing grant at materialize composes down. Anchors re-read with gh api on 2026-12-15: hola#522 closed.",
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "hola#522"
+        ]
+      }
     },
     {
       "id": "03",
@@ -162,6 +230,27 @@
           },
           "date": "2026-12-15",
           "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-lifecycle.test.ts (9), auth/credential-boundaries.test.ts grant-capability cases, cli grants.test.ts (6), DeploymentDetail upgrade-grants test"
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#531 closed; hola#500 closed. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-host grant review, grant and revoke at install, upgrade and runtime. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -176,9 +265,23 @@
           "removableBy": "hola#662 closed",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-host grant review, grant and revoke at install, upgrade and runtime.",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
       ],
-      "notes": "Spec 012 US3. Upgrade grant delta with 409 GRANT_CONSENT_REQUIRED, grant/revoke endpoints with restart, append-only grantHistory, legacy grants decay on release change."
+      "notes": "Spec 012 US3. Upgrade grant delta with 409 GRANT_CONSENT_REQUIRED, grant/revoke endpoints with restart, append-only grantHistory, legacy grants decay on release change. Anchors re-read with gh api on 2026-12-15: hola#531 closed; hola#500 closed.",
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "hola#531",
+          "hola#500"
+        ]
+      }
     },
     {
       "id": "04",
@@ -210,6 +313,27 @@
           },
           "date": "2026-12-15",
           "summary": "Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: auth sessions/login-limit/redaction tests, auth/credential-boundaries.test.ts (21), drafts/read-only-fields.test.ts (3)"
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#478 open; hola#525 closed; hola#438 closed. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-host check that no secret is visible to apps, backups, logs or non-admin API clients. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -242,9 +366,24 @@
           "removableBy": "bin/vm-qualify run on a Proxmox host against a candidate built from this branch",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-host check that no secret is visible to apps, backups, logs or non-admin API clients.",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
       ],
-      "notes": "Spec 012 US4. Opaque revocable sessions (existing sessions logged out once on upgrade), login throttle, log redaction by value, non-admin authz sweep, #438 discovery documented, #648 draft PATCH allowlist."
+      "notes": "Spec 012 US4. Opaque revocable sessions (existing sessions logged out once on upgrade), login throttle, log redaction by value, non-admin authz sweep, #438 discovery documented, #648 draft PATCH allowlist. Anchors re-read with gh api on 2026-12-15: hola#478 open; hola#525 closed; hola#438 closed.",
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "hola#478",
+          "hola#525",
+          "hola#438"
+        ]
+      }
     },
     {
       "id": "05",
@@ -333,6 +472,27 @@
             "specs/013-artifact-trust-publishing/evidence/ghcr-anonymous.md"
           ],
           "summary": "Anonymous read-only GHCR check: 26/26 references (every catalog ref + server/web :latest) pullable without credentials; 0/26 signed (no .sig tag, no referrer, no fallback tag). Expected before the first signed release and the apps backfill; recorded as a blocker, not a pass."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#527 open; hola#528 closed; hola#552 open; hola#551 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release artifacts check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: signed supply chain: no signed release exists (hola#652, hola#695), so signature and provenance verification against produced artifacts cannot run. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -359,8 +519,25 @@
           "removableBy": "Owner installs on a qualification VM after the backfill and records the verdicts (hola#652).",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: signed supply chain: no signed release exists (hola#652, hola#695), so signature and provenance verification against produced artifacts cannot run.",
+          "removableBy": "The owner publishes the first signed release and the apps signing backfill (hola#652).",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "hola#527",
+          "hola#528",
+          "hola#552",
+          "hola#551"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#527 open; hola#528 closed; hola#552 open; hola#551 open."
     },
     {
       "id": "06",
@@ -395,6 +572,27 @@
             "packages/release/src/__tests__/september-findings.test.ts"
           ],
           "summary": "Hermetic regression of all 16 September findings on the candidate: server 347 pass (F01 17, F02 41, F03 39, F04 28, F05 43, F06 9, F07 28, F08 37, F09/F10 68, F11 6, F12 6, F15 25), web 96, CLI 28, web typecheck exit 0, bun audit no vulnerabilities, 5 new F13/F14/F16 invariant tests; 0 fail, 0 skip. Real-host re-verification NOT RUN for any finding."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#691 open; hola#536 open; hola#549 open; hola#551 open; hola#552 open; hola#534 open; hola#535 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-host regression of the September findings F01-F16 on the candidate (hola#691). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -409,8 +607,28 @@
           "removableBy": "Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-host regression of the September findings F01-F16 on the candidate (hola#691).",
+          "removableBy": "Owner provides the infrastructure above; hola#691 tracks the run.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "hola#691",
+          "hola#536",
+          "hola#549",
+          "hola#551",
+          "hola#552",
+          "hola#534",
+          "hola#535"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#691 open; hola#536 open; hola#549 open; hola#551 open; hola#552 open; hola#534 open; hola#535 open."
     },
     {
       "id": "07",
@@ -454,6 +672,27 @@
           "links": [
             "specs/014-safe-lifecycle-recovery/spec.md"
           ]
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#562 closed; hola#284 open; apps#45 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-host upgrade, refusal of an unavailable version and data-aware rollback, including interruption. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -474,8 +713,24 @@
           "removableBy": "apps#45 closed with the catalog metadata audit.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-host upgrade, refusal of an unavailable version and data-aware rollback, including interruption.",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "data-loss",
+        "severity": "high",
+        "issues": [
+          "hola#562",
+          "hola#284",
+          "apps#45"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#562 closed; hola#284 open; apps#45 open."
     },
     {
       "id": "08",
@@ -518,6 +773,27 @@
           "links": [
             "specs/014-safe-lifecycle-recovery/spec.md"
           ]
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#539 closed; hola#540 closed; hola#538 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-host backup and provider restore under concurrent lifecycle work. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -538,8 +814,24 @@
           "removableBy": "A VM run of restore-on-install from a provider capture with HOLA_RESTORE_STAGING_ROOT on a different filesystem, recorded here.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-host backup and provider restore under concurrent lifecycle work.",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "data-loss",
+        "severity": "high",
+        "issues": [
+          "hola#539",
+          "hola#540",
+          "hola#538"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#539 closed; hola#540 closed; hola#538 open."
     },
     {
       "id": "09",
@@ -581,6 +873,27 @@
           "links": [
             "specs/014-safe-lifecycle-recovery/spec.md"
           ]
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#542 closed; apps#134 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: host restart: the harness restarts the stack, not the host, so reboot behaviour is unproven (hola#716; apps#134). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -595,8 +908,23 @@
           "removableBy": "A VM reboot with Postiz installed shows the app healthy within the boot heal delay; evidence recorded here and on apps#134.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: host restart: the harness restarts the stack, not the host, so reboot behaviour is unproven (hola#716; apps#134).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "data-loss",
+        "severity": "high",
+        "issues": [
+          "hola#542",
+          "apps#134"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#542 closed; apps#134 open."
     },
     {
       "id": "10",
@@ -638,6 +966,27 @@
           "links": [
             "specs/014-safe-lifecycle-recovery/spec.md"
           ]
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#573 open; hola#413 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-host full-disk, pull-hang and cancellation behaviour (hola#573). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -658,8 +1007,23 @@
           "removableBy": "The remaining #413 scope is implemented or explicitly deferred by the owner.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-host full-disk, pull-hang and cancellation behaviour (hola#573).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "data-loss",
+        "severity": "high",
+        "issues": [
+          "hola#573",
+          "hola#413"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#573 open; hola#413 open."
     },
     {
       "id": "11",
@@ -687,6 +1051,27 @@
           "links": [
             "specs/014-safe-lifecycle-recovery/spec.md"
           ]
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#499 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: replacement-host recovery of app data, state, secrets and authentication (hola#646). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -707,8 +1092,22 @@
           "removableBy": "Owner accepts the documented provider-first procedure, or a provider bootstrap path is built.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: replacement-host recovery of app data, state, secrets and authentication (hola#646).",
+          "removableBy": "Owner provides disposable VMs; hola#646 tracks the drill.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "data-loss",
+        "severity": "high",
+        "issues": [
+          "hola#499"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#499 open."
     },
     {
       "id": "12",
@@ -758,6 +1157,19 @@
           "result": "pass",
           "date": "2026-12-15",
           "summary": "apps schema + validators accept minHolaVersion / gatedVersions and reject malformed floors; build-catalog moves floored versions into gatedVersions[] and carries the previous floor-free stable forward in versions[]; generated stable entries identical to the committed catalog.json."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#417 closed. Hermetic only: it proves nothing about a real host."
         }
       ],
       "blockers": [
@@ -779,7 +1191,15 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "security",
+        "severity": "medium",
+        "issues": [
+          "hola#417"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#417 closed."
     },
     {
       "id": "13",
@@ -847,6 +1267,27 @@
           },
           "date": "2026-12-14",
           "summary": "10 harness selftests pass (incl. vm-qualify 72 checks, qualify-report 33 checks, untrusted-golden byte-identical). Dry run: QUALIFIED, exit 0, 27 cases (16 fresh + 11 update). A dry run exercises the harness only and is NOT qualification evidence."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#244 open; hola#543 closed; hola#532 closed; hola#634 closed; hola#635 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-Docker, browser, bootstrap, update and recovery lane. No Docker daemon socket exists here; bin/vm-qualify exits 3 (blocked) naming PROXMOX_API_URL, PROXMOX_NODE, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET and VM_TEMPLATE_ID. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -873,8 +1314,26 @@
           "removableBy": "Owner marks the check required after 10 green runs.",
           "since": "2026-12-14",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-Docker, browser, bootstrap, update and recovery lane. No Docker daemon socket exists here; bin/vm-qualify exits 3 (blocked) naming PROXMOX_API_URL, PROXMOX_NODE, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET and VM_TEMPLATE_ID.",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "security",
+        "severity": "medium",
+        "issues": [
+          "hola#244",
+          "hola#543",
+          "hola#532",
+          "hola#634",
+          "hola#635"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#244 open; hola#543 closed; hola#532 closed; hola#634 closed; hola#635 open."
     },
     {
       "id": "14",
@@ -903,6 +1362,27 @@
             "docs/TAILSCALE_INGRESS.md"
           ],
           "summary": "Tailscale private ingress is labelled Experimental in the web card, CLI help/output and docs; no supported claim is made. validation.md rebuilt: V1-V10, SC-001, SC-009, #596-A/B and P1-P9 each carry environment and exact steps, all NOT RUN."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#593 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: real-tailnet validation V1-V10 (hola#593); the feature stays experimental and outside supported claims. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -911,8 +1391,22 @@
           "removableBy": "Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence: real-tailnet validation V1-V10 (hola#593); the feature stays experimental and outside supported claims.",
+          "removableBy": "Owner provides a tailnet and runs hola#593.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "risk": {
+        "class": "security",
+        "severity": "medium",
+        "issues": [
+          "hola#593"
+        ]
+      },
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#593 open."
     },
     {
       "id": "15",
@@ -942,6 +1436,32 @@
             "specs/011-launch-baseline-qualification/evidence/sc-002-spot-check.md"
           ],
           "summary": "Baseline generated against main ebe5cfb (cli 0.11.0-rc.18) from full git data; SC-002 spot-check of sampled cells against git all matched."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: no anchor issue. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release candidate check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/candidate.json",
+            "docs/release/public-beta/RELEASE_NOTES.md",
+            "docs/release/GO_NO_GO.md"
+          ],
+          "summary": "NOT RUN as qualification: the freeze record docs/release/candidate.json exists and verifies (36 of 36 refs present on 2026-12-15, 34 of 34 catalog digests resolved anonymously) but is NOT frozen: no version chosen, no tag, 7 of 7 artifacts notBuilt. `candidate check` exits 1 with only those reasons."
         }
       ],
       "blockers": [
@@ -950,9 +1470,27 @@
           "removableBy": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.",
           "since": "2026-12-14",
           "open": true
+        },
+        {
+          "what": "No candidate version is chosen, so no tag, build or artifact exists to qualify (candidate record: tagToBe null, 7 notBuilt artifacts).",
+          "removableBy": "Owner chooses the candidate version; the release workflow then builds the artifacts and `candidate freeze --version <x.y.z>` records them.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No QUALIFIED real-host report exists for any candidate: bin/vm-qualify exits 3 (blocked) because the Proxmox variables and template VM are missing.",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No preview authorization exists, so the preview-backed part of the release decision cannot start (task 45).",
+          "removableBy": "Owner authorizes the external preview and its channel.",
+          "since": "2026-12-15",
+          "open": true
         }
       ],
-      "notes": "Candidate proposal awaits an owner decision; nothing here tags, publishes or changes release settings."
+      "notes": "Candidate proposal awaits an owner decision; nothing here tags, publishes or changes release settings. Spec 022 adds the candidate freeze record, release documents and go/no-go report; nothing tags, publishes or announces."
     },
     {
       "id": "16",
@@ -999,6 +1537,27 @@
           "result": "blocked",
           "date": "2026-12-15",
           "summary": "NOT RUN: no VM or Docker daemon in the implementing environment (hola#681)."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#681 open; hola#684 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: live checks owed by spec 016 (clean-host install, LAN-only SSO in a browser, doctor on a broken host, dashboard smoke; hola#681). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -1013,8 +1572,15 @@
           "removableBy": "hola#684",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence for the live checks owed by spec 016 (hola#681).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#681 open; hola#684 open."
     },
     {
       "id": "17",
@@ -1061,6 +1627,27 @@
           "result": "blocked",
           "date": "2026-12-15",
           "summary": "NOT RUN: no host, DNS provider or browser in the implementing environment (hola#681 item 2)."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#452 open; hola#681 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: live checks owed by spec 016 (clean-host install, LAN-only SSO in a browser, doctor on a broken host, dashboard smoke; hola#681). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -1069,8 +1656,15 @@
           "removableBy": "A run of hola#681 item 2",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence for the live checks owed by spec 016 (hola#681).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#452 open; hola#681 open."
     },
     {
       "id": "18",
@@ -1113,6 +1707,19 @@
           "result": "pass",
           "date": "2026-12-15",
           "summary": "#614 install refreshes a stale catalog once before VERSION_NOT_FOUND/APP_NOT_FOUND (and --refresh); #615 `hola refresh [--source]` exists; #616 uninstall/teardown/rollback --restore-data/grants revoke refuse non-interactively without --yes and exit 1 on decline; #617 credentials prints each step, bounds every SSH step and the link wait, says how to resume; #618 logs reads items, explains 'no containers yet' with the last failed job, no spawn in a missing runtime dir, provisioning refusal logged as a deployment event; #619 every job-watching command prints job id, error and next step; #620 a single saved credentials file is used automatically and the hint names saved files, never the token. Redaction fixture (13 planted forms): none survive."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#614 closed; hola#615 closed; hola#616 closed; hola#617 closed; hola#618 closed; hola#619 closed; hola#620 closed; hola#681 open. Hermetic only: it proves nothing about a real host."
         }
       ],
       "blockers": [
@@ -1122,7 +1729,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#614 closed; hola#615 closed; hola#616 closed; hola#617 closed; hola#618 closed; hola#619 closed; hola#620 closed; hola#681 open."
     },
     {
       "id": "19",
@@ -1168,6 +1776,19 @@
           "result": "blocked",
           "date": "2026-12-15",
           "summary": "NOT RUN: no browser against a real host (hola#681 item 4)."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#682 open; hola#673 open; hola#681 open. Hermetic only: it proves nothing about a real host."
         }
       ],
       "blockers": [
@@ -1183,7 +1804,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#682 open; hola#673 open; hola#681 open."
     },
     {
       "id": "20",
@@ -1221,6 +1843,19 @@
           "result": "pass",
           "date": "2026-12-15",
           "summary": "Hermetic: ${HOLA_APP_HOST} stays literal in the draft and resolves to the renamed/second instance host (budget.<base>, vault-family.<base>) in compose, .env and OIDC redirect URIs; preflight with {name, allowMultiple} checks the derived subdomain and the single-instance guard; wizard preview and CLI Host: line."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#624 closed; hola#453 closed; apps#148 closed. Hermetic only: it proves nothing about a real host."
         }
       ],
       "blockers": [
@@ -1230,7 +1865,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#624 closed; hola#453 closed; apps#148 closed."
     },
     {
       "id": "21",
@@ -1268,6 +1904,19 @@
           "result": "pass",
           "date": "2026-12-15",
           "summary": "Partial: SSO coverage (native-oidc, forward-auth, native-ldap, none) and access recovery documented; diagnostics report an auth-branding check when a branding status is supplied. Authentik login branding itself (ensureBrand) NOT implemented."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#408 open. Hermetic only: it proves nothing about a real host."
         }
       ],
       "blockers": [
@@ -1277,7 +1926,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#408 open."
     },
     {
       "id": "22",
@@ -1321,6 +1971,27 @@
           "result": "blocked",
           "date": "2026-12-15",
           "summary": "NOT RUN: no host or Docker daemon (hola#681 item 3)."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#681 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: live checks owed by spec 016 (clean-host install, LAN-only SSO in a browser, doctor on a broken host, dashboard smoke; hola#681). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -1329,8 +2000,15 @@
           "removableBy": "A run of hola#681 item 3",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence for the live checks owed by spec 016 (hola#681).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#681 open."
     },
     {
       "id": "23",
@@ -1367,6 +2045,19 @@
           "result": "pass",
           "date": "2026-12-15",
           "summary": "Partial: Dashboard 'Operations checks' consolidates failed jobs (24 h), deployments in error, certificate expiry, auth and catalog from measured diagnostics; never fetched automatically; Unknown when not measurable. Backup coverage and update availability are NOT yet in it (hola#683)."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#683 open; hola#681 open. Hermetic only: it proves nothing about a real host."
         }
       ],
       "blockers": [
@@ -1382,7 +2073,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#683 open; hola#681 open."
     },
     {
       "id": "24",
@@ -1428,6 +2120,27 @@
           "result": "blocked",
           "date": "2026-12-15",
           "summary": "NOT RUN: no Docker daemon (hola#681 item 5)."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#546 closed; hola#603 closed; hola#681 open. Hermetic only: it proves nothing about a real host."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: live checks owed by spec 016 (clean-host install, LAN-only SSO in a browser, doctor on a broken host, dashboard smoke; hola#681). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
         }
       ],
       "blockers": [
@@ -1436,8 +2149,15 @@
           "removableBy": "A run of hola#681 item 5",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "No real-host evidence for the live checks owed by spec 016 (hola#681).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#546 closed; hola#603 closed; hola#681 open."
     },
     {
       "id": "25",
@@ -1460,6 +2180,19 @@
           "result": "pass",
           "date": "2026-12-15",
           "summary": "Hermetic: a largeUploads host gets a TLS-passthrough TCP router (HostSNI, PROXY v2) to the loopback uploads entrypoint and HTTP routers on websecure+uploads; held hosts and lane-off servers get nothing; both compose files bind uploads to 127.0.0.1:8443 with readTimeout 3600s and leave the public entrypoints' timeouts unchanged."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "counts": {
+            "pass": 3664,
+            "fail": 0,
+            "skip": 6
+          },
+          "summary": "Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#623 open. Hermetic only: it proves nothing about a real host."
         }
       ],
       "blockers": [
@@ -1475,7 +2208,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#623 open."
     },
     {
       "id": "26",
@@ -1542,6 +2276,14 @@
             "https://github.com/try-hola/hola/commit/c313599"
           ],
           "summary": "Hola gate green on branch 017-catalog-qualification: server 2306 pass / 0 fail, web 447 passed, cli 484 passed + 6 skipped, release 70 pass / 0 fail; build ok; 13 bin selftests ok (incl. bin/lib/qualification-row.selftest.sh); bun audit: no vulnerabilities. Spec 017 tests: catalog-qualification.test.ts (11), CLI qualification suffix (2), QualificationBadge (5) + Catalog page qualification (1)."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release candidate verify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: catalog qualification on a disposable host. 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api). Qualification sweeps are tracked in apps#254 and apps#255."
         }
       ],
       "blockers": [
@@ -1566,6 +2308,12 @@
         {
           "what": "try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge",
           "removableBy": "Review and merge both PRs (hola first, then apps)",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No catalog entry has been qualified on a disposable host; levels rest on registry checks only (apps#254, apps#255).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
           "since": "2026-12-15",
           "open": true
         }
@@ -1621,6 +2369,14 @@
             "https://github.com/try-hola/apps/commit/58d07d6"
           ],
           "summary": "try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release candidate verify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: catalog qualification on a disposable host. 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api). Qualification sweeps are tracked in apps#254 and apps#255."
         }
       ],
       "blockers": [
@@ -1633,6 +2389,12 @@
         {
           "what": "No app has reached Verified yet, so the Verified path is exercised only by validator selftest and unit tests, not by a real record",
           "removableBy": "First real qualifying run (apps#254, hola#679)",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No catalog entry has been qualified on a disposable host; levels rest on registry checks only (apps#254, apps#255).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
           "since": "2026-12-15",
           "open": true
         }
@@ -1669,6 +2431,14 @@
             "https://github.com/try-hola/apps/commit/58d07d6"
           ],
           "summary": "try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release candidate verify",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: catalog qualification on a disposable host. 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api). Qualification sweeps are tracked in apps#254 and apps#255."
         }
       ],
       "blockers": [
@@ -1687,6 +2457,12 @@
         {
           "what": "try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge",
           "removableBy": "Review and merge both PRs (hola first, then apps)",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No catalog entry has been qualified on a disposable host; levels rest on registry checks only (apps#254, apps#255).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
           "since": "2026-12-15",
           "open": true
         }
@@ -1775,7 +2551,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Apps-repository governance settings are read in docs/release/governance.json; unresolved settings remain open blockers (see task 38)."
     },
     {
       "id": "30",
@@ -1845,7 +2622,7 @@
           "open": true
         }
       ],
-      "notes": "Spec 017 US5/US6. Contributor quickstart, manifest reference, review checklist, release policy and hello-hola sample in try-hola/apps, kept in step by bin/check-docs.mjs in CI. Anchors apps#25/27/28/33/34 reconciled: shipped in apps PR #35 but kept open pending per-app evidence; no issue closed."
+      "notes": "Spec 017 US5/US6. Contributor quickstart, manifest reference, review checklist, release policy and hello-hola sample in try-hola/apps, kept in step by bin/check-docs.mjs in CI. Anchors apps#25/27/28/33/34 reconciled: shipped in apps PR #35 but kept open pending per-app evidence; no issue closed. Anchors re-read with gh api on 2026-12-15: apps#25 closed; apps#27 closed; apps#28 closed; apps#33 closed; apps#34 closed."
     },
     {
       "id": "31",
@@ -1878,6 +2655,14 @@
             "docs/adr/0008-app-network-isolation.md"
           ],
           "summary": "Stale public claims corrected in place (README roadmap/SSO/backup/install path/CLI entry link; ARCHITECTURE SSO and session cookie; OPERATIONS three-way backup distinction and from-source install note); dated status notes on the PRD and ADRs 0001, 0002, 0005, 0007, 0008 without rewriting history; all eight ADR statuses reviewed. Docs check: 22 documents, 0 issues."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install."
         }
       ],
       "blockers": [
@@ -1893,7 +2678,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Spec 022 adds the public-beta draft documents; website, release, README, catalog and announcement cannot be compared until the website exists (task 41)."
     },
     {
       "id": "32",
@@ -1923,6 +2709,14 @@
             "README.md"
           ],
           "summary": "docs/quickstart.md (91 lines) is linked from the top of the README and defers to docs/GETTING_STARTED.md for requirement numbers; every hola command it names is registered in the CLI and every link resolves. Written from code and docs, not from a fresh-user run."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install."
         }
       ],
       "blockers": [
@@ -1938,7 +2732,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#692 open; hola#695 open."
     },
     {
       "id": "33",
@@ -1965,6 +2760,14 @@
             "docs/GETTING_STARTED.md"
           ],
           "summary": "Host matrix separates tested (Ubuntu 24.04 amd64 disposable Proxmox VM, private test CA, pre-batch) from expected-untested (other distributions, arm64 hosts, Let's Encrypt HTTP-01/DNS-01) and not supported; memory/disk/port figures are linked to spec 016's GETTING_STARTED requirements, not restated."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install."
         }
       ],
       "blockers": [
@@ -2002,6 +2805,14 @@
             "docs/operator-handbook.md"
           ],
           "summary": "Operator handbook covers install, update, backup (three-way distinction), restore, migrate, credential rotation, uninstall and troubleshoot, linking the authoritative OPERATIONS/DISASTER_RECOVERY sections and marking each unverified procedure."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install."
         }
       ],
       "blockers": [
@@ -2017,7 +2828,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#693 open."
     },
     {
       "id": "35",
@@ -2044,6 +2856,14 @@
             "SECURITY.md"
           ],
           "summary": "Security model: trusted operator and host, Docker socket as root, app isolation, consented grants, contracts, signature trust policy, release verification, session and CSRF controls, each cited to code or tests, with ten residual risks."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install."
         }
       ],
       "blockers": [
@@ -2085,6 +2905,14 @@
             "docs/extending.md"
           ],
           "summary": "Extension guide: OCI bundles and manifests (pointing at the apps contributor docs), custom catalog sources and registry allowlists, signature trust for custom sources, server-defined capability contracts, CLI/API/SDK (SDK is a private workspace package), and only the per-app MCP endpoints that exist; platform MCP aggregation stated as a draft with no implementation."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install."
         }
       ],
       "blockers": [
@@ -2122,6 +2950,14 @@
             "SUPPORT.md"
           ],
           "summary": "Release, prerelease, support window, security maintenance and breaking-change policy written with current practice separated from proposed defaults (latest stable + latest prerelease supported, security fixes on latest stable, 90-day disclosure); CHANGELOG.md with an Unreleased section for specs 011-018, the 0.11.0 prereleases and 0.10.0."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install."
         }
       ],
       "blockers": [
@@ -2193,6 +3029,17 @@
             "hola#375"
           ],
           "summary": "Contributor evidence (prompt 08): three new controls (issue-templates, org-2fa, support-policy), the Hangar 32-check mapping and an owner settings checklist (also posted on #375). try-hola/apps actions-pinned now reads present (apps#253), so that open blocker can be closed by the task owner. Spec 018 adds hola CODE_OF_CONDUCT/SUPPORT and apps SECURITY/CoC/SUPPORT/CODEOWNERS/templates in its PRs; they read absent until merged. Hangar run still not performed."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "(read) docs/release/governance.json",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "skip",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/governance.json"
+          ],
+          "summary": "Governance settings read from the committed docs/release/governance.json; not re-run here because the check rewrites it and needs admin access (HTTP 403 for several controls)."
         }
       ],
       "blockers": [
@@ -2340,7 +3187,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#375 open."
     },
     {
       "id": "39",
@@ -2368,6 +3216,14 @@
             "hola#694"
           ],
           "summary": "Public-content audit run on 2026-12-15: 4 findings, reported privately to the owner (details are deliberately not recorded in the repository). Nothing was rotated, redacted from history or deleted."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "summary": "docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install."
         }
       ],
       "blockers": [
@@ -2383,7 +3239,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#694 open."
     },
     {
       "id": "40",
@@ -2414,6 +3271,28 @@
           "result": "pass",
           "date": "2026-12-15",
           "summary": "The announcement and the introduction (private drafts, not in the repository) cite only registered claims, quote current ledger statuses and pass the sanitization rules. The September announcement is superseded by them."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release launch claims check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/launch/claims.json"
+          ],
+          "summary": "Launch claims registry checked: 58 claims, 0 issues; `launch sanitize docs/release docs/launch docs/community`: 0 findings. Spec 019 work. No announcement copy is committed."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "notion create private draft",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "https://app.notion.com/p/438acfdc54e881a99948c01adb396182"
+          ],
+          "summary": "Private Notion staging draft created (announcement); owner review pending; no copy is committed to the repository."
         }
       ],
       "blockers": [
@@ -2426,6 +3305,12 @@
         {
           "what": "The owner has not reviewed or approved the announcement and introduction drafts.",
           "removableBy": "Owner review of the private drafts; re-run the drafts validation on the day they are published.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Owner review of the private Notion draft (announcement) is outstanding.",
+          "removableBy": "Owner reviews and approves or rejects the private draft.",
           "since": "2026-12-15",
           "open": true
         }
@@ -2445,7 +3330,14 @@
         "G11"
       ],
       "evidence": [],
-      "blockers": [],
+      "blockers": [
+        {
+          "what": "Public website deferred by the owner to the get2know.io redesign (prompt 09); website, release, README, catalog and announcement cannot be compared until it exists (tracked in hola#719).",
+          "removableBy": "Owner delivers the get2know.io redesign (prompt 09) so the website exists.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
       "notes": "Split to prompt 09 (website). Prompt 09a (spec 019) covers tasks 40, 42, 43 and 44 and writes no site code. Launch material refers to the landing page only through the HOLA_LANDING_URL placeholder, defined once in docs/launch/claims.json with no value until this task decides the site and its host."
     },
     {
@@ -2498,6 +3390,17 @@
           "result": "pass",
           "date": "2026-12-15",
           "summary": "Text architecture diagram docs/architecture-diagram.md: every node has a legend row whose term appears in docs/ARCHITECTURE.md, and ARCHITECTURE.md links it."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release launch claims check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/launch/claims.json"
+          ],
+          "summary": "Launch claims registry checked: 58 claims, 0 issues; `launch sanitize docs/release docs/launch docs/community`: 0 findings. Spec 019 work. No announcement copy is committed."
         }
       ],
       "blockers": [
@@ -2519,7 +3422,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#698 open."
     },
     {
       "id": "43",
@@ -2545,6 +3449,28 @@
             "hola#593"
           ],
           "summary": "Six article drafts (introduction, one front door, capability contracts, upgrades, agents and private MCP, packaging) and a six-part series plan, kept private: every claim identifier is registered and not cut, each claims table matches its text and the current ledger, no unlisted hosts, no sanitization findings. The agents and private MCP part is marked contingent on the real-tailnet validation."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release launch claims check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/launch/claims.json"
+          ],
+          "summary": "Launch claims registry checked: 58 claims, 0 issues; `launch sanitize docs/release docs/launch docs/community`: 0 findings. Spec 019 work. No announcement copy is committed."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "notion create private draft",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "https://app.notion.com/p/438acfdc54e881f68135e711eec6b6c1"
+          ],
+          "summary": "Private Notion staging draft created (community post); owner review pending; no copy is committed to the repository."
         }
       ],
       "blockers": [
@@ -2559,8 +3485,15 @@
           "removableBy": "Gate G02 passes, hola#652 ships a signed release, and the owner approves each draft after re-running the drafts validation.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "Owner review of the private Notion draft (community post) is outstanding.",
+          "removableBy": "Owner reviews and approves or rejects the private draft.",
+          "since": "2026-12-15",
+          "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#593 open."
     },
     {
       "id": "44",
@@ -2597,6 +3530,17 @@
             "hola#699"
           ],
           "summary": "Discussions is enabled on try-hola/hola. The categories themselves could not be listed or created (no GraphQL access and no settings access from this environment)."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release launch claims check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/launch/claims.json"
+          ],
+          "summary": "Launch claims registry checked: 58 claims, 0 issues; `launch sanitize docs/release docs/launch docs/community`: 0 findings. Spec 019 work. No announcement copy is committed."
         }
       ],
       "blockers": [
@@ -2612,7 +3556,8 @@
           "since": "2026-12-15",
           "open": true
         }
-      ]
+      ],
+      "notes": "Anchors re-read with gh api on 2026-12-15: hola#375 open; hola#699 open."
     },
     {
       "id": "45",
@@ -2620,7 +3565,7 @@
       "group": "marketing-community",
       "priority": "P1",
       "owner": "TBD",
-      "status": "Not started",
+      "status": "In progress",
       "owningPrompt": "10",
       "contributingPrompts": [],
       "anchors": [],
@@ -2628,23 +3573,100 @@
         "G01",
         "G10"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release preview check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/preview/outcomes.json",
+            "docs/release/preview/README.md"
+          ],
+          "summary": "Preview kit (docs/release/preview/{README,CONSENT,OBSERVATION,FEEDBACK}.md) and the anonymous outcome record exist and validate; the record is empty. This proves the process documents, not any preview run."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release preview check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "NOT RUN: the external preview. No authorization, no participants and no frozen candidate exist, so no outcome can be recorded."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "notion create private draft",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "https://app.notion.com/p/438acfdc54e881ab9427f64f89abcfba"
+          ],
+          "summary": "Private Notion staging draft created (invitation); owner review pending; no copy is committed to the repository."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "The owner has not authorized an external preview or its recruitment channel; nothing in the repository contacts anyone.",
+          "removableBy": "Owner authorizes recruitment of about five to ten participants and the approved channel (docs/release/preview/README.md).",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "The preview needs a frozen, qualified candidate to run against, and none exists (task 15). Running the preview is tracked in hola#718.",
+          "removableBy": "Owner chooses the candidate and the real-host qualification report is committed.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Owner review of the private Notion draft (invitation) is outstanding.",
+          "removableBy": "Owner reviews and approves or rejects the private draft.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     }
   ],
   "gates": [
     {
       "id": "G01",
       "title": "An unfamiliar user installs Hola from public instructions and opens their first app without help.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "16",
         "17",
         "32",
         "45"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/quickstart.md",
+            "docs/release/preview/README.md"
+          ],
+          "summary": "Not verified. NOT RUN: no unfamiliar user has installed Hola from public instructions (task 32 independent run hola#692; preview task 45)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "The installer refuses every published release until the first signed release exists (hola#695), and the README installs from main rather than a pinned tag (finding recorded in spec 022 research R8; pinning is a post-approval release-order step, hola#717).",
+          "removableBy": "Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No independent fresh-user run of the quickstart (hola#692) and no external preview (hola#718).",
+          "removableBy": "Owner authorizes an independent run and the preview.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "G02",
@@ -2662,6 +3684,17 @@
           "result": "blocked",
           "date": "2026-12-14",
           "summary": "Not verified. Mirrors the open blockers of task(s) 13, 15."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "bin/vm-qualify --candidate cli-v0.11.0-rc.18",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/candidate.json"
+          ],
+          "summary": "Not verified. NOT RUN: no real-host qualification report; bin/vm-qualify exits 3 (blocked): PROXMOX_API_URL, PROXMOX_NODE, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET and VM_TEMPLATE_ID are missing. No Docker daemon socket, Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy here. No report is committed."
         }
       ],
       "blockers": [
@@ -2694,13 +3727,19 @@
           "removableBy": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.",
           "since": "2026-12-14",
           "open": true
+        },
+        {
+          "what": "No candidate version, tag or built artifacts exist, so there is nothing for a real-host run to qualify (docs/release/candidate.json).",
+          "removableBy": "Owner chooses the candidate version.",
+          "since": "2026-12-15",
+          "open": true
         }
       ]
     },
     {
       "id": "G03",
       "title": "No unresolved critical/high-impact security or data-loss issues in supported configurations.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "01",
         "02",
@@ -2711,102 +3750,345 @@
         "08",
         "10"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/security/september-findings.md"
+          ],
+          "summary": "Not verified. Hermetic regression of F01-F16 passes (docs/security/september-findings.md); every real-host column is NOT RUN (hola#691)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656).",
+          "removableBy": "Owner provides the infrastructure; the findings are re-run on the candidate.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "apps#45",
+          "hola#284",
+          "hola#413",
+          "hola#438",
+          "hola#478",
+          "hola#480",
+          "hola#500",
+          "hola#522",
+          "hola#525",
+          "hola#531",
+          "hola#534",
+          "hola#535",
+          "hola#536",
+          "hola#538",
+          "hola#539",
+          "hola#540",
+          "hola#549",
+          "hola#551",
+          "hola#552",
+          "hola#562",
+          "hola#573",
+          "hola#691"
+        ]
+      }
     },
     {
       "id": "G04",
       "title": "App/control-plane boundaries and privilege grants validated with positive and negative tests.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "01",
         "02",
         "03"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "Not verified. NOT RUN: positive and negative isolation and grant tests on a real host (tasks 01-03)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Real-host positive and negative boundary tests have not run; a candidate fingerprint does not exist to bind them to.",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "hola#480",
+          "hola#500",
+          "hola#522",
+          "hola#531"
+        ]
+      }
     },
     {
       "id": "G05",
       "title": "Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "05",
         "29"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/artifact-trust.json",
+            "docs/release/ARTIFACT_TRUST.md"
+          ],
+          "summary": "Not verified. NOT RUN: signature and provenance verification against produced artifacts. No signed release exists; a read-only anonymous probe finds the catalog bundles pullable but unsigned (docs/release/artifact-trust.json)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "First signed release, apps signing backfill and verification against produced artifacts (hola#652, hola#527).",
+          "removableBy": "Owner publishes the first signed release and runs the apps backfill.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "risk": {
+        "class": "security",
+        "severity": "high",
+        "issues": [
+          "hola#527",
+          "hola#528",
+          "hola#551",
+          "hola#552"
+        ]
+      }
     },
     {
       "id": "G06",
       "title": "Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "11"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/DISASTER_RECOVERY.md"
+          ],
+          "summary": "Not verified. NOT RUN: replacement-host disaster recovery drill (docs/DISASTER_RECOVERY.md section 8; hola#646)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "The replacement-host recovery drill has not been run on disposable VMs (hola#646); restoring a restore provider from its own captures is circular (hola#499).",
+          "removableBy": "Owner provides disposable VMs and runs the drill.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "risk": {
+        "class": "data-loss",
+        "severity": "high",
+        "issues": [
+          "hola#499"
+        ]
+      }
     },
     {
       "id": "G07",
       "title": "Each advertised catalog entry meets published qualification status with dated evidence.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "26",
         "27",
         "28"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/candidate.json"
+          ],
+          "summary": "Not verified. NOT RUN: 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Catalog qualification evidence is registry-only; no disposable-host run exists (apps#254, apps#255, hola#679).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "G08",
       "title": "Authentication, upgrades, rollback and uninstall work as documented, including interruption/failure.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "07",
         "09",
         "12",
         "21"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "summary": "Not verified. NOT RUN: real-host authentication, upgrade, rollback and uninstall including interruption and host restart (tasks 07, 09, 12, 21)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Real-host upgrade, rollback, interruption and host-restart behaviour is unproven; the harness has no reboot case (hola#716); the Authentik login branding is open (hola#408).",
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ],
+      "risk": {
+        "class": "data-loss",
+        "severity": "high",
+        "issues": [
+          "apps#134",
+          "apps#45",
+          "hola#284",
+          "hola#417",
+          "hola#542",
+          "hola#562"
+        ]
+      }
     },
     {
       "id": "G09",
       "title": "Experimental/unsupported features and known limitations are clearly identified.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "14",
         "27",
         "31",
         "33"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "bun run --cwd packages/release docs check",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "pass",
+          "date": "2026-12-15",
+          "links": [
+            "docs/host-support.md",
+            "docs/release/public-beta/RELEASE_NOTES.md"
+          ],
+          "summary": "Partial. docs check over 35 documents: 0 issues; Tailscale is labelled experimental everywhere and the host matrix separates tested from expected hosts (docs/host-support.md). Real-tailnet validation is NOT RUN (hola#593)."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Real-tailnet validation is NOT RUN (hola#593) and the host matrix has no row tested on the candidate.",
+          "removableBy": "Owner provides a tailnet and a qualified candidate.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "G10",
       "title": "External preview users have successfully installed and operated Hola; critical feedback resolved and retested.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "45"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/preview/README.md",
+            "docs/release/preview/outcomes.json"
+          ],
+          "summary": "Not verified. NOT RUN: the external preview. No authorization, participants or candidate exist; the preview kit and outcome record are in place."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "No preview authorization and no qualified candidate (tasks 15 and 45; hola#718).",
+          "removableBy": "Owner authorizes the preview and chooses the candidate.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "G11",
       "title": "Website, release, README, catalog and announcement describe the same qualified product.",
-      "status": "Not started",
+      "status": "In progress",
       "tasks": [
         "31",
         "40",
         "41",
         "42"
       ],
-      "evidence": [],
-      "blockers": []
+      "evidence": [
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "https://app.notion.com/p/438acfdc54e881a99948c01adb396182",
+            "https://app.notion.com/p/438acfdc54e881ab9427f64f89abcfba",
+            "https://app.notion.com/p/438acfdc54e881f68135e711eec6b6c1"
+          ],
+          "summary": "Not verified. The website does not exist. Private Notion staging drafts (announcement, invitation, community post) await owner review; no announcement copy is in the repository."
+        }
+      ],
+      "blockers": [
+        {
+          "what": "Public website deferred by the owner to the get2know.io redesign (prompt 09); website, release, README, catalog and announcement cannot be compared until it exists (hola#719).",
+          "removableBy": "Owner delivers the get2know.io redesign (prompt 09) so the website exists.",
+          "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "Owner review of the private Notion drafts (announcement, preview invitation, community post) is outstanding.",
+          "removableBy": "Owner reviews the private drafts.",
+          "since": "2026-12-15",
+          "open": true
+        }
+      ]
     },
     {
       "id": "G12",
@@ -2830,6 +4112,17 @@
           "result": "blocked",
           "date": "2026-12-14",
           "summary": "Not verified. Mirrors the open blockers of task(s) 38."
+        },
+        {
+          "ref": "3fddb4e",
+          "command": "see ledger tasks",
+          "environment": "devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-15",
+          "links": [
+            "docs/release/governance.json"
+          ],
+          "summary": "Partial. Documents, governance read and community policies exist; settings-level items remain open blockers (private vulnerability reporting, required reviews, Discussions categories hola#699)."
         }
       ],
       "blockers": [

@@ -1,0 +1,340 @@
+# Go/no-go report
+
+> Generated from the committed release records by `bun run --cwd packages/release decision render`; do not edit. The decision is computed, never chosen: this report grants nothing and nothing here tags, publishes or announces.
+
+## Decision: NO-GO
+
+**Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
+
+Approval on record: absent. Input fingerprint: `5829f3f1ded189267d9db2f95b7d7d21f63d34b78c724c40fff492e8d7c1ea1b`.
+
+## Why
+
+| Gate | Rule | Reason |
+| --- | --- | --- |
+| - | approval-absent | the owner has not recorded an approval |
+| - | candidate-not-frozen | the candidate is not frozen: 8 problem(s), see candidate.problems |
+| - | no-qualified-report | no real-host qualification report is committed |
+| - | preview-not-authorized | the owner has not authorized an external preview |
+| G01 | gate-not-verified | G01 is In progress with 2 open blocker(s) |
+| G02 | gate-missing-candidate-evidence | G02 has no passing evidence carrying the current candidate fingerprint |
+| G02 | gate-not-verified | G02 is In progress with 6 open blocker(s) |
+| G03 | gate-not-verified | G03 is In progress with 1 open blocker(s) |
+| G04 | gate-missing-candidate-evidence | G04 has no passing evidence carrying the current candidate fingerprint |
+| G04 | gate-not-verified | G04 is In progress with 1 open blocker(s) |
+| G05 | gate-missing-candidate-evidence | G05 has no passing evidence carrying the current candidate fingerprint |
+| G05 | gate-not-verified | G05 is In progress with 1 open blocker(s) |
+| G06 | gate-missing-candidate-evidence | G06 has no passing evidence carrying the current candidate fingerprint |
+| G06 | gate-not-verified | G06 is In progress with 1 open blocker(s) |
+| G07 | gate-missing-candidate-evidence | G07 has no passing evidence carrying the current candidate fingerprint |
+| G07 | gate-not-verified | G07 is In progress with 1 open blocker(s) |
+| G08 | gate-missing-candidate-evidence | G08 has no passing evidence carrying the current candidate fingerprint |
+| G08 | gate-not-verified | G08 is In progress with 1 open blocker(s) |
+| G09 | gate-not-verified | G09 is In progress with 1 open blocker(s) |
+| G10 | gate-missing-candidate-evidence | G10 has no passing evidence carrying the current candidate fingerprint |
+| G10 | gate-not-verified | G10 is In progress with 1 open blocker(s) |
+| G11 | gate-not-verified | G11 is In progress with 2 open blocker(s) |
+| G12 | gate-not-verified | G12 is In progress with 19 open blocker(s) |
+
+## Candidate
+
+| Field | Value |
+| --- | --- |
+| Version | not chosen |
+| Tag to be created | none |
+| Platform commit | `3fddb4eae17da7987ba62e069b62c9d3de0b6e21` |
+| Catalog commit | `08949990ea68e16e620d9189185183aff62ad862` |
+| Fingerprint | `9e4dc47341e6f23c510e7638916ddeaf2f25a5036553f5892a1208804b0031a0` |
+| Frozen | no |
+
+Not frozen because:
+
+- tagToBe is null: candidate version not chosen by the owner
+- 7 artifact(s) notBuilt: no release has been built from this commit
+
+## Gates
+
+| Gate | Title | Status | Passed | Candidate-bound | Counting evidence | Open blockers | Open tasks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| G01 | An unfamiliar user installs Hola from public instructions and opens their first app without help. | In progress | no | no | 0/1 | 2 | 16, 17, 32, 45 |
+| G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | no | yes | 0/2 | 6 | 13, 15 |
+| G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | no | no | 0/1 | 1 | 01, 02, 03, 04, 06, 07, 08, 10 |
+| G04 | App/control-plane boundaries and privilege grants validated with positive and negative tests. | In progress | no | yes | 0/1 | 1 | 01, 02, 03 |
+| G05 | Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy. | In progress | no | yes | 0/1 | 1 | 05, 29 |
+| G06 | Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling. | In progress | no | yes | 0/1 | 1 | 11 |
+| G07 | Each advertised catalog entry meets published qualification status with dated evidence. | In progress | no | yes | 0/1 | 1 | 26, 27, 28 |
+| G08 | Authentication, upgrades, rollback and uninstall work as documented, including interruption/failure. | In progress | no | yes | 0/1 | 1 | 07, 09, 12, 21 |
+| G09 | Experimental/unsupported features and known limitations are clearly identified. | In progress | no | no | 1/1 | 1 | 14, 27, 31, 33 |
+| G10 | External preview users have successfully installed and operated Hola; critical feedback resolved and retested. | In progress | no | yes | 0/1 | 1 | 45 |
+| G11 | Website, release, README, catalog and announcement describe the same qualified product. | In progress | no | no | 0/1 | 2 | 31, 40, 41, 42 |
+| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | no | no | 0/2 | 19 | 30, 34, 35, 36, 37, 38, 39, 44 |
+
+### G01 open blockers
+
+- No independent fresh-user run of the quickstart (hola#692) and no external preview (hola#718). Removable by: Owner authorizes an independent run and the preview.
+- The installer refuses every published release until the first signed release exists (hola#695), and the README installs from main rather than a pinned tag (finding recorded in spec 022 research R8; pinning is a post-approval release-order step, hola#717). Removable by: Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install.
+
+### G02 open blockers
+
+- No candidate version, tag or built artifacts exist, so there is nothing for a real-host run to qualify (docs/release/candidate.json). Removable by: Owner chooses the candidate version.
+- Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision. Removable by: Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
+- `integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action). Removable by: Owner marks the check required after 10 green runs.
+- No Proxmox endpoint or self-hosted runner: no real `bin/vm-qualify` run exists, so there is no real-host bootstrap, update or recovery evidence. Removable by: Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.
+- No Docker daemon in the authoring environment: `bun run test:integration` was not run here. Integration remains unverified until CI runs it. Removable by: The first CI run of integration.yml on the PR for this branch (green, with a Docker daemon).
+- The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634). Removable by: hola#634 resolved.
+
+### G03 open blockers
+
+- Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656). Removable by: Owner provides the infrastructure; the findings are re-run on the candidate.
+
+### G04 open blockers
+
+- Real-host positive and negative boundary tests have not run; a candidate fingerprint does not exist to bind them to. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
+
+### G05 open blockers
+
+- First signed release, apps signing backfill and verification against produced artifacts (hola#652, hola#527). Removable by: Owner publishes the first signed release and runs the apps backfill.
+
+### G06 open blockers
+
+- The replacement-host recovery drill has not been run on disposable VMs (hola#646); restoring a restore provider from its own captures is circular (hola#499). Removable by: Owner provides disposable VMs and runs the drill.
+
+### G07 open blockers
+
+- Catalog qualification evidence is registry-only; no disposable-host run exists (apps#254, apps#255, hola#679). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
+
+### G08 open blockers
+
+- Real-host upgrade, rollback, interruption and host-restart behaviour is unproven; the harness has no reboot case (hola#716); the Authentik login branding is open (hola#408). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
+
+### G09 open blockers
+
+- Real-tailnet validation is NOT RUN (hola#593) and the host matrix has no row tested on the candidate. Removable by: Owner provides a tailnet and a qualified candidate.
+
+### G10 open blockers
+
+- No preview authorization and no qualified candidate (tasks 15 and 45; hola#718). Removable by: Owner authorizes the preview and chooses the candidate.
+
+### G11 open blockers
+
+- Public website deferred by the owner to the get2know.io redesign (prompt 09); website, release, README, catalog and announcement cannot be compared until it exists (hola#719). Removable by: Owner delivers the get2know.io redesign (prompt 09) so the website exists.
+- Owner review of the private Notion drafts (announcement, preview invitation, community post) is outstanding. Removable by: Owner reviews the private drafts.
+
+### G12 open blockers
+
+- try-hola/apps: secret-scanning is absent (disabled). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).
+- try-hola/apps: push-protection is absent (disabled). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).
+- try-hola/apps: branch-protection is absent (HTTP 404 (not configured)). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).
+- try-hola/apps: force-push-blocked is absent (HTTP 404 (not configured)). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).
+- try-hola/apps: required-checks is absent (HTTP 404 (not configured)). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).
+- try-hola/apps: required-reviews is absent (HTTP 404 (not configured)). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).
+- try-hola/apps: code-of-conduct is absent (files.code_of_conduct is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).
+- try-hola/apps: contributing is absent (files.contributing is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).
+- try-hola/apps: codeowners is absent (no CODEOWNERS file). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).
+- try-hola/apps: security-policy is absent (no SECURITY.md). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).
+- try-hola/apps: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).
+- try-hola/hola: required-reviews is absent (required_approving_review_count: 0). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
+- try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).
+- try-hola/hola: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
+- Hangar governance run not performed: the Hangar tooling is not available to this environment. Removable by: Owner runs the Hangar governance checks across both repositories and records the result.
+- try-hola/apps: hangar-run is unverifiable (not performed by this check). Removable by: Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
+- try-hola/hola: hangar-run is unverifiable (not performed by this check). Removable by: Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
+- try-hola/apps: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.
+- try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
+
+## Tasks
+
+| Task | Priority | Status | Risk | Anchors | Evidence | Open blockers |
+| --- | --- | --- | --- | --- | --- | --- |
+| 01 | P0 | In review | security/high | hola#480 | 4 | 5 |
+| 02 | P0 | In review | security/high | hola#522 | 3 | 4 |
+| 03 | P0 | In review | security/high | hola#500, hola#531 | 3 | 3 |
+| 04 | P0 | In review | security/high | hola#438, hola#478, hola#525 | 3 | 6 |
+| 05 | P0 | In progress | security/high | hola#527, hola#528, hola#551, hola#552 | 7 | 5 |
+| 06 | P0 | In review | security/high | hola#534, hola#535, hola#536, hola#549, hola#551, hola#552, hola#691 | 3 | 3 |
+| 07 | P0 | In progress | data-loss/high | apps#45, hola#284, hola#562 | 4 | 4 |
+| 08 | P0 | In progress | data-loss/high | hola#538, hola#539, hola#540 | 4 | 4 |
+| 09 | P0 | In progress | data-loss/high | apps#134, hola#542 | 4 | 3 |
+| 10 | P0 | In progress | data-loss/high | hola#413, hola#573 | 4 | 4 |
+| 11 | P0 | In progress | data-loss/high | hola#499 | 3 | 4 |
+| 12 | P0 | In progress | security/medium | hola#417 | 4 | 3 |
+| 13 | P0 | In progress | security/medium | hola#244, hola#532, hola#543, hola#634, hola#635 | 6 | 5 |
+| 14 | P0 | In progress | security/medium | hola#593 | 3 | 2 |
+| 15 | P0 | In progress | - | - | 3 | 4 |
+| 16 | P1 | In review | - | hola#681, hola#684 | 5 | 3 |
+| 17 | P1 | In review | - | hola#452, hola#681 | 5 | 2 |
+| 18 | P1 | In review | - | hola#614, hola#615, hola#616, hola#617, hola#618, hola#619, hola#620, hola#681 | 3 | 1 |
+| 19 | P1 | In progress | - | hola#673, hola#681, hola#682 | 4 | 2 |
+| 20 | P1 | In progress | - | apps#148, hola#453, hola#624 | 3 | 1 |
+| 21 | P1 | In progress | - | hola#408 | 3 | 1 |
+| 22 | P1 | In review | - | hola#681 | 5 | 2 |
+| 23 | P1 | In progress | - | hola#681, hola#683 | 3 | 2 |
+| 24 | P1 | In review | - | hola#546, hola#603, hola#681 | 5 | 2 |
+| 25 | P1 | In progress | - | hola#623 | 2 | 2 |
+| 26 | P1 | In progress | - | - | 4 | 5 |
+| 27 | P1 | In progress | - | - | 3 | 3 |
+| 28 | P1 | In progress | - | - | 2 | 4 |
+| 29 | P1 | In progress | - | - | 4 | 3 |
+| 30 | P1 | In progress | - | apps#25, apps#27, apps#28, apps#33, apps#34 | 2 | 2 |
+| 31 | P1 | In review | - | - | 2 | 2 |
+| 32 | P1 | In review | - | hola#692, hola#695 | 2 | 2 |
+| 33 | P1 | In review | - | - | 2 | 1 |
+| 34 | P1 | In review | - | hola#693 | 2 | 2 |
+| 35 | P1 | In review | - | - | 2 | 2 |
+| 36 | P1 | In review | - | - | 2 | 1 |
+| 37 | P1 | In review | - | - | 2 | 2 |
+| 38 | P1 | In progress | - | hola#375 | 4 | 24 |
+| 39 | P1 | In review | - | hola#694 | 2 | 2 |
+| 40 | P1 | In review | - | - | 4 | 3 |
+| 41 | P1 | Not started | - | - | 0 | 1 |
+| 42 | P1 | In progress | - | hola#698 | 5 | 3 |
+| 43 | P1 | In review | - | hola#593 | 3 | 3 |
+| 44 | P1 | In review | - | hola#375, hola#699 | 3 | 2 |
+| 45 | P1 | In progress | - | - | 3 | 3 |
+
+## Qualification reports
+
+None committed. No real-host qualification of this candidate exists.
+
+## Catalog
+
+34 bundle(s) in the freeze record; 34 digest(s) resolved; by qualification level: community: 33, experimental: 1; assessed on a real host: 6.
+
+## External preview
+
+Authorized: no. Participants: 0.
+Outcomes: none yet.
+Open critical issues: none.
+
+## Residual risks
+
+| Item | Class | Severity | Status | Issues |
+| --- | --- | --- | --- | --- |
+| task 01 | security | high | In review | hola#480 |
+| task 02 | security | high | In review | hola#522 |
+| task 03 | security | high | In review | hola#500, hola#531 |
+| task 04 | security | high | In review | hola#438, hola#478, hola#525 |
+| task 05 | security | high | In progress | hola#527, hola#528, hola#551, hola#552 |
+| task 06 | security | high | In review | hola#534, hola#535, hola#536, hola#549, hola#551, hola#552, hola#691 |
+| task 07 | data-loss | high | In progress | apps#45, hola#284, hola#562 |
+| task 08 | data-loss | high | In progress | hola#538, hola#539, hola#540 |
+| task 09 | data-loss | high | In progress | apps#134, hola#542 |
+| task 10 | data-loss | high | In progress | hola#413, hola#573 |
+| task 11 | data-loss | high | In progress | hola#499 |
+| task 12 | security | medium | In progress | hola#417 |
+| task 13 | security | medium | In progress | hola#244, hola#532, hola#543, hola#634, hola#635 |
+| task 14 | security | medium | In progress | hola#593 |
+| gate G03 | security | high | In progress | apps#45, hola#284, hola#413, hola#438, hola#478, hola#480, hola#500, hola#522, hola#525, hola#531, hola#534, hola#535, hola#536, hola#538, hola#539, hola#540, hola#549, hola#551, hola#552, hola#562, hola#573, hola#691 |
+| gate G04 | security | high | In progress | hola#480, hola#500, hola#522, hola#531 |
+| gate G05 | security | high | In progress | hola#527, hola#528, hola#551, hola#552 |
+| gate G06 | data-loss | high | In progress | hola#499 |
+| gate G08 | data-loss | high | In progress | apps#134, apps#45, hola#284, hola#417, hola#542, hola#562 |
+
+## Owner actions
+
+- Choose the candidate version and tag
+- Authorize external preview recruitment and the approved channel
+- Approve docs/release/POLICY.md, ADR 0005 and ADR 0008
+- Enable private vulnerability reporting and create the Discussions categories (hola#699)
+- Publish the first signed release and SHA256SUMS (hola#652)
+- Make the integration check required after 10 consecutive green runs on main (hola#635)
+- Resolve the hola#667 residuals (hola#667)
+- Provide the Proxmox, template VM, runner and test CA infrastructure for bin/vm-qualify
+- Review private Notion drafts: announcement, preview invitation, community post
+- Website deferred to the get2know.io redesign (prompt 09)
+- Record the final go/no-go approval in docs/release/approval.json
+- Gate G02 passes, hola#652 ships a signed release, and the owner approves each draft after re-running the drafts validation. (hola#652)
+- Organization owner confirms Settings → Authentication security → Require two-factor authentication, or re-runs the checker with an owner token.
+- Owner accepts the documented provider-first procedure, or a provider bootstrap path is built. (hola#499)
+- Owner applies or rejects specs/018-release-docs-governance/notion-updates.md.
+- Owner approves or amends docs/release/POLICY.md.
+- Owner authorises and runs the disposable fork test described in hola#652 step 2. (hola#652)
+- Owner authorizes an independent run and the preview. (hola#692)
+- Owner authorizes recruitment of about five to ten participants and the approved channel (docs/release/preview/README.md).
+- Owner authorizes the external preview and its channel.
+- Owner authorizes the preview and chooses the candidate. (hola#718)
+- Owner chooses the candidate and the real-host qualification report is committed. (hola#718)
+- Owner chooses the candidate version.
+- Owner chooses the candidate version; the release workflow then builds the artifacts and `candidate freeze --version <x.y.z>` records them.
+- Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013.
+- Owner creates the categories (docs/community/discussions.md, owner steps) and checks each form (hola#699). (hola#699)
+- Owner cuts the first release containing spec 013 and runs the commands in docs/release/ARTIFACT_TRUST.md "Verify by hand" (hola#652). (hola#652)
+- Owner delivers the get2know.io redesign (prompt 09) so the website exists. (hola#719)
+- Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
+- Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1).
+- Owner enables private vulnerability reporting (hola#375, ledger task 38). (hola#375)
+- Owner enables private vulnerability reporting on both repositories.
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).
+- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
+- Owner installs on a qualification VM after the backfill and records the verdicts (hola#652). (hola#652)
+- Owner marks the check required after 10 green runs. (hola#635)
+- Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652). (hola#652)
+- Owner provides a tailnet and a qualified candidate. (hola#593)
+- Owner provides a tailnet and runs hola#593. (hola#593)
+- Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result.
+- Owner provides disposable VMs and runs the drill. (hola#646)
+- Owner provides disposable VMs; hola#646 tracks the drill. (hola#646)
+- Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. (hola#681)
+- Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716. (hola#716)
+- Owner provides the infrastructure above; hola#691 tracks the run. (hola#691)
+- Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.
+- Owner provides the infrastructure; the findings are re-run on the candidate. (hola#691)
+- Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install. (hola#695)
+- Owner publishes the first signed release and runs the apps backfill. (hola#652)
+- Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md
+- Owner ratifies (or records why not) ADRs 0005 and 0008.
+- Owner review of the private drafts; re-run the drafts validation on the day they are published.
+- Owner reviews and approves or rejects the private draft.
+- Owner reviews the private drafts.
+- Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552). (hola#652)
+- Owner runs the Hangar governance checks across both repositories and records the result.
+- Owner triages the private findings referenced by hola#694. (hola#694)
+- Owner verifies Settings -> Actions -> Workflow permissions = read, or re-runs governance check with an admin token.
+- Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
+- Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.
+- Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
+- Owner-provided infrastructure (docs/release/README.md, Owner-provided infrastructure).
+- The owner publishes the first signed release and the apps signing backfill (hola#652). (hola#652)
+- The remaining #413 scope is implemented or explicitly deferred by the owner. (hola#413)
+- Those issues closed or explicitly deferred by the owner (hola#660)
+
+## Approval
+
+State: absent.
+
+Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
+
+Only the owner, or someone on the owner's explicit instruction, writes `docs/release/approval.json`.
+
+## Candidate record
+
+<!-- candidate:begin -->
+
+_Generated from `docs/release/candidate.json` by `decision render`; do not edit._
+
+| Field | Value |
+| --- | --- |
+| Version | not chosen |
+| Tag to be created | none (candidate version not chosen by the owner) |
+| Platform commit | `3fddb4eae17da7987ba62e069b62c9d3de0b6e21` |
+| Catalog commit | `08949990ea68e16e620d9189185183aff62ad862` |
+| Artifacts built | 0 of 7 |
+| Catalog bundles | 34 (digests resolved: 34) |
+| Last verified | 2026-12-15 |
+| Fingerprint | `9e4dc47341e6f23c510e7638916ddeaf2f25a5036553f5892a1208804b0031a0` |
+| Frozen | no |
+
+Not frozen because:
+
+- tagToBe is null: candidate version not chosen by the owner
+- 7 artifact(s) notBuilt: no release has been built from this commit
+
+<!-- candidate:end -->

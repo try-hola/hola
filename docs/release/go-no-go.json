@@ -1,0 +1,1745 @@
+{
+  "approval": {
+    "request": "Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.",
+    "state": "absent"
+  },
+  "candidate": {
+    "catalogCommit": "08949990ea68e16e620d9189185183aff62ad862",
+    "fingerprint": "9e4dc47341e6f23c510e7638916ddeaf2f25a5036553f5892a1208804b0031a0",
+    "frozen": false,
+    "platformCommit": "3fddb4eae17da7987ba62e069b62c9d3de0b6e21",
+    "problems": [
+      "tagToBe is null: candidate version not chosen by the owner",
+      "artifact cli-darwin-arm64 is notBuilt: no release built from this commit",
+      "artifact cli-darwin-x64 is notBuilt: no release built from this commit",
+      "artifact cli-linux-arm64 is notBuilt: no release built from this commit",
+      "artifact cli-linux-x64 is notBuilt: no release built from this commit",
+      "artifact compose-bundle is notBuilt: no release built from this commit",
+      "artifact image-server is notBuilt: no release built from this commit",
+      "artifact image-web is notBuilt: no release built from this commit"
+    ],
+    "tagToBe": null,
+    "version": null
+  },
+  "catalog": {
+    "bundles": 34,
+    "byLevel": {
+      "community": 33,
+      "experimental": 1
+    },
+    "digestsResolved": 34,
+    "hostAssessed": 6
+  },
+  "decision": "NO-GO",
+  "gates": [
+    {
+      "candidateBound": false,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. NOT RUN: no unfamiliar user has installed Hola from public instructions (task 32 independent run hola#692; preview task 45)."
+        }
+      ],
+      "id": "G01",
+      "openBlockers": [
+        {
+          "removableBy": "Owner authorizes an independent run and the preview.",
+          "what": "No independent fresh-user run of the quickstart (hola#692) and no external preview (hola#718)."
+        },
+        {
+          "removableBy": "Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install.",
+          "what": "The installer refuses every published release until the first signed release exists (hola#695), and the README installs from main rather than a pinned tag (finding recorded in spec 022 research R8; pinning is a post-approval release-order step, hola#717)."
+        }
+      ],
+      "openTasks": [
+        "16",
+        "17",
+        "32",
+        "45"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "An unfamiliar user installs Hola from public instructions and opens their first app without help."
+    },
+    {
+      "candidateBound": true,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. NOT RUN: no real-host qualification report; bin/vm-qualify exits 3 (blocked): PROXMOX_API_URL, PROXMOX_NODE, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET and VM_TEMPLATE_ID are missing. No Docker daemon socket, Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy here. No report is committed."
+        },
+        {
+          "counts": false,
+          "date": "2026-12-14",
+          "ref": "d9d22ad",
+          "result": "blocked",
+          "summary": "Not verified. Mirrors the open blockers of task(s) 13, 15."
+        }
+      ],
+      "id": "G02",
+      "openBlockers": [
+        {
+          "removableBy": "Owner chooses the candidate version.",
+          "what": "No candidate version, tag or built artifacts exist, so there is nothing for a real-host run to qualify (docs/release/candidate.json)."
+        },
+        {
+          "removableBy": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.",
+          "what": "Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision."
+        },
+        {
+          "removableBy": "Owner marks the check required after 10 green runs.",
+          "what": "`integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action)."
+        },
+        {
+          "removableBy": "Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.",
+          "what": "No Proxmox endpoint or self-hosted runner: no real `bin/vm-qualify` run exists, so there is no real-host bootstrap, update or recovery evidence."
+        },
+        {
+          "removableBy": "The first CI run of integration.yml on the PR for this branch (green, with a Docker daemon).",
+          "what": "No Docker daemon in the authoring environment: `bun run test:integration` was not run here. Integration remains unverified until CI runs it."
+        },
+        {
+          "removableBy": "hola#634 resolved.",
+          "what": "The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634)."
+        }
+      ],
+      "openTasks": [
+        "13",
+        "15"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned."
+    },
+    {
+      "candidateBound": false,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. Hermetic regression of F01-F16 passes (docs/security/september-findings.md); every real-host column is NOT RUN (hola#691)."
+        }
+      ],
+      "id": "G03",
+      "openBlockers": [
+        {
+          "removableBy": "Owner provides the infrastructure; the findings are re-run on the candidate.",
+          "what": "Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656)."
+        }
+      ],
+      "openTasks": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "06",
+        "07",
+        "08",
+        "10"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "No unresolved critical/high-impact security or data-loss issues in supported configurations."
+    },
+    {
+      "candidateBound": true,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. NOT RUN: positive and negative isolation and grant tests on a real host (tasks 01-03)."
+        }
+      ],
+      "id": "G04",
+      "openBlockers": [
+        {
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "what": "Real-host positive and negative boundary tests have not run; a candidate fingerprint does not exist to bind them to."
+        }
+      ],
+      "openTasks": [
+        "01",
+        "02",
+        "03"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "App/control-plane boundaries and privilege grants validated with positive and negative tests."
+    },
+    {
+      "candidateBound": true,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. NOT RUN: signature and provenance verification against produced artifacts. No signed release exists; a read-only anonymous probe finds the catalog bundles pullable but unsigned (docs/release/artifact-trust.json)."
+        }
+      ],
+      "id": "G05",
+      "openBlockers": [
+        {
+          "removableBy": "Owner publishes the first signed release and runs the apps backfill.",
+          "what": "First signed release, apps signing backfill and verification against produced artifacts (hola#652, hola#527)."
+        }
+      ],
+      "openTasks": [
+        "05",
+        "29"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy."
+    },
+    {
+      "candidateBound": true,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. NOT RUN: replacement-host disaster recovery drill (docs/DISASTER_RECOVERY.md section 8; hola#646)."
+        }
+      ],
+      "id": "G06",
+      "openBlockers": [
+        {
+          "removableBy": "Owner provides disposable VMs and runs the drill.",
+          "what": "The replacement-host recovery drill has not been run on disposable VMs (hola#646); restoring a restore provider from its own captures is circular (hola#499)."
+        }
+      ],
+      "openTasks": [
+        "11"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling."
+    },
+    {
+      "candidateBound": true,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. NOT RUN: 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api)."
+        }
+      ],
+      "id": "G07",
+      "openBlockers": [
+        {
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "what": "Catalog qualification evidence is registry-only; no disposable-host run exists (apps#254, apps#255, hola#679)."
+        }
+      ],
+      "openTasks": [
+        "26",
+        "27",
+        "28"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "Each advertised catalog entry meets published qualification status with dated evidence."
+    },
+    {
+      "candidateBound": true,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. NOT RUN: real-host authentication, upgrade, rollback and uninstall including interruption and host restart (tasks 07, 09, 12, 21)."
+        }
+      ],
+      "id": "G08",
+      "openBlockers": [
+        {
+          "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+          "what": "Real-host upgrade, rollback, interruption and host-restart behaviour is unproven; the harness has no reboot case (hola#716); the Authentik login branding is open (hola#408)."
+        }
+      ],
+      "openTasks": [
+        "07",
+        "09",
+        "12",
+        "21"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "Authentication, upgrades, rollback and uninstall work as documented, including interruption/failure."
+    },
+    {
+      "candidateBound": false,
+      "evidence": [
+        {
+          "counts": true,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "pass",
+          "summary": "Partial. docs check over 35 documents: 0 issues; Tailscale is labelled experimental everywhere and the host matrix separates tested from expected hosts (docs/host-support.md). Real-tailnet validation is NOT RUN (hola#593)."
+        }
+      ],
+      "id": "G09",
+      "openBlockers": [
+        {
+          "removableBy": "Owner provides a tailnet and a qualified candidate.",
+          "what": "Real-tailnet validation is NOT RUN (hola#593) and the host matrix has no row tested on the candidate."
+        }
+      ],
+      "openTasks": [
+        "14",
+        "27",
+        "31",
+        "33"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "Experimental/unsupported features and known limitations are clearly identified."
+    },
+    {
+      "candidateBound": true,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. NOT RUN: the external preview. No authorization, participants or candidate exist; the preview kit and outcome record are in place."
+        }
+      ],
+      "id": "G10",
+      "openBlockers": [
+        {
+          "removableBy": "Owner authorizes the preview and chooses the candidate.",
+          "what": "No preview authorization and no qualified candidate (tasks 15 and 45; hola#718)."
+        }
+      ],
+      "openTasks": [
+        "45"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "External preview users have successfully installed and operated Hola; critical feedback resolved and retested."
+    },
+    {
+      "candidateBound": false,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Not verified. The website does not exist. Private Notion staging drafts (announcement, invitation, community post) await owner review; no announcement copy is in the repository."
+        }
+      ],
+      "id": "G11",
+      "openBlockers": [
+        {
+          "removableBy": "Owner delivers the get2know.io redesign (prompt 09) so the website exists.",
+          "what": "Public website deferred by the owner to the get2know.io redesign (prompt 09); website, release, README, catalog and announcement cannot be compared until it exists (hola#719)."
+        },
+        {
+          "removableBy": "Owner reviews the private drafts.",
+          "what": "Owner review of the private Notion drafts (announcement, preview invitation, community post) is outstanding."
+        }
+      ],
+      "openTasks": [
+        "31",
+        "40",
+        "41",
+        "42"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "Website, release, README, catalog and announcement describe the same qualified product."
+    },
+    {
+      "candidateBound": false,
+      "evidence": [
+        {
+          "counts": false,
+          "date": "2026-12-14",
+          "ref": "d9d22ad",
+          "result": "blocked",
+          "summary": "Not verified. Mirrors the open blockers of task(s) 38."
+        },
+        {
+          "counts": false,
+          "date": "2026-12-15",
+          "ref": "3fddb4e",
+          "result": "blocked",
+          "summary": "Partial. Documents, governance read and community policies exist; settings-level items remain open blockers (private vulnerability reporting, required reviews, Discussions categories hola#699)."
+        }
+      ],
+      "id": "G12",
+      "openBlockers": [
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).",
+          "what": "try-hola/apps: secret-scanning is absent (disabled)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).",
+          "what": "try-hola/apps: push-protection is absent (disabled)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "what": "try-hola/apps: branch-protection is absent (HTTP 404 (not configured))."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "what": "try-hola/apps: force-push-blocked is absent (HTTP 404 (not configured))."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "what": "try-hola/apps: required-checks is absent (HTTP 404 (not configured))."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).",
+          "what": "try-hola/apps: required-reviews is absent (HTTP 404 (not configured))."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).",
+          "what": "try-hola/apps: code-of-conduct is absent (files.code_of_conduct is null)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).",
+          "what": "try-hola/apps: contributing is absent (files.contributing is null)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).",
+          "what": "try-hola/apps: codeowners is absent (no CODEOWNERS file)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).",
+          "what": "try-hola/apps: security-policy is absent (no SECURITY.md)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).",
+          "what": "try-hola/apps: private-vuln-reporting is absent (enabled: false)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).",
+          "what": "try-hola/hola: required-reviews is absent (required_approving_review_count: 0)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).",
+          "what": "try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null)."
+        },
+        {
+          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).",
+          "what": "try-hola/hola: private-vuln-reporting is absent (enabled: false)."
+        },
+        {
+          "removableBy": "Owner runs the Hangar governance checks across both repositories and records the result.",
+          "what": "Hangar governance run not performed: the Hangar tooling is not available to this environment."
+        },
+        {
+          "removableBy": "Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.",
+          "what": "try-hola/apps: hangar-run is unverifiable (not performed by this check)."
+        },
+        {
+          "removableBy": "Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.",
+          "what": "try-hola/hola: hangar-run is unverifiable (not performed by this check)."
+        },
+        {
+          "removableBy": "Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.",
+          "what": "try-hola/apps: dependabot-alerts is unverifiable (HTTP 403 (needs admin access))."
+        },
+        {
+          "removableBy": "Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.",
+          "what": "try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access))."
+        }
+      ],
+      "openTasks": [
+        "30",
+        "34",
+        "35",
+        "36",
+        "37",
+        "38",
+        "39",
+        "44"
+      ],
+      "passed": false,
+      "status": "In progress",
+      "title": "Support, contribution and private vulnerability reporting are ready."
+    }
+  ],
+  "inputFingerprint": "5829f3f1ded189267d9db2f95b7d7d21f63d34b78c724c40fff492e8d7c1ea1b",
+  "ownerActions": [
+    {
+      "action": "Choose the candidate version and tag"
+    },
+    {
+      "action": "Authorize external preview recruitment and the approved channel"
+    },
+    {
+      "action": "Approve docs/release/POLICY.md, ADR 0005 and ADR 0008"
+    },
+    {
+      "action": "Enable private vulnerability reporting and create the Discussions categories",
+      "anchor": "hola#699"
+    },
+    {
+      "action": "Publish the first signed release and SHA256SUMS",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Make the integration check required after 10 consecutive green runs on main",
+      "anchor": "hola#635"
+    },
+    {
+      "action": "Resolve the hola#667 residuals",
+      "anchor": "hola#667"
+    },
+    {
+      "action": "Provide the Proxmox, template VM, runner and test CA infrastructure for bin/vm-qualify"
+    },
+    {
+      "action": "Review private Notion drafts: announcement, preview invitation, community post"
+    },
+    {
+      "action": "Website deferred to the get2know.io redesign (prompt 09)"
+    },
+    {
+      "action": "Record the final go/no-go approval in docs/release/approval.json"
+    },
+    {
+      "action": "Gate G02 passes, hola#652 ships a signed release, and the owner approves each draft after re-running the drafts validation.",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Organization owner confirms Settings → Authentication security → Require two-factor authentication, or re-runs the checker with an owner token."
+    },
+    {
+      "action": "Owner accepts the documented provider-first procedure, or a provider bootstrap path is built.",
+      "anchor": "hola#499"
+    },
+    {
+      "action": "Owner applies or rejects specs/018-release-docs-governance/notion-updates.md."
+    },
+    {
+      "action": "Owner approves or amends docs/release/POLICY.md."
+    },
+    {
+      "action": "Owner authorises and runs the disposable fork test described in hola#652 step 2.",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Owner authorizes an independent run and the preview.",
+      "anchor": "hola#692"
+    },
+    {
+      "action": "Owner authorizes recruitment of about five to ten participants and the approved channel (docs/release/preview/README.md)."
+    },
+    {
+      "action": "Owner authorizes the external preview and its channel."
+    },
+    {
+      "action": "Owner authorizes the preview and chooses the candidate.",
+      "anchor": "hola#718"
+    },
+    {
+      "action": "Owner chooses the candidate and the real-host qualification report is committed.",
+      "anchor": "hola#718"
+    },
+    {
+      "action": "Owner chooses the candidate version."
+    },
+    {
+      "action": "Owner chooses the candidate version; the release workflow then builds the artifacts and `candidate freeze --version <x.y.z>` records them."
+    },
+    {
+      "action": "Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013."
+    },
+    {
+      "action": "Owner creates the categories (docs/community/discussions.md, owner steps) and checks each form (hola#699).",
+      "anchor": "hola#699"
+    },
+    {
+      "action": "Owner cuts the first release containing spec 013 and runs the commands in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" (hola#652).",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Owner delivers the get2know.io redesign (prompt 09) so the website exists.",
+      "anchor": "hola#719"
+    },
+    {
+      "action": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed."
+    },
+    {
+      "action": "Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1)."
+    },
+    {
+      "action": "Owner enables private vulnerability reporting (hola#375, ledger task 38).",
+      "anchor": "hola#375"
+    },
+    {
+      "action": "Owner enables private vulnerability reporting on both repositories."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile)."
+    },
+    {
+      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting)."
+    },
+    {
+      "action": "Owner installs on a qualification VM after the backfill and records the verdicts (hola#652).",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Owner marks the check required after 10 green runs.",
+      "anchor": "hola#635"
+    },
+    {
+      "action": "Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652).",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Owner provides a tailnet and a qualified candidate.",
+      "anchor": "hola#593"
+    },
+    {
+      "action": "Owner provides a tailnet and runs hola#593.",
+      "anchor": "hola#593"
+    },
+    {
+      "action": "Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result."
+    },
+    {
+      "action": "Owner provides disposable VMs and runs the drill.",
+      "anchor": "hola#646"
+    },
+    {
+      "action": "Owner provides disposable VMs; hola#646 tracks the drill.",
+      "anchor": "hola#646"
+    },
+    {
+      "action": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
+      "anchor": "hola#681"
+    },
+    {
+      "action": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
+      "anchor": "hola#716"
+    },
+    {
+      "action": "Owner provides the infrastructure above; hola#691 tracks the run.",
+      "anchor": "hola#691"
+    },
+    {
+      "action": "Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed."
+    },
+    {
+      "action": "Owner provides the infrastructure; the findings are re-run on the candidate.",
+      "anchor": "hola#691"
+    },
+    {
+      "action": "Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install.",
+      "anchor": "hola#695"
+    },
+    {
+      "action": "Owner publishes the first signed release and runs the apps backfill.",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md"
+    },
+    {
+      "action": "Owner ratifies (or records why not) ADRs 0005 and 0008."
+    },
+    {
+      "action": "Owner review of the private drafts; re-run the drafts validation on the day they are published."
+    },
+    {
+      "action": "Owner reviews and approves or rejects the private draft."
+    },
+    {
+      "action": "Owner reviews the private drafts."
+    },
+    {
+      "action": "Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552).",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Owner runs the Hangar governance checks across both repositories and records the result."
+    },
+    {
+      "action": "Owner triages the private findings referenced by hola#694.",
+      "anchor": "hola#694"
+    },
+    {
+      "action": "Owner verifies Settings -> Actions -> Workflow permissions = read, or re-runs governance check with an admin token."
+    },
+    {
+      "action": "Owner verifies manually in repository settings (n/a (manual)) with a token that can read it."
+    },
+    {
+      "action": "Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it."
+    },
+    {
+      "action": "Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it."
+    },
+    {
+      "action": "Owner-provided infrastructure (docs/release/README.md, Owner-provided infrastructure)."
+    },
+    {
+      "action": "The owner publishes the first signed release and the apps signing backfill (hola#652).",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "The remaining #413 scope is implemented or explicitly deferred by the owner.",
+      "anchor": "hola#413"
+    },
+    {
+      "action": "Those issues closed or explicitly deferred by the owner",
+      "anchor": "hola#660"
+    }
+  ],
+  "preview": {
+    "authorized": false,
+    "openCritical": [],
+    "outcomes": "none yet",
+    "participants": 0
+  },
+  "qualification": {
+    "reports": []
+  },
+  "reasons": [
+    {
+      "message": "the owner has not recorded an approval",
+      "rule": "approval-absent"
+    },
+    {
+      "message": "the candidate is not frozen: 8 problem(s), see candidate.problems",
+      "rule": "candidate-not-frozen"
+    },
+    {
+      "message": "no real-host qualification report is committed",
+      "rule": "no-qualified-report"
+    },
+    {
+      "message": "the owner has not authorized an external preview",
+      "rule": "preview-not-authorized"
+    },
+    {
+      "gate": "G01",
+      "message": "G01 is In progress with 2 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G02",
+      "message": "G02 has no passing evidence carrying the current candidate fingerprint",
+      "rule": "gate-missing-candidate-evidence"
+    },
+    {
+      "gate": "G02",
+      "message": "G02 is In progress with 6 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G03",
+      "message": "G03 is In progress with 1 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G04",
+      "message": "G04 has no passing evidence carrying the current candidate fingerprint",
+      "rule": "gate-missing-candidate-evidence"
+    },
+    {
+      "gate": "G04",
+      "message": "G04 is In progress with 1 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G05",
+      "message": "G05 has no passing evidence carrying the current candidate fingerprint",
+      "rule": "gate-missing-candidate-evidence"
+    },
+    {
+      "gate": "G05",
+      "message": "G05 is In progress with 1 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G06",
+      "message": "G06 has no passing evidence carrying the current candidate fingerprint",
+      "rule": "gate-missing-candidate-evidence"
+    },
+    {
+      "gate": "G06",
+      "message": "G06 is In progress with 1 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G07",
+      "message": "G07 has no passing evidence carrying the current candidate fingerprint",
+      "rule": "gate-missing-candidate-evidence"
+    },
+    {
+      "gate": "G07",
+      "message": "G07 is In progress with 1 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G08",
+      "message": "G08 has no passing evidence carrying the current candidate fingerprint",
+      "rule": "gate-missing-candidate-evidence"
+    },
+    {
+      "gate": "G08",
+      "message": "G08 is In progress with 1 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G09",
+      "message": "G09 is In progress with 1 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G10",
+      "message": "G10 has no passing evidence carrying the current candidate fingerprint",
+      "rule": "gate-missing-candidate-evidence"
+    },
+    {
+      "gate": "G10",
+      "message": "G10 is In progress with 1 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G11",
+      "message": "G11 is In progress with 2 open blocker(s)",
+      "rule": "gate-not-verified"
+    },
+    {
+      "gate": "G12",
+      "message": "G12 is In progress with 19 open blocker(s)",
+      "rule": "gate-not-verified"
+    }
+  ],
+  "residualRisks": [
+    {
+      "item": "task 01",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#480"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "item": "task 02",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#522"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "item": "task 03",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#500",
+          "hola#531"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "item": "task 04",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#438",
+          "hola#478",
+          "hola#525"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "item": "task 05",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#527",
+          "hola#528",
+          "hola#551",
+          "hola#552"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "task 06",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#534",
+          "hola#535",
+          "hola#536",
+          "hola#549",
+          "hola#551",
+          "hola#552",
+          "hola#691"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "item": "task 07",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "apps#45",
+          "hola#284",
+          "hola#562"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "task 08",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "hola#538",
+          "hola#539",
+          "hola#540"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "task 09",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "apps#134",
+          "hola#542"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "task 10",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "hola#413",
+          "hola#573"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "task 11",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "hola#499"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "task 12",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#417"
+        ],
+        "severity": "medium"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "task 13",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#244",
+          "hola#532",
+          "hola#543",
+          "hola#634",
+          "hola#635"
+        ],
+        "severity": "medium"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "task 14",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#593"
+        ],
+        "severity": "medium"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "gate G03",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "apps#45",
+          "hola#284",
+          "hola#413",
+          "hola#438",
+          "hola#478",
+          "hola#480",
+          "hola#500",
+          "hola#522",
+          "hola#525",
+          "hola#531",
+          "hola#534",
+          "hola#535",
+          "hola#536",
+          "hola#538",
+          "hola#539",
+          "hola#540",
+          "hola#549",
+          "hola#551",
+          "hola#552",
+          "hola#562",
+          "hola#573",
+          "hola#691"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "gate G04",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#480",
+          "hola#500",
+          "hola#522",
+          "hola#531"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "gate G05",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#527",
+          "hola#528",
+          "hola#551",
+          "hola#552"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "gate G06",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "hola#499"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "item": "gate G08",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "apps#134",
+          "apps#45",
+          "hola#284",
+          "hola#417",
+          "hola#542",
+          "hola#562"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    }
+  ],
+  "schemaVersion": 1,
+  "tasks": [
+    {
+      "anchors": [
+        "hola#480"
+      ],
+      "evidence": 4,
+      "id": "01",
+      "openBlockers": 5,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#480"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#522"
+      ],
+      "evidence": 3,
+      "id": "02",
+      "openBlockers": 4,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#522"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#500",
+        "hola#531"
+      ],
+      "evidence": 3,
+      "id": "03",
+      "openBlockers": 3,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#500",
+          "hola#531"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#438",
+        "hola#478",
+        "hola#525"
+      ],
+      "evidence": 3,
+      "id": "04",
+      "openBlockers": 6,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#438",
+          "hola#478",
+          "hola#525"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#527",
+        "hola#528",
+        "hola#551",
+        "hola#552"
+      ],
+      "evidence": 7,
+      "id": "05",
+      "openBlockers": 5,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#527",
+          "hola#528",
+          "hola#551",
+          "hola#552"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#534",
+        "hola#535",
+        "hola#536",
+        "hola#549",
+        "hola#551",
+        "hola#552",
+        "hola#691"
+      ],
+      "evidence": 3,
+      "id": "06",
+      "openBlockers": 3,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#534",
+          "hola#535",
+          "hola#536",
+          "hola#549",
+          "hola#551",
+          "hola#552",
+          "hola#691"
+        ],
+        "severity": "high"
+      },
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "apps#45",
+        "hola#284",
+        "hola#562"
+      ],
+      "evidence": 4,
+      "id": "07",
+      "openBlockers": 4,
+      "priority": "P0",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "apps#45",
+          "hola#284",
+          "hola#562"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#538",
+        "hola#539",
+        "hola#540"
+      ],
+      "evidence": 4,
+      "id": "08",
+      "openBlockers": 4,
+      "priority": "P0",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "hola#538",
+          "hola#539",
+          "hola#540"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "apps#134",
+        "hola#542"
+      ],
+      "evidence": 4,
+      "id": "09",
+      "openBlockers": 3,
+      "priority": "P0",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "apps#134",
+          "hola#542"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#413",
+        "hola#573"
+      ],
+      "evidence": 4,
+      "id": "10",
+      "openBlockers": 4,
+      "priority": "P0",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "hola#413",
+          "hola#573"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#499"
+      ],
+      "evidence": 3,
+      "id": "11",
+      "openBlockers": 4,
+      "priority": "P0",
+      "risk": {
+        "class": "data-loss",
+        "issues": [
+          "hola#499"
+        ],
+        "severity": "high"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#417"
+      ],
+      "evidence": 4,
+      "id": "12",
+      "openBlockers": 3,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#417"
+        ],
+        "severity": "medium"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#244",
+        "hola#532",
+        "hola#543",
+        "hola#634",
+        "hola#635"
+      ],
+      "evidence": 6,
+      "id": "13",
+      "openBlockers": 5,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#244",
+          "hola#532",
+          "hola#543",
+          "hola#634",
+          "hola#635"
+        ],
+        "severity": "medium"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#593"
+      ],
+      "evidence": 3,
+      "id": "14",
+      "openBlockers": 2,
+      "priority": "P0",
+      "risk": {
+        "class": "security",
+        "issues": [
+          "hola#593"
+        ],
+        "severity": "medium"
+      },
+      "status": "In progress"
+    },
+    {
+      "anchors": [],
+      "evidence": 3,
+      "id": "15",
+      "openBlockers": 4,
+      "priority": "P0",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#681",
+        "hola#684"
+      ],
+      "evidence": 5,
+      "id": "16",
+      "openBlockers": 3,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#452",
+        "hola#681"
+      ],
+      "evidence": 5,
+      "id": "17",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#614",
+        "hola#615",
+        "hola#616",
+        "hola#617",
+        "hola#618",
+        "hola#619",
+        "hola#620",
+        "hola#681"
+      ],
+      "evidence": 3,
+      "id": "18",
+      "openBlockers": 1,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#673",
+        "hola#681",
+        "hola#682"
+      ],
+      "evidence": 4,
+      "id": "19",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "apps#148",
+        "hola#453",
+        "hola#624"
+      ],
+      "evidence": 3,
+      "id": "20",
+      "openBlockers": 1,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#408"
+      ],
+      "evidence": 3,
+      "id": "21",
+      "openBlockers": 1,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#681"
+      ],
+      "evidence": 5,
+      "id": "22",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#681",
+        "hola#683"
+      ],
+      "evidence": 3,
+      "id": "23",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#546",
+        "hola#603",
+        "hola#681"
+      ],
+      "evidence": 5,
+      "id": "24",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#623"
+      ],
+      "evidence": 2,
+      "id": "25",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [],
+      "evidence": 4,
+      "id": "26",
+      "openBlockers": 5,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [],
+      "evidence": 3,
+      "id": "27",
+      "openBlockers": 3,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [],
+      "evidence": 2,
+      "id": "28",
+      "openBlockers": 4,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [],
+      "evidence": 4,
+      "id": "29",
+      "openBlockers": 3,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "apps#25",
+        "apps#27",
+        "apps#28",
+        "apps#33",
+        "apps#34"
+      ],
+      "evidence": 2,
+      "id": "30",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [],
+      "evidence": 2,
+      "id": "31",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#692",
+        "hola#695"
+      ],
+      "evidence": 2,
+      "id": "32",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [],
+      "evidence": 2,
+      "id": "33",
+      "openBlockers": 1,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#693"
+      ],
+      "evidence": 2,
+      "id": "34",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [],
+      "evidence": 2,
+      "id": "35",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [],
+      "evidence": 2,
+      "id": "36",
+      "openBlockers": 1,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [],
+      "evidence": 2,
+      "id": "37",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#375"
+      ],
+      "evidence": 4,
+      "id": "38",
+      "openBlockers": 24,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#694"
+      ],
+      "evidence": 2,
+      "id": "39",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [],
+      "evidence": 4,
+      "id": "40",
+      "openBlockers": 3,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [],
+      "evidence": 0,
+      "id": "41",
+      "openBlockers": 1,
+      "priority": "P1",
+      "risk": null,
+      "status": "Not started"
+    },
+    {
+      "anchors": [
+        "hola#698"
+      ],
+      "evidence": 5,
+      "id": "42",
+      "openBlockers": 3,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    },
+    {
+      "anchors": [
+        "hola#593"
+      ],
+      "evidence": 3,
+      "id": "43",
+      "openBlockers": 3,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [
+        "hola#375",
+        "hola#699"
+      ],
+      "evidence": 3,
+      "id": "44",
+      "openBlockers": 2,
+      "priority": "P1",
+      "risk": null,
+      "status": "In review"
+    },
+    {
+      "anchors": [],
+      "evidence": 3,
+      "id": "45",
+      "openBlockers": 3,
+      "priority": "P1",
+      "risk": null,
+      "status": "In progress"
+    }
+  ]
+}
