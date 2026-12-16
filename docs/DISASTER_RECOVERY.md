@@ -17,11 +17,28 @@ them is a partial recovery.
 
 | # | What | Where on the old host | Holds secrets? | How it comes back |
 |---|------|-----------------------|----------------|-------------------|
-| 1 | **Control-plane state**: deployments, releases, the active-release pointer, routing, drafts, jobs DB, admin API key | `hola-data` Docker volume (mounted at `/data`; layout in [OPERATIONS.md § Data layout](OPERATIONS.md#data-layout)) | yes (`config/admin-api-key`, registry credentials) | volume archive (section 5) |
-| 2 | **Stack configuration** | `$HOLA_HOME/packages/compose/.env` (default `HOLA_HOME=/opt/hola`) | yes (API key if pinned, Authentik secret key, SMTP, DNS-01 tokens) | copied file |
-| 3 | **TLS state** | `$HOLA_HOME/packages/compose/traefik/acme/acme.json` | yes (ACME account key, certificate private keys) | copied file, mode `0600` |
-| 4 | **SSO**: Authentik's database and media | `authentik-postgres`, `authentik-media`, `authentik-templates`, `authentik-certs` volumes | yes (user password hashes, OIDC client secrets, signing keys) | database dump + volume archives, or re-provisioning (section 6) |
+| 1 | **Control-plane state**: deployments, releases, the active-release pointer, routing, drafts, jobs DB, admin API key | `hola_hola-data` Docker volume (mounted at `/data`; layout in [OPERATIONS.md § Data layout](OPERATIONS.md#data-layout)) | yes (`config/admin-api-key`, registry credentials) | volume archive (section 5) |
+| 2 | **Stack configuration** | `<stack>/.env` (see "The stack directory" below) | yes (API key if pinned, Authentik secret key, Authentik database password, SMTP, DNS-01 tokens) | copied file |
+| 3 | **TLS state** | `<stack>/traefik/acme/acme.json` | yes (ACME account key, certificate private keys) | copied file, mode `0600` |
+| 4 | **SSO**: Authentik's database and media | `hola_authentik-postgres`, `hola_authentik-media`, `hola_authentik-templates`, `hola_authentik-certs` volumes | yes (user password hashes, OIDC client secrets, signing keys) | database dump + volume archives, or re-provisioning (section 6) |
 | 5 | **App data and app environment records** | `HOLA_APPS_BIND_ROOT` (default `/srv/hola/apps`): each app's data root `<root>/<deploymentId>/` and its environment record `<root>/.hola/<deploymentId>/env.json` | yes (database passwords, app secrets, generated credentials) | the app backup provider (section 4), or a filesystem copy |
+
+**The stack directory (`<stack>`)** is where the Compose files, `.env` and
+`scripts/` live. It depends on how the host was set up:
+
+| Set up with | `<stack>` |
+|-------------|-----------|
+| `hola bootstrap` (the documented install, [GETTING_STARTED.md](GETTING_STARTED.md)) | the install directory itself, `--dir`, default `/opt/hola` |
+| `install.sh` (from source) | `$HOLA_HOME/packages/compose`, default `/opt/hola/packages/compose` |
+
+Restore onto the same layout the backup came from, or move the files to the
+matching place in the other layout. The commands below write `$STACK` for it.
+
+**Volume names carry the Compose project prefix.** `.env` sets
+`COMPOSE_PROJECT_NAME=hola`, so the volume the Compose file calls `hola-data` is
+`hola_hola-data` on the host, and likewise for the Authentik volumes. Check with
+`docker volume ls` before restoring: `docker run -v hola-data:…` with the bare
+name silently creates a new, empty volume and restores into that.
 
 **The env record location is owned by spec 012.** This runbook assumes the
 current path `<HOLA_APPS_BIND_ROOT>/.hola/<deploymentId>/env.json` (`0600` file
@@ -100,23 +117,37 @@ the version-skew checks it performs are on you.
 ```bash
 # 1. Install the same Hola version the backup came from (not newer):
 #    an upgrade and a restore at the same time cannot tell which one broke.
-curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/install.sh | sh   # or: hola bootstrap --ref <tag>
-cd /opt/hola/packages/compose && docker compose down
+#    Use the same layout as the old host (section 1, "The stack directory").
+hola bootstrap --ref <tag>        # STACK=/opt/hola
+#   or, from source: curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/install.sh | sh
+#                                   STACK=/opt/hola/packages/compose
+cd "$STACK" && ./scripts/down.sh
 
 # 2. Configuration and TLS state
 install -m 600 <backup>/.env .env
 install -m 600 <backup>/acme.json traefik/acme/acme.json
 
-# 3. Control-plane state: replace the fresh, empty volume
-docker run --rm -v hola-data:/data -v <backup-dir>:/backup alpine \
-  sh -c 'rm -rf /data/* && tar xzf /backup/hola-data.tgz -C /data'
+# 3. Control-plane state: replace the fresh, empty volume (note the hola_ prefix)
+docker run --rm -v hola_hola-data:/data -v <backup-dir>:/backup alpine \
+  sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/hola-data.tgz -C /data'
 
-# 4. App environment records (path owned by spec 012, see section 1)
+# 4. The fresh host's identity database was initialised with the NEW host's
+#    AUTHENTIK_PG_PASS; the .env just restored carries the OLD one. Drop the
+#    empty database volume so it is initialised again, with the restored
+#    password, on the next start. (It holds nothing yet; section 6 fills it.)
+docker volume rm hola_authentik-postgres
+
+# 5. App environment records (path owned by spec 012, see section 1)
 sudo install -d -m 700 /srv/hola/apps/.hola
 sudo cp -a <backup>/apps-env/. /srv/hola/apps/.hola/   # keeps 0600 / 0700
 
-docker compose up -d
+./scripts/up.sh
 ```
+
+Start and stop the stack with `./scripts/up.sh` and `./scripts/down.sh`, not a
+bare `docker compose`: the scripts add the overlay files `.env` selects (for
+example the DNS-01 overlay when `ACME_DNS_PROVIDER` is set), and a bare
+`docker compose up` drops them.
 
 At startup the server reconciles anything the old host left mid-operation
 (spec 014 US4). A deployment recorded `installing` or `updating` whose
@@ -127,17 +158,38 @@ is the truthful state.
 
 ## 6. Single sign-on
 
-**Restore (preferred, keeps users and passwords):**
+**Restore (preferred, keeps users and passwords).** The backup is a plain dump
+taken on the old host with
+`docker exec authentik-postgres pg_dump -U authentik authentik > authentik.sql`.
+By now Authentik has started once on the new host and migrated an empty
+database, so the dump must go into a **new** database, not on top of that one:
+loading a plain dump over existing tables fails on every object that is already
+there, or leaves the old and new rows mixed.
 
 ```bash
-docker compose stop authentik-server authentik-worker
-docker compose exec -T authentik-postgres \
-  psql -U authentik -d authentik < <backup>/authentik.sql    # from `pg_dump -U authentik authentik`
+cd "$STACK" && ./scripts/down.sh
+./scripts/up.sh authentik-postgres       # only the database, nothing that uses it
+until docker exec authentik-postgres pg_isready -U authentik -q; do sleep 1; done
+docker exec authentik-postgres psql -U authentik -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE authentik WITH (FORCE)' -c 'CREATE DATABASE authentik OWNER authentik'
+docker exec -i authentik-postgres psql -U authentik -d authentik -v ON_ERROR_STOP=1 \
+  < <backup>/authentik.sql
 for v in authentik-media authentik-templates authentik-certs; do
-  docker run --rm -v $v:/v -v <backup-dir>:/b alpine sh -c "rm -rf /v/* && tar xzf /b/$v.tgz -C /v"
+  docker run --rm -v hola_$v:/v -v <backup-dir>:/b alpine \
+    sh -c "find /v -mindepth 1 -delete && tar xzf /b/$v.tgz -C /v"
 done
-docker compose up -d
+./scripts/up.sh
 ```
+
+`ON_ERROR_STOP` makes a failed load stop with an error instead of carrying on
+past it. If the load fails, the database is incomplete: repeat the drop,
+create and load, and do not start Authentik on a partial database.
+
+A **cold archive** of the whole `hola_authentik-postgres` volume, taken with the
+old stack stopped, also works: restore it like `hola_hola-data` in section 5,
+in place of the volume removal in step 4 there. It carries the old database
+password, which matches the restored `.env`. Never archive the volume while
+the database is running; that copy may not be consistent.
 
 **Re-provision (when the Authentik backup is missing or unusable):** start with
 a fresh Authentik, then let Hola re-create what it owns. Hola provisions each

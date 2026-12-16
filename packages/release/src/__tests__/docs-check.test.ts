@@ -114,6 +114,38 @@ describe('docs check: claims', () => {
 });
 
 describe('docs check: the committed documents', () => {
+  test('a shell command mounting a stack volume by its bare name is an issue, in link-only documents too (#724)', () => {
+    const fence = (body: string) => '```bash\n' + body + '\n```\n';
+    const r = run({
+      'doc.md': fence('docker run --rm -v hola-data:/data alpine true'),
+      'hist.md': fence('docker run --rm --volume=authentik-postgres:/v alpine true\ndocker run --mount source=authentik-certs,target=/v alpine true'),
+    });
+    expect(r.issues.map((i) => [i.file, i.rule, i.line])).toEqual([
+      ['doc.md', 'volume-name', 2],
+      ['hist.md', 'volume-name', 2],
+      ['hist.md', 'volume-name', 3],
+    ]);
+    expect(r.issues[0]?.message).toContain('hola_hola-data');
+  });
+
+  test('prefixed volume names, comments, prose and non-shell fences are not volume issues', () => {
+    expect(
+      rules({
+        'doc.md': [
+          '```bash',
+          'docker run --rm -v hola_hola-data:/data alpine true',
+          'for v in authentik-media; do docker run -v hola_$v:/v alpine true; done',
+          '# `-v hola-data:` with the bare name creates an empty volume',
+          '```',
+          'In prose, `docker run -v hola-data:/data` is a warning, not a command.',
+          '```yaml',
+          'volumes: [ "hola-data:/data" ]',
+          '```',
+        ].join('\n'),
+      }),
+    ).toEqual([]);
+  });
+
   test('every owned and edited document passes', () => {
     const r = checkDocs(repoRoot);
     expect(r.issues).toEqual([]);
