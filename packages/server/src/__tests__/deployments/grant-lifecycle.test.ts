@@ -313,6 +313,31 @@ describe('grant lifecycle (spec 012)', () => {
     expect(revoked.jobId).toBeUndefined();
   });
 
+  test('a grant change on an `autoStart: false` deployment never started queues nothing; `start` then runs it (#723)', async () => {
+    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] } });
+    const created = await install(sys, 'backrest', { grants: ['backup@1'], options: { autoStart: false } });
+    expect(created.jobId).toBeUndefined();
+    const id = created.deploymentId;
+    expect((await sys.deployments.getDeployment(id)).status).toBe('stopped');
+
+    const revoked = await sys.deployments.revokeGrant(id, 'backup@1', 'admin@example.test');
+    expect(revoked.jobId).toBeUndefined();
+    expect(await sys.jobs.listJobs({ deploymentId: id })).toEqual([]);
+    expect(sys.docker.composeCalls).toEqual([]);
+    let detail = await sys.deployments.getDeployment(id);
+    expect(detail.status).toBe('stopped');
+    expect(detail.contracts?.granted).toBeUndefined();
+    expect(detail.contracts?.declaredNotGranted).toEqual(['backup@1']);
+
+    // An operator's start runs the first deploy, without the revoked grant.
+    const start = await sys.deployments.executeAction(id, { action: 'start' });
+    expect((await waitForJob(sys.jobs, start.jobId!)).status).toBe('completed');
+    expect(sys.docker.composeCalls.map((c) => c.command)).toContain('up');
+    detail = await sys.deployments.getDeployment(id);
+    expect(detail.status).toBe('running');
+    expect(detail.contracts?.granted).toBeUndefined();
+  });
+
   test('a stop accepted while the grant change waits for the lock: the change is saved, nothing is started (#712)', async () => {
     const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] } });
     const created = await install(sys, 'backrest', { grants: ['backup@1'] });

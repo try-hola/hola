@@ -3264,6 +3264,8 @@ export type CreateDeploymentFromDraftRequest = {
   draftId: string;
   name?: string;
   options?: {
+    // `false` queues no start job: the deployment is recorded `stopped` (not
+    // `installing`) and stays so until a `start` action runs it (#723).
     autoStart?: boolean;
     healthCheckTimeoutMs?: number;
     rollbackOnFailure?: boolean;

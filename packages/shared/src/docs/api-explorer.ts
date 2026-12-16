@@ -531,7 +531,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     method: 'POST',
     operationId: 'createDeployment',
     summary: 'Create Deployment from Draft',
-    description: 'Create a new deployment from a finalized installation draft',
+    description: 'Create a new deployment from a finalized installation draft. By default a start job is queued and the deployment reads `installing` until it runs. With `options.autoStart: false` no job is queued and the deployment is recorded `stopped`: configuration, grant, profile and private ingress changes are saved without starting it, and a `start` action runs the first deploy.',
     tags: ['deployments'],
     requestBodyType: 'CreateDeploymentRequest',
     responseType: 'PostDeploymentActionResponse'
@@ -1282,6 +1282,8 @@ export function generateTypeScriptSchemas(): Record<string, string> {
     CreateDeploymentRequest: `{
   draftId: string;
   name?: string;
+  // autoStart: false queues no start job; the deployment is recorded
+  // 'stopped' (not 'installing') until a 'start' action runs it.
   options?: { autoStart?: boolean; healthCheckTimeoutMs?: number; rollbackOnFailure?: boolean };
   // Force a second copy of a single-instance app past the guard (#246), e.g.
   // when the requested channel isn't a distinct/published one (spec 005). A

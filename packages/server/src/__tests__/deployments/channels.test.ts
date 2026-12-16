@@ -394,8 +394,11 @@ describe('Release channels: prerelease list filter (spec 005, US5, T021)', () =>
   test('prerelease combined with a status filter narrows further', async () => {
     const { drafts, deployments } = makeSystem();
     const { a, b } = await makeThreeCopies(drafts, deployments);
-    // (a) stays at its post-create status ('installing'); (b) is stopped —
-    // giving two different, realistic statuses to filter on.
+    // (a) is started, so it reads 'installing' while its start job is queued
+    // (this stub never runs it); (b) is stopped — giving two different,
+    // realistic statuses to filter on. Both are created with `autoStart:
+    // false`, which records them 'stopped' until started (#723).
+    await deployments.executeAction(a.deploymentId, { action: 'start' });
     await deployments.executeAction(b.deploymentId, { action: 'stop' });
 
     const installing = await deployments.listDeployments({ page: 1, limit: 10, prerelease: true, status: 'installing' });
