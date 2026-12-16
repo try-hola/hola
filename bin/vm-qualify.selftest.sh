@@ -26,6 +26,7 @@ case "$args" in
   *" update "*) touch "$QS_DIR/updated"; exit 0 ;;
   *" catalog "*) echo '{"items":[{"id":"vaultwarden"}]}' ;;
   *" install backrest"*)
+    if [[ "$args" != *"--grant backup@1"* && -n "${QS_CONSENT_ELEVATED:-}" ]]; then echo "'backrest' requires consent for elevated container permissions: privileged:backrest." >&2; exit 1; fi
     if [[ "$args" != *"--grant backup@1"* && -z "${QS_CONSENT_BYPASS:-}" ]]; then echo "'backrest' requires consent for privileged access it declares: backup@1." >&2; exit 1; fi
     echo running > "$QS_DIR/pstate"; echo '{"status":"completed","deploymentId":"dep-prov"}' ;;
   *" grants list dep-prov"*)
@@ -39,6 +40,7 @@ case "$args" in
   *" uninstall dep-prov"*) echo absent > "$QS_DIR/pstate" ;;
   *" uninstall "*) echo absent > "$QS_DIR/dstate" ;;
   *" deployments "*)
+    [[ -z "${QS_LIST_DOWN:-}" ]] || { echo "error: the API is unreachable" >&2; exit 1; }
     st=$(cat "$QS_DIR/dstate" 2>/dev/null || echo running); items=""
     [[ "$st" == absent ]] || items="{\"id\":\"dep1\",\"status\":\"$st\",\"url\":\"https://vaultwarden.x\"}"
     pst=$(cat "$QS_DIR/pstate" 2>/dev/null || echo absent)
@@ -150,15 +152,26 @@ case "$cmd" in
     if [[ "$cmd" == *CONTROL=ok* ]]; then
       if [[ -n "${QS_NOCONTROL:-}" ]]; then echo CONTROL=fail; else echo CONTROL=ok; fi
       for t in $targets; do
-        if [[ -n "${QS_ISOLATION_LEAK:-}" && "$t" == hola-web:80 ]] || [[ -n "${QS_PEER_LEAK:-}" && "$t" =~ ^[0-9] ]]; then echo "REACH $t"; else echo "BLOCKED $t"; fi
+        if [[ -n "${QS_ISOLATION_LEAK:-}" && "$t" == hola-web:80 ]] || [[ -n "${QS_ISOLATION_IPLEAK:-}" && "$t" == 172.18.* ]] || [[ -n "${QS_PEER_LEAK:-}" && "$t" =~ ^[0-9] ]]; then echo "REACH $t"; else echo "BLOCKED $t"; fi
       done
     else
       for t in $targets; do
-        if [[ "$t" == /api/contracts/* ]]; then echo "CODE $t 404"; elif [[ -n "${QS_GATEWAY_OPEN:-}" && "$t" == /api/system/status ]]; then echo "CODE $t 200"; else echo "CODE $t 404"; fi
+        # The gateway forwards /api/contracts/ to the server, whose auth answers 401 to a probe
+        # with no credential; QS_GATEWAY_CLOSED is a gateway that 404s its one route too.
+        if [[ "$t" == /api/contracts/* ]]; then if [[ -n "${QS_GATEWAY_CLOSED:-}" ]]; then echo "CODE $t 404"; else echo "CODE $t 401"; fi; elif [[ -n "${QS_GATEWAY_OPEN:-}" && "$t" == /api/system/status ]]; then echo "CODE $t 200"; else echo "CODE $t 404"; fi
       done
     fi ;;
   *"range .Config.Env"*) [[ -n "${QS_NOTOKEN:-}" ]] || echo "HOLA_CONTRACT_TOKEN=contract-token-abcdef123456"; echo PATH=/bin ;;
   *"network inspect hola"*) echo "hola-server hola-web traefik$([[ -n "${QS_HOLA_LEAK:-}" ]] && echo ' hola-dep1-app-1')" ;;
+  *'}}={{'*)   # a platform container's network=address pairs (QS_NO_PLATFORM_IPS: not running)
+    [[ -z "${QS_NO_PLATFORM_IPS:-}" ]] || exit 1
+    case "$cmd" in
+      *" hola-server "*) echo "hola=172.18.0.3 " ;;
+      *" hola-web "*) echo "hola=172.18.0.4 " ;;
+      *" hola-contracts "*) echo "hola=172.18.0.5 app-dep-prov=172.31.1.9 " ;;
+      *" authentik-server "*) echo "hola=172.18.0.6 hola-identity=172.19.0.2 " ;;
+      *" authentik-postgres "*) echo "hola-identity=172.19.0.3 " ;;
+    esac ;;
   *'$k'*) case "$cmd" in *dep-prov*) echo "app-dep-prov " ;; *) echo "app-dep1 $([[ -n "${QS_HOLA_LEAK:-}" ]] && echo hola)" ;; esac ;;
   *IPAddress*) case "$cmd" in *dep-prov*) echo "172.31.1.2 " ;; *) echo "172.30.1.2 " ;; esac ;;
   *ExposedPorts*) case "$cmd" in *dep-prov*) echo "9898/tcp " ;; *) echo "80/tcp " ;; esac ;;
@@ -426,7 +439,7 @@ broken ipchange fresh host-reboot FAIL QS_REBOOT_IPCHANGE=1 --phase fresh
 broken rbstack fresh post-reboot-stack FAIL QS_REBOOT_STACKDOWN=1 --phase fresh
 broken rbdata fresh post-reboot-data FAIL QS_REBOOT_DATALOSS=1 --phase fresh
 broken rblogin fresh post-reboot-login FAIL QS_FAIL_WEBCHECK_AFTER_REBOOT=1 --phase fresh
-check "rblogin: reach also fails with the web check down" test "$(case_field fresh post-reboot-reach result)" != ""
+check "rblogin: the failure is the login alone (reach does not use the web check)" test "$(case_field fresh post-reboot-reach result)" = PASS
 broken authopen fresh api-unauthenticated FAIL QS_AUTH_OPEN=1 --phase fresh
 broken originopen fresh api-cross-origin FAIL QS_ORIGIN_OPEN=1 --phase fresh
 broken consent fresh grant-consent-required FAIL QS_CONSENT_BYPASS=1 --phase fresh
@@ -437,11 +450,23 @@ broken holaleak fresh isolation-peer FAIL QS_HOLA_LEAK=1 --phase fresh
 broken nocontrol fresh isolation-platform FAIL QS_NOCONTROL=1 --phase fresh
 broken tokopen fresh api-underprivileged FAIL QS_TOKEN_OPEN=1 --phase fresh
 broken gwopen fresh provider-gateway-scope FAIL QS_GATEWAY_OPEN=1 --phase fresh
+# a gateway that 404s EVERYTHING (its contract route included) is not proven scoped by its 404s
+broken gwclosed fresh provider-gateway-scope FAIL QS_GATEWAY_CLOSED=1 --phase fresh
+# a refusal by the ELEVATED-permission gate is not the grant-consent refusal the case names
+broken consentelev fresh grant-consent-required FAIL QS_CONSENT_ELEVATED=1 --phase fresh
+# an empty deployment listing on both sides of the refused install proves no record was left
+ACTION_TIMEOUT=1 QS_LIST_DOWN=1 run_q listdown on --phase fresh   # every status poll fails fast too
+check "listdown: grant-consent-required FAIL" test "$(case_field fresh grant-consent-required result)" = FAIL
+check "listdown: reason names the listing" bash -c "case '$(case_field fresh grant-consent-required reason)' in *'could not list deployments'*) exit 0;; *) exit 1;; esac"
+# platform isolation is proven by ADDRESS as well as by name: a name probe passes on a DNS miss
+broken isoipleak fresh isolation-platform FAIL QS_ISOLATION_IPLEAK=1 --phase fresh
+broken noplatformip fresh isolation-platform FAIL QS_NO_PLATFORM_IPS=1 --phase fresh
 check "gwopen: provider-remove is non-critical cleanup" test "$(case_field fresh provider-remove critical)" = false
 
 # the peer-isolation case needs a second deployment to probe; with only the provider and one
 # app present the stub reports a peer leak when asked to
 QS_PEER_LEAK=1 run_q peerleak on --phase fresh
+check "peerleak: isolation-peer FAIL" test "$(case_field fresh isolation-peer result)" = FAIL
 check "peerleak: not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
 
 # the reboot cases are real in the dry run too (listed, never executed)
@@ -482,6 +507,15 @@ run_q badbundle on --phase catalog --bundles 'bad bundle!'
 check "args: bad --bundles exits 2" test "$rc" = 2
 run_q badpin on --phase catalog --bundles 'vaultwarden=sha256:short'
 check "args: short digest pin exits 2" test "$rc" = 2
+# an empty list would run a catalog phase that installs nothing and still qualifies
+run_q emptybundles on --phase catalog --bundles ,
+check "args: an empty --bundles list exits 2" test "$rc" = 2
+# a glob is refused, never expanded against the cwd (here a file named like a bundle)
+mkdir -p "$T/globcwd" && touch "$T/globcwd/vaultwarden"
+pushd "$T/globcwd" >/dev/null
+run_q globbundle on --phase catalog --bundles 'vaultwar*'
+popd >/dev/null
+check "args: a glob in --bundles exits 2" test "$rc" = 2
 
 # catalog phase: install, route, remove each pinned bundle; the digest lands in the row
 CATALOG_OUT=$(mktemp -d)

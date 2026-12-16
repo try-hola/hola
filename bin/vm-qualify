@@ -147,7 +147,7 @@ q_abort_after() {
 # --- args ---------------------------------------------------------------------
 CANDIDATE=""; FROM_REF="cli-v0.10.0"; PHASE="all"; ALSO_PRE=0; APP="vaultwarden"; KEEP_ON_FAIL=0
 REPORT=""; PRERELEASE_FROM=""; ALLOW_UNVERIFIED=0
-PROVIDER_APP="backrest"; BUNDLES="vaultwarden,uptime-kuma"; PROBE_IMAGE="${QUALIFY_PROBE_IMAGE:-alpine:3.20}"
+PROVIDER_APP="backrest"; BUNDLES="vaultwarden,uptime-kuma"; Q_BUNDLE_SPECS=(); PROBE_IMAGE="${QUALIFY_PROBE_IMAGE:-alpine:3.20}"
 is_dry() { [[ "${DRY_RUN:-0}" == "1" ]]; }
 # phase_has <phase> — whether --phase selects it (`all` = fresh + update, `full` = every phase).
 phase_has() {
@@ -182,8 +182,13 @@ parse_args() {
   done
   [[ -n "$CANDIDATE" ]] || { err "--candidate is required"; return 2; }
   case "$PHASE" in fresh|update|recovery|catalog|all|full) ;; *) err "--phase must be fresh, update, recovery, catalog, all or full"; return 2 ;; esac
-  local b
-  for b in ${BUNDLES//,/ }; do
+  # Split on commas only (no word splitting, no pathname expansion: `vaultwar*` must be
+  # refused, not globbed against the cwd), and refuse an empty list (`--bundles ,`), which
+  # would otherwise run a catalog phase that installs nothing and still qualifies.
+  local b; Q_BUNDLE_SPECS=()
+  IFS=, read -r -a Q_BUNDLE_SPECS <<<"$BUNDLES"
+  (( ${#Q_BUNDLE_SPECS[@]} > 0 )) || { err "--bundles names no bundle"; return 2; }
+  for b in "${Q_BUNDLE_SPECS[@]}"; do
     [[ "$b" =~ ^[a-z0-9][a-z0-9-]*(@[0-9A-Za-z.+-]+)?(=sha256:[0-9a-f]{64})?$ ]] || { err "--bundles entry '$b' must look like app[@version][=sha256:<digest>]"; return 2; }
   done
   [[ "$CANDIDATE" =~ ^cli-v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || { err "--candidate must look like cli-vX.Y.Z[-rc.N]"; return 2; }
@@ -803,17 +808,25 @@ q_consent_refused() {
   if is_dry; then return 0; fi
   mkdir -p "$LOG_DIR/fresh"
   local before after out rc=0 errf="$LOG_DIR/fresh/consent-refusal.err" id
+  # The before/after comparison only means something if the listing works: an empty list on
+  # both sides (the CLI or the API down) would compare equal and prove nothing. The app
+  # installed earlier in the phase must be in it.
   before=$(q_deployment_ids)
+  [[ ",$before," == *",$AT_DEPLOY_ID,"* ]] || { Q_REASON="could not list deployments before the refused install (the installed app $AT_DEPLOY_ID is not listed)"; return 1; }
   out=$(at_cli install "$PROVIDER_APP" --json 2>"$errf") || rc=$?
   after=$(q_deployment_ids)
+  [[ ",$after," == *",$AT_DEPLOY_ID,"* ]] || { Q_REASON="could not list deployments after the refused install (the installed app $AT_DEPLOY_ID is not listed)"; return 1; }
   if (( rc == 0 )); then
     id=$(jq -r '.deploymentId // empty' <<<"$out" 2>/dev/null || true)
     [[ -z "$id" ]] || at_cli uninstall "$id" --yes >/dev/null 2>&1 || true
     Q_REASON="$PROVIDER_APP installed without consent to the privileged access it declares"; return 1
   fi
   printf '%s' "$out" >> "$errf"
-  grep -qiE 'requires consent for|CONSENT_REQUIRED' "$errf" \
-    || { Q_REASON="$PROVIDER_APP's install failed, but not with a consent refusal (see logs/vm-qualify/fresh/consent-refusal.err); pick another --provider-app if it needs unrelated config"; return 1; }
+  # The PROVIDER GRANT refusal specifically (GRANT_CONSENT_REQUIRED). An elevated-permission
+  # refusal (ELEVATED_CONSENT_REQUIRED, "requires consent for elevated container
+  # permissions") is a different gate and proves nothing about grant consent.
+  grep -qE 'GRANT_CONSENT_REQUIRED|requires consent for privileged access' "$errf" \
+    || { Q_REASON="$PROVIDER_APP's install failed, but not with a grant-consent refusal (see logs/vm-qualify/fresh/consent-refusal.err); pick another --provider-app if it needs unrelated config"; return 1; }
   [[ "$before" == "$after" ]] || { Q_REASON="the refused install left a deployment record behind"; return 1; }
   Q_REASON="$PROVIDER_APP refused without consent (no deployment created)"
 }
@@ -858,18 +871,46 @@ q_probe_blocked() {
   [[ -z "$reach" ]] || { Q_REASON="$ctr can reach: $reach"; return 1; }
   for t in "$@"; do grep -qx "BLOCKED $t" <<<"$out" || { Q_REASON="the probe did not report $t from $ctr"; return 1; }; done
 }
+# q_ip_targets <probed-container> <container:port>... — sets Q_IP_TARGETS to every address of
+# each named platform container, as ip:port, on the networks <probed-container> is NOT on (a
+# shared network is an attachment, which the name probes already catch). A name probe alone
+# passes on a mere DNS miss; these prove the PACKET path is closed too. Fails when a container
+# yields no address, so the list is never silently empty.
+Q_IP_TARGETS=""
+q_ip_targets() {
+  local probed=$1 own t name port pair net ip n; shift
+  Q_IP_TARGETS=""
+  own=" $(at_ssh "docker inspect $probed --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}'" | tr -d '\r' || true) "
+  for t in "$@"; do
+    name=${t%:*}; port=${t##*:}; n=0
+    for pair in $(at_ssh "docker inspect $name --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}}={{\$v.IPAddress}} {{end}}'" | tr -d '\r' || true); do
+      net=${pair%%=*}; ip=${pair#*=}
+      [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+      [[ "$own" == *" $net "* ]] && continue
+      Q_IP_TARGETS+="${Q_IP_TARGETS:+ }$ip:$port"; n=$(( n + 1 ))
+    done
+    (( n > 0 )) || { Q_REASON="no address of $name outside $probed's networks to probe (is it running?)"; return 1; }
+  done
+}
 q_isolation_platform() {
   if is_dry; then return 0; fi
   q_need_provider || return 1
   local actr pctr
   actr=$(q_container "$AT_DEPLOY_ID"); pctr=$(q_container "$Q_PROV_ID")
   [[ -n "$actr" && -n "$pctr" ]] || { Q_REASON="no running container for the app or the provider"; return 1; }
-  q_probe_blocked "$actr" hola-server:3001 hola-api:3001 hola-contracts:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 \
+  q_ip_targets "$actr" hola-server:3001 hola-contracts:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 \
+    || { Q_REASON="app: $Q_REASON"; return 1; }
+  # shellcheck disable=SC2086 # Q_IP_TARGETS is ip:port words
+  q_probe_blocked "$actr" hola-server:3001 hola-api:3001 hola-contracts:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 $Q_IP_TARGETS \
     || { Q_REASON="app: $Q_REASON"; return 1; }
   # A consented provider legitimately reaches the contract gateway as hola-server:3001 and nothing else.
-  q_probe_blocked "$pctr" hola-api:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 \
+  # (`hola-server` the CONTAINER is the API server itself, never attached to a provider.)
+  q_ip_targets "$pctr" hola-server:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 \
     || { Q_REASON="provider: $Q_REASON"; return 1; }
-  Q_REASON="from the app and the provider, the API, dashboard, identity provider and its database are unreachable"
+  # shellcheck disable=SC2086
+  q_probe_blocked "$pctr" hola-api:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 $Q_IP_TARGETS \
+    || { Q_REASON="provider: $Q_REASON"; return 1; }
+  Q_REASON="from the app and the provider, the API, dashboard, identity provider and its database are unreachable by name and by address"
 }
 q_peer_targets() { # q_peer_targets <container> -> ip:port pairs of that container, one per line
   local c=$1 ips ports ip port
@@ -933,8 +974,11 @@ q_gateway_scope() {
   for c in /api/deployments /api/system/status; do
     q_want "GET $c through the contract gateway" "$(sed -n "s#^CODE $c ##p" <<<"$out" | head -1)" '^404$'
   done
-  q_want "GET /api/contracts/... through the contract gateway" "$(sed -n 's#^CODE /api/contracts/backup/status/qualify-probe ##p' <<<"$out" | head -1)" '^[0-9]{3}$'
-  q_bad_result "the gateway forwards /api/contracts/ and answers 404 for every other API path"
+  # The probe sends no credential, so a contract path the gateway FORWARDS ends in the Hola
+  # server's own 401 (Traefik never answers 401 itself). A 404 here is the gateway refusing
+  # its one route, and would make the 404s above prove nothing.
+  q_want "GET /api/contracts/... through the contract gateway (no credential)" "$(sed -n 's#^CODE /api/contracts/backup/status/qualify-probe ##p' <<<"$out" | head -1)" '^401$'
+  q_bad_result "the gateway forwards /api/contracts/ (the server answers 401 without a credential) and answers 404 for every other API path"
 }
 q_provider_remove() {
   if is_dry; then return 0; fi
@@ -1206,7 +1250,7 @@ run_catalog_phase() {
   mkdir -p "$LOG_DIR/catalog"
   local spec app
   CATALOG_CASES=(create ssh bootstrap stack-health authentik-ready trusted-tls)
-  for spec in ${BUNDLES//,/ }; do
+  for spec in "${Q_BUNDLE_SPECS[@]}"; do
     app=$(q_bundle_app "$spec")
     CATALOG_CASES+=("bundle-install:$app" "bundle-route:$app" "bundle-remove:$app")
   done
@@ -1217,7 +1261,7 @@ run_catalog_phase() {
   q_case CATALOG_CASES stack-health 1 1 q_verify_stack || true
   q_case CATALOG_CASES authentik-ready 1 1 q_authentik_ready || true
   q_trusted_case CATALOG_CASES || true
-  for spec in ${BUNDLES//,/ }; do
+  for spec in "${Q_BUNDLE_SPECS[@]}"; do
     app=$(q_bundle_app "$spec")
     q_case CATALOG_CASES "bundle-install:$app" 1 0 q_bundle_install "$spec" || true
     q_case CATALOG_CASES "bundle-route:$app" 1 0 q_bundle_route "$spec" || true

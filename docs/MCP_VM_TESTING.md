@@ -306,18 +306,21 @@ bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase full    # + recovery and ca
   a real account), `hola update --ref <candidate>`, then require health, reach and that
   the sentinels, the `.env` values, `acme.json` and the deployment all survived.
   `--also-from-prerelease` adds a non-critical update from the latest `-rc` tag.
-- **fresh, real-host cases** (hola#716). After the app lifecycle the phase also runs:
+- **fresh, real-host cases** (hola#716). Between `reach` and `stop` the phase also runs:
   - `api-unauthenticated`: no credential and a bad bearer get 401; only `/api/system/status` is public.
   - `api-cross-origin`: a cookie-authenticated mutation from a foreign or missing Origin gets 403.
   - `grant-consent-required` / `grant-applied`: the backup provider (`--provider-app`, default
-    `backrest`) is refused without `--grant backup@1` and leaves no deployment; with consent it
+    `backrest`) is refused without `--grant backup@1` (the `GRANT_CONSENT_REQUIRED` refusal; an
+    elevated-permission refusal does not count) and leaves no deployment; with consent it
     installs, `hola grants list` shows the grant, and its `HOLA_CONTRACT_TOKEN` is read from the container.
   - `isolation-platform` / `isolation-peer`: from a throwaway probe container sharing the app's network
     namespace (`--probe-image`, default `alpine:3.20`, env `QUALIFY_PROBE_IMAGE`; it must be pullable on the VM),
-    the control plane, the auth DB and the other app are unreachable; the app is not on the `hola` network.
+    the control plane, the auth DB and the other app are unreachable, by name AND by container address (a name
+    probe alone passes on a DNS miss); the app is not on the `hola` network.
   - `api-underprivileged`: the provider's contract token gets 403 on `/api/deployments`,
     `/api/auth/sessions`, `/api/settings` and a mutation, and is accepted on its own contract route.
-  - `provider-gateway-scope`: the contract gateway answers 404 for anything but `/api/contracts/`.
+  - `provider-gateway-scope`: the contract gateway answers 404 for anything but `/api/contracts/`, and forwards
+    that path to the server (whose auth answers 401 to the credential-less probe; a 404 there fails the case).
   - `provider-remove` is non-critical cleanup.
   - `host-reboot` (fatal): records `boot_id` and seeds data, reboots the VM itself, waits for a new
     `boot_id` on the same address, then `post-reboot-stack`, `post-reboot-reach`, `post-reboot-data`
