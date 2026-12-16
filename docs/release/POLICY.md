@@ -16,6 +16,12 @@
   ([#652](https://github.com/try-hola/hola/issues/652)). A tag with a suffix (`cli-vX.Y.Z-rc.N`) is a
   **pre-release**. `cli-install.sh` and `hola update` take the latest stable release unless
   told otherwise (`--prerelease`, `--ref`).
+- **Bump, then tag.** A `chore(release): X.Y.Z` pull request first moves the version in
+  `packages/cli/src/version.ts` and the `cli`, `compose`, `sdk`, `server` and `shared`
+  `package.json` files. The tag goes on that PR's merge commit. The CLI compiles its version in
+  and `hola bootstrap` installs `cli-v<that version>` by default, so a tag on unbumped code
+  would publish a CLI that installs the previous release. `cli-release.yml` refuses such a tag
+  before building anything (`bin/check-release-version`).
 - **Current state (2026-12-15):** the latest stable release is `cli-v0.10.0` (2026-08-16).
   The latest pre-release is `cli-v0.11.0-rc.18` (2026-11-30). Specs 011–017 are merged to
   `main` but are **not in any tag**.

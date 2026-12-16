@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Check that a release tag matches the version the code carries.
+#
+# The CLI's version is compiled in from packages/cli/src/version.ts, and
+# `hola bootstrap` defaults its --ref to cli-v<that version>. A tag pushed
+# without the `chore(release): <version>` bump would publish a CLI that
+# reports, and installs, the previous version's release. cli-release.yml runs
+# this before it builds or publishes anything.
+#
+# Usage: bin/check-release-version <tag> [<repo root>]
+#   <tag>        cli-v<semver>, e.g. cli-v0.11.0-rc.19
+#   <repo root>  defaults to the directory above bin/
+# Exit 0 if every version matches, 1 if one does not, 2 on a usage error.
+set -euo pipefail
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo "usage: check-release-version <tag> [<repo root>]" >&2
+  exit 2
+fi
+tag=$1
+root=${2:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}
+
+if [[ ! "$tag" =~ ^cli-v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+  echo "tag $tag is not cli-v<semver>" >&2
+  exit 1
+fi
+want=${BASH_REMATCH[1]}
+
+# The packages the `chore(release)` bump moves together.
+PACKAGES=(cli compose sdk server shared)
+
+bad=0
+mismatch() { echo "  $1: $2 (the tag says $want)" >&2; bad=1; }
+
+f="$root/packages/cli/src/version.ts"
+if [[ -f "$f" ]]; then
+  got=$(sed -n "s/^export const CLI_VERSION = '\([^']*\)';.*/\1/p" "$f" | head -1)
+  [[ "$got" == "$want" ]] || mismatch "packages/cli/src/version.ts CLI_VERSION" "${got:-not found}"
+else
+  mismatch "packages/cli/src/version.ts" "missing"
+fi
+
+for p in "${PACKAGES[@]}"; do
+  f="$root/packages/$p/package.json"
+  if [[ ! -f "$f" ]]; then mismatch "packages/$p/package.json" "missing"; continue; fi
+  got=$(sed -n 's/^  "version": "\([^"]*\)",\{0,1\}$/\1/p' "$f" | head -1)
+  [[ "$got" == "$want" ]] || mismatch "packages/$p/package.json version" "${got:-not found}"
+done
+
+if [[ "$bad" == 1 ]]; then
+  echo "Release $tag does not match the code. Land a 'chore(release): $want' PR that bumps these, then tag its merge commit." >&2
+  exit 1
+fi
+echo "Release $tag matches CLI_VERSION and ${#PACKAGES[@]} package versions ($want)."
