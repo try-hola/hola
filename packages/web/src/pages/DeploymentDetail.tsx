@@ -244,6 +244,8 @@ export const DeploymentDetail: React.FC = () => {
   // error only surfaces after it's been edited (mirrors InstallWizard step 0).
   const [touchedKeys, setTouchedKeys] = useState<Set<string>>(new Set());
   const [saveError, setSaveError] = useState<string | null>(null);
+  // A saved change the server could not apply yet (e.g. the app is stopped).
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!configData || isEditing) return;
@@ -517,6 +519,7 @@ export const DeploymentDetail: React.FC = () => {
     if (!deployment) return;
 
     setSaveError(null);
+    setSaveNotice(null);
 
     // Client-side validation first (mirrors InstallWizard step 0): mark every
     // row touched so its error (if any) is visible, and don't call the API at
@@ -548,11 +551,12 @@ export const DeploymentDetail: React.FC = () => {
         .filter((e) => e.key)
         .map((e) => (e.valueRedacted && e.value ? { ...e, valueRedacted: undefined } : e));
 
-      await updateConfiguration({
+      const res = await updateConfiguration({
         env: envForPatch,
         ...(removeEnvKeys.length ? { removeEnvKeys } : {}),
         systemOverrides,
       });
+      setSaveNotice(res?.warnings?.length ? res.warnings.join(' ') : null);
       setIsEditing(false);
       // Force a fresh read: updateConfiguration only invalidates the
       // deployment-detail cache, so a plain refetch would serve the still-valid
@@ -1031,6 +1035,10 @@ export const DeploymentDetail: React.FC = () => {
                 </span>
               </button>
             </div>
+
+            {saveNotice && (
+              <TransientNotice message={saveNotice} onDismiss={() => setSaveNotice(null)} />
+            )}
 
             {saveError && (
               <div className="flex items-start gap-2 text-sm text-danger bg-danger-weak rounded-[9px] p-3">

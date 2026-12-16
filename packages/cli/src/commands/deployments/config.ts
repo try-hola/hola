@@ -35,8 +35,9 @@ function parseUpserts(set?: string | string[]): AppEnvVar[] {
  *
  * With no `--set`/`--unset`, prints the current config. Otherwise sends a single
  * merge-by-key PATCH (issue #332): `--set` upserts a var, `--unset` removes one,
- * and any var not mentioned is left untouched. The PATCH restarts the app to
- * apply the change (watched unless `--no-stream`).
+ * and any var not mentioned is left untouched. The PATCH restarts a running app
+ * to apply the change (watched unless `--no-stream`); a stopped app stays
+ * stopped, and the change applies the next time it starts.
  */
 export async function runConfig(
   deploymentId: string,
@@ -91,6 +92,7 @@ export async function runConfig(
       console.log(JSON.stringify({ ...res, status, ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
     } else {
       out(status ? `Done (${status}).` : 'Done.');
+      for (const w of res.warnings ?? []) out(`Note: ${w}`);
     }
     if (status === 'failed') process.exitCode = 1;
     await maybeNotifyUpdate(sdk, opts);
