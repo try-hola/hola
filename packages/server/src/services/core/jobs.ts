@@ -322,10 +322,16 @@ export class RealJobService implements JobService {
    * That is the whole partition — per-deployment serialization with
    * cross-deployment parallelism preserved up to `maxConcurrency`. Jobs with no
    * deployment (the contract broker's fleet-wide prepare) are never partitioned.
+   *
+   * A deployment whose previous job is still {@link settling} is skipped the
+   * same way: its lock is already free, but the predecessor's row does not yet
+   * read terminal, and the successor must not start ahead of that write.
    */
   private tick() {
     while (this.running < this.maxConcurrency) {
-      const index = this.queue.findIndex((e) => !e.deploymentId || !this.locks.isHeld(e.deploymentId));
+      const index = this.queue.findIndex(
+        (e) => !e.deploymentId || (!this.locks.isHeld(e.deploymentId) && !this.settling.has(e.deploymentId)),
+      );
       if (index === -1) return;
       const [entry] = this.queue.splice(index, 1);
       if (entry.deploymentId) this.locks.tryAcquire(entry.deploymentId);
@@ -360,6 +366,13 @@ export class RealJobService implements JobService {
    * `runJob`'s `finally` runs; that `finally` must still not release twice.
    */
   private slotReleased = new Set<string>();
+  /**
+   * Deployments whose job has released the deployment lock but is still
+   * writing its terminal status and log (#687). Never part of
+   * {@link isDeploymentBusy} — that is the point of releasing early — but the
+   * dispatcher holds the deployment's next queued job back until it clears.
+   */
+  private settling = new Set<string>();
 
   async discardDeploymentJobs(deploymentId: string): Promise<void> {
     const queued = this.queue.filter((e) => e.deploymentId === deploymentId);
@@ -380,11 +393,46 @@ export class RealJobService implements JobService {
     }
   }
 
+  /**
+   * Run one dispatched job to a terminal state.
+   *
+   * Release order (#687): every terminal path calls `releaseDeployment()`
+   * BEFORE it writes the terminal status. The moment a reader can see
+   * `completed`/`failed`/`cancelled` — a client polling the job, then issuing a
+   * rollback or a stop — the deployment must already be free, or that client
+   * gets a spurious DEPLOYMENT_BUSY for work that has finished. The lock used
+   * to be released only in `finally`, after the status write, the notification
+   * and an awaited job-log write, and that whole stretch was a 409 window.
+   *
+   * Releasing first opens the opposite, harmless window: the lock is free while
+   * the row still reads `running`. The executor has settled by then, so nothing
+   * acts on the Compose project any more; out-of-queue work (`runExclusive`)
+   * may take the lock, and `finally` will not release it from under that new
+   * holder because the release is idempotent per job. A QUEUED job for the same
+   * deployment is held back by {@link settling} until this job's terminal
+   * status and log are written, so a successor never starts — and never writes
+   * its own `running` row or log — before its predecessor reads finished.
+   *
+   * The deadline path is exempt: there the lock belongs to the still-running
+   * executor and is released by `raceDeadline` when it settles (F10).
+   */
   private async runJob(id: string, deploymentId?: string) {
     this.running++;
+    let ownsDeployment = Boolean(deploymentId);
+    let settlingFor: string | undefined;
+    const releaseDeployment = () => {
+      if (!ownsDeployment || !deploymentId) return;
+      ownsDeployment = false;
+      // The deadline handed the lock to the executor's own settlement.
+      if (this.slotReleased.has(id)) return;
+      settlingFor = deploymentId;
+      this.settling.add(deploymentId);
+      this.locks.release(deploymentId);
+    };
     try {
       if (this.cancelled.has(id)) {
         // If cancelled before start, mark and exit
+        releaseDeployment();
         await this.repo.updateStatus(id, 'cancelled');
         this.cancelled.delete(id);
         this.notify(id, { id, status: 'failed', finishedAt: new Date().toISOString() });
@@ -415,6 +463,7 @@ export class RealJobService implements JobService {
         const handled = await this.raceDeadline(id, deploymentId, this.executor(ctx));
         if (handled === DEADLINE_EXCEEDED) return;
         if (handled) {
+          releaseDeployment();
           await this.markCompleted(id);
           this.cancelled.delete(id);
           const finishedAt = new Date().toISOString();
@@ -435,6 +484,7 @@ export class RealJobService implements JobService {
       for (let i = 0; i < steps.length; i++) {
         // Cooperative cancellation before each step
         if (this.cancelled.has(id)) {
+          releaseDeployment();
           await this.repo.updateStatus(id, 'cancelled');
           this.cancelled.delete(id);
           const finishedAt = new Date().toISOString();
@@ -466,11 +516,13 @@ export class RealJobService implements JobService {
         await this.logging.logJob(id, 'info', steps[i]);
       }
 
+      releaseDeployment();
       await this.markCompleted(id);
       const finishedAt = new Date().toISOString();
       this.notify(id, { id, status: 'completed', progress: 100, finishedAt });
       await this.logging.logJob(id, 'info', 'Job completed');
     } catch (error) {
+      releaseDeployment();
       const finishedAt = new Date().toISOString();
       if (error instanceof JobCancelledError) {
         await this.repo.updateStatus(id, 'cancelled');
@@ -489,8 +541,14 @@ export class RealJobService implements JobService {
         // actually settles. Nothing to do here.
       } else {
         this.running--;
-        if (deploymentId) this.locks.release(deploymentId);
+        // A no-op on every path that already released; covers a throw before
+        // any terminal write was reached.
+        releaseDeployment();
+        // Executor settled: a late `cancelJob`/`discardDeploymentJobs` flag
+        // (the row still read `running`) has nothing left to stop.
+        this.cancelled.delete(id);
       }
+      if (settlingFor) this.settling.delete(settlingFor);
       this.tick();
     }
   }
