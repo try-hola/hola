@@ -196,13 +196,16 @@ State in the `hola-data` volume is preserved across upgrades.
 Everything durable is in the `hola-data` volume.
 
 ```bash
+# The volume's real name is hola_hola-data (the stack's Compose project is `hola`).
+# `-v hola-data:...` with the bare name creates a NEW, EMPTY volume: the backup
+# would succeed and contain nothing. Check with `docker volume ls`.
 # Backup
-docker run --rm -v hola-data:/data -v "$PWD":/backup alpine \
+docker run --rm -v hola_hola-data:/data -v "$PWD":/backup alpine \
   tar czf /backup/hola-data-$(date +%F).tgz -C /data .
 
-# Restore (stack stopped)
-docker run --rm -v hola-data:/data -v "$PWD":/backup alpine \
-  sh -c "rm -rf /data/* && tar xzf /backup/hola-data-YYYY-MM-DD.tgz -C /data"
+# Restore (stack stopped: ./scripts/down.sh)
+docker run --rm -v hola_hola-data:/data -v "$PWD":/backup alpine \
+  sh -c "find /data -mindepth 1 -delete && tar xzf /backup/hola-data-YYYY-MM-DD.tgz -C /data"
 ```
 
 Also keep a copy of `.env` and `traefik/acme/acme.json`.

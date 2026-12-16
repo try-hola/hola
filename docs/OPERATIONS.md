@@ -688,8 +688,11 @@ Everything durable is in the `hola-data` volume (plus keep a copy of `.env` and
 `tar` commands.
 
 ```bash
+# The volume's real name is hola_hola-data (the stack's Compose project is `hola`).
+# `-v hola-data:...` with the bare name creates a NEW, EMPTY volume: the backup
+# would succeed and contain nothing. Check with `docker volume ls`.
 # Backup
-docker run --rm -v hola-data:/data -v "$PWD":/backup alpine \
+docker run --rm -v hola_hola-data:/data -v "$PWD":/backup alpine \
   tar czf /backup/hola-data-$(date +%F).tgz -C /data .
 ```
 

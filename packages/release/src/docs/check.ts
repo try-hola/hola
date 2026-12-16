@@ -4,14 +4,16 @@
  * Offline and read-only: resolves relative links and heading anchors, checks that every
  * `hola <command>` the documents tell a reader to run is a command the CLI registers, and
  * enforces two claims rules on the documents this work owns — Tailscale is always labelled
- * experimental, and MCP aggregation is never presented as shipped. External links are
- * collected, never fetched.
+ * experimental, and MCP aggregation is never presented as shipped. In every checked document,
+ * a shell command must name the stack's Docker volumes by their real, project-prefixed names
+ * (`hola_hola-data`): a bare `-v hola-data:` makes Docker create a new, empty volume, so a
+ * backup succeeds and holds nothing (#724). External links are collected, never fetched.
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
 
-export type DocsRule = 'link' | 'anchor' | 'command' | 'tailscale-experimental' | 'mcp-shipped';
+export type DocsRule = 'link' | 'anchor' | 'command' | 'tailscale-experimental' | 'mcp-shipped' | 'volume-name';
 
 export interface DocsIssue {
   file: string;
@@ -67,10 +69,36 @@ export const LINK_CHECKED_DOCS: readonly string[] = Object.freeze([
   'docs/adr/0007-private-tailscale-ingress.md',
   'docs/adr/0008-app-network-isolation.md',
   'docs/release/README.md',
+  'docs/DISASTER_RECOVERY.md',
+  'packages/compose/README.md',
 ]);
+
+/**
+ * The stack's named volumes as the Compose file declares them. The stack always runs as
+ * Compose project `hola` (`scripts/_common.sh`), so on the host each one is `hola_<name>`.
+ */
+const STACK_VOLUMES = ['hola-data', 'authentik-postgres', 'authentik-media', 'authentik-templates', 'authentik-certs'];
+const BARE_VOLUME = new RegExp(
+  `(?:\\s-v\\s+|--volume[\\s=]+|source=)(${STACK_VOLUMES.join('|')})(?=[:,\\s]|$)`,
+);
+
+/** Fence languages whose lines are shell commands. */
+const SHELL_FENCES: readonly string[] = ['', 'bash', 'sh', 'shell', 'console', 'zsh'];
 
 /** Flags the CLI answers without a command word. */
 const CLI_FLAGS = new Set(['--help', '-h', '--version', '-v']);
+
+/** Shell-fence command lines that mount a stack volume by its bare, unprefixed name. */
+function bareVolumesOf(ls: Line[]): { name: string; line: number }[] {
+  const out: { name: string; line: number }[] = [];
+  for (const l of ls) {
+    if (!l.fenced || !SHELL_FENCES.includes(l.fenceLang)) continue;
+    if (/^\s*(#|`{3,}|~{3,})/.test(l.text)) continue;
+    const m = BARE_VOLUME.exec(l.text);
+    if (m?.[1]) out.push({ name: m[1], line: l.n });
+  }
+  return out;
+}
 
 /** GitHub's heading slug: lowercase, punctuation dropped (except `-` and `_`), spaces to `-`. */
 export function slugify(heading: string): string {
@@ -168,7 +196,7 @@ function linksOf(ls: Line[]): LinkRef[] {
 /** `hola <word>` invocations: inline code spans that start with `hola`, and command lines in shell fences. */
 function commandsOf(ls: Line[]): { word: string; line: number }[] {
   const out: { word: string; line: number }[] = [];
-  const shellFence = (lang: string) => ['', 'bash', 'sh', 'shell', 'console', 'zsh'].includes(lang);
+  const shellFence = (lang: string) => SHELL_FENCES.includes(lang);
   for (const l of ls) {
     if (l.fenced) {
       if (!shellFence(l.fenceLang) || /^\s*(`{3,}|~{3,})/.test(l.text)) continue;
@@ -282,6 +310,15 @@ export function checkDocs(root: string, opts: CheckOptions = {}): DocsReport {
       if (anchor !== null && anchor !== '' && dest.endsWith('.md') && statSync(dest).isFile() && !anchorsFor(dest).has(anchor)) {
         issues.push({ file, line, rule: 'anchor', message: `${target}: no heading #${anchor} in ${relative(root, dest)}` });
       }
+    }
+
+    for (const { name, line } of bareVolumesOf(ls)) {
+      issues.push({
+        file,
+        line,
+        rule: 'volume-name',
+        message: `mounts volume \`${name}\` by its bare name; on the host it is \`hola_${name}\`, and the bare name creates a new, empty volume`,
+      });
     }
 
     if (!owned.includes(file)) continue;
