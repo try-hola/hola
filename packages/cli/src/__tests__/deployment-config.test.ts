@@ -52,6 +52,22 @@ describe('hola config', () => {
     expect(sdk.deployments.config).not.toHaveBeenCalled();
   });
 
+  it('a stopped app: no job to watch, and the server\'s warning is printed', async () => {
+    const sdk = makeSdk({
+      deployments: {
+        update: vi.fn(async () => ({ ok: true, warnings: ['The app is stopped; the change takes effect the next time it starts.'] })),
+      },
+    });
+    const logs: string[] = [];
+    (console.log as unknown as ReturnType<typeof vi.fn>).mockImplementation((m: string) => { logs.push(m); });
+
+    await runConfig('dep1', { set: 'LOG_LEVEL=debug', noStream: true }, { sdk: sdk as unknown as HolaSdk });
+
+    expect(sdk.jobs.byId).not.toHaveBeenCalled();
+    expect(logs).toContain('Note: The app is stopped; the change takes effect the next time it starts.');
+    expect(process.exitCode).toBe(0);
+  });
+
   it('preserves = signs in the value and trims the key', async () => {
     const sdk = makeSdk();
     await runConfig('dep1', { set: ' DATABASE_URL =postgres://u:p@h/db?x=1', noStream: true }, { sdk: sdk as unknown as HolaSdk });

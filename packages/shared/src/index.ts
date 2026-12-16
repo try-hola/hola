@@ -2332,14 +2332,16 @@ export type PatchDeploymentRequest = {
 };
 // `jobId` is present when the update triggered a real redeploy (a restart job
 // that re-materializes Compose from the freshly-rewritten manifest); absent
-// when the PATCH touched nothing that needs a redeploy.
+// when the PATCH touched nothing that needs a redeploy, and absent when the app
+// is stopped: the change is saved and applies the next time the app starts.
 export type PatchDeploymentResponse = {
   ok: true;
   jobId?: string;
   /**
-   * Non-fatal notices about the change (#428) — e.g. a channel change that
-   * makes two single-instance copies of the app share a channel. The change
-   * still applies; this is informational.
+   * Non-fatal notices about the change — e.g. a channel change that makes two
+   * single-instance copies of the app share a channel (#428), or a
+   * configuration change saved on a stopped app, which applies at its next
+   * start. The change still applies; this is informational.
    */
   warnings?: string[];
 };

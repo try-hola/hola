@@ -559,7 +559,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     method: 'PATCH',
     operationId: 'updateDeployment',
     summary: 'Update Deployment Configuration',
-    description: 'Update configuration of an existing deployment. Env changes merge by key: vars in `env` are upserted, vars omitted are left untouched, and keys in `removeEnvKeys` are deleted.',
+    description: 'Update configuration of an existing deployment. Env changes merge by key: vars in `env` are upserted, vars omitted are left untouched, and keys in `removeEnvKeys` are deleted. A running app is restarted to apply the change; a stopped app stays stopped, and the change applies the next time it starts.',
     tags: ['deployments'],
     parameters: [
       {
@@ -1309,8 +1309,13 @@ export function generateTypeScriptSchemas(): Record<string, string> {
 
     PatchDeploymentResponse: `{
   ok: true;
-  // Non-fatal notices (#428) — e.g. another single-instance copy of this app
-  // already follows the new channel. The change still applies.
+  // The restart job that applies an env/systemOverrides change. Absent when
+  // nothing needs a restart, and when the app is stopped: the change is saved
+  // and applies the next time the app starts.
+  jobId?: string;
+  // Non-fatal notices — e.g. another single-instance copy of this app already
+  // follows the new channel (#428), or the app is stopped so the change applies
+  // at its next start. The change still applies.
   warnings?: string[];
 }`,
 

@@ -220,7 +220,7 @@ const PROFILES_ACTION = 'profiles';
  * Why a lifecycle job that only re-applies something to a RUNNING app was
  * queued (#712). None of these is an operator asking for the app to run:
  *
- *  - `profiles`, `tailscale-ingress`, `grants`: a configuration change, saved
+ *  - `profiles`, `tailscale-ingress`, `grants`, `env-change`: a configuration change, saved
  *    before its job is queued, and saved WITHOUT a job on an app that is
  *    already stopped (it applies at the next start);
  *  - `isolation-migration`: the boot-time restart that moves a running app
@@ -231,16 +231,17 @@ const PROFILES_ACTION = 'profiles';
  * run `up`: that would undo the operator's stop. A `restart` job carries the
  * reason as `payload.restartFor`; the profile job is told apart by its action.
  */
-type DeferrableReason = 'profiles' | 'tailscale-ingress' | 'grants' | 'isolation-migration' | 'boot-heal';
+type DeferrableReason = 'profiles' | 'tailscale-ingress' | 'grants' | 'env-change' | 'isolation-migration' | 'boot-heal';
 type RestartReason = Exclude<DeferrableReason, 'profiles'>;
 
-const RESTART_REASONS: readonly RestartReason[] = ['tailscale-ingress', 'grants', 'isolation-migration', 'boot-heal'];
+const RESTART_REASONS: readonly RestartReason[] = ['tailscale-ingress', 'grants', 'env-change', 'isolation-migration', 'boot-heal'];
 
 /** The deployment-log line of a job that found its app stopped and did not start it. */
 const DEFERRED_ON_STOP_MESSAGES: Record<DeferrableReason, string> = {
   profiles: 'The Compose profile change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
   'tailscale-ingress': 'The private ingress change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
   grants: 'The grant change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  'env-change': 'The configuration change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
   'isolation-migration': 'The network isolation move was not run: the app was stopped after it was queued. It applies the next time the app starts.',
   'boot-heal': 'The boot health restart was not run: the app was stopped after it was queued.',
 };
@@ -4799,10 +4800,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * Real env/system-override PATCH (#325 Configuration tab): validates the
    * incoming `appEnv` against its own typed spec (re-imposed from the stored
    * manifest — a client only ever owns `value`, mirroring the draft PATCH
-   * hardening in `draft.ts`), rewrites the active release's manifest, and — if
-   * anything actually changed — triggers a real restart so
-   * `materializeCompose` regenerates `runtime/.env` from the freshly-rewritten
-   * manifest and `docker compose up` applies it. Previously a logged no-op.
+   * hardening in `draft.ts`), rewrites the active release's manifest, and —
+   * when the request carries an env or system-override change — queues a real
+   * restart so `materializeCompose` regenerates `runtime/.env` from the
+   * freshly-rewritten manifest and `docker compose up` applies it. A stopped
+   * app is not restarted: the change is saved, the response carries a warning
+   * and no `jobId`, and the next start applies it. Previously a logged no-op.
    */
   override async updateDeployment(deploymentId: string, request: PatchDeploymentRequest): Promise<PatchDeploymentResponse> {
     await this.ensureLoaded();
@@ -4885,12 +4888,21 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     this.deployments.set(deploymentId, deployment);
     await this.persistDeployment(deployment);
 
-    // Trigger a real redeploy: `executeAction('restart')` enqueues the same
-    // lifecycle job `runLifecycleJob` runs for an operator-initiated restart,
-    // which calls `materializeCompose` — that reads the manifest fresh off disk
-    // (see `readActiveAppEnv` above), so it picks up the rewrite just persisted
-    // and runs a real `docker compose up` against it.
-    const { jobId } = await this.executeAction(deploymentId, { action: 'restart' });
+    // A stopped app stays stopped: the rewrite is saved and the next start
+    // materializes Compose from it, the same as a grant or profile change on a
+    // stopped app. Restarting it here would undo the operator's stop.
+    if (isStopped(deployment)) {
+      await this.loggingService.logDeployment(deploymentId, 'info', 'The configuration change is saved. The app is stopped; the change applies the next time it starts.');
+      return { ok: true, warnings: [...(warnings ?? []), 'The app is stopped; the change takes effect the next time it starts.'] };
+    }
+
+    // Trigger a real redeploy: a `restart` runs the same lifecycle job as an
+    // operator-initiated restart, which calls `materializeCompose` — that reads
+    // the manifest fresh off disk (see `readActiveAppEnv` above), so it picks up
+    // the rewrite just persisted and runs a real `docker compose up` against it.
+    // Tagged `env-change` so a stop accepted before the job runs is honoured
+    // (#712): the job then keeps the saved change and starts nothing.
+    const { jobId } = await this.queueAction(deployment, 'restart', 'env-change');
     return { ok: true, jobId, ...(warnings ? { warnings } : {}) };
   }
 

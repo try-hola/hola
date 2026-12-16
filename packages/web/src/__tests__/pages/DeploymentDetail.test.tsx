@@ -293,6 +293,21 @@ describe('DeploymentDetail Configuration tab', () => {
     expect(payload.removeEnvKeys).toBeUndefined();
   });
 
+  it('shows the server\'s warning after saving the configuration of a stopped app', async () => {
+    deploymentsApi.update.mockResolvedValueOnce({
+      ok: true as const,
+      warnings: ['The app is stopped; the change takes effect the next time it starts.'],
+    });
+    renderDetail();
+    await waitFor(() => expect(screen.getByText('ADMIN_USER')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /edit configuration/i }));
+    fireEvent.change(await screen.findByDisplayValue('admin'), { target: { value: 'root' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    expect(await screen.findByText('The app is stopped; the change takes effect the next time it starts.')).toBeInTheDocument();
+  });
+
   it('sends removeEnvKeys for a var deleted from the working copy (merge-by-key, #332)', async () => {
     renderDetail();
     await waitFor(() => expect(screen.getByText('ADMIN_USER')).toBeInTheDocument());

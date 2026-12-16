@@ -99,7 +99,7 @@ describe('Deployment configuration (getConfig + real updateDeployment)', () => {
     const drafts = new RealDraftService(storage, makeCatalog(), makeValidation());
     const docker = new MockDockerService();
     const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new MockProvisionerService());
-    return { storage, jobs, drafts, deployments };
+    return { storage, jobs, drafts, deployments, docker, logging };
   }
 
   async function createRunningDeployment(drafts: RealDraftService, deployments: RealDeploymentService, jobs: RealJobService) {
@@ -292,6 +292,68 @@ describe('Deployment configuration (getConfig + real updateDeployment)', () => {
 
     const config = await deployments.getConfig(deploymentId);
     expect(config.systemOverrides).toEqual({ CUSTOM_DOMAIN: 'app.example.com' });
+  });
+
+  function deploymentLog(logging: RealLoggingService, id: string): string {
+    return logging.recentLogs({ kind: 'deployment', id }).map((l) => l.message).join('\n');
+  }
+
+  test('an env change on a stopped app is saved without restarting it; it applies at the next start', async () => {
+    const { drafts, deployments, jobs, docker, logging, storage } = makeSystem();
+    const deploymentId = await createRunningDeployment(drafts, deployments, jobs);
+    const stop = await deployments.executeAction(deploymentId, { action: 'stop' });
+    expect((await waitForJob(jobs, stop.jobId!)).status).toBe('completed');
+    docker.composeCalls.length = 0;
+
+    const result = await deployments.updateDeployment(deploymentId, {
+      env: [{ key: 'MAX_CONNECTIONS', value: '50', isSecret: false }],
+    });
+    expect(result.ok).toBe(true);
+    expect(result.jobId).toBeUndefined();
+    expect(result.warnings).toEqual(['The app is stopped; the change takes effect the next time it starts.']);
+
+    // Nothing ran, the record still reads stopped, and the change is saved.
+    expect(docker.composeCalls).toEqual([]);
+    expect((await deployments.getDeployment(deploymentId)).status).toBe('stopped');
+    const config = await deployments.getConfig(deploymentId);
+    expect(config.appEnv.find((e) => e.key === 'MAX_CONNECTIONS')?.value).toBe('50');
+    expect(deploymentLog(logging, deploymentId)).toContain(
+      'The configuration change is saved. The app is stopped; the change applies the next time it starts.',
+    );
+
+    // The next start materializes Compose from the saved change.
+    const start = await deployments.executeAction(deploymentId, { action: 'start' });
+    expect((await waitForJob(jobs, start.jobId!)).status).toBe('completed');
+    const dotenv = await storage.readFileAsString(`deployments/${deploymentId}/runtime/.env`);
+    expect(dotenv).toContain('MAX_CONNECTIONS="50"');
+  });
+
+  test('a stop accepted while the env-change restart waits for the lock: the change is saved, nothing is started (#712)', async () => {
+    const { drafts, deployments, jobs, docker, logging } = makeSystem();
+    const deploymentId = await createRunningDeployment(drafts, deployments, jobs);
+
+    // Hold the lock as another job would, then queue the change and a stop behind it.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const held = jobs.runExclusive(deploymentId, () => gate);
+    const result = await deployments.updateDeployment(deploymentId, {
+      env: [{ key: 'MAX_CONNECTIONS', value: '60', isSecret: false }],
+    });
+    expect(result.jobId).toBeDefined();
+    const stop = await deployments.executeAction(deploymentId, { action: 'stop' });
+    docker.composeCalls.length = 0;
+    release();
+    await held;
+
+    expect((await waitForJob(jobs, result.jobId!)).status).toBe('completed');
+    expect((await waitForJob(jobs, stop.jobId!)).status).toBe('completed');
+    expect(docker.composeCalls.map((c) => c.command)).toEqual(['down']);
+    expect((await deployments.getDeployment(deploymentId)).status).toBe('stopped');
+    const config = await deployments.getConfig(deploymentId);
+    expect(config.appEnv.find((e) => e.key === 'MAX_CONNECTIONS')?.value).toBe('60');
+    expect(deploymentLog(logging, deploymentId)).toContain(
+      'The configuration change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+    );
   });
 
   test('a no-op update (no env, no systemOverrides) does not trigger a redeploy', async () => {
