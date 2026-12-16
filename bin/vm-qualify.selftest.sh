@@ -25,22 +25,65 @@ case "$args" in
   *" bootstrap "*) [[ -n "${QS_FAIL_BOOTSTRAP:-}" ]] && { echo "boom: bootstrap" >&2; exit 1; }; exit 0 ;;
   *" update "*) touch "$QS_DIR/updated"; exit 0 ;;
   *" catalog "*) echo '{"items":[{"id":"vaultwarden"}]}' ;;
+  *" install backrest"*)
+    if [[ "$args" != *"--grant backup@1"* && -n "${QS_CONSENT_ELEVATED:-}" ]]; then echo "'backrest' requires consent for elevated container permissions: privileged:backrest." >&2; exit 1; fi
+    if [[ "$args" != *"--grant backup@1"* && -z "${QS_CONSENT_BYPASS:-}" ]]; then echo "'backrest' requires consent for privileged access it declares: backup@1." >&2; exit 1; fi
+    echo running > "$QS_DIR/pstate"; echo '{"status":"completed","deploymentId":"dep-prov"}' ;;
+  *" grants list dep-prov"*)
+    if [[ -n "${QS_NOGRANT:-}" ]]; then echo '{"deploymentId":"dep-prov","contracts":{"granted":[]}}'; else echo '{"deploymentId":"dep-prov","contracts":{"granted":["backup@1"]}}'; fi ;;
+  *" show "*)
+    if [[ -n "${QS_NODIGEST:-}" ]]; then echo '{"id":"dep1","version":"1.2.3"}'
+    else echo "{\"id\":\"dep1\",\"version\":\"1.2.3\",\"signature\":{\"status\":\"verified\",\"digest\":\"sha256:${QS_DIGEST:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}\"}}"; fi ;;
   *" install "*) echo running > "$QS_DIR/dstate"; echo '{"status":"completed","deploymentId":"dep1"}' ;;
   *" stop "*) echo stopped > "$QS_DIR/dstate" ;;
   *" restart "*) echo running > "$QS_DIR/dstate"; echo "restarting dep1"; echo '{"status":"completed"}' ;;
+  *" uninstall dep-prov"*) echo absent > "$QS_DIR/pstate" ;;
   *" uninstall "*) echo absent > "$QS_DIR/dstate" ;;
   *" deployments "*)
-    st=$(cat "$QS_DIR/dstate" 2>/dev/null || echo running)
-    if [[ "$st" == absent ]]; then echo '{"items":[]}'; else echo "{\"items\":[{\"id\":\"dep1\",\"status\":\"$st\",\"url\":\"https://vaultwarden.x\"}]}"; fi ;;
+    [[ -z "${QS_LIST_DOWN:-}" ]] || { echo "error: the API is unreachable" >&2; exit 1; }
+    st=$(cat "$QS_DIR/dstate" 2>/dev/null || echo running); items=""
+    [[ "$st" == absent ]] || items="{\"id\":\"dep1\",\"status\":\"$st\",\"url\":\"https://vaultwarden.x\"}"
+    pst=$(cat "$QS_DIR/pstate" 2>/dev/null || echo absent)
+    [[ "$pst" == absent ]] || items+="${items:+,}{\"id\":\"dep-prov\",\"status\":\"running\",\"url\":\"https://backrest.x\"}"
+    echo "{\"items\":[$items]}" ;;
 esac
 exit 0
 STUB
 cat > "$T/path/curl" <<'STUB'
 #!/usr/bin/env bash
 args="$*"
+# A mini API server for the negative cases. QS_AUTH_OPEN / QS_ORIGIN_OPEN / QS_TOKEN_OPEN make it lax.
+if [[ "$args" == *"/api/v3/core/users/"* ]]; then
+  if [[ "$args" == *"-X POST"* ]]; then printf '{}\n201'; elif [[ -n "${QS_NOAKUSER:-}" ]]; then printf '{"results":[]}\n200'; else printf '{"results":[{"pk":1}]}\n200'; fi
+  exit 0
+fi
+if [[ "$args" == *"/api/auth/login"* ]]; then
+  for ((i=1;i<=$#;i++)); do if [[ "${!i}" == "-c" ]]; then j=$((i+1)); echo "cookie" > "${!j}"; fi; done
+  printf 200; exit 0
+fi
+if [[ "$args" == *"/api/auth/logout"* ]]; then printf 200; exit 0; fi
+if [[ "$args" == *"/api/"* && "$args" != *"/identity/"* && "$args" != *"/actions"* || "$args" == *"does-not-exist/actions"* ]]; then
+  case "$args" in
+    *"/api/system/status"*) printf 200 ;;
+    *"qualify-invalid-credential"*) printf 401 ;;
+    *"contract-token-"*)
+      if [[ "$args" == *"/api/contracts/"* ]]; then printf 404; elif [[ -n "${QS_TOKEN_OPEN:-}" ]]; then printf 200; else printf 403; fi ;;
+    *" -b "*)
+      if [[ "$args" == *"Origin: https://evil.example"* || "$args" != *"Origin: "* ]]; then
+        if [[ -n "${QS_ORIGIN_OPEN:-}" ]]; then printf 404; else printf 403; fi
+      else printf 404; fi ;;
+    *"Authorization: Bearer "*) if [[ "$args" == *"does-not-exist"* ]]; then printf 404; else printf 200; fi ;;
+    *) if [[ -n "${QS_AUTH_OPEN:-}" ]]; then printf 200; else printf 401; fi ;;
+  esac
+  exit 0
+fi
 if [[ "$args" == *"/actions"* ]]; then echo running > "$QS_DIR/dstate"; printf '{}\n200'; exit 0; fi
 if [[ "$args" == *"/identity/accounts/register"* ]]; then
-  n=$(cat "$QS_DIR/reg" 2>/dev/null || echo 0); echo $((n+1)) > "$QS_DIR/reg"
+  # Registered accounts are per VM (a fresh VM has a fresh database) and per address.
+  em=$(grep -o 'qualify-[a-z0-9]*@example.com' <<<"$args" | head -1); k="$QS_DIR/reg-${em:-x}-$(cat "$QS_DIR/vmn" 2>/dev/null || echo 0)"
+  n=$(cat "$k" 2>/dev/null || echo 0); echo $((n+1)) > "$k"
+  # A restored replacement host carries the source's accounts unless the restore lost them.
+  if [[ -f "$QS_DIR/restored" && -z "${QS_RESTORE_DATALOSS:-}" && "$n" == 0 ]]; then n=1; fi
   if (( n == 0 )) || [[ -n "${QS_REGISTER_FRESHDB:-}" ]]; then printf '{}\n200'; else printf '{"message":"Email already registered"}\n400'; fi
   exit 0
 fi
@@ -48,7 +91,8 @@ printf 200
 STUB
 cat > "$T/bin/vm-create" <<'STUB'
 #!/usr/bin/env bash
-touch "$QS_DIR/created"; echo "created" >&2; echo 4242
+touch "$QS_DIR/created"; echo "created" >&2
+n=$(cat "$QS_DIR/vmn" 2>/dev/null || echo 0); echo $((n+1)) > "$QS_DIR/vmn"; echo $((4242+n))
 STUB
 # git: `ls-remote` is the remote tag check (QS_REMOTE=ok|missing|down); everything else is
 # the real git, so local lookups (rev-parse, tag --list, show) behave as they would.
@@ -75,20 +119,72 @@ exit 0
 STUB
 cat > "$T/bin/vm-wait-ssh" <<'STUB'
 #!/usr/bin/env bash
-echo "VM_IP=203.0.113.9" > "$VM_STATE_FILE"
+ip=203.0.113.9
+[[ -n "${QS_REBOOT_IPCHANGE:-}" && -f "$QS_DIR/rebooted" ]] && ip=203.0.113.99
+[[ -n "${QS_REPLACEMENT_IP:-}" && "$(cat "$QS_DIR/vmn" 2>/dev/null || echo 0)" -ge 2 ]] && ip=$QS_REPLACEMENT_IP
+echo "VM_IP=$ip" > "$VM_STATE_FILE"
 STUB
 cat > "$T/bin/vm-web-check" <<'STUB'
 #!/usr/bin/env bash
-[[ -n "${QS_FAIL_WEBCHECK:-}" ]] && { echo "login failed" >&2; exit 1; }; exit 0
+[[ -n "${QS_FAIL_WEBCHECK:-}" ]] && { echo "login failed" >&2; exit 1; }
+[[ -n "${QS_FAIL_WEBCHECK_AFTER_REBOOT:-}" && -f "$QS_DIR/rebooted" ]] && { echo "login failed" >&2; exit 1; }
+[[ -n "${QS_FAIL_WEBCHECK_RECOVERY:-}" && "$(cat "$QS_DIR/vmn" 2>/dev/null || echo 0)" -ge 2 ]] && { echo "login failed" >&2; exit 1; }
+exit 0
 STUB
 cat > "$T/bin/vm-ssh" <<'STUB'
 #!/usr/bin/env bash
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done; shift
 cmd="$*"
 updated=0; [[ -f "$QS_DIR/updated" ]] && updated=1
+rebooted=0; [[ -f "$QS_DIR/rebooted" ]] && rebooted=1
 case "$cmd" in
   *cloud-init*) echo ci=absent ;;
-  *"docker compose ps --format"*) printf 'traefik running\nserver running\nweb running\n' ;;
+  *boot_id*) echo "boot-$(cat "$QS_DIR/boot" 2>/dev/null || echo 0)" ;;
+  *"systemctl reboot"*)
+    if [[ -z "${QS_NOREBOOT:-}" ]]; then echo $(( $(cat "$QS_DIR/boot" 2>/dev/null || echo 0) + 1 )) > "$QS_DIR/boot"; touch "$QS_DIR/rebooted"; fi
+    exit 255 ;;
+  *"docker compose ps --format"*)
+    if (( rebooted )) && [[ -n "${QS_REBOOT_STACKDOWN:-}" ]]; then printf 'traefik running\nserver running\nweb exited\n'
+    else printf 'traefik running\nserver running\nweb running\n'; fi ;;
+  *"docker ps --filter"*) case "$cmd" in *dep-prov*) echo hola-dep-prov-app-1 ;; *) echo hola-dep1-app-1 ;; esac ;;
+  *"--network container:"*)
+    targets=${cmd##*"' sh "}
+    if [[ "$cmd" == *CONTROL=ok* ]]; then
+      if [[ -n "${QS_NOCONTROL:-}" ]]; then echo CONTROL=fail; else echo CONTROL=ok; fi
+      for t in $targets; do
+        if [[ -n "${QS_ISOLATION_LEAK:-}" && "$t" == hola-web:80 ]] || [[ -n "${QS_ISOLATION_IPLEAK:-}" && "$t" == 172.18.* ]] || [[ -n "${QS_PEER_LEAK:-}" && "$t" =~ ^[0-9] ]]; then echo "REACH $t"; else echo "BLOCKED $t"; fi
+      done
+    else
+      for t in $targets; do
+        # The gateway forwards /api/contracts/ to the server, whose auth answers 401 to a probe
+        # with no credential; QS_GATEWAY_CLOSED is a gateway that 404s its one route too.
+        if [[ "$t" == /api/contracts/* ]]; then if [[ -n "${QS_GATEWAY_CLOSED:-}" ]]; then echo "CODE $t 404"; else echo "CODE $t 401"; fi; elif [[ -n "${QS_GATEWAY_OPEN:-}" && "$t" == /api/system/status ]]; then echo "CODE $t 200"; else echo "CODE $t 404"; fi
+      done
+    fi ;;
+  *"range .Config.Env"*) [[ -n "${QS_NOTOKEN:-}" ]] || echo "HOLA_CONTRACT_TOKEN=contract-token-abcdef123456"; echo PATH=/bin ;;
+  *"network inspect hola"*) echo "hola-server hola-web traefik$([[ -n "${QS_HOLA_LEAK:-}" ]] && echo ' hola-dep1-app-1')" ;;
+  *'}}={{'*)   # a platform container's network=address pairs (QS_NO_PLATFORM_IPS: not running)
+    [[ -z "${QS_NO_PLATFORM_IPS:-}" ]] || exit 1
+    case "$cmd" in
+      *" hola-server "*) echo "hola=172.18.0.3 " ;;
+      *" hola-web "*) echo "hola=172.18.0.4 " ;;
+      *" hola-contracts "*) echo "hola=172.18.0.5 app-dep-prov=172.31.1.9 " ;;
+      *" authentik-server "*) echo "hola=172.18.0.6 hola-identity=172.19.0.2 " ;;
+      *" authentik-postgres "*) echo "hola-identity=172.19.0.3 " ;;
+    esac ;;
+  *'$k'*) case "$cmd" in *dep-prov*) echo "app-dep-prov " ;; *) echo "app-dep1 $([[ -n "${QS_HOLA_LEAK:-}" ]] && echo hola)" ;; esac ;;
+  *IPAddress*) case "$cmd" in *dep-prov*) echo "172.31.1.2 " ;; *) echo "172.30.1.2 " ;; esac ;;
+  *ExposedPorts*) case "$cmd" in *dep-prov*) echo "9898/tcp " ;; *) echo "80/tcp " ;; esac ;;
+  *"docker inspect --format '{{.Image}}' hola-server"*) echo sha256:0000000000000000000000000000000000000000000000000000000000000001 ;;
+  *"docker volume ls"*) printf 'hola_hola-data\nhola_authentik-postgres\nhola_authentik-media\nhola_authentik-templates\nhola_authentik-certs\n' ;;
+  *"tar -czf -"*) tar -czf - --files-from /dev/null ;;
+  *"tar "*"-pcf -"*) echo apps-tar-bytes ;;
+  *"scripts/up.sh"*) touch "$QS_DIR/restored" ;;
+  *"xargs sha256sum"*) if [[ -f "$QS_DIR/restored" && -n "${QS_ENVREC_DRIFT:-}" ]]; then echo "envrec-b  -"; else echo "envrec-a  -"; fi ;;
+  *"sha256sum /opt/hola/.env"*) if [[ -f "$QS_DIR/restored" && -n "${QS_RECOVERY_ENVDRIFT:-}" ]]; then echo "ffff  .env"; else "$0" --vmid 1 -- 'cat /opt/hola/.env' | sha256sum; fi ;;
+  *"test -d"*) [[ -z "${QS_NO_ENVREC:-}" ]] || exit 1 ;;
+  *AUTHENTIK_BOOTSTRAP_TOKEN*) echo AUTHENTIK_BOOTSTRAP_TOKEN=tokenvalue123456 ;;
+  *"cat /opt/hola/traefik/acme/acme.json"*) echo acmedata ;;
   *"docker compose exec -T server bun"*) ;;
   *"docker compose restart"*) ;;
   *HOLA_APPS_BIND_ROOT*) ;;
@@ -106,9 +202,9 @@ case "$cmd" in
       esac
     else printf 'COMPOSE_FILE=docker-compose.yml\nHOLA_API_KEY=originalkey123456\nAUTHENTIK_SECRET_KEY=\nOTHER=1\n'; fi ;;
   *"sha256sum /opt/hola/traefik/acme/acme.json"*)
-    if (( updated )) && [[ "${QS_ACME_AFTER:-same}" == diff ]]; then echo "bbbb  acme.json"; else echo "aaaa  acme.json"; fi ;;
+    if (( updated )) && [[ "${QS_ACME_AFTER:-same}" == diff ]]; then echo "bbbb  acme.json"; else printf '%s  acme.json\n' "$(echo acmedata | sha256sum | awk '{print $1}')"; fi ;;
   *"stat -c %a"*) echo 600 ;;
-  *sha256sum*sentinel*) echo "cccc  sentinel" ;;
+  *sha256sum*sentinel*) if (( rebooted )) && [[ -n "${QS_REBOOT_DATALOSS:-}" ]]; then echo "dddd  sentinel"; else echo "cccc  sentinel"; fi ;;
   *"docker ps -a --filter"*) printf 'hola-dep1-app-1\tUp 5 minutes\n' ;;
   *"docker ps -a --format"*) exit 1 ;;
 esac
@@ -129,6 +225,7 @@ run_q() {
   rc=0
   (
     export PATH="$T/path:$PATH" MCP_ENV_FILE="$T/none.env" VM_STATE_FILE="$QS_DIR/state" VM_TEST_CA_DIR="$T/noca"
+    export QUALIFY_REBOOT_GRACE=0 QUALIFY_REBOOT_TIMEOUT=3 QUALIFY_REBOOT_POLL=1 QUALIFY_REBOOT_RECOVERY=2 QUALIFY_REBOOT_SSH_WAIT=1
     export QUALIFY_POLL_SECS=0 QUALIFY_LOG_DIR="$QS_DIR/logs" QUALIFY_ENV_OUT="$QS_DIR/hola-qualify.env" QUALIFY_FROM_CLI_BIN="$T/old-cli"
     export PROXMOX_API_URL="${QS_PROXMOX_URL-https://pve.invalid:8006}" PROXMOX_NODE=pve PROXMOX_TOKEN_ID=t@pve\!x
     export PROXMOX_TOKEN_SECRET=pve-secret-value-123 VM_TEMPLATE_ID=9000
@@ -149,9 +246,10 @@ run_q() {
   ) > "$OUT" 2> "$QS_DIR/err.txt" || rc=$?
 }
 case_field() { jq -r --arg ph "$1" --arg id "$2" --arg f "$3" '.phases[] | select(.name==$ph) | .cases[] | select(.id==$id) | .[$f]' "$QREPORT" | head -1; }
+case_detail() { jq -c --arg ph "$1" --arg id "$2" '.phases[] | select(.name==$ph) | .cases[] | select(.id==$id) | .detail' "$QREPORT"; }
 verdict() { jq -r .verdict "$QREPORT"; }
 
-FRESH_IDS="create ssh bootstrap stack-health authentik-ready trusted-tls browser-login catalog-browse install reach stop start restart stack-restart post-stack-restart-reach uninstall"
+FRESH_IDS="create ssh bootstrap stack-health authentik-ready trusted-tls browser-login catalog-browse install reach api-unauthenticated api-cross-origin grant-consent-required grant-applied isolation-platform isolation-peer api-underprivileged provider-gateway-scope stop start restart stack-restart post-stack-restart-reach host-reboot post-reboot-stack post-reboot-reach post-reboot-data post-reboot-login uninstall"
 UPDATE_IDS="from-bootstrap trusted-tls from-install seed-sentinels update post-update-health post-update-reach data-preserved env-preserved acme-preserved deployment-preserved"
 
 # 1. full stubbed run: QUALIFIED, exit 0, every catalogue id present and critical
@@ -319,6 +417,127 @@ run_q allowunv on --phase all --allow-unverified
 check "verify: opt-in exit 0" test "$rc" = 0
 check "verify: candidate bootstrap gets --allow-unverified" bash -c "grep -E ' bootstrap .*--ref cli-v0.11.0-rc.18 --allow-unverified' '$T/run-allowunv/bun-calls'"
 check "verify: candidate update gets --allow-unverified" bash -c "grep -E ' update .*--allow-unverified' '$T/run-allowunv/bun-calls'"
+
+# 13. issue #716: host reboot, negative isolation/consent/auth, replacement-host recovery,
+# catalog bundles. Each knob below makes ONE stub misbehave the way a regression would; the
+# case must FAIL and the verdict must not be QUALIFIED (a test that cannot fail proves nothing).
+check "full: fresh/provider-remove PASS (non-critical cleanup)" test "$(case_field fresh provider-remove result)/$(case_field fresh provider-remove critical)" = PASS/false
+for id in $FRESH_IDS; do
+  check "full: fresh/$id critical" test "$(case_field fresh "$id" critical)" = true
+done
+broken() { # <label> <phase> <case-id> <expected-result> <env assignment> [run_q args...]
+  local label=$1 ph=$2 id=$3 want=$4 knob=$5; shift 5
+  local -x "${knob%%=*}=${knob#*=}"
+  run_q "$label" on "$@"
+  check "$label: $id $want" test "$(case_field "$ph" "$id" result)" = "$want"
+  check "$label: not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+  check "$label: exit 1" test "$rc" = 1
+}
+broken noreboot fresh host-reboot FAIL QS_NOREBOOT=1 --phase fresh
+check "noreboot: later cases not reached" test "$(case_field fresh post-reboot-stack result)" = SKIP
+broken ipchange fresh host-reboot FAIL QS_REBOOT_IPCHANGE=1 --phase fresh
+broken rbstack fresh post-reboot-stack FAIL QS_REBOOT_STACKDOWN=1 --phase fresh
+broken rbdata fresh post-reboot-data FAIL QS_REBOOT_DATALOSS=1 --phase fresh
+broken rblogin fresh post-reboot-login FAIL QS_FAIL_WEBCHECK_AFTER_REBOOT=1 --phase fresh
+check "rblogin: the failure is the login alone (reach does not use the web check)" test "$(case_field fresh post-reboot-reach result)" = PASS
+broken authopen fresh api-unauthenticated FAIL QS_AUTH_OPEN=1 --phase fresh
+broken originopen fresh api-cross-origin FAIL QS_ORIGIN_OPEN=1 --phase fresh
+broken consent fresh grant-consent-required FAIL QS_CONSENT_BYPASS=1 --phase fresh
+broken nogrant fresh grant-applied FAIL QS_NOGRANT=1 --phase fresh
+broken notoken fresh grant-applied FAIL QS_NOTOKEN=1 --phase fresh
+broken isoleak fresh isolation-platform FAIL QS_ISOLATION_LEAK=1 --phase fresh
+broken holaleak fresh isolation-peer FAIL QS_HOLA_LEAK=1 --phase fresh
+broken nocontrol fresh isolation-platform FAIL QS_NOCONTROL=1 --phase fresh
+broken tokopen fresh api-underprivileged FAIL QS_TOKEN_OPEN=1 --phase fresh
+broken gwopen fresh provider-gateway-scope FAIL QS_GATEWAY_OPEN=1 --phase fresh
+# a gateway that 404s EVERYTHING (its contract route included) is not proven scoped by its 404s
+broken gwclosed fresh provider-gateway-scope FAIL QS_GATEWAY_CLOSED=1 --phase fresh
+# a refusal by the ELEVATED-permission gate is not the grant-consent refusal the case names
+broken consentelev fresh grant-consent-required FAIL QS_CONSENT_ELEVATED=1 --phase fresh
+# an empty deployment listing on both sides of the refused install proves no record was left
+ACTION_TIMEOUT=1 QS_LIST_DOWN=1 run_q listdown on --phase fresh   # every status poll fails fast too
+check "listdown: grant-consent-required FAIL" test "$(case_field fresh grant-consent-required result)" = FAIL
+check "listdown: reason names the listing" bash -c "case '$(case_field fresh grant-consent-required reason)' in *'could not list deployments'*) exit 0;; *) exit 1;; esac"
+# platform isolation is proven by ADDRESS as well as by name: a name probe passes on a DNS miss
+broken isoipleak fresh isolation-platform FAIL QS_ISOLATION_IPLEAK=1 --phase fresh
+broken noplatformip fresh isolation-platform FAIL QS_NO_PLATFORM_IPS=1 --phase fresh
+check "gwopen: provider-remove is non-critical cleanup" test "$(case_field fresh provider-remove critical)" = false
+
+# the peer-isolation case needs a second deployment to probe; with only the provider and one
+# app present the stub reports a peer leak when asked to
+QS_PEER_LEAK=1 run_q peerleak on --phase fresh
+check "peerleak: isolation-peer FAIL" test "$(case_field fresh isolation-peer result)" = FAIL
+check "peerleak: not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+
+# the reboot cases are real in the dry run too (listed, never executed)
+run_q dry on --phase full --dry-run
+check "dry: full lists host-reboot" bash -c "grep -q host-reboot '$QS_DIR/out.txt' '$QREPORT' 2>/dev/null"
+
+# recovery phase (replacement host): everything the stubs can express passes, and the case
+# that needs an off-host restic repo is a critical SKIP, so the phase alone NEVER qualifies.
+run_q rec on --phase recovery
+check "recovery: exit 1 (blocking skip)" test "$rc" = 1
+check "recovery: NOT QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+for id in source-create source-bootstrap source-ready source-seed source-backup source-destroyed replacement-create replacement-prepare platform-restore restored-platform restored-secrets restored-sso restored-apps; do
+  check "recovery: $id PASS+critical" test "$(case_field recovery "$id" result)/$(case_field recovery "$id" critical)" = PASS/true
+done
+check "recovery: backup-provider-restore is a critical SKIP" test "$(case_field recovery backup-provider-restore result)/$(case_field recovery backup-provider-restore critical)" = SKIP/true
+check "recovery: the SKIP names what is blocking" bash -c "case '$(case_field recovery backup-provider-restore reason)' in *owner*) exit 0;; *) exit 1;; esac"
+check "recovery: source VM destroyed before restore" test "$(case_field recovery source-destroyed result)" = PASS
+check "recovery: report holds no pve secret" bash -c "! grep -q pve-secret-value-123 '$QREPORT'"
+check "recovery: report holds no seeded token" bash -c "! grep -rq tokenvalue123456 '$QS_DIR/logs' '$QREPORT'"
+QS_RESTORE_DATALOSS=1 run_q recloss on --phase recovery
+check "recovery: lost app data FAILs restored-apps" test "$(case_field recovery restored-apps result)" = FAIL
+check "recovery: lost app data not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+QS_RECOVERY_ENVDRIFT=1 run_q recenv on --phase recovery
+check "recovery: drifted .env FAILs restored-secrets" test "$(case_field recovery restored-secrets result)" = FAIL
+QS_FAIL_WEBCHECK_RECOVERY=1 run_q recweb on --phase recovery
+check "recovery: dead login on the replacement is not a pass" test "$(verdict)" = "NOT QUALIFIED"
+QS_NOAKUSER=1 run_q recsso on --phase recovery
+check "recovery: missing Authentik user FAILs restored-sso" test "$(case_field recovery restored-sso result)" = FAIL
+QS_REPLACEMENT_IP=203.0.113.77 run_q recip on --phase recovery
+check "recovery: a replacement on another address is a SKIP, not a pass" test "$(case_field recovery replacement-create result)" = SKIP
+check "recovery: address mismatch not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+check "recovery: later critical cases are not reached" test "$(case_field recovery restored-apps result)" = SKIP
+
+# arg validation
+run_q badphase on --phase nonsense
+check "args: bad --phase exits 2" test "$rc" = 2
+run_q badbundle on --phase catalog --bundles 'bad bundle!'
+check "args: bad --bundles exits 2" test "$rc" = 2
+run_q badpin on --phase catalog --bundles 'vaultwarden=sha256:short'
+check "args: short digest pin exits 2" test "$rc" = 2
+# an empty list would run a catalog phase that installs nothing and still qualifies
+run_q emptybundles on --phase catalog --bundles ,
+check "args: an empty --bundles list exits 2" test "$rc" = 2
+# a glob is refused, never expanded against the cwd (here a file named like a bundle)
+mkdir -p "$T/globcwd" && touch "$T/globcwd/vaultwarden"
+pushd "$T/globcwd" >/dev/null
+run_q globbundle on --phase catalog --bundles 'vaultwar*'
+popd >/dev/null
+check "args: a glob in --bundles exits 2" test "$rc" = 2
+
+# catalog phase: install, route, remove each pinned bundle; the digest lands in the row
+CATALOG_OUT=$(mktemp -d)
+run_q catalog on --phase catalog --bundles vaultwarden
+check "catalog: exit 0" test "$rc" = 0
+check "catalog: QUALIFIED" test "$(verdict)" = QUALIFIED
+for id in bundle-install:vaultwarden bundle-route:vaultwarden bundle-remove:vaultwarden; do
+  check "catalog: $id PASS+critical" test "$(case_field catalog "$id" result)/$(case_field catalog "$id" critical)" = PASS/true
+done
+check "catalog: digest recorded on the row" test "$(case_detail catalog bundle-install:vaultwarden | jq -r .bundle.digest)" = sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+check "catalog: version recorded" test "$(case_detail catalog bundle-install:vaultwarden | jq -r .bundle.version)" = 1.2.3
+QS_NODIGEST=1 run_q nodigest on --phase catalog --bundles vaultwarden
+check "catalog: no digest FAILs the install" test "$(case_field catalog bundle-install:vaultwarden result)" = FAIL
+check "catalog: no digest not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+run_q pinok on --phase catalog --bundles vaultwarden@1.2.3=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+check "catalog: matching pin QUALIFIED" test "$(verdict)" = QUALIFIED
+run_q pinbad on --phase catalog --bundles vaultwarden=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+check "catalog: digest mismatch FAILs" test "$(case_field catalog bundle-install:vaultwarden result)" = FAIL
+check "catalog: digest mismatch not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+run_q verbad on --phase catalog --bundles vaultwarden@9.9.9
+check "catalog: version mismatch FAILs" test "$(case_field catalog bundle-install:vaultwarden result)" = FAIL
+rmdir "$CATALOG_OUT"
 
 # 11. the existing suites are untouched
 if bash "$HERE/lib/untrusted-golden.selftest.sh" >/dev/null 2>&1; then ok; else bad "untrusted-golden.selftest.sh"; fi

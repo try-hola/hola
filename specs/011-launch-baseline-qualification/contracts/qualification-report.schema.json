@@ -19,7 +19,7 @@
       "items": {
         "type": "object", "required": ["name", "cases", "teardown"],
         "properties": {
-          "name": { "enum": ["fresh", "update"] },
+          "name": { "enum": ["fresh", "update", "recovery", "catalog"] },
           "vmid": { "type": "string" },
           "cases": {
             "type": "array",
@@ -27,7 +27,8 @@
               "type": "object", "required": ["id", "critical", "result", "reason", "seconds"], "additionalProperties": false,
               "properties": {
                 "id": { "type": "string" }, "critical": { "type": "boolean" },
-                "result": { "enum": ["PASS", "FAIL", "SKIP"] }, "reason": { "type": "string" }, "seconds": { "type": "number" }
+                "result": { "enum": ["PASS", "FAIL", "SKIP"] }, "reason": { "type": "string" }, "seconds": { "type": "number" },
+                "detail": { "type": "object", "description": "Optional structured evidence for the case, e.g. a catalog bundle's app, version and digest." }
               }
             }
           },

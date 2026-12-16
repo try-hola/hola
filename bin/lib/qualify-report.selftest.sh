@@ -170,5 +170,17 @@ echo '{"verdict":"QUALIFIED"}' > "$T/stale.json"
 qr_init "$T/stale.json" cli-v9.9.9
 check "stale report removed by qr_init" absent "$([[ -e "$T/stale.json" ]] && echo present || echo absent)"
 
+# --- 14. optional case detail (catalog bundle digest etc.) ------------------------
+qr_init "$T/detail.json" cli-v9.9.9
+qr_phase catalog 1
+qr_case bundle-install:x 1 PASS "ok" 1 '{"bundle":{"app":"x","digest":"sha256:abc"}}'
+qr_case plain 1 PASS "ok" 1
+check "detail recorded on the row" "sha256:abc" "$(qr_finish >/dev/null; jq -r '.phases[0].cases[0].detail.bundle.digest' "$T/detail.json")"
+check "row without detail has no detail key" "false" "$(jq '.phases[0].cases[1] | has("detail")' "$T/detail.json")"
+qr_init "$T/detail2.json" cli-v9.9.9
+qr_phase catalog 1
+rc=0; qr_case bad 1 PASS ok 1 '[1]' 2>/dev/null || rc=$?
+check "non-object detail refused" 1 "$rc"
+
 if (( bad )); then echo "qualify-report.selftest: FAILED ($bad failed, $ok passed)"; exit 1; fi
 echo "qualify-report.selftest: PASS ($ok checks)"

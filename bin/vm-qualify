@@ -4,8 +4,10 @@
 # (spec 011, specs/011-launch-baseline-qualification/contracts/commands.md).
 #
 # Usage: bin/vm-qualify --candidate cli-vX.Y.Z[-rc.N] [--from cli-vA.B.C]
-#                       [--phase fresh|update|all] [--also-from-prerelease]
-#                       [--app vaultwarden] [--keep-on-fail] [--allow-unverified]
+#                       [--phase fresh|update|recovery|catalog|all|full]
+#                       [--also-from-prerelease] [--app vaultwarden]
+#                       [--provider-app backrest] [--bundles SPEC[,SPEC...]]
+#                       [--probe-image IMAGE] [--keep-on-fail] [--allow-unverified]
 #                       [--report PATH] [--dry-run] [-h]
 #
 # --allow-unverified passes the CLI's explicit opt-in (spec 013) to the candidate's
@@ -13,11 +15,27 @@
 # Without it the working-tree CLI refuses an unsigned candidate. It is never passed to
 # the previous release's own CLI (which predates verification).
 #
-# Two phases, each on its OWN fresh Authentik-mode VM:
+# Phases, each on its OWN fresh Authentik-mode VM (`all` = fresh + update; `full` = every
+# phase). recovery and catalog are opt-in: they take extra VMs and time, so a report only
+# carries G06 / catalog evidence when one of them was selected.
 #   fresh   create -> ssh -> bootstrap (the candidate) -> core stack health -> Authentik
 #           ready -> trusted TLS -> dashboard browser login (vm-web-check, OIDC) ->
-#           catalog browse -> install -> reach -> stop -> start -> restart -> restart the
-#           whole stack -> reach again -> uninstall.
+#           catalog browse -> install -> reach -> NEGATIVE cases on the real host
+#           (api-unauthenticated 401, api-cross-origin 403, grant-consent-required,
+#           grant-applied, isolation-platform, isolation-peer, api-underprivileged 403,
+#           provider-gateway-scope; they install the provider app, --provider-app) ->
+#           stop -> start -> restart -> restart the whole stack -> reach again -> HOST
+#           REBOOT (the VM, not the stack: host-reboot, post-reboot-stack/-reach/-data/
+#           -login) -> uninstall.
+#   recovery  (G06) host A: bootstrap, install, seed sentinels (data-root file, app account,
+#           Authentik user), cold platform copies off the VM (docs/DISASTER_RECOVERY.md
+#           section 1), destroy A; host B: a fresh VM on A's address, bootstrap, restore
+#           (sections 5, 6, 7 alternate path), verify platform, secrets, SSO login and app
+#           data. `backup-provider-restore` is a critical SKIP: the harness has no
+#           off-host restic repository, so a recovery run never qualifies on its own.
+#   catalog (G07) install, route and remove each pinned bundle (--bundles) with the
+#           catalog sweep's per-app primitives, recording version and bundle digest on the
+#           report row (case `detail`).
 #   update  bootstrap the PREVIOUS release (--from, default cli-v0.10.0) with its own CLI
 #           binary -> install an app -> seed sentinels (a data-root file and, for
 #           vaultwarden, a real account) -> `hola update --ref <candidate>` -> the stack and
@@ -61,7 +79,9 @@ source "$BIN_DIR/lib/vm-settle.sh"
 source "$BIN_DIR/lib/qualify-report.sh"
 
 # The case catalogue (data-model.md §4). Order IS the run order.
-FRESH_CASES=(create ssh bootstrap stack-health authentik-ready trusted-tls browser-login catalog-browse install reach stop start restart stack-restart post-stack-restart-reach uninstall)
+FRESH_CASES=(create ssh bootstrap stack-health authentik-ready trusted-tls browser-login catalog-browse install reach api-unauthenticated api-cross-origin grant-consent-required grant-applied isolation-platform isolation-peer api-underprivileged provider-gateway-scope provider-remove stop start restart stack-restart post-stack-restart-reach host-reboot post-reboot-stack post-reboot-reach post-reboot-data post-reboot-login uninstall)
+RECOVERY_CASES=(source-create source-bootstrap source-ready source-seed source-backup source-destroyed replacement-create replacement-prepare platform-restore restored-platform restored-secrets restored-sso restored-apps backup-provider-restore)
+CATALOG_CASES=()   # create ssh bootstrap stack-health authentik-ready trusted-tls + 3 cases per bundle (run_catalog_phase)
 UPDATE_CASES=(from-bootstrap trusted-tls from-install seed-sentinels update post-update-health post-update-reach data-preserved env-preserved acme-preserved deployment-preserved)
 # .env keys the installer legitimately rewrites on an update (FR-017a); anything else must
 # keep its value. The one other exception, a blank value filled by the installer's
@@ -71,28 +91,40 @@ ENV_INSTALLER_MANAGED=(COMPOSE_FILE COMPOSE_PROFILES HOLA_AUTHENTIK_PUBLIC_URL)
 INSTALL_SH=packages/compose/scripts/install.sh   # repo-relative; the VM runs it as scripts/install.sh
 
 # --- result recording --------------------------------------------------------
-Q_REASON=""; Q_QUIET=0; Q_QFAIL=""; Q_ABORTED=0
+Q_REASON=""; Q_DETAIL=""; Q_QUIET=0; Q_QFAIL=""; Q_ABORTED=0
 q_log_case() { # q_log_case <result> <id> <crit> <reason> <secs>
   printf '%-4s %-26s %s%s\n' "$1" "$2" "$( [[ "$3" == 1 ]] && echo '' || echo '[non-critical] ')" "${4:-}"
 }
 # q_case <phase-list-name> <id> <critical 0|1> <fatal 0|1> <fn> [args...]
 #   Runs fn, records PASS/FAIL. A fatal FAIL records every later critical case of the
-#   phase as `not reached` and sets Q_ABORTED so the caller stops.
+#   phase as `not reached` and sets Q_ABORTED so the caller stops. fn returning 77 means
+#   "cannot be exercised here": recorded SKIP with Q_REASON (a critical SKIP blocks the
+#   verdict), and a fatal one aborts like a FAIL. fn may set Q_DETAIL (a JSON object),
+#   recorded on the row whatever the result.
 q_case() {
   local list=$1 id=$2 crit=$3 fatal=$4; shift 4
   local t0=$SECONDS rc=0 secs
   [[ "$Q_ABORTED" == 1 ]] && return 1
-  Q_REASON=""
+  Q_REASON=""; Q_DETAIL=""
   "$@" || rc=$?
   secs=$(( SECONDS - t0 ))
+  local det=$Q_DETAIL; Q_DETAIL=""
   if (( rc == 0 )); then
     if [[ "$Q_QUIET" == 1 ]]; then return 0; fi
-    qr_case "$id" "$crit" PASS "${Q_REASON:-ok}" "$secs"; q_log_case PASS "$id" "$crit" "${Q_REASON:-}" "$secs"
+    qr_case "$id" "$crit" PASS "${Q_REASON:-ok}" "$secs" "$det"; q_log_case PASS "$id" "$crit" "${Q_REASON:-}" "$secs"
     return 0
+  fi
+  if (( rc == 77 )); then
+    Q_REASON=${Q_REASON:-"cannot be exercised by this harness"}
+    if [[ "$Q_QUIET" == 1 ]]; then [[ -n "$Q_QFAIL" ]] || Q_QFAIL="$id: $Q_REASON"; else
+      qr_case "$id" "$crit" SKIP "$Q_REASON" "$secs" "$det"; q_log_case SKIP "$id" "$crit" "$Q_REASON" "$secs"
+    fi
+    if [[ "$fatal" == 1 ]]; then q_abort_after "$list" "$id"; fi
+    return 1
   fi
   Q_REASON=${Q_REASON:-"step failed (exit $rc)"}
   if [[ "$Q_QUIET" == 1 ]]; then [[ -n "$Q_QFAIL" ]] || Q_QFAIL="$id: $Q_REASON"; else
-    qr_case "$id" "$crit" FAIL "$Q_REASON" "$secs"; q_log_case FAIL "$id" "$crit" "$Q_REASON" "$secs"
+    qr_case "$id" "$crit" FAIL "$Q_REASON" "$secs" "$det"; q_log_case FAIL "$id" "$crit" "$Q_REASON" "$secs"
   fi
   if [[ "$fatal" == 1 ]]; then q_abort_after "$list" "$id"; fi
   return 1
@@ -115,7 +147,16 @@ q_abort_after() {
 # --- args ---------------------------------------------------------------------
 CANDIDATE=""; FROM_REF="cli-v0.10.0"; PHASE="all"; ALSO_PRE=0; APP="vaultwarden"; KEEP_ON_FAIL=0
 REPORT=""; PRERELEASE_FROM=""; ALLOW_UNVERIFIED=0
+PROVIDER_APP="backrest"; BUNDLES="vaultwarden,uptime-kuma"; Q_BUNDLE_SPECS=(); PROBE_IMAGE="${QUALIFY_PROBE_IMAGE:-alpine:3.20}"
 is_dry() { [[ "${DRY_RUN:-0}" == "1" ]]; }
+# phase_has <phase> — whether --phase selects it (`all` = fresh + update, `full` = every phase).
+phase_has() {
+  case "$PHASE" in
+    all) [[ "$1" == fresh || "$1" == update ]] ;;
+    full) return 0 ;;
+    *) [[ "$PHASE" == "$1" ]] ;;
+  esac
+}
 
 usage() { grep -E '^# ' "$BIN_DIR/vm-qualify" | sed -n '2,40p' | sed 's/^# \{0,1\}//'; }
 
@@ -128,6 +169,9 @@ parse_args() {
       --also-from-prerelease) ALSO_PRE=1; shift ;;
       --prerelease-from) PRERELEASE_FROM=${2:?}; shift 2 ;;
       --app) APP=${2:?--app needs a value}; shift 2 ;;
+      --provider-app) PROVIDER_APP=${2:?--provider-app needs a value}; shift 2 ;;
+      --bundles) BUNDLES=${2:?--bundles needs a value}; shift 2 ;;
+      --probe-image) PROBE_IMAGE=${2:?--probe-image needs a value}; shift 2 ;;
       --keep-on-fail) KEEP_ON_FAIL=1; shift ;;
       --allow-unverified) ALLOW_UNVERIFIED=1; shift ;;
       --report) REPORT=${2:?--report needs a value}; shift 2 ;;
@@ -137,7 +181,16 @@ parse_args() {
     esac
   done
   [[ -n "$CANDIDATE" ]] || { err "--candidate is required"; return 2; }
-  case "$PHASE" in fresh|update|all) ;; *) err "--phase must be fresh, update or all"; return 2 ;; esac
+  case "$PHASE" in fresh|update|recovery|catalog|all|full) ;; *) err "--phase must be fresh, update, recovery, catalog, all or full"; return 2 ;; esac
+  # Split on commas only (no word splitting, no pathname expansion: `vaultwar*` must be
+  # refused, not globbed against the cwd), and refuse an empty list (`--bundles ,`), which
+  # would otherwise run a catalog phase that installs nothing and still qualifies.
+  local b; Q_BUNDLE_SPECS=()
+  IFS=, read -r -a Q_BUNDLE_SPECS <<<"$BUNDLES"
+  (( ${#Q_BUNDLE_SPECS[@]} > 0 )) || { err "--bundles names no bundle"; return 2; }
+  for b in "${Q_BUNDLE_SPECS[@]}"; do
+    [[ "$b" =~ ^[a-z0-9][a-z0-9-]*(@[0-9A-Za-z.+-]+)?(=sha256:[0-9a-f]{64})?$ ]] || { err "--bundles entry '$b' must look like app[@version][=sha256:<digest>]"; return 2; }
+  done
   [[ "$CANDIDATE" =~ ^cli-v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || { err "--candidate must look like cli-vX.Y.Z[-rc.N]"; return 2; }
   return 0
 }
@@ -146,15 +199,17 @@ parse_args() {
 LOG_DIR=""; HOLA_ENV_OUT=""
 VMID=""; ALIAS=""; IP=""; DOMAIN_BASE=""; DASHBOARD_URL=""; AUTH_URL=""; API_KEY=""
 Q_VM_OPEN=0; Q_PHASE_FAILED=0; Q_FINISHED=0; Q_TRUSTED_OK=0
+Q_VMS=()   # every VM this phase created and has not destroyed yet (recovery makes two)
 
 q_dry_or() { is_dry; }
 
 # --- VM lifecycle (the same shapes as vm-catalog-test's setup_*) -----------------------
 q_create() {
-  if is_dry; then VMID="999999"; q_set_vmid; log "DRY_RUN: bin/vm-create"; return 0; fi
+  if is_dry; then VMID="999999"; Q_VMS+=("$VMID"); q_set_vmid; log "DRY_RUN: bin/vm-create"; return 0; fi
   VMID=$("$BIN_DIR/vm-create" | tail -1) || { Q_REASON="vm-create failed"; return 1; }
   [[ -n "$VMID" ]] || { Q_REASON="vm-create returned no VMID"; return 1; }
   Q_VM_OPEN=1
+  Q_VMS+=("$VMID")
   q_set_vmid
   state_set VM_IP ""
   log "  test VM: $VMID"
@@ -272,11 +327,12 @@ q_trusted_case() {
 
 # --- fresh-phase steps ---------------------------------------------------------------
 q_browser_login() {
+  local d=${1:-fresh/web}
   if is_dry; then log "DRY_RUN: vm-web-check --url $DASHBOARD_URL --vmid $VMID"; return 0; fi
-  mkdir -p "$LOG_DIR/fresh/web"
-  "$BIN_DIR/vm-web-check" --url "$DASHBOARD_URL" --key "$API_KEY" --vmid "$VMID" --out "$LOG_DIR/fresh/web" \
-    > "$LOG_DIR/fresh/web/vm-web-check.log" 2>&1 \
-    || { Q_REASON="vm-web-check could not sign in to the dashboard (logs/vm-qualify/fresh/web/)"; return 1; }
+  mkdir -p "$LOG_DIR/$d"
+  "$BIN_DIR/vm-web-check" --url "$DASHBOARD_URL" --key "$API_KEY" --vmid "$VMID" --out "$LOG_DIR/$d" \
+    > "$LOG_DIR/$d/vm-web-check.log" 2>&1 \
+    || { Q_REASON="vm-web-check could not sign in to the dashboard (logs/vm-qualify/$d/)"; return 1; }
 }
 q_catalog_browse() {
   if is_dry; then return 0; fi
@@ -321,22 +377,29 @@ q_uninstall() { is_dry && return 0; at_uninstall "$APP" "$LOG_DIR/$1" || { Q_REA
 
 # --- teardown (recorded, never affects the verdict) ----------------------------------
 q_teardown_phase() {
-  if is_dry || [[ "$Q_VM_OPEN" != 1 ]]; then qr_teardown none "${Q_TEARDOWN_NOTE:-no VM was created}"; return 0; fi
+  if is_dry || [[ "$Q_VM_OPEN" != 1 ]]; then qr_teardown none "${Q_TEARDOWN_NOTE:-no VM was created}"; Q_VMS=(); return 0; fi
   Q_VM_OPEN=0
-  remove_ssh_config "$VMID" 2>/dev/null || true
-  if [[ "$Q_PHASE_FAILED" == 1 && "$KEEP_ON_FAIL" == 1 ]]; then
-    if "$BIN_DIR/vm-snapshot" --vmid "$VMID" --name "qualify-fail-$(date -u +%Y%m%d-%H%M%S)" --desc "preserved by vm-qualify on failure" >/dev/null 2>&1; then
-      qr_teardown snapshotted "VM $VMID kept and snapshotted (--keep-on-fail)"
+  local v action=destroyed detail="" note rank=0 r
+  for v in "${Q_VMS[@]}"; do
+    remove_ssh_config "$v" 2>/dev/null || true
+    if [[ "$Q_PHASE_FAILED" == 1 && "$KEEP_ON_FAIL" == 1 ]]; then
+      if "$BIN_DIR/vm-snapshot" --vmid "$v" --name "qualify-fail-$(date -u +%Y%m%d-%H%M%S)" --desc "preserved by vm-qualify on failure" >/dev/null 2>&1; then
+        note="VM $v kept and snapshotted (--keep-on-fail)"; r=2; [[ $rank -ge $r ]] || { rank=$r; action=snapshotted; }
+      else
+        note="VM $v kept; snapshot failed"; r=3; [[ $rank -ge $r ]] || { rank=$r; action=kept; }
+      fi
+    elif FORCE=1 "$BIN_DIR/vm-destroy" --vmid "$v" >/dev/null 2>&1; then
+      note="VM $v destroyed"
     else
-      qr_teardown kept "VM $VMID kept; snapshot failed"
+      note="VM $v could not be destroyed; remove it with bin/vm-destroy --vmid $v --yes"; rank=9; action=failed; warn "teardown failed for VM $v"
     fi
-    return 0
-  fi
-  if FORCE=1 "$BIN_DIR/vm-destroy" --vmid "$VMID" >/dev/null 2>&1; then qr_teardown destroyed "VM $VMID destroyed"
-  else qr_teardown failed "VM $VMID could not be destroyed; remove it with bin/vm-destroy --vmid $VMID --yes"; warn "teardown failed for VM $VMID"; fi
+    detail+="${detail:+; }$note"
+  done
+  qr_teardown "$action" "$detail"
+  Q_VMS=()
 }
 
-q_reset_vm() { VMID=""; ALIAS=""; IP=""; DOMAIN_BASE=""; DASHBOARD_URL=""; AUTH_URL=""; API_KEY=""; Q_ABORTED=0; Q_PHASE_FAILED=0; AT_DEPLOY_ID=""; AT_APP_URL=""; }
+q_reset_vm() { VMID=""; ALIAS=""; IP=""; DOMAIN_BASE=""; DASHBOARD_URL=""; AUTH_URL=""; API_KEY=""; Q_ABORTED=0; Q_PHASE_FAILED=0; AT_DEPLOY_ID=""; AT_APP_URL=""; Q_VMS=(); Q_PROV_ID=""; Q_PROV_URL=""; Q_PROV_TOKEN=""; }
 
 # --- the fresh phase -------------------------------------------------------------------
 run_fresh_phase() {
@@ -354,24 +417,42 @@ run_fresh_phase() {
   q_case FRESH_CASES catalog-browse 1 0 q_catalog_browse fresh || true
   q_case FRESH_CASES install 1 1 q_install fresh || true
   q_case FRESH_CASES reach 1 0 q_reach fresh || true
+  # Negative cases on the real host, while the app is up (they install the provider app).
+  q_case FRESH_CASES api-unauthenticated 1 0 q_unauthenticated || true
+  q_case FRESH_CASES api-cross-origin 1 0 q_cross_origin || true
+  q_case FRESH_CASES grant-consent-required 1 0 q_consent_refused || true
+  q_case FRESH_CASES grant-applied 1 0 q_provider_install || true
+  q_case FRESH_CASES isolation-platform 1 0 q_isolation_platform || true
+  q_case FRESH_CASES isolation-peer 1 0 q_isolation_peer || true
+  q_case FRESH_CASES api-underprivileged 1 0 q_underprivileged || true
+  q_case FRESH_CASES provider-gateway-scope 1 0 q_gateway_scope || true
+  q_case FRESH_CASES provider-remove 0 0 q_provider_remove || true
   q_case FRESH_CASES stop 1 0 q_stop fresh || true
   q_case FRESH_CASES start 1 0 q_start || true
   q_case FRESH_CASES restart 1 0 q_restart fresh || true
   q_case FRESH_CASES stack-restart 1 0 q_stack_restart fresh || true
   q_case FRESH_CASES post-stack-restart-reach 1 0 q_reach fresh || true
+  # The HOST reboots (not just the stack): platform, app, data and login must come back.
+  q_case FRESH_CASES host-reboot 1 1 q_host_reboot || true
+  q_case FRESH_CASES post-reboot-stack 1 0 q_retry "${QUALIFY_REBOOT_RECOVERY:-300}" q_post_update_health || true
+  q_case FRESH_CASES post-reboot-reach 1 0 q_retry "${QUALIFY_REBOOT_RECOVERY:-300}" q_reach fresh || true
+  q_case FRESH_CASES post-reboot-data 1 0 q_check_data "the host reboot" || true
+  q_case FRESH_CASES post-reboot-login 1 0 q_post_reboot_login || true
   q_case FRESH_CASES uninstall 1 0 q_uninstall fresh || true
   q_phase_failed_check
   q_teardown_phase
 }
 # Record the VM id in the open phase once it exists (qr_phase is called before create).
 q_set_vmid() {
-  local f; f=$(_qr_phase_file)
-  jq --arg v "$VMID" '.vmid = $v' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  local f v; f=$(_qr_phase_file)
+  v=$(IFS=,; printf '%s' "${Q_VMS[*]:-$VMID}")
+  jq --arg v "$v" '.vmid = $v' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 q_fresh_bootstrap() {
+  local d=${1:-fresh}
   q_render_env || { Q_REASON="env render failed"; return 1; }
   q_trust_runtime || { Q_REASON="trusted-TLS runtime shim failed"; return 1; }
-  q_bootstrap_candidate fresh
+  q_bootstrap_candidate "$d"
 }
 q_phase_failed_check() {
   local f; f=$(_qr_phase_file)
@@ -429,7 +510,9 @@ q_capture_state() { # q_capture_state <env-out> -> sets UP_ACME_SHA / UP_ACME_MO
   UP_ACME_SHA=$(at_ssh 'sha256sum /opt/hola/traefik/acme/acme.json' | awk '{print $1}' | head -1 || true)
   UP_ACME_MODE=$(at_ssh 'stat -c %a /opt/hola/traefik/acme/acme.json' | tr -d '\r\n ' || true)
 }
-q_seed_sentinels() {
+# q_seed_data — a data-root sentinel in the installed app's data root and, for vaultwarden,
+# a real account. Sets UP_SENTINEL_FILE / UP_SENTINEL_SHA / UP_REG_*; q_check_data proves them later.
+q_seed_data() {
   if is_dry; then return 0; fi
   local root rnd
   root=$(q_apps_root); rnd=$(q_rand 16)
@@ -444,6 +527,10 @@ q_seed_sentinels() {
     local out; out=$(q_register "$UP_REG_BODY")
     [[ "${out%% *}" =~ ^2 ]] || { Q_REASON="vaultwarden registration answered HTTP ${out%% *}"; return 1; }
   fi
+}
+q_seed_sentinels() {
+  if is_dry; then return 0; fi
+  q_seed_data || return 1
   q_capture_state "$LOG_DIR/$UPD_DIR/env.before" || { Q_REASON="could not read /opt/hola/.env"; return 1; }
   chmod 600 "$LOG_DIR/$UPD_DIR/env.before"
   UP_DEP_ID=$AT_DEPLOY_ID
@@ -518,15 +605,17 @@ q_env_diff() {
     }' "$1" "$2" | sort
 }
 q_post_update_health() { q_verify_stack && q_authentik_ready; }
-q_data_preserved() {
+q_data_preserved() { q_check_data update; }
+# q_check_data <when> — the seeded sentinel and account survived (<when> names the event in the reason).
+q_check_data() {
   if is_dry; then return 0; fi
-  local now; now=$(at_ssh "\$(id -u | grep -qx 0 || echo 'sudo -n') sha256sum '$UP_SENTINEL_FILE'" | awk '{print $1}' | head -1 || true)
-  [[ "$now" == "$UP_SENTINEL_SHA" ]] || { Q_REASON="data-root sentinel missing or changed after update"; return 1; }
+  local when=$1 now; now=$(at_ssh "\$(id -u | grep -qx 0 || echo 'sudo -n') sha256sum '$UP_SENTINEL_FILE'" | awk '{print $1}' | head -1 || true)
+  [[ "$now" == "$UP_SENTINEL_SHA" ]] || { Q_REASON="data-root sentinel missing or changed after $when"; return 1; }
   if [[ "$APP" == "vaultwarden" ]]; then
     local out; out=$(q_register "$UP_REG_BODY")
     # A database that survived refuses the duplicate; a fresh one would accept it (2xx).
     [[ "${out%% *}" =~ ^4 && "$out" =~ [Aa]lready ]] \
-      || { Q_REASON="vaultwarden account did not survive the update (re-registration answered HTTP ${out%% *})"; return 1; }
+      || { Q_REASON="vaultwarden account did not survive the $when (re-registration answered HTTP ${out%% *})"; return 1; }
   fi
 }
 q_env_preserved() {
@@ -597,6 +686,591 @@ run_prerelease_phase() {
   q_teardown_phase
 }
 
+# ===========================================================================================
+# Cases added for hola#716: host reboot, real-host negative isolation / consent / auth,
+# replacement-host recovery and catalog bundles. Every function here is dry-run safe and
+# returns non-zero (with Q_REASON) on failure; it never records a result itself.
+# ===========================================================================================
+
+# q_retry <timeout-secs> <fn> [args...] — retry fn until it passes or the time is up; the
+# reason is the last attempt's.
+q_retry() {
+  local timeout=$1 deadline; shift
+  deadline=$(( $(date +%s) + timeout ))
+  while :; do
+    Q_REASON=""
+    if "$@"; then return 0; fi
+    [[ $(date +%s) -lt $deadline ]] || return 1
+    sleep "${QUALIFY_POLL_SECS:-3}"
+  done
+}
+
+# --- host reboot (G02, G08) -------------------------------------------------------------
+# Seed data, reboot the VM itself, wait until it answers with a DIFFERENT boot id on the same
+# address, and let the first-boot settle logic confirm it stays up. The cases after it prove
+# the platform, the app, the data and the login came back on their own.
+q_boot_id() { at_ssh 'cat /proc/sys/kernel/random/boot_id' | tr -d '\r\n '; }
+q_host_reboot() {
+  if is_dry; then log "DRY_RUN: reboot VM $VMID"; return 0; fi
+  local before after old_ip new_ip deadline
+  before=$(q_boot_id)
+  [[ -n "$before" ]] || { Q_REASON="could not read the boot id before the reboot"; return 1; }
+  q_seed_data || return 1
+  old_ip=$IP
+  log "  rebooting VM $VMID (boot id ${before:0:8})"
+  at_ssh 'sudo -n systemctl reboot || sudo -n reboot' >/dev/null || true   # the session drops: non-zero is expected
+  sleep "${QUALIFY_REBOOT_GRACE:-15}"
+  deadline=$(( $(date +%s) + ${QUALIFY_REBOOT_TIMEOUT:-600} ))
+  after=""
+  while :; do
+    state_set VM_IP ""   # re-resolve: a rebooted guest may answer elsewhere
+    if "$BIN_DIR/vm-wait-ssh" --vmid "$VMID" --timeout "${QUALIFY_REBOOT_SSH_WAIT:-60}" >/dev/null 2>&1; then
+      after=$(q_boot_id)
+      [[ -n "$after" && "$after" != "$before" ]] && break
+    fi
+    if [[ $(date +%s) -ge $deadline ]]; then
+      Q_REASON="the host did not come back from the reboot within ${QUALIFY_REBOOT_TIMEOUT:-600}s (SSH never answered with a new boot id)"; return 1
+    fi
+    sleep "${QUALIFY_REBOOT_POLL:-5}"
+  done
+  new_ip=$(state_get VM_IP)
+  if [[ -n "$new_ip" && "$new_ip" != "$old_ip" ]]; then
+    Q_REASON="the host came back on $new_ip, not $old_ip: every route and certificate is bound to the old address"; return 1
+  fi
+  state_set VM_IP "$old_ip"
+  vm_wait_settled "$VMID" || { Q_REASON="the host did not stay up after the reboot"; return 1; }
+  Q_REASON="VM rebooted (boot id changed) and came back on $old_ip"
+}
+# post-reboot-login: the dashboard still signs an operator in (OIDC via Authentik) AND the
+# admin key still authenticates against the API, with the app's deployment still recorded.
+q_post_reboot_login() {
+  if is_dry; then return 0; fi
+  q_browser_login fresh/web-reboot || return 1
+  at_cli deployments --json 2>/dev/null | jq -e --arg id "$AT_DEPLOY_ID" '[.items[]? | select(.id == $id)] | length == 1' >/dev/null \
+    || { Q_REASON="the admin key no longer lists deployment $AT_DEPLOY_ID after the reboot"; return 1; }
+}
+
+# --- negative auth / origin / consent / isolation on the real host (G04, G08) ------------
+# q_api_code <METHOD> <path> [curl args...] — the HTTP status of one dashboard API call.
+q_api_code() {
+  local m=$1 p=$2 c; shift 2
+  # shellcheck disable=SC2046 # tt_curl_tls is one flag pair or nothing
+  c=$(curl $(tt_curl_tls) -s -o /dev/null -w '%{http_code}' --max-time 20 -X "$m" "$@" "$DASHBOARD_URL$p" 2>/dev/null) || true
+  printf '%s' "${c:0:3}"
+}
+Q_BAD=""
+# q_want <label> <got> <want-regex> — collect a mismatch (never a value) into Q_BAD.
+q_want() { [[ "$2" =~ $3 ]] || Q_BAD+="$1 answered ${2:-nothing} (want $3); "; }
+q_bad_result() { # q_bad_result <ok message> — fail with the collected mismatches, or pass with the message
+  if [[ -n "$Q_BAD" ]]; then Q_REASON="${Q_BAD%; }"; Q_BAD=""; return 1; fi
+  Q_REASON=$1
+}
+
+q_unauthenticated() {
+  if is_dry; then return 0; fi
+  Q_BAD=""
+  local json=(-H 'Content-Type: application/json' -d '{}')
+  # Controls first: the platform answers and the public route is open, so a 401 below comes from auth, not from an outage.
+  q_want "GET /api/system/status (public)" "$(q_api_code GET /api/system/status)" '^200$'
+  q_want "GET /api/deployments with the admin key" "$(q_api_code GET /api/deployments -H "Authorization: Bearer $API_KEY")" '^200$'
+  q_want "GET /api/deployments, no credential" "$(q_api_code GET /api/deployments)" '^401$'
+  q_want "GET /api/deployments, wrong bearer" "$(q_api_code GET /api/deployments -H 'Authorization: Bearer qualify-invalid-credential')" '^401$'
+  q_want "GET /api/deployments, wrong X-API-Key" "$(q_api_code GET /api/deployments -H 'X-API-Key: qualify-invalid-credential')" '^401$'
+  q_want "POST /api/deployments, no credential" "$(q_api_code POST /api/deployments "${json[@]}")" '^401$'
+  q_want "GET /api/auth/sessions, no credential" "$(q_api_code GET /api/auth/sessions)" '^401$'
+  q_want "GET /api/system/diagnostics, no credential" "$(q_api_code GET /api/system/diagnostics)" '^401$'
+  q_bad_result "unauthenticated and wrongly-credentialed calls refused with 401; the admin key and the public status route are served"
+}
+
+# The session cookie is the one ambient credential: a cookie-authenticated mutation must prove
+# the dashboard started it (origin-guard.ts). `does-not-exist` keeps the probe side-effect free:
+# a guard that lets the request through ends in a 404, one that refuses ends in a 403.
+q_cross_origin() {
+  if is_dry; then return 0; fi
+  Q_BAD=""
+  local jar; jar=$(mktemp); chmod 600 "$jar"
+  local act=/api/deployments/does-not-exist/actions body='{"action":"start"}' ct='Content-Type: application/json'
+  q_want "POST /api/auth/login with the admin key" "$(q_api_code POST /api/auth/login -c "$jar" -H "$ct" -d "{\"key\":\"$API_KEY\"}")" '^2'
+  q_want "cookie + foreign Origin" "$(q_api_code POST "$act" -b "$jar" -H "$ct" -H 'Origin: https://evil.example' -d "$body")" '^403$'
+  q_want "cookie + no Origin" "$(q_api_code POST "$act" -b "$jar" -H "$ct" -d "$body")" '^403$'
+  q_want "cookie + the dashboard's own Origin (control)" "$(q_api_code POST "$act" -b "$jar" -H "$ct" -H "Origin: $DASHBOARD_URL" -d "$body")" '^(400|404|409|422)$'
+  q_api_code POST /api/auth/logout -b "$jar" -H "$ct" -H "Origin: $DASHBOARD_URL" -d '{}' >/dev/null
+  rm -f "$jar"
+  q_bad_result "a cookie-authenticated mutation is refused (403) without the dashboard's Origin and reaches the handler with it"
+}
+
+q_deployment_ids() { at_cli deployments --json 2>/dev/null | jq -r '.items[]?.id' | sort | paste -sd, -; }
+q_container() { at_ssh "docker ps --filter 'name=hola-$1' --format '{{.Names}}' | head -1" | tr -d '\r\n '; }
+
+# A provider app declares a privileged grant (backup@1). Without consent the install must be
+# REFUSED and leave no deployment behind; the next case installs it WITH consent.
+q_consent_refused() {
+  if is_dry; then return 0; fi
+  mkdir -p "$LOG_DIR/fresh"
+  local before after out rc=0 errf="$LOG_DIR/fresh/consent-refusal.err" id
+  # The before/after comparison only means something if the listing works: an empty list on
+  # both sides (the CLI or the API down) would compare equal and prove nothing. The app
+  # installed earlier in the phase must be in it.
+  before=$(q_deployment_ids)
+  [[ ",$before," == *",$AT_DEPLOY_ID,"* ]] || { Q_REASON="could not list deployments before the refused install (the installed app $AT_DEPLOY_ID is not listed)"; return 1; }
+  out=$(at_cli install "$PROVIDER_APP" --json 2>"$errf") || rc=$?
+  after=$(q_deployment_ids)
+  [[ ",$after," == *",$AT_DEPLOY_ID,"* ]] || { Q_REASON="could not list deployments after the refused install (the installed app $AT_DEPLOY_ID is not listed)"; return 1; }
+  if (( rc == 0 )); then
+    id=$(jq -r '.deploymentId // empty' <<<"$out" 2>/dev/null || true)
+    [[ -z "$id" ]] || at_cli uninstall "$id" --yes >/dev/null 2>&1 || true
+    Q_REASON="$PROVIDER_APP installed without consent to the privileged access it declares"; return 1
+  fi
+  printf '%s' "$out" >> "$errf"
+  # The PROVIDER GRANT refusal specifically (GRANT_CONSENT_REQUIRED). An elevated-permission
+  # refusal (ELEVATED_CONSENT_REQUIRED, "requires consent for elevated container
+  # permissions") is a different gate and proves nothing about grant consent.
+  grep -qE 'GRANT_CONSENT_REQUIRED|requires consent for privileged access' "$errf" \
+    || { Q_REASON="$PROVIDER_APP's install failed, but not with a grant-consent refusal (see logs/vm-qualify/fresh/consent-refusal.err); pick another --provider-app if it needs unrelated config"; return 1; }
+  [[ "$before" == "$after" ]] || { Q_REASON="the refused install left a deployment record behind"; return 1; }
+  Q_REASON="$PROVIDER_APP refused without consent (no deployment created)"
+}
+
+Q_PROV_ID=""; Q_PROV_URL=""; Q_PROV_TOKEN=""
+q_provider_install() {
+  if is_dry; then return 0; fi
+  mkdir -p "$LOG_DIR/fresh/provider"
+  local sid=$AT_DEPLOY_ID surl=$AT_APP_URL rc=0 grants ctr
+  AT_INSTALL_EXTRA=(--grant backup@1)
+  at_install "$PROVIDER_APP" "$LOG_DIR/fresh/provider" || rc=$?
+  AT_INSTALL_EXTRA=()
+  Q_PROV_ID=$AT_DEPLOY_ID; Q_PROV_URL=$AT_APP_URL
+  AT_DEPLOY_ID=$sid; AT_APP_URL=$surl
+  if (( rc != 0 )); then Q_PROV_ID=""; Q_REASON="install of $PROVIDER_APP with --grant backup@1 ${AT_SKIP_REASON:-failed} (logs/vm-qualify/fresh/provider/)"; return 1; fi
+  grants=$(at_cli grants list "$Q_PROV_ID" --json 2>/dev/null) || true
+  jq -e '(.contracts.granted // []) | index("backup@1") != null' <<<"$grants" >/dev/null 2>&1 \
+    || { Q_REASON="the server does not list backup@1 as granted on the consented install"; return 1; }
+  ctr=$(q_container "$Q_PROV_ID")
+  [[ -n "$ctr" ]] || { Q_REASON="no running container for the provider deployment $Q_PROV_ID"; return 1; }
+  Q_PROV_TOKEN=$(at_ssh "docker inspect $ctr --format '{{range .Config.Env}}{{println .}}{{end}}'" | tr -d '\r' | sed -n 's/^HOLA_CONTRACT_TOKEN=//p' | head -1)
+  [[ -n "$Q_PROV_TOKEN" ]] || { Q_REASON="the consented provider's container carries no contract token"; return 1; }
+  qr_add_secret HOLA_CONTRACT_TOKEN "$Q_PROV_TOKEN"
+  Q_REASON="consented install recorded backup@1 and injected the contract token"
+}
+q_need_provider() { [[ -n "$Q_PROV_ID" ]] || { Q_REASON="provider app not installed (grant-applied did not pass)"; return 1; }; }
+
+# q_probe <container> <script> [args...] — run a throwaway probe container inside <container>'s
+# network namespace, so it sees exactly what the app sees.
+ISO_SCRIPT='(nc -l -p 18099 </dev/null >/dev/null 2>&1 &); sleep 1; if nc -w 3 127.0.0.1 18099 </dev/null >/dev/null 2>&1; then echo CONTROL=ok; else echo CONTROL=fail; fi; for t in "$@"; do h=${t%:*}; p=${t##*:}; if nc -w 3 "$h" "$p" </dev/null >/dev/null 2>&1; then echo "REACH $t"; else echo "BLOCKED $t"; fi; done'
+GW_SCRIPT='for p in "$@"; do c=$(wget -S -q -T 5 -O /dev/null "http://hola-server:3001$p" 2>&1 | sed -n "s/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p" | head -1); echo "CODE $p ${c:-none}"; done'
+q_probe() {
+  local ctr=$1 script=$2; shift 2
+  at_ssh "docker image inspect $PROBE_IMAGE >/dev/null 2>&1 || docker pull -q $PROBE_IMAGE >/dev/null; docker run --rm --network container:$ctr $PROBE_IMAGE sh -c '$script' sh $*"
+}
+# q_probe_blocked <container> <host:port>... — every target must be unreachable from <container>.
+q_probe_blocked() {
+  local ctr=$1 out t reach; shift
+  out=$(q_probe "$ctr" "$ISO_SCRIPT" "$@") || { Q_REASON="the probe container could not run in $ctr's network (is $PROBE_IMAGE pullable on the VM?)"; return 1; }
+  grep -qx 'CONTROL=ok' <<<"$out" || { Q_REASON="the probe's own control connection failed in $ctr, so a blocked result would prove nothing"; return 1; }
+  reach=$(sed -n 's/^REACH //p' <<<"$out" | paste -sd' ' -)
+  [[ -z "$reach" ]] || { Q_REASON="$ctr can reach: $reach"; return 1; }
+  for t in "$@"; do grep -qx "BLOCKED $t" <<<"$out" || { Q_REASON="the probe did not report $t from $ctr"; return 1; }; done
+}
+# q_ip_targets <probed-container> <container:port>... — sets Q_IP_TARGETS to every address of
+# each named platform container, as ip:port, on the networks <probed-container> is NOT on (a
+# shared network is an attachment, which the name probes already catch). A name probe alone
+# passes on a mere DNS miss; these prove the PACKET path is closed too. Fails when a container
+# yields no address, so the list is never silently empty.
+Q_IP_TARGETS=""
+q_ip_targets() {
+  local probed=$1 own t name port pair net ip n; shift
+  Q_IP_TARGETS=""
+  own=" $(at_ssh "docker inspect $probed --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}'" | tr -d '\r' || true) "
+  for t in "$@"; do
+    name=${t%:*}; port=${t##*:}; n=0
+    for pair in $(at_ssh "docker inspect $name --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}}={{\$v.IPAddress}} {{end}}'" | tr -d '\r' || true); do
+      net=${pair%%=*}; ip=${pair#*=}
+      [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+      [[ "$own" == *" $net "* ]] && continue
+      Q_IP_TARGETS+="${Q_IP_TARGETS:+ }$ip:$port"; n=$(( n + 1 ))
+    done
+    (( n > 0 )) || { Q_REASON="no address of $name outside $probed's networks to probe (is it running?)"; return 1; }
+  done
+}
+q_isolation_platform() {
+  if is_dry; then return 0; fi
+  q_need_provider || return 1
+  local actr pctr
+  actr=$(q_container "$AT_DEPLOY_ID"); pctr=$(q_container "$Q_PROV_ID")
+  [[ -n "$actr" && -n "$pctr" ]] || { Q_REASON="no running container for the app or the provider"; return 1; }
+  q_ip_targets "$actr" hola-server:3001 hola-contracts:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 \
+    || { Q_REASON="app: $Q_REASON"; return 1; }
+  # shellcheck disable=SC2086 # Q_IP_TARGETS is ip:port words
+  q_probe_blocked "$actr" hola-server:3001 hola-api:3001 hola-contracts:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 $Q_IP_TARGETS \
+    || { Q_REASON="app: $Q_REASON"; return 1; }
+  # A consented provider legitimately reaches the contract gateway as hola-server:3001 and nothing else.
+  # (`hola-server` the CONTAINER is the API server itself, never attached to a provider.)
+  q_ip_targets "$pctr" hola-server:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 \
+    || { Q_REASON="provider: $Q_REASON"; return 1; }
+  # shellcheck disable=SC2086
+  q_probe_blocked "$pctr" hola-api:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 $Q_IP_TARGETS \
+    || { Q_REASON="provider: $Q_REASON"; return 1; }
+  Q_REASON="from the app and the provider, the API, dashboard, identity provider and its database are unreachable by name and by address"
+}
+q_peer_targets() { # q_peer_targets <container> -> ip:port pairs of that container, one per line
+  local c=$1 ips ports ip port
+  ips=$(at_ssh "docker inspect $c --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}'" | tr -s ' \r' '\n\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true)
+  ports=$(at_ssh "docker inspect $c --format '{{range \$p,\$v := .Config.ExposedPorts}}{{\$p}} {{end}}'" | tr -s ' \r' '\n\n' | sed 's#/.*##' | grep -E '^[0-9]+$' || true)
+  for ip in $ips; do for port in $ports; do printf '%s:%s\n' "$ip" "$port"; done; done
+}
+q_isolation_peer() {
+  if is_dry; then return 0; fi
+  q_need_provider || return 1
+  local actr pctr members nets id c targets
+  actr=$(q_container "$AT_DEPLOY_ID"); pctr=$(q_container "$Q_PROV_ID")
+  [[ -n "$actr" && -n "$pctr" ]] || { Q_REASON="no running container for the app or the provider"; return 1; }
+  members=$(at_ssh "docker network inspect hola --format '{{range .Containers}}{{.Name}} {{end}}'" || true)
+  for id in $AT_DEPLOY_ID $Q_PROV_ID; do
+    if grep -q "hola-$id" <<<"$members"; then Q_REASON="the app container of $id is on the shared hola network"; return 1; fi
+  done
+  for c in $actr $pctr; do
+    nets=$(at_ssh "docker inspect $c --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}'" || true)
+    [[ -n "${nets// /}" ]] || { Q_REASON="could not read $c's networks"; return 1; }
+    if grep -qE '(^| )hola( |$)' <<<"$nets"; then Q_REASON="$c is attached to the hola network"; return 1; fi
+  done
+  targets=$(q_peer_targets "$pctr" | paste -sd' ' -)
+  [[ -n "$targets" ]] || { Q_REASON="the provider exposes no address and port to probe"; return 1; }
+  # shellcheck disable=SC2086 # targets are host:port words
+  q_probe_blocked "$actr" $targets || { Q_REASON="app -> provider: $Q_REASON"; return 1; }
+  targets=$(q_peer_targets "$actr" | paste -sd' ' -)
+  [[ -n "$targets" ]] || { Q_REASON="the app exposes no address and port to probe"; return 1; }
+  # shellcheck disable=SC2086
+  q_probe_blocked "$pctr" $targets || { Q_REASON="provider -> app: $Q_REASON"; return 1; }
+  Q_REASON="neither app is on the hola network and neither reaches the other's address"
+}
+# The provider's contract token is the real under-privileged principal: it may use its own
+# contract routes and nothing else (authorizeRequest, `outside-contract`). A read-only OIDC
+# user is the other under-privileged principal; it is not exercised here (see the docs).
+q_underprivileged() {
+  if is_dry; then return 0; fi
+  q_need_provider || return 1
+  [[ -n "$Q_PROV_TOKEN" ]] || { Q_REASON="no contract token was captured"; return 1; }
+  Q_BAD=""
+  local bearer=(-H "Authorization: Bearer $Q_PROV_TOKEN") act=/api/deployments/does-not-exist/actions
+  q_want "contract token on GET /api/deployments" "$(q_api_code GET /api/deployments "${bearer[@]}")" '^403$'
+  q_want "contract token on GET /api/auth/sessions" "$(q_api_code GET /api/auth/sessions "${bearer[@]}")" '^403$'
+  q_want "contract token on GET /api/settings" "$(q_api_code GET /api/settings "${bearer[@]}")" '^403$'
+  q_want "contract token on POST $act" "$(q_api_code POST "$act" "${bearer[@]}" -H 'Content-Type: application/json' -d '{"action":"start"}')" '^403$'
+  q_want "contract token on its own route (control)" "$(q_api_code GET /api/contracts/backup/status/qualify-probe "${bearer[@]}")" '^([234][0-9][0-9])$'
+  case "$(q_api_code GET /api/contracts/backup/status/qualify-probe "${bearer[@]}")" in 401|403) Q_BAD+="contract token refused on its own route; " ;; esac
+  q_bad_result "the provider's contract token is refused (403) everywhere outside its contract and accepted on its own route"
+}
+# A provider reaches ONLY /api/contracts/ through the gateway; every other API path, including a
+# public one, is the proxy's 404.
+q_gateway_scope() {
+  if is_dry; then return 0; fi
+  q_need_provider || return 1
+  local pctr out c
+  pctr=$(q_container "$Q_PROV_ID")
+  [[ -n "$pctr" ]] || { Q_REASON="no running container for the provider"; return 1; }
+  out=$(q_probe "$pctr" "$GW_SCRIPT" /api/deployments /api/system/status /api/contracts/backup/status/qualify-probe) \
+    || { Q_REASON="the probe container could not run in the provider's network"; return 1; }
+  Q_BAD=""
+  for c in /api/deployments /api/system/status; do
+    q_want "GET $c through the contract gateway" "$(sed -n "s#^CODE $c ##p" <<<"$out" | head -1)" '^404$'
+  done
+  # The probe sends no credential, so a contract path the gateway FORWARDS ends in the Hola
+  # server's own 401 (Traefik never answers 401 itself). A 404 here is the gateway refusing
+  # its one route, and would make the 404s above prove nothing.
+  q_want "GET /api/contracts/... through the contract gateway (no credential)" "$(sed -n 's#^CODE /api/contracts/backup/status/qualify-probe ##p' <<<"$out" | head -1)" '^401$'
+  q_bad_result "the gateway forwards /api/contracts/ (the server answers 401 without a credential) and answers 404 for every other API path"
+}
+q_provider_remove() {
+  if is_dry; then return 0; fi
+  [[ -n "$Q_PROV_ID" ]] || { Q_REASON="no provider was installed"; return 0; }
+  local sid=$AT_DEPLOY_ID surl=$AT_APP_URL rc=0
+  AT_DEPLOY_ID=$Q_PROV_ID; AT_APP_URL=$Q_PROV_URL
+  at_uninstall "$PROVIDER_APP" "$LOG_DIR/fresh/provider" || rc=$?
+  AT_DEPLOY_ID=$sid; AT_APP_URL=$surl; Q_PROV_ID=""; Q_PROV_TOKEN=""
+  (( rc == 0 )) || { Q_REASON="the provider's containers were left behind"; return 1; }
+}
+
+# --- replacement-host recovery (G06), opt-in phase `recovery` ----------------------------
+# docs/DISASTER_RECOVERY.md sections 1 and 5-8 on two disposable VMs. The platform copies are
+# COLD volume archives (section 1 row 4 allows volume archives): the stack is stopped so every
+# copy is consistent. The app comes back by the section 7 ALTERNATE path (a hand copy), because
+# the primary path needs a backup provider and an off-host repository this harness does not have.
+RC_VOLUMES=(hola-data authentik-postgres authentik-media authentik-templates authentik-certs)
+RC_DIR=""; RC_IMG=""; RC_OLD_ID=""; RC_A_IP=""; RC_A_NET0=""; RC_ENV_SHA=""; RC_ACME_SHA=""; RC_ENVREC_SHA=""; RC_ENVREC=0
+RC_T_BACKUP=0; RC_T_DESTROY=0; RC_AK_USER=""
+q_recovery_cleanup() { [[ -z "$RC_DIR" ]] || rm -rf "$RC_DIR"; RC_DIR=""; }
+q_ssh_root() { at_ssh "S=; [ \"\$(id -u)\" = 0 ] || S='sudo -n'; \$S $*"; }
+q_vol_name() { at_ssh "docker volume ls --format '{{.Name}}'" | tr -d '\r' | grep -E "(^|_)$1\$" | head -1 || true; }
+q_sha_of() { sha256sum "$1" | awk '{print $1}'; }
+q_ak_token() { at_ssh "grep -m1 '^AUTHENTIK_BOOTSTRAP_TOKEN=' /opt/hola/.env" | cut -d= -f2- | tr -d '\r\n'; }
+# q_ak_api <METHOD> <path> [curl args] — prints "<code> <body>" from Authentik's API as the bootstrap token.
+q_ak_api() {
+  local m=$1 p=$2 tok resp; shift 2
+  tok=$(q_ak_token); [[ -n "$tok" ]] || { echo "000 no bootstrap token"; return 0; }
+  qr_add_secret AUTHENTIK_BOOTSTRAP_TOKEN "$tok"
+  # shellcheck disable=SC2046
+  resp=$(curl $(tt_curl_tls) -sS --max-time 30 -X "$m" -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' -w '\n%{http_code}' "$@" "$AUTH_URL$p" 2>/dev/null) || { echo "000 request failed"; return 0; }
+  printf '%s %s\n' "${resp##*$'\n'}" "$(head -c 4000 <<<"${resp%$'\n'*}" | tr '\n' ' ')"
+}
+
+q_recovery_a_create() { q_create && q_wait_ssh && RC_A_IP=$IP; }
+q_recovery_a_bootstrap() { q_fresh_bootstrap recovery && q_trust_traefik || { [[ -n "$Q_REASON" ]] || Q_REASON="trusted-TLS Traefik certificate failed"; return 1; }; }
+q_recovery_a_ready() { q_verify_stack && q_authentik_ready; }
+q_recovery_seed() {
+  if is_dry; then return 0; fi
+  mkdir -p "$LOG_DIR/recovery"
+  q_install recovery || return 1
+  q_reach recovery || return 1
+  RC_OLD_ID=$AT_DEPLOY_ID
+  q_seed_data || return 1
+  RC_AK_USER="qualify-dr-$(q_rand 4)"
+  local out; out=$(q_ak_api POST /api/v3/core/users/ -d "$(jq -nc --arg u "$RC_AK_USER" '{username:$u, name:"Qualify DR sentinel", path:"users", is_active:true}')")
+  [[ "${out%% *}" =~ ^2 ]] || { Q_REASON="could not create the Authentik sentinel user (HTTP ${out%% *})"; return 1; }
+  Q_REASON="seeded a data-root file, an app account and Authentik user $RC_AK_USER on deployment $RC_OLD_ID"
+}
+q_recovery_backup() {
+  if is_dry; then return 0; fi
+  local root v vol more=""
+  root=$(q_apps_root)
+  RC_DIR=$(mktemp -d); chmod 700 "$RC_DIR"
+  RC_IMG=$(at_ssh "docker inspect --format '{{.Image}}' hola-server" | tr -d '\r\n ')
+  [[ -n "$RC_IMG" ]] || { Q_REASON="could not resolve the server image on the source host"; return 1; }
+  at_stop "$APP" "$LOG_DIR/recovery" || { Q_REASON="could not stop the app before the cold copy"; return 1; }
+  # Row 5 first (the app's data root + env records), then rows 2-3 (files), then stop the stack and take rows 1 and 4.
+  RC_ENVREC=0
+  if q_ssh_root "test -d '$root/.hola'"; then RC_ENVREC=1; more=" .hola"; fi
+  (umask 077; q_ssh_root "tar -C '$root' --numeric-owner -pcf - '$RC_OLD_ID'$more" > "$RC_DIR/apps.tar") \
+    || { Q_REASON="could not archive the app data root"; return 1; }
+  if [[ "$RC_ENVREC" == 1 ]]; then
+    RC_ENVREC_SHA=$(q_ssh_root "sh -c 'cd $root/.hola && find . -type f | sort | xargs sha256sum | sha256sum'" | awk '{print $1}' | head -1)
+  fi
+  (umask 077; at_ssh 'cat /opt/hola/.env' > "$RC_DIR/env"; q_ssh_root "cat /opt/hola/traefik/acme/acme.json" > "$RC_DIR/acme.json")
+  [[ -s "$RC_DIR/env" && -s "$RC_DIR/acme.json" ]] || { Q_REASON="could not copy .env and acme.json off the host"; return 1; }
+  RC_ENV_SHA=$(q_sha_of "$RC_DIR/env"); RC_ACME_SHA=$(q_sha_of "$RC_DIR/acme.json")
+  at_ssh 'cd /opt/hola && docker compose stop' > "$LOG_DIR/recovery/source-stop.log" 2>&1 || { Q_REASON="could not stop the platform for a consistent cold copy"; return 1; }
+  for v in "${RC_VOLUMES[@]}"; do
+    vol=$(q_vol_name "$v"); [[ -n "$vol" ]] || { Q_REASON="no volume named $v on the source host"; return 1; }
+    (umask 077; at_ssh "docker run --rm --entrypoint sh -v $vol:/v $RC_IMG -c 'cd /v && tar -czf - .'" > "$RC_DIR/$v.tgz")
+    tar -tzf "$RC_DIR/$v.tgz" >/dev/null 2>&1 || { Q_REASON="the archive of volume $v is missing or unreadable"; return 1; }
+  done
+  RC_T_BACKUP=$(date +%s)
+  Q_REASON="cold copies of .env, acme.json, ${#RC_VOLUMES[@]} volumes and the app data root taken off the host"
+  [[ "$RC_ENVREC" == 1 ]] || Q_REASON+="; NO app env record directory at $root/.hola"
+}
+q_recovery_destroy_source() {
+  if is_dry; then return 0; fi
+  local v keep=()
+  RC_A_NET0=$(proxmox_curl GET "/nodes/$(node)/qemu/$VMID/config" 2>/dev/null | jq -r '.data.net0 // empty' || true)
+  remove_ssh_config "$VMID" 2>/dev/null || true
+  FORCE=1 "$BIN_DIR/vm-destroy" --vmid "$VMID" >/dev/null 2>&1 || { Q_REASON="the source VM $VMID could not be destroyed"; return 1; }
+  for v in "${Q_VMS[@]}"; do [[ "$v" == "$VMID" ]] || keep+=("$v"); done
+  Q_VMS=("${keep[@]}")
+  RC_T_DESTROY=$(date +%s)
+  Q_REASON="source VM destroyed; RPO anchor $(( RC_T_DESTROY - RC_T_BACKUP ))s between the copy and the loss"
+}
+# The replacement answers on the OLD address (same domains: DR section 3 step 1). A clone with the
+# source's NIC definition keeps its MAC, so a MAC-keyed DHCP lease returns the same address.
+q_recovery_create_replacement() {
+  if is_dry; then return 0; fi
+  local vid
+  vid=$("$BIN_DIR/vm-create" --no-start | tail -1) || { Q_REASON="vm-create failed for the replacement host"; return 1; }
+  [[ -n "$vid" ]] || { Q_REASON="vm-create returned no VMID for the replacement host"; return 1; }
+  VMID=$vid; Q_VM_OPEN=1; Q_VMS+=("$VMID"); q_set_vmid
+  if [[ -n "$RC_A_NET0" ]]; then
+    proxmox_curl PUT "/nodes/$(node)/qemu/$VMID/config" --data-urlencode "net0=$RC_A_NET0" >/dev/null 2>&1 || warn "could not copy the source NIC to VM $VMID"
+  fi
+  proxmox_curl POST "/nodes/$(node)/qemu/$VMID/status/start" >/dev/null || { Q_REASON="could not start the replacement host"; return 1; }
+  state_set VM_IP ""
+  "$BIN_DIR/vm-wait-ssh" --vmid "$VMID" || { Q_REASON="SSH never answered on the replacement host"; return 1; }
+  IP=$(state_get VM_IP); ALIAS=$(vm_alias "$VMID")
+  [[ -n "$IP" ]] || { Q_REASON="no IP for the replacement host"; return 1; }
+  vm_wait_settled "$VMID" || { Q_REASON="the replacement host did not settle after first boot"; return 1; }
+  if [[ "$IP" != "$RC_A_IP" ]]; then
+    Q_REASON="the replacement host answered on $IP, not the old host's $RC_A_IP; the restored configuration names the old domains (DR section 3 step 1), so the drill needs a DHCP reservation or static address that moves with the host (owner infrastructure)"
+    return 77
+  fi
+  Q_REASON="replacement VM $VMID answers on the old address $IP"
+}
+q_recovery_prepare() {
+  if is_dry; then return 0; fi
+  q_trust_runtime || { Q_REASON="trusted-TLS runtime shim failed"; return 1; }
+  q_bootstrap_candidate recovery || return 1
+  RC_IMG=$(at_ssh "docker inspect --format '{{.Image}}' hola-server" | tr -d '\r\n ')
+  [[ -n "$RC_IMG" ]] || { Q_REASON="could not resolve the server image on the replacement host"; return 1; }
+  at_ssh 'cd /opt/hola && ./scripts/down.sh' > "$LOG_DIR/recovery/replacement-down.log" 2>&1 || { Q_REASON="could not stop the fresh stack before restoring"; return 1; }
+  Q_REASON="same Hola version installed on the replacement host, stack down for the restore"
+}
+q_recovery_restore() {
+  if is_dry; then return 0; fi
+  local root v vol
+  root=$(q_apps_root)
+  # DR section 5 step 2: .env and acme.json go back into the files bootstrap created (owner kept), mode 0600.
+  at_ssh "cat > /opt/hola/.env && chmod 600 /opt/hola/.env" < "$RC_DIR/env" || { Q_REASON="could not restore .env"; return 1; }
+  q_ssh_root "sh -c 'cat > /opt/hola/traefik/acme/acme.json && chmod 600 /opt/hola/traefik/acme/acme.json'" < "$RC_DIR/acme.json" || { Q_REASON="could not restore acme.json"; return 1; }
+  for v in "${RC_VOLUMES[@]}"; do
+    vol=$(q_vol_name "$v"); [[ -n "$vol" ]] || { Q_REASON="no volume named $v on the replacement host"; return 1; }
+    at_ssh "docker run --rm -i --entrypoint sh -v $vol:/v $RC_IMG -c 'find /v -mindepth 1 -delete && tar -xzf - -C /v'" < "$RC_DIR/$v.tgz" \
+      || { Q_REASON="could not restore volume $v"; return 1; }
+  done
+  # Section 5 step 4: the app environment records (the data root itself comes back in section 7).
+  if [[ "$RC_ENVREC" == 1 ]]; then
+    q_ssh_root "sh -c 'mkdir -p $root && tar -C $root --numeric-owner -xpf - .hola'" < "$RC_DIR/apps.tar" || { Q_REASON="could not restore the app environment records"; return 1; }
+  fi
+  at_ssh 'cd /opt/hola && ./scripts/up.sh' > "$LOG_DIR/recovery/replacement-up.log" 2>&1 || { Q_REASON="the restored stack did not start (see logs/vm-qualify/recovery/replacement-up.log)"; return 1; }
+  Q_REASON="platform state restored: .env, acme.json, ${#RC_VOLUMES[@]} volumes"
+  [[ "$RC_ENVREC" != 1 ]] || Q_REASON+=", app env records"
+}
+q_restored_platform() {
+  if is_dry; then return 0; fi
+  q_retry "${QUALIFY_REBOOT_RECOVERY:-300}" q_verify_stack || return 1
+  q_authentik_ready || return 1
+  if tt_enabled; then tt_wait_trusted "$AUTH_URL/-/health/live/" || { Q_REASON="TLS to $AUTH_URL does not verify after the restore"; return 1; }; fi
+}
+q_restored_secrets() {
+  if is_dry; then return 0; fi
+  Q_BAD=""
+  local sha mode ids sha2
+  sha=$(q_ssh_root "sha256sum /opt/hola/.env" | awk '{print $1}' | head -1)
+  [[ "$sha" == "$RC_ENV_SHA" ]] || Q_BAD+=".env differs from the source copy; "
+  mode=$(at_ssh 'stat -c %a /opt/hola/.env' | tr -d '\r\n ')
+  [[ "$mode" == 600 ]] || Q_BAD+=".env mode is ${mode:-unknown}, want 600; "
+  sha=$(q_ssh_root "sha256sum /opt/hola/traefik/acme/acme.json" | awk '{print $1}' | head -1)
+  [[ "$sha" == "$RC_ACME_SHA" ]] || Q_BAD+="acme.json differs from the source copy; "
+  mode=$(q_ssh_root "stat -c %a /opt/hola/traefik/acme/acme.json" | tr -d '\r\n ')
+  [[ "$mode" == 600 ]] || Q_BAD+="acme.json mode is ${mode:-unknown}, want 600; "
+  if [[ "$RC_ENVREC" == 1 ]]; then
+    sha2=$(q_ssh_root "sh -c 'cd $(q_apps_root)/.hola && find . -type f | sort | xargs sha256sum | sha256sum'" | awk '{print $1}' | head -1)
+    [[ "$sha2" == "$RC_ENVREC_SHA" ]] || Q_BAD+="app environment records differ from the source; "
+  else
+    Q_BAD+="the source host had no app env record directory at <apps root>/.hola (DR section 1 row 5 path may be stale); "
+  fi
+  ids=$(at_cli deployments --json 2>/dev/null | jq -r '.items[]?.id' || true)
+  grep -qx "$RC_OLD_ID" <<<"$ids" || Q_BAD+="the admin key does not list the source deployment $RC_OLD_ID (control-plane state or admin key did not come back); "
+  q_bad_result ".env, acme.json, app env records and the control-plane state match the source; the admin key authenticates"
+}
+q_restored_sso() {
+  if is_dry; then return 0; fi
+  local out
+  out=$(q_ak_api GET "/api/v3/core/users/?username=$RC_AK_USER")
+  if [[ "${out%% *}" == 200 ]] && jq -e '(.results // []) | length == 1' <<<"${out#* }" >/dev/null 2>&1; then :; else
+    Q_REASON="Authentik user $RC_AK_USER did not come back (HTTP ${out%% *})"; return 1
+  fi
+  q_browser_login recovery/web || return 1
+  Q_REASON="Authentik user $RC_AK_USER restored and the dashboard OIDC login works on the replacement host"
+}
+q_restored_apps() {
+  if is_dry; then return 0; fi
+  local root old=$RC_OLD_ID
+  root=$(q_apps_root)
+  # DR section 7: drop the stale record, install the same app with NO restore, stop it, hand-copy the tree, start it.
+  at_cli uninstall "$old" --yes >/dev/null 2>&1 || true
+  q_install recovery || return 1
+  at_stop "$APP" "$LOG_DIR/recovery" || { Q_REASON="could not stop the reinstalled app before the copy"; return 1; }
+  q_ssh_root "sh -c 'mkdir -p $root/$AT_DEPLOY_ID && tar -C $root/$AT_DEPLOY_ID --numeric-owner -xpf - --strip-components=1 $old'" < "$RC_DIR/apps.tar" \
+    || { Q_REASON="could not copy the archived data root into $root/$AT_DEPLOY_ID"; return 1; }
+  q_start || return 1
+  q_reach recovery || return 1
+  UP_SENTINEL_FILE="$root/$AT_DEPLOY_ID/.hola-qualify-sentinel"
+  q_check_data "the replacement-host restore" || return 1
+  Q_REASON="app data restored by hand copy (DR section 7 alternate path): sentinel file and account intact; RTO $(( $(date +%s) - RC_T_DESTROY ))s from the loss of the source"
+}
+
+run_recovery_phase() {
+  log "── phase: recovery (replacement-host disaster recovery, candidate $CANDIDATE)"
+  q_reset_vm; qr_phase recovery ""
+  mkdir -p "$LOG_DIR/recovery"
+  q_case RECOVERY_CASES source-create 1 1 q_recovery_a_create || true
+  q_case RECOVERY_CASES source-bootstrap 1 1 q_recovery_a_bootstrap || true
+  q_case RECOVERY_CASES source-ready 1 1 q_recovery_a_ready || true
+  q_case RECOVERY_CASES source-seed 1 1 q_recovery_seed || true
+  q_case RECOVERY_CASES source-backup 1 1 q_recovery_backup || true
+  q_case RECOVERY_CASES source-destroyed 1 1 q_recovery_destroy_source || true
+  q_case RECOVERY_CASES replacement-create 1 1 q_recovery_create_replacement || true
+  q_case RECOVERY_CASES replacement-prepare 1 1 q_recovery_prepare || true
+  q_case RECOVERY_CASES platform-restore 1 1 q_recovery_restore || true
+  q_case RECOVERY_CASES restored-platform 1 0 q_restored_platform || true
+  q_case RECOVERY_CASES restored-secrets 1 0 q_restored_secrets || true
+  q_case RECOVERY_CASES restored-sso 1 0 q_restored_sso || true
+  q_case RECOVERY_CASES restored-apps 1 0 q_restored_apps || true
+  # DR section 4 / 7 primary path. Needs a restic repository reachable from BOTH VMs (off-host
+  # storage the harness has no notion of): recorded as a critical SKIP so it blocks, never passes.
+  [[ "$Q_ABORTED" == 1 ]] || q_skip backup-provider-restore 1 "needs an owner-provided off-host restic repository reachable from both VMs; the app was restored by the section 7 alternate path (hand copy) instead, so provider recovery is NOT demonstrated"
+  q_recovery_cleanup
+  q_phase_failed_check
+  q_teardown_phase
+}
+
+# --- catalog bundles (G07), opt-in phase `catalog` ----------------------------------------
+# Each --bundles entry is app[@version][=sha256:digest]. The version and digest are what the
+# server RECORDED for the install (hola show --json: version, signature.digest), written onto the
+# report row; a pin that does not match fails the install case.
+Q_BUNDLE_ID=""
+q_bundle_app() { local s=${1%%=*}; printf '%s' "${s%%@*}"; }
+q_bundle_ver() { local s=${1%%=*}; if [[ "$s" == *@* ]]; then printf '%s' "${s#*@}"; fi; }
+q_bundle_pin() { if [[ "$1" == *=* ]]; then printf '%s' "${1#*=}"; fi; }
+q_bundle_install() {
+  if is_dry; then return 0; fi
+  local spec=$1 app ver pin ref rc=0 show digest status version
+  app=$(q_bundle_app "$spec"); ver=$(q_bundle_ver "$spec"); pin=$(q_bundle_pin "$spec")
+  ref=$app; [[ -z "$ver" ]] || ref="$app@$ver"
+  mkdir -p "$LOG_DIR/catalog/$app"; Q_BUNDLE_ID=""
+  at_install "$ref" "$LOG_DIR/catalog/$app" || rc=$?
+  (( rc == 0 )) || { Q_REASON="install of $ref ${AT_SKIP_REASON:-failed} (logs/vm-qualify/catalog/$app/)"; return 1; }
+  Q_BUNDLE_ID=$AT_DEPLOY_ID
+  show=$(at_cli show "$AT_DEPLOY_ID" --json 2>/dev/null) || true
+  digest=$(jq -r '.signature.digest // empty' <<<"$show" 2>/dev/null || true)
+  status=$(jq -r '.signature.status // "not-recorded"' <<<"$show" 2>/dev/null || echo not-recorded)
+  version=$(jq -r '.version // empty' <<<"$show" 2>/dev/null || true)
+  Q_DETAIL=$(jq -nc --arg app "$app" --arg version "$version" --arg digest "$digest" --arg status "$status" --arg pin "$pin" \
+    '{bundle: ({app: $app, version: (if $version == "" then null else $version end), digest: (if $digest == "" then null else $digest end), signature: $status} + (if $pin != "" then {pinnedDigest: $pin} else {} end))}')
+  [[ -n "$digest" ]] || { Q_REASON="the server recorded no bundle digest for $ref (signature: $status), so the run cannot be tied to a bundle (hola#679)"; return 1; }
+  [[ -z "$ver" || "$version" == "$ver" ]] || { Q_REASON="$ref installed version ${version:-unknown}, not the pinned $ver"; return 1; }
+  [[ -z "$pin" || "$digest" == "$pin" ]] || { Q_REASON="bundle digest $digest is not the pinned $pin"; return 1; }
+  Q_REASON="installed ${app}@${version:-?}, bundle digest $digest (signature: $status)"
+}
+q_bundle_route() {
+  if is_dry; then return 0; fi
+  local app; app=$(q_bundle_app "$1")
+  [[ -n "$Q_BUNDLE_ID" ]] || { Q_REASON="$app is not installed (its install case failed)"; return 1; }
+  AT_DEPLOY_ID=$Q_BUNDLE_ID
+  at_verify_up "$app" "$LOG_DIR/catalog/$app" || { Q_REASON="$app did not come up behind its route (logs/vm-qualify/catalog/$app/)"; return 1; }
+  at_sso_trust "$app" "$LOG_DIR/catalog/$app" || { Q_REASON="$app's container does not trust the test CA"; return 1; }
+}
+q_bundle_remove() {
+  if is_dry; then return 0; fi
+  local app; app=$(q_bundle_app "$1")
+  [[ -n "$Q_BUNDLE_ID" ]] || { Q_REASON="$app is not installed (its install case failed)"; return 1; }
+  AT_DEPLOY_ID=$Q_BUNDLE_ID
+  at_uninstall "$app" "$LOG_DIR/catalog/$app" || { Q_REASON="$app's containers were left behind"; return 1; }
+  Q_BUNDLE_ID=""
+}
+run_catalog_phase() {
+  log "── phase: catalog (bundles: $BUNDLES, candidate $CANDIDATE)"
+  q_reset_vm; qr_phase catalog ""
+  mkdir -p "$LOG_DIR/catalog"
+  local spec app
+  CATALOG_CASES=(create ssh bootstrap stack-health authentik-ready trusted-tls)
+  for spec in "${Q_BUNDLE_SPECS[@]}"; do
+    app=$(q_bundle_app "$spec")
+    CATALOG_CASES+=("bundle-install:$app" "bundle-route:$app" "bundle-remove:$app")
+  done
+  q_case CATALOG_CASES create 1 1 q_create || true
+  q_case CATALOG_CASES ssh 1 1 q_wait_ssh || true
+  q_case CATALOG_CASES bootstrap 1 1 q_fresh_bootstrap catalog || true
+  [[ "$Q_ABORTED" == 1 ]] || { q_trust_traefik || true; }
+  q_case CATALOG_CASES stack-health 1 1 q_verify_stack || true
+  q_case CATALOG_CASES authentik-ready 1 1 q_authentik_ready || true
+  q_trusted_case CATALOG_CASES || true
+  for spec in "${Q_BUNDLE_SPECS[@]}"; do
+    app=$(q_bundle_app "$spec")
+    q_case CATALOG_CASES "bundle-install:$app" 1 0 q_bundle_install "$spec" || true
+    q_case CATALOG_CASES "bundle-route:$app" 1 0 q_bundle_route "$spec" || true
+    q_case CATALOG_CASES "bundle-remove:$app" 1 0 q_bundle_remove "$spec" || true
+  done
+  q_phase_failed_check
+  q_teardown_phase
+}
+
 # --- blockers (exit 3: checked before any VM exists) -------------------------------------
 # q_block <reason> — write the blocked report and the verdict line. The caller returns 3.
 q_block() {
@@ -636,15 +1310,20 @@ q_on_exit() {
   local rc=$?
   [[ "$Q_FINISHED" != 1 && -n "${QR_FILE:-}" ]] || return "$rc"
   Q_FINISHED=1
+  q_recovery_cleanup
   if [[ "$Q_VM_OPEN" == 1 ]]; then
-    warn "interrupted — tearing down VM $VMID"
+    local v action=destroyed detail=""
     Q_VM_OPEN=0
-    if FORCE=1 "$BIN_DIR/vm-destroy" --vmid "$VMID" >/dev/null 2>&1; then
-      qr_teardown destroyed "VM $VMID destroyed after the run was interrupted" 2>/dev/null || true
-    else
-      qr_teardown failed "VM $VMID could not be destroyed; remove it with bin/vm-destroy --vmid $VMID --yes" 2>/dev/null || true
-      warn "teardown failed for VM $VMID — destroy it manually."
-    fi
+    for v in "${Q_VMS[@]:-$VMID}"; do
+      warn "interrupted — tearing down VM $v"
+      if FORCE=1 "$BIN_DIR/vm-destroy" --vmid "$v" >/dev/null 2>&1; then
+        detail+="${detail:+; }VM $v destroyed after the run was interrupted"
+      else
+        action=failed; detail+="${detail:+; }VM $v could not be destroyed; remove it with bin/vm-destroy --vmid $v --yes"
+        warn "teardown failed for VM $v — destroy it manually."
+      fi
+    done
+    qr_teardown "$action" "$detail" 2>/dev/null || true
   fi
   if (( QR_PHASE_N > 0 )); then
     qr_case harness-interrupted 1 FAIL "the run was interrupted (exit $rc) before every case ran" 0 2>/dev/null || true
@@ -664,7 +1343,7 @@ qualify_main() {
   [[ -n "$REPORT" ]] || REPORT="$LOG_DIR/report.json"
   mkdir -p "$LOG_DIR"
   load_env
-  qr_init "$REPORT" "$CANDIDATE" "$( [[ "$PHASE" != fresh ]] && echo "$FROM_REF" || true )"
+  qr_init "$REPORT" "$CANDIDATE" "$( phase_has update && echo "$FROM_REF" || true )"
   QR_CANDIDATE_SHA=$(git -C "$ROOT_DIR" rev-parse --verify --quiet "$CANDIDATE^{commit}" 2>/dev/null || true)
   QR_TEMPLATE_ID="${VM_TEMPLATE_ID:-unknown}"
   Q_FINISHED=0; Q_VM_OPEN=0; Q_TRUSTED_OK=0
@@ -686,8 +1365,10 @@ qualify_main() {
   fi
   trap q_on_exit EXIT
   tt_mode_line >&2 || true
-  [[ "$PHASE" == fresh || "$PHASE" == all ]] && run_fresh_phase
-  [[ "$PHASE" == update || "$PHASE" == all ]] && run_update_phase
+  phase_has fresh && run_fresh_phase
+  phase_has update && run_update_phase
+  phase_has recovery && run_recovery_phase
+  phase_has catalog && run_catalog_phase
   [[ "$Q_TRUSTED_OK" == 1 ]] && QR_TRUSTED_TLS=1 || QR_TRUSTED_TLS=0
   export QR_TRUSTED_TLS
   Q_FINISHED=1

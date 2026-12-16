@@ -24,7 +24,7 @@ on:
         required: false
         default: all
         type: choice
-        options: [ all, fresh, update ]
+        options: [ all, fresh, update, recovery, catalog, full ]
   # schedule:
   #   - cron: '17 3 * * 1'   # weekly, after the owner provisions the runner
 

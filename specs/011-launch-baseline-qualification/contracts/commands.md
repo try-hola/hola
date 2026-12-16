@@ -17,7 +17,8 @@ Root `package.json` gains `"test:release": "bun --cwd packages/release test"`, a
 ## `bin/vm-qualify`
 
 ```
-bin/vm-qualify --candidate <cli-vX.Y.Z[-rc.N]> [--from <cli-vX.Y.Z>] [--phase fresh|update|all]
+bin/vm-qualify --candidate <cli-vX.Y.Z[-rc.N]> [--from <cli-vX.Y.Z>] [--phase fresh|update|recovery|catalog|all|full]
+               [--provider-app <id>] [--bundles <app[@ver][=sha256:..],..>] [--probe-image <ref>]
                [--also-from-prerelease] [--app <id>] [--keep-on-fail] [--report <path>]
                [--dry-run] [-h]
 ```
