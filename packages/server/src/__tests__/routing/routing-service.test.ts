@@ -372,12 +372,16 @@ describe('RoutingService', () => {
       });
 
       test('a domain with a credential emits the route behind basicAuth', () => {
-        const status = traefikDashboardStatus({ TRAEFIK_DASHBOARD_DOMAIN: HOST, TRAEFIK_DASHBOARD_PASSWORD: 'pw' });
+        // Contains `-`, which bcrypt's alphabet ([./A-Za-z0-9]) lacks, so the hash
+        // can never contain it by chance — a bare `pw` matched a random hash about
+        // 1 run in 80 (same fix as the rendered-router test below).
+        const password = 'plaintext-dashboard-pw';
+        const status = traefikDashboardStatus({ TRAEFIK_DASHBOARD_DOMAIN: HOST, TRAEFIK_DASHBOARD_PASSWORD: password });
         expect(status.state).toBe('protected');
         // htpasswd format, default user, and a real bcrypt hash — not the plaintext.
         const [entry] = (status as { users: string[] }).users;
         expect(entry.startsWith('admin:$2')).toBe(true);
-        expect(entry).not.toContain('pw');
+        expect(entry).not.toContain(password);
       });
 
       test('the username is overridable', () => {
