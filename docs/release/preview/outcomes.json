@@ -1,0 +1,8 @@
+{
+  "$schema": "../../../specs/022-release-go-no-go/contracts/preview-outcomes.schema.json",
+  "schemaVersion": 1,
+  "authorization": null,
+  "candidate": null,
+  "participants": [],
+  "issues": []
+}

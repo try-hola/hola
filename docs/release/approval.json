@@ -1,0 +1,5 @@
+{
+  "$schema": "../../specs/022-release-go-no-go/contracts/approval.schema.json",
+  "schemaVersion": 1,
+  "approval": null
+}

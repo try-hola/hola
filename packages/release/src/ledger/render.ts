@@ -100,12 +100,13 @@ export function render(ledger: Ledger): string {
       L.push(`### ${GROUP_TITLES[group]}`, '');
       L.push(
         ...table(
-          ['ID', 'Title', 'Owner', 'Status', 'Prompt', 'Gates', 'Anchors', 'Evidence', 'Open blockers'],
+          ['ID', 'Title', 'Owner', 'Status', 'Risk', 'Prompt', 'Gates', 'Anchors', 'Evidence', 'Open blockers'],
           rows.map((t) => [
             t.id,
             t.title,
             t.owner,
             t.status,
+            t.risk ? `${t.risk.class}/${t.risk.severity}` : '-',
             t.owningPrompt,
             t.gates.join(', ') || '-',
             t.anchors.map(anchorLink).join(', ') || '-',

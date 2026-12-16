@@ -8,8 +8,8 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | Status | Tasks | Gates |
 | --- | --- | --- |
-| Not started | 2 | 10 |
-| In progress | 22 | 2 |
+| Not started | 1 | 0 |
+| In progress | 23 | 12 |
 | In review | 21 | 0 |
 | Verified | 0 | 0 |
 | Deferred | 0 | 0 |
@@ -18,142 +18,163 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 ### Security and trust
 
-| ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 01 | Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety. | TBD | In review | 02 | G03, G04 | [hola#480](https://github.com/try-hola/hola/issues/480) | 2 | 4 |
-| 02 | Replace privileged-container warning with declared, narrowly scoped operator consent; Gitea runner and Running Man need explicit policy or safe alternatives. | TBD | In review | 02 | G03, G04 | [hola#522](https://github.com/try-hola/hola/issues/522) | 1 | 3 |
-| 03 | Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants. | TBD | In review | 02 | G03, G04 | [hola#531](https://github.com/try-hola/hola/issues/531), [hola#500](https://github.com/try-hola/hola/issues/500) | 1 | 2 |
-| 04 | Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction. | TBD | In review | 02 | G03 | [hola#478](https://github.com/try-hola/hola/issues/478), [hola#525](https://github.com/try-hola/hola/issues/525), [hola#438](https://github.com/try-hola/hola/issues/438) | 1 | 5 |
-| 05 | Sign CLI, Compose archives, platform images and official catalog OCI bundles; publish checksums, SBOMs, provenance, image scans and visible verification verdicts; define custom vs official trust. | TBD | In progress | 03 | G05 | [hola#527](https://github.com/try-hola/hola/issues/527), [hola#528](https://github.com/try-hola/hola/issues/528), [hola#552](https://github.com/try-hola/hola/issues/552), [hola#551](https://github.com/try-hola/hola/issues/551) | 5 | 4 |
-| 06 | Revalidate all 16 September findings against release candidate; real-host negative tests, no unresolved high-impact risks. | TBD | In review | 08 | G03 | [hola#691](https://github.com/try-hola/hola/issues/691), [hola#536](https://github.com/try-hola/hola/issues/536), [hola#549](https://github.com/try-hola/hola/issues/549), [hola#551](https://github.com/try-hola/hola/issues/551), [hola#552](https://github.com/try-hola/hola/issues/552), [hola#534](https://github.com/try-hola/hola/issues/534), [hola#535](https://github.com/try-hola/hola/issues/535) | 1 | 2 |
+| ID | Title | Owner | Status | Risk | Prompt | Gates | Anchors | Evidence | Open blockers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 01 | Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety. | TBD | In review | security/high | 02 | G03, G04 | [hola#480](https://github.com/try-hola/hola/issues/480) | 4 | 5 |
+| 02 | Replace privileged-container warning with declared, narrowly scoped operator consent; Gitea runner and Running Man need explicit policy or safe alternatives. | TBD | In review | security/high | 02 | G03, G04 | [hola#522](https://github.com/try-hola/hola/issues/522) | 3 | 4 |
+| 03 | Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants. | TBD | In review | security/high | 02 | G03, G04 | [hola#531](https://github.com/try-hola/hola/issues/531), [hola#500](https://github.com/try-hola/hola/issues/500) | 3 | 3 |
+| 04 | Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction. | TBD | In review | security/high | 02 | G03 | [hola#478](https://github.com/try-hola/hola/issues/478), [hola#525](https://github.com/try-hola/hola/issues/525), [hola#438](https://github.com/try-hola/hola/issues/438) | 3 | 6 |
+| 05 | Sign CLI, Compose archives, platform images and official catalog OCI bundles; publish checksums, SBOMs, provenance, image scans and visible verification verdicts; define custom vs official trust. | TBD | In progress | security/high | 03 | G05 | [hola#527](https://github.com/try-hola/hola/issues/527), [hola#528](https://github.com/try-hola/hola/issues/528), [hola#552](https://github.com/try-hola/hola/issues/552), [hola#551](https://github.com/try-hola/hola/issues/551) | 7 | 5 |
+| 06 | Revalidate all 16 September findings against release candidate; real-host negative tests, no unresolved high-impact risks. | TBD | In review | security/high | 08 | G03 | [hola#691](https://github.com/try-hola/hola/issues/691), [hola#536](https://github.com/try-hola/hola/issues/536), [hola#549](https://github.com/try-hola/hola/issues/549), [hola#551](https://github.com/try-hola/hola/issues/551), [hola#552](https://github.com/try-hola/hola/issues/552), [hola#534](https://github.com/try-hola/hola/issues/534), [hola#535](https://github.com/try-hola/hola/issues/535) | 3 | 3 |
 
 ### Reliability and release
 
-| ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 07 | Refuse unavailable versions before activation; qualify migration waypoints, required snapshots and data-aware rollback. | TBD | In progress | 04 | G03, G08 | [hola#562](https://github.com/try-hola/hola/issues/562), [hola#284](https://github.com/try-hola/hola/issues/284), [apps#45](https://github.com/try-hola/apps/issues/45) | 2 | 3 |
-| 08 | Coordinate backup prepare/finalize with lifecycle locks; immutable release targets; atomic provider restore with original retained on failure. | TBD | In progress | 04 | G03 | [hola#539](https://github.com/try-hola/hola/issues/539), [hola#540](https://github.com/try-hola/hola/issues/540), [hola#538](https://github.com/try-hola/hola/issues/538) | 2 | 3 |
-| 09 | Reconcile interrupted deployment state with Docker at startup; actionable retry/recovery, host reboot behavior. | TBD | In progress | 04 | G08 | [hola#542](https://github.com/try-hola/hola/issues/542), [apps#134](https://github.com/try-hola/apps/issues/134) | 2 | 2 |
-| 10 | Handle full disk, pull hangs, bounded cancellation, queue recovery, storage preflight and safe retention. | TBD | In progress | 04 | G03 | [hola#573](https://github.com/try-hola/hola/issues/573), [hola#413](https://github.com/try-hola/hola/issues/413) | 2 | 3 |
-| 11 | Demonstrate full replacement-host recovery of app data, state, secrets and authentication; solve/document backup provider bootstrap. | TBD | In progress | 04 | G06 | [hola#499](https://github.com/try-hola/hola/issues/499) | 1 | 3 |
-| 12 | Enforce per-bundle version platform compatibility via minHolaVersion; unknown required capabilities fail closed, optional extras documented. | TBD | In progress | 05 | G08 | [hola#417](https://github.com/try-hola/hola/issues/417) | 3 | 3 |
-| 13 | Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes. | TBD | In progress | 01 | G02 | [hola#244](https://github.com/try-hola/hola/issues/244), [hola#543](https://github.com/try-hola/hola/issues/543), [hola#532](https://github.com/try-hola/hola/issues/532), [hola#634](https://github.com/try-hola/hola/issues/634), [hola#635](https://github.com/try-hola/hola/issues/635) | 4 | 4 |
-| 14 | Validate real-tailnet V1–V10 plus SC-001/009, or explicitly mark experimental and exclude from supported claims. | TBD | In progress | 05 | G09 | [hola#593](https://github.com/try-hola/hola/issues/593) | 1 | 1 |
-| 15 | Select and qualify a stable-channel public beta release; pin documented installs to tested artifacts and publish notes, rollback instructions and known limits. | TBD | In progress | 01 | G02 | - | 1 | 1 |
+| ID | Title | Owner | Status | Risk | Prompt | Gates | Anchors | Evidence | Open blockers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 07 | Refuse unavailable versions before activation; qualify migration waypoints, required snapshots and data-aware rollback. | TBD | In progress | data-loss/high | 04 | G03, G08 | [hola#562](https://github.com/try-hola/hola/issues/562), [hola#284](https://github.com/try-hola/hola/issues/284), [apps#45](https://github.com/try-hola/apps/issues/45) | 4 | 4 |
+| 08 | Coordinate backup prepare/finalize with lifecycle locks; immutable release targets; atomic provider restore with original retained on failure. | TBD | In progress | data-loss/high | 04 | G03 | [hola#539](https://github.com/try-hola/hola/issues/539), [hola#540](https://github.com/try-hola/hola/issues/540), [hola#538](https://github.com/try-hola/hola/issues/538) | 4 | 4 |
+| 09 | Reconcile interrupted deployment state with Docker at startup; actionable retry/recovery, host reboot behavior. | TBD | In progress | data-loss/high | 04 | G08 | [hola#542](https://github.com/try-hola/hola/issues/542), [apps#134](https://github.com/try-hola/apps/issues/134) | 4 | 3 |
+| 10 | Handle full disk, pull hangs, bounded cancellation, queue recovery, storage preflight and safe retention. | TBD | In progress | data-loss/high | 04 | G03 | [hola#573](https://github.com/try-hola/hola/issues/573), [hola#413](https://github.com/try-hola/hola/issues/413) | 4 | 4 |
+| 11 | Demonstrate full replacement-host recovery of app data, state, secrets and authentication; solve/document backup provider bootstrap. | TBD | In progress | data-loss/high | 04 | G06 | [hola#499](https://github.com/try-hola/hola/issues/499) | 3 | 4 |
+| 12 | Enforce per-bundle version platform compatibility via minHolaVersion; unknown required capabilities fail closed, optional extras documented. | TBD | In progress | security/medium | 05 | G08 | [hola#417](https://github.com/try-hola/hola/issues/417) | 4 | 3 |
+| 13 | Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes. | TBD | In progress | security/medium | 01 | G02 | [hola#244](https://github.com/try-hola/hola/issues/244), [hola#543](https://github.com/try-hola/hola/issues/543), [hola#532](https://github.com/try-hola/hola/issues/532), [hola#634](https://github.com/try-hola/hola/issues/634), [hola#635](https://github.com/try-hola/hola/issues/635) | 6 | 5 |
+| 14 | Validate real-tailnet V1–V10 plus SC-001/009, or explicitly mark experimental and exclude from supported claims. | TBD | In progress | security/medium | 05 | G09 | [hola#593](https://github.com/try-hola/hola/issues/593) | 3 | 2 |
+| 15 | Select and qualify a stable-channel public beta release; pin documented installs to tested artifacts and publish notes, rollback instructions and known limits. | TBD | In progress | - | 01 | G02 | - | 3 | 4 |
 
 ## P1 tasks
 
 ### First-time user experience
 
-| ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 16 | Guided first install with up-front Docker, DNS/TLS, resource and port checks. | TBD | In review | 06 | G01 | [hola#681](https://github.com/try-hola/hola/issues/681), [hola#684](https://github.com/try-hola/hola/issues/684) | 3 | 2 |
-| 17 | Validate LAN-only installation with trusted TLS and SSO, no public IP/port-forward requirement. | TBD | In review | 06 | G01 | [hola#452](https://github.com/try-hola/hola/issues/452), [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 1 |
-| 18 | CLI usability sweep: stale catalog, refresh, credentials hangs, missing logs and job error, noninteractive uninstall, correct credentials hints. | TBD | In review | 06 | - | [hola#614](https://github.com/try-hola/hola/issues/614), [hola#615](https://github.com/try-hola/hola/issues/615), [hola#616](https://github.com/try-hola/hola/issues/616), [hola#617](https://github.com/try-hola/hola/issues/617), [hola#618](https://github.com/try-hola/hola/issues/618), [hola#619](https://github.com/try-hola/hola/issues/619), [hola#620](https://github.com/try-hola/hola/issues/620), [hola#681](https://github.com/try-hola/hola/issues/681) | 2 | 1 |
-| 19 | Dashboard navigation, states, accessibility, mobile, job progress, destructive confirmations. | TBD | In progress | 06 | - | [hola#682](https://github.com/try-hola/hola/issues/682), [hola#673](https://github.com/try-hola/hola/issues/673), [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 2 |
-| 20 | Correct named instance/hostname resolution and schema/CLI multi-instance consistency. | TBD | In progress | 05 | - | [hola#624](https://github.com/try-hola/hola/issues/624), [hola#453](https://github.com/try-hola/hola/issues/453), [apps#148](https://github.com/try-hola/apps/issues/148) | 2 | 1 |
-| 21 | Hola-branded Authentik sign-in, understandable SSO modes and recovery. | TBD | In progress | 06 | G08 | [hola#408](https://github.com/try-hola/hola/issues/408) | 2 | 1 |
-| 22 | Add doctor/diagnostic export with secrets removed, actionable errors. | TBD | In review | 06 | - | [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 1 |
-| 23 | Consolidated operational visibility: failed jobs, app health, backup coverage, certificates and updates. | TBD | In progress | 06 | - | [hola#683](https://github.com/try-hola/hola/issues/683), [hola#681](https://github.com/try-hola/hola/issues/681) | 2 | 2 |
-| 24 | Traefik dashboard opt-in, base-domain landing, resource defaults. | TBD | In review | 06 | - | [hola#546](https://github.com/try-hola/hola/issues/546), [hola#603](https://github.com/try-hola/hola/issues/603), [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 1 |
-| 25 | Qualify large uploads and safe scoped timeout/body settings. | TBD | In progress | 05 | - | [hola#623](https://github.com/try-hola/hola/issues/623) | 1 | 2 |
+| ID | Title | Owner | Status | Risk | Prompt | Gates | Anchors | Evidence | Open blockers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 | Guided first install with up-front Docker, DNS/TLS, resource and port checks. | TBD | In review | - | 06 | G01 | [hola#681](https://github.com/try-hola/hola/issues/681), [hola#684](https://github.com/try-hola/hola/issues/684) | 5 | 3 |
+| 17 | Validate LAN-only installation with trusted TLS and SSO, no public IP/port-forward requirement. | TBD | In review | - | 06 | G01 | [hola#452](https://github.com/try-hola/hola/issues/452), [hola#681](https://github.com/try-hola/hola/issues/681) | 5 | 2 |
+| 18 | CLI usability sweep: stale catalog, refresh, credentials hangs, missing logs and job error, noninteractive uninstall, correct credentials hints. | TBD | In review | - | 06 | - | [hola#614](https://github.com/try-hola/hola/issues/614), [hola#615](https://github.com/try-hola/hola/issues/615), [hola#616](https://github.com/try-hola/hola/issues/616), [hola#617](https://github.com/try-hola/hola/issues/617), [hola#618](https://github.com/try-hola/hola/issues/618), [hola#619](https://github.com/try-hola/hola/issues/619), [hola#620](https://github.com/try-hola/hola/issues/620), [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 1 |
+| 19 | Dashboard navigation, states, accessibility, mobile, job progress, destructive confirmations. | TBD | In progress | - | 06 | - | [hola#682](https://github.com/try-hola/hola/issues/682), [hola#673](https://github.com/try-hola/hola/issues/673), [hola#681](https://github.com/try-hola/hola/issues/681) | 4 | 2 |
+| 20 | Correct named instance/hostname resolution and schema/CLI multi-instance consistency. | TBD | In progress | - | 05 | - | [hola#624](https://github.com/try-hola/hola/issues/624), [hola#453](https://github.com/try-hola/hola/issues/453), [apps#148](https://github.com/try-hola/apps/issues/148) | 3 | 1 |
+| 21 | Hola-branded Authentik sign-in, understandable SSO modes and recovery. | TBD | In progress | - | 06 | G08 | [hola#408](https://github.com/try-hola/hola/issues/408) | 3 | 1 |
+| 22 | Add doctor/diagnostic export with secrets removed, actionable errors. | TBD | In review | - | 06 | - | [hola#681](https://github.com/try-hola/hola/issues/681) | 5 | 2 |
+| 23 | Consolidated operational visibility: failed jobs, app health, backup coverage, certificates and updates. | TBD | In progress | - | 06 | - | [hola#683](https://github.com/try-hola/hola/issues/683), [hola#681](https://github.com/try-hola/hola/issues/681) | 3 | 2 |
+| 24 | Traefik dashboard opt-in, base-domain landing, resource defaults. | TBD | In review | - | 06 | - | [hola#546](https://github.com/try-hola/hola/issues/546), [hola#603](https://github.com/try-hola/hola/issues/603), [hola#681](https://github.com/try-hola/hola/issues/681) | 5 | 2 |
+| 25 | Qualify large uploads and safe scoped timeout/body settings. | TBD | In progress | - | 05 | - | [hola#623](https://github.com/try-hola/hola/issues/623) | 2 | 2 |
 
 ### Catalog
 
-| ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 26 | Qualify each of the 22 official catalog entries: anonymous pulls, install, ingress, auth, persistence, updates, backup/restore, privileges, resources, architecture and docs; record not applicable and not tested explicitly. | TBD | In progress | 07 | G07 | - | 3 | 4 |
-| 27 | Define qualification status Verified / Community / Experimental independent of stable/RC/beta version channels; never label untested apps verified. | TBD | In progress | 07 | G07, G09 | - | 2 | 2 |
-| 28 | Flagship deep qualification: Gitea, Immich, Paperless-ngx, Mealie, Backrest, Homepage, Dozzle, Omnigraph; keep Omnigraph private-ingress demo contingent on real-tailnet validation. | TBD | In progress | 07 | G07 | - | 1 | 3 |
-| 29 | Harden publishing: protected main with catalog regeneration exception, SHA-pinned actions, immutable release versions, public GHCR visibility, signed bundles; Renovate notify-only. | TBD | In progress | 03 | G05 | - | 4 | 3 |
-| 30 | Reconcile stale app requests and build contributor packaging tutorial, manifest/schema reference, update and review checklist. | TBD | In progress | 07 | G12 | [apps#25](https://github.com/try-hola/apps/issues/25), [apps#27](https://github.com/try-hola/apps/issues/27), [apps#28](https://github.com/try-hola/apps/issues/28), [apps#33](https://github.com/try-hola/apps/issues/33), [apps#34](https://github.com/try-hola/apps/issues/34) | 2 | 2 |
+| ID | Title | Owner | Status | Risk | Prompt | Gates | Anchors | Evidence | Open blockers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 26 | Qualify each of the 22 official catalog entries: anonymous pulls, install, ingress, auth, persistence, updates, backup/restore, privileges, resources, architecture and docs; record not applicable and not tested explicitly. | TBD | In progress | - | 07 | G07 | - | 4 | 5 |
+| 27 | Define qualification status Verified / Community / Experimental independent of stable/RC/beta version channels; never label untested apps verified. | TBD | In progress | - | 07 | G07, G09 | - | 3 | 3 |
+| 28 | Flagship deep qualification: Gitea, Immich, Paperless-ngx, Mealie, Backrest, Homepage, Dozzle, Omnigraph; keep Omnigraph private-ingress demo contingent on real-tailnet validation. | TBD | In progress | - | 07 | G07 | - | 2 | 4 |
+| 29 | Harden publishing: protected main with catalog regeneration exception, SHA-pinned actions, immutable release versions, public GHCR visibility, signed bundles; Renovate notify-only. | TBD | In progress | - | 03 | G05 | - | 4 | 3 |
+| 30 | Reconcile stale app requests and build contributor packaging tutorial, manifest/schema reference, update and review checklist. | TBD | In progress | - | 07 | G12 | [apps#25](https://github.com/try-hola/apps/issues/25), [apps#27](https://github.com/try-hola/apps/issues/27), [apps#28](https://github.com/try-hola/apps/issues/28), [apps#33](https://github.com/try-hola/apps/issues/33), [apps#34](https://github.com/try-hola/apps/issues/34) | 2 | 2 |
 
 ### Documentation and governance
 
-| ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 31 | Reconcile README, operations, architecture, PRD, ADR statuses and Notion against actual release; distinguish manual platform backup from provider restore, native/forward-auth/LDAP coverage and experimental features. | TBD | In review | 08 | G09, G11 | - | 1 | 2 |
-| 32 | Tested public quickstart independent of maintainer knowledge. | TBD | In review | 08 | G01 | [hola#692](https://github.com/try-hola/hola/issues/692), [hola#695](https://github.com/try-hola/hola/issues/695) | 1 | 2 |
-| 33 | Supported host OS, CPU architecture, Docker/Compose, RAM, disk, DNS/TLS matrix; distinguish tested from theoretical. | TBD | In review | 08 | G09 | - | 1 | 1 |
-| 34 | Operator handbook: install, update, backup, restore, migrate, credential rotation, troubleshoot, uninstall. | TBD | In review | 08 | G12 | [hola#693](https://github.com/try-hola/hola/issues/693) | 1 | 2 |
-| 35 | Security model: trusted operator, Docker socket, app isolation, grants, trust policy, exposure and authentication limits. | TBD | In review | 08 | G12 | - | 1 | 2 |
-| 36 | Extension docs: OCI bundles, manifests, capability contracts, custom catalogs, CLI/SDK/API, only existing MCP capabilities. | TBD | In review | 08 | G12 | - | 1 | 1 |
-| 37 | Release, support, security maintenance, changelog, prerelease and breaking-change policies. | TBD | In review | 08 | G12 | - | 1 | 2 |
-| 38 | Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies. | TBD | In progress | 01 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375) | 3 | 24 |
-| 39 | Public content audit incl. history, logs, images and examples; redact secrets/private infrastructure details, rotate any confirmed exposed credentials, escalate destructive history rewrite for approval. | TBD | In review | 08 | G12 | [hola#694](https://github.com/try-hola/hola/issues/694) | 1 | 2 |
+| ID | Title | Owner | Status | Risk | Prompt | Gates | Anchors | Evidence | Open blockers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 31 | Reconcile README, operations, architecture, PRD, ADR statuses and Notion against actual release; distinguish manual platform backup from provider restore, native/forward-auth/LDAP coverage and experimental features. | TBD | In review | - | 08 | G09, G11 | - | 2 | 2 |
+| 32 | Tested public quickstart independent of maintainer knowledge. | TBD | In review | - | 08 | G01 | [hola#692](https://github.com/try-hola/hola/issues/692), [hola#695](https://github.com/try-hola/hola/issues/695) | 2 | 2 |
+| 33 | Supported host OS, CPU architecture, Docker/Compose, RAM, disk, DNS/TLS matrix; distinguish tested from theoretical. | TBD | In review | - | 08 | G09 | - | 2 | 1 |
+| 34 | Operator handbook: install, update, backup, restore, migrate, credential rotation, troubleshoot, uninstall. | TBD | In review | - | 08 | G12 | [hola#693](https://github.com/try-hola/hola/issues/693) | 2 | 2 |
+| 35 | Security model: trusted operator, Docker socket, app isolation, grants, trust policy, exposure and authentication limits. | TBD | In review | - | 08 | G12 | - | 2 | 2 |
+| 36 | Extension docs: OCI bundles, manifests, capability contracts, custom catalogs, CLI/SDK/API, only existing MCP capabilities. | TBD | In review | - | 08 | G12 | - | 2 | 1 |
+| 37 | Release, support, security maintenance, changelog, prerelease and breaking-change policies. | TBD | In review | - | 08 | G12 | - | 2 | 2 |
+| 38 | Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies. | TBD | In progress | - | 01 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375) | 4 | 24 |
+| 39 | Public content audit incl. history, logs, images and examples; redact secrets/private infrastructure details, rotate any confirmed exposed credentials, escalate destructive history rewrite for approval. | TBD | In review | - | 08 | G12 | [hola#694](https://github.com/try-hola/hola/issues/694) | 2 | 2 |
 
 ### Marketing and community
 
-| ID | Title | Owner | Status | Prompt | Gates | Anchors | Evidence | Open blockers |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 40 | Refresh positioning around consolidated and integrated home lab rather than a Compose wrapper; update September announcement. | TBD | In review | 09 | G11 | - | 2 | 2 |
-| 41 | Finish minimal public website with release-specific install CTA, features, documentation, GitHub links and catalog preview generated from official catalog. | TBD | Not started | 09 | G11 | - | 0 | 0 |
-| 42 | Create sanitized current screenshots, architecture diagram, short install GIF, 2–3 minute workflow demo, social assets and announcement copy. | TBD | In progress | 09 | G11 | [hola#698](https://github.com/try-hola/hola/issues/698) | 4 | 3 |
-| 43 | Prepare article series: introduction, one front door, capability contracts, upgrade safety, agents/private MCP (conditional), app contribution. | TBD | In review | 09 | - | [hola#593](https://github.com/try-hola/hola/issues/593) | 1 | 2 |
-| 44 | Establish GitHub Discussions or a documented community channel, support and moderation workflow; defer Discord until demand. | TBD | In review | 09 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375), [hola#699](https://github.com/try-hola/hola/issues/699) | 2 | 2 |
-| 45 | Invitation-only preview with about 5–10 users across hardware/experience; observe unaided installation, collect feedback, fix blockers, requalify before announcing. | TBD | Not started | 10 | G01, G10 | - | 0 | 0 |
+| ID | Title | Owner | Status | Risk | Prompt | Gates | Anchors | Evidence | Open blockers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 40 | Refresh positioning around consolidated and integrated home lab rather than a Compose wrapper; update September announcement. | TBD | In review | - | 09 | G11 | - | 4 | 3 |
+| 41 | Finish minimal public website with release-specific install CTA, features, documentation, GitHub links and catalog preview generated from official catalog. | TBD | Not started | - | 09 | G11 | - | 0 | 1 |
+| 42 | Create sanitized current screenshots, architecture diagram, short install GIF, 2–3 minute workflow demo, social assets and announcement copy. | TBD | In progress | - | 09 | G11 | [hola#698](https://github.com/try-hola/hola/issues/698) | 5 | 3 |
+| 43 | Prepare article series: introduction, one front door, capability contracts, upgrade safety, agents/private MCP (conditional), app contribution. | TBD | In review | - | 09 | - | [hola#593](https://github.com/try-hola/hola/issues/593) | 3 | 3 |
+| 44 | Establish GitHub Discussions or a documented community channel, support and moderation workflow; defer Discord until demand. | TBD | In review | - | 09 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375), [hola#699](https://github.com/try-hola/hola/issues/699) | 3 | 2 |
+| 45 | Invitation-only preview with about 5–10 users across hardware/experience; observe unaided installation, collect feedback, fix blockers, requalify before announcing. | TBD | In progress | - | 10 | G01, G10 | - | 3 | 3 |
 
 ## Gates
 
 | Gate | Title | Status | Tasks | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- |
-| G01 | An unfamiliar user installs Hola from public instructions and opens their first app without help. | Not started | 16, 17, 32, 45 | 0 | 0 |
-| G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | 13, 15 | 1 | 5 |
-| G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | Not started | 01, 02, 03, 04, 06, 07, 08, 10 | 0 | 0 |
-| G04 | App/control-plane boundaries and privilege grants validated with positive and negative tests. | Not started | 01, 02, 03 | 0 | 0 |
-| G05 | Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy. | Not started | 05, 29 | 0 | 0 |
-| G06 | Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling. | Not started | 11 | 0 | 0 |
-| G07 | Each advertised catalog entry meets published qualification status with dated evidence. | Not started | 26, 27, 28 | 0 | 0 |
-| G08 | Authentication, upgrades, rollback and uninstall work as documented, including interruption/failure. | Not started | 07, 09, 12, 21 | 0 | 0 |
-| G09 | Experimental/unsupported features and known limitations are clearly identified. | Not started | 14, 27, 31, 33 | 0 | 0 |
-| G10 | External preview users have successfully installed and operated Hola; critical feedback resolved and retested. | Not started | 45 | 0 | 0 |
-| G11 | Website, release, README, catalog and announcement describe the same qualified product. | Not started | 31, 40, 41, 42 | 0 | 0 |
-| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | 30, 34, 35, 36, 37, 38, 39, 44 | 1 | 19 |
+| G01 | An unfamiliar user installs Hola from public instructions and opens their first app without help. | In progress | 16, 17, 32, 45 | 1 | 2 |
+| G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | 13, 15 | 2 | 6 |
+| G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | 01, 02, 03, 04, 06, 07, 08, 10 | 1 | 1 |
+| G04 | App/control-plane boundaries and privilege grants validated with positive and negative tests. | In progress | 01, 02, 03 | 1 | 1 |
+| G05 | Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy. | In progress | 05, 29 | 1 | 1 |
+| G06 | Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling. | In progress | 11 | 1 | 1 |
+| G07 | Each advertised catalog entry meets published qualification status with dated evidence. | In progress | 26, 27, 28 | 1 | 1 |
+| G08 | Authentication, upgrades, rollback and uninstall work as documented, including interruption/failure. | In progress | 07, 09, 12, 21 | 1 | 1 |
+| G09 | Experimental/unsupported features and known limitations are clearly identified. | In progress | 14, 27, 31, 33 | 1 | 1 |
+| G10 | External preview users have successfully installed and operated Hola; critical feedback resolved and retested. | In progress | 45 | 1 | 1 |
+| G11 | Website, release, README, catalog and announcement describe the same qualified product. | In progress | 31, 40, 41, 42 | 1 | 2 |
+| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | 30, 34, 35, 36, 37, 38, 39, 44 | 2 | 19 |
 
 ## Evidence and blockers
 
 #### Task 01: Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety.
 
-- Notes: Spec 012 US1. PR stacked on 011. Per-app networks, Traefik/hola-server/Authentik attached per app, identity DB on internal network, HOLA_APP_NETWORK_ISOLATION=legacy rollback.
+- Notes: Spec 012 US1. PR stacked on 011. Per-app networks, Traefik/hola-server/Authentik attached per app, identity DB on internal network, HOLA_APP_NETWORK_ISOLATION=legacy rollback. Anchors re-read with gh api on 2026-12-15: hola#480 closed.
 - Evidence `pass` (pass 2995, fail 0, skip 6) at `04519ed` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: compose-network/platform-attachment/compose-validate unit tests, isolation migration tests (packages/server/src/__tests__)
 - Evidence `blocked` at `04519ed` on 2026-12-15: `bun --cwd packages/server test src/__tests__/integration/app-network-isolation.it.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - NOT RUN: Docker-gated real-network test (cross-app denial, identity-DB denial, ingress, contract channel, re-attach, detach); no Docker daemon here.
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#480 closed. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-host negative isolation (an app container cannot reach the platform API or Authentik database). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Docker-gated app-network-isolation.it.ts (8 cases) not run: no Docker daemon in the implementing environment Removable by: A CI or host run with Docker executing the integration suite
 - Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
 - Blocker (open) since 2026-12-15: ADR 0008 is Proposed and the Principle I constitution amendment is drafted, not applied Removable by: Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md
 - Blocker (open) since 2026-12-15: Deferred hardening: path-scoped contract channel (hola#660); spec 002 MCP must use a declared attachment (hola#661) Removable by: Those issues closed or explicitly deferred by the owner
+- Blocker (open) since 2026-12-15: No real-host evidence: real-host negative isolation (an app container cannot reach the platform API or Authentik database). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 02: Replace privileged-container warning with declared, narrowly scoped operator consent; Gitea runner and Running Man need explicit policy or safe alternatives.
 
-- Notes: Spec 012 US2. privileged is a declared, consented per-service grant; undeclared refused, unconsented refused, missing grant at materialize composes down.
+- Notes: Spec 012 US2. privileged is a declared, consented per-service grant; undeclared refused, unconsented refused, missing grant at materialize composes down. Anchors re-read with gh api on 2026-12-15: hola#522 closed.
 - Evidence `pass` (pass 2995, fail 0, skip 6) at `04519ed` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-model.test.ts (14), compose-validate privileged cases, InstallWizard.elevated.test.tsx
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#522 closed. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-host check that a privileged service needs and receives explicit operator consent. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Catalog manifests declaring privileged services (gitea 3.0.1, running-man 0.1.5) not yet published Removable by: Merge of the try-hola/apps 012-app-isolation-grants PR and the catalog publish workflow
 - Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
 - Blocker (open) since 2026-12-15: Gitea runner and Running Man still need privileged (consented, not removed): hola#657 Removable by: Safer runtime found or documented per hola#657
+- Blocker (open) since 2026-12-15: No real-host evidence: real-host check that a privileged service needs and receives explicit operator consent. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 03: Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants.
 
-- Notes: Spec 012 US3. Upgrade grant delta with 409 GRANT_CONSENT_REQUIRED, grant/revoke endpoints with restart, append-only grantHistory, legacy grants decay on release change.
+- Notes: Spec 012 US3. Upgrade grant delta with 409 GRANT_CONSENT_REQUIRED, grant/revoke endpoints with restart, append-only grantHistory, legacy grants decay on release change. Anchors re-read with gh api on 2026-12-15: hola#531 closed; hola#500 closed.
 - Evidence `pass` (pass 2995, fail 0, skip 6) at `04519ed` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: deployments/grant-lifecycle.test.ts (9), auth/credential-boundaries.test.ts grant-capability cases, cli grants.test.ts (6), DeploymentDetail upgrade-grants test
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#531 closed; hola#500 closed. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-host grant review, grant and revoke at install, upgrade and runtime. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
 - Blocker (open) since 2026-12-15: Dashboard grants panel (revoke / grant / history) deferred: hola#662; API, SDK and CLI ship it Removable by: hola#662 closed
+- Blocker (open) since 2026-12-15: No real-host evidence: real-host grant review, grant and revoke at install, upgrade and runtime. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 04: Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction.
 
-- Notes: Spec 012 US4. Opaque revocable sessions (existing sessions logged out once on upgrade), login throttle, log redaction by value, non-admin authz sweep, #438 discovery documented, #648 draft PATCH allowlist.
+- Notes: Spec 012 US4. Opaque revocable sessions (existing sessions logged out once on upgrade), login throttle, log redaction by value, non-admin authz sweep, #438 discovery documented, #648 draft PATCH allowlist. Anchors re-read with gh api on 2026-12-15: hola#478 open; hola#525 closed; hola#438 closed.
 - Evidence `pass` (pass 2995, fail 0, skip 6) at `04519ed` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Full gate green on branch 012-app-isolation-grants: server 2093 pass / 0 fail, web 430 passed, cli 420 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities. Task tests: auth sessions/login-limit/redaction tests, auth/credential-boundaries.test.ts (21), drafts/read-only-fields.test.ts (3)
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#478 open; hola#525 closed; hola#438 closed. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-host check that no secret is visible to apps, backups, logs or non-admin API clients. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: env.json is plaintext at rest (location and 0600 documented): hola#656 needs spec 014 key custody Removable by: hola#656 closed
 - Blocker (open) since 2026-12-15: Snapshot archives embedding env.json not yet 0600: hola#659 (spec 014 owns snapshot-fs.ts) Removable by: hola#659 closed by spec 014
 - Blocker (open) since 2026-12-15: #478 item 3 (identity record describes attempted release, omits grants): hola#658 Removable by: hola#658 closed
 - Blocker (open) since 2026-12-15: No generic response-body secret sweep over every GET: hola#663 Removable by: hola#663 closed
 - Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
+- Blocker (open) since 2026-12-15: No real-host evidence: real-host check that no secret is visible to apps, backups, logs or non-admin API clients. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 05: Sign CLI, Compose archives, platform images and official catalog OCI bundles; publish checksums, SBOMs, provenance, image scans and visible verification verdicts; define custom vs official trust.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#527 open; hola#528 closed; hola#552 open; hola#551 open.
 - Evidence `pass` (pass 463, skip 6) at `ae1a57e` on 2026-12-15: `cd packages/cli && npx vitest run` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing]
   - CLI release verification against a real cosign v3.1.6 Sigstore bundle and a committed trusted root: genuine verifies; tampered list, wrong identity and wrong issuer fail (never overridable); legacy/unsigned and unverifiable refuse without --allow-unverified; self-update verifies before rename; bootstrap/update verify SHA256SUMS locally and the host checks the archive sha256 before tar x (exit 44/45).
   - packages/cli/src/__tests__/release-verify.test.ts
@@ -173,74 +194,116 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - Anonymous read-only GHCR check: 26/26 references (every catalog ref + server/web :latest) pullable without credentials; 0/26 signed (no .sig tag, no referrer, no fallback tag). Expected before the first signed release and the apps backfill; recorded as a blocker, not a pass.
   - docs/release/artifact-trust.json
   - specs/013-artifact-trust-publishing/evidence/ghcr-anonymous.md
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#527 open; hola#528 closed; hola#552 open; hola#551 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release artifacts check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: signed supply chain: no signed release exists (hola#652, hola#695), so signature and provenance verification against produced artifacts cannot run. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: No artifact has been keyless-signed yet: the first signed cli-v* release and real verification of its SHA256SUMS, image digests and attestations (cosign verify-blob / cosign verify / gh attestation verify) against the produced artifacts are owed. Removable by: Owner cuts the first release containing spec 013 and runs the commands in docs/release/ARTIFACT_TRUST.md "Verify by hand" (hola#652).
 - Blocker (open) since 2026-12-15: Official catalog bundles are unsigned until the apps hardening PR merges and the signing backfill (workflow_dispatch on main, empty package) runs; artifacts check reads 0/26 signed. Removable by: Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652).
 - Blocker (open) since 2026-12-15: Reduced server image not built for real: docker build (amd64+arm64), HEALTHCHECK, final size, the Trivy scan result on the built images and a bin/vm-qualify pass need a Docker daemon and the Proxmox lane. Removable by: Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552).
 - Blocker (open) since 2026-12-15: Server verification against the real signed catalog (official stable + pre-release verified, custom source unverifiable, warm-cache fromCache) has not run on a VM. Removable by: Owner installs on a qualification VM after the backfill and records the verdicts (hola#652).
+- Blocker (open) since 2026-12-15: No real-host evidence: signed supply chain: no signed release exists (hola#652, hola#695), so signature and provenance verification against produced artifacts cannot run. Removable by: The owner publishes the first signed release and the apps signing backfill (hola#652).
 
 #### Task 06: Revalidate all 16 September findings against release candidate; real-host negative tests, no unresolved high-impact risks.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#691 open; hola#536 open; hola#549 open; hola#551 open; hola#552 open; hola#534 open; hola#535 open.
 - Evidence `pass` at `f9f5217` on 2026-12-15: `bun test <F01-F12,F15 regression files> (packages/server); bunx vitest run <3 page suites> (packages/web); bunx vitest run src/__tests__/deployment-actions.test.ts (packages/cli); bun run typecheck (packages/web); bun audit; bun test src/__tests__/september-findings.test.ts (packages/release)` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
   - Hermetic regression of all 16 September findings on the candidate: server 347 pass (F01 17, F02 41, F03 39, F04 28, F05 43, F06 9, F07 28, F08 37, F09/F10 68, F11 6, F12 6, F15 25), web 96, CLI 28, web typecheck exit 0, bun audit no vulnerabilities, 5 new F13/F14/F16 invariant tests; 0 fail, 0 skip. Real-host re-verification NOT RUN for any finding.
   - docs/security/september-findings.md
   - packages/release/src/__tests__/september-findings.test.ts
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#691 open; hola#536 open; hola#549 open; hola#551 open; hola#552 open; hola#534 open; hola#535 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-host regression of the September findings F01-F16 on the candidate (hola#691). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Real-host regression of the 13 host-dependent September findings (F01-F12, F15) has not been run against the release candidate; hermetic evidence only. Removable by: A real-host run per hola#691 (Docker host, browser, signed registry, host restart with a backup provider), recorded here with the candidate SHA.
 - Blocker (open) since 2026-12-15: Open residual issues from the September findings: #536 (F13 residue), #549 (F15 non-GNU tar); #551 and #552 were addressed by spec 013 but remain open. Removable by: Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013.
+- Blocker (open) since 2026-12-15: No real-host evidence: real-host regression of the September findings F01-F16 on the candidate (hola#691). Removable by: Owner provides the infrastructure above; hola#691 tracks the run.
 
 #### Task 07: Refuse unavailable versions before activation; qualify migration waypoints, required snapshots and data-aware rollback.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#562 closed; hola#284 open; apps#45 open.
 - Evidence `pass` (pass 2956, fail 0, skip 6) at `a1d79e9` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities.
 - Evidence `pass` at `a1d79e9` on 2026-12-15: `bun --cwd packages/server test src/__tests__/lifecycle/version-refusal.test.ts src/__tests__/shared/upgrade-path.test.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Hermetic fault injection: unlisted version refused at draft creation (install and upgrade); compose-less release refused (RELEASE_INCOMPLETE) by promote and createFromDraft with pointer, version, releases and jobs unchanged; checkUpgradePath fails closed on unorderable constrained versions; rollback after migration refused without restoreData/imageOnly; data-aware rollback with no snapshot fails its job.
   - specs/014-safe-lifecycle-recovery/spec.md
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#562 closed; hola#284 open; apps#45 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-host upgrade, refusal of an unavailable version and data-aware rollback, including interruption. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here. Removable by: A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.
 - Blocker (open) since 2026-12-15: No real-host evidence: an upgrade across a declared waypoint and a data-aware rollback have not been run against a real app on a VM. Removable by: A bin/vm-qualify (or VM drill) run on a candidate built from this branch, recorded here.
 - Blocker (open) since 2026-12-15: apps#45 (per-app upgrade-safety metadata) is catalog work in try-hola/apps; the platform now fails closed, but which apps declare waypoints/required snapshots is not populated here. Removable by: apps#45 closed with the catalog metadata audit.
+- Blocker (open) since 2026-12-15: No real-host evidence: real-host upgrade, refusal of an unavailable version and data-aware rollback, including interruption. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 08: Coordinate backup prepare/finalize with lifecycle locks; immutable release targets; atomic provider restore with original retained on failure.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#539 closed; hola#540 closed; hola#538 open.
 - Evidence `pass` (pass 2956, fail 0, skip 6) at `a1d79e9` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities.
 - Evidence `pass` at `a1d79e9` on 2026-12-15: `bun --cwd packages/server test src/__tests__/lifecycle/broker-locks.test.ts src/__tests__/lifecycle/broker-ownership.test.ts src/__tests__/lifecycle/pointer-lock.test.ts src/__tests__/lifecycle/locks.test.ts src/__tests__/lifecycle/snapshot-fs-faults.test.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Hermetic fault injection: backup during upgrade (busy app skipped, never dumped, reported); uninstall during backup refused then reported removed; failed dump cleans up started participations only; disturbed and busy finalize results; single finalize/expiry owner and crash-safe openSince (hola#637); pointer moves under the deployment lock; failed extract/rename/copy and cross-filesystem landings leave the original intact; snapshot archives 0600.
   - specs/014-safe-lifecycle-recovery/spec.md
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#539 closed; hola#540 closed; hola#538 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-host backup and provider restore under concurrent lifecycle work. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here. Removable by: A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.
 - Blocker (open) since 2026-12-15: hola#538 is only partly addressed: pointer moves are serialized with jobs, but the target release is not yet threaded through materializeCompose/provisionAuth/writeInstanceMarkers (shared with spec 012). Removable by: The #538 follow-up lands (parameter threading) after spec 012's compose/env changes.
 - Blocker (open) since 2026-12-15: No real provider restore over a cross-filesystem staging root has been run against a real Backrest on a VM. Removable by: A VM run of restore-on-install from a provider capture with HOLA_RESTORE_STAGING_ROOT on a different filesystem, recorded here.
+- Blocker (open) since 2026-12-15: No real-host evidence: real-host backup and provider restore under concurrent lifecycle work. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 09: Reconcile interrupted deployment state with Docker at startup; actionable retry/recovery, host reboot behavior.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#542 closed; apps#134 open.
 - Evidence `pass` (pass 2956, fail 0, skip 6) at `a1d79e9` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities.
 - Evidence `pass` at `a1d79e9` on 2026-12-15: `bun --cwd packages/server test src/__tests__/lifecycle/startup-reconcile.test.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Hermetic fault injection (killed server, host reboot): a record left installing/updating is reconciled from Docker (running/stopped/error, Docker unreachable -> error with retry), persisted and logged; a queued job is left to settle it; the boot health pass restarts an unhealthy app exactly once, leaves healthy ones alone, and is disabled by HOLA_BOOT_HEAL=off.
   - specs/014-safe-lifecycle-recovery/spec.md
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#542 closed; apps#134 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: host restart: the harness restarts the stack, not the host, so reboot behaviour is unproven (hola#716; apps#134). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here. Removable by: A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.
 - Blocker (open) since 2026-12-15: Real host reboot NOT RUN: apps#134 (Postiz backend dies on boot) is addressed by a generic post-boot health pass, but no reboot of a real host running Postiz has been observed. Removable by: A VM reboot with Postiz installed shows the app healthy within the boot heal delay; evidence recorded here and on apps#134.
+- Blocker (open) since 2026-12-15: No real-host evidence: host restart: the harness restarts the stack, not the host, so reboot behaviour is unproven (hola#716; apps#134). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 10: Handle full disk, pull hangs, bounded cancellation, queue recovery, storage preflight and safe retention.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#573 open; hola#413 open.
 - Evidence `pass` (pass 2956, fail 0, skip 6) at `a1d79e9` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Full gate green: server 2062 pass / 0 fail (spec 011 baseline 1976), web 428 passed, cli 414 passed + 6 skipped, release 52 pass / 0 fail; bun audit: no vulnerabilities.
 - Evidence `pass` at `a1d79e9` on 2026-12-15: `bun --cwd packages/server test src/__tests__/lifecycle/bounded-process.test.ts src/__tests__/lifecycle/job-deadline.test.ts src/__tests__/lifecycle/disk-preflight.test.ts src/__tests__/lifecycle/image-retention.test.ts` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Hermetic fault injection: a process that exits while a grandchild holds its pipes settles (the execFile hang was reproduced); timeout escalates TERM -> KILL; a never-settling job is failed and frees its slot while its deployment stays serialized; full disk refuses the pull and the snapshot before anything is written; a failed pull restores the previous release as active; image retention never removes active, rollback or shared images.
   - specs/014-safe-lifecycle-recovery/spec.md
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#573 open; hola#413 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-host full-disk, pull-hang and cancellation behaviour (hola#573). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: No Docker daemon in the authoring environment: the Docker-gated `bun run test:integration` (including the new `pull-bounded.it.ts`) was not run here. Removable by: A green CI integration run (integration.yml) on the PR for branch 014-safe-lifecycle-recovery.
 - Blocker (open) since 2026-12-15: Real-Docker full-disk pull NOT RUN: the hola#573 root cause is not reproduced against a real daemon on a deliberately small filesystem; the fix removes the identified mechanism and bounds any other. Removable by: A VM run with the Docker data root on a small filesystem shows the pull failing promptly with INSUFFICIENT_DISK or a bounded failure; evidence recorded here and on hola#573.
 - Blocker (open) since 2026-12-15: hola#413 is partly addressed: keep-N image retention is opt-in (HOLA_IMAGE_KEEP_RELEASES); orphaned containerd snapshot GC is not implemented. Removable by: The remaining #413 scope is implemented or explicitly deferred by the owner.
+- Blocker (open) since 2026-12-15: No real-host evidence: real-host full-disk, pull-hang and cancellation behaviour (hola#573). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 11: Demonstrate full replacement-host recovery of app data, state, secrets and authentication; solve/document backup provider bootstrap.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#499 open.
 - Evidence `pass` at `a1d79e9` on 2026-12-15: `docs/DISASTER_RECOVERY.md (review)` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14]
   - Replacement-host runbook written: inventory of control-plane state, .env, ACME, Authentik and app data/env records (env record path owned by spec 012), protection of the off-host copies, provider-first recovery with a restic CLI alternate path, platform and SSO restore or re-provisioning, unavailable data, RPO/RTO table and limitations. Documentation only: no drill has been run.
   - specs/014-safe-lifecycle-recovery/spec.md
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#499 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: replacement-host recovery of app data, state, secrets and authentication (hola#646). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Replacement-host DR drill NOT RUN: no Proxmox endpoint here, so no app/database and platform has been restored onto a fresh VM; RPO/RTO are unmeasured. Removable by: The drill in docs/DISASTER_RECOVERY.md section 8 is run on disposable VMs and its report (sentinels, RPO/RTO, limitations) is recorded here.
 - Blocker (open) since 2026-12-15: Env record location is owned by spec 012; the runbook assumes <HOLA_APPS_BIND_ROOT>/.hola/<id>/env.json. Removable by: Spec 012 merges; the runbook is re-checked against its final env record path.
 - Blocker (open) since 2026-12-15: Restoring the backup provider from its own captures stays circular (hola#499); the runbook documents fresh-install + repository password and a restic CLI path instead. Removable by: Owner accepts the documented provider-first procedure, or a provider bootstrap path is built.
+- Blocker (open) since 2026-12-15: No real-host evidence: replacement-host recovery of app data, state, secrets and authentication (hola#646). Removable by: Owner provides disposable VMs; hola#646 tracks the drill.
 
 #### Task 12: Enforce per-bundle version platform compatibility via minHolaVersion; unknown required capabilities fail closed, optional extras documented.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#417 closed.
 - Evidence `pass` (pass 2945, fail 0, skip 6) at `08c7f6c` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
   - Full gate green: server 2040 pass / 0 fail, web 432 passed, cli 421 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `08c7f6c` on 2026-12-15: `bun --cwd packages/server test src/__tests__/shared/platform-compat.test.ts src/__tests__/catalog/gated-versions.test.ts src/__tests__/deployments/platform-compat-enforcement.test.ts src/__tests__/deployments/update-info.test.ts` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
@@ -249,12 +312,15 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - docs/ARCHITECTURE.md
 - Evidence `pass` at `try-hola/apps branch 015-compat-ingress-tailscale` on 2026-12-15: `node bin/validate-manifest.mjs; node bin/validate-catalog.mjs; bash bin/build-catalog.selftest.sh; bash bin/validators.selftest.sh` [devcontainer (Linux), Node, apps worktree off main 8e8a129]
   - apps schema + validators accept minHolaVersion / gatedVersions and reject malformed floors; build-catalog moves floored versions into gatedVersions[] and carries the previous floor-free stable forward in versions[]; generated stable entries identical to the committed catalog.json.
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#417 closed. Hermetic only: it proves nothing about a real host.
 - Blocker (open) since 2026-12-15: try-hola/apps#84 (switch Vaultwarden/Actual Budget defaults to ${HOLA_APP_HOST}, the first real minHolaVersion consumer) stays blocked until a Hola release containing spec 015 ships. Removable by: A tagged Hola release containing 08c7f6c, then apps#84 merged with minHolaVersion set to that release.
 - Blocker (open) since 2026-12-15: No real old-host/new-host pair has been run: that a pre-enforcement Hola keeps installing the carried-forward version and an enforcing Hola refuses an incompatible one is proven only hermetically. Removable by: A VM qualification run with one pre-015 and one 015+ host against a catalog containing gatedVersions[], recorded here.
 - Blocker (open) since 2026-12-15: Cross-repo manifest-field agreement between hola and try-hola/apps is not automated (try-hola/hola#642). Removable by: hola#642 resolved.
 
 #### Task 13: Gate release on real-Docker, browser, bootstrap, update and recovery tests; eliminate flakes.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#244 open; hola#543 closed; hola#532 closed; hola#634 closed; hola#635 open.
 - Evidence `pass` (pass 2862, fail 0, skip 6) at `d9d22ad` on 2026-12-14: `bun run lint && bun run typecheck && bun run test && bun run build` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
   - Full gate green: server 1976 pass / 0 fail, web 428 passed, cli 414 passed + 6 skipped, release 44 pass / 0 fail (main baseline: 1975 / 428 / 414+6).
 - Evidence `pass` at `d9d22ad` on 2026-12-14: `bun run test (x5); InstallWizard vitest (x5); contract-broker test (x5)` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
@@ -265,118 +331,181 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - specs/011-launch-baseline-qualification/evidence/flake-runs.md
 - Evidence `pass` (pass 10, fail 0) at `d9d22ad` on 2026-12-14: `for t in $(find bin -name "*.selftest.sh"); do bash "$t"; done; bin/vm-qualify --candidate cli-v0.11.0-rc.18 --dry-run` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
   - 10 harness selftests pass (incl. vm-qualify 72 checks, qualify-report 33 checks, untrusted-golden byte-identical). Dry run: QUALIFIED, exit 0, 27 cases (16 fresh + 11 update). A dry run exercises the harness only and is NOT qualification evidence.
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#244 open; hola#543 closed; hola#532 closed; hola#634 closed; hola#635 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-Docker, browser, bootstrap, update and recovery lane. No Docker daemon socket exists here; bin/vm-qualify exits 3 (blocked) naming PROXMOX_API_URL, PROXMOX_NODE, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET and VM_TEMPLATE_ID. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-14: No Docker daemon in the authoring environment: `bun run test:integration` was not run here. Integration remains unverified until CI runs it. Removable by: The first CI run of integration.yml on the PR for this branch (green, with a Docker daemon).
 - Blocker (open) since 2026-12-14: No Proxmox endpoint or self-hosted runner: no real `bin/vm-qualify` run exists, so there is no real-host bootstrap, update or recovery evidence. Removable by: Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.
 - Blocker (open) since 2026-12-14: The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634). Removable by: hola#634 resolved.
 - Blocker (open) since 2026-12-14: `integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action). Removable by: Owner marks the check required after 10 green runs.
+- Blocker (open) since 2026-12-15: No real-host evidence: real-Docker, browser, bootstrap, update and recovery lane. No Docker daemon socket exists here; bin/vm-qualify exits 3 (blocked) naming PROXMOX_API_URL, PROXMOX_NODE, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET and VM_TEMPLATE_ID. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
 #### Task 14: Validate real-tailnet V1–V10 plus SC-001/009, or explicitly mark experimental and exclude from supported claims.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#593 open.
 - Evidence `pass` at `08c7f6c` on 2026-12-15: `bun run test (TailscaleIngressCard experimental badge in DeploymentDetail.test.tsx; cli tailscale.test.ts; existing FR-A1/FR-A3 routing and refusal tests)` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
   - Tailscale private ingress is labelled Experimental in the web card, CLI help/output and docs; no supported claim is made. validation.md rebuilt: V1-V10, SC-001, SC-009, #596-A/B and P1-P9 each carry environment and exact steps, all NOT RUN.
   - specs/010-tailscale-ingress/validation.md
   - docs/TAILSCALE_INGRESS.md
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#593 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: real-tailnet validation V1-V10 (hola#593); the feature stays experimental and outside supported claims. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: No authorized disposable tailnet: every real-tailnet case in specs/010-tailscale-ingress/validation.md is NOT RUN. The feature stays Experimental and is excluded from supported claims. Removable by: Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result.
+- Blocker (open) since 2026-12-15: No real-host evidence: real-tailnet validation V1-V10 (hola#593); the feature stays experimental and outside supported claims. Removable by: Owner provides a tailnet and runs hola#593.
 
 #### Task 15: Select and qualify a stable-channel public beta release; pin documented installs to tested artifacts and publish notes, rollback instructions and known limits.
 
-- Notes: Candidate proposal awaits an owner decision; nothing here tags, publishes or changes release settings.
+- Notes: Candidate proposal awaits an owner decision; nothing here tags, publishes or changes release settings. Spec 022 adds the candidate freeze record, release documents and go/no-go report; nothing tags, publishes or announces.
 - Evidence `pass` at `ebe5cfb` on 2026-12-14: `bun run --cwd packages/release baseline generate` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
   - Baseline generated against main ebe5cfb (cli 0.11.0-rc.18) from full git data; SC-002 spot-check of sampled cells against git all matched.
   - docs/release/baseline.json
   - docs/release/BASELINE.md
   - specs/011-launch-baseline-qualification/evidence/sc-002-spot-check.md
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: no anchor issue. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release candidate check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN as qualification: the freeze record docs/release/candidate.json exists and verifies (36 of 36 refs present on 2026-12-15, 34 of 34 catalog digests resolved anonymously) but is NOT frozen: no version chosen, no tag, 7 of 7 artifacts notBuilt. `candidate check` exits 1 with only those reasons.
+  - docs/release/candidate.json
+  - docs/release/public-beta/RELEASE_NOTES.md
+  - docs/release/GO_NO_GO.md
 - Blocker (open) since 2026-12-14: Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision. Removable by: Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
+- Blocker (open) since 2026-12-15: No candidate version is chosen, so no tag, build or artifact exists to qualify (candidate record: tagToBe null, 7 notBuilt artifacts). Removable by: Owner chooses the candidate version; the release workflow then builds the artifacts and `candidate freeze --version <x.y.z>` records them.
+- Blocker (open) since 2026-12-15: No QUALIFIED real-host report exists for any candidate: bin/vm-qualify exits 3 (blocked) because the Proxmox variables and template VM are missing. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
+- Blocker (open) since 2026-12-15: No preview authorization exists, so the preview-backed part of the release decision cannot start (task 45). Removable by: Owner authorizes the external preview and its channel.
 
 #### Task 16: Guided first install with up-front Docker, DNS/TLS, resource and port checks.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#681 open; hola#684 open.
 - Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/cli && npx vitest run src/__tests__/host-preflight.test.ts src/__tests__/bootstrap.test.ts src/__tests__/checks.test.ts src/__tests__/docs-commands.test.ts` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Bootstrap probes RAM, disk, CPU architecture and ports 80/443 before changing the host and aborts with an action (low-RAM abort makes exactly one SSH call); wizard DNS/catalog/DNS-provider warnings carry actions; every `hola <command>` in docs/GETTING_STARTED.md and docs/OPERATIONS.md is a registered command. Requirements (RAM 3/6 GiB with SSO, disk 10/20 GiB, supported OS/arch) documented in docs/GETTING_STARTED.md.
 - Evidence `blocked` at `5bf13c6` on 2026-12-15: `Follow docs/GETTING_STARTED.md on a clean Ubuntu 24.04 amd64 VM; install a first app; restart; check persistence` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - NOT RUN: no VM or Docker daemon in the implementing environment (hola#681).
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#681 open; hola#684 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: live checks owed by spec 016 (clean-host install, LAN-only SSO in a browser, doctor on a broken host, dashboard smoke; hola#681). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Clean supported host installed by following only the documented prompts; first app reachable and persists (NOT RUN) Removable by: A run of hola#681 item 1 on a clean VM
 - Blocker (open) since 2026-12-15: Wizard does not yet warn when a domain resolves to an address other than the host's Removable by: hola#684
+- Blocker (open) since 2026-12-15: No real-host evidence for the live checks owed by spec 016 (hola#681). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
 
 #### Task 17: Validate LAN-only installation with trusted TLS and SSO, no public IP/port-forward requirement.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#452 open; hola#681 open.
 - Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `5bf13c6` on 2026-12-15: `bun --cwd packages/server test src/__tests__/auth/ ; cd packages/web && npx vitest run src/__tests__/pages/Login-storm.test.tsx src/__tests__/pages/Login.test.tsx` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Server fetches OIDC discovery/JWKS for the self-provisioned issuer over Authentik's internal URL while still validating the public issuer string (no untrusted public certificate on the key path); discovery failures warn at most once a minute. SPA: a 401 within 60 s of a fresh sign-in is recorded as a rejection, the stored user is dropped, and /login explains instead of redirecting; any automatic redirect is limited to one per 30 s (simulated loop: 1 redirect for 6 visits). LAN-only DNS-01 path documented.
 - Evidence `blocked` at `5bf13c6` on 2026-12-15: `LAN-only install with DNS-01 wildcard certificate on private A records; sign in from a LAN browser; then the broken sslip/self-signed case` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - NOT RUN: no host, DNS provider or browser in the implementing environment (hola#681 item 2).
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#452 open; hola#681 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: live checks owed by spec 016 (clean-host install, LAN-only SSO in a browser, doctor on a broken host, dashboard smoke; hola#681). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: LAN-only SSO validated in a browser, and the authorize storm confirmed absent against a real Authentik (NOT RUN) Removable by: A run of hola#681 item 2
+- Blocker (open) since 2026-12-15: No real-host evidence for the live checks owed by spec 016 (hola#681). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
 
 #### Task 18: CLI usability sweep: stale catalog, refresh, credentials hangs, missing logs and job error, noninteractive uninstall, correct credentials hints.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#614 closed; hola#615 closed; hola#616 closed; hola#617 closed; hola#618 closed; hola#619 closed; hola#620 closed; hola#681 open.
 - Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/cli && npx vitest run ; bun --cwd packages/server test src/__tests__/drafts/draft-fresh.test.ts src/__tests__/docker/compose-logs-missing-dir.test.ts src/__tests__/deployments/deployment-logs-fallback.test.ts src/__tests__/deployments/auth-provisioning.test.ts` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - #614 install refreshes a stale catalog once before VERSION_NOT_FOUND/APP_NOT_FOUND (and --refresh); #615 `hola refresh [--source]` exists; #616 uninstall/teardown/rollback --restore-data/grants revoke refuse non-interactively without --yes and exit 1 on decline; #617 credentials prints each step, bounds every SSH step and the link wait, says how to resume; #618 logs reads items, explains 'no containers yet' with the last failed job, no spawn in a missing runtime dir, provisioning refusal logged as a deployment event; #619 every job-watching command prints job id, error and next step; #620 a single saved credentials file is used automatically and the hint names saved files, never the token. Redaction fixture (13 planted forms): none survive.
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#614 closed; hola#615 closed; hola#616 closed; hola#617 closed; hola#618 closed; hola#619 closed; hola#620 closed; hola#681 open. Hermetic only: it proves nothing about a real host.
 - Blocker (open) since 2026-12-15: CLI fixes not exercised against a real host (credentials wait, logs of a running deployment) (NOT RUN) Removable by: A run of hola#681 item 1
 
 #### Task 19: Dashboard navigation, states, accessibility, mobile, job progress, destructive confirmations.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#682 open; hola#673 open; hola#681 open.
 - Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/web && npx vitest run src/__tests__/components/OperationsOverview.test.tsx src/__tests__/pages/Login-storm.test.tsx` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Partial: the new Operations checks section and the login rejection screen are keyboard-operable with text status labels and explicit not-checked/error states; CLI destructive confirmations unified (task 18). Accessible tabs, dialog focus management, shared page states, live-status freshness, small-screen navigation and the web destructive-action audit are NOT implemented (hola#682).
 - Evidence `blocked` at `5bf13c6` on 2026-12-15: `Keyboard and 375 px smoke in a real browser` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - NOT RUN: no browser against a real host (hola#681 item 4).
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#682 open; hola#673 open; hola#681 open. Hermetic only: it proves nothing about a real host.
 - Blocker (open) since 2026-12-15: Dashboard navigation/states/accessibility/mobile/destructive-confirmation work not implemented Removable by: hola#682
 - Blocker (open) since 2026-12-15: Keyboard and mobile smoke in a real browser (NOT RUN) Removable by: A run of hola#681 item 4
 
 #### Task 20: Correct named instance/hostname resolution and schema/CLI multi-instance consistency.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#624 closed; hola#453 closed; apps#148 closed.
 - Evidence `pass` (pass 2945, fail 0, skip 6) at `08c7f6c` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
   - Full gate green: server 2040 pass / 0 fail, web 432 passed, cli 421 passed + 6 skipped, release 52 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `08c7f6c` on 2026-12-15: `bun --cwd packages/server test src/__tests__/drafts/token-prefill.test.ts src/__tests__/deployments/named-install-host.test.ts src/__tests__/drafts/preflight-intended.test.ts; cd packages/web && npx vitest run src/__tests__/pages/InstallWizard.compat.test.tsx` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
   - Hermetic: ${HOLA_APP_HOST} stays literal in the draft and resolves to the renamed/second instance host (budget.<base>, vault-family.<base>) in compose, .env and OIDC redirect URIs; preflight with {name, allowMultiple} checks the derived subdomain and the single-instance guard; wizard preview and CLI Host: line.
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#624 closed; hola#453 closed; apps#148 closed. Hermetic only: it proves nothing about a real host.
 - Blocker (open) since 2026-12-15: Renamed and second installs of Actual Budget and Vaultwarden, including the OIDC callback round-trip, are verified only hermetically; no real Docker/VM run exists. Removable by: A VM run installing both apps under a custom name and as a second instance, logging in through SSO, recorded here.
 
 #### Task 21: Hola-branded Authentik sign-in, understandable SSO modes and recovery.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#408 open.
 - Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `5bf13c6` on 2026-12-15: `docs/OPERATIONS.md#single-sign-on-sso review` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Partial: SSO coverage (native-oidc, forward-auth, native-ldap, none) and access recovery documented; diagnostics report an auth-branding check when a branding status is supplied. Authentik login branding itself (ensureBrand) NOT implemented.
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#408 open. Hermetic only: it proves nothing about a real host.
 - Blocker (open) since 2026-12-15: Hola-branded Authentik sign-in pages not implemented; needs a running Authentik 2025.10 to build against Removable by: hola#408
 
 #### Task 22: Add doctor/diagnostic export with secrets removed, actionable errors.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#681 open.
 - Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/cli && npx vitest run src/__tests__/doctor.test.ts src/__tests__/redact.test.ts ; bun --cwd packages/server test src/__tests__/system/diagnostics.test.ts src/__tests__/system/diagnostics-route.test.ts src/__tests__/system/cert-probe.test.ts` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - `hola doctor [--host] [--json] [--export]` and admin-only GET /api/system/diagnostics: deliberate broken DNS (A-record action), untrusted TLS (LAN guide), disk thresholds, Authentik down, OIDC key discovery failure, expired/18-day/unreadable/default/staging certificates, failing catalog source, failed jobs, unhealthy deployments, SSH unreachable, stopped containers; unknown never reported as pass; /api/system/health never consulted. Support bundle: shown for review, refused non-interactively without --yes, declined → nothing written, no overwrite without --force, mode 0600, redaction fixture leaves 0 planted secrets.
 - Evidence `blocked` at `5bf13c6` on 2026-12-15: `hola doctor against a deliberately broken real host; hand inspection of an exported bundle` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - NOT RUN: no host or Docker daemon (hola#681 item 3).
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#681 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: live checks owed by spec 016 (clean-host install, LAN-only SSO in a browser, doctor on a broken host, dashboard smoke; hola#681). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Doctor output on a deliberately broken real host (NOT RUN) Removable by: A run of hola#681 item 3
+- Blocker (open) since 2026-12-15: No real-host evidence for the live checks owed by spec 016 (hola#681). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
 
 #### Task 23: Consolidated operational visibility: failed jobs, app health, backup coverage, certificates and updates.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#683 open; hola#681 open.
 - Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `5bf13c6` on 2026-12-15: `cd packages/web && npx vitest run src/__tests__/components/OperationsOverview.test.tsx` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Partial: Dashboard 'Operations checks' consolidates failed jobs (24 h), deployments in error, certificate expiry, auth and catalog from measured diagnostics; never fetched automatically; Unknown when not measurable. Backup coverage and update availability are NOT yet in it (hola#683).
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#683 open; hola#681 open. Hermetic only: it proves nothing about a real host.
 - Blocker (open) since 2026-12-15: Backup coverage and updates not consolidated in the overview Removable by: hola#683
 - Blocker (open) since 2026-12-15: Overview not observed against a real host (NOT RUN) Removable by: A run of hola#681 item 4
 
 #### Task 24: Traefik dashboard opt-in, base-domain landing, resource defaults.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#546 closed; hola#603 closed; hola#681 open.
 - Evidence `pass` (pass 3449, fail 0, skip 6) at `5bf13c6` on 2026-12-15: `bun run lint && bun run typecheck && bun run test && bun run build; bun audit` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - Full gate green on branch 016-onboarding-ops-polish: server 2351 pass / 0 fail, web 448 passed, cli 580 passed + 6 skipped, release 70 pass / 0 fail; build ok; bun audit: no vulnerabilities.
 - Evidence `pass` at `5bf13c6` on 2026-12-15: `bun --cwd packages/server test src/__tests__/routing/ ; cd packages/cli && npx vitest run src/__tests__/install-schema.test.ts` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - #546 TRAEFIK_DASHBOARD_DOMAIN optional (isDomainOrEmpty), default blank in the wizard and .env.example; dashboard still only emitted behind Basic auth (existing F07 tests). #603 bare base domain gets a 302 redirect to https://HOLA_DOMAIN preserving path and query, absent when equal or HOLA_ROOT_REDIRECT=off, base name reserved. RAM/disk defaults documented in docs/GETTING_STARTED.md.
 - Evidence `blocked` at `5bf13c6` on 2026-12-15: `Real Traefik: redirect, opt-out, blank dashboard, 401 without credentials` [devcontainer (Linux, no Docker daemon, no VM/Proxmox, no tailnet, no browser against a real host), Bun 1.3.14]
   - NOT RUN: no Docker daemon (hola#681 item 5).
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#546 closed; hola#603 closed; hola#681 open. Hermetic only: it proves nothing about a real host.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: live checks owed by spec 016 (clean-host install, LAN-only SSO in a browser, doctor on a broken host, dashboard smoke; hola#681). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Redirect and dashboard behavior on a real Traefik (NOT RUN) Removable by: A run of hola#681 item 5
+- Blocker (open) since 2026-12-15: No real-host evidence for the live checks owed by spec 016 (hola#681). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
 
 #### Task 25: Qualify large uploads and safe scoped timeout/body settings.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#623 open.
 - Evidence `pass` at `08c7f6c` on 2026-12-15: `bun --cwd packages/server test src/__tests__/routing/upload-lane.test.ts src/__tests__/routing/upload-lane-compose.test.ts` [devcontainer (Linux, no Docker daemon, no VM, no tailnet), Bun 1.3.14, commit 08c7f6c on branch 015-compat-ingress-tailscale]
   - Hermetic: a largeUploads host gets a TLS-passthrough TCP router (HostSNI, PROXY v2) to the loopback uploads entrypoint and HTTP routers on websecure+uploads; held hosts and lane-off servers get nothing; both compose files bind uploads to 127.0.0.1:8443 with readTimeout 3600s and leave the public entrypoints' timeouts unchanged.
+- Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#623 open. Hermetic only: it proves nothing about a real host.
 - Blocker (open) since 2026-12-15: No real large upload has been run: Immich and Paperless uploads over the upload lane are unverified (try-hola/hola#643). Removable by: hola#643 resolved with a recorded VM run.
 - Blocker (open) since 2026-12-15: The upload-lane window is fixed at 3600s with no bounded operator override (try-hola/hola#641). Removable by: hola#641 resolved.
 
@@ -396,10 +525,13 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - https://github.com/try-hola/hola/commit/71c6070
   - https://github.com/try-hola/hola/commit/caa177e
   - https://github.com/try-hola/hola/commit/c313599
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release candidate verify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: catalog qualification on a disposable host. 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api). Qualification sweeps are tracked in apps#254 and apps#255.
 - Blocker (open) since 2026-12-15: No real per-app qualification run: install, ingress, auth, initialization, persistence-restart, upgrade, uninstall-reinstall, backup, restore, privileges, resources and documentation are not-run for all 22 apps (no Docker daemon, VM, Proxmox or tailnet in the implementing environment) Removable by: A bin/vm-catalog-test --lifecycle --qualification-out sweep on a disposable Proxmox VM, recorded in try-hola/apps qualification/ (apps#254)
 - Blocker (open) since 2026-12-15: vm-catalog-test rows carry bundleDigest null, so no harness run can qualify an app as Verified Removable by: Harness records the installed bundle digest (hola#679)
 - Blocker (open) since 2026-12-15: anonymous-pull/architecture blocked for 7 apps: lscr.io unreachable from the implementing environment; 5 bundle versions on integration/specs-012-015 not yet published Removable by: Re-run node bin/check-registry.mjs --record from a host that reaches lscr.io after the apps integration branch merges to main and CI publishes the bundles
 - Blocker (open) since 2026-12-15: try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge Removable by: Review and merge both PRs (hola first, then apps)
+- Blocker (open) since 2026-12-15: No catalog entry has been qualified on a disposable host; levels rest on registry checks only (apps#254, apps#255). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
 
 #### Task 27: Define qualification status Verified / Community / Experimental independent of stable/RC/beta version channels; never label untested apps verified.
 
@@ -413,8 +545,11 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works.
   - https://github.com/try-hola/apps/commit/dca5b63
   - https://github.com/try-hola/apps/commit/58d07d6
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release candidate verify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: catalog qualification on a disposable host. 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api). Qualification sweeps are tracked in apps#254 and apps#255.
 - Blocker (open) since 2026-12-15: try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge Removable by: Review and merge both PRs (hola first, then apps)
 - Blocker (open) since 2026-12-15: No app has reached Verified yet, so the Verified path is exercised only by validator selftest and unit tests, not by a real record Removable by: First real qualifying run (apps#254, hola#679)
+- Blocker (open) since 2026-12-15: No catalog entry has been qualified on a disposable host; levels rest on registry checks only (apps#254, apps#255). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
 
 #### Task 28: Flagship deep qualification: Gitea, Immich, Paperless-ngx, Mealie, Backrest, Homepage, Dozzle, Omnigraph; keep Omnigraph private-ingress demo contingent on real-tailnet validation.
 
@@ -423,12 +558,16 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works.
   - https://github.com/try-hola/apps/commit/dca5b63
   - https://github.com/try-hola/apps/commit/58d07d6
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release candidate verify` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: catalog qualification on a disposable host. 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api). Qualification sweeps are tracked in apps#254 and apps#255.
 - Blocker (open) since 2026-12-15: Flagship scenarios not run: no VM, Docker daemon or tailnet in the implementing environment Removable by: Run each scenario on a disposable VM and record it (apps#255)
 - Blocker (open) since 2026-12-15: Omnigraph private-ingress demo depends on real-tailnet validation Removable by: Task 14 evidence on a real tailnet
 - Blocker (open) since 2026-12-15: try-hola/apps and try-hola/hola 017-catalog-qualification PRs unmerged; catalog.json is regenerated with qualification summaries only by CI on merge Removable by: Review and merge both PRs (hola first, then apps)
+- Blocker (open) since 2026-12-15: No catalog entry has been qualified on a disposable host; levels rest on registry checks only (apps#254, apps#255). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
 
 #### Task 29: Harden publishing: protected main with catalog regeneration exception, SHA-pinned actions, immutable release versions, public GHCR visibility, signed bundles; Renovate notify-only.
 
+- Notes: Apps-repository governance settings are read in docs/release/governance.json; unresolved settings remain open blockers (see task 38).
 - Evidence `pass` (pass 68) at `ae1a57e` on 2026-12-15: `bun run --cwd packages/release test` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, branch 013-artifact-trust-publishing]
   - Workflow hardening is a hermetic test on every PR: every hola workflow SHA-pinned with a top-level read-only or empty permissions block, id-token only in cli-release jobs, no untrusted input in run:, cli-release never uses --clobber and moves :latest only for a stable version; governance controls actions-pinned and default-token-read-only unit-tested.
   - packages/release/src/__tests__/workflow-hardening.test.ts
@@ -447,7 +586,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 #### Task 30: Reconcile stale app requests and build contributor packaging tutorial, manifest/schema reference, update and review checklist.
 
-- Notes: Spec 017 US5/US6. Contributor quickstart, manifest reference, review checklist, release policy and hello-hola sample in try-hola/apps, kept in step by bin/check-docs.mjs in CI. Anchors apps#25/27/28/33/34 reconciled: shipped in apps PR #35 but kept open pending per-app evidence; no issue closed.
+- Notes: Spec 017 US5/US6. Contributor quickstart, manifest reference, review checklist, release policy and hello-hola sample in try-hola/apps, kept in step by bin/check-docs.mjs in CI. Anchors apps#25/27/28/33/34 reconciled: shipped in apps PR #35 but kept open pending per-app evidence; no issue closed. Anchors re-read with gh api on 2026-12-15: apps#25 closed; apps#27 closed; apps#28 closed; apps#33 closed; apps#34 closed.
 - Evidence `pass` (pass 11, fail 0, skip 0) at `dca5b63` on 2026-12-15: `node bin/validate-qualification.mjs && bash bin/validate-qualification.selftest.sh && node --test bin/check-registry.test.mjs bin/check-docs.test.mjs && bash bin/build-catalog.selftest.sh && node bin/validate-manifest.mjs && node bin/check-docs.mjs (try-hola/apps)` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, Node for try-hola/apps validators]
   - try-hola/apps branch 017-catalog-qualification (commits dca5b63, 58d07d6): 22 qualification records validate (0 verified, 21 community, 1 experimental); validator selftest rejects 32 perturbations; check-registry 7/7 and check-docs 4/4 node tests; build-catalog selftest ok and a temp-generated catalog with qualification summaries validates against the catalog schema; all 22 manifests and the hello-hola sample validate. Static checks only: they prove the records are well-formed and honest, not that any app works.
   - https://github.com/try-hola/apps/commit/dca5b63
@@ -460,6 +599,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 #### Task 31: Reconcile README, operations, architecture, PRD, ADR statuses and Notion against actual release; distinguish manual platform backup from provider restore, native/forward-auth/LDAP coverage and experimental features.
 
+- Notes: Spec 022 adds the public-beta draft documents; website, release, README, catalog and announcement cannot be compared until the website exists (task 41).
 - Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
   - Stale public claims corrected in place (README roadmap/SSO/backup/install path/CLI entry link; ARCHITECTURE SSO and session cookie; OPERATIONS three-way backup distinction and from-source install note); dated status notes on the PRD and ADRs 0001, 0002, 0005, 0007, 0008 without rewriting history; all eight ADR statuses reviewed. Docs check: 22 documents, 0 issues.
   - README.md
@@ -469,15 +609,20 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - docs/adr/0001-authentication.md
   - docs/adr/0005-release-channels.md
   - docs/adr/0008-app-network-isolation.md
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
 - Blocker (open) since 2026-12-15: ADR 0005 (release channels) is implemented but still Proposed, and ADR 0008 (app network isolation) awaits ratification; the docs note this but cannot resolve it. Removable by: Owner ratifies (or records why not) ADRs 0005 and 0008.
 - Blocker (open) since 2026-12-15: Proposed Notion edits (tracker log entry, project status, backup and MCP wording) are not applied; only the queue row was edited. Removable by: Owner applies or rejects specs/018-release-docs-governance/notion-updates.md.
 
 #### Task 32: Tested public quickstart independent of maintainer knowledge.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#692 open; hola#695 open.
 - Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
   - docs/quickstart.md (91 lines) is linked from the top of the README and defers to docs/GETTING_STARTED.md for requirement numbers; every hola command it names is registered in the CLI and every link resolves. Written from code and docs, not from a fresh-user run.
   - docs/quickstart.md
   - README.md
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
 - Blocker (open) since 2026-12-15: The quickstart has not been followed by anyone independent of the maintainers. Removable by: An independent fresh-user run per hola#692, attached here.
 - Blocker (open) since 2026-12-15: The documented installer refuses every published release: none carries SHA256SUMS, so a fresh user must set HOLA_ALLOW_UNSIGNED=1; hola doctor is not in the latest stable CLI. Removable by: The first signed release containing spec 013 (hola#652), or the callout in README/GETTING_STARTED per hola#695.
 
@@ -487,13 +632,18 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - Host matrix separates tested (Ubuntu 24.04 amd64 disposable Proxmox VM, private test CA, pre-batch) from expected-untested (other distributions, arm64 hosts, Let's Encrypt HTTP-01/DNS-01) and not supported; memory/disk/port figures are linked to spec 016's GETTING_STARTED requirements, not restated.
   - docs/host-support.md
   - docs/GETTING_STARTED.md
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
 - Blocker (open) since 2026-12-15: No host shape has been run against this release candidate; every 'tested' row is pre-batch evidence, and arm64 hosts and real Let's Encrypt issuance have no recorded run. Removable by: Run the candidate on the listed host shapes (see hola#681 for the clean-host install) and record each here.
 
 #### Task 34: Operator handbook: install, update, backup, restore, migrate, credential rotation, troubleshoot, uninstall.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#693 open.
 - Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
   - Operator handbook covers install, update, backup (three-way distinction), restore, migrate, credential rotation, uninstall and troubleshoot, linking the authoritative OPERATIONS/DISASTER_RECOVERY sections and marking each unverified procedure.
   - docs/operator-handbook.md
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
 - Blocker (open) since 2026-12-15: Admin API key, DNS-01 credential and Authentik secret rotation have no documented, tested procedure. Removable by: Procedures exercised on a disposable host or a command, per hola#693.
 - Blocker (open) since 2026-12-15: Restore, migrate and disaster-recovery procedures have not been run end to end against this candidate. Removable by: The replacement-host drill (hola#646) recorded on the candidate.
 
@@ -503,6 +653,8 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - Security model: trusted operator and host, Docker socket as root, app isolation, consented grants, contracts, signature trust policy, release verification, session and CSRF controls, each cited to code or tests, with ten residual risks.
   - docs/security/threat-model.md
   - SECURITY.md
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
 - Blocker (open) since 2026-12-15: Every control in the security model is backed by hermetic tests only; none is re-verified on a real host for this candidate. Removable by: Real-host runs per hola#691.
 - Blocker (open) since 2026-12-15: SECURITY.md's private reporting channel does not work: private vulnerability reporting is disabled on both repositories. Removable by: Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1).
 
@@ -511,6 +663,8 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Evidence `pass` at `f9f5217` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
   - Extension guide: OCI bundles and manifests (pointing at the apps contributor docs), custom catalog sources and registry allowlists, signature trust for custom sources, server-defined capability contracts, CLI/API/SDK (SDK is a private workspace package), and only the per-app MCP endpoints that exist; platform MCP aggregation stated as a draft with no implementation.
   - docs/extending.md
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
 - Blocker (open) since 2026-12-15: No interface (CLI, API, manifest, contracts) has an approved compatibility promise; the proposed breaking-change policy awaits the owner. Removable by: Owner approves or amends docs/release/POLICY.md.
 
 #### Task 37: Release, support, security maintenance, changelog, prerelease and breaking-change policies.
@@ -520,11 +674,14 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - docs/release/POLICY.md
   - CHANGELOG.md
   - SUPPORT.md
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
 - Blocker (open) since 2026-12-15: The release and support policy is proposed, not approved. Removable by: Owner approves or amends docs/release/POLICY.md.
 - Blocker (open) since 2026-12-15: The security-maintenance policy depends on a private reporting channel that is disabled. Removable by: Owner enables private vulnerability reporting on both repositories.
 
 #### Task 38: Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#375 open.
 - Evidence `blocked` at `d9d22ad` on 2026-12-14: `bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
   - Read-only GET measurement of both repositories; absent and unverifiable controls are listed as blockers below. The Hangar governance run was not performed.
   - docs/release/governance.json
@@ -537,6 +694,9 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - docs/release/governance.json
   - docs/release/GOVERNANCE.md
   - hola#375
+- Evidence `skip` at `3fddb4e` on 2026-12-15: `(read) docs/release/governance.json` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Governance settings read from the committed docs/release/governance.json; not re-run here because the check rewrites it and needs admin access (HTTP 403 for several controls).
+  - docs/release/governance.json
 - Blocker (open) since 2026-12-14: try-hola/hola: required-reviews is absent (required_approving_review_count: 0). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
 - Blocker (open) since 2026-12-14: try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
 - Blocker (open) since 2026-12-14: try-hola/hola: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
@@ -564,9 +724,12 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 #### Task 39: Public content audit incl. history, logs, images and examples; redact secrets/private infrastructure details, rotate any confirmed exposed credentials, escalate destructive history rewrite for approval.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#694 open.
 - Evidence `blocked` at `f9f5217` on 2026-12-15: `scripted secret and private-infrastructure pattern scan over tracked files and full git history of try-hola/hola and try-hola/apps, plus image metadata, examples and committed evidence JSON` [devcontainer (Linux x86_64, no Docker daemon, no browser, no VM, no registry), Bun 1.3.14, branch 018-release-docs-governance (main 0abcc02 merged)]
   - Public-content audit run on 2026-12-15: 4 findings, reported privately to the owner (details are deliberately not recorded in the repository). Nothing was rotated, redacted from history or deleted.
   - hola#694
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
 - Blocker (open) since 2026-12-15: 4 public-content audit findings await owner triage (any rotation or redaction is the owner's decision; no history rewrite without approval). Removable by: Owner triages the private findings referenced by hola#694.
 - Blocker (open) since 2026-12-15: Issue and pull-request comments, Actions logs and published image layers were not covered by the audit. Removable by: A follow-up audit of those surfaces by someone with access.
 
@@ -576,15 +739,24 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - Launch claims registry (docs/launch/claims.json, rendered as docs/launch/CLAIMS.md, spec 019): 49 claims and 9 cut claims, every source path, heading and URL resolves, every capability and process claim rests on a ledger entry that is not Not started or Deferred. Positions Hola as a single-host integrated platform in public beta with its limits stated, not a Compose wrapper.
 - Evidence `pass` at `31dbfe4` on 2026-12-15: `bun run --cwd packages/release launch drafts <private drafts directory>` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
   - The announcement and the introduction (private drafts, not in the repository) cite only registered claims, quote current ledger statuses and pass the sanitization rules. The September announcement is superseded by them.
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release launch claims check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Launch claims registry checked: 58 claims, 0 issues; `launch sanitize docs/release docs/launch docs/community`: 0 findings. Spec 019 work. No announcement copy is committed.
+  - docs/launch/claims.json
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `notion create private draft` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Private Notion staging draft created (announcement); owner review pending; no copy is committed to the repository.
+  - https://app.notion.com/p/438acfdc54e881a99948c01adb396182
 - Blocker (open) since 2026-12-15: No release has passed qualification, so the announcement cannot yet describe a qualified product (gate G11). Removable by: A QUALIFIED report is committed for the release the announcement names (gate G02).
 - Blocker (open) since 2026-12-15: The owner has not reviewed or approved the announcement and introduction drafts. Removable by: Owner review of the private drafts; re-run the drafts validation on the day they are published.
+- Blocker (open) since 2026-12-15: Owner review of the private Notion draft (announcement) is outstanding. Removable by: Owner reviews and approves or rejects the private draft.
 
 #### Task 41: Finish minimal public website with release-specific install CTA, features, documentation, GitHub links and catalog preview generated from official catalog.
 
 - Notes: Split to prompt 09 (website). Prompt 09a (spec 019) covers tasks 40, 42, 43 and 44 and writes no site code. Launch material refers to the landing page only through the HOLA_LANDING_URL placeholder, defined once in docs/launch/claims.json with no value until this task decides the site and its host.
+- Blocker (open) since 2026-12-15: Public website deferred by the owner to the get2know.io redesign (prompt 09); website, release, README, catalog and announcement cannot be compared until it exists (tracked in hola#719). Removable by: Owner delivers the get2know.io redesign (prompt 09) so the website exists.
 
 #### Task 42: Create sanitized current screenshots, architecture diagram, short install GIF, 2–3 minute workflow demo, social assets and announcement copy.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#698 open.
 - Evidence `pass` at `31dbfe4` on 2026-12-15: `bash bin/vm-capture.selftest.sh` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
   - Capture tooling bin/vm-capture + bin/lib/capture.mjs (spec 019) verified offline: every refusal path (inexact tag, tag not on origin, no committed QUALIFIED report, no test CA, missing Proxmox variables, missing tools) exits 3 before any VM; a dry run writes every output and runs the real sanitization; a failing scan exits 1 and marks the output UNSANITIZED; the known-secrets file stays outside the output and is removed. Tooling only: no capture.
 - Evidence `pass` at `31dbfe4` on 2026-12-15: `bin/vm-capture --release cli-v0.11.0-rc.18 --dry-run` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
@@ -594,42 +766,155 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - hola#698
 - Evidence `pass` at `31dbfe4` on 2026-12-15: `packages/release/src/__tests__/launch-diagram.test.ts (bun run test)` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
   - Text architecture diagram docs/architecture-diagram.md: every node has a legend row whose term appears in docs/ARCHITECTURE.md, and ARCHITECTURE.md links it.
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release launch claims check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Launch claims registry checked: 58 claims, 0 issues; `launch sanitize docs/release docs/launch docs/community`: 0 findings. Spec 019 work. No announcement copy is committed.
+  - docs/launch/claims.json
 - Blocker (open) since 2026-12-15: No capture has run: no release is qualified (gate G02), and no release is signed (hola#652). Removable by: A committed QUALIFIED report for a signed release, then bin/vm-capture --release <that tag> exits 0 with SANITIZE.txt PASS (hola#698).
 - Blocker (open) since 2026-12-15: Proxmox infrastructure and a test CA are not available to the authoring environment. Removable by: Owner-provided infrastructure (docs/release/README.md, Owner-provided infrastructure).
 - Blocker (open) since 2026-12-15: Frame review and social assets are not done; the scan cannot read text drawn inside images. Removable by: A person reviews every captured frame and makes the social assets from reviewed media (hola#698).
 
 #### Task 43: Prepare article series: introduction, one front door, capability contracts, upgrade safety, agents/private MCP (conditional), app contribution.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#593 open.
 - Evidence `pass` at `31dbfe4` on 2026-12-15: `bun run --cwd packages/release launch drafts <private drafts directory>` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
   - Six article drafts (introduction, one front door, capability contracts, upgrades, agents and private MCP, packaging) and a six-part series plan, kept private: every claim identifier is registered and not cut, each claims table matches its text and the current ledger, no unlisted hosts, no sanitization findings. The agents and private MCP part is marked contingent on the real-tailnet validation.
   - hola#593
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release launch claims check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Launch claims registry checked: 58 claims, 0 issues; `launch sanitize docs/release docs/launch docs/community`: 0 findings. Spec 019 work. No announcement copy is committed.
+  - docs/launch/claims.json
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `notion create private draft` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Private Notion staging draft created (community post); owner review pending; no copy is committed to the repository.
+  - https://app.notion.com/p/438acfdc54e881f68135e711eec6b6c1
 - Blocker (open) since 2026-12-15: The agents and private MCP article is contingent: private Tailscale ingress has never been verified on a real tailnet. Removable by: The real-tailnet validation passes (hola#593); until then the series runs with five parts.
 - Blocker (open) since 2026-12-15: The series depends on a qualified, signed release and on owner review of the drafts. Removable by: Gate G02 passes, hola#652 ships a signed release, and the owner approves each draft after re-running the drafts validation.
+- Blocker (open) since 2026-12-15: Owner review of the private Notion draft (community post) is outstanding. Removable by: Owner reviews and approves or rejects the private draft.
 
 #### Task 44: Establish GitHub Discussions or a documented community channel, support and moderation workflow; defer Discord until demand.
 
+- Notes: Anchors re-read with gh api on 2026-12-15: hola#375 open; hola#699 open.
 - Evidence `pass` at `31dbfe4` on 2026-12-15: `bun run --cwd packages/release test (launch-community.test.ts) and docs check` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
   - Community entry point (spec 019): GitHub Discussions categories help, requests, showcase and announcements with one form each in .github/DISCUSSION_TEMPLATE/, docs/community/discussions.md (category plan, owner steps) and docs/community/guidelines.md (help, requests, showcase, contributing, moderation including vulnerabilities posted in public). Security stays private through SECURITY.md; no Discord or other chat prerequisite (Discord deferred). SUPPORT.md, CONTRIBUTING.md and the issue chooser point to it.
 - Evidence `pass` at `31dbfe4` on 2026-12-15: `gh api repos/try-hola/hola --jq .has_discussions` [devcontainer (Linux x86_64, no Docker daemon, no Proxmox, no browser binaries), Bun 1.3.14, branch 019-launch-assets-community (uncommitted working tree on main 31dbfe4)]
   - Discussions is enabled on try-hola/hola. The categories themselves could not be listed or created (no GraphQL access and no settings access from this environment).
   - hola#699
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release launch claims check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Launch claims registry checked: 58 claims, 0 issues; `launch sanitize docs/release docs/launch docs/community`: 0 findings. Spec 019 work. No announcement copy is committed.
+  - docs/launch/claims.json
 - Blocker (open) since 2026-12-15: The four Discussions categories with the committed slugs do not exist yet, so the forms do not apply. Removable by: Owner creates the categories (docs/community/discussions.md, owner steps) and checks each form (hola#699).
 - Blocker (open) since 2026-12-15: Private vulnerability reporting is disabled, so the documented private route is the "Security contact request" fallback. Removable by: Owner enables private vulnerability reporting (hola#375, ledger task 38).
+
+#### Task 45: Invitation-only preview with about 5–10 users across hardware/experience; observe unaided installation, collect feedback, fix blockers, requalify before announcing.
+
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release preview check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Preview kit (docs/release/preview/{README,CONSENT,OBSERVATION,FEEDBACK}.md) and the anonymous outcome record exist and validate; the record is empty. This proves the process documents, not any preview run.
+  - docs/release/preview/outcomes.json
+  - docs/release/preview/README.md
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release preview check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - NOT RUN: the external preview. No authorization, no participants and no frozen candidate exist, so no outcome can be recorded.
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `notion create private draft` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Private Notion staging draft created (invitation); owner review pending; no copy is committed to the repository.
+  - https://app.notion.com/p/438acfdc54e881ab9427f64f89abcfba
+- Blocker (open) since 2026-12-15: The owner has not authorized an external preview or its recruitment channel; nothing in the repository contacts anyone. Removable by: Owner authorizes recruitment of about five to ten participants and the approved channel (docs/release/preview/README.md).
+- Blocker (open) since 2026-12-15: The preview needs a frozen, qualified candidate to run against, and none exists (task 15). Running the preview is tracked in hola#718. Removable by: Owner chooses the candidate and the real-host qualification report is committed.
+- Blocker (open) since 2026-12-15: Owner review of the private Notion draft (invitation) is outstanding. Removable by: Owner reviews and approves or rejects the private draft.
+
+#### Gate G01
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. NOT RUN: no unfamiliar user has installed Hola from public instructions (task 32 independent run hola#692; preview task 45).
+  - docs/quickstart.md
+  - docs/release/preview/README.md
+- Blocker (open) since 2026-12-15: The installer refuses every published release until the first signed release exists (hola#695), and the README installs from main rather than a pinned tag (finding recorded in spec 022 research R8; pinning is a post-approval release-order step, hola#717). Removable by: Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install.
+- Blocker (open) since 2026-12-15: No independent fresh-user run of the quickstart (hola#692) and no external preview (hola#718). Removable by: Owner authorizes an independent run and the preview.
 
 #### Gate G02
 
 - Evidence `blocked` at `d9d22ad` on 2026-12-14: `see ledger task(s) 13, 15` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
   - Not verified. Mirrors the open blockers of task(s) 13, 15.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `bin/vm-qualify --candidate cli-v0.11.0-rc.18` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. NOT RUN: no real-host qualification report; bin/vm-qualify exits 3 (blocked): PROXMOX_API_URL, PROXMOX_NODE, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET and VM_TEMPLATE_ID are missing. No Docker daemon socket, Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy here. No report is committed.
+  - docs/release/candidate.json
 - Blocker (open) since 2026-12-14: No Docker daemon in the authoring environment: `bun run test:integration` was not run here. Integration remains unverified until CI runs it. Removable by: The first CI run of integration.yml on the PR for this branch (green, with a Docker daemon).
 - Blocker (open) since 2026-12-14: No Proxmox endpoint or self-hosted runner: no real `bin/vm-qualify` run exists, so there is no real-host bootstrap, update or recovery evidence. Removable by: Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.
 - Blocker (open) since 2026-12-14: The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634). Removable by: hola#634 resolved.
 - Blocker (open) since 2026-12-14: `integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action). Removable by: Owner marks the check required after 10 green runs.
 - Blocker (open) since 2026-12-14: Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision. Removable by: Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
+- Blocker (open) since 2026-12-15: No candidate version, tag or built artifacts exist, so there is nothing for a real-host run to qualify (docs/release/candidate.json). Removable by: Owner chooses the candidate version.
+
+#### Gate G03
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. Hermetic regression of F01-F16 passes (docs/security/september-findings.md); every real-host column is NOT RUN (hola#691).
+  - docs/security/september-findings.md
+- Blocker (open) since 2026-12-15: Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656). Removable by: Owner provides the infrastructure; the findings are re-run on the candidate.
+
+#### Gate G04
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. NOT RUN: positive and negative isolation and grant tests on a real host (tasks 01-03).
+- Blocker (open) since 2026-12-15: Real-host positive and negative boundary tests have not run; a candidate fingerprint does not exist to bind them to. Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
+
+#### Gate G05
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. NOT RUN: signature and provenance verification against produced artifacts. No signed release exists; a read-only anonymous probe finds the catalog bundles pullable but unsigned (docs/release/artifact-trust.json).
+  - docs/release/artifact-trust.json
+  - docs/release/ARTIFACT_TRUST.md
+- Blocker (open) since 2026-12-15: First signed release, apps signing backfill and verification against produced artifacts (hola#652, hola#527). Removable by: Owner publishes the first signed release and runs the apps backfill.
+
+#### Gate G06
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. NOT RUN: replacement-host disaster recovery drill (docs/DISASTER_RECOVERY.md section 8; hola#646).
+  - docs/DISASTER_RECOVERY.md
+- Blocker (open) since 2026-12-15: The replacement-host recovery drill has not been run on disposable VMs (hola#646); restoring a restore provider from its own captures is circular (hola#499). Removable by: Owner provides disposable VMs and runs the drill.
+
+#### Gate G07
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. NOT RUN: 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api).
+  - docs/release/candidate.json
+- Blocker (open) since 2026-12-15: Catalog qualification evidence is registry-only; no disposable-host run exists (apps#254, apps#255, hola#679). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
+
+#### Gate G08
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. NOT RUN: real-host authentication, upgrade, rollback and uninstall including interruption and host restart (tasks 07, 09, 12, 21).
+- Blocker (open) since 2026-12-15: Real-host upgrade, rollback, interruption and host-restart behaviour is unproven; the harness has no reboot case (hola#716); the Authentik login branding is open (hola#408). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.
+
+#### Gate G09
+
+- Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Partial. docs check over 35 documents: 0 issues; Tailscale is labelled experimental everywhere and the host matrix separates tested from expected hosts (docs/host-support.md). Real-tailnet validation is NOT RUN (hola#593).
+  - docs/host-support.md
+  - docs/release/public-beta/RELEASE_NOTES.md
+- Blocker (open) since 2026-12-15: Real-tailnet validation is NOT RUN (hola#593) and the host matrix has no row tested on the candidate. Removable by: Owner provides a tailnet and a qualified candidate.
+
+#### Gate G10
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. NOT RUN: the external preview. No authorization, participants or candidate exist; the preview kit and outcome record are in place.
+  - docs/release/preview/README.md
+  - docs/release/preview/outcomes.json
+- Blocker (open) since 2026-12-15: No preview authorization and no qualified candidate (tasks 15 and 45; hola#718). Removable by: Owner authorizes the preview and chooses the candidate.
+
+#### Gate G11
+
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Not verified. The website does not exist. Private Notion staging drafts (announcement, invitation, community post) await owner review; no announcement copy is in the repository.
+  - https://app.notion.com/p/438acfdc54e881a99948c01adb396182
+  - https://app.notion.com/p/438acfdc54e881ab9427f64f89abcfba
+  - https://app.notion.com/p/438acfdc54e881f68135e711eec6b6c1
+- Blocker (open) since 2026-12-15: Public website deferred by the owner to the get2know.io redesign (prompt 09); website, release, README, catalog and announcement cannot be compared until it exists (hola#719). Removable by: Owner delivers the get2know.io redesign (prompt 09) so the website exists.
+- Blocker (open) since 2026-12-15: Owner review of the private Notion drafts (announcement, preview invitation, community post) is outstanding. Removable by: Owner reviews the private drafts.
 
 #### Gate G12
 
 - Evidence `blocked` at `d9d22ad` on 2026-12-14: `see ledger task(s) 38` [devcontainer (Linux, no Docker daemon, no Proxmox), Bun 1.3.14, uncommitted working tree on top of d9d22ad]
   - Not verified. Mirrors the open blockers of task(s) 38.
+- Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
+  - Partial. Documents, governance read and community policies exist; settings-level items remain open blockers (private vulnerability reporting, required reviews, Discussions categories hola#699).
+  - docs/release/governance.json
 - Blocker (open) since 2026-12-14: try-hola/hola: required-reviews is absent (required_approving_review_count: 0). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
 - Blocker (open) since 2026-12-14: try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
 - Blocker (open) since 2026-12-14: try-hola/hola: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).

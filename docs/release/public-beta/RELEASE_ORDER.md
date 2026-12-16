@@ -1,0 +1,46 @@
+# Release order (draft)
+
+> **Draft — awaiting owner approval; not a published release**
+
+The order in which a candidate would be released, across both repositories. **No step below is
+performed by the work that produced this draft.** Each step needs the owner's explicit approval
+at the moment it is taken; none is automated.
+
+<!-- candidate:begin -->
+
+_Generated from `docs/release/candidate.json` by `decision render`; do not edit._
+
+| Field | Value |
+| --- | --- |
+| Version | not chosen |
+| Tag to be created | none (candidate version not chosen by the owner) |
+| Platform commit | `3fddb4eae17da7987ba62e069b62c9d3de0b6e21` |
+| Catalog commit | `08949990ea68e16e620d9189185183aff62ad862` |
+| Artifacts built | 0 of 7 |
+| Catalog bundles | 34 (digests resolved: 34) |
+| Last verified | 2026-12-15 |
+| Fingerprint | `9e4dc47341e6f23c510e7638916ddeaf2f25a5036553f5892a1208804b0031a0` |
+| Frozen | no |
+
+Not frozen because:
+
+- tagToBe is null: candidate version not chosen by the owner
+- 7 artifact(s) notBuilt: no release has been built from this commit
+
+<!-- candidate:end -->
+
+The signing and publication detail is in
+[Artifact trust: release order](../ARTIFACT_TRUST.md#release-order-first-signed-catalog-and-compatible-server).
+
+| Step | Repository | Artifact | Precondition | Owner approval |
+|---|---|---|---|---|
+| 1. Platform | `try-hola/hola` | tag, CLI binaries, Compose archive, `SHA256SUMS` | The candidate record is frozen; a real-host qualification report for that tag and commit says QUALIFIED; the go/no-go decision is GO | Required to create the tag |
+| 2. Images | `try-hola/hola` | server and web images on GHCR | Step 1 built them from the tagged commit | Required (publication) |
+| 3. Catalog bundles | `try-hola/apps` | signed OCI bundles and `catalog.json` | The apps repository is at the commit named in the record; bundles are signed | Required to run the publish workflow |
+| 4. Installer | `try-hola/hola` | `cli-install.sh` and the README pin | Steps 1 to 3 verified from a clean machine | Required to change the documented install |
+| 5. Documentation | `try-hola/hola` | release notes, handbook and host matrix | They match the candidate block | Required to publish the notes |
+| 6. Site | the website repository | release-specific install call to action | The site is built (deferred to the get2know.io redesign) | Required |
+| 7. Announcement | community channels | announcement, invitation, community post | Steps 1 to 6 are done; the private drafts are reviewed | Required, per channel |
+
+Re-run `bun run --cwd packages/release decision check` between steps. Changing any ref in the
+candidate record changes its fingerprint and discards the evidence bound to the old one.

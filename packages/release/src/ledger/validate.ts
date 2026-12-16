@@ -1,5 +1,5 @@
 import { CATALOGUE, GROUPS, STATUSES } from './types';
-import type { EvidenceItem, Ledger } from './types';
+import type { EvidenceItem, Ledger, Risk } from './types';
 
 export interface Violation {
   path: string;
@@ -12,6 +12,11 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ANCHOR_RE = /^(hola|apps)#\d+$/;
 const PROMPT_RE = /^(0[1-9]|10)$/;
 const RESULTS = ['pass', 'fail', 'skip', 'blocked'];
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const RISK_CLASSES = ['security', 'data-loss'];
+const RISK_SEVERITIES = ['critical', 'high', 'medium', 'low'];
+/** Tasks 01-14 are the security, data-loss and release-integrity items that must carry a risk (spec 022 R2). */
+const RISK_REQUIRED_MAX_TASK = 14;
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0;
@@ -50,7 +55,35 @@ function checkEvidence(ev: unknown, path: string, out: Violation[]): ev is Evide
       }
     }
   }
+  if (e.candidate !== undefined && (typeof e.candidate !== 'string' || !HEX64_RE.test(e.candidate))) {
+    out.push({ path: `${path}.candidate`, rule: 'candidate-shape', message: 'candidate must be 64 lowercase hex characters', severity: 'error' });
+  }
   return out.length === start;
+}
+
+/** True when an evidence item has every field the ledger requires (what `Verified` rests on). */
+export function isCompleteEvidence(ev: unknown): ev is EvidenceItem {
+  return checkEvidence(ev, 'evidence', []);
+}
+
+/** Validates a `risk` object; returns it when well-formed, otherwise null (after pushing violations). */
+function checkRisk(risk: unknown, path: string, out: Violation[]): Risk | null {
+  const err = (p: string, message: string) => out.push({ path: p, rule: 'risk-shape', message, severity: 'error' });
+  if (typeof risk !== 'object' || risk === null || Array.isArray(risk)) {
+    err(`${path}.risk`, 'risk must be an object');
+    return null;
+  }
+  const r = risk as Record<string, unknown>;
+  const start = out.length;
+  if (typeof r.class !== 'string' || !RISK_CLASSES.includes(r.class)) err(`${path}.risk.class`, `class must be one of ${RISK_CLASSES.join('|')}`);
+  if (typeof r.severity !== 'string' || !RISK_SEVERITIES.includes(r.severity)) err(`${path}.risk.severity`, `severity must be one of ${RISK_SEVERITIES.join('|')}`);
+  if (!Array.isArray(r.issues)) err(`${path}.risk.issues`, 'issues must be an array of hola#N / apps#N anchors');
+  else {
+    r.issues.forEach((a, i) => {
+      if (typeof a !== 'string' || !ANCHOR_RE.test(a)) err(`${path}.risk.issues[${i}]`, `issue ${JSON.stringify(a)} must match ^(hola|apps)#\\d+$`);
+    });
+  }
+  return out.length === start ? (risk as Risk) : null;
 }
 
 interface Entry {
@@ -59,6 +92,7 @@ interface Entry {
   evidence: unknown;
   blockers: unknown;
   deferral: unknown;
+  risk?: unknown;
 }
 
 function checkEntry(entry: Entry, out: Violation[]): void {
@@ -97,7 +131,17 @@ function checkEntry(entry: Entry, out: Violation[]): void {
     if (!d || !isNonEmptyString(d.reason) || !isNonEmptyString(d.approvedBy) || typeof d.approvedOn !== 'string' || !DATE_RE.test(d.approvedOn)) {
       out.push({ path: `${path}.deferral`, rule: 'deferred-approval', message: 'Deferred requires deferral.reason, approvedBy and approvedOn', severity: 'error' });
     }
+    const risk = entry.risk === undefined ? null : (entry.risk as Partial<Risk> | null);
+    if (risk && (risk.class === 'security' || risk.class === 'data-loss') && (risk.severity === 'critical' || risk.severity === 'high')) {
+      out.push({
+        path,
+        rule: 'no-high-risk-deferral',
+        message: `${risk.class}/${risk.severity} items cannot be Deferred; resolve them or keep them In progress with an open blocker`,
+        severity: 'error',
+      });
+    }
   }
+  if (entry.risk !== undefined) checkRisk(entry.risk, path, out);
   blockers.forEach((b, i) => {
     const bb = b as Record<string, unknown>;
     if (!isNonEmptyString(bb?.what) || !isNonEmptyString(bb?.removableBy) || typeof bb?.open !== 'boolean' || typeof bb?.since !== 'string' || !DATE_RE.test(bb.since)) {
@@ -142,7 +186,7 @@ export function validate(ledger: Ledger): Violation[] {
   tasks.forEach((t, i) => {
     const p = `tasks[${t.id ?? i}]`;
     const cat = CATALOGUE.tasks.find((c) => c.id === t.id);
-    checkEntry({ path: p, status: t.status, evidence: t.evidence, blockers: t.blockers, deferral: t.deferral }, out);
+    checkEntry({ path: p, status: t.status, evidence: t.evidence, blockers: t.blockers, deferral: t.deferral, risk: t.risk }, out);
     if (cat) {
       if (t.priority !== cat.priority) err(`${p}.priority`, 'priority-group', `priority must be ${cat.priority} for task ${t.id}`);
       if (t.group !== cat.group) err(`${p}.group`, 'priority-group', `group must be ${cat.group} for task ${t.id}`);
@@ -156,6 +200,9 @@ export function validate(ledger: Ledger): Violation[] {
     for (const a of t.anchors ?? []) {
       if (!ANCHOR_RE.test(a)) err(`${p}.anchors`, 'anchors', `anchor ${JSON.stringify(a)} must match ^(hola|apps)#\\d+$`);
     }
+    if (Number(t.id) <= RISK_REQUIRED_MAX_TASK && t.risk === undefined) {
+      err(`${p}`, 'risk-required', `task ${t.id} must carry a risk { class, severity, issues }`);
+    }
     if (!isNonEmptyString(t.owner)) err(`${p}.owner`, 'owner', 'owner must be a non-empty string (use "TBD")');
     for (const g of t.gates ?? []) {
       const gate = gateById.get(g);
@@ -166,7 +213,7 @@ export function validate(ledger: Ledger): Violation[] {
 
   gates.forEach((g, i) => {
     const p = `gates[${g.id ?? i}]`;
-    checkEntry({ path: p, status: g.status, evidence: g.evidence, blockers: g.blockers, deferral: g.deferral }, out);
+    checkEntry({ path: p, status: g.status, evidence: g.evidence, blockers: g.blockers, deferral: g.deferral, risk: g.risk }, out);
     for (const tid of g.tasks ?? []) {
       const task = taskById.get(tid);
       if (!task) err(`${p}.tasks`, 'gate-refs', `gate ${g.id} references unknown task ${tid}`);

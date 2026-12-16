@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "go-no-go.schema.json",
+  "title": "Hola go/no-go report (generated, never hand-edited)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "decision", "inputFingerprint", "candidate", "gates", "tasks", "qualification", "catalog", "preview", "residualRisks", "ownerActions", "approval", "reasons"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "decision": { "enum": ["GO", "NO-GO"] },
+    "inputFingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "candidate": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "tagToBe", "platformCommit", "catalogCommit", "fingerprint", "frozen", "problems"],
+      "properties": {
+        "version": { "type": ["string", "null"] }, "tagToBe": { "type": ["string", "null"] },
+        "platformCommit": { "type": "string" }, "catalogCommit": { "type": "string" },
+        "fingerprint": { "type": "string" }, "frozen": { "type": "boolean" },
+        "problems": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "gates": {
+      "type": "array", "minItems": 12, "maxItems": 12,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "title", "status", "passed", "candidateBound", "evidence", "openBlockers", "openTasks"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^G(0[1-9]|1[0-2])$" }, "title": { "type": "string" }, "status": { "type": "string" },
+          "passed": { "type": "boolean" }, "candidateBound": { "type": "boolean" },
+          "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } },
+          "openBlockers": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["what", "removableBy"], "properties": { "what": { "type": "string" }, "removableBy": { "type": "string" } } } },
+          "openTasks": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array", "minItems": 45, "maxItems": 45,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "priority", "status", "risk", "anchors", "evidence", "openBlockers"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^\\d{2}$" }, "priority": { "enum": ["P0", "P1"] }, "status": { "type": "string" },
+          "risk": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/risk" }] },
+          "anchors": { "type": "array", "items": { "type": "string" } },
+          "evidence": { "type": "integer", "minimum": 0 }, "openBlockers": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "qualification": {
+      "type": "object", "additionalProperties": false, "required": ["reports"],
+      "properties": { "reports": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["file", "verdict", "counted", "why"], "properties": { "file": { "type": "string" }, "verdict": { "type": "string" }, "counted": { "type": "boolean" }, "why": { "type": "string" } } } } }
+    },
+    "catalog": {
+      "type": "object", "additionalProperties": false, "required": ["bundles", "digestsResolved", "byLevel", "hostAssessed"],
+      "properties": { "bundles": { "type": "integer" }, "digestsResolved": { "type": "integer" }, "byLevel": { "type": "object", "additionalProperties": { "type": "integer" } }, "hostAssessed": { "type": "integer" } }
+    },
+    "preview": {
+      "type": "object", "additionalProperties": false, "required": ["authorized", "participants", "outcomes", "openCritical"],
+      "properties": {
+        "authorized": { "type": "boolean" }, "participants": { "type": "integer" },
+        "outcomes": { "oneOf": [{ "const": "none yet" }, { "type": "object", "additionalProperties": { "type": "integer" } }] },
+        "openCritical": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "residualRisks": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["item", "risk", "status"], "properties": { "item": { "type": "string" }, "risk": { "$ref": "#/$defs/risk" }, "status": { "type": "string" } } } },
+    "ownerActions": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["action"], "properties": { "action": { "type": "string" }, "anchor": { "type": "string" } } } },
+    "approval": {
+      "type": "object", "additionalProperties": false, "required": ["state", "request"],
+      "properties": { "state": { "enum": ["absent", "matches", "stale", "not-go"] }, "request": { "type": "string" } }
+    },
+    "reasons": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["rule", "message"], "properties": { "gate": { "type": "string" }, "rule": { "type": "string" }, "message": { "type": "string" } } } }
+  },
+  "$defs": {
+    "risk": {
+      "type": "object", "additionalProperties": false, "required": ["class", "severity", "issues"],
+      "properties": { "class": { "enum": ["security", "data-loss"] }, "severity": { "enum": ["critical", "high", "medium", "low"] }, "issues": { "type": "array", "items": { "type": "string" } } }
+    },
+    "evidence": {
+      "type": "object", "additionalProperties": false, "required": ["ref", "result", "date", "counts"],
+      "properties": { "ref": { "type": "string" }, "result": { "enum": ["pass", "fail", "skip", "blocked"] }, "date": { "type": "string" }, "counts": { "type": "boolean", "description": "true when this item counts toward the gate (pass, and carries the current fingerprint for a candidate-bound gate)" }, "summary": { "type": "string" } }
+    }
+  }
+}

@@ -188,3 +188,66 @@ The first real run on this infrastructure is also the first time the update phas
 assumptions meet a live host (the `acme.json` path, the `HOLA_APPS_BIND_ROOT` default,
 vaultwarden's registration endpoint). Treat a surprise there as a harness finding to fix,
 not as a product verdict.
+
+## Candidate, preview and go/no-go
+
+Spec 022. The question "can we publish the public beta?" has a computed answer, and nothing in
+this section tags, pushes, publishes, promotes, announces or changes a setting. The committed
+answer is **NO-GO** (`GO_NO_GO.md`, `go-no-go.json`); only the owner can change what the
+evidence says, and only the owner approves.
+
+```bash
+bun run --cwd packages/release candidate check     # validate docs/release/candidate.json; prints why it is not frozen
+bun run --cwd packages/release candidate freeze --version none   # rewrite the draft record (--version x.y.z once chosen)
+bun run --cwd packages/release candidate verify    # maintainer only, read-only: record which refs exist
+bun run --cwd packages/release preview check       # validate docs/release/preview/outcomes.json
+bun run --cwd packages/release decision render     # regenerate GO_NO_GO.md, go-no-go.json and the candidate blocks
+bun run --cwd packages/release decision check      # fail when any generated output is stale
+```
+
+- **The freeze record** (`candidate.json`, schema `candidate.schema.json`) names the platform
+  commit, the tag to be created, seven artifacts, the catalog commit and one bundle per catalog
+  version. Its fingerprint hashes everything except `verification`, bundle digests included
+  (a bundle tag can move; the digest names the artifact), so re-verifying a pinned record never
+  changes it and changing any ref always does. `candidate verify` pins a bundle digest that is
+  still unresolved (a new fingerprint) and never rewrites a pinned one: a tag that now resolves
+  elsewhere is recorded `missing`. Evidence in the ledger that
+  carries a `candidate` fingerprint counts for a candidate-bound gate (G02, G04, G05, G06, G07,
+  G08, G10) only while it equals the current one; a new fingerprint supersedes it.
+- **`candidate verify`** uses only `git ls-remote`, `gh api` GET requests and anonymous registry
+  lookups. A lookup that cannot run is `unverified`, never `present`; the remote is the authority.
+- **Risk.** Tasks 01 to 14 carry a `risk` in the ledger. A critical or high security or data-loss
+  item cannot be `Deferred`; `ledger check` fails if one is.
+- **The decision** is a pure function of the ledger, the freeze record, the committed
+  qualification reports and the preview record. It is NO-GO unless every gate is `Verified` with
+  current evidence, the candidate is frozen, a real QUALIFIED report matches the tag and commit,
+  the preview met its authorized minimum with no unretested critical issue, and the owner's
+  `approval.json` carries the report's input fingerprint. The approval file is outside that
+  fingerprint, and only the owner (or someone on the owner's explicit instruction) writes it.
+- **Staleness** is enforced by `bun run test`: any change to the ledger, the record or the
+  preview makes `decision check` fail until `decision render` is run and the result committed.
+- **Release documents** (`public-beta/`) are drafts. Candidate values appear only in the
+  generated block each page carries.
+- **Preview kit** (`preview/`): process, consent, observation and feedback pages. It requires
+  owner authorization and contacts no one.
+
+### Qualification areas and where each stands
+
+| Area | Command that proves it | Can run here | Ledger entry holding the record |
+|---|---|---|---|
+| Anonymous install | `bin/vm-qualify` (fresh phase) | No: no Proxmox VM; Docker Hub 429 | G01, G02, task 15 (NOT RUN) |
+| Stable and pre-release channel behaviour | `bin/vm-qualify`, `bin/vm-catalog-test` | No | G02, G07, task 15 (NOT RUN) |
+| Real Docker, browser and SSH | `bin/vm-qualify`, `bin/vm-web-check` | No: no Docker daemon socket, no VM | G02, task 13 (NOT RUN) |
+| Host restart | none yet (hola#716) | No | G08, task 09 (NOT RUN) |
+| Negative isolation, consent and authentication | none yet; real-host regression is hola#691 | No | G03, G04, tasks 01 to 04, 06 (NOT RUN) |
+| Signed supply chain | `bun run --cwd packages/release artifacts check` | Anonymous manifest lookups only; no signed release exists | G05, task 05 (NOT RUN) |
+| Upgrade | `bin/vm-qualify` (update phase) | No | G08, task 07 (NOT RUN) |
+| Replacement-host recovery | the VM drill in `docs/DISASTER_RECOVERY.md` | No | G06, task 11 (NOT RUN, hola#646) |
+| Catalog evidence | `candidate verify`, apps qualification records | Registry level only | G07, tasks 26 to 28 (NOT RUN on hosts) |
+| Documentation | `bun run --cwd packages/release docs check` | Yes | G09, G12, tasks 31 to 37 |
+
+The hermetic checks that do run here (`ledger check`, `docs check`, `candidate check` and
+`verify`, `preview check`, `decision check`, `bun run test` and the selftests) are cited only for
+what they prove: consistency of the records, not behaviour on a host. A run that could not start
+is never committed as a report; it is ledger evidence with result `blocked` and a summary that
+starts `NOT RUN:`.

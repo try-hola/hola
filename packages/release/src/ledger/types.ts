@@ -21,6 +21,16 @@ export type Group = (typeof GROUPS)[number];
 export type Priority = 'P0' | 'P1';
 export type EvidenceResult = 'pass' | 'fail' | 'skip' | 'blocked';
 
+export type RiskClass = 'security' | 'data-loss';
+export type RiskSeverity = 'critical' | 'high' | 'medium' | 'low';
+
+/** Spec 022 R2: what is at stake if the item is wrong; critical/high may never be Deferred. */
+export interface Risk {
+  class: RiskClass;
+  severity: RiskSeverity;
+  issues: string[];
+}
+
 export interface EvidenceItem {
   ref: string;
   command: string;
@@ -30,6 +40,8 @@ export interface EvidenceItem {
   date: string;
   links?: string[];
   summary?: string;
+  /** Spec 022 R3: the freeze-record fingerprint this evidence was produced against. */
+  candidate?: string;
 }
 
 export interface Blocker {
@@ -60,6 +72,7 @@ export interface Task {
   blockers: Blocker[];
   deferral?: Deferral;
   notes?: string;
+  risk?: Risk;
 }
 
 export interface Gate {
@@ -70,6 +83,7 @@ export interface Gate {
   evidence: EvidenceItem[];
   blockers: Blocker[];
   deferral?: Deferral;
+  risk?: Risk;
 }
 
 export interface Ledger {
