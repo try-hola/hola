@@ -1,0 +1,127 @@
+# MCP Gateway 01 — AUTH proof of concept stack (test harness only, NOT the Hola product).
+# Every Docker object is prefixed `mcp01-auth-`. Secrets come from .run/env (generated
+# per run by run.sh, never committed). Images are pinned by digest; tags are informative.
+name: mcp01-auth
+
+x-ak-env: &ak-env
+  AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?run via run.sh}
+  AUTHENTIK_POSTGRESQL__HOST: mcp01-auth-pg
+  AUTHENTIK_POSTGRESQL__USER: authentik
+  AUTHENTIK_POSTGRESQL__NAME: authentik
+  AUTHENTIK_POSTGRESQL__PASSWORD: ${AK_PG_PASS:?run via run.sh}
+  AUTHENTIK_BOOTSTRAP_PASSWORD: ${AK_BOOTSTRAP_PASSWORD:?run via run.sh}
+  AUTHENTIK_BOOTSTRAP_TOKEN: ${AK_BOOTSTRAP_TOKEN:?run via run.sh}
+  AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@mcp01.test
+  AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+  AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+  AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+
+services:
+  # Same Postgres major/flavour Hola pins (packages/compose/docker-compose.yml).
+  pg:
+    image: docker.io/library/postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+    container_name: mcp01-auth-pg
+    environment:
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${AK_PG_PASS}
+      POSTGRES_DB: authentik
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Authentik exactly as Hola pins it: ghcr.io/goauthentik/server:2025.10 (= 2025.10.4 at
+  # the time of this PoC). Server + worker + Postgres, no Redis (removed in 2025.10).
+  ak-server:
+    image: ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2
+    container_name: mcp01-auth-ak-server
+    command: server
+    environment: *ak-env
+    depends_on: { pg: { condition: service_healthy } }
+    networks: [net]
+
+  ak-worker:
+    image: ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2
+    container_name: mcp01-auth-ak-worker
+    command: worker
+    environment: *ak-env
+    depends_on: { pg: { condition: service_healthy } }
+    networks: [net]
+
+  # Traefik v3.5.6 (Hola's pin): the only TLS terminator. File provider only, no Docker
+  # provider, no published host port: the harness reaches it on the bridge network.
+  traefik:
+    image: docker.io/library/traefik:v3.5.6@sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2
+    container_name: mcp01-auth-traefik
+    command:
+      - --entrypoints.websecure.address=:443
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --log.level=WARN
+      - --accesslog=true
+      - --accesslog.fields.headers.defaultmode=drop
+    volumes:
+      - ./config/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./.run/tls:/tls:ro
+    networks:
+      net:
+        # Deterministic test names resolve to Traefik inside the network (no real DNS).
+        aliases: [auth.mcp01.test, mcp.mcp01.test]
+
+  # agentgateway v1.8.1 (git_revision b22a72a), standalone, config file hot-reloaded.
+  agw:
+    image: ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
+    container_name: mcp01-auth-agw
+    restart: unless-stopped   # as Hola runs its long-lived services (packages/compose/docker-compose.yml)
+    command: ["-f", "/config/config.yaml"]
+    environment:
+      IPV6_ENABLED: "false"        # the PoC network is IPv4-only (default dual-stack bind fails)
+      SSL_CERT_FILE: /tls/ca.pem   # trust the throwaway test CA for the JWKS / metadata fetches
+      RUST_LOG: ${AGW_RUST_LOG:-info}
+      SESSION_KEY: ${AGW_SESSION_KEY:?run via run.sh}   # MCP session-id encryption key (per run)
+    volumes:
+      - ./.run/agw:/config:ro
+      - ./.run/tls/ca.pem:/tls/ca.pem:ro
+    networks: [net]
+
+  # Tiny MCP fixture upstream (one tool). Logs every HTTP request it receives so
+  # "denied requests never reach upstream" and "client token never forwarded" are provable.
+  upstream:
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+    container_name: mcp01-auth-upstream
+    working_dir: /app
+    command: ["node", "fixtures/upstream/server.mjs"]
+    environment: { UPSTREAM_LOG: /logs/upstream.jsonl, PORT: "8080" }
+    volumes:
+      - ./fixtures:/app/fixtures:ro
+      - ./client/node_modules:/app/node_modules:ro
+      - ./.run/logs:/logs
+    networks: [net]
+
+  # Hola-private auth adapter (ext_authz HTTP) — the candidate "minimal shim" for combined
+  # OAuth + revocable static tokens + per-request revocation. Not part of agentgateway.
+  adapter:
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+    container_name: mcp01-auth-adapter
+    working_dir: /app
+    command: ["node", "fixtures/adapter/adapter.mjs"]
+    environment:
+      NODE_EXTRA_CA_CERTS: /tls/ca.pem
+      ADAPTER_CONFIG: /run-state/adapter.json
+      ADAPTER_LOG: /logs/adapter.jsonl
+      PORT: "9001"
+    volumes:
+      - ./fixtures:/app/fixtures:ro
+      - ./client/node_modules:/app/node_modules:ro
+      - ./.run/tls/ca.pem:/tls/ca.pem:ro
+      - ./.run/adapter:/run-state
+      - ./.run/logs:/logs
+    networks: [net]
+
+volumes:
+  pgdata: { name: mcp01-auth-pgdata }
+
+networks:
+  net: { name: mcp01-auth-net }

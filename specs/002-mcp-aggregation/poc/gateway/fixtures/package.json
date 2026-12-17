@@ -1,0 +1,13 @@
+{
+  "name": "mcp01-gw-fixtures",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "MCP Gateway 01 PoC fixtures (upstream MCP servers + test driver). Not shipped.",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/server": "2.5.0",
+    "zod": "4.6.7"
+  }
+}

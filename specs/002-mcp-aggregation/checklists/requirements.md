@@ -77,3 +77,32 @@ planning agent without re-deciding product scope or security boundaries.
   plan must validate it; accepting broadly signed Authentik tokens is not an allowed workaround.
 - All checklist items pass. The feature is ready for Spec Kit planning after the bounded proof-of-
   concept gates are scheduled.
+
+## Re-validation 2026-12-16 (in-place revision for MCP Gateway 01)
+
+Every item above was re-checked against the revised [spec.md](../spec.md),
+[research.md](../research.md), [plan.md](../plan.md) and [contracts/](../contracts/README.md).
+No marker changed state: each item is a property of the specification's completeness, and each
+still holds after the revision. Items whose basis changed, though the mark did not:
+
+- *Docker container and network topology*: now the `mcp` declared attachment to each enabled
+  app's default network (owner decision 2), with the trust-boundary consequence and mandatory
+  negative reach tests; the shared MCP network is struck.
+- *MCP token fallback is separate from the Hola admin key*: still true; tokens are now checked by
+  the Hola auth adapter (owner decision 1), and their hashes live in Hola state.
+- *Upstream secret references, redaction, storage, and deletion rules*: now owner-only files per
+  target (owner decision 4); the PoC exercised file-sourced credentials but not the owner-only
+  modes (research.md §9).
+- *Stale-session behavior after tool-set changes is bounded*: now by stateless gateway mode
+  (SESS-6), because config changes are never notified — existing sessions are invalidated instead
+  (SESS-4, PASS as a measurement) — and SDK clients do not reconnect (SESS-5 FAIL).
+- *The constitution-required ADR is an explicit pre-implementation gate*: ADR 0004 §14 and the
+  ADR 0008 MCP amendment are appended as PROPOSED, pending owner ratification.
+- *Agentgateway/Authentik proof-of-concept gates are explicit*: now with recorded verdicts,
+  including the eight gateway FAILs; none is described as passed.
+
+The first Notes bullet's "agentgateway version/digest … remain planning outputs" is now answered
+(v1.8.1, pinned by index digest; research.md Decision 5). Real-client compatibility remains
+unproven (research.md §6) and the owner decisions still pending are listed in
+[spec.md](../spec.md#owner-decisions-pending); neither is a checklist item, and neither is
+marked as resolved here.

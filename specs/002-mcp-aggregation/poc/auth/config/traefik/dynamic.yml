@@ -1,0 +1,29 @@
+# Traefik dynamic config for the auth PoC. Mirrors Hola's core.yml shape: Traefik
+# terminates TLS and routes by Host to Authentik and to the MCP gateway. The MCP route
+# deliberately carries NO forward-auth middleware (spec 002 fixed decision 4).
+tls:
+  certificates:
+    - certFile: /tls/leaf.pem
+      keyFile: /tls/leaf.key
+  stores:
+    default:
+      defaultCertificate: { certFile: /tls/leaf.pem, keyFile: /tls/leaf.key }
+http:
+  routers:
+    authentik:
+      rule: Host(`auth.mcp01.test`)
+      entryPoints: [websecure]
+      service: authentik
+      tls: {}
+    mcp:
+      rule: Host(`mcp.mcp01.test`)
+      entryPoints: [websecure]
+      service: mcp-gateway
+      tls: {}
+  services:
+    authentik:
+      loadBalancer:
+        servers: [{ url: "http://mcp01-auth-ak-server:9000" }]
+    mcp-gateway:
+      loadBalancer:
+        servers: [{ url: "http://mcp01-auth-agw:3000" }]

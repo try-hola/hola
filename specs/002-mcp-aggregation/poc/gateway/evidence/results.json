@@ -1,0 +1,1082 @@
+[
+  {
+    "gate": "ADMIN-1",
+    "phase": "shell",
+    "desc": "Admin API over a unix socket (shared volume, uid-restricted) exposes reload status: /api/runtime config_reload.synchronized + last_error, stats metric agentgateway_config_synchronized; readiness does NOT flip on a rejected reload",
+    "result": "PASS",
+    "expected": "synchronized=true, then false with last_error after a bad write",
+    "observed": {
+      "runtimeGood": {
+        "reload": {
+          "synchronized": true,
+          "lastError": null
+        },
+        "mode": {
+          "gatewayMode": "standalone",
+          "configStoreMode": "readOnly"
+        },
+        "keys": [
+          "build",
+          "config",
+          "configReload",
+          "ui",
+          "user"
+        ]
+      },
+      "runtimeAfterBadConfig": {
+        "reload": {
+          "synchronized": false,
+          "lastError": "did not find expected node content at line 34 column 1, while parsing a flow node"
+        }
+      },
+      "readyGood": "200",
+      "readyAfterBadConfig": "200",
+      "metricGood": "agentgateway_config_synchronized 1",
+      "metricAfterBadConfig": "agentgateway_config_synchronized 0",
+      "rawClientKeyInConfigDump": 0,
+      "configWriteViaAdminWithStorageReadOnly": "403"
+    },
+    "ts": "2026-12-16T21:51:10Z"
+  },
+  {
+    "gate": "ADMIN-2",
+    "phase": "admin",
+    "desc": "Hardened listener config (adminAddr/statsAddr/readinessAddr on unix sockets in a shared volume): no TCP admin/stats/readiness reachable from any network; data plane still serves",
+    "result": "PASS",
+    "expected": "ECONNREFUSED on 15000/15020/15021",
+    "observed": {
+      "dataPlaneStatus": 401,
+      "tcp": {
+        "15000": "ECONNREFUSED",
+        "15020": "ECONNREFUSED",
+        "15021": "ECONNREFUSED"
+      }
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:51:05.200Z"
+  },
+  {
+    "gate": "AGG-1",
+    "phase": "main",
+    "desc": "Virtual MCP aggregates targets; duplicate upstream name `search` is prefixed per target and routed correctly; order stable across sessions",
+    "result": "PASS",
+    "expected": "a_search->a, b_search->b, identical ordering in two sessions",
+    "observed": {
+      "searchTools": [
+        "a_search",
+        "b_search",
+        "d_search",
+        "e_search",
+        "f_search",
+        "dep-7f3c2a9e-1b4d-4e8a-9c6f-2d5b8a1e3f70_search"
+      ],
+      "routedA": "upstream=a query=q",
+      "routedB": "upstream=b query=q",
+      "totalTools": 48
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:21.308Z"
+  },
+  {
+    "gate": "AGG-2",
+    "phase": "main",
+    "desc": "Prefix charset/length: names are `<target>_<tool>`, never truncated or hashed; long names exceed MCP 128 SHOULD-limit and common 64-char client limits",
+    "result": "INFO",
+    "expected": "documented behaviour",
+    "observed": {
+      "longestLen": 169,
+      "longestCallable": true,
+      "namesOver64": 6,
+      "namesOver128": 6,
+      "charsetWithinMcp": true,
+      "depPrefixedExample": "dep-7f3c2a9e-1b4d-4e8a-9c6f-2d5b8a1e3f70_search",
+      "depPrefixLen": 41
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:24.349Z"
+  },
+  {
+    "gate": "AGG-3",
+    "phase": "admin",
+    "desc": "Default prefixMode=conditional: with ONE target names are NOT prefixed, so every tool name changes when a second app is installed (set prefixMode: always in Hola)",
+    "result": "INFO",
+    "expected": "documented",
+    "observed": {
+      "singleTargetNames": [
+        "search",
+        "rich_schema",
+        "fail_tool",
+        "annotated"
+      ]
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:51:04.860Z"
+  },
+  {
+    "gate": "AUTHZ-1",
+    "phase": "main",
+    "desc": "mcpAuthorization denies guessed/unlisted tools on tools/call; fixture logs prove denied calls never reached any upstream",
+    "result": "PASS",
+    "expected": "all denied, zero tools/call at a/b/f",
+    "observed": {
+      "responses": {
+        "limited:a_rich_schema": {
+          "status": 400,
+          "error": "unknown resource"
+        },
+        "limited:b_admin_secret": {
+          "status": 400,
+          "error": "unknown resource"
+        },
+        "noprof:b_search": {
+          "status": 400,
+          "error": "unknown resource"
+        },
+        "full:a_admin_secret": {
+          "status": 400,
+          "error": "unknown resource"
+        },
+        "limited:f_search": {
+          "status": 500,
+          "error": "failed to send message"
+        }
+      },
+      "upstreamToolCalls": {
+        "a": [],
+        "b": [],
+        "f": []
+      }
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:36.885Z"
+  },
+  {
+    "gate": "CANCEL-1",
+    "phase": "main",
+    "desc": "Cancellation: SDK notifications/cancelled forwarded to the owning upstream and its handler aborts; raw HTTP disconnect behaviour recorded",
+    "result": "PASS",
+    "expected": "upstream receives notifications/cancelled and aborts",
+    "observed": {
+      "cancelForwarded": true,
+      "upstreamHandlerAborted": true,
+      "rawDisconnect": {
+        "upstreamAborted": false,
+        "upstreamRanToCompletion": true
+      }
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:06.298Z"
+  },
+  {
+    "gate": "CFG-VALIDATE",
+    "phase": "shell",
+    "desc": "agentgateway --validate-only (same pinned image, no network) rejects malformed YAML, unknown fields, illegal target names and invalid CEL with a non-zero exit; missing secret file / duplicate target behaviour recorded",
+    "result": "PASS",
+    "expected": "good=0; malformed/unknown/illegal/CEL != 0",
+    "observed": {
+      "good": {
+        "rc": 0,
+        "msg": "Configuration is valid! "
+      },
+      "bad-yaml": {
+        "rc": 1,
+        "msg": "Error: invalid config: did not find expected node content at line 16 column 3, while parsing a flow node "
+      },
+      "unknown-field": {
+        "rc": 1,
+        "msg": "Error: mcp: unknown field `bogusField` at line 12 column 3 "
+      },
+      "underscore-target": {
+        "rc": 1,
+        "msg": "Error: invalid MCP target name \"b_x\": must match Gateway API SectionName pattern (lowercase letters, digits, '-' and '.'; '+' and '_' are reserved MCP delimiters) "
+      },
+      "uppercase-target": {
+        "rc": 1,
+        "msg": "Error: invalid MCP target name \"B\": must match Gateway API SectionName pattern (lowercase letters, digits, '-' and '.'; '+' and '_' are reserved MCP delimiters) "
+      },
+      "bad-cel-condition": {
+        "rc": 1,
+        "msg": "Error: mcp: parse: ERROR: <input>:1:19: Syntax error: mismatched input '<EOF>' expecting {'[', '{', '(', '.', '-', '!', 'true', 'false', 'null', NUM_FLOAT, NUM_INT, NUM_UINT, STRING, BYTES, IDENTIFIER} | apiKey.profile ==  | ..................^ at line 12 column 3 "
+      },
+      "bad-cel-authz": {
+        "rc": 1,
+        "msg": " <input>:1:49: Syntax error: mismatched input '<EOF>' expecting {'[', '{', '(', '.', '-', '!', 'true', 'false', 'null', NUM_FLOAT, NUM_INT, NUM_UINT, STRING, BYTES, IDENTIFIER} | apiKey.profile == \"limited\" && mcp.tool.name ==  | ................................................^ at line 54 column 7 "
+      },
+      "missing-secret": {
+        "rc": 1,
+        "msg": "Error: read resource file /run/secrets/hola-mcp/missing.token  Caused by:     failed to read from file `/run/secrets/hola-mcp/missing.token`: No such file or directory (os error 2) "
+      },
+      "duplicate-target": {
+        "rc": 1,
+        "msg": "Error: duplicate mcp target name \"a\" "
+      }
+    },
+    "ts": "2026-12-16T21:48:02Z"
+  },
+  {
+    "gate": "CONC-1",
+    "phase": "main",
+    "desc": "Concurrency: 20 parallel 1.5s calls on one session all reach upstream concurrently (no native per-target/per-session concurrency cap in v1.8.1; only rate limits/timeouts)",
+    "result": "INFO",
+    "expected": "documented",
+    "observed": {
+      "parallel": 20,
+      "ok": 20,
+      "wallMs": 1541,
+      "upstreamCompleted": 20
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:08.075Z"
+  },
+  {
+    "gate": "COND-1",
+    "phase": "main",
+    "desc": "CEL target condition (`apiKey.profile == \"full\"` on target f) excludes the target BEFORE contacting it (initialize/list/call)",
+    "result": "PASS",
+    "expected": "0 requests at f for limited/noprof sessions; >0 for full",
+    "observed": {
+      "fRequestsLimitedAndNoprof": 0,
+      "fRequestsFull": 3
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:46.557Z"
+  },
+  {
+    "gate": "ERA-1",
+    "phase": "modern",
+    "desc": "v2 SDK client (auto) vs gateway with ALL-modern upstreams: negotiates 2026-07-28 via server/discover, no Mcp-Session-Id; aggregate list cache hints",
+    "result": "PASS",
+    "expected": "2026-07-28, stateless",
+    "observed": {
+      "negotiated": "2026-07-28",
+      "sessionId": null,
+      "supportedVersions": [
+        "2026-07-28"
+      ],
+      "listTtlMs": 0,
+      "listCacheScope": "private",
+      "upstreamTtlMs": 60000,
+      "tools": [
+        "m_search",
+        "m2_search"
+      ]
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:27.078Z"
+  },
+  {
+    "gate": "ERA-2",
+    "phase": "modern",
+    "desc": "v1 SDK client vs same gateway: legacy initialize still served (dual-era)",
+    "result": "PASS",
+    "expected": "legacy session",
+    "observed": {
+      "negotiated": "2025-11-25",
+      "sessionIssued": true
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:27.118Z"
+  },
+  {
+    "gate": "ERA-3",
+    "phase": "modern",
+    "desc": "Revocation applies to modern (stateless) clients on the next request and to existing legacy sessions; aggregate tools/list is not client-cached (ttlMs=0)",
+    "result": "PASS",
+    "expected": "≤10s, both denied",
+    "observed": {
+      "beforeRevocation": "ok",
+      "modernDeniedAfterMs": 298,
+      "legacySessionDenied": true,
+      "listAfterRevocation": "error: Error POSTing to endpoint: authentication failed",
+      "writtenAt": "2026-12-16T21:50:27.134Z"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:27.435Z"
+  },
+  {
+    "gate": "ERA-4",
+    "phase": "modern",
+    "desc": "v2 client (auto) vs gateway whose upstreams are 2025-era only: server/discover fans out, fails, client falls back to legacy; a forced 2026-07-28 request is forwarded as-is and fails upstream",
+    "result": "INFO",
+    "expected": "documented",
+    "observed": {
+      "negotiated": "2025-11-25",
+      "sessionIssued": true,
+      "forced2026ListStatus": 400,
+      "forced2026ListError": "Bad Request: no session"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:35.039Z"
+  },
+  {
+    "gate": "ERA-5",
+    "phase": "modern",
+    "desc": "Target-set change: a 2026-07-28 (stateless) client sees the new set on its next list with no reconnect; a legacy session on the same gateway is invalidated (404)",
+    "result": "PASS",
+    "expected": "modern list updated",
+    "observed": {
+      "modernListAfterRemoval": [
+        "search"
+      ],
+      "legacyListAfterRemoval": "error: Streamable HTTP error: Error POSTing to endpoint: session not found"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:30.481Z"
+  },
+  {
+    "gate": "FAIL-1",
+    "phase": "main",
+    "desc": "failureMode=failOpen: unreachable target c (NXDOMAIN) is omitted, others served; slow target d (3s) delays the WHOLE fan-out tools/list (head-of-line)",
+    "result": "PASS",
+    "expected": "init 200, no c_* tools, list latency ≈ max(target latency)",
+    "observed": {
+      "initStatus": 200,
+      "cTools": false,
+      "listMs": 3009,
+      "slowTargetDelayMs": 3000,
+      "dPresent": true
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:49.582Z"
+  },
+  {
+    "gate": "FAILC-1",
+    "phase": "main",
+    "desc": "failureMode=failClosed (the default): ONE unreachable target (c) breaks initialize for the whole aggregate",
+    "result": "INFO",
+    "expected": "documented",
+    "observed": {
+      "fullInitStatus": 500,
+      "fullInitError": "failed to send message",
+      "limitedInitStatus": 500
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:48.326Z"
+  },
+  {
+    "gate": "HOST-1",
+    "phase": "main",
+    "desc": "Host header toward upstream is rewritten to the target host (client Host not forwarded); port is omitted",
+    "result": "INFO",
+    "expected": "Host = target host",
+    "observed": {
+      "hostSeenByB": "mcp01-gw-upb",
+      "hostSeenByF": "mcp01-gw-upf"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:27.437Z"
+  },
+  {
+    "gate": "INV-ARCH",
+    "phase": "shell",
+    "desc": "linux/amd64 runs here; linux/arm64 manifest pulls and carries an AArch64 ELF (runtime on arm64 NOT RUN: no arm64 host/binfmt here)",
+    "result": "PASS",
+    "expected": "amd64 runs; arm64 e_machine=0xb7",
+    "observed": {
+      "amd64": "1.8.1",
+      "arm64ElfMachine": "b700",
+      "arm64RunHere": "exec /app/agentgateway: exec format error"
+    },
+    "ts": "2026-12-16T21:47:53Z"
+  },
+  {
+    "gate": "INV-DIGEST",
+    "phase": "shell",
+    "desc": "Pinned tag resolves to the recorded OCI index; per-arch manifests match",
+    "result": "PASS",
+    "expected": "index sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695, amd64 sha256:dccec864e142adac5e17f88097954cea130028382f4bc937a8b2aacf60d0c7cb, arm64 sha256:a857f1a68f0207964a14146992f5b26b8133bcee082dfce71f5ccd880eb975b7",
+    "observed": {
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": [
+        {
+          "p": "linux/amd64",
+          "d": "sha256:dccec864e142adac5e17f88097954cea130028382f4bc937a8b2aacf60d0c7cb"
+        },
+        {
+          "p": "linux/arm64",
+          "d": "sha256:a857f1a68f0207964a14146992f5b26b8133bcee082dfce71f5ccd880eb975b7"
+        }
+      ]
+    },
+    "ts": "2026-12-16T21:47:49Z"
+  },
+  {
+    "gate": "INV-LICENSE",
+    "phase": "shell",
+    "desc": "LICENSE at tag v1.8.1 is Apache-2.0 and matches the OCI license label",
+    "result": "PASS",
+    "expected": "Apache-2.0",
+    "observed": {
+      "licenseHead": "Apache License Version 2.0, January 2004 http://www.apache.org/licenses/ ",
+      "ociLabel": "Apache-2.0"
+    },
+    "ts": "2026-12-16T21:47:52Z"
+  },
+  {
+    "gate": "INV-PROVENANCE",
+    "phase": "shell",
+    "desc": "BuildKit SLSA provenance attestation present for both platforms, built by the project's GitHub Actions from the tagged commit",
+    "result": "PASS",
+    "expected": "provenance for amd64+arm64 naming b22a72a024a29699b559ea8df2deb32c7bcb4ccf",
+    "observed": [
+      {
+        "platform": "linux/amd64",
+        "builder": "https://github.com/agentgateway/agentgateway/actions/runs/46681868619/attempts/1",
+        "source": "https://github.com/agentgateway/agentgateway.git#b22a72a024a29699b559ea8df2deb32c7bcb4ccf",
+        "version": "1.8.1"
+      },
+      {
+        "platform": "linux/arm64",
+        "builder": "https://github.com/agentgateway/agentgateway/actions/runs/46681868619/attempts/1",
+        "source": "https://github.com/agentgateway/agentgateway.git#b22a72a024a29699b559ea8df2deb32c7bcb4ccf",
+        "version": "1.8.1"
+      }
+    ],
+    "ts": "2026-12-16T21:47:55Z"
+  },
+  {
+    "gate": "INV-SBOM",
+    "phase": "shell",
+    "desc": "SBOM attestation attached to the image",
+    "result": "FAIL",
+    "expected": "SPDX SBOM per platform",
+    "observed": {
+      "sbomAttestation": {}
+    },
+    "ts": "2026-12-16T21:47:57Z"
+  },
+  {
+    "gate": "INV-SIGNATURE",
+    "phase": "shell",
+    "desc": "Cosign keyless signature exists for the index digest (identity read from the cert; cryptographic verify NOT RUN: Sigstore TUF/Rekor hosts are not reachable here)",
+    "result": "INFO",
+    "expected": "release.yml@refs/tags/v1.8.1 identity",
+    "observed": {
+      "certIdentity": "URI:https://github.com/agentgateway/agentgateway/.github/workflows/release.yml@refs/tags/v1.8.1",
+      "certIssuer": "issuer=O = sigstore.dev, CN = sigstore-intermediate"
+    },
+    "ts": "2026-12-16T21:47:58Z"
+  },
+  {
+    "gate": "INV-VERSION",
+    "phase": "shell",
+    "desc": "Binary reports release v1.8.1 at the tagged revision",
+    "result": "PASS",
+    "expected": "1.8.1 / b22a72a024a29699b559ea8df2deb32c7bcb4ccf",
+    "observed": {
+      "version": "1.8.1",
+      "git_revision": "b22a72a024a29699b559ea8df2deb32c7bcb4ccf",
+      "rust_version": "1.100.0",
+      "build_profile": "release",
+      "build_target": "x86_64-unknown-linux-gnu",
+      "crypto_backend": "aws-lc-rs",
+      "crypto_fips": false
+    },
+    "ts": "2026-12-16T21:47:51Z"
+  },
+  {
+    "gate": "INV-VULN",
+    "phase": "shell",
+    "desc": "trivy 0.77.0: image (wolfi OS pkgs; the Rust binary carries no cargo-auditable data) + Cargo.lock at the tag. All lockfile hits are rmcp 0.10.0, a dev-dependency (legacy-rmcp, test-only SSE client) — not in the shipped binary",
+    "result": "INFO",
+    "expected": "0 OS vulns; lockfile hits only in dev-deps",
+    "observed": {
+      "image": {
+        "os": {
+          "Family": "wolfi",
+          "Name": "20230201"
+        },
+        "targets": [
+          {
+            "t": "wolfi",
+            "n": 0
+          }
+        ],
+        "bySeverity": {}
+      },
+      "cargoLock": {
+        "bySeverity": {
+          "HIGH": 3,
+          "MEDIUM": 2
+        },
+        "findings": [
+          "HIGH rmcp@0.10.0 CVE-2026-42559",
+          "HIGH rmcp@0.10.0 CVE-2026-63127",
+          "HIGH rmcp@0.10.0 CVE-2026-63128",
+          "MEDIUM rmcp@0.10.0 CVE-2026-64684",
+          "MEDIUM rmcp@0.10.0 GHSA-c9xm-49cp-xcr9"
+        ]
+      },
+      "rmcp0_10_isDevDependency": true
+    },
+    "ts": "2026-12-16T21:47:59Z"
+  },
+  {
+    "gate": "ISO-1",
+    "phase": "shell",
+    "desc": "Per-app networks: app A cannot reach app B by name or IP (while the gateway is attached to both); A's own services still reach each other",
+    "result": "PASS",
+    "expected": "A->B fails; A->A-db 200",
+    "observed": {
+      "aToB_byName": "ENOTFOUND",
+      "aToB_byIp": "TimeoutError",
+      "aToOwnDb": "200"
+    },
+    "ts": "2026-12-16T21:50:46Z"
+  },
+  {
+    "gate": "ISO-2a",
+    "phase": "shell",
+    "desc": "Admin API (config write, config_dump, quitquitquit) is loopback-only by default; unreachable from an app network",
+    "result": "PASS",
+    "expected": "refused",
+    "observed": {
+      "admin15000": "ECONNREFUSED"
+    },
+    "ts": "2026-12-16T21:50:46Z"
+  },
+  {
+    "gate": "ISO-2b",
+    "phase": "shell",
+    "desc": "DEFAULT stats (15020) and readiness (15021) bind 0.0.0.0 and are reachable from every app network; metrics disclose target and tool names",
+    "result": "FAIL",
+    "expected": "unreachable",
+    "observed": {
+      "stats15020": "200",
+      "readiness15021": "200",
+      "metricsLeak": {
+        "toolNamesInMetrics": true,
+        "targets": [
+          "unknown",
+          "b"
+        ]
+      }
+    },
+    "ts": "2026-12-16T21:50:47Z"
+  },
+  {
+    "gate": "ISO-3a",
+    "phase": "shell",
+    "desc": "DEFAULT data-plane listener (3000) binds all interfaces: apps can reach the aggregate endpoint from their own network (still needs a valid key)",
+    "result": "FAIL",
+    "expected": "not reachable from app networks",
+    "observed": {
+      "dataPlaneFromAppA": "401"
+    },
+    "ts": "2026-12-16T21:50:47Z"
+  },
+  {
+    "gate": "ISO-3b",
+    "phase": "shell",
+    "desc": "MITIGATION: authorization rule cidr(<front subnet>).containsIP(source.address) refuses data-plane requests arriving on app networks even with a VALID key",
+    "result": "PASS",
+    "expected": "app net 403, front 200",
+    "observed": {
+      "fromAppNetworkWithValidKey": "403",
+      "fromFront": "200"
+    },
+    "ts": "2026-12-16T21:51:05Z"
+  },
+  {
+    "gate": "ISO-4",
+    "phase": "shell",
+    "desc": "Name uniqueness: app B's MCP service and app A's both use alias `mcp` on their own networks. From the gateway's (dual-homed) position `mcp` must reach B; deployment-scoped unique aliases must resolve uniquely",
+    "result": "FAIL",
+    "expected": "mcp -> B only; unique alias -> B",
+    "observed": {
+      "mcpAnswers": [
+        "172.20.0.2"
+      ],
+      "uniqueAliasForB": [
+        "172.21.0.2"
+      ],
+      "ipA": "172.20.0.2",
+      "ipB": "172.21.0.2",
+      "mcpResolvesTo": "app A only"
+    },
+    "ts": "2026-12-16T21:50:48Z"
+  },
+  {
+    "gate": "ISO-5",
+    "phase": "shell",
+    "desc": "Gateway runs non-root (uid 65532), read-only rootfs, --cap-drop ALL, no-new-privileges, no Docker socket, no published host ports — and serves all gates above",
+    "result": "PASS",
+    "expected": "all true",
+    "observed": {
+      "user": "65532",
+      "readOnlyRootfs": true,
+      "capDrop": [
+        "ALL"
+      ],
+      "capAdd": null,
+      "securityOpt": [
+        "no-new-privileges"
+      ],
+      "privileged": false,
+      "portBindings": {},
+      "publishAll": false,
+      "mounts": [
+        {
+          "dst": "/etc/agentgateway",
+          "rw": false
+        },
+        {
+          "dst": "/run/secrets/hola-mcp",
+          "rw": false
+        }
+      ],
+      "dockerSock": 0,
+      "networks": [
+        "mcp01-gw-app-a",
+        "mcp01-gw-app-b",
+        "mcp01-gw-app-d",
+        "mcp01-gw-app-e",
+        "mcp01-gw-app-f",
+        "mcp01-gw-front"
+      ],
+      "processUid": "65532"
+    },
+    "ts": "2026-12-16T21:50:50Z"
+  },
+  {
+    "gate": "ISO-6",
+    "phase": "shell",
+    "desc": "Contrast: on ONE shared MCP network (spec FR: hola-mcp) app A reaches app B's MCP service directly (lateral movement, bypassing gateway auth); per-app networks prevent it",
+    "result": "INFO",
+    "expected": "documented",
+    "observed": {
+      "aToB_onSharedNetwork": "200"
+    },
+    "ts": "2026-12-16T21:50:49Z"
+  },
+  {
+    "gate": "MULTI-1",
+    "phase": "main",
+    "desc": "One target, two endpoints (two containers sharing a Docker DNS alias): stateful upstream sessions stay on one endpoint (or fail)",
+    "result": "FAIL",
+    "expected": "0 errors, 0 upstream unknown-session",
+    "observed": {
+      "callErrors": 8,
+      "requestsPerEndpoint": {
+        "e1": 20,
+        "e2": 20
+      },
+      "upstreamUnknownSession": 16
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:08.679Z"
+  },
+  {
+    "gate": "PRES-1",
+    "phase": "main",
+    "desc": "tools/list preserves inputSchema ($defs/$ref/oneOf/enum/format/patterns), outputSchema, title, annotations and tool _meta verbatim",
+    "result": "PASS",
+    "expected": "byte-identical JSON for schema/_meta",
+    "observed": {
+      "inputSame": true,
+      "outputPresent": true,
+      "annOk": true,
+      "metaOk": true,
+      "titleOk": true,
+      "keyOrderPreserved": "type,$defs,properties,required,additionalProperties"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:27.373Z"
+  },
+  {
+    "gate": "PRES-2",
+    "phase": "main",
+    "desc": "tools/call preserves structuredContent, isError results (+result _meta), content annotations and content/result _meta",
+    "result": "PASS",
+    "expected": "all preserved",
+    "observed": {
+      "scOk": true,
+      "errOk": true,
+      "annOk": true,
+      "isErrorTransport": 200
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:27.397Z"
+  },
+  {
+    "gate": "PROF-1",
+    "phase": "main",
+    "desc": "Static named keys (stored as sha256 keyHash) with per-profile default-deny: no/invalid key -> 401 before any MCP data; unknown profile sees 0 tools; limited sees only *_search",
+    "result": "PASS",
+    "expected": "401/401/401, noprof=0 tools, limited=search only, full without admin_secret",
+    "observed": {
+      "noKey": 401,
+      "badKey": 401,
+      "keyAsBearer": 401,
+      "rawKeyInConfig": false,
+      "counts": {
+        "full": 48,
+        "limited": 5,
+        "noprof": 0
+      },
+      "limited": [
+        "a_search",
+        "b_search",
+        "d_search",
+        "e_search",
+        "dep-7f3c2a9e-1b4d-4e8a-9c6f-2d5b8a1e3f70_search"
+      ]
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:36.498Z"
+  },
+  {
+    "gate": "RATE-1",
+    "phase": "admin",
+    "desc": "localRateLimit (route, 10 requests/60s) bounds tools/call; rejections are returned as an isError tool RESULT (HTTP 200), never reach the upstream; initialize is not counted",
+    "result": "PASS",
+    "expected": "some limited, limited calls absent upstream",
+    "observed": {
+      "outcomes": [
+        "ok",
+        "ok",
+        "ok",
+        "ok",
+        "ok",
+        "limited",
+        "limited",
+        "limited",
+        "limited",
+        "limited",
+        "limited",
+        "limited",
+        "limited",
+        "limited",
+        "limited"
+      ],
+      "upstreamToolCalls": 5,
+      "toolsListAfterExhaustion": "{\"jsonrpc\":\"2.0\",\"id\":20,\"error\":{\"code\":-32003,\"message\":\"rate limit exceeded\",\"data\":{\"limit\":10,\"remaining\":0,\"retryA"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:51:05.199Z"
+  },
+  {
+    "gate": "RELOAD-1",
+    "phase": "main",
+    "desc": "Target removal by atomic config rewrite (file watch, no restart): new sessions can no longer route to it and stop listing it",
+    "result": "PASS",
+    "expected": "≤10s",
+    "observed": {
+      "newSessionRoutingGoneMs": 256,
+      "newSessionListGone": true,
+      "listCheckedByMs": 3279,
+      "writtenAt": "2026-12-16T21:49:12.085Z"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:17.668Z"
+  },
+  {
+    "gate": "RELOAD-2",
+    "phase": "main",
+    "desc": "Invalid config on reload is REJECTED and the previous config keeps serving (not fail-closed): a revocation carried by a bad config does NOT take effect; agentgateway_config_synchronized drops to 0 (observable), returns to 1 after a good write",
+    "result": "INFO",
+    "expected": "documented: keeps old config + metric signal",
+    "observed": {
+      "syncBefore": 1,
+      "revokedKeyStillWorksAfterBadConfig": true,
+      "syncAfterBadYaml": 0,
+      "syncAfterBadCel": 0,
+      "oldConditionStillApplied": true,
+      "syncAfterGoodConfig": 1
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:43.151Z"
+  },
+  {
+    "gate": "RESTART-0-no-session-key",
+    "phase": "restart-before",
+    "desc": "Session created before gateway restart (no-session-key)",
+    "result": "PASS",
+    "expected": "call ok",
+    "observed": {
+      "callOk": true
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:03.022Z",
+    "note": "Relabelled 2026-12-16 from \"RESTART-0\": the same check ran once before each restart variant (by timestamp this record precedes RESTART-1-no-session-key); result and observed values unchanged."
+  },
+  {
+    "gate": "RESTART-0-with-session-key",
+    "phase": "restart-before",
+    "desc": "Session created before gateway restart (with-session-key)",
+    "result": "PASS",
+    "expected": "call ok",
+    "observed": {
+      "callOk": true
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:16.878Z",
+    "note": "Relabelled 2026-12-16 from \"RESTART-0\": the same check ran once before each restart variant (by timestamp this record precedes RESTART-1-with-session-key); result and observed values unchanged."
+  },
+  {
+    "gate": "RESTART-1-no-session-key",
+    "phase": "restart-after",
+    "desc": "After gateway restart (no-session-key): config re-applied from file; behaviour of a pre-restart Mcp-Session-Id recorded",
+    "result": "PASS",
+    "expected": "fresh sessions work; old session either resumes or fails cleanly",
+    "observed": {
+      "oldSessionStatus": 200,
+      "oldSessionResult": "upstream=b query=post",
+      "upstreamRequestsForOldSession": 1,
+      "freshTools": 50
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:10.676Z"
+  },
+  {
+    "gate": "RESTART-1-with-session-key",
+    "phase": "restart-after",
+    "desc": "After gateway restart (with-session-key): config re-applied from file; behaviour of a pre-restart Mcp-Session-Id recorded",
+    "result": "PASS",
+    "expected": "fresh sessions work; old session either resumes or fails cleanly",
+    "observed": {
+      "oldSessionStatus": 200,
+      "oldSessionResult": "upstream=b query=post",
+      "upstreamRequestsForOldSession": 1,
+      "freshTools": 50
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:24.659Z"
+  },
+  {
+    "gate": "REVOKE-1",
+    "phase": "main",
+    "desc": "Permission withdrawal latency (config write -> denial), measured on an EXISTING session: key removal and per-tool rule removal",
+    "result": "PASS",
+    "expected": "≤10s every trial; existing sessions affected",
+    "observed": {
+      "keyRemovalMs": [
+        277,
+        279,
+        279,
+        276,
+        276
+      ],
+      "keyRemovalMedianMs": 277,
+      "toolRuleRemovalMs": [
+        275,
+        281,
+        278,
+        274,
+        268
+      ],
+      "toolRuleMedianMs": 275
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:30.592Z"
+  },
+  {
+    "gate": "SECRET-1",
+    "phase": "main",
+    "desc": "Backend credential file rotation is picked up without restart (referenced files are watched)",
+    "result": "PASS",
+    "expected": "calls to a succeed with the rotated token",
+    "observed": {
+      "rotationSignalled": true,
+      "recoveredAfterMs": 447,
+      "at": "2026-12-16T21:49:44.358Z"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:44.805Z"
+  },
+  {
+    "gate": "SESS-1",
+    "phase": "main",
+    "desc": "Legacy client (TS SDK v1.32.2): initialize negotiates, gateway issues Mcp-Session-Id",
+    "result": "PASS",
+    "expected": "session id issued",
+    "observed": {
+      "negotiated": "2025-11-25",
+      "sessionIdLen": 570,
+      "sessionIdIsPlaintextJson": true,
+      "decodedShape": {
+        "t": "mcp",
+        "targets": [
+          "a",
+          "b",
+          "c",
+          "d",
+          "e",
+          "f",
+          "dep-7f3c2a9e-1b4d-4e8a-9c6f-2d5b8a1e3f70"
+        ],
+        "upstreamSessionIdsVisible": true
+      }
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:08.704Z"
+  },
+  {
+    "gate": "SESS-2",
+    "phase": "main",
+    "desc": "Upstream notifications/tools/list_changed (fixture b) reaches an existing legacy session via the GET SSE stream; re-list shows the new tool",
+    "result": "PASS",
+    "expected": "notified within 15s",
+    "observed": {
+      "notifiedAfterMs": 306,
+      "newToolListed": true
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:12.066Z"
+  },
+  {
+    "gate": "SESS-3",
+    "phase": "main",
+    "desc": "Stale session created BEFORE removal: tools/call to removed target fails closed and never reaches it",
+    "result": "PASS",
+    "expected": "denied, 0 calls at f",
+    "observed": {
+      "status": 404,
+      "error": "session not found",
+      "fToolCalls": []
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:17.668Z"
+  },
+  {
+    "gate": "SESS-4",
+    "phase": "main",
+    "desc": "Target-set change invalidates EXISTING legacy sessions (HTTP 404 session not found) instead of sending notifications/tools/list_changed; reloads that keep the target set do not",
+    "result": "PASS",
+    "expected": "stale session 404, no list_changed",
+    "observed": {
+      "notificationsBefore": 2,
+      "notificationsAfter": 2,
+      "staleStatus": 404
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:17.668Z"
+  },
+  {
+    "gate": "SESS-5",
+    "phase": "main",
+    "desc": "Official TS SDK client (v1.32.2) re-initializes transparently after the 404 (MCP spec: client MUST start a new session)",
+    "result": "FAIL",
+    "expected": "transparent re-initialize",
+    "observed": {
+      "afterInvalidation": "error: Streamable HTTP error: Error POSTing to endpoint: session not found"
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:49:17.671Z"
+  },
+  {
+    "gate": "SESS-6",
+    "phase": "main",
+    "desc": "MITIGATION statefulMode=stateless: no gateway session id; a legacy SDK client keeps working across target-set changes; cost = per-call upstream initialize/initialized/DELETE; does NOT fix multi-endpoint stateful upstreams",
+    "result": "PASS",
+    "expected": "no session id, list works after a target-set change",
+    "observed": {
+      "sessionId": null,
+      "toolsBefore": 50,
+      "toolsAfterTargetRemoval": 42,
+      "multiEndpointErrors": 8,
+      "upstreamRequestsForOneToolCall": [
+        "POST:initialize",
+        "POST:notifications/initialized",
+        "POST:tools/call",
+        "DELETE:"
+      ],
+      "eHits": {
+        "e1": 24,
+        "e2": 24
+      }
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:50:00.772Z"
+  },
+  {
+    "gate": "SESS-KEY",
+    "phase": "shell",
+    "desc": "With SESSION_KEY set, Mcp-Session-Id is opaque (not decodable JSON exposing upstream session IDs)",
+    "result": "PASS",
+    "expected": "opaque",
+    "observed": {
+      "sessionIdPrefix": "jeT2mB0EmH0WrZkfJfs7HmFT"
+    },
+    "ts": "2026-12-16T21:50:24Z"
+  },
+  {
+    "gate": "TIME-1",
+    "phase": "main",
+    "desc": "Per-target timeout (a: policies.http.requestTimeout=5s) bounds a 9s streamed (SSE) tool call; a concurrent call to b on the SAME session is not blocked",
+    "result": "FAIL",
+    "expected": "slow call fails ≈5s, fast call <1.5s",
+    "observed": {
+      "slowMs": 9013,
+      "slowStatus": 200,
+      "slowError": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":51,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"slept 9000ms on a\"}]}}\n\n",
+      "fastMs": 5,
+      "totalMs": 9013
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:58.614Z"
+  },
+  {
+    "gate": "TIME-2",
+    "phase": "admin",
+    "desc": "Route timeout.responseIdleTimeout=4s bounds a 9s streamed tool call — by dropping the HTTP stream (no JSON-RPC error), the upstream handler is not cancelled",
+    "result": "PASS",
+    "expected": "call ends ≈4s",
+    "observed": {
+      "slow": {
+        "thrown": "UND_ERR_SOCKET",
+        "ms": 4009
+      },
+      "fastMs": 5,
+      "upstreamCancelled": false,
+      "upstreamRanToCompletion": true
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:51:04.850Z"
+  },
+  {
+    "gate": "UPAUTH-1",
+    "phase": "main",
+    "desc": "Target A bearer credential loaded from a scoped FILE (backendAuth.key.file); upstream A sees exactly that credential; raw value absent from config",
+    "result": "PASS",
+    "expected": "authorization == hash(Bearer <file>), 0 auth rejects, token not in config",
+    "observed": {
+      "upstreamSawAuthorization": "sha256:37a9584b5ea3",
+      "expected": "sha256:37a9584b5ea3",
+      "authRejectsAtA": 0,
+      "tokenInConfig": false
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:27.412Z"
+  },
+  {
+    "gate": "UPAUTH-2a",
+    "phase": "main",
+    "desc": "DEFAULT behaviour (target f, no header policy): client Authorization/Cookie/Authentik headers are NOT stripped before upstream dispatch",
+    "result": "FAIL",
+    "expected": "no client credentials reach upstream",
+    "observed": {
+      "leakedToF": [
+        "authorization",
+        "cookie",
+        "x-authentik-username",
+        "x-forwarded-for"
+      ],
+      "clientAuthHashMatches": true
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:27.436Z"
+  },
+  {
+    "gate": "UPAUTH-2b",
+    "phase": "main",
+    "desc": "MITIGATION (target b: policies.requestHeaderModifier.remove): client credentials/identity headers stripped; x-api-key consumed by apiKey policy",
+    "result": "PASS",
+    "expected": "none of authorization/cookie/x-authentik-*/x-forwarded-for/x-api-key at upstream",
+    "observed": {
+      "leakedToB": []
+    },
+    "evidence": {},
+    "ts": "2026-12-16T21:48:27.437Z"
+  }
+]

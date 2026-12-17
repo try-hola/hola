@@ -1,0 +1,28 @@
+# Traefik dynamic config for the combined PoC (same shape as poc/auth/config/traefik/dynamic.yml,
+# renamed upstreams). The MCP route carries no forward-auth middleware.
+tls:
+  certificates:
+    - certFile: /tls/leaf.pem
+      keyFile: /tls/leaf.key
+  stores:
+    default:
+      defaultCertificate: { certFile: /tls/leaf.pem, keyFile: /tls/leaf.key }
+http:
+  routers:
+    authentik:
+      rule: Host(`auth.mcp01.test`)
+      entryPoints: [websecure]
+      service: authentik
+      tls: {}
+    mcp:
+      rule: Host(`mcp.mcp01.test`)
+      entryPoints: [websecure]
+      service: mcp-gateway
+      tls: {}
+  services:
+    authentik:
+      loadBalancer:
+        servers: [{ url: "http://mcp01-cmb-ak-server:9000" }]
+    mcp-gateway:
+      loadBalancer:
+        servers: [{ url: "http://mcp01-cmb-agw:3000" }]

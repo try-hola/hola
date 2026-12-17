@@ -1,0 +1,198 @@
+# agentgateway v1.8.1 config for the MCP Gateway 01 AUTH PoC (test harness only).
+# Rendered by scripts/render-config.mjs into .run/agw/config.yaml; the dollar-brace placeholders are
+# filled from .run/state.json at runtime. No secret appears in this file: API keys are
+# referenced by SHA-256 verifier only (keyHash), never by raw value.
+#
+# Routes (all behind Traefik at https://mcp.mcp01.test, TLS terminated by Traefik):
+#   /mcp        NATIVE  — OAuth (mcpAuthentication) + X-API-Key (apiKey) split by header,
+#                         route-level access-token guard, per-profile mcpAuthorization.
+#   /mcp-naive  NATIVE  — mcpAuthentication + mcpAuthorization only (no access-token guard):
+#                         shows the ID-token / upstream-contact gap.
+#   /mcp-shadow NATIVE  — NEGATIVE CONTROL: mcpAuthentication(strict) + jwtAuth(optional) on one
+#                         route; reproduces jwtAuth silently replacing mcpAuthentication.
+#   /mcp-g      NATIVE  — global-issuer pair: same `iss`, audience is the only separator.
+#   /mcp-ak     NATIVE  — agentgateway's `provider: authentik` + `clientId` mode (observed for
+#                         its metadata rewriting / gateway-hosted registration endpoint).
+#   /mcp-a      ADAPTER — Hola-private ext_authz adapter (OAuth + revocable tokens + introspection).
+config:
+  # Admin/stats stay loopback-only inside the container (spec 002: admin never public).
+  # Explicit IPv4 binds: the default dual-stack bind fails in an IPv6-less container.
+  adminAddr: 127.0.0.1:15000
+  statsAddr: 127.0.0.1:15020
+  readinessAddr: 0.0.0.0:15021
+binds:
+- port: 3000
+  listeners:
+  - routes:
+    # ---------------------------------------------------------------- NATIVE: X-API-Key
+    # A request that carries X-API-Key is routed ONLY here: an invalid key is a 401 and never
+    # falls through to OAuth validation (spec 002 PoC gate 11).
+    - name: mcp-apikey
+      matches:
+      - path: { exact: /mcp }
+        headers:
+        - name: x-api-key
+          value: { regex: ".+" }
+      policies:
+        apiKey:
+          mode: strict
+          location: { header: { name: x-api-key } }
+          keys: ${API_KEYS}
+        authorization:
+          rules:
+          # Ambiguous credentials (both an API key and a bearer) are refused outright.
+          - require: '!("authorization" in request.headers)'
+        mcpAuthorization:
+          rules:
+          - allow: 'apiKey.profile == "admin"'
+          - allow: 'apiKey.profile == "readonly" && mcp.tool.name == "whoami"'
+        requestHeaderModifier: { remove: [cookie, authorization, x-api-key] }
+      backends: &upstream
+      - mcp:
+          targets:
+          - name: fixture
+            mcp: { host: "http://mcp01-auth-upstream:8080/mcp" }
+
+    # ---------------------------------------------------------------- NATIVE: OAuth
+    - name: mcp-oauth
+      matches:
+      - path: { exact: /mcp }
+      - path: { exact: /.well-known/oauth-protected-resource/mcp }
+      policies:
+        # NB: do NOT add a route-level `jwtAuth` here. agentgateway v1.8.1 stores
+        # mcpAuthentication as the route's single JwtAuth policy, and a `jwtAuth` on the same
+        # route silently REPLACES it (types/local.rs: both push TrafficPolicy::JwtAuth) — with
+        # jwtAuth `optional` that made /mcp anonymous in this PoC (reproduced by gate GW9 on /mcp-shadow).
+        # mcpAuthentication runs before route `authorization`, so `jwt` is populated here.
+        authorization:
+          rules:
+          # Authentik ID and access tokens share iss/aud/alg/typ; only the access token
+          # carries `scope` (id_token.py to_access_token). Require it, with the MCP scope.
+          # (mcpAuthentication has already stripped the Authorization header by now, so the
+          # rule keys on the verified claims; RFC 9728 metadata paths stay public.)
+          - require: 'request.path.startsWith("/.well-known/oauth-protected-resource") || (has(jwt.scope) && jwt.scope.split(" ").exists(s, s == "hola:mcp"))'
+        mcpAuthentication:
+          mode: strict
+          issuer: ${MCP_ISSUER}
+          audiences: ["${MCP_RESOURCE}"]
+          jwks: { url: "${MCP_JWKS_INTERNAL}" }
+          resourceMetadata:
+            resource: ${MCP_RESOURCE}
+            authorizationServers: ["${MCP_ISSUER}"]
+            scopesSupported: [openid, profile, email, "hola:mcp"]
+            bearerMethodsSupported: [header]
+        mcpAuthorization:
+          rules:
+          - allow: 'jwt.hola_mcp_profile == "admin"'
+          - allow: 'jwt.hola_mcp_profile == "readonly" && mcp.tool.name == "whoami"'
+        requestHeaderModifier: { remove: [cookie, authorization, x-api-key] }
+      backends: *upstream
+
+    # ---------------------------------------------------------------- NEGATIVE CONTROL: shadowing
+    # Deliberately WRONG, kept to reproduce gate GW9: both policies compile to the route's single
+    # TrafficPolicy::JwtAuth (types/local.rs:5999-6006 and 6037-6043); the later jwtAuth (optional)
+    # wins, so mcpAuthentication's strict mode and its 401 challenge silently disappear.
+    - name: mcp-shadow
+      matches:
+      - path: { exact: /mcp-shadow }
+      policies:
+        mcpAuthentication:
+          mode: strict
+          issuer: ${MCP_ISSUER}
+          audiences: ["${MCP_RESOURCE}"]
+          jwks: { url: "${MCP_JWKS_INTERNAL}" }
+          resourceMetadata:
+            resource: ${MCP_ORIGIN}/mcp-shadow
+            authorizationServers: ["${MCP_ISSUER}"]
+        jwtAuth:
+          mode: optional
+          issuer: ${MCP_ISSUER}
+          audiences: ["${MCP_RESOURCE}"]
+          jwks: { url: "${MCP_JWKS_INTERNAL}" }
+        requestHeaderModifier: { remove: [cookie, authorization, x-api-key] }
+      backends: *upstream
+
+    # ---------------------------------------------------------------- NATIVE: naive OAuth
+    - name: mcp-naive
+      matches:
+      - path: { exact: /mcp-naive }
+      - path: { exact: /.well-known/oauth-protected-resource/mcp-naive }
+      policies:
+        mcpAuthentication:
+          mode: strict
+          issuer: ${MCP_ISSUER}
+          audiences: ["${MCP_RESOURCE}"]
+          jwks: { url: "${MCP_JWKS_INTERNAL}" }
+          resourceMetadata:
+            resource: ${MCP_ORIGIN}/mcp-naive
+            authorizationServers: ["${MCP_ISSUER}"]
+        mcpAuthorization:
+          rules:
+          - allow: 'jwt.hola_mcp_profile == "admin"'
+        requestHeaderModifier: { remove: [cookie, authorization, x-api-key] }
+      backends: *upstream
+
+    # ---------------------------------------------------------------- NATIVE: global issuer
+    - name: mcp-global
+      matches:
+      - path: { exact: /mcp-g }
+      - path: { exact: /.well-known/oauth-protected-resource/mcp-g }
+      policies:
+        mcpAuthentication:
+          mode: strict
+          issuer: ${GLOBAL_ISSUER}
+          audiences: ["${GLOBAL_MCP_CLIENT_ID}"]
+          jwks: { url: "${GLOBAL_JWKS_INTERNAL}" }
+          resourceMetadata:
+            resource: ${MCP_ORIGIN}/mcp-g
+            authorizationServers: ["${GLOBAL_ISSUER}"]
+        requestHeaderModifier: { remove: [cookie, authorization, x-api-key] }
+      backends: *upstream
+
+    # ---------------------------------------------------------------- NATIVE: provider mode
+    - name: mcp-ak-provider
+      matches:
+      - path: { pathPrefix: /mcp-ak }
+      - path: { pathPrefix: /.well-known/oauth-protected-resource/mcp-ak }
+      - path: { pathPrefix: /.well-known/oauth-authorization-server/mcp-ak }
+      policies:
+        mcpAuthentication:
+          mode: strict
+          issuer: ${PLAIN_MCP_ISSUER}
+          audiences: ["${PLAIN_MCP_CLIENT_ID}"]
+          provider: { authentik: {} }
+          clientId: ${PLAIN_MCP_CLIENT_ID}
+          resourceMetadata:
+            resource: ${MCP_ORIGIN}/mcp-ak
+        requestHeaderModifier: { remove: [cookie, authorization, x-api-key] }
+      backends: *upstream
+
+    # ---------------------------------------------------------------- ADAPTER (ext_authz)
+    - name: mcp-adapter-prm
+      matches:
+      - path: { exact: /.well-known/oauth-protected-resource/mcp-a }
+      policies:
+        directResponse:
+          status: 200
+          headers: { content-type: '"application/json"', cache-control: '"no-store"' }
+          body: '${ADAPTER_PRM_JSON}'
+    - name: mcp-adapter
+      matches:
+      - path: { exact: /mcp-a }
+      policies:
+        extAuthz:
+          host: mcp01-auth-adapter:9001
+          protocol:
+            http:
+              path: '"/check"'
+              metadata:
+                profile: 'json(response.body).profile'
+                principal: 'json(response.body).principal'
+          includeRequestHeaders: [authorization, x-api-key, mcp-session-id]
+          failureMode: { denyWithStatus: 503 }
+        mcpAuthorization:
+          rules:
+          - allow: 'extauthz.profile == "admin"'
+          - allow: 'extauthz.profile == "readonly" && mcp.tool.name == "whoami"'
+        requestHeaderModifier: { remove: [cookie, authorization, x-api-key] }
+      backends: *upstream

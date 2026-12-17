@@ -1,0 +1,11 @@
+{
+  "name": "mcp01-auth-poc-client",
+  "private": true,
+  "type": "module",
+  "description": "MCP Gateway 01 auth PoC: MCP SDK client, Authentik login automation, fixture upstream and auth adapter. Test harness only.",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "undici": "7.30.5",
+    "jose": "6.3.1"
+  }
+}
