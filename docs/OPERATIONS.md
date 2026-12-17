@@ -516,8 +516,10 @@ OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
 - **Re-attachment.** Attachments are re-checked every 60 s
   (`HOLA_PLATFORM_ATTACH_INTERVAL_MS`; `0` disables the periodic pass), so a recreated
   Traefik is re-attached without restarting apps. A refused attachment (another
-  project's container, or a container named like a platform service, on the app's
-  network) is logged on the deployment.
+  project's container on the app's network, or a container there that answers to a
+  platform name, a dotted name or another deployment's routing name) is logged on the
+  deployment, and the app is not routed until it is resolved. A pass that cannot
+  read the names on the network refuses too.
 - **Package authors.** A compose may not declare an `external` network, a network
   `name:`, or a `network_mode` other than `none` or `service:<sibling>` (a bare
   network name — `hola`, `hola-identity`, another app's `app-<id>`, `bridge` —

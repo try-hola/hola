@@ -208,6 +208,15 @@ export interface DockerService {
    */
   containersOnNetwork(name: string): Promise<NetworkContainer[]>;
   /**
+   * Every container, in ANY state, on the network, with the DNS names Docker
+   * records for it THERE (`NetworkEndpoint`): what a platform container
+   * attached to the network can resolve to it. A container removed between
+   * the listing and the inspect is gone and is left out. THROWS when Docker
+   * cannot be asked or an inspect fails for any other reason: a name that
+   * could not be read is not a name that is absent.
+   */
+  networkEndpoints(name: string): Promise<NetworkEndpoint[]>;
+  /**
    * Attach an EXISTING container (a platform service: Traefik, the API server)
    * to a network (spec 012). Idempotent: an already-attached container is a
    * success. Never throws; `success: false` carries Docker's output.
@@ -374,6 +383,51 @@ export interface NetworkContainer {
   /** `com.docker.compose.service`. */
   service: string;
   state: string;
+}
+
+/**
+ * Every DNS name a container answers to on ONE network, as Docker itself
+ * records it (`docker inspect`): its `hostname`/`domainname`, its endpoint
+ * `Aliases` and its endpoint `DNSNames` on that network. Docker writes
+ * `DNSNames` for a stopped container too, so a container that is not running
+ * still names what it will answer to when it starts.
+ */
+export interface NetworkEndpoint extends NetworkContainer {
+  /** `Config.Hostname` (Docker's default is the short container id). */
+  hostname: string;
+  /** `Config.Domainname`, empty when unset. */
+  domainname: string;
+  /** `NetworkSettings.Networks[<network>].Aliases`. */
+  aliases: string[];
+  /** `NetworkSettings.Networks[<network>].DNSNames` (Docker 25+). */
+  dnsNames: string[];
+}
+
+/** One `docker inspect` record reduced to what `networkEndpoints` reports. */
+export function endpointFromInspect(raw: unknown, network: string): NetworkEndpoint | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as {
+    Id?: unknown;
+    Name?: unknown;
+    State?: { Status?: unknown };
+    Config?: { Hostname?: unknown; Domainname?: unknown; Labels?: Record<string, unknown> | null };
+    NetworkSettings?: { Networks?: Record<string, { Aliases?: unknown; DNSNames?: unknown } | null> | null };
+  };
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const labels = r.Config?.Labels ?? {};
+  const ep = r.NetworkSettings?.Networks?.[network] ?? undefined;
+  return {
+    id: str(r.Id),
+    name: str(r.Name).replace(/^\//, ''),
+    project: str(labels['com.docker.compose.project']),
+    service: str(labels['com.docker.compose.service']),
+    state: str(r.State?.Status),
+    hostname: str(r.Config?.Hostname),
+    domainname: str(r.Config?.Domainname),
+    aliases: strings(ep?.Aliases),
+    dnsNames: strings(ep?.DNSNames),
+  };
 }
 
 export class RealDockerService implements DockerService, HealthCheckable {
@@ -847,6 +901,31 @@ export class RealDockerService implements DockerService, HealthCheckable {
       });
   }
 
+  async networkEndpoints(name: string): Promise<NetworkEndpoint[]> {
+    const ids = (await this.containersOnNetwork(name)).map((c) => c.id).filter(Boolean);
+    if (ids.length === 0) return [];
+    let stdout: string;
+    try {
+      ({ stdout } = await execFileAsync('docker', ['inspect', '--type', 'container', '--format', '{{json .}}', ...ids], { timeout: 30000, env: appComposeEnv({}), maxBuffer: 16 * 1024 * 1024 }));
+    } catch (error) {
+      // `docker inspect a b` exits non-zero when ANY id is gone, and still
+      // prints the others. Only "no such object" is tolerated, and only for
+      // the ids it names: everything else is a failure to read, never an
+      // empty answer.
+      const e = error as { stdout?: string; stderr?: string };
+      const problems = (e.stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+      if (problems.length === 0 || !problems.every((l) => /no such (object|container)/i.test(l))) throw error;
+      stdout = e.stdout ?? '';
+    }
+    const out: NetworkEndpoint[] = [];
+    for (const line of stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+      const ep = endpointFromInspect(JSON.parse(line), name);
+      if (!ep) throw new Error(`docker inspect returned an unreadable record for a container on ${name}`);
+      out.push(ep);
+    }
+    return out;
+  }
+
   async connectNetwork(network: string, container: string, aliases: string[] = []): Promise<{ success: boolean; output: string }> {
     try {
       const args = ['network', 'connect', ...aliases.flatMap((a) => ['--alias', a]), network, container];
@@ -1211,10 +1290,16 @@ export class MockDockerService implements DockerService {
    * containers (plan.md's "Known trap", Constitution IV).
    */
   readonly composeUpCalls: Array<{ projectName: string; services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean }> = [];
-  /** Networks that exist, and the containers referencing them, for the network-migration paths. */
-  readonly existingNetworks = new Map<string, NetworkContainer[]>();
+  /**
+   * Networks that exist, and the containers referencing them, for the
+   * network-migration paths. An entry may also carry the DNS names Docker
+   * records for it on that network (`networkEndpoints`).
+   */
+  readonly existingNetworks = new Map<string, Array<NetworkContainer & Partial<Pick<NetworkEndpoint, 'hostname' | 'domainname' | 'aliases' | 'dnsNames'>>>>();
   /** Make `networkExists` / `containersOnNetwork` fail, as when the daemon cannot be asked. */
   failNetworkChecks = false;
+  /** Make only `networkEndpoints` fail (the listing still answers). */
+  failEndpointInspect = false;
   /**
    * Platform-container network attachments (spec 012): container → networks.
    * A container absent from the map does not exist (`containerNetworks` → null).
@@ -1408,6 +1493,31 @@ export class MockDockerService implements DockerService {
   async containersOnNetwork(name: string): Promise<NetworkContainer[]> {
     if (this.failNetworkChecks) throw new Error('[mock] docker unavailable');
     return this.existingNetworks.get(name) ?? [];
+  }
+
+  /**
+   * The `existingNetworks` entries with their DNS names. An entry that does
+   * not set them gets what Docker gives a Compose container: its name and its
+   * service as aliases, those plus the short id as DNS names, and the short id
+   * as hostname.
+   */
+  async networkEndpoints(name: string): Promise<NetworkEndpoint[]> {
+    if (this.failNetworkChecks || this.failEndpointInspect) throw new Error('[mock] docker unavailable');
+    return (this.existingNetworks.get(name) ?? []).map((c) => {
+      const shortId = c.id.slice(0, 12);
+      const aliases = c.aliases ?? [c.name, c.service].filter(Boolean);
+      return {
+        id: c.id,
+        name: c.name,
+        project: c.project,
+        service: c.service,
+        state: c.state,
+        hostname: c.hostname ?? shortId,
+        domainname: c.domainname ?? '',
+        aliases,
+        dnsNames: c.dnsNames ?? [...aliases, shortId, ...(c.hostname ? [c.hostname] : [])],
+      };
+    });
   }
 
   async connectNetwork(network: string, container: string, aliases: string[] = []): Promise<{ success: boolean; output: string }> {

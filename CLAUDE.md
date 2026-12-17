@@ -94,10 +94,19 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   or another deployment's id, and for names that would take over, or be taken
   over by, an installed app's while that app is still `exposed` (legacy network,
   or a network Hola does not rename; otherwise only a warning)
-  (`HOLA_NETWORK_NAME_COLLISION`, 409); restart, promote
-  and rollback only log and write to the job log, so a running app is never
-  failed by it. The validator reserves the platform aliases (service name,
-  `container_name`, `networks.*.aliases`) and the network name `hola`.
+  (`HOLA_NETWORK_NAME_COLLISION`, 409); promote and rollback refuse (same 409,
+  at request time, both isolation modes) only a platform name, another
+  deployment's id, or a name the validator's DNS rules refuse; restart only logs
+  and writes to the job log, so a running app is never failed by it. The
+  validator reserves the platform aliases and the `hola-`/`authentik-` prefixes
+  in every DNS name a service declares (service name, `container_name`,
+  `hostname`, `networks.*.aliases`), refuses dotted and deployment-id-shaped
+  names, allows `hostname` only equal to the service name, refuses
+  `domainname`, and reserves the network name `hola`. `hostname` counts as an
+  own name in `holaNetworkNames`. The attachment reconciler judges the names
+  Docker records on the app network (`DockerService.networkEndpoints`: hostname,
+  aliases, DNSNames), not the compose, and refuses (detaching) on a platform,
+  dotted or routing name, or when it cannot read them.
 - **Deploy lifecycle is async.** `createFromDraft`/`promote`/`rollback` enqueue a
   job; the actual `docker compose up` runs later in `RealDeploymentService.runLifecycleJob`.
   Per-deploy work (auth provisioning, env injection) belongs there, not at create time.

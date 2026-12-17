@@ -165,11 +165,11 @@ import type { EventBus } from './event-bus';
 import type { RoutingService } from './routing';
 import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
-import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN } from '@hola/shared/compose-validate';
+import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN, validateComposeDocument } from '@hola/shared/compose-validate';
 import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
 import { attachToHolaNetwork, attachContractServicesToHolaNetwork, attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, injectEnvironment, isolateProjectNetworks, projectNetworkName, servicesOnHolaByOwnDeclaration } from './compose-network';
 import { DEFAULT_INTERNAL_API_URL, PlatformAttachmentReconciler, attachIntervalMs, desiredAttachments, platformContainers, resolveIsolationMode, type ReconcileTarget } from './platform-attachments';
-import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
+import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, releaseRefusals, type AliasCollision, type HolaNetworkNameOptions, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
 import { APP_REGISTRY_CAPABILITY, REGISTRY_FILENAME, buildRegistry, type RegistryApp } from './app-registry';
@@ -491,6 +491,47 @@ function appEnvOf(manifest: FinalizedManifest | undefined): Record<string, strin
   for (const e of manifest?.appEnv ?? []) out[e.key] = e.value ?? '';
   return out;
 }
+
+/** Validator codes for a DNS name an app may not hold (see `appDnsNameProblem`). */
+const DNS_NAME_ISSUE_CODES: ReadonlySet<string> = new Set(['RESERVED_SERVICE_NAME', 'DNS_NAME_NOT_ALLOWED', 'HOSTNAME_NOT_ALLOWED', 'DOMAINNAME_NOT_ALLOWED']);
+
+/** 409 `HOLA_NETWORK_NAME_COLLISION` for refused name collisions, naming the first. */
+function nameCollisionError(lead: string, subject: string, refused: AliasCollision[]): ConflictError {
+  const first = refused[0];
+  const message =
+    `${lead}: ${describeAliasCollision(first, subject)} ` +
+    (first.with.type === 'platform'
+      ? `Rename the service in the package; '${first.name}' is reserved for the platform.`
+      : `Uninstall '${first.with.name}' or use a package that names its services differently.`);
+  return new ConflictError(message, {
+    code: 'HOLA_NETWORK_NAME_COLLISION',
+    collisions: refused.map((c) => ({
+      name: c.name,
+      kind: c.kind,
+      with: c.with.type === 'platform' ? { type: 'platform' } : { type: 'deployment', id: c.with.id, name: c.with.name },
+    })),
+  });
+}
+
+/**
+ * Refuse a compose whose DNS names break the validator's name rules (a
+ * platform name, a dotted name, a routing-shaped name, a `hostname` other
+ * than the service name, a `domainname`), with the same 409 code as a
+ * collision. Other validator findings are not this check's to judge.
+ */
+function assertComposeDnsNames(compose: string, lead: string): void {
+  const issues = validateComposeDocument(compose).filter((i) => i.severity === 'error' && DNS_NAME_ISSUE_CODES.has(i.code));
+  if (issues.length === 0) return;
+  throw new ConflictError(`${lead}: ${issues[0].message}`, {
+    code: 'HOLA_NETWORK_NAME_COLLISION',
+    issues: issues.map((i) => ({ code: i.code, path: i.path, message: i.message })),
+  });
+}
+
+/** The release whose DNS names are judged: finalized artifacts in hand, or a staged release. */
+type ReleaseNamesSource =
+  | { kind: 'artifacts'; compose: string | undefined; manifest: FinalizedManifest | undefined }
+  | { kind: 'staged'; releaseId: string };
 
 /**
  * Build a human-readable, collision-safe deployment id: the app slug plus a
@@ -1591,6 +1632,18 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     void appId;
   }
 
+  /**
+   * Refuse a release an installed deployment is about to run (a promote's new
+   * release, or a rollback's target) when its compose holds a DNS name a
+   * platform container could resolve to it: a platform name, a dotted name,
+   * or another deployment's routing name. Default no-op, like
+   * `assertHolaNetworkNamesAvailable`; the real service reads the release.
+   */
+  protected async assertReleaseDnsNamesAllowed(deploymentId: string, release: ReleaseNamesSource): Promise<void> {
+    void deploymentId;
+    void release;
+  }
+
   /** Public URL the app is reachable at; the real service derives it from routing. */
   protected appUrl(deploymentId: string, app: string, subdomain: string): string | undefined {
     void deploymentId;
@@ -2367,6 +2420,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     this.assertAuthProvisionable(artifacts?.manifest.auth, app);
     // Platform floor (spec 015): refuse before the snapshot or anything moves.
     assertPlatformCompat(artifacts?.manifest.minHolaVersion, { appId: app, version });
+    // A DNS name a platform container would resolve to this app: refused
+    // before anything is staged, in both isolation modes.
+    await this.assertReleaseDnsNamesAllowed(deploymentId, { kind: 'artifacts', compose: artifacts?.composeOverride, manifest: artifacts?.manifest });
 
     // Grant delta (spec 012, US3, #531): what this upgrade carries, adds and
     // drops. An added grant must be answered — consented or declined — before
@@ -3237,6 +3293,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       throw new NotFoundError(`Target release not found: ${targetReleaseId}`);
     }
 
+    // The target may predate the current DNS-name rules (it was validated when
+    // it was installed), so it is judged again before anything moves.
+    await this.assertReleaseDnsNamesAllowed(deploymentId, { kind: 'staged', releaseId: targetReleaseId });
+
     // One-way upgrade boundary (#584). An image-only rollback across an upgrade
     // whose packager declared it migrates data (`preUpgradeBackup: "required"`
     // or `breaking: true`) boots the older image against data it cannot read —
@@ -3535,7 +3595,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       },
       platformContainers(),
     );
-    return { deploymentId, projectName, network, attachments };
+    // Every other deployment's routing name, stopped ones included: a stopped
+    // app can be started, and its id is still the name Traefik routes it by.
+    const foreignRoutingNames = [...this.deployments.keys()].filter((id) => id !== deploymentId);
+    return { deploymentId, projectName, network, attachments, foreignRoutingNames };
   }
 
   /** Attach (or detach) platform services for one deployment after its containers are up. Never throws. */
@@ -3846,12 +3909,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
 
     // Names this deployment now answers to on `hola` against everyone else's
-    // (#622). Log-only: a collision that already exists must not stop an
-    // installed app from restarting, upgrading or rolling back.
-    // Under `enforce` (spec 012) the app is not on `hola` at all, so nothing can collide there.
-    if (this.isolation.mode === 'legacy') {
-      await this.warnHolaNameCollisions(deployment, raw, ingressService, Object.keys(contractEnv).length > 0, jobLog);
-    }
+    // (#622). Log-only here: promote and rollback refuse a platform or routing
+    // name at request time, and the attachment reconciler refuses to join a
+    // platform container to a network where one is live, so a restart is not
+    // where it is decided.
+    // Under `enforce` (spec 012) the app is not on `hola` at all, so only those
+    // two kinds still matter: the platform containers attached to its own
+    // network resolve them there.
+    await this.warnHolaNameCollisions(deployment, raw, ingressService, Object.keys(contractEnv).length > 0, jobLog, this.isolation.mode === 'enforce');
 
     // Resolve the per-app data root: apps declare persistent storage under the
     // `${HOLA_APP_DATA}` token (enforced by the compose validator), which we
@@ -9807,6 +9872,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     ingressService: string,
     isProvider: boolean,
     jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    platformAndRoutingOnly = false,
   ): Promise<void> {
     try {
       const names = holaNetworkNames(rawCompose, {
@@ -9815,9 +9881,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         providerAttached: isProvider,
         skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
         routingAlias: deployment.id,
-        onLegacyNetwork: (await this.planLegacyMove(deployment.id)).migrating,
+        onLegacyNetwork: platformAndRoutingOnly ? false : (await this.planLegacyMove(deployment.id)).migrating,
       });
-      for (const c of findHolaAliasCollisions(names, await this.otherHolaNames(deployment.id))) {
+      const collisions = findHolaAliasCollisions(names, await this.otherHolaNames(deployment.id, !platformAndRoutingOnly));
+      for (const c of platformAndRoutingOnly ? releaseRefusals(collisions) : collisions) {
         const message = describeAliasCollision(c, `'${deployment.name}' (deployment ${deployment.id})`);
         this.logger.warn(message, { deploymentId: deployment.id, name: c.name, kind: c.kind, severity: c.severity });
         // Also into the job's own log, where the operator watching the
@@ -9838,7 +9905,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * record that predates staging): an unreadable neighbour is never grounds to
    * refuse an install.
    */
-  private async holaNamesOf(deployment: EnhancedDeploymentDetail): Promise<HolaNetworkNames | undefined> {
+  private async holaNamesOf(deployment: EnhancedDeploymentDetail, withExposure = true): Promise<HolaNetworkNames | undefined> {
     const releaseId = deployment.currentReleaseId;
     if (!releaseId) return undefined;
     const path = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
@@ -9855,7 +9922,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         providerAttached: brokered,
         skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
         routingAlias: deployment.id,
-        onLegacyNetwork: (await this.planLegacyMove(deployment.id)).migrating,
+        // Exposure only grades the shared-network kinds; `releaseRefusals`
+        // does not read it, so those callers skip asking Docker.
+        onLegacyNetwork: withExposure ? (await this.planLegacyMove(deployment.id)).migrating : false,
       });
     } catch (err) {
       this.logger.warn('Cannot read the names this deployment puts on the hola network', {
@@ -9867,11 +9936,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /** Every live deployment other than `exceptId`, with the names it puts on `hola`. */
-  private async otherHolaNames(exceptId?: string): Promise<OtherDeploymentNames[]> {
+  private async otherHolaNames(exceptId?: string, withExposure = true): Promise<OtherDeploymentNames[]> {
     const others: OtherDeploymentNames[] = [];
     for (const d of this.deployments.values()) {
       if (d.id === exceptId) continue;
-      const names = await this.holaNamesOf(d);
+      const names = await this.holaNamesOf(d, withExposure);
       if (names) others.push({ id: d.id, name: d.name, names });
     }
     return others;
@@ -9906,21 +9975,54 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       this.logger.warn(describeAliasCollision(c, `'${appId}'`), { appId, name: c.name, kind: c.kind });
     }
     const refused = collisions.filter((x) => x.severity === 'refuse');
-    if (refused.length === 0) return;
-    const first = refused[0];
-    const message =
-      `'${appId}' cannot be installed: ${describeAliasCollision(first, `'${appId}'`)} ` +
-      (first.with.type === 'platform'
-        ? `Rename the service in the package; '${first.name}' is reserved for the platform.`
-        : `Uninstall '${first.with.name}' or use a package that names its services differently.`);
-    throw new ConflictError(message, {
-      code: 'HOLA_NETWORK_NAME_COLLISION',
-      collisions: refused.map((c) => ({
-        name: c.name,
-        kind: c.kind,
-        with: c.with.type === 'platform' ? { type: 'platform' } : { type: 'deployment', id: c.with.id, name: c.with.name },
-      })),
-    });
+    if (refused.length > 0) throw nameCollisionError(`'${appId}' cannot be installed`, `'${appId}'`, refused);
+    // The draft was validated at finalize; the DNS-name rules are re-applied
+    // here so an install never depends on that having happened.
+    assertComposeDnsNames(compose, `'${appId}' cannot be installed`);
+  }
+
+  /**
+   * A promote's new release, or a rollback's target, judged against the
+   * platform and every other deployment, in both isolation modes: under
+   * `enforce` platform containers join this app's network, so a platform name
+   * or another deployment's routing name would make name resolution there
+   * ambiguous. Refused at request time, before anything
+   * is staged or moved. A staged release that has no compose file is left to
+   * the deploy job, which refuses it; an unreadable one throws.
+   */
+  protected override async assertReleaseDnsNamesAllowed(deploymentId: string, release: ReleaseNamesSource): Promise<void> {
+    const deployment = this.requireDeployment(deploymentId);
+    let compose: string | undefined;
+    let manifest: FinalizedManifest | undefined;
+    if (release.kind === 'artifacts') {
+      compose = release.compose;
+      manifest = release.manifest;
+    } else {
+      const path = `deployments/${deploymentId}/releases/${release.releaseId}/compose-override.yml`;
+      if (!(await this.storageService.fileExists(path))) return;
+      compose = await this.storageService.readFileAsString(path);
+      manifest = await this.readReleaseManifest(deploymentId, release.releaseId);
+    }
+    if (!compose) return;
+    const subject = `'${deployment.name}' (deployment ${deploymentId})`;
+    const opts: HolaNetworkNameOptions = {
+      ingressService: manifest?.ingressService ?? deployment.app,
+      ingressAttached: hasTraefikRoute(deployment.tailscaleIngress),
+      providerAttached: (manifest?.provides ?? []).some((ref) => parseContractRef(ref)?.shape === 'brokered'),
+      skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+      routingAlias: deploymentId,
+    };
+    let names: HolaNetworkNames | undefined;
+    try {
+      names = holaNetworkNames(compose, opts);
+    } catch {
+      names = undefined; // unparseable: the validator below and the deploy job refuse it
+    }
+    if (names) {
+      const refused = releaseRefusals(findHolaAliasCollisions(names, await this.otherHolaNames(deploymentId, false)));
+      if (refused.length > 0) throw nameCollisionError(`${subject} cannot run this release`, subject, refused);
+    }
+    assertComposeDnsNames(compose, `${subject} cannot run this release`);
   }
 
   protected override async onBeforeCreate(deploymentId: string, app: string, subdomain: string): Promise<void> {

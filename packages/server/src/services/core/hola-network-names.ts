@@ -27,7 +27,7 @@
  */
 
 import { parse } from 'yaml';
-import { PLATFORM_HOLA_ALIASES, PLATFORM_HOLA_GENERIC_ALIASES } from '@hola/shared/compose-validate';
+import { PLATFORM_HOLA_ALIASES, PLATFORM_HOLA_GENERIC_ALIASES, normalizeDnsName } from '@hola/shared/compose-validate';
 import { hasUnrenamedNetwork } from './compose-network';
 
 export interface HolaNetworkNames {
@@ -69,16 +69,22 @@ export interface HolaNetworkNameOptions {
 
 const HOLA = 'hola';
 
-const lc = (s: string): string => s.toLowerCase();
+/** Docker's DNS is case-insensitive and answers `name.` for `name`. */
+const lc = (s: string): string => normalizeDnsName(s);
 
 interface RawService {
   container_name?: unknown;
+  hostname?: unknown;
   networks?: unknown;
   [key: string]: unknown;
 }
 
 interface ServiceNames {
-  /** The service name and `container_name`: visible on every network the container joins. */
+  /**
+   * The service name, `container_name` and `hostname`: visible on every
+   * network the container joins (Docker registers a set `hostname` as a DNS
+   * name there too).
+   */
   own: string[];
   /** Aliases declared under `networks.hola`. */
   holaAliases: string[];
@@ -92,6 +98,7 @@ function serviceNames(serviceName: string, service: unknown): ServiceNames {
   const svc = (service ?? {}) as RawService;
   const own = [lc(serviceName)];
   if (typeof svc.container_name === 'string' && svc.container_name.length > 0) own.push(lc(svc.container_name));
+  if ((typeof svc.hostname === 'string' && svc.hostname.length > 0) || typeof svc.hostname === 'number') own.push(lc(String(svc.hostname)));
   const out: ServiceNames = { own, holaAliases: [], otherAliases: [], declaresHola: false };
   const nets = svc.networks;
   if (Array.isArray(nets)) {
@@ -120,7 +127,7 @@ function servicesOf(composeYaml: string): Record<string, unknown> | undefined {
  * into attached and internal. Throws on unparseable YAML, like the helpers.
  *
  * Counts every way a name reaches `hola`: the service name, `container_name`,
- * aliases declared under `networks.hola`, and an explicit `hola` membership
+ * `hostname`, aliases declared under `networks.hola`, and an explicit `hola` membership
  * (which attaches a service the helpers would have left alone). Aliases on any
  * other network are names a sibling can be looked up by, so they are internal.
  */
@@ -264,6 +271,18 @@ export function findHolaAliasCollisions(
     }
   }
   return out;
+}
+
+/**
+ * The collisions that refuse a release on every path that changes which
+ * compose runs (install, promote, rollback), in both isolation modes: a
+ * platform name, or another deployment's routing name. Under `enforce` the
+ * platform containers attached to the app's own network resolve those names
+ * there before their own network; the other kinds concern the shared `hola`
+ * network only and keep their existing install-only refusal.
+ */
+export function releaseRefusals(collisions: AliasCollision[]): AliasCollision[] {
+  return collisions.filter((c) => c.severity === 'refuse' && (c.with.type === 'platform' || c.kind === 'deployment-id'));
 }
 
 /** One sentence per collision, naming the colliding name and the other party. */

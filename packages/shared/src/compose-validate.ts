@@ -96,11 +96,65 @@ export const PLATFORM_HOLA_ALIASES: readonly string[] = [
 ];
 /**
  * Generic platform service names that are ALSO aliases on `hola` (`server`,
- * `web`). They cannot be reserved: they are ordinary names for an app's own
- * services. An app's internal sibling of the same name can be shadowed by the
- * platform's (#622), so the install-time check reports it as a warning.
+ * `web`, `contracts`: the Compose service keys of `hola-server`, `hola-web` and
+ * `hola-contracts`). They cannot be reserved: they are ordinary names for an
+ * app's own services, and no platform container looks them up. An app's
+ * internal sibling of the same name can be shadowed by the platform's (#622),
+ * so the install-time check reports it as a warning.
  */
-export const PLATFORM_HOLA_GENERIC_ALIASES: readonly string[] = ['server', 'web'];
+export const PLATFORM_HOLA_GENERIC_ALIASES: readonly string[] = ['server', 'web', 'contracts'];
+
+/**
+ * Name prefixes reserved for the platform's own containers, so a platform
+ * container added later is already a name no app holds. Every entry of
+ * {@link PLATFORM_HOLA_ALIASES} except `traefik`/`traefik-init` falls under
+ * one; those two are reserved by name.
+ */
+export const RESERVED_DNS_NAME_PREFIXES: readonly string[] = ['hola-', 'authentik-'];
+
+/**
+ * A DNS name as Docker's embedded resolver compares it: case-insensitive, and
+ * a fully qualified form with a trailing dot answers for the bare name.
+ */
+export function normalizeDnsName(name: string): string {
+  return name.trim().toLowerCase().replace(/\.+$/, '');
+}
+
+/**
+ * The deployment-id shapes the platform mints: `<app-slug>-<8 hex>` (#115),
+ * and the bare UUID of installs that predate it. A deployment id is the name
+ * Traefik routes to (`http://<deploymentId>:<port>`), so the whole shape is
+ * reserved: an app may not hold a name that is, or could later become,
+ * another deployment's routing name.
+ */
+const ROUTING_NAME_RE = /-[0-9a-f]{8}$/i;
+const LEGACY_ROUTING_NAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** True when `name` has the shape of a deployment's routing name. */
+export function isRoutingNameShaped(name: string): boolean {
+  const n = normalizeDnsName(name);
+  return ROUTING_NAME_RE.test(n) || LEGACY_ROUTING_NAME_RE.test(n);
+}
+
+/**
+ * Why an app may not hold `name` as a DNS name (a service key,
+ * `container_name`, network alias or `hostname`), or undefined when it may.
+ *  - `reserved`: a platform name, or one under a platform prefix.
+ *  - `qualified`: it contains a dot. Docker answers `<name>.<network>` for a
+ *    container's name on that network, and answers a dotted alias before any
+ *    upstream resolver, so a dotted name can stand in for a qualified platform
+ *    name or an external host.
+ *  - `routing`: the shape of a deployment's routing name.
+ */
+export type AppDnsNameProblem = 'reserved' | 'qualified' | 'routing';
+
+export function appDnsNameProblem(name: string): AppDnsNameProblem | undefined {
+  const n = normalizeDnsName(name);
+  if (RESERVED_SERVICE_NAMES.has(n) || RESERVED_DNS_NAME_PREFIXES.some((p) => n.startsWith(p))) return 'reserved';
+  if (name.includes('.')) return 'qualified';
+  if (isRoutingNameShaped(n)) return 'routing';
+  return undefined;
+}
 
 // Service names reserved for platform-injected components (spec 004): a
 // user-authored service of this name is a validation error, never silently
@@ -430,26 +484,62 @@ function validateVolumes(
 }
 
 /**
- * The other two ways a service gets a DNS name besides its key: `container_name`
- * and `networks.<net>.aliases`. Both are answered on every network that carries
- * them, including the shared `hola` network, so a platform name here is as bad
- * as a service called that (#622). Only the platform's names are checked; the
- * install-time check (hola-network-names.ts) compares the rest against the apps
- * already installed.
+ * Every DNS name a service declares: its key, `container_name`, `hostname`
+ * and `networks.<net>.aliases`. Docker answers each on every network that
+ * carries it, including an app network a platform container is attached to
+ * (Traefik, the contract gateway, the identity services), and resolves a name
+ * from the first such network in lexical order, where `app-*` sorts before the
+ * platform's own (#622). So none of them may be a platform name, a dotted
+ * name or a routing name (see {@link appDnsNameProblem}). The install-time
+ * check (hola-network-names.ts) compares the rest against the apps already
+ * installed.
+ *
+ * `hostname` is registered as a DNS name too (measured on Docker 29), so it
+ * may only restate the service key. `domainname` is refused outright: no
+ * catalog app sets it, and it extends the container's own name.
  */
 function validateDnsNames(svc: RawService, serviceName: string, issues: ValidationIssue[]): void {
-  const check = (value: unknown, path: string): void => {
-    if (typeof value !== 'string') return;
-    if (RESERVED_SERVICE_NAMES.has(value.toLowerCase())) {
-      issues.push(issue('RESERVED_SERVICE_NAME', 'error', `Name '${value}' is reserved for a platform component`, path));
+  const check = (value: unknown, path: string, what: string): void => {
+    if (typeof value !== 'string' && typeof value !== 'number') return;
+    const name = String(value);
+    switch (appDnsNameProblem(name)) {
+      case 'reserved':
+        issues.push(issue('RESERVED_SERVICE_NAME', 'error', `${what} '${name}' is reserved for a platform component`, path));
+        return;
+      case 'qualified':
+        issues.push(issue('DNS_NAME_NOT_ALLOWED', 'error',
+          `${what} '${name}' contains a dot. App DNS names must be single labels: a dotted name can collide with a network-qualified or external name another container resolves.`,
+          path));
+        return;
+      case 'routing':
+        issues.push(issue('DNS_NAME_NOT_ALLOWED', 'error',
+          `${what} '${name}' has the shape of a Hola deployment id ('<name>-<8 hex digits>'), which is reserved for routing names. Rename it.`,
+          path));
+        return;
+      default:
+        return;
     }
   };
   const base = `services.${serviceName}`;
-  check(svc.container_name, `${base}.container_name`);
+  check(serviceName, base, 'Service name');
+  check(svc.container_name, `${base}.container_name`, 'container_name');
+  if (svc.hostname !== undefined && svc.hostname !== null) {
+    const hostname = String(svc.hostname);
+    if (normalizeDnsName(hostname) !== normalizeDnsName(serviceName) || hostname.includes('.')) {
+      issues.push(issue('HOSTNAME_NOT_ALLOWED', 'error',
+        `Service '${serviceName}' sets hostname '${hostname}'. Docker registers a hostname as a DNS name on every network the container joins, so it may only equal the service name; remove it.`,
+        `${base}.hostname`));
+    }
+  }
+  if (svc.domainname !== undefined && svc.domainname !== null && String(svc.domainname).trim() !== '') {
+    issues.push(issue('DOMAINNAME_NOT_ALLOWED', 'error',
+      `Service '${serviceName}' sets domainname '${String(svc.domainname)}'. A container's DNS names are assigned by the platform; remove it.`,
+      `${base}.domainname`));
+  }
   if (isPlainObject(svc.networks)) {
     for (const [net, cfg] of Object.entries(svc.networks)) {
       const aliases = isPlainObject(cfg) ? cfg.aliases : undefined;
-      if (Array.isArray(aliases)) aliases.forEach((a, i) => check(a, `${base}.networks.${net}.aliases[${i}]`));
+      if (Array.isArray(aliases)) aliases.forEach((a, i) => check(a, `${base}.networks.${net}.aliases[${i}]`, 'Alias'));
     }
   }
 }
@@ -823,18 +913,18 @@ export function validateComposeObject(parsed: unknown, opts: ComposeValidationOp
     if (!SERVICE_NAME_RE.test(name)) {
       issues.push(issue('INVALID_SERVICE_NAME', 'error', `Invalid service name '${name}'`, `services.${name}`));
     }
-    // DNS names are case-insensitive, so `Traefik` answers as `traefik`.
-    if (RESERVED_SERVICE_NAMES.has(name.toLowerCase())) {
-      // The container-logs proxy sidecar (spec 004) is the platform's own
-      // post-validation injection; a user-authored service under this name
-      // would either collide with it or spoof its identity to a collector.
-      issues.push(issue('RESERVED_SERVICE_NAME', 'error', `Service name '${name}' is reserved for a platform-injected component`, `services.${name}`));
-    }
     if (!isPlainObject(rawSvc)) {
+      // The key is still a DNS name: check it even when the body is unusable.
+      validateDnsNames({}, name, issues);
       issues.push(issue('INVALID_SERVICE', 'error', `Service '${name}' must be a mapping`, `services.${name}`));
       continue;
     }
     const svc = rawSvc as RawService;
+    // The key, `container_name`, `hostname` and aliases (DNS is
+    // case-insensitive, so `Traefik` answers as `traefik`). A reserved key
+    // also covers the platform's own post-validation injections
+    // (`hola-docker-proxy`, spec 004): an app service of that name would
+    // collide with it or spoof its identity to a collector.
     validateDnsNames(svc, name, issues);
     validateImage(svc, name, issues);
     validatePorts(svc, name, issues);

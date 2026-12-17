@@ -54,6 +54,10 @@ const APPS: Record<string, AppDef> = {
     ].join('\n'),
   },
   'uses-generic-platform-name': { ingress: 'web', compose: compose('web', 'server') },
+  // A sibling whose `hostname` is a platform name: Docker registers it as a DNS name.
+  'uses-platform-hostname': { ingress: 'web', compose: `${compose('web', 'side')}    hostname: authentik-server\n` },
+  // A dotted alias, refused by the DNS-name rules even with no collision.
+  'uses-dotted-alias': { ingress: 'web', compose: `${compose('web')}    networks:\n      default:\n        aliases: [auth.example.test]\n` },
 };
 
 function makeCatalog(): CatalogArg {
@@ -217,6 +221,18 @@ describe('shared-network name guard (#622)', () => {
     expect(err.message).toContain('platform');
   });
 
+  test('an app whose service hostname is a platform name is refused', async () => {
+    const err = await refusal(makeSystem(), 'uses-platform-hostname');
+    expect(err.message).toContain('authentik-server');
+    expect((err.details as { collisions?: Array<{ with: { type: string } }> }).collisions?.[0].with.type).toBe('platform');
+  });
+
+  test('an app with a dotted alias is refused at install even when the draft was not validated', async () => {
+    const err = await refusal(makeSystem(), 'uses-dotted-alias');
+    expect((err.details as { code?: string; issues?: Array<{ code: string }> })).toMatchObject({ code: 'HOLA_NETWORK_NAME_COLLISION' });
+    expect((err.details as { issues?: Array<{ code: string }> }).issues?.[0].code).toBe('DNS_NAME_NOT_ALLOWED');
+  });
+
   test('an internal service named like a generic platform service (server) installs', async () => {
     const sys = makeSystem();
     expect((await install(sys, 'uses-generic-platform-name')).deploymentId).toBeTruthy();
@@ -312,4 +328,127 @@ describe('shared-network name guard (#622)', () => {
     expect(sys.docker.removalCalls.filter((c) => c.kind === 'network')).toEqual([]);
     expect(logLines(sys, app.deploymentId).some((m) => m.includes('Could not tell'))).toBe(true);
   });
+
+  // A promote or rollback changes which compose runs on an installed app, and
+  // under `enforce` the platform containers attached to its network resolve
+  // its names there: a platform or routing name is refused before anything
+  // moves, in both isolation modes.
+  describe('promote and rollback refuse a DNS name that collides with a platform or routing name', () => {
+    const withHostname = (hostname: string) =>
+      `services:\n  app:\n    image: nginx:1.27\n  side:\n    image: nginx:1.27\n    hostname: ${hostname}\n`;
+
+    async function finalized(sys: ReturnType<typeof makeSystem>, appId: string, composeYaml: string, version = '2.0.0') {
+      const { draftId } = await sys.drafts.createDraft({ appId, version });
+      await sys.drafts.updateDraft(draftId, { composeOverride: composeYaml });
+      await sys.drafts.finalizeDraft(draftId);
+      return draftId;
+    }
+
+    async function refusedConflict(fn: () => Promise<unknown>) {
+      let caught: unknown;
+      try {
+        await fn();
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ConflictError);
+      expect((caught as InstanceType<typeof ConflictError>).details).toMatchObject({ code: 'HOLA_NETWORK_NAME_COLLISION' });
+      return caught as InstanceType<typeof ConflictError>;
+    }
+
+    /** The release pointer as persisted on the deployment record. */
+    const currentRelease = async (deploymentId: string) =>
+      (JSON.parse(await Bun.file(join(dataRoot, 'deployments', deploymentId, 'metadata.json')).text()) as { currentReleaseId?: string }).currentReleaseId;
+
+    const modes = [undefined, 'legacy'] as const;
+    for (const mode of modes) {
+      describe(`isolation ${mode ?? 'enforce (default)'}`, () => {
+        const saved = process.env.HOLA_APP_NETWORK_ISOLATION;
+        beforeEach(() => {
+          if (mode) process.env.HOLA_APP_NETWORK_ISOLATION = mode;
+          else delete process.env.HOLA_APP_NETWORK_ISOLATION;
+        });
+        afterEach(() => {
+          if (saved === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
+          else process.env.HOLA_APP_NETWORK_ISOLATION = saved;
+        });
+
+        test.each(['authentik-server', 'hola-web', 'hola-api', 'authentik-postgres'])(
+          'a promote to a release whose service has hostname %s is refused, nothing staged',
+          async (name) => {
+            const sys = makeSystem();
+            const app = await install(sys, 'plain-a');
+            const before = await sys.deployments.getReleases(app.deploymentId);
+            const draftId = await finalized(sys, 'plain-a', withHostname(name));
+            const err = await refusedConflict(() => sys.deployments.promote(app.deploymentId, { draftId }));
+            expect(err.message).toContain(name);
+            expect((await sys.deployments.getReleases(app.deploymentId)).length).toBe(before.length);
+            expect(await currentRelease(app.deploymentId)).toBe(app.releaseId);
+          },
+        );
+
+        test("a promote to a release whose hostname is another deployment's id is refused", async () => {
+          const sys = makeSystem();
+          const victim = await install(sys, 'plain-b');
+          const app = await install(sys, 'plain-a');
+          const draftId = await finalized(sys, 'plain-a', withHostname(victim.deploymentId));
+          const err = await refusedConflict(() => sys.deployments.promote(app.deploymentId, { draftId }));
+          expect((err.details as { collisions?: Array<{ kind: string; with: { id?: string } }> }).collisions?.[0]).toMatchObject({
+            kind: 'deployment-id',
+            with: { id: victim.deploymentId },
+          });
+        });
+
+        test('a dotted service key naming a qualified platform name is refused on promote', async () => {
+          const sys = makeSystem();
+          const app = await install(sys, 'plain-a');
+          const draftId = await finalized(sys, 'plain-a', 'services:\n  app:\n    image: nginx:1.27\n  Authentik-Server.hola:\n    image: nginx:1.27\n');
+          await refusedConflict(() => sys.deployments.promote(app.deploymentId, { draftId }));
+        });
+
+        test('a promote whose hostname only restates the service name proceeds', async () => {
+          const sys = makeSystem();
+          const app = await install(sys, 'plain-a');
+          const draftId = await finalized(sys, 'plain-a', withHostname('Side'));
+          const promoted = await sys.deployments.promote(app.deploymentId, { draftId });
+          expect(promoted.releaseId).toBeTruthy();
+          await waitForJob(sys.jobs, promoted.jobId);
+        });
+
+        test('a rollback to a release holding a platform hostname is refused before the pointer moves', async () => {
+          const sys = makeSystem();
+          const app = await install(sys, 'plain-a');
+          const promoted = await sys.deployments.promote(app.deploymentId, { draftId: await finalized(sys, 'plain-a', APPS['plain-a'].compose) });
+          await waitForJob(sys.jobs, promoted.jobId);
+          // A release staged before this rule existed.
+          await writeFile(join(dataRoot, 'deployments', app.deploymentId, 'releases', app.releaseId, 'compose-override.yml'), withHostname('authentik-server'));
+          await refusedConflict(() => sys.deployments.rollback(app.deploymentId, { targetReleaseId: app.releaseId, imageOnly: true }));
+          expect(await currentRelease(app.deploymentId)).toBe(promoted.releaseId);
+        });
+
+        test("a rollback to a release holding another deployment's id is refused", async () => {
+          const sys = makeSystem();
+          const victim = await install(sys, 'plain-b');
+          const app = await install(sys, 'plain-a');
+          const promoted = await sys.deployments.promote(app.deploymentId, { draftId: await finalized(sys, 'plain-a', APPS['plain-a'].compose) });
+          await waitForJob(sys.jobs, promoted.jobId);
+          const victimAlias = `services:\n  app:\n    image: nginx:1.27\n    networks:\n      default:\n        aliases: [${victim.deploymentId.toUpperCase()}]\n`;
+          await writeFile(join(dataRoot, 'deployments', app.deploymentId, 'releases', app.releaseId, 'compose-override.yml'), victimAlias);
+          await refusedConflict(() => sys.deployments.rollback(app.deploymentId, { targetReleaseId: app.releaseId, imageOnly: true }));
+          expect(await currentRelease(app.deploymentId)).toBe(promoted.releaseId);
+        });
+
+        test('a rollback to a clean release proceeds', async () => {
+          const sys = makeSystem();
+          const app = await install(sys, 'plain-a');
+          const promoted = await sys.deployments.promote(app.deploymentId, { draftId: await finalized(sys, 'plain-a', APPS['plain-a'].compose) });
+          await waitForJob(sys.jobs, promoted.jobId);
+          const back = await sys.deployments.rollback(app.deploymentId, { targetReleaseId: app.releaseId, imageOnly: true });
+          expect(back.targetReleaseId).toBe(app.releaseId);
+          await waitForJob(sys.jobs, back.jobId);
+        });
+      });
+    }
+  });
 });
+

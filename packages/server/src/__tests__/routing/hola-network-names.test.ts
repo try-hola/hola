@@ -14,6 +14,7 @@ import {
   holaNetworkNames,
   findHolaAliasCollisions,
   describeAliasCollision,
+  releaseRefusals,
 } from '../../services/core/hola-network-names';
 
 const COMPOSE = [
@@ -289,5 +290,41 @@ describe('findHolaAliasCollisions', () => {
     expect(msg).toContain("'omnigraph'");
     expect(msg).toContain('pkg-1');
     expect(msg).toContain("'new-app'");
+  });
+});
+
+describe('hostname is a name too', () => {
+  const yaml = (hostname: string) => `services:\n  web:\n    image: a:1\n  side:\n    image: b:1\n    hostname: ${hostname}\n`;
+
+  test('a sibling hostname is an internal name; an ingress hostname is attached', () => {
+    const n = holaNetworkNames(yaml('Cache-Box'), { ingressService: 'web', ingressAttached: true, providerAttached: false });
+    expect(n.attached).toEqual(['web']);
+    expect(n.internal.sort()).toEqual(['cache-box', 'side']);
+    const ingress = holaNetworkNames(yaml('front-box'), { ingressService: 'side', ingressAttached: true, providerAttached: false });
+    expect(ingress.attached.sort()).toEqual(['front-box', 'side']);
+  });
+
+  test.each(['authentik-server', 'hola-web', 'hola-api', 'authentik-postgres'])('a hostname %s is a platform refusal', (name) => {
+    const n = holaNetworkNames(yaml(name), { ingressService: 'web', ingressAttached: true, providerAttached: false });
+    expect(releaseRefusals(findHolaAliasCollisions(n, []))).toEqual([
+      expect.objectContaining({ name, severity: 'refuse', with: { type: 'platform' } }),
+    ]);
+  });
+
+  test("a hostname equal to another deployment's id is a routing refusal, in any case", () => {
+    const n = holaNetworkNames(yaml('Gitea-3F9A2C7B'), { ingressService: 'web', ingressAttached: true, providerAttached: false });
+    const owner = { id: 'gitea-3f9a2c7b', name: 'gitea', names: { attached: ['gitea'], internal: [], routingAlias: 'gitea-3f9a2c7b' } };
+    expect(releaseRefusals(findHolaAliasCollisions(n, [owner]))).toEqual([
+      expect.objectContaining({ name: 'gitea-3f9a2c7b', kind: 'deployment-id', severity: 'refuse' }),
+    ]);
+  });
+});
+
+describe('releaseRefusals', () => {
+  test('keeps platform and routing-name refusals, drops shared-network kinds and warnings', () => {
+    const owner = { id: 'gitea-3f9a2c7b', name: 'gitea', names: { attached: ['web'], internal: ['db'], routingAlias: 'gitea-3f9a2c7b', exposed: true } };
+    const all = findHolaAliasCollisions({ attached: ['db', 'traefik', 'gitea-3f9a2c7b'], internal: ['server'] }, [owner]);
+    expect(all.map((c) => c.kind).sort()).toEqual(['deployment-id', 'internal-shadowed', 'shadows-internal', 'shadows-internal']);
+    expect(releaseRefusals(all).map((c) => c.name).sort()).toEqual(['gitea-3f9a2c7b', 'traefik']);
   });
 });
