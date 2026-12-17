@@ -17,11 +17,10 @@ import { appsValidatorRules, buildContract, checkContractRefAgreement, checkMani
 import { coerceManifestPlatformFields } from '../../services/core/manifest-platform-fields';
 
 /**
- * try-hola/apps commit the fixture was copied from: the held `mcp` schema change on
- * branch `002-mcp-schema` (spec 002 slice 02), which is `main` at 5048b18 plus that change.
- * Re-pin to the merge commit when the apps PR merges.
+ * try-hola/apps commit the fixture was copied from: `main` at the merge of the `mcp`
+ * schema change (spec 002 slice 02, try-hola/apps#268).
  */
-const APPS_FIXTURE_REF = 'ef527e9a6b62e8f7b642d5fc3d49fc2185860016';
+const APPS_FIXTURE_REF = '32e16ea5239be8bab13290c31653c8e154c3ad46';
 const FIXTURE_PATH = join(import.meta.dir, '../fixtures/apps-manifest.schema.json');
 const FIXTURE_TEXT = readFileSync(FIXTURE_PATH, 'utf8');
 
