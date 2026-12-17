@@ -95,7 +95,10 @@ const apps = [COLLIDING, ORDINARY, FOLDED];
 
 /** IPv4 addresses `name` resolves to from inside `container`, [] when it does not resolve. */
 async function resolveOnce(container: string, name: string): Promise<string[]> {
-  const r = await sh(`docker exec ${container} timeout 3 nslookup -type=a ${name}`);
+  // A trailing dot makes the name absolute: busybox nslookup otherwise tries
+  // the host's search domain (CI runners set one) and stops at its NXDOMAIN.
+  // Docker's resolver answers `name.` exactly as it answers `name`.
+  const r = await sh(`docker exec ${container} timeout 3 nslookup -type=a ${name.endsWith('.') ? name : `${name}.`}`);
   // Every IPv4 `Address:` line except the resolver's own (`127.0.0.11:53`),
   // whatever blocks the busybox version prints around them.
   return [...r.stdout.matchAll(/Address:\s*(\d+\.\d+\.\d+\.\d+)(?!:\d)/g)]
@@ -104,9 +107,8 @@ async function resolveOnce(container: string, name: string): Promise<string[]> {
 }
 
 /**
- * The same, retried for a few seconds while it answers nothing: right after a
- * `network connect`/`disconnect` some Engine versions (29.4 on CI) answer
- * NXDOMAIN briefly while the embedded resolver catches up. A wrong answer is
+ * The same, retried for a few seconds while it answers nothing, in case the
+ * embedded resolver lags a `network connect`/`disconnect`. A wrong answer is
  * returned at once, never retried away.
  */
 async function resolve(container: string, name: string): Promise<string[]> {
