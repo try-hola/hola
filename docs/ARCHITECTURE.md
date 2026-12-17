@@ -71,7 +71,7 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   container that answers there to a platform name, a dotted name or another
   deployment's routing name (judged from the names Docker records for it on that
   network: its name, service, `hostname`, aliases and DNS names, compared
-  case-insensitively without a trailing dot). A refusal detaches any platform
+  case-insensitively without a trailing dot), or one that is not a plain ASCII label. A refusal detaches any platform
   container already on that network, and so does a pass that cannot read those
   names. Authentik's Postgres is only on the internal
   `hola-identity` network. `legacy` restores the pre-012 topology (below) on each app's
@@ -133,10 +133,14 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
     logged at install. The validator also reserves every name starting with
     `hola-` or `authentik-`, refuses a name containing a dot, refuses a name
     with the shape of a deployment id (`<name>-<8 hex digits>`, or a UUID),
-    allows `hostname` only when it equals the service name, and refuses
+    refuses a name that is not a literal ASCII label (a `${VAR}` reference,
+    which Compose resolves after validation, whitespace, or a non-ASCII
+    letter), allows `hostname` only when it equals the service name, and refuses
     `domainname` (`DNS_NAME_NOT_ALLOWED`, `HOSTNAME_NOT_ALLOWED`,
-    `DOMAINNAME_NOT_ALLOWED`). A name is compared case-insensitively and
-    without a trailing dot.
+    `DOMAINNAME_NOT_ALLOWED`), and a top-level `include` (`INCLUDE_NOT_ALLOWED`),
+    whose services it would never see. A name is compared as Docker compares
+    it: lowercased one code point at a time (so U+0130 is an `i`) and without a
+    trailing dot.
   - **Upgrade and rollback** refuse, at request time and before anything moves,
     a release holding a platform-reserved name or another deployment's id, or
     one breaking the validator's name rules (HTTP 409,
@@ -166,8 +170,9 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   (`devices`, `device_cgroup_rules`), capability and group widening (`cap_add`,
   `group_add`), a widening `security_opt`, host file reads (`env_file`, a
   file-backed top-level `secrets`/`configs`), and definition smuggling
-  (`extends`, `volumes_from`, `userns_mode`, `sysctls`, `cgroup_parent`,
-  `runtime`). `privileged` is reported as a warning rather than refused: two
+  (`extends`, a top-level `include`, `volumes_from`, `userns_mode`, `sysctls`,
+  `cgroup_parent`, `runtime`), and the host's Docker API (`use_api_socket`).
+  `privileged` is reported as a warning rather than refused: two
   shipped catalog apps run Docker-in-Docker sidecars precisely because the host
   socket is forbidden them. Bind sources must be literal paths under
   `${HOLA_APP_DATA}` — no interpolation after the platform's own token, because
@@ -176,7 +181,8 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   `assertResolvedMountsContained` re-checks the configuration Compose actually
   resolved (`docker compose config`, under the same allowlisted environment
   `up` runs with) and refuses to create containers when a bind source landed
-  outside the app's own data root or the platform's own granted mounts.
+  outside the app's own data root or the platform's own granted mounts, or when a
+  service sets `use_api_socket`.
 
 ## Server services
 

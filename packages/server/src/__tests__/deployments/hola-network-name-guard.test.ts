@@ -438,6 +438,25 @@ describe('shared-network name guard (#622)', () => {
           expect(await currentRelease(app.deploymentId)).toBe(promoted.releaseId);
         });
 
+        test.each([
+          ['an interpolated alias', 'services:\n  app:\n    image: nginx:1.27\n    networks:\n      default:\n        aliases: ["${A:-authentik-server}"]\n', 'DNS_NAME_NOT_ALLOWED'],
+          ['a non-ASCII alias Docker folds into a platform name', 'services:\n  app:\n    image: nginx:1.27\n    networks:\n      default:\n        aliases: ["authent\u0130k-server"]\n', 'platform'],
+          ['a top-level include', 'include:\n  - path: ./other.yml\nservices:\n  app:\n    image: nginx:1.27\n', 'INCLUDE_NOT_ALLOWED'],
+        ])('a rollback to a release holding %s is refused before the pointer moves', async (_what, composeYaml, code) => {
+          const sys = makeSystem();
+          const app = await install(sys, 'plain-a');
+          const promoted = await sys.deployments.promote(app.deploymentId, { draftId: await finalized(sys, 'plain-a', APPS['plain-a'].compose) });
+          await waitForJob(sys.jobs, promoted.jobId);
+          await writeFile(join(dataRoot, 'deployments', app.deploymentId, 'releases', app.releaseId, 'compose-override.yml'), composeYaml);
+          const err = await refusedConflict(() => sys.deployments.rollback(app.deploymentId, { targetReleaseId: app.releaseId, imageOnly: true }));
+          const details = err.details as { issues?: Array<{ code: string }>; collisions?: Array<{ with: { type: string } }> };
+          // A name that folds into a platform name is a platform collision;
+          // the others are the validator's DNS-name refusals.
+          if (code === 'platform') expect(details.collisions?.[0].with.type).toBe('platform');
+          else expect(details.issues?.map((i) => i.code)).toContain(code);
+          expect(await currentRelease(app.deploymentId)).toBe(promoted.releaseId);
+        });
+
         test('a rollback to a clean release proceeds', async () => {
           const sys = makeSystem();
           const app = await install(sys, 'plain-a');

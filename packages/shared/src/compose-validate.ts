@@ -115,9 +115,30 @@ export const RESERVED_DNS_NAME_PREFIXES: readonly string[] = ['hola-', 'authenti
 /**
  * A DNS name as Docker's embedded resolver compares it: case-insensitive, and
  * a fully qualified form with a trailing dot answers for the bare name.
+ *
+ * Case is folded one code point at a time, the way Docker lowercases a name
+ * (Go's `strings.ToLower`), not with JavaScript's full mapping: the two differ
+ * for U+0130, which Docker folds to an ASCII `i` and JavaScript to `i` plus a
+ * combining dot. A name is compared as Docker will answer it.
  */
 export function normalizeDnsName(name: string): string {
-  return name.trim().toLowerCase().replace(/\.+$/, '');
+  return Array.from(name.trim(), (ch) => (ch === '\u0130' ? 'i' : ch.toLowerCase()))
+    .join('')
+    .replace(/\.+$/, '');
+}
+
+/**
+ * The characters of a DNS label an app may declare: ASCII letters, digits,
+ * `-` and `_` (Compose service keys also allow `.`, refused separately).
+ * Anything else is either not a name Docker compares as written (a non-ASCII
+ * character can fold to an ASCII one) or not a literal at all (`${VAR}` is
+ * interpolated by Compose after validation, from the app's own environment).
+ */
+const PLAIN_DNS_NAME_RE = /^[A-Za-z0-9_-]+$/;
+
+/** True when `name` contains only characters a plain DNS label may hold (dots allowed). */
+export function isPlainDnsName(name: string): boolean {
+  return PLAIN_DNS_NAME_RE.test(name.replace(/\./g, ''));
 }
 
 /**
@@ -144,14 +165,17 @@ export function isRoutingNameShaped(name: string): boolean {
  *    container's name on that network, and answers a dotted alias before any
  *    upstream resolver, so a dotted name can stand in for a qualified platform
  *    name or an external host.
+ *  - `invalid`: a character outside ASCII letters, digits, `-` and `_`,
+ *    including a `${VAR}` interpolation (see {@link isPlainDnsName}).
  *  - `routing`: the shape of a deployment's routing name.
  */
-export type AppDnsNameProblem = 'reserved' | 'qualified' | 'routing';
+export type AppDnsNameProblem = 'reserved' | 'qualified' | 'invalid' | 'routing';
 
 export function appDnsNameProblem(name: string): AppDnsNameProblem | undefined {
   const n = normalizeDnsName(name);
   if (RESERVED_SERVICE_NAMES.has(n) || RESERVED_DNS_NAME_PREFIXES.some((p) => n.startsWith(p))) return 'reserved';
   if (name.includes('.')) return 'qualified';
+  if (!isPlainDnsName(name)) return 'invalid';
   if (isRoutingNameShaped(n)) return 'routing';
   return undefined;
 }
@@ -511,6 +535,11 @@ function validateDnsNames(svc: RawService, serviceName: string, issues: Validati
           `${what} '${name}' contains a dot. App DNS names must be single labels: a dotted name can collide with a network-qualified or external name another container resolves.`,
           path));
         return;
+      case 'invalid':
+        issues.push(issue('DNS_NAME_NOT_ALLOWED', 'error',
+          `${what} '${name}' is not a plain DNS name. App DNS names may contain only ASCII letters, digits, '-' and '_', and are written literally: Compose resolves a '\${...}' reference after validation.`,
+          path));
+        return;
       case 'routing':
         issues.push(issue('DNS_NAME_NOT_ALLOWED', 'error',
           `${what} '${name}' has the shape of a Hola deployment id ('<name>-<8 hex digits>'), which is reserved for routing names. Rename it.`,
@@ -525,7 +554,7 @@ function validateDnsNames(svc: RawService, serviceName: string, issues: Validati
   check(svc.container_name, `${base}.container_name`, 'container_name');
   if (svc.hostname !== undefined && svc.hostname !== null) {
     const hostname = String(svc.hostname);
-    if (normalizeDnsName(hostname) !== normalizeDnsName(serviceName) || hostname.includes('.')) {
+    if (normalizeDnsName(hostname) !== normalizeDnsName(serviceName) || hostname.includes('.') || !isPlainDnsName(hostname)) {
       issues.push(issue('HOSTNAME_NOT_ALLOWED', 'error',
         `Service '${serviceName}' sets hostname '${hostname}'. Docker registers a hostname as a DNS name on every network the container joins, so it may only equal the service name; remove it.`,
         `${base}.hostname`));
@@ -757,6 +786,11 @@ const PRIVILEGE_BEARING_KEYS: ReadonlyArray<{ key: string; why: string }> = [
   // wholesale, so a bind source this validator proved contained can be
   // sidestepped by inheriting one that never was.
   { key: 'volumes_from', why: "inherits another container's mounts, bypassing bind-source containment" },
+  // Docker API access. `use_api_socket: true` (Compose 2.35+) binds the host's
+  // Docker socket into the container at create time, read-write. It is not a
+  // `volumes:` entry, so neither bind-source rule sees it, and the socket is
+  // control of the host.
+  { key: 'use_api_socket', why: "binds the host's Docker API socket into the container" },
 ];
 
 /** The one `security_opt` entry an app may state: the platform's own hardening. */
@@ -878,8 +912,18 @@ export function validateComposeObject(parsed: unknown, opts: ComposeValidationOp
 
   const doc = parsed as RawCompose;
 
-  // Unsupported top-level keys → advisory warnings.
+  // Unsupported top-level keys → advisory warnings, except `include`, which
+  // Compose acts on: it merges services from another file, which this
+  // validator never sees (the top-level counterpart of `extends`).
   for (const key of Object.keys(doc)) {
+    if (key === 'include') {
+      if (carriesValue(doc.include)) {
+        issues.push(issue('INCLUDE_NOT_ALLOWED', 'error',
+          "Top-level 'include' merges services from another Compose file, which is never validated. Declare every service in this file.",
+          'include'));
+      }
+      continue;
+    }
     if (!SUPPORTED_TOP_LEVEL_KEYS.has(key)) {
       issues.push(issue('UNSUPPORTED_KEY', 'warning', `Unsupported top-level key '${key}'`, key));
     }

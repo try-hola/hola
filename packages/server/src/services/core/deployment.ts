@@ -492,8 +492,11 @@ function appEnvOf(manifest: FinalizedManifest | undefined): Record<string, strin
   return out;
 }
 
-/** Validator codes for a DNS name an app may not hold (see `appDnsNameProblem`). */
-const DNS_NAME_ISSUE_CODES: ReadonlySet<string> = new Set(['RESERVED_SERVICE_NAME', 'DNS_NAME_NOT_ALLOWED', 'HOSTNAME_NOT_ALLOWED', 'DOMAINNAME_NOT_ALLOWED']);
+/**
+ * Validator codes for a DNS name an app may not hold (see `appDnsNameProblem`),
+ * and for a top-level `include`, whose services' names are never seen.
+ */
+const DNS_NAME_ISSUE_CODES: ReadonlySet<string> = new Set(['RESERVED_SERVICE_NAME', 'DNS_NAME_NOT_ALLOWED', 'HOSTNAME_NOT_ALLOWED', 'DOMAINNAME_NOT_ALLOWED', 'INCLUDE_NOT_ALLOWED']);
 
 /** 409 `HOLA_NETWORK_NAME_COLLISION` for refused name collisions, naming the first. */
 function nameCollisionError(lead: string, subject: string, refused: AliasCollision[]): ConflictError {

@@ -132,6 +132,41 @@ describe('reserved platform names', () => {
   });
 });
 
+describe('names Docker or Compose would answer differently from how they are written', () => {
+  // Docker lowercases a name one code point at a time (Go's strings.ToLower),
+  // which folds U+0130 to an ASCII 'i'; a full Unicode lowercase does not.
+  const folded = 'authent\u0130k-server';
+
+  test('a non-ASCII letter that Docker folds into a platform name is reserved', () => {
+    expect(normalizeDnsName(folded)).toBe('authentik-server');
+    expect(errorCodes(withAlias(folded))).toContain('RESERVED_SERVICE_NAME');
+    expect(errorCodes(withContainerName('traef\u0130k'))).toContain('RESERVED_SERVICE_NAME');
+  });
+
+  test('any other non-ASCII or whitespace character is refused', () => {
+    for (const name of ['caf\u00e9', 'po\u017ftgres', ' db', 'db ', 'my db']) {
+      expect(errorCodes(withAlias(name))).toContain('DNS_NAME_NOT_ALLOWED');
+    }
+    expect(errorCodes(withHostname(' web'))).toContain('HOSTNAME_NOT_ALLOWED');
+  });
+
+  test('an interpolated container_name or alias is refused: Compose resolves it after validation', () => {
+    for (const name of ['${CN}', '${CN:-authentik-server}', '$CN', 'app-${SUFFIX}']) {
+      expect(errorCodes(withContainerName(name))).toContain('DNS_NAME_NOT_ALLOWED');
+      expect(errorCodes(withAlias(name))).toContain('DNS_NAME_NOT_ALLOWED');
+    }
+  });
+
+  test('a top-level include is refused: its services carry names never checked', () => {
+    const yaml = 'include:\n  - path: ./other.yml\nservices:\n  web:\n    image: nginx:1.27\n';
+    expect(errorCodes(yaml)).toContain('INCLUDE_NOT_ALLOWED');
+  });
+
+  test('ordinary ASCII names with underscores and digits stay valid', () => {
+    for (const name of ['my_db', 'db2', 'Cache-01', '42']) expect(appDnsNameProblem(name)).toBeUndefined();
+  });
+});
+
 /**
  * The reserved list is derived, not remembered: every name the platform's own
  * stack gives a container, and every upstream host a platform container

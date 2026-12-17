@@ -87,13 +87,34 @@ const sleeper = `    image: ${IMG}\n    command: ["sleep", "600"]\n`;
 // it only has to be on the network an attached platform container resolves on.
 const COLLIDING = app('a', `  web:\n${sleeper}  side:\n${sleeper}    hostname: ${PLATFORM_NAME}\n`);
 const ORDINARY = app('b', `  web:\n${sleeper}  db:\n${sleeper}`);
-const apps = [COLLIDING, ORDINARY];
+// A sibling alias spelled with U+0130, which Docker lowercases to an ASCII 'i'
+// when it compares names, so it answers for the platform name.
+const FOLDED_ALIAS = 'authent\u0130k-server';
+const FOLDED = app('c', `  web:\n${sleeper}  side:\n${sleeper}    networks:\n      default:\n        aliases: ["${FOLDED_ALIAS}"]\n`);
+const apps = [COLLIDING, ORDINARY, FOLDED];
 
 /** IPv4 addresses `name` resolves to from inside `container`, [] when it does not resolve. */
+async function resolveOnce(container: string, name: string): Promise<string[]> {
+  const r = await sh(`docker exec ${container} timeout 3 nslookup -type=a ${name}`);
+  // Every IPv4 `Address:` line except the resolver's own (`127.0.0.11:53`),
+  // whatever blocks the busybox version prints around them.
+  return [...r.stdout.matchAll(/Address:\s*(\d+\.\d+\.\d+\.\d+)(?!:\d)/g)]
+    .map((m) => m[1])
+    .filter((ip) => !ip.startsWith('127.'));
+}
+
+/**
+ * The same, retried for a few seconds while it answers nothing: right after a
+ * `network connect`/`disconnect` some Engine versions (29.4 on CI) answer
+ * NXDOMAIN briefly while the embedded resolver catches up. A wrong answer is
+ * returned at once, never retried away.
+ */
 async function resolve(container: string, name: string): Promise<string[]> {
-  const r = await sh(`docker exec ${container} timeout 3 nslookup ${name}`);
-  const answer = r.stdout.split(/\n\s*\n/).slice(1).join('\n');
-  return [...answer.matchAll(/Address:\s*(\d+\.\d+\.\d+\.\d+)/g)].map((m) => m[1]);
+  for (let attempt = 0; ; attempt++) {
+    const answers = await resolveOnce(container, name);
+    if (answers.length > 0 || attempt >= 20) return answers;
+    await new Promise((r) => setTimeout(r, 500));
+  }
 }
 
 describe.skipIf(!dockerOk)('attachment reconciler refuses a platform-colliding DNS name (real Docker)', () => {
@@ -167,6 +188,18 @@ describe.skipIf(!dockerOk)('attachment reconciler refuses a platform-colliding D
     expect((await reconciler.reconcileDeployment(target(COLLIDING))).refused).toContain(`'${PLATFORM_NAME}'`);
     expect(await networksOf(CONTAINERS.traefik)).not.toContain(COLLIDING.network);
   }, 120_000);
+
+  test('an alias Docker folds into the platform name is answered for it, and refused', async () => {
+    const side = (await docker.networkEndpoints(FOLDED.network)).find((e) => e.service === 'side');
+    expect(side?.aliases).toContain(FOLDED_ALIAS);
+    // On the app's own network the ASCII name reaches the app's container:
+    // an attached platform container would resolve it there first.
+    expect(await resolve(`${FOLDED.project}-web-1`, PLATFORM_NAME)).toEqual([await ipOn(`${FOLDED.project}-side-1`, FOLDED.network)]);
+    const r = await reconciler.reconcileDeployment(target(FOLDED));
+    expect(r.refused).toContain('named like a platform service');
+    expect(r.connected).toEqual([]);
+    expect(await networksOf(CONTAINERS.traefik)).not.toContain(FOLDED.network);
+  }, 60_000);
 
   test("the platform's lookup of the name reaches the platform's own container", async () => {
     const answers = await resolve(CONTAINERS.traefik, PLATFORM_NAME);

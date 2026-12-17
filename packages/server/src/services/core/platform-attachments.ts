@@ -33,7 +33,7 @@
 
 import type { DockerService } from './docker';
 import type { NetworkIsolationMode } from '@hola/shared';
-import { PLATFORM_HOLA_ALIASES, isRoutingNameShaped, normalizeDnsName } from '@hola/shared/compose-validate';
+import { PLATFORM_HOLA_ALIASES, isPlainDnsName, normalizeDnsName } from '@hola/shared/compose-validate';
 import { getLogger } from '../../lib/logger';
 
 export type IsolationMode = NetworkIsolationMode;
@@ -227,9 +227,11 @@ export class PlatformAttachmentReconciler {
    * so a name the validator never saw is still caught. Each is compared
    * case-insensitively without a trailing dot, as Docker's resolver compares
    * them, and refused when it is a platform name, another deployment's routing
-   * name or has the routing-name shape, or contains a dot (Docker answers a
+   * name or has the routing-name shape, contains a dot (Docker answers a
    * container's name qualified by its network name, and answers a dotted alias
-   * before any upstream resolver). Throws when the names cannot be read.
+   * before any upstream resolver), or holds a character outside ASCII letters,
+   * digits, `-` and `_` (Docker folds some non-ASCII letters to ASCII ones when
+   * it compares names). Throws when the names cannot be read.
    */
   private async refusalReason(target: ReconcileTarget): Promise<string | undefined> {
     const platform = new Set(this.managed());
@@ -254,11 +256,18 @@ export class PlatformAttachmentReconciler {
         const name = normalizeDnsName(raw);
         const why = platformNames.has(name)
           ? 'which is named like a platform service'
-          : name !== ownRouting && (foreignRouting.has(name) || isRoutingNameShaped(name))
+          : // Only routing names of deployments that exist. The validator refuses
+            // every id-shaped name in a new release; refusing the shape here too
+            // would silently take down an older release whose ordinary name
+            // happens to end in eight hex digits (a date, say), for no gain: a
+            // future deployment's id is random and joins this set when created.
+            name !== ownRouting && foreignRouting.has(name)
             ? "which is reserved for another deployment's routing name"
             : raw.includes('.')
               ? 'which contains a dot and can stand in for a qualified or external name'
-              : undefined;
+              : !isPlainDnsName(raw)
+                ? 'which is not a plain ASCII DNS name and can fold to another name'
+                : undefined;
         if (why) return `container '${c.name}' of this app answers to '${raw}' on ${target.network}, ${why}`;
       }
     }

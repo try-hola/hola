@@ -2736,7 +2736,9 @@ export type ComposeIssueCode =
   // DNS names an app may hold on a network a platform container joins.
   | 'DNS_NAME_NOT_ALLOWED'
   | 'HOSTNAME_NOT_ALLOWED'
-  | 'DOMAINNAME_NOT_ALLOWED';
+  | 'DOMAINNAME_NOT_ALLOWED'
+  // Top-level `include`: services from a file the validator never sees.
+  | 'INCLUDE_NOT_ALLOWED';
 
 /**
  * Stable, machine-readable codes emitted by typed app-parameter validation

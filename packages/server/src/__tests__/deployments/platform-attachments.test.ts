@@ -328,9 +328,19 @@ describe('PlatformAttachmentReconciler: DNS names on the app network', () => {
     expect(r.connected).toEqual([]);
   });
 
-  test('a routing-shaped name is refused even for a deployment that does not exist yet', async () => {
-    const { reconciler } = on([member({ dnsNames: ['side', 'nextcloud-deadbeef'] })]);
-    expect((await reconciler.reconcileDeployment(tgt([]))).refused).toContain("another deployment's routing name");
+  test('an id-shaped name that is no deployment\'s routing name does not detach an existing release', async () => {
+    // The validator refuses the shape in new releases; at runtime only real
+    // routing names count, so an older release named like `backup-20240101`
+    // keeps its route.
+    const { docker, reconciler } = on([member({ dnsNames: ['side', 'backup-20240101'] })], { traefikAttached: true });
+    const r = await reconciler.reconcileDeployment(tgt(['nextcloud-deadbeef']));
+    expect(r.refused).toBeUndefined();
+    expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(true);
+  });
+
+  test('the same name is refused once a deployment with that id exists', async () => {
+    const { reconciler } = on([member({ dnsNames: ['side', 'backup-20240101'] })]);
+    expect((await reconciler.reconcileDeployment(tgt(['backup-20240101']))).refused).toContain("another deployment's routing name");
   });
 
   test("the app's own routing name on its ingress container is not a refusal", async () => {
@@ -345,6 +355,22 @@ describe('PlatformAttachmentReconciler: DNS names on the app network', () => {
     for (const dns of ['authentik-server.hola', 'acme-v02.api.letsencrypt.org']) {
       const { reconciler } = on([member({ dnsNames: ['side', dns] })]);
       expect((await reconciler.reconcileDeployment(tgt())).refused).toContain('contains a dot');
+    }
+  });
+
+  test('a non-ASCII alias that Docker folds into a platform name is refused', async () => {
+    // Docker compares names after Go's per-code-point lowercase: U+0130 → 'i'.
+    const folded = 'authent\u0130k-server';
+    const { docker, reconciler } = on([member({ aliases: [`hola-${ID}-side-1`, 'side', folded] })], { traefikAttached: true });
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.refused).toContain('named like a platform service');
+    expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(false);
+  });
+
+  test('any other name that is not a plain ASCII label is refused', async () => {
+    for (const dns of ['caf\u00e9', 'po\u017ftgres', ' side', '${CN}']) {
+      const { reconciler } = on([member({ dnsNames: ['side', dns] })]);
+      expect((await reconciler.reconcileDeployment(tgt())).refused).toContain('not a plain ASCII DNS name');
     }
   });
 
