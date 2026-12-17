@@ -1,0 +1,95 @@
+# Rendered from configs/gateway.binds.tmpl.yaml by scripts/checks.mjs on 2026-12-17T00:04:57.382Z
+# MCP Gateway 01 — COMBINED PoC: the ONE agentgateway v1.8.1 configuration under test
+# (ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695).
+#
+# Rendered by scripts/checks.mjs (render()): 172.18.0.0/16 = the front network's subnet,
+# 7c1e5a90-2b4d-4f6a-9e3c-1d8b6a4f2e01/9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24 = the two deployment ids, 7c1e5a90/9d04b7e3 = their short [a-z0-9] target ids.
+# The text between `# begin:<x>` / `# end:<x>` is what the variant gates replace; every variant
+# is validated with --validate-only before it is written (Decision 8 flow).
+#
+# Contains NO credential and NO JWKS URL: upstream bearer tokens are FILE references under the
+# gateway's own secret directory; every client credential (OAuth JWT or Hola MCP token) is
+# decided by the Hola auth adapter over extAuthz — the ONLY allow/deny path (no apiKey, jwtAuth
+# or mcpAuthentication anywhere: GW9).
+config:
+  enableIpv6: false                                  # host has no IPv6 (gateway README finding 13)
+  adminAddr: unix:/run/agentgateway/admin.sock       # admin, stats and readiness: unix sockets only
+  statsAddr: unix:/run/agentgateway/stats.sock
+  readinessAddr: unix:/run/agentgateway/ready.sock
+  storage: { mode: readOnly }                        # POST /api/config refused; file is the only source
+  dns: { maxTtl: 5s }                                # re-resolve upstream/adapter names at least every 5 s
+                                                     # (Docker DNS answers TTL 600: without this a restarted
+                                                     # adapter or upstream on a new IP is unreachable ~10 min)
+frontendPolicies:
+  # Connection-level: evaluated before ANY route policy, so a request arriving on an app
+  # network is refused before the adapter is ever called (no credential oracle for apps).
+  networkAuthorization:
+    rules:
+    - allow: 'cidr("172.18.0.0/16").containsIP(source.address)'
+binds:
+- port: 3000
+  listeners:
+  - routes:
+    # RFC 9728 protected-resource metadata for the adapter-guarded /mcp (public, static).
+    - name: mcp-prm
+      matches:
+      - path: { exact: /.well-known/oauth-protected-resource/mcp }
+      policies:
+        directResponse:
+          status: 200
+          body: '{"resource":"https://mcp.mcp01.test/mcp","authorization_servers":["https://auth.mcp01.test/application/o/hola-mcp-aud/"],"scopes_supported":["openid","profile","email","hola:mcp"],"bearer_methods_supported":["header"]}'
+    # begin:route-name
+    - name: mcp
+    # end:route-name
+      matches:
+      - path: { exact: /mcp }
+      policies:
+        extAuthz:
+          host: mcp01-cmb-adapter:9001
+          protocol:
+            http:
+              path: '"/check"'
+              metadata:
+                profile: 'json(response.body).profile'
+                principal: 'json(response.body).principal'
+          includeRequestHeaders: [authorization, x-api-key]
+          failureMode: { denyWithStatus: 503 }      # adapter unreachable => 503, never allow
+        # begin:route-authz
+        # end:route-authz
+        mcpAuthorization:                            # default deny per profile; admin_secret: nobody
+          rules:
+          - allow: 'extauthz.profile == "admin" && mcp.tool.name != "admin_secret"'
+          - allow: 'extauthz.profile == "readonly" && mcp.tool.name == "search"'
+        # begin:rate
+        localRateLimit:
+        - { maxTokens: 600, tokensPerFill: 600, fillInterval: 60s, type: requests }
+        # end:rate
+        timeout: { responseIdleTimeout: 10s }        # the only bound on a streamed tool call (TIME-2)
+        # begin:route-strip
+        requestHeaderModifier:
+          remove: [authorization, proxy-authorization, cookie, x-api-key, x-hola-identity-secret, x-authentik-username, x-authentik-groups, x-authentik-entitlements, x-authentik-email, x-authentik-name, x-authentik-uid, x-authentik-jwt, x-authentik-meta-jwks, x-authentik-meta-outpost, x-authentik-meta-provider, x-authentik-meta-app, x-authentik-meta-version, x-forwarded-for, x-forwarded-host, x-forwarded-port, x-forwarded-proto, x-forwarded-server, x-forwarded-prefix, x-forwarded-uri, x-forwarded-method, x-real-ip, forwarded]
+        # end:route-strip
+      backends:
+      - mcp:
+          statefulMode: stateless
+          prefixMode: always
+          failureMode: failOpen
+          targets:
+          # begin:targets
+          - name: 7c1e5a90
+            mcp: { host: "http://mcp-7c1e5a90-2b4d-4f6a-9e3c-1d8b6a4f2e01:8080/mcp" }
+            policies:
+              backendAuth: { key: { file: /run/secrets/hola-mcp/7c1e5a90.token } }
+              # NO `authorization` here: backendAuth is applied BEFORE the backend
+              # requestHeaderModifier (proxy/httpproxy.rs:470-479), so removing it would drop the
+              # gateway's own upstream credential. The client's Authorization is already gone
+              # (route-level strip) and backendAuth overwrites the header anyway.
+              requestHeaderModifier:
+                remove: [proxy-authorization, cookie, x-api-key, x-hola-identity-secret, x-authentik-username, x-authentik-groups, x-authentik-entitlements, x-authentik-email, x-authentik-name, x-authentik-uid, x-authentik-jwt, x-authentik-meta-jwks, x-authentik-meta-outpost, x-authentik-meta-provider, x-authentik-meta-app, x-authentik-meta-version, x-forwarded-for, x-forwarded-host, x-forwarded-port, x-forwarded-proto, x-forwarded-server, x-forwarded-prefix, x-forwarded-uri, x-forwarded-method, x-real-ip, forwarded]
+          - name: 9d04b7e3
+            mcp: { host: "http://mcp-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24:8080/mcp" }
+            policies:
+              backendAuth: { key: { file: /run/secrets/hola-mcp/9d04b7e3.token } }
+              requestHeaderModifier:
+                remove: [proxy-authorization, cookie, x-api-key, x-hola-identity-secret, x-authentik-username, x-authentik-groups, x-authentik-entitlements, x-authentik-email, x-authentik-name, x-authentik-uid, x-authentik-jwt, x-authentik-meta-jwks, x-authentik-meta-outpost, x-authentik-meta-provider, x-authentik-meta-app, x-authentik-meta-version, x-forwarded-for, x-forwarded-host, x-forwarded-port, x-forwarded-proto, x-forwarded-server, x-forwarded-prefix, x-forwarded-uri, x-forwarded-method, x-real-ip, forwarded]
+          # end:targets

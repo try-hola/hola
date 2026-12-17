@@ -1,0 +1,1001 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-16T22:19:35.025Z",
+    "versions": {
+      "authentik": "2025.10.4",
+      "agentgateway": "v1.8.1 b22a72a024a29699b559ea8df2deb32c7bcb4ccf",
+      "traefik": "docker.io/library/traefik:v3.5.6@sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2",
+      "mcpSdk": "1.32.2"
+    },
+    "counts": {
+      "PASS": 37
+    }
+  },
+  "results": [
+    {
+      "id": "D1",
+      "area": "discovery",
+      "kind": "gate",
+      "title": "Unauthenticated MCP request: 401 + RFC 9728 resource_metadata challenge, upstream untouched",
+      "result": "PASS",
+      "expected": {
+        "status": 401,
+        "www": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp\"",
+        "upstreamRequests": 0
+      },
+      "observed": {
+        "status": 401,
+        "www": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp\"",
+        "upstreamRequests": 0,
+        "body": "{\"error\":\"unauthorized\",\"error_description\":\"JWT token required\"}"
+      },
+      "ms": 38
+    },
+    {
+      "id": "D2",
+      "area": "discovery",
+      "kind": "gate",
+      "title": "Protected resource metadata names the canonical resource and the Authentik issuer",
+      "result": "PASS",
+      "expected": {
+        "resource": "https://mcp.mcp01.test/mcp",
+        "authorization_servers": [
+          "https://auth.mcp01.test/application/o/hola-mcp-aud/"
+        ]
+      },
+      "observed": {
+        "status": 200,
+        "prm": {
+          "resource": "https://mcp.mcp01.test/mcp",
+          "authorization_servers": [
+            "https://auth.mcp01.test/application/o/hola-mcp-aud/"
+          ],
+          "mcp_protocol_version": "2025-06-18",
+          "resource_type": "mcp-server",
+          "bearer_methods_supported": [
+            "header"
+          ],
+          "scopes_supported": [
+            "openid",
+            "profile",
+            "email",
+            "hola:mcp"
+          ]
+        }
+      },
+      "note": "agentgateway hard-codes mcp_protocol_version \"2025-06-18\" in the PRM body (types/agent.rs:3092) regardless of the negotiated version; harmless extra member.",
+      "ms": 10
+    },
+    {
+      "id": "D3",
+      "area": "discovery",
+      "kind": "gate",
+      "title": "Authorization-server discovery of Authentik from the PRM issuer (RFC 8414 / OIDC)",
+      "result": "PASS",
+      "expected": {
+        "issuerMatchesPrm": true,
+        "S256": true
+      },
+      "observed": {
+        "probes": [
+          "RFC 8414 path-insert (SDK form, no trailing slash): 404",
+          "RFC 8414 path-insert with trailing slash: 200",
+          "OIDC path-insert: 404",
+          "OIDC append: 200"
+        ],
+        "facts": {
+          "issuer": "https://auth.mcp01.test/application/o/hola-mcp-aud/",
+          "issuerMatchesPrm": true,
+          "code_challenge_methods_supported": [
+            "plain",
+            "S256"
+          ],
+          "registration_endpoint": null,
+          "client_id_metadata_document_supported": null,
+          "token_endpoint_auth_methods_supported": [
+            "client_secret_post",
+            "client_secret_basic"
+          ],
+          "grant_types_supported": [
+            "authorization_code",
+            "refresh_token",
+            "implicit",
+            "client_credentials",
+            "password",
+            "urn:ietf:params:oauth:grant-type:device_code"
+          ],
+          "introspection_endpoint": "https://auth.mcp01.test/application/o/introspect/",
+          "revocation_endpoint": "https://auth.mcp01.test/application/o/revoke/",
+          "id_token_signing_alg_values_supported": [
+            "RS256"
+          ]
+        }
+      },
+      "note": "No registration_endpoint and no client_id_metadata_document_supported: Authentik 2025.10.4 advertises neither DCR nor CIMD. token_endpoint_auth_methods_supported omits \"none\" although public clients work.",
+      "ms": 640
+    },
+    {
+      "id": "D4",
+      "area": "discovery",
+      "kind": "finding",
+      "title": "agentgateway `provider: authentik` + clientId mode: what it advertises (gateway-hosted registration)",
+      "result": "PASS",
+      "expected": "mock DCR reproduces (registration_endpoint advertised; static client_id returned for any redirect_uris)",
+      "observed": {
+        "prm_authorization_servers": [
+          "https://mcp.mcp01.test/mcp-ak"
+        ],
+        "as_status": 200,
+        "as_issuer": "https://mcp.mcp01.test/mcp-ak",
+        "as_registration_endpoint": "https://mcp.mcp01.test/.well-known/oauth-authorization-server/mcp-ak/client-registration",
+        "as_authorization_endpoint": "https://auth.mcp01.test/application/o/authorize/",
+        "registration_status": 201,
+        "registration_response": {
+          "client_id": "<mcp-client-id>",
+          "client_id_issued_at": 0,
+          "token_endpoint_auth_method": "none",
+          "grant_types": [
+            "authorization_code"
+          ],
+          "response_types": [
+            "code"
+          ],
+          "redirect_uris": [
+            "https://attacker.example/cb"
+          ]
+        }
+      },
+      "ms": 288
+    },
+    {
+      "id": "AS1",
+      "area": "authentik",
+      "kind": "finding",
+      "title": "RFC 8707 `resource` is accepted but ignored; aud is the client_id by default",
+      "result": "PASS",
+      "expected": {
+        "aud": "<mcp-client-id>",
+        "resourceRejected": false
+      },
+      "observed": {
+        "aud": "<mcp-client-id>",
+        "requestedResource": "https://elsewhere.example/mcp"
+      },
+      "note": "No invalid_target error and no resource-derived audience: Authentik 2025.10.4 has no RFC 8707 support (no `resource` handling anywhere in authentik/providers/oauth2).",
+      "ms": 5698
+    },
+    {
+      "id": "AS2",
+      "area": "authentik",
+      "kind": "gate",
+      "title": "Audience binding: a provider scope mapping sets aud to the exact canonical MCP resource",
+      "result": "PASS",
+      "expected": {
+        "accessTokenAud": "https://mcp.mcp01.test/mcp"
+      },
+      "observed": {
+        "accessTokenAud": "https://mcp.mcp01.test/mcp",
+        "idTokenAud": "https://mcp.mcp01.test/mcp"
+      },
+      "note": "id_token.py merges scope-mapping claims last (IDToken.to_dict -> update(claims)), so the mapping overrides aud — in BOTH the access token and the ID token.",
+      "ms": 1050
+    },
+    {
+      "id": "AS3",
+      "area": "authentik",
+      "kind": "finding",
+      "title": "Native PKCE behaviour without a policy (baseline provider): PKCE optional, `plain` accepted",
+      "result": "PASS",
+      "expected": "all three issue tokens (gap reproduced)",
+      "observed": {
+        "noPkce": 200,
+        "plain": 200,
+        "challengeWithoutMethod_defaultsToPlain": 200
+      },
+      "note": "authorize.py:141 defaults code_challenge_method to \"plain\"; token.py:221-237 only checks PKCE when the code carried a challenge.",
+      "ms": 2833
+    },
+    {
+      "id": "AS4",
+      "area": "authentik",
+      "kind": "gate",
+      "title": "PKCE S256 required: Authentik expression policy on the MCP application",
+      "result": "PASS",
+      "expected": {
+        "noPkce": "denied",
+        "plain": "denied",
+        "s256": 200,
+        "s256WrongVerifier": "400 invalid_grant"
+      },
+      "observed": {
+        "noPkce": "Permission denied | mcp-admin | Not you? | Request has been denied. | Powered by authentik",
+        "plain": "Permission denied | mcp-admin | Not you? | Request has been denied. | Powered by authentik",
+        "s256": 200,
+        "s256WrongVerifier": "400 invalid_grant"
+      },
+      "ms": 63555
+    },
+    {
+      "id": "AS5",
+      "area": "authentik",
+      "kind": "gate",
+      "title": "Exact redirect URI matching (strict mode, as Hola provisions)",
+      "result": "PASS",
+      "expected": "every non-identical redirect URI rejected before any redirect",
+      "observed": {
+        "differentPort": "rejected: redirect URI error",
+        "trailingSlash": "rejected: redirect URI error",
+        "otherPath": "rejected: redirect URI error",
+        "localhostName": "rejected: redirect URI error",
+        "extraQuery": "rejected: redirect URI error"
+      },
+      "note": "Strict matching also rejects other loopback ports: clients that pick a random loopback port (RFC 8252 §7.3) need each port pre-registered or a REGEX entry — an owner decision (spec 002 forbids wildcards).",
+      "ms": 153700
+    },
+    {
+      "id": "AS6",
+      "area": "authentik",
+      "kind": "gate",
+      "title": "Application access policy: a user outside the allowed groups is refused at authorize",
+      "result": "PASS",
+      "expected": "no code/token for outsider",
+      "observed": "Permission denied | outsider | Not you? | Request has been denied. | Powered by authentik",
+      "ms": 35178
+    },
+    {
+      "id": "AS7",
+      "area": "authentik",
+      "kind": "gate",
+      "title": "Token format: RS256 + kid present in JWKS; access vs ID token claim differences",
+      "result": "PASS",
+      "expected": {
+        "alg": "RS256",
+        "kidInJwks": true
+      },
+      "observed": {
+        "accessTokenHeader": {
+          "alg": "RS256",
+          "kid": "656b7869177ef795d4ad1f1a479e166b",
+          "typ": "JWT"
+        },
+        "idTokenHeader": {
+          "alg": "RS256",
+          "kid": "656b7869177ef795d4ad1f1a479e166b",
+          "typ": "JWT"
+        },
+        "jwks": [
+          {
+            "kty": "RSA",
+            "alg": "RS256",
+            "use": "sig"
+          }
+        ],
+        "diff": {
+          "onlyInAccessToken": [
+            "azp",
+            "uid",
+            "scope"
+          ],
+          "onlyInIdToken": []
+        },
+        "sameIssAudTyp": true
+      },
+      "note": "Both tokens are typ \"JWT\" with identical iss/aud/kid; only scope/azp/uid distinguish the access token (id_token.py to_access_token). No RFC 9068 \"at+jwt\".",
+      "ms": 289
+    },
+    {
+      "id": "AS8",
+      "area": "authentik",
+      "kind": "gate",
+      "title": "Group / profile claims in the access token (scope mapping on hola:mcp)",
+      "result": "PASS",
+      "expected": {
+        "admin": "admin",
+        "reader": "readonly",
+        "groups": "array"
+      },
+      "observed": {
+        "admin": {
+          "profile": "admin",
+          "groups": [
+            "hola-admins",
+            "hola-admins"
+          ]
+        },
+        "reader": {
+          "profile": "readonly",
+          "groups": [
+            "hola-mcp-readonly",
+            "hola-mcp-readonly"
+          ]
+        },
+        "accessTokenClaims": {
+          "iss": "https://auth.mcp01.test/application/o/hola-mcp-aud/",
+          "sub": "<sub>",
+          "aud": "https://mcp.mcp01.test/mcp",
+          "exp": 1797459686,
+          "iat": 1797459386,
+          "auth_time": 1797459120,
+          "acr": "goauthentik.io/providers/oauth2/default",
+          "amr": [
+            "pwd"
+          ],
+          "sid": "<sid>",
+          "email": "<email>",
+          "email_verified": false,
+          "hola_mcp_profile": "admin",
+          "groups": [
+            "hola-admins",
+            "hola-admins"
+          ],
+          "name": "mcp-admin",
+          "given_name": "mcp-admin",
+          "preferred_username": "mcp-admin",
+          "nickname": "mcp-admin",
+          "azp": "<mcpAud-client-id>",
+          "uid": "<uid>",
+          "scope": "hola:mcp openid email profile"
+        }
+      },
+      "note": "Claims are evaluated at token issuance: a group change is NOT reflected until a new token is minted (see RV5).",
+      "ms": 1057
+    },
+    {
+      "id": "AS9",
+      "area": "authentik",
+      "kind": "gate",
+      "title": "Client registration: no DCR endpoint, no CIMD (URL client_id) in Authentik 2025.10.4",
+      "result": "PASS",
+      "expected": {
+        "dcr": "no 2xx, no client_id issued on any candidate path",
+        "registration_endpoint": null,
+        "client_id_metadata_document_supported": null,
+        "cimdAuthorize": "4xx (unknown client)"
+      },
+      "observed": {
+        "dcr": {
+          "/application/o/register/": {
+            "status": 403,
+            "issuedClientId": false,
+            "page": "403 Forbidden"
+          },
+          "/application/o/hola-mcp-aud/register/": {
+            "status": 405,
+            "issuedClientId": false,
+            "page": ""
+          },
+          "/application/o/registration/": {
+            "status": 403,
+            "issuedClientId": false,
+            "page": "403 Forbidden"
+          }
+        },
+        "registration_endpoint": null,
+        "client_id_metadata_document_supported": null,
+        "cimdAuthorizeStatus": 400
+      },
+      "note": "The 403s are Django CSRF error pages from the catch-all, not a registration endpoint. Source: no registration view in authentik/providers/oauth2/urls.py (version/2025.10.4); authorize resolves client_id strictly by OAuth2Provider.client_id (authorize.py resolve_provider_application -> get_object_or_404). Upstream tracking: goauthentik/authentik#8751.",
+      "ms": 353
+    },
+    {
+      "id": "GW1",
+      "area": "gateway",
+      "kind": "gate",
+      "title": "Valid access token: initialize, tools/list, tools/call through agentgateway",
+      "result": "PASS",
+      "expected": {
+        "init": 200,
+        "tools": [
+          "whoami",
+          "admin_echo"
+        ],
+        "call": "ok"
+      },
+      "observed": {
+        "init": 200,
+        "tools": [
+          "whoami",
+          "admin_echo"
+        ],
+        "call": "fixture says: probe"
+      },
+      "ms": 47
+    },
+    {
+      "id": "GW2",
+      "area": "gateway",
+      "kind": "gate",
+      "title": "ID token presented as bearer is rejected before any upstream contact",
+      "result": "PASS",
+      "expected": {
+        "status": "401/403",
+        "upstreamRequests": 0
+      },
+      "observed": {
+        "status": 403,
+        "upstreamRequests": 0
+      },
+      "note": "Enforced by the route `authorization` rule requiring the access-token-only `scope` claim (mcpAuthentication alone cannot tell the two apart).",
+      "ms": 1
+    },
+    {
+      "id": "GW2b",
+      "area": "gateway",
+      "kind": "finding",
+      "title": "Same ID token on a route with mcpAuthentication only (no access-token rule): accepted, upstream contacted",
+      "result": "PASS",
+      "expected": "gap reproduced: ID token opens the session and calls tools",
+      "observed": {
+        "init": 200,
+        "adminCall": 200,
+        "upstreamRequests": [
+          "initialize",
+          "notifications/initialized",
+          "tools/call"
+        ]
+      },
+      "ms": 10
+    },
+    {
+      "id": "GW9",
+      "area": "gateway",
+      "kind": "finding",
+      "title": "Footgun: a route-level jwtAuth next to mcpAuthentication silently replaces it (anonymous initialize reaches the upstream)",
+      "result": "PASS",
+      "expected": "gap reproduced: no 401 challenge, anonymous initialize forwarded upstream",
+      "observed": {
+        "anonymousInitialize": 200,
+        "www": null,
+        "upstreamRequests": [
+          "initialize"
+        ]
+      },
+      "note": "Both policies compile to the route's single TrafficPolicy::JwtAuth (crates/agentgateway/src/types/local.rs:5999-6006, 6037-6043); no load-time warning. Production config must never combine them; a config lint in Hola should reject it.",
+      "ms": 3
+    },
+    {
+      "id": "GW3",
+      "area": "gateway",
+      "kind": "gate",
+      "title": "Tokens minted for other Hola surfaces are rejected (dashboard, native-oidc app, plain MCP provider)",
+      "result": "PASS",
+      "expected": "all 401 with invalid_token challenge, no upstream contact",
+      "observed": {
+        "dashboardAT": {
+          "status": 401,
+          "www": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp\", error=\"invalid_token\", error_description=\"The bearer token is invalid\""
+        },
+        "otherAppAT": {
+          "status": 401,
+          "www": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp\", error=\"invalid_token\", error_description=\"The bearer token is invalid\""
+        },
+        "plainMcpProviderAT": {
+          "status": 401,
+          "www": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp\", error=\"invalid_token\", error_description=\"The bearer token is invalid\""
+        },
+        "upstreamRequests": 0
+      },
+      "ms": 3132
+    },
+    {
+      "id": "GW4",
+      "area": "gateway",
+      "kind": "gate",
+      "title": "Same issuer, wrong audience is rejected (global-issuer pair isolates the aud check)",
+      "result": "PASS",
+      "expected": {
+        "sameIss": true,
+        "wrongAud": 401,
+        "rightAud": 200
+      },
+      "observed": {
+        "sameIss": true,
+        "wrongAud": 401,
+        "wrongAudWww": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp-g\", error=\"invalid_token\", error_description=\"The bearer token is invalid\"",
+        "rightAud": 200,
+        "upstreamOnWrongAud": 0
+      },
+      "note": "Global issuer mode issues iss = https://auth.mcp01.test/ (models.py get_issuer -> root-redirect), but no discovery document exists at that issuer (/.well-known/openid-configuration and /.well-known/oauth-authorization-server both 404), so an MCP client cannot discover the AS from the PRM. Global mode is used here only to isolate the audience check.",
+      "ms": 2128
+    },
+    {
+      "id": "GW5",
+      "area": "gateway",
+      "kind": "gate",
+      "title": "Signature/alg attacks rejected: alg=none, HS256 keyed with the RSA public key, foreign RSA key (same kid / new kid), tampered payload",
+      "result": "PASS",
+      "expected": "every forged token 401 on both the native and the adapter route; no upstream contact",
+      "observed": {
+        "algNone": {
+          "mcp": 401,
+          "adapter": 401
+        },
+        "hs256WithPublicKey": {
+          "mcp": 401,
+          "adapter": 401
+        },
+        "foreignKeySameKid": {
+          "mcp": 401,
+          "adapter": 401
+        },
+        "foreignKeyNewKid": {
+          "mcp": 401,
+          "adapter": 401
+        },
+        "tamperedPayload": {
+          "mcp": 401,
+          "adapter": 401
+        },
+        "upstreamRequests": 0
+      },
+      "note": "agentgateway derives allowed algorithms from the JWK family (http/jwt.rs:381-456) and requires a kid; the adapter pins RS256.",
+      "ms": 690
+    },
+    {
+      "id": "GW6",
+      "area": "gateway",
+      "kind": "gate",
+      "title": "Client credentials never reach the upstream; cookies stripped",
+      "result": "PASS",
+      "expected": {
+        "upstreamRequestsWithClientCredential": 0
+      },
+      "observed": {
+        "upstreamRequests": 9,
+        "withCredential": 0
+      },
+      "ms": 0
+    },
+    {
+      "id": "GW7",
+      "area": "gateway",
+      "kind": "gate",
+      "title": "Default-deny per-profile authorization (OAuth profile claim)",
+      "result": "PASS",
+      "expected": {
+        "readerTools": [
+          "whoami"
+        ],
+        "adminEcho": "denied",
+        "whoami": "ok"
+      },
+      "observed": {
+        "readerTools": [
+          "whoami"
+        ],
+        "adminEcho": {
+          "code": -32602,
+          "message": "unknown resource"
+        },
+        "whoami": 200
+      },
+      "note": "A denied tools/call surfaces as JSON-RPC -32602 \"unknown resource\" (indistinguishable from a missing tool).",
+      "ms": 21
+    },
+    {
+      "id": "CB1",
+      "area": "combined",
+      "kind": "gate",
+      "title": "Native: OAuth and named X-API-Key tokens on one /mcp endpoint, no fall-through, per-profile default deny",
+      "result": "PASS",
+      "expected": {
+        "readonlyTools": [
+          "whoami"
+        ],
+        "adminTools": 2,
+        "noneProfileTools": [],
+        "invalidKeyPlusValidBearer": 401,
+        "invalidKey": 401,
+        "validKeyPlusBearer": 403,
+        "upstreamOnRejected": 0
+      },
+      "observed": {
+        "readonlyTools": [
+          "whoami"
+        ],
+        "readonlyAdminEcho": "unknown resource",
+        "adminTools": [
+          "whoami",
+          "admin_echo"
+        ],
+        "noneProfileTools": [],
+        "invalidKeyPlusValidBearer": 401,
+        "invalidKey": 401,
+        "validKeyPlusBearer": 403,
+        "upstreamOnRejected": 0,
+        "totalUpstream": 9
+      },
+      "note": "Two routes on one path, split by the presence of X-API-Key (route match), each with exactly one authenticator. The key route returns 401 WITHOUT a resource_metadata challenge.",
+      "ms": 49
+    },
+    {
+      "id": "CB2",
+      "area": "combined",
+      "kind": "gate",
+      "title": "Adapter (ext_authz): OAuth + X-API-Key on one route, ambiguous credentials refused, per-profile default deny",
+      "result": "PASS",
+      "expected": "as described",
+      "observed": {
+        "apikeyReadonlyTools": [
+          "whoami"
+        ],
+        "oauthAdminTools": [
+          "whoami",
+          "admin_echo"
+        ],
+        "readerAdminEcho": "unknown resource",
+        "idToken": 401,
+        "ambiguous": 401,
+        "ambiguousWww": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp-a\", error=\"invalid_request\"",
+        "noCredential": 401,
+        "noCredentialWww": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp-a\""
+      },
+      "ms": 165
+    },
+    {
+      "id": "E2E1",
+      "area": "e2e",
+      "kind": "gate",
+      "title": "MCP TypeScript SDK: discover -> pre-registered public client -> auth code + PKCE S256 via Authentik -> list/call through agentgateway (/mcp)",
+      "result": "PASS",
+      "expected": {
+        "codeChallengeMethod": "S256",
+        "resource": "https://mcp.mcp01.test/mcp",
+        "tools": "whoami,admin_echo",
+        "call": "ok"
+      },
+      "observed": {
+        "fetchLog": [
+          "POST https://mcp.mcp01.test/mcp -> 401",
+          "GET https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp -> 200",
+          "GET https://auth.mcp01.test/.well-known/oauth-authorization-server/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/.well-known/openid-configuration/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/application/o/hola-mcp-aud/.well-known/openid-configuration -> 200",
+          "GET https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp -> 200",
+          "GET https://auth.mcp01.test/.well-known/oauth-authorization-server/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/.well-known/openid-configuration/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/application/o/hola-mcp-aud/.well-known/openid-configuration -> 200",
+          "POST https://auth.mcp01.test/application/o/token/ -> 200",
+          "POST https://mcp.mcp01.test/mcp -> 200",
+          "POST https://mcp.mcp01.test/mcp -> 202",
+          "GET https://mcp.mcp01.test/mcp -> 405",
+          "POST https://mcp.mcp01.test/mcp -> 200",
+          "POST https://mcp.mcp01.test/mcp -> 200"
+        ],
+        "authorizeRequest": {
+          "endpoint": "https://auth.mcp01.test/application/o/authorize/",
+          "client_id_is_preregistered": true,
+          "code_challenge_method": "S256",
+          "has_code_challenge": true,
+          "resource": "https://mcp.mcp01.test/mcp",
+          "scope": "openid profile email hola:mcp",
+          "redirect_uri": "http://127.0.0.1:33418/callback",
+          "has_state": false
+        },
+        "tokenType": "Bearer",
+        "tools": [
+          "whoami",
+          "admin_echo"
+        ],
+        "callText": "fixture says: hello from the SDK",
+        "sessionId": "present"
+      },
+      "ms": 6326
+    },
+    {
+      "id": "E2E2",
+      "area": "e2e",
+      "kind": "gate",
+      "title": "MCP TypeScript SDK end-to-end through the ext_authz adapter route (/mcp-a)",
+      "result": "PASS",
+      "expected": {
+        "tools": [
+          "whoami"
+        ]
+      },
+      "observed": {
+        "fetchLog": [
+          "POST https://mcp.mcp01.test/mcp-a -> 401",
+          "GET https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp-a -> 200",
+          "GET https://auth.mcp01.test/.well-known/oauth-authorization-server/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/.well-known/openid-configuration/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/application/o/hola-mcp-aud/.well-known/openid-configuration -> 200",
+          "GET https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp-a -> 200",
+          "GET https://auth.mcp01.test/.well-known/oauth-authorization-server/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/.well-known/openid-configuration/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/application/o/hola-mcp-aud/.well-known/openid-configuration -> 200",
+          "POST https://auth.mcp01.test/application/o/token/ -> 200",
+          "POST https://mcp.mcp01.test/mcp-a -> 200",
+          "POST https://mcp.mcp01.test/mcp-a -> 202",
+          "GET https://mcp.mcp01.test/mcp-a -> 405",
+          "POST https://mcp.mcp01.test/mcp-a -> 200",
+          "POST https://mcp.mcp01.test/mcp-a -> 200"
+        ],
+        "authorizeRequest": {
+          "endpoint": "https://auth.mcp01.test/application/o/authorize/",
+          "client_id_is_preregistered": true,
+          "code_challenge_method": "S256",
+          "has_code_challenge": true,
+          "resource": "https://mcp.mcp01.test/mcp-a",
+          "scope": "openid profile email hola:mcp",
+          "redirect_uri": "http://127.0.0.1:33418/callback",
+          "has_state": false
+        },
+        "tokenType": "Bearer",
+        "tools": [
+          "whoami"
+        ],
+        "callText": "fixture says: hello from the SDK",
+        "sessionId": "present"
+      },
+      "ms": 6243
+    },
+    {
+      "id": "E2E3",
+      "area": "e2e",
+      "kind": "finding",
+      "title": "SDK without a pre-registered client (DCR) and with a CIMD URL: both impossible against Authentik",
+      "result": "PASS",
+      "expected": "SDK stops with \"does not support dynamic client registration\" in both cases",
+      "observed": {
+        "dcr": "Error: Incompatible auth server: does not support dynamic client registration",
+        "cimd": "Error: Incompatible auth server: does not support dynamic client registration",
+        "cimdFetchLog": [
+          "POST https://mcp.mcp01.test/mcp -> 401",
+          "GET https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp -> 200",
+          "GET https://auth.mcp01.test/.well-known/oauth-authorization-server/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/.well-known/openid-configuration/application/o/hola-mcp-aud -> 404",
+          "GET https://auth.mcp01.test/application/o/hola-mcp-aud/.well-known/openid-configuration -> 200"
+        ]
+      },
+      "ms": 694
+    },
+    {
+      "id": "E2E4",
+      "area": "e2e",
+      "kind": "finding",
+      "title": "SDK with NO client config against agentgateway provider mode (/mcp-ak): gateway mock-DCR hands out the static client_id",
+      "result": "PASS",
+      "expected": "flow completes with the pre-registered client_id obtained via the gateway's fake registration",
+      "observed": {
+        "fetchLog": [
+          "POST https://mcp.mcp01.test/mcp-ak -> 401",
+          "GET https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp-ak -> 200",
+          "GET https://mcp.mcp01.test/.well-known/oauth-authorization-server/mcp-ak -> 200",
+          "POST https://mcp.mcp01.test/.well-known/oauth-authorization-server/mcp-ak/client-registration -> 201",
+          "GET https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp-ak -> 200",
+          "GET https://mcp.mcp01.test/.well-known/oauth-authorization-server/mcp-ak -> 200",
+          "POST https://auth.mcp01.test/application/o/token/ -> 200",
+          "POST https://mcp.mcp01.test/mcp-ak -> 200",
+          "POST https://mcp.mcp01.test/mcp-ak -> 202",
+          "GET https://mcp.mcp01.test/mcp-ak -> 405",
+          "POST https://mcp.mcp01.test/mcp-ak -> 200",
+          "POST https://mcp.mcp01.test/mcp-ak -> 200"
+        ],
+        "authorizeRequest": {
+          "endpoint": "https://auth.mcp01.test/application/o/authorize/",
+          "client_id_is_preregistered": false,
+          "code_challenge_method": "S256",
+          "has_code_challenge": true,
+          "resource": "https://mcp.mcp01.test/mcp-ak",
+          "scope": null,
+          "redirect_uri": "http://127.0.0.1:33418/callback",
+          "has_state": false
+        },
+        "tokenType": "Bearer",
+        "tools": [
+          "whoami",
+          "admin_echo"
+        ],
+        "callText": "fixture says: hello from the SDK",
+        "sessionId": "present",
+        "registeredClientId": "<mcp-client-id>"
+      },
+      "ms": 6209
+    },
+    {
+      "id": "GW8",
+      "area": "gateway",
+      "kind": "gate",
+      "title": "Expiry: native validation honours exp with jsonwebtoken's default 60 s leeway; adapter rejects at exp",
+      "result": "PASS",
+      "expected": {
+        "exp+5s": {
+          "mcp": "200 (leeway)",
+          "adapter": 401
+        },
+        "exp+63s": {
+          "mcp": 401,
+          "adapter": 401
+        }
+      },
+      "observed": {
+        "exp+5s": {
+          "mcp": 200,
+          "adapter": 401
+        },
+        "exp+63s": {
+          "mcp": 401,
+          "adapter": 401
+        }
+      },
+      "note": "agentgateway uses jsonwebtoken::Validation defaults (leeway 60 s, http/jwt.rs:453); not configurable in v1.8.1 config.",
+      "ms": 71931
+    },
+    {
+      "id": "RV1",
+      "area": "revocation",
+      "kind": "gate",
+      "title": "Native X-API-Key revocation (config re-render + hot reload) on an existing session with a cached tools list",
+      "result": "PASS",
+      "expected": {
+        "deniedWithinMs": 10000,
+        "upstreamCallsAfterDenial": 0
+      },
+      "observed": {
+        "cachedTools": [
+          "whoami"
+        ],
+        "callBefore": true,
+        "deniedAfterMs": 260,
+        "status": 401,
+        "attempts": 2,
+        "body": "authentication failed",
+        "upstreamCallsAfterDenial": 0
+      },
+      "ms": 4450
+    },
+    {
+      "id": "RV2",
+      "area": "revocation",
+      "kind": "finding",
+      "title": "Native OAuth: deleting the token in Authentik has NO effect on the self-contained JWT until it expires",
+      "result": "PASS",
+      "expected": "still accepted 15 s after revocation (gap reproduced; bounded only by access_token_validity, 5 min here)",
+      "observed": {
+        "callBefore": true,
+        "tokensDeleted": 4,
+        "deniedAfterMs": null,
+        "attempts": 15
+      },
+      "ms": 16482
+    },
+    {
+      "id": "RV3",
+      "area": "revocation",
+      "kind": "gate",
+      "title": "Adapter OAuth: Authentik token deletion denies the next request on an existing session (introspection, 2 s cache)",
+      "result": "PASS",
+      "expected": {
+        "deniedWithinMs": 10000,
+        "upstreamCallsAfterDenial": 0
+      },
+      "observed": {
+        "cachedTools": [
+          "whoami",
+          "admin_echo"
+        ],
+        "callBefore": true,
+        "tokensDeleted": 1,
+        "deniedAfterMs": 2108,
+        "status": 401,
+        "attempts": 9,
+        "body": "invalid_token",
+        "upstreamCallsAfterDenial": 0
+      },
+      "ms": 3480
+    },
+    {
+      "id": "RV4",
+      "area": "revocation",
+      "kind": "gate",
+      "title": "Adapter X-API-Key revocation (token store update) on an existing session",
+      "result": "PASS",
+      "expected": {
+        "deniedWithinMs": 10000,
+        "upstreamCallsAfterDenial": 0
+      },
+      "observed": {
+        "cachedTools": [
+          "whoami",
+          "admin_echo"
+        ],
+        "callBefore": true,
+        "deniedAfterMs": 3,
+        "status": 401,
+        "attempts": 1,
+        "body": "invalid_token",
+        "upstreamCallsAfterDenial": 0
+      },
+      "note": "This harness also rewrites the native gateway config (both routes share the token list), so the same render revokes ops-bot on /mcp.",
+      "ms": 4208
+    },
+    {
+      "id": "RV5",
+      "area": "revocation",
+      "kind": "finding",
+      "title": "Removing the user from the MCP group vs deactivating the user: effect on an already-issued token",
+      "result": "PASS",
+      "expected": "record behaviour; adapter denies after deactivation; new authorize refused after group removal",
+      "observed": {
+        "before": {
+          "adapter": "accepted",
+          "native": "accepted"
+        },
+        "afterGroupRemoval": {
+          "adapter": "accepted",
+          "native": "accepted"
+        },
+        "newAuthorizeAfterGroupRemoval": "refused at authorize",
+        "afterDeactivate": {
+          "adapter": "denied 401/-",
+          "native": "accepted"
+        }
+      },
+      "note": "Deactivation: post_save receiver user_deactivated (authentik/providers/oauth2/signals.py:136-143) deletes the user's access/refresh tokens, so introspection (adapter) goes inactive; the self-contained JWT stays valid on the native path until exp. Group removal deletes nothing: the issued token keeps working on BOTH paths until exp (the claim is baked in); only new authorizations are refused by the group policy. Hola must delete the user's MCP access tokens (/api/v3/oauth2/access_tokens/) when it removes MCP access, and keep access_token_validity short.",
+      "ms": 39857
+    },
+    {
+      "id": "FL1",
+      "area": "failure",
+      "kind": "gate",
+      "title": "Authentik down: adapter fails closed (503), native keeps accepting with cached JWKS, no anonymous access",
+      "result": "PASS",
+      "expected": {
+        "adapter": 503,
+        "upstreamRequestsForAdapterDenial": 0,
+        "anonymous": 401,
+        "upstreamRequestsForAnonymous": 0
+      },
+      "observed": {
+        "adapterExistingSession": 503,
+        "upstreamRequestsForAdapterDenial": 0,
+        "anonymous": 401,
+        "upstreamRequestsForAnonymous": 0,
+        "nativeExistingSession": 200,
+        "nativeNewSession": 200
+      },
+      "note": "Native acceptance during the outage is by design of local JWT validation (resource_manager.rs: JWKS TTL 15 min, last good set kept, failed refresh retried after 15 s): signature checks stay sound, revocation is impossible anyway.",
+      "ms": 3807
+    },
+    {
+      "id": "FL2",
+      "area": "failure",
+      "kind": "gate",
+      "title": "Gateway (re)started while Authentik/JWKS is unreachable: fails closed by refusing to start (whole gateway down, every route)",
+      "result": "PASS",
+      "expected": {
+        "anyRequest": "not 200 (no gateway serving)",
+        "upstreamRequests": 0,
+        "startupError": "failed to load JWKS"
+      },
+      "observed": {
+        "bearer": 502,
+        "apiKey": 502,
+        "anonymous": 502,
+        "upstreamRequests": 0,
+        "container": "restarting exit=1 restarts=6",
+        "startupError": [
+          "Error: failed to load JWKS: fetch http://mcp01-auth-ak-server:9000/application/o/hola-mcp-aud/jwks/: DNS resolution failed for mcp01-auth-ak-server: no such host"
+        ]
+      },
+      "note": "Fail-closed, but availability-hostile: JWKS is fetched while building the route policy (crates/agentgateway/src/http/jwt.rs:354-358 -> JwkLoadError) and a failure aborts the process at startup, taking down every route, static-token routes included. With restart: unless-stopped it crash-loops until the JWKS URL answers. Mitigation: `jwks: { file: ... }` kept current by Hola, or keep JWT validation in the adapter only.",
+      "ms": 4355
+    },
+    {
+      "id": "FL3",
+      "area": "failure",
+      "kind": "gate",
+      "title": "Recovery: Authentik back -> both paths accept again; measured time",
+      "result": "PASS",
+      "expected": "both recover with no operator action (gateway restart policy unless-stopped)",
+      "observed": {
+        "authentikHealthyAfterMs": 8078,
+        "nativeRecoveredAfterMsOnceAuthentikUp": 3027,
+        "adapterRecoveredAfterMs": 3073,
+        "gateway": "running restarts=7"
+      },
+      "ms": 11328
+    }
+  ]
+}

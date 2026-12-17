@@ -1,0 +1,628 @@
+# Research: Aggregated MCP Endpoint — MCP Gateway 01 proof of concept and decisions
+
+**Feature**: [spec.md](./spec.md) (spec 002, revised in place 2026-12-16) | **Plan**: [plan.md](./plan.md)
+
+**Date**: 2026-12-16 | **Hola base**: `main` @ `da8517b` (branch `002-mcp-gateway-poc`) | **Catalog base**: try-hola/apps `main` @ `5048b18`
+
+This file is the MCP Gateway 01 report required by the owner brief: what was tested, against
+which exact artifacts, how to reproduce it, what was expected and observed for every gate, and
+the decisions taken from that evidence. It merges two proofs of concept that ran against real
+Docker containers on 2026-12-16:
+
+- **Gateway PoC** — [`poc/gateway/`](./poc/gateway/README.md): standalone agentgateway as the
+  aggregation data plane (aggregation, naming, schema preservation, upstream credentials, policy,
+  reload, sessions, protocol eras, network isolation, listener hardening).
+- **Auth PoC** — [`poc/auth/`](./poc/auth/README.md): Authentik as Hola pins it, behind Traefik, as
+  the OAuth authorization server for that data plane, plus a candidate Hola-private ext_authz
+  adapter.
+- *(Added 2026-12-17)* **Combined PoC** — [`poc/combined/`](./poc/combined/README.md): the one combined gateway configuration
+  (adapter route + full hardening + stateless/failOpen/prefixMode), a revised adapter with
+  `Bearer hola_mcp_…`, an Authentik outage sequence, owner-only secret layouts under a non-root
+  writer, header-strip semantics and upstream host naming on two same-named deployments. It closes
+  the gaps §9 listed (§3.5).
+
+The PoC directories are evidence written by their own runs; this file cites them and does not
+restate their raw output. Every row below points at the evidence file that carries the exact
+expected and observed values. **No real third-party MCP client (Claude Code, claude.ai, ChatGPT,
+the Claude API connector) was run.** Client support is recorded as desk research only and is
+**NOT RUN** (§6).
+
+---
+
+## 1. Artifacts under test (exact versions and digests)
+
+| Component | Reference | Digests (resolved 2026-12-16) | Source |
+|---|---|---|---|
+| agentgateway | `ghcr.io/agentgateway/agentgateway:v1.8.1`, revision `b22a72a024a29699b559ea8df2deb32c7bcb4ccf`, Apache-2.0 | index `sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695`; linux/amd64 `sha256:dccec864e142adac5e17f88097954cea130028382f4bc937a8b2aacf60d0c7cb`; linux/arm64 `sha256:a857f1a68f0207964a14146992f5b26b8133bcee082dfce71f5ccd880eb975b7` | [gateway README, "Versions under test"](./poc/gateway/README.md#versions-under-test) |
+| Authentik | `ghcr.io/goauthentik/server:2025.10` (Hola's pin, `packages/compose/docker-compose.yml:332,360`), reporting `version_current` 2025.10.4, source tag `version/2025.10.4` = `7b0f19465b64905b49357e10dc15abffec3737d0` | index `sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2`; amd64 `sha256:cf2fe750fe901eb1f30fb9e7f9e3a416712980283c74016b529c676c832c9e51`; arm64 `sha256:aab33388efeffeb974ed39d8349e0e75e52713405c78daab57ce670475918be7` | [auth README, "Versions and digests"](./poc/auth/README.md#versions-and-digests-pinned-resolved-2026-12-16) |
+| Traefik | `traefik:v3.5.6` (Hola's pin, `docker-compose.yml:26,38,268`) | index `sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2`; amd64 `sha256:e157892efcf505bb9b3e5c79011ebf398e5f583acd240572e1a47f0b2044c74a`; arm64 `sha256:a69af86fc1ea6c8470acb020f9df6cfe45d3f3cc56445a654b296d8dd0484a6c` | auth README, same section |
+| Postgres (Authentik DB, auth PoC) | `postgres:16-alpine` | index `sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585` | auth README |
+| Fixture base image | `node:22-alpine` via `mirror.gcr.io` (Docker Hub returned 429) | index `sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400` (node v22.24.0) | both READMEs |
+| MCP SDKs | `@modelcontextprotocol/sdk` 1.32.2 (protocol up to `2025-11-25`); `@modelcontextprotocol/client` / `@modelcontextprotocol/server` 2.5.0 (legacy up to `2025-11-25` plus `2026-07-28` via `server/discover`) | exact pins in `poc/gateway/fixtures/package-lock.json`, `poc/auth/client/package-lock.json` | gateway README |
+| Auth PoC client tooling | `undici` 7.30.5, `jose` 6.3.1, Playwright 1.63.0 headless Chromium (preinstalled), Node 22 | `poc/auth/client/package-lock.json` | auth README |
+| Scanner | trivy 0.77.0 (GitHub release asset, sha256 `c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6`) | — | `poc/gateway/run.sh:25-26` |
+| Host | Docker 29.9.3, linux/amd64, no IPv6 | — | gateway README |
+
+Desk sources (shallow clones, read only, never built) are listed in the
+[auth README](./poc/auth/README.md#versions-and-digests-pinned-resolved-2026-12-16):
+`modelcontextprotocol/modelcontextprotocol` @ `f6120005`, `anthropics/claude-code` @ `ead3b679`,
+`anthropics/anthropic-sdk-typescript` @ `968a282b`, `openai/openai-apps-sdk-examples` @ `18cc38e7`,
+`agentgateway/agentgateway` @ `b22a72a`.
+
+## 2. How to reproduce
+
+Both harnesses are self-contained, publish no host ports, touch only resources carrying their own
+prefix (`mcp01-gw-*`, `mcp01-auth-*`), and tear everything down on exit.
+
+```bash
+# Gateway half (~7 min). Exit 0 iff every FAIL is in KNOWN_FINDINGS (poc/gateway/run.sh:30).
+cd specs/002-mcp-aggregation/poc/gateway
+./run.sh                  # rebuild fixtures, rerun every gate, clean up
+KEEP=1 ./run.sh           # leave the topology up
+SKIP_SCAN=1 ./run.sh      # skip the trivy download/scan (INV-VULN becomes NOT RUN)
+WORK=/tmp/x ./run.sh      # keep rendered configs, throwaway keys and raw logs
+
+# Auth half (~10-15 min; Authentik first boot 2-3 min). Exit 1 on any FAIL.
+cd specs/002-mcp-aggregation/poc/auth
+./run.sh                  # up -> provision -> checks -> evidence -> tear down
+KEEP=1 ./run.sh           # leave the stack and .run/ for inspection
+ONLY=gateway,RV3 ./run.sh # subset by area or gate id
+
+# Combined (added 2026-12-17; ~13 min). Exit 0 iff every FAIL is in KNOWN_FINDINGS (scripts/checks.mjs:48).
+cd specs/002-mcp-aggregation/poc/combined
+./run.sh                  # build, provision Authentik, every gate, evidence, tear down (prefix mcp01-cmb-*)
+KEEP=1 WORK=/x ./run.sh   # leave the stack; then REUSE=1 WORK=/x ./run.sh reruns only the checks
+```
+
+**Prerequisites.**
+
+- Gateway half: Docker with buildx, node + npm (only to `npm ci` the pure-JS fixture dependencies
+  into a staging dir outside the repo), jq, curl, python3, sha256sum, openssl.
+- Auth half: Docker with Compose v2, Node ≥ 20, npm, openssl, curl, and Playwright resolvable via
+  `NODE_PATH` with its Chromium. `run.sh` runs `npm ci` in `client/` when needed (the resulting
+  `client/node_modules/` is git-ignored by `poc/auth/.gitignore`).
+- *(Added 2026-12-17)* Combined: the auth half's prerequisites plus jq, and **root** (it `chown`s
+  the Hola stand-in's data dir to uid 1500). It reuses the auth half's `client/node_modules/` and
+  touches only `mcp01-cmb-*` resources.
+- **Network hosts the runs needed** (the sandbox allowlist must include them):
+  `ghcr.io` and `pkg-containers.githubusercontent.com` (agentgateway, Authentik and the trivy DB
+  live on GHCR; blobs are served from the second host); `mirror.gcr.io` (node fixture base; Docker
+  Hub rate-limited the host) and Docker Hub for `traefik` / `postgres`; `registry.npmjs.org`
+  (`npm ci`); `github.com` plus its release-asset CDN (trivy binary, only without `SKIP_SCAN=1`).
+- **Hosts that were NOT reachable** and therefore bound some rows to NOT RUN or desk-only:
+  Sigstore TUF/Rekor (cosign verification), `docs.goauthentik.io`, `modelcontextprotocol.io`,
+  `support.claude.com`, `developers.openai.com`.
+
+**Configs used.** Gateway: `poc/gateway/configs/main.yaml`, `modern.yaml`,
+[`hardened.yaml`](./poc/gateway/configs/hardened.yaml) (the recommended listener posture; `__KH_*__`
+and `__FRONT_CIDR__` are filled at run time). Auth:
+`poc/auth/config/agentgateway/config.tmpl.yaml` (every route variant; its comments carry the
+findings), `poc/auth/config/traefik/dynamic.yml`, `poc/auth/scripts/bootstrap-authentik.mjs`
+(the Authentik objects, including the recommended policy and mapping expressions), and the
+candidate adapter `poc/auth/fixtures/adapter/adapter.mjs`. No committed config contains a
+credential: upstream tokens are file references and client keys are SHA-256 verifiers.
+
+**Last runs.** Gateway: 2026-12-16, `run.sh` exit 0 (59 records in `results.json`: 41 PASS,
+8 FAIL — all in `KNOWN_FINDINGS`, 10 INFO). Auth: 2026-12-16 from a clean stack, amd64, 37/37
+PASS ([`results.md`](./poc/auth/evidence/results.md)), teardown verified. Both runs grep their
+kept evidence for every generated raw secret; none was found. *(Added 2026-12-17)* Combined:
+2026-12-17 from a clean stack, `run.sh` exit 0 — 55 gates, 45 PASS, 7 FAIL (all in
+`KNOWN_FINDINGS`), 3 INFO; teardown verified (no `mcp01-cmb-*` container, network, volume or image
+left); evidence hygiene grep clean.
+
+## 3. Gate results
+
+Result meanings, as the harnesses use them: **PASS** — the requirement holds (for an auth-PoC
+*finding* row, PASS means the documented behaviour was reproduced; read the note). **FAIL** — the
+requirement is not met by the default; each FAIL is a recorded finding with a mitigation that is
+itself a gate. **INFO** — measured behaviour, recorded. **NOT RUN** — not executed here; the
+reason is given. Evidence: gateway rows → [`poc/gateway/evidence/results.json`](./poc/gateway/evidence/results.json)
+(search `"gate": "<id>"`); auth rows → [`poc/auth/evidence/results.json`](./poc/auth/evidence/results.json)
+(search `"id": "<id>"`) and [`results.md`](./poc/auth/evidence/results.md).
+
+### 3.1 Gateway PoC (agentgateway v1.8.1)
+
+| Gate | What was tested | Expected | Observed | Result |
+|---|---|---|---|---|
+| INV-DIGEST | Tag → recorded index; per-arch digests | tag resolves to the recorded index | index + amd64 + arm64 digests as in §1; `:latest` = same index | PASS |
+| INV-VERSION | Binary version | v1.8.1 at `b22a72a` | `--version` JSON matches | PASS |
+| INV-LICENSE | License at tag and OCI label | Apache-2.0 | Apache-2.0, both | PASS |
+| INV-ARCH | amd64 runs; arm64 present | runs on both | amd64 runs; arm64 manifest is an AArch64 ELF, **runtime NOT RUN** (no arm64 host or emulation) | PASS (arm64 runtime NOT RUN) |
+| INV-PROVENANCE | SLSA provenance | attestation present | BuildKit SLSA for both platforms; builder = project's GitHub Actions; source = tagged commit | PASS |
+| INV-SBOM | SBOM attestation | attached | none attached | **FAIL** (supply-chain record only) |
+| INV-SIGNATURE | Cosign signature | verifiable | `.sig` exists, identity `…/release.yml@refs/tags/v1.8.1`; **verification NOT RUN** (Sigstore unreachable) | INFO |
+| INV-VULN | Vulnerability scan | no HIGH/CRITICAL in shipped content | image: 0; Rust binary has no cargo-auditable data; `Cargo.lock` HIGH 3 / MEDIUM 2 all in `rmcp 0.10.0`, a test-only dev-dependency | INFO |
+| CFG-VALIDATE | `--validate-only` | non-zero exit on bad config | rc=1 with precise message for bad YAML, unknown field, `_`/uppercase target name, bad CEL, duplicate target, **missing secret file**; good config rc=0 | PASS |
+| AGG-1 | Aggregation, duplicate names, routing, order | prefixed, routed, stable | `a_search`→A, `b_search`→B; identical order across sessions | PASS |
+| AGG-2 | Prefix charset/length | bounded | `<target>_<tool>`, never truncated; longest 169 chars; 6 names > 64; UUID prefix costs 41 chars | INFO |
+| AGG-3 | Default `prefixMode: conditional` | — | one target ⇒ unprefixed names, renamed when a second app arrives | INFO |
+| PRES-1 | Schema/annotations/`_meta` on `tools/list` | verbatim | byte-identical inputSchema; outputSchema, title, annotations, tool `_meta` kept | PASS |
+| PRES-2 | structuredContent/isError/content annotations/result `_meta` | verbatim | all preserved | PASS |
+| UPAUTH-1 | Per-target bearer from a scoped file | upstream sees file value, config has none | exactly `Bearer <file>`; token absent from config | PASS |
+| UPAUTH-2a | Default stripping of client credential headers | stripped | client `Authorization`, `Cookie`, `X-Authentik-Username`, `X-Forwarded-For` **reach** the upstream | **FAIL** |
+| UPAUTH-2b | Mitigation `requestHeaderModifier.remove` per target | nothing leaks | nothing leaked | PASS |
+| HOST-1 | Host toward upstream | — | rewritten to target host without port; client Host not forwarded | INFO |
+| PROF-1 | Named static keys + per-profile default deny | 401 before MCP data; profile filtering | no/wrong/`Bearer`-sent key → 401; `sha256:` keyHash only; profiles see 0 / 5 / 48 tools | PASS |
+| AUTHZ-1 | Guessed tool on `tools/call` | denied, no upstream contact | 400 `-32602 unknown resource`; 0 upstream `tools/call` | PASS |
+| COND-1 | CEL target `condition` | excluded before contact | 0 requests at the excluded target for limited/none profiles | PASS |
+| FAIL-1 | `failOpen` with dead + slow targets | dead omitted | dead target omitted; **`tools/list` waits for the slowest target** (3009 ms) | PASS |
+| FAILC-1 | Default `failClosed` with one dead target | — | `initialize` 500 for every client | INFO |
+| TIME-1 | Per-target `requestTimeout: 5s` on a streamed call | bounded at 5 s | 9 s SSE call completed (9013 ms) | **FAIL** |
+| TIME-2 | Route `responseIdleTimeout: 4s` | bounded | ended at 4009 ms by dropping the stream (no JSON-RPC error); upstream ran to completion | PASS (crude) |
+| CANCEL-1 | Cancellation | forwarded | `notifications/cancelled` forwarded, upstream aborts; raw disconnect does not cancel | PASS |
+| CONC-1 | Concurrency | — | 20 parallel 1.5 s calls in 1541 ms; **no native concurrency cap** | INFO |
+| RATE-1 | `localRateLimit` | rejects over budget without upstream contact | 10/60 s: rejected as `isError` result; never reaches upstream | PASS |
+| MULTI-1 | One target, two endpoints (shared alias) | stateful upstream works | per-request balancing; 16 unknown-session requests, 8 failed calls | **FAIL** |
+| SESS-1 | Legacy initialize + `Mcp-Session-Id` | negotiates 2025-11-25 | negotiated; **without `SESSION_KEY` the id is plaintext JSON listing targets** | PASS |
+| SESS-KEY | `SESSION_KEY` set | opaque id | AES-256-GCM | PASS |
+| SESS-2 | Upstream `tools/list_changed` | delivered | 402 ms over GET SSE | PASS |
+| RELOAD-1 | Remove target via atomic rename | new sessions cannot route | 256 ms | PASS |
+| SESS-3 | Stale session → removed target | fail closed | 404 `session not found`; 0 calls | PASS |
+| SESS-4 | Target-set change → existing sessions | notified or invalidated | **invalidated** (404), never notified | PASS |
+| SESS-5 | SDK client recovers after the 404 | re-initializes | TS SDK 1.32.2 and 2.5.0 (legacy) throw on every later call | **FAIL** |
+| SESS-6 | `mcp.statefulMode: stateless` | clients survive target changes | no session id; v1 client survives 50→42 tools; per call: initialize + initialized + call + DELETE upstream | PASS |
+| REVOKE-1 | Withdrawal latency on an existing session | ≤ 10 s | key removal median 277 ms; tool-rule removal median 275 ms | PASS |
+| RELOAD-2 | Invalid config on reload | — | **previous config kept; a revocation carried by the bad file does not apply**; `agentgateway_config_synchronized` 1→0→1 | INFO |
+| SECRET-1 | Rotate backend credential file | picked up live | recovered 447 ms after atomic rename | PASS |
+| RESTART-0 | Session before restart | — | call OK (recorded once per restart variant) | PASS |
+| RESTART-1 (no / with `SESSION_KEY`) | Gateway restart | config re-applied | re-applied; pre-restart session id still works (state is in the id) | PASS |
+| ERA-1 | v2 client vs all-2026 upstreams | negotiates 2026-07-28 | 2026-07-28, stateless; aggregate list `ttlMs: 0, cacheScope: private` | PASS |
+| ERA-2 | v1 client vs same gateway | legacy served | `2025-11-25` | PASS |
+| ERA-3 | Revocation, modern era | ≤ 10 s | 298 ms; legacy session also denied; nothing cached client-side | PASS |
+| ERA-4 | v2 `auto` client vs 2025-only upstreams | — | falls back to `2025-11-25`; forced 2026 request fails upstream | INFO |
+| ERA-5 | Target-set change, modern client | next list shows new set | yes, no reconnect; legacy session 404 | PASS |
+| ISO-1 | Per-app networks, gateway attached to both | A ↛ B | A→B by name ENOTFOUND, by IP timeout; A→own DB 200 | PASS |
+| ISO-2a | Admin (15000) from an app network | unreachable | ECONNREFUSED (loopback default) | PASS |
+| ISO-2b | Default stats (15020)/readiness (15021) | unreachable | bind `0.0.0.0`, answer 200; metrics disclose target and tool names | **FAIL** |
+| ISO-3a | Default data plane from an app network | unreachable | reachable (401 without a key) | **FAIL** |
+| ISO-3b | Mitigation `cidr(<front>).containsIP(source.address)` | app network refused | app network with a valid key 403; front 200 | PASS |
+| ISO-4 | Same alias on two app networks | resolves per network | `mcp` silently resolves to app A only; unique alias correct | **FAIL** |
+| ISO-5 | Runtime posture | least privilege | uid 65532, read-only rootfs, cap-drop ALL, no-new-privileges, no socket, no ports | PASS |
+| ISO-6 | Contrast: one shared MCP network | — | A reaches B's MCP service directly (200), bypassing the gateway | INFO |
+| ADMIN-1 | Admin over unix socket: reload status | observable | `/api/runtime` `configReload.synchronized` + `lastError`; `/config_dump` holds no raw key; `storage.mode: readOnly` ⇒ `POST /api/config` 403; **readiness stays 200 after a rejected reload** | PASS |
+| ADMIN-2 | Admin, stats, readiness on unix sockets | no TCP listener but data plane | 15000/15020/15021 ECONNREFUSED from every network; data plane serves | PASS |
+| (Traefik in front of the gateway half) | — | — | not in this topology; ISO-3b assumes Traefik's address is in the front subnet | NOT RUN |
+| (real third-party clients) | — | — | only the official TS SDKs | NOT RUN |
+
+### 3.2 Auth PoC (Authentik 2025.10.4 + Traefik v3.5.6 + agentgateway v1.8.1)
+
+| Gate | Kind | What was tested | Observed (abridged; full values in `results.json`) | Result |
+|---|---|---|---|---|
+| D1 | gate | No credential | 401 + `WWW-Authenticate: Bearer resource_metadata=…/.well-known/oauth-protected-resource/mcp`; upstream untouched | PASS |
+| D2 | gate | RFC 9728 PRM | `resource` = canonical URI, `authorization_servers` = provider issuer, `scopes_supported` ∋ `hola:mcp`; gateway adds hard-coded `mcp_protocol_version: "2025-06-18"` | PASS |
+| D3 | gate | AS discovery | issuer matches; `code_challenge_methods_supported` `["plain","S256"]`; no `registration_endpoint`; no CIMD flag; RFC 8414 path-insert works only with trailing slash | PASS |
+| D4 | finding | `provider: authentik` mode | gateway advertises itself as AS and a mock DCR that returns the static client id for any `redirect_uris` | PASS (reproduced) |
+| AS1 | finding | RFC 8707 `resource` | silently ignored; `aud` = `client_id` | PASS (reproduced) |
+| AS2 | gate | Audience binding via scope mapping | access-token `aud` = canonical resource (ID token gets it too) | PASS |
+| AS3 | finding | Native PKCE | optional; `plain` accepted; no method ⇒ `plain` | PASS (reproduced) |
+| AS4 | gate | S256 via expression policy | no-PKCE and `plain` denied at authorize; wrong verifier `invalid_grant` | PASS |
+| AS5 | gate | Exact redirect URI | other port / trailing slash / other path / `localhost` vs `127.0.0.1` / extra query all rejected | PASS |
+| AS6 | gate | Group access policy | outsider refused at authorize | PASS |
+| AS7 | gate | Token format | RS256 + `kid`; access and ID tokens share `iss`/`aud`/`kid`/`typ`; only `scope`, `azp`, `uid` differ | PASS |
+| AS8 | gate | Profile/group claims | `hola_mcp_profile` + `groups` in access token | PASS |
+| AS9 | gate | Registration | no DCR, no CIMD in 2025.10.4 | PASS |
+| GW1 | gate | Valid access token | initialize, list, call | PASS |
+| GW2 | gate | ID token as bearer | 403 before upstream, needs route rule `has(jwt.scope) && …hola:mcp` | PASS |
+| GW2b | finding | `mcpAuthentication` alone | ID token opens a session and calls an admin tool | PASS (reproduced) |
+| GW3 | gate | Tokens for other Hola surfaces | dashboard, confidential app, plain MCP provider: 401, no upstream | PASS |
+| GW4 | gate | Same issuer, wrong audience | 401; right audience 200 | PASS |
+| GW5 | gate | Signature/alg attacks | `alg=none`, HS256-with-RSA-key, foreign key, tampered payload: 401 native and adapter | PASS |
+| GW6 | gate | Client credentials to upstream | never (Authorization, X-API-Key, Cookie) | PASS |
+| GW7 | gate | Per-profile default deny (OAuth claim) | reader sees only `whoami`; `admin_echo` `-32602` | PASS |
+| GW9 | finding | `jwtAuth` next to `mcpAuthentication` | silently replaces it; anonymous initialize reaches upstream | PASS (reproduced) |
+| CB1 | gate | Native OAuth + `X-API-Key` on one `/mcp` | route split by header; invalid key 401 without fall-through; key + bearer 403 | PASS |
+| CB2 | gate | Adapter OAuth + `X-API-Key` on one route | ambiguous → 401; ID token → 401; per-profile default deny on `extauthz.profile` | PASS |
+| E2E1 | gate | TS SDK 1.32.2 end to end (native route) | 401 → PRM → AS metadata → pre-registered public client → code + S256 in Chromium → list + call | PASS |
+| E2E2 | gate | Same through the adapter route | reader → `whoami` only | PASS |
+| E2E3 | finding | SDK with no client id (DCR) or CIMD URL | stops: "does not support dynamic client registration" | PASS (reproduced) |
+| E2E4 | finding | SDK with no config vs `provider: authentik` | completes through the gateway's mock DCR | PASS (reproduced) |
+| GW8 | gate | Expiry | native accepts at `exp+5s` (60 s fixed leeway), rejects at `exp+63s`; adapter rejects at `exp` | PASS |
+| RV1 | gate | Native `X-API-Key` revocation on a live session | 401 after ≈0.26 s; 0 upstream calls after denial | PASS |
+| RV2 | finding | Native OAuth revocation | deleted token still accepted 15 s later (bounded only by 5-min validity) | PASS (reproduced) |
+| RV3 | gate | Adapter OAuth revocation | introspection inactive → 401 after ≈2.1 s (2 s cache); 0 upstream calls | PASS |
+| RV4 | gate | Adapter `X-API-Key` revocation | 401 within 3–4 ms; 0 upstream calls | PASS |
+| RV5 | finding | Group removal vs deactivation | group removal: token accepted until `exp` (both paths); deactivation: adapter denies, native accepts | PASS (recorded) |
+| FL1 | gate | Authentik down | adapter 503, no upstream contact; native keeps accepting on cached JWKS; anonymous 401 | PASS |
+| FL2 | gate | Gateway (re)start while JWKS unreachable | agentgateway **exits** (`failed to load JWKS`); every route down, crash-loops; fail-closed | PASS |
+| FL3 | gate | Recovery | both paths serve again 3–5 s after Authentik returns, no operator action | PASS |
+| DK1–DK4 | desk | Claude Code, claude.ai/Desktop, Claude API connector, ChatGPT | see §6 | DESK-ONLY / NOT RUN |
+
+### 3.3 Spec 002 PoC gates 1–11 (the gates the original spec required before planning)
+
+| Spec 002 gate | Verdict 2026-12-16 | Evidence | Disposition (spec 002 traceability) |
+|---|---|---|---|
+| 1. Pinned release runs standalone on target arches | **PASS on amd64; arm64 runtime NOT RUN** (manifest and ELF verified) | INV-DIGEST, INV-VERSION, INV-ARCH, ISO-5 | Keep; arm64 run is an owner test (§7 item 7) and an M09 gate |
+| 2. Multiplexes two servers, deterministic prefixes for duplicates | **PASS** with `prefixMode: always` (default `conditional` renames tools when a second app arrives) | AGG-1, AGG-2, AGG-3 | Amended (prefix basis, short ids, 64-char warning) |
+| 3. Reloads target changes without restart | **PASS** (≈0.26 s via file watch) — **but** a rejected reload silently keeps the old config | RELOAD-1, RELOAD-2, ADMIN-1, CFG-VALIDATE | Amended (validate-only before write, confirm `configReload`) |
+| 4. Removed targets not invocable via stale sessions | **PASS** (404 legacy; next-request for modern) | SESS-3, ERA-5, REVOKE-1 | Amended (stateless; per-request authz) |
+| 5. `list_changed` or reliable reconnect after invalidation | **FAIL as written**: config changes are never notified (SESS-4) and SDK clients do not reconnect (SESS-5). Met by the stateless mitigation | SESS-4, SESS-5, SESS-6 | Superseded (stateless mode; FR-047) |
+| 6. Per-target bearer from a protected file | **PASS**, hot rotation | UPAUTH-1, SECRET-1 | Keep |
+| 7. Correct PRM; validates Authentik iss/JWKS/aud | **PASS** | D1, D2, GW1–GW5 | Keep |
+| 8. Authentik 2025.10 issues an audience-bound token for a pre-registered public PKCE client | **PASS with configuration, not natively**: audience from a scope mapping (RFC 8707 ignored), S256 from a policy | AS1–AS4, GW3, GW4, E2E1 | Amended (FR-056) |
+| 9. One client with pre-registered id; one with `X-API-Key` | **PASS in harness only** (TS SDK; curl/SDK). **Real clients NOT RUN** | E2E1, E2E2, CB1, CB2 | Amended (real-client rows move to M05/M09 owner tests) |
+| 10. Admin unreachable while keeping health/reload | **PASS with hardening**; defaults FAIL (stats/readiness on `0.0.0.0`) | ISO-2a, ISO-2b, ADMIN-1, ADMIN-2 | Amended (unix sockets mandatory) |
+| 11. OAuth JWTs and opaque tokens coexist without fall-through | **PASS** natively (route split) and via adapter | CB1, CB2 | Keep |
+| Revocation ≤ 10 s (spec requirement, not a numbered gate) | **PASS for named tokens** natively and via adapter; **FAIL natively for OAuth** (RV2); PASS via adapter (RV3) | RV1–RV4, REVOKE-1, ERA-3 | Drives owner decision 1 (adapter) |
+
+### 3.4 Owner-brief gate M01
+
+M01 — "Exact pinned standalone agentgateway and Authentik versions qualify agreed client/protocol
+matrix; revised spec 002 records decisions and unresolved limits."
+
+| M01 part | Status | Why |
+|---|---|---|
+| Pinned agentgateway qualifies as data plane | **Met (amd64)** | §3.1; no blocker; 8 FAILs each have a native mitigation that passed, except INV-SBOM (record only), TIME-1 (crude bound only) and MULTI-1 (contract restriction) |
+| Pinned Authentik qualifies as authorization server | **Met with configuration** | §3.2; scope mapping, S256 policy, scope rule, strict redirect, adapter |
+| Protocol matrix (2025-11-25 / 2026-07-28) | **Met for the official TS SDKs** | ERA-1–ERA-5, SESS-1–SESS-6 |
+| Client matrix (real clients) | **NOT RUN** | §6; owner tests §7 |
+| arm64 runtime | **NOT RUN** | INV-ARCH |
+| Spec 002 revised with decisions and limits | **Done** in this change | [spec.md § Clarifications](./spec.md#session-2026-12-16-reconciliation-with-shipped-work--mcp-gateway-01-poc) |
+
+M01 is therefore **partially met**: the infrastructure half is qualified; the real-client half is
+an explicit, recorded limit that M05/M09 must close before any client compatibility is claimed.
+
+### 3.5 Combined PoC (added 2026-12-17)
+
+Evidence: [`poc/combined/evidence/results.json`](./poc/combined/evidence/results.json) (search
+`"id": "<id>"`); summary and per-gate values in the [combined README](./poc/combined/README.md#results).
+Gap numbers are the ones this run was asked to close.
+
+| Gap | Gates | Verdict | What it settles |
+|---|---|---|---|
+| 1. One combined config, `--validate-only` and running | CFG-VALIDATE, CFG-ROUTESFORM-VALIDATE, CFG-NO-JWKS, GW-START, AGG-ALWAYS, CALL-THROUGH, STATELESS, AUTHZ-DENY, PRM-CHALLENGE, TIMEOUT, FAILOPEN, CIDR-NETAUTHZ, SOCKETS, POSTURE, PREFIX-SINGLE, RATE, ROUTESFORM-RUN, RESTORE | **PASS** (18/18) | The whole template validates and behaves; every setting is expressible in `binds` and in `gateways`+`routes` form; `prefixMode: always` exercised (one target still prefixed). Key-by-key source locations: [contracts/gateway-config.md](./contracts/gateway-config.md#where-each-key-lives-v181-source) |
+| 1. Placement findings | CIDR-ROUTE (INFO), DNS-NO-MAXTTL (finding) | recorded | Front-CIDR rule must be `frontendPolicies.networkAuthorization` (route form lets apps test credentials, 403 vs 401); `config.dns.maxTtl` required (Docker DNS TTL 600 s; ≥ 90 s of 503s without it) |
+| 2. Hola tokens in the adapter | TOK-PRESENT, TOK-REJECT, TOK-STORE-DOWN, TOK-REVOKE, JWT-OK | **PASS** (5/5) | `Bearer hola_mcp_…` and `X-API-Key` accepted; ambiguous/wrong/unknown/malformed/expired/revoked → 401 with no upstream contact; revocation 14 ms on a connected client; store unreadable → 503; JWT path unchanged |
+| 3. Authentik outage | OUT-PREP, OUT-A1, OUT-A2, OUT-B1, OUT-C1, OUT-C2, OUT-D | **PASS** (7/7) | (a) gateway restarts/starts and serves in < 1 s; (b) Hola tokens 200; (c) OAuth **503** (`introspection-unavailable` warm, `jwks-unavailable` after adapter restart); (d) OAuth back 6.6 s after Authentik, no operator action |
+| 4. Owner-only secrets | SEC-LAYOUT, SEC-B, SEC-B-CONTROL, SEC-B-CROSS, SEC-B-GW-NOREAD-STORE, SEC-C, SEC-ROTATE PASS; SEC-LITERAL **FAIL (finding)**; SEC-ROOTCHOWN, ADMIN-SOCK-NONROOT INFO | **Decision 4's literal modes do not work**; layout B works | `0600` Hola-owned files are unreadable by uid 65532. Per-consumer group layout (`2750`/`0440`, `--group-add`) works for a non-root writer, each consumer reads only its own files; layout C (`chown` to consumer, `0400`) needs root. **Blocker for the owner** (spec Owner Decisions Pending 9) |
+| 5. Header stripping | HDR-EXACT, HDR-ROUTE-ONLY, HDR-TARGET-ONLY PASS; HDR-WILDCARD, HDR-TARGET-AUTHZ **FAIL (findings)** | exact names only | Wildcards validate and do nothing; exact 26/27-name lists strip everything; `authorization` must not be stripped on a `backendAuth` target |
+| 6. Upstream host names | HOST-DNS, HOST-GW-VALIDATE, HOST-ALIAS, HOST-CNAME, HOST-RECREATE PASS; HOST-CNAME-LONG, HOST-BARE, HOST-ALIAS-SPOOF **FAIL (findings)** | alias recommended, with guards | Alias and container name both 100/100 and survive recreate; container name breaks past 63 chars (Hola: service names > 19 chars); bare name ambiguous (ISO-4); an app alias on an earlier-sorting network captures another deployment's target 100/100 |
+
+## 4. Findings that change spec 002
+
+Each finding cites the gate(s) that produced it. The spec change it drives is in
+[spec.md § Clarifications](./spec.md#session-2026-12-16-reconciliation-with-shipped-work--mcp-gateway-01-poc).
+
+| # | Finding | Evidence | Spec consequence |
+|---|---|---|---|
+| F-G1 | Target-set changes invalidate every legacy session and official SDK clients do not recover | SESS-4, SESS-5 | `statefulMode: stateless` (FR-047); drop "notify via `list_changed` on config change" |
+| F-G2 | No endpoint affinity: a multi-replica stateful upstream breaks | MULTI-1, SESS-6 | MCP services single-replica or session-free (FR-054) |
+| F-G3 | One shared MCP network lets app A call app B's MCP service directly | ISO-1, ISO-6 | Fixed decision 9 superseded; no shared network (FR-044) |
+| F-G4 | Identical alias on two app networks silently resolves to one | ISO-4 | Deployment-unique upstream host name, contract-tested (FR-032 amended) |
+| F-G5 | Client credentials pass through by default | UPAUTH-2a/2b, GW6 | Header strip on every target, contract-tested (FR-027 amended) |
+| F-G6 | A rejected config keeps the old one, so a revocation carried by it does not apply; readiness stays 200 | RELOAD-2, ADMIN-1, CFG-VALIDATE | Validate-only before atomic write, then confirm `configReload`; MCP readiness fails closed; withdrawal barrier (FR-052) |
+| F-G7 | Default conditional prefixes rename tools; names exceed 64 chars | AGG-2, AGG-3 | `prefixMode: always`, short `[a-z0-9]` target id, >64-char warning (FR-055) |
+| F-G8 | Default `failClosed` lets one dead app 500 every `initialize`; slow target delays every list | FAILC-1, FAIL-1 | `failureMode: failOpen`; per-target latency in status (FR-051) |
+| F-G9 | Per-target `requestTimeout` does not bound streamed calls; only route `responseIdleTimeout` does, crudely; no concurrency cap | TIME-1, TIME-2, CONC-1, RATE-1 | FR-033 amended: `responseIdleTimeout` + `localRateLimit`; concurrency cap recorded as a gap |
+| F-G10 | Session ids leak upstream topology without `SESSION_KEY` | SESS-1, SESS-KEY | Moot under stateless mode; if a stateful mode is ever enabled, `SESSION_KEY` from an owner-only env file (FR-051) |
+| F-G11 | 2026-07-28 end to end only if every upstream supports it | ERA-1, ERA-4 | Aggregate era = lowest common across upstreams (FR-047) |
+| F-G12 | Default stats/readiness/data plane reachable from app networks | ISO-2b, ISO-3a, ISO-3b, ADMIN-2 | Unix sockets + front-CIDR authorization rule (FR-045) |
+| F-G13 | Default `enableIpv6: true` exits on IPv6-less hosts | gateway README finding 13 | `enableIpv6: false` where the host has no IPv6 (FR-051) |
+| F-A1 | Authentik ignores RFC 8707 `resource` | AS1, AS2 | "audience = canonical resource URI via a per-provider scope mapping" (FR-056) |
+| F-A2 | PKCE S256 not enforced natively | AS3, AS4 | Provisioned S256 expression policy, drift-checked (FR-056) |
+| F-A3 | ID token indistinguishable by `iss`/`aud`/`alg`/`typ` | AS7, GW2, GW2b | `scope` ∋ `hola:mcp` mandatory (adapter check) |
+| F-A4 | Native OAuth revocation impossible; group removal never revokes | RV2, RV5 | Adapter with introspection (owner decision 1); Hola deletes the user's MCP tokens on access removal (FR-057) |
+| F-A5 | `jwtAuth` beside `mcpAuthentication` silently disables it | GW9 | Renderer never emits it; lint (FR-056) |
+| F-A6 | agentgateway refuses to start with an unreachable JWKS | FL2 | Adapter owns JWT validation; gateway config carries no JWKS URL (owner decision 1) |
+| F-A7 | `provider: authentik` advertises a fake registration capability | D4, E2E4 | Never used (FR-056) |
+| F-A8 | Strict redirect URIs vs random loopback ports | AS5 | Fixed callback port per client; no regex (FR-056) |
+| F-A9 | Global issuer mode is not discoverable | GW4 note | `per_provider` issuer (FR-056) |
+| F-A10 | Native expiry leeway 60 s, not configurable | GW8 | Adapter (zero leeway) is the validator |
+| F-A11 | RFC 8414 path-insert works only with trailing slash; `none` missing from auth methods | D3 | Owner test per real client (§7) |
+| F-A12 | A denied `tools/call` is indistinguishable from a missing tool (`-32602`) | GW7, CB1 | Audit distinguishes; clients cannot (recorded, no change) |
+| F-A13 | Hosted Anthropic clients cannot set `X-API-Key` | DK2, DK3 (desk) | Accept `Authorization: Bearer hola_mcp_…` too (owner decision 1); **this presentation was not exercised by either PoC** *(2026-12-17: exercised by the combined PoC — TOK-PRESENT, TOK-REJECT, TOK-REVOKE; real hosted clients still NOT RUN)* |
+| F-C1 *(2026-12-17)* | Decision 4's `0600`/`0700` Hola-owned files are unreadable by the gateway (uid 65532) | SEC-LITERAL, SEC-B*, SEC-C | Blocker for the owner (spec Owner Decisions Pending 9); recommended layout B in [contracts/gateway-config.md](./contracts/gateway-config.md#secret-file-layout) |
+| F-C2 *(2026-12-17)* | `requestHeaderModifier.remove` wildcards are accepted and ignored | HDR-WILDCARD | Exact-name lists (FR-027 amended) |
+| F-C3 *(2026-12-17)* | `backendAuth` runs before the target's header modifier; stripping `authorization` there deletes the gateway's credential | HDR-TARGET-AUTHZ | Renderer rule (FR-027 amended) |
+| F-C4 *(2026-12-17)* | Route-level CIDR `authorization` runs after `extAuthz`: apps on attached networks can test credentials | CIDR-ROUTE, CIDR-NETAUTHZ | `frontendPolicies.networkAuthorization` (FR-045, FR-051 amended) |
+| F-C5 *(2026-12-17)* | Gateway caches Docker DNS for 600 s: a recreated adapter/upstream on a new IP is unreachable for minutes | DNS-NO-MAXTTL, OUT-C2, HOST-RECREATE | `config.dns.maxTtl` (FR-051 amended) |
+| F-C6 *(2026-12-17)* | Container names over 63 chars are unresolvable; an app-declared alias can capture another deployment's host | HOST-CNAME-LONG, HOST-ALIAS-SPOOF | Host = Hola-injected `mcp-<deploymentId>` alias + reserved-name refusal + ambiguity check (FR-032, FR-045 amended) |
+| F-C7 *(2026-12-17)* | v1.8.1 documents `binds` as deprecated; `gateways`+`routes` validates and serves the same | CFG-ROUTESFORM-VALIDATE, ROUTESFORM-RUN | Render `gateways`+`routes` (FR-051 amended) |
+| Side | `?managed=` lookup returns 400 on Authentik 2025.10.4 (Hola provisioner bug) | auth README side finding | Filed as hola#730; MCP provisioning must not depend on that lookup |
+
+## 5. Decisions
+
+Decisions 1–4 are **owner decisions** taken 2026-12-16. Decisions 5–12 are editorial rulings
+grounded in the evidence above, recorded here so later slices do not re-litigate them.
+
+### Decision 1 (owner) — Every allow/deny is made by a Hola-private ext_authz auth adapter
+
+**Decision**: A small Hola-owned adapter container sits beside the gateway and answers agentgateway's
+`extAuthz` call for every request on the MCP route. It accepts exactly one credential per request:
+an Authentik OAuth access token (`Authorization: Bearer <JWT>`), or a Hola-issued MCP token
+presented as `X-API-Key: hola_mcp_…` **or** `Authorization: Bearer hola_mcp_…`. OAuth tokens are
+validated locally (RS256, exact issuer, `aud` = canonical resource, `exp`/`nbf`, `scope` ∋
+`hola:mcp`) and then by Authentik introspection with a short cache; Hola tokens by hash lookup in
+Hola-written state. It returns the principal and the connection profile for gateway CEL, denies
+ambiguous credentials, and fails closed (503) when Authentik or its own store is unavailable. The
+gateway configuration carries no JWKS URL, so a gateway restart no longer depends on Authentik.
+
+**Rationale**: native agentgateway cannot revoke an OAuth token before `exp` (RV2) and exits on an
+unreachable JWKS (FL2); the adapter revoked OAuth in ≈2.1 s (RV3) and Hola tokens in 3–4 ms (RV4),
+failed closed per request (FL1), and gives OAuth and named tokens one default-deny decision point
+(CB2, E2E2). The ≤ 10 s requirement is kept.
+
+**Alternatives considered**: *native only* (auth README Recommendation 2: route split + `scope`
+rule + `jwks: {file}` + revocation bounded by `access_token_validity`) — rejected by the owner;
+*server-minted short-lived audience-bound credentials* — not needed once the adapter exists; *the
+Hola API server as the ext_authz endpoint* — rejected: puts the control plane on the data path and
+gives the gateway an API capability on `hola`.
+
+**Not yet proven**: `Authorization: Bearer hola_mcp_…` (the PoC adapter parses every bearer as a JWT);
+gateway start-up during an Authentik outage with an adapter-only config (FL2 ran with native JWKS
+routes in the same file); adapter behaviour for Hola tokens while Authentik is down. These are
+slice 04 gates (plan.md). *(2026-12-17: all three were then run in the combined PoC harness —
+TOK-PRESENT/TOK-REJECT, OUT-A1/OUT-A2 and OUT-B1 PASS (§3.5). They stay slice 04 gates for Hola's
+own adapter.)*
+
+### Decision 2 (owner) — App channel: a declared attachment to the app's default network, as Authentik's and Traefik's are
+
+**Decision**: The gateway is a platform container. A new row in the existing
+`PlatformAttachmentReconciler` table (`desiredAttachments`, `packages/server/src/services/core/platform-attachments.ts:138`),
+reason `mcp`, connects it (`docker network connect`) to a deployment's **default** network only
+while that deployment's MCP participation is operator-enabled, and detaches it before every
+`compose down` and on disable. There is never a shared MCP network.
+
+**Consequence, stated plainly**: like Traefik and `authentik-server` today, the gateway can reach
+every service on an enabled app's default network, not only the declared MCP service. Confinement
+to the declared service, port and path is enforced by the Hola-generated gateway configuration,
+which apps cannot influence (the manifest supplies only a service key, a port and a validated
+path; the host is a Hola-built deployment-unique name). The following negative reach tests are
+therefore **mandatory gates** (M03), not optional hardening: another app is unreachable from an
+enabled app's network, including through the gateway (ISO-1 shape, plus a forwarding check);
+gateway admin/stats/readiness are unreachable from app networks (unix sockets, ADMIN-2); the data
+plane refuses requests from app networks even with a valid credential (front-CIDR rule, ISO-3b);
+the upstream host name is deployment-unique (ISO-4).
+
+**Rationale**: matches the shipped isolation model (ADR 0008 §2) and its reconciler, refusal rules
+and periodic pass; no compose change to the app's networks; enabling or disabling is a live
+connect/disconnect with no app restart.
+
+**Alternatives considered**: *compose-injected per-deployment MCP network* joining only the declared
+service(s) (the gateway PoC's recommendation 3) — narrower reach, but enabling
+changes the app's compose and needs a recreate, the reconciler would need several networks per
+target, and each network consumes a subnet from the address pool; *runtime `docker network connect`
+of the declared service to a gateway-owned network* — no restart, but Compose does not own
+the attachment, a recreate drops it until the next pass, and it is a new class of drift. Both were
+considered and **not chosen**.
+
+*(Note 2026-12-17, combined PoC; the decision is unchanged.)* The "deployment-unique upstream host
+name" gate was measured (§3.5 gap 6): the recommended host is a Hola-injected alias
+`mcp-<deploymentId>` on the declared service — the `attachRoutingAlias` pattern Hola already uses
+for Traefik — with two guards made mandatory by HOST-ALIAS-SPOOF: refuse app-declared aliases,
+hostnames and container names that match reserved platform names, and never render a host that
+resolves on more than one attached network ([contracts/attachment-row.md](./contracts/attachment-row.md#upstream-host-naming-iso-4)).
+The front-CIDR negative test now runs at connection level (CIDR-NETAUTHZ).
+
+### Decision 3 (owner) — Legacy isolation mode refuses MCP
+
+**Decision**: while `HOLA_APP_NETWORK_ISOLATION=legacy` (apps share `hola`; `platformTarget`
+returns `undefined`, `deployment.ts:3514`), MCP cannot be enabled for any deployment, enabled
+deployments contribute no target, and status says why.
+
+**Rationale**: under `legacy` every app already shares a network with the gateway; allowing MCP
+would re-create the #661 problem on any host that rolled back.
+
+### Decision 4 (owner) — Secrets live in new owner-only secret files
+
+**Decision**: MCP secret material lives in new files separate from release manifests: files mode
+`0600`, directories `0700`, readable by the Hola server. Each target's upstream credential is its
+own file, mounted read-only into the gateway (UPAUTH-1, SECRET-1). Hola MCP token verifiers
+(hashes) live in Hola state. The adapter's introspection credential is an owner-only file mounted
+read-only into the adapter. Migrating other app secrets out of release manifests is out of scope
+and recorded as a follow-up.
+
+**Rationale**: Hola has no secret store; app secrets sit in the release `manifest.json`, written
+without an explicit mode (`deployment.ts:10129-10133`). Owner-only files with atomic writes
+(`StorageService.writeFile(path, content, 0o600)`) are the existing safe primitive.
+
+**Alternatives considered**: a platform master key with authenticated encryption (touches every
+secret Hola holds; deferred); embedding raw secrets in generated proxy config as
+`identitySecretEnv` does for Traefik (`routing.ts:468`) — rejected for MCP.
+
+**PoC note 2026-12-17 (blocker; the decision is not re-taken here).** The combined PoC measured
+the wording: `0600` files in a `0700` directory owned by Hola's uid are unreadable by the
+gateway's uid 65532 (SEC-LITERAL: `--validate-only` → `Permission denied (os error 13)`). Two
+owner-only arrangements work: **B** — per-consumer group, `2750` directories and `0440` files
+owned by Hola with the consumer's gid, gateway/adapter started with `--group-add` (works with a
+root or a non-root Hola; each consumer reads only its own files, SEC-B-CROSS); **C** — files
+`chown`ed to the consumer uid, `0400`, `0700` directory (needs a root writer; today's Hola server
+is root). B is the recommendation recorded in the contracts; the owner confirms the mode wording
+(spec Owner Decisions Pending 9). The intent — owner-only, separate from manifests, one file per
+target, read-only mounts — holds.
+
+### Decision 5 — Pin agentgateway v1.8.1 by index digest; keep Authentik 2025.10 and Traefik v3.5.6
+
+**Decision**: `ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695`
+through a platform pin file in the `platform-images.ts` pattern (exact `tag@sha256`, start-up refuses
+anything else). Authentik stays on Hola's `2025.10` pin (qualified as 2025.10.4, index
+`sha256:4b4f9ae1…`); Traefik on `v3.5.6`. The missing SBOM (INV-SBOM) and unverified signature
+(INV-SIGNATURE) are recorded as supply-chain limits, not blockers.
+
+**Rationale**: no blocker in 59 gateway records; provenance present; the image has 0 OS
+vulnerabilities and the Cargo.lock findings are test-only.
+
+**Alternatives considered**: see §8.
+
+### Decision 6 — Stateless gateway mode; version-aware protocol requirements
+
+**Decision**: `mcp.statefulMode: stateless`. The spec's "active sessions receive `list_changed` or
+are invalidated" is dropped for configuration-driven changes (the gateway never sends it, SESS-4);
+removed or unauthorized targets fail closed per request. Protocol requirements are version-aware:
+the aggregate's era is the lowest common revision across its upstreams; 2026-07-28 is end to end
+only when every upstream supports it (ERA-1, ERA-4).
+
+**Rationale**: SESS-5 means every install, uninstall or rollback would break every connected
+2025-era SDK client; SESS-6 shows stateless mode survives target changes.
+
+**Cost, accepted**: one upstream initialize/initialized/DELETE per call, and no server→client push
+(`list_changed`, sampling, elicitation) for legacy clients.
+
+### Decision 7 — Mandatory gateway hardening
+
+Every generated configuration MUST carry (each setting was exercised in a PoC config except
+`prefixMode: always`, see §9) (evidence in brackets): per-target
+`requestHeaderModifier.remove` of client credential and identity headers, contract-tested
+[UPAUTH-2a/2b, GW6]; admin, stats and readiness on unix sockets in a volume shared only with the
+Hola server [ISO-2b, ADMIN-2]; `config.storage.mode: readOnly` and a read-only config mount
+[ADMIN-1, ISO-5]; `failureMode: failOpen` [FAILC-1, FAIL-1]; `prefixMode: always` with short `[a-z0-9]`
+target ids and a status warning for public tool names over 64 characters [AGG-2, AGG-3];
+route `timeout.responseIdleTimeout` and `localRateLimit` [TIME-2, RATE-1]; `enableIpv6: false`
+where the host has no IPv6 [finding 13]; the front-CIDR data-plane authorization rule [ISO-3b];
+the runtime posture of ISO-5 (uid 65532, read-only rootfs, cap-drop ALL, no-new-privileges, no
+Docker socket, no published ports).
+
+*(Amended 2026-12-17, combined PoC.)* Every setting above, `prefixMode: always` included, was
+validated and run together in one file (§3.5 gap 1). Three refinements from that run: the
+front-CIDR rule is `frontendPolicies.networkAuthorization`, not route `authorization` (F-C4);
+`config.dns.maxTtl` joins the mandatory set (F-C5); strip lists are exact names, and a
+`backendAuth` target never strips `authorization` (F-C2, F-C3). The renderer should emit the
+`gateways`+`routes` form (F-C7).
+
+### Decision 8 — Config apply is validated, atomic and confirmed; per-request authz does not depend on a reload
+
+**Decision**: Hola renders the candidate configuration, runs the pinned image with
+`--validate-only` against it with the real secret files mounted (validation reads them,
+CFG-VALIDATE), writes atomically (temp + rename), then reads `configReload.synchronized == true &&
+lastError == null` over the admin unix socket. Readiness is not a signal (it stays 200 after a
+rejected reload, ADMIN-1); there is no native applied-generation counter, so Hola may also compare
+`/config_dump` with what it rendered. If confirmation fails, MCP readiness fails closed. Credential
+revocation never depends on a reload, because the adapter decides every request from its own
+store (Decision 1). Withdrawal of a profile grant or an enablement that does need a reload must not
+rely on that reload alone: until confirmation, Hola applies a fail-closed barrier (adapter denial
+for the affected profiles, gateway detach from the app network, or stopping the gateway).
+
+### Decision 9 — Registration and Authentik provisioning
+
+**Decision**: one pre-registered **public** Authentik OAuth2 provider/application per Hola instance
+for MCP; `per_provider` issuer; strict redirect URIs with a **fixed callback port per documented
+client** (no regex); 5-minute access tokens; audience = canonical MCP URI through a per-provider
+scope mapping on `hola:mcp`; S256 enforced by a provisioned expression policy; group access policy;
+all drift-checked by the provisioner. Never agentgateway `provider: authentik`; never
+`jwtAuth` + `mcpAuthentication` on one route. No DCR or CIMD while Authentik lacks them
+(`goauthentik/authentik#8751`); nothing in the design blocks adding them later without changing
+the resource URI. The provisioner must not rely on the `?managed=` lookup that hola#730 reports.
+
+**Evidence**: AS1–AS9, D3, D4, E2E1–E2E4, GW2, GW2b, GW9, F-A8, F-A9.
+
+### Decision 10 — Upstream MCP services are single-replica or session-free
+
+**Decision**: the manifest contract requires the declared service to be one replica behind its
+host, or an upstream that does not require `Mcp-Session-Id` (MULTI-1; stateless mode does not
+help, SESS-6).
+
+### Decision 11 — Introspection credential
+
+**Decision**: the adapter introspects with the MCP provider's own Authentik-generated client
+secret (the PoC used it: `poc/auth/scripts/render-config.mjs:72-77`, sourced from the provider record,
+`bootstrap-authentik.mjs:202`). It is never given to MCP clients (the client is public) and is
+stored as an owner-only secret file per Decision 4. Rotation is a slice 04 task.
+
+### Decision 12 — Default exposure is disabled and private
+
+**Decision**: MCP is off by default (`HOLA_MCP_ENABLED` defaults to disabled, superseding the
+spec's "new production installs default to enabled"); when enabled, the route is private unless the
+operator explicitly opts in to public exposure. Whether public exposure is offered at all for the
+MVP is an owner decision pending (spec § Owner decisions pending), because hosted clients need it
+(§6).
+
+## 6. Client support — unproven (desk only, NOT RUN)
+
+No row below is a compatibility claim. Each needs the owner test named in §7.
+
+| Client | What desk research says | Public reach needed | Registration fit | Fallback fit | Status |
+|---|---|---|---|---|---|
+| Claude Code (CLI) | `claude mcp add --client-id` for servers without DCR; CIMD when the AS has no DCR; `--callback-port`; static headers and `headersHelper` (`anthropics/claude-code` `CHANGELOG.md` @ `ead3b67`, lines cited in [auth README DK1](./poc/auth/README.md#client-compatibility-desk-only)) | No (runs on the owner's machine) | Pre-registered + fixed port fits Decision 9 | `X-API-Key` header fits | DESK-ONLY; NOT RUN |
+| claude.ai / Claude Desktop custom connectors | Added by URL, "follow the authentication prompts" (MCP docs `connect-remote-servers.mdx:27-77`); primary docs unreachable | Yes: MCP URL **and** Authentik over public HTTPS (connections originate from the vendor cloud) | Unknown whether a client id can be entered manually | Likely no custom headers ⇒ needs `Bearer hola_mcp_…` | DESK-ONLY; NOT RUN |
+| Claude API MCP connector | `{type:'url', url, name, authorization_token?, tool_configuration?}`, no headers (`anthropic-sdk-typescript` `messages.ts:6706-6717`) | Yes | n/a (pre-obtained token only) | Needs `Bearer hola_mcp_…` (Decision 1) | DESK-ONLY; NOT RUN |
+| ChatGPT (Apps SDK / connectors) | Example relies on PRM + `WWW-Authenticate`, tells operators to enable DCR, needs a public URL (`openai-apps-sdk-examples` @ `18cc38e`) | Yes | Expected to fail without DCR | Unknown | DESK-ONLY; NOT RUN |
+| MCP TS SDK 1.32.2 / 2.5.0 | Exercised end to end | n/a | Pre-registered works (E2E1/E2E2); DCR/CIMD stop (E2E3) | `X-API-Key` works (CB1/CB2) | **PASS (harness)** |
+
+## 7. Tests the owner must run (NOT RUN here)
+
+From the [auth README owner list](./poc/auth/README.md#tests-the-owner-must-run), extended with the
+gateway half's open rows:
+
+1. **Claude Code, pre-registered OAuth** against a Hola test instance:
+   `claude mcp add --transport http hola https://mcp.<domain>/mcp --client-id <id> --callback-port <port>`;
+   record whether it uses `localhost` or `127.0.0.1` (strict matching differs, AS5).
+2. **Claude Code, header fallback** with `--header "X-API-Key: <token>"`; revoke the token and confirm
+   the next call fails within 10 s.
+3. **claude.ai custom connector** (needs public HTTPS for MCP and Authentik): pre-registered client id
+   possible or not, callback URL, header support.
+4. **ChatGPT connector / developer mode** (needs public URL): same questions; expected to fail
+   without DCR.
+5. **Claude API MCP connector** with `authorization_token` = (a) an Authentik access token,
+   (b) a `hola_mcp_` token.
+6. **Real browser + MFA**: repeat E2E1 with an Authentik MFA stage.
+7. **arm64**: run both `run.sh` on an arm64 host.
+8. **Authentik docs check** for 2025.10.x notes on RFC 8707 / DCR / PKCE settings the source
+   review could have missed.
+9. **SESS-5 re-check against real clients** (do they re-initialize after a 404?) — moot under
+   stateless mode but needed if a stateful mode is ever reconsidered.
+10. **Cosign verification** of the pinned agentgateway index where the Sigstore hosts are reachable.
+
+## 8. Alternatives considered (desk comparison)
+
+Compared only against the requirements agentgateway fails, from GitHub READMEs on `main`
+(2026-12-16); none was run. Source: [gateway README desk comparison](./poc/gateway/README.md#desk-comparison-only-against-requirements-agentgateway-fails).
+
+| Requirement agentgateway fails | IBM ContextForge (Apache-2.0) | Docker MCP Gateway (MIT) | Microsoft MCP Gateway (MIT) |
+|---|---|---|---|
+| Sessions survive target changes | Redis-backed federation; does not solve legacy reconnect | — | Stateless only; requires 2026-07-28 clients (worse) |
+| Multi-replica stateful upstreams | — | Launches each server itself | Kubernetes StatefulSets |
+| Deployment fit for Hola | Python + DB + Redis + required JWT/encryption secrets; larger surface | Docker CLI plugin that needs the Docker socket / Desktop — conflicts with "no Docker socket" | Kubernetes-only — conflicts with single-host Compose |
+
+**Verdict**: none removes an agentgateway finding without adding a larger one; agentgateway stays
+(Decision 5). Within the channel question, a per-app forwarding sidecar was also compared and
+rejected (one container per app plus a custom proxy; ADR 0008's rejected alternative).
+
+## 9. Notes on the evidence itself
+
+Recorded so later slices do not inherit an error:
+
+- The gateway README's verdict paragraph says "Eleven gates fail"; its own table, its
+  `KNOWN_FINDINGS` list (`poc/gateway/run.sh:30`) and `results.json` all show **eight** FAIL records.
+  This file uses eight. *(Resolved 2026-12-17: the gateway README now says eight.)*
+- `results.json` (gateway) holds `RESTART-0` twice (once per restart variant). It is the same check,
+  not a duplicate gate. *(Resolved 2026-12-17: the two records were checked — different timestamps,
+  one before each restart variant, so not duplicates. They are relabelled
+  `RESTART-0-no-session-key` / `RESTART-0-with-session-key` in `results.json`, `fixtures/checks.mjs`
+  and `run.sh`; verdicts unchanged, still 59 records.)*
+- Both PoCs ran on amd64 only and with the official TypeScript SDKs only.
+- The auth PoC strips `cookie`, `authorization` and `x-api-key` on every route; the gateway PoC's
+  recommended strip list is wider (`x-authentik-*`, `x-forwarded-*`). The spec requires the wider
+  list. *(2026-12-17: the wider list, as 26/27 exact names, is proved in the combined PoC.)*
+- The auth PoC's adapter is a design probe (`fixtures/adapter/adapter.mjs` says so). It does not
+  implement the `Bearer hola_mcp_…` presentation, last-used tracking or expiry. *(Resolved
+  2026-12-17 except last-used tracking: `poc/combined/adapter/adapter.mjs` implements the
+  presentation, id lookup, expiry and a revoked flag — TOK-*.)*
+- `prefixMode: always` is recommended from AGG-3 but was **not set in any PoC config** (the
+  multi-target runs prefixed because more than one target existed). Its key and placement must
+  pass `--validate-only` and its single-target effect must be tested in slice 03. *(Resolved
+  2026-12-17: `mcp.prefixMode: always` validated and run, single-target names still prefixed —
+  CFG-VALIDATE, AGG-ALWAYS, PREFIX-SINGLE.)*
+- Owner-only secret modes were not exercised: the gateway PoC ran with the secret directory
+  `0755` and token files `0444` (`poc/gateway/run.sh:37`, `:184`). SECRET-1 and UPAUTH-1 prove
+  file-sourced credentials and hot rotation, not the `0600`/`0700` layout of Decision 4, whose
+  uid alignment with the gateway's uid 65532 is a slice 03 test. *(Measured 2026-12-17 — open as
+  an owner question: the literal layout fails for uid 65532; layout B works. Decision 4 note, F-C1.)*
+- Every header-strip list in both PoCs names exact headers. Whether `requestHeaderModifier.remove`
+  accepts a wildcard such as `x-authentik-*` is unverified; the generated config names each header
+  ([contracts/gateway-config.md](./contracts/gateway-config.md)). *(Resolved 2026-12-17: it does not —
+  accepted and ignored, HDR-WILDCARD; exact lists proved by HDR-EXACT.)*
+- The two PoCs used different config forms (gateway: top-level `gateways:` + `mcp:`; auth:
+  `binds`/`listeners`/`routes` with an `mcp` backend). No single file combining the adapter
+  `extAuthz` route with the full hardening set, `statefulMode: stateless` and `failOpen` was
+  validated or run. The template in [contracts/gateway-config.md](./contracts/gateway-config.md) is
+  therefore PROPOSED and must pass `--validate-only` and the slice 03 gates before use. *(Resolved
+  2026-12-17: the combined PoC validated and ran one such file — §3.5 gap 1; the contract template
+  is that file. Still PROPOSED as an interface.)*
+- *(Added 2026-12-17)* Still unproven after the combined PoC: real MCP clients (§6); arm64; IPv6
+  hosts; Podman; a Hola server running as non-root (simulated by a uid-1500 writer container); the
+  production `hola` network and Traefik middleware (stand-ins — the strip list must be re-checked
+  against the real header set); the adapter's last-used tracking; the reload-independent
+  "granted target set" adapter response (plan.md interface 1).
+- *(Added 2026-12-17)* The combined PoC's harness changed two shared files only by adding
+  environment overrides with the old values as defaults (`poc/auth/client/lib/net.mjs`:
+  `MCP01_RUN_DIR`, `MCP01_TRAEFIK`, `MCP01_NET`; `poc/auth/scripts/gen-runtime.sh`:
+  `MCP01_RUN_DIR`). The auth PoC's own runs are unaffected; they were not re-run.

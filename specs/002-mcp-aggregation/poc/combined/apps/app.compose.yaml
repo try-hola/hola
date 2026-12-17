@@ -1,0 +1,43 @@
+# One "deployment" of an app that declares an MCP service — the shape Hola materializes:
+#   * project name  mcp01-cmb-hola-<deploymentId>   (Hola: hola-<deploymentId>, deployment.ts projectName)
+#   * default network renamed to mcp01-cmb-app-<deploymentId>
+#                                                  (Hola: app-<deploymentId>, compose-network.ts
+#                                                   isolateProjectNetworks / projectNetworkName)
+#   * the MCP service is called `mcp` in EVERY deployment (the ISO-4 collision under test)
+#   * Hola-injected alias mcp-<deploymentId> on the default network (the attachRoutingAlias
+#     pattern Hola already uses for Traefik's routing alias, compose-network.ts:361)
+# Run twice with different DEPLOYMENT_ID values by run.sh. `db` is a second service of the same
+# app; `mcp-streamable-http-server` exists only to make the compose container name exceed 63 chars.
+services:
+  mcp:
+    image: ${FIX_IMAGE:?}
+    environment:
+      NAME: ${SHORT_ID:?}
+      AUTH_TOKEN_FILE: /run/app-secrets/upstream.token
+      LOG_DIR: /logs
+    volumes:
+      - ${APP_SECRETS:?}:/run/app-secrets:ro
+      - ${LOG_DIR:?}:/logs
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    networks:
+      default:
+        aliases: ["mcp-${DEPLOYMENT_ID:?}"]
+  db:
+    image: ${FIX_IMAGE}
+    environment: { NAME: "${SHORT_ID}-db", LOG_DIR: /logs }
+    volumes: ["${LOG_DIR}:/logs"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+  mcp-streamable-http-server:
+    image: ${FIX_IMAGE}
+    environment: { NAME: "${SHORT_ID}-long", LOG_DIR: /logs }
+    volumes: ["${LOG_DIR}:/logs"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+networks:
+  default:
+    name: mcp01-cmb-app-${DEPLOYMENT_ID}

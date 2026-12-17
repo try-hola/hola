@@ -177,6 +177,11 @@ design time, not per call.
 > `hola-contracts` for a brokered grant, hola#660,
 > `authentik-ldap`/`authentik-server` for auth) to the app's own network instead.
 
+> **Note (2026-12-16, spec 002 — PROPOSED, pending owner ratification).** A third provisioned
+> example is proposed: `mcp@1`, whose provider is the platform's MCP gateway. The server wires
+> the channel (an `mcp` attachment row) and a per-endpoint upstream credential, then steps out
+> of the data path; MCP traffic never passes through the API server. See §14.
+
 What holds in **both** shapes is the actual invariant, and it is the one thing this ADR
 refuses to relax:
 
@@ -279,6 +284,11 @@ occurrence wins — never a failed catalog load.
 
 `push@1` already conformed (`AppPushTarget[]`). `auth@1` is the deliberate exception: an app
 has **one identity**, so its acceptor block stays a single object by nature, not by omission.
+
+> **Note (2026-12-16, spec 002 — PROPOSED, pending owner ratification).** The proposed `mcp`
+> acceptor block is plural from its first version, with no singular form to normalise: each
+> entry is one MCP endpoint with a stable `id` (`^[a-z0-9]{1,16}$`, unique within the app),
+> and operator consent is recorded per endpoint id. See §14.
 
 **Ordering, failure and cleanup.** The broker's prepare runs participations **in declaration
 order within an app, and apps in ascending deployment id** — a stable, documented order shared
@@ -414,6 +424,49 @@ group logs by app with **no per-app configuration** — the whole reason the gra
 holding. Labels merge into whichever form the app declared (list or map), preserving every
 other user label; a user-authored value under the `sh.hola.` prefix is overwritten, since the
 platform is the source of truth for who's who.
+
+### 14. `mcp@1`: a platform-provided, provisioned, declared contract (PROPOSED)
+
+> **PROPOSED amendment, 2026-12-16, pending owner ratification.** Nothing in this section is
+> implemented. It records the contract shape spec 002 (revised for MCP Gateway 01) proposes;
+> the status of this ADR is unchanged. Details:
+> [`specs/002-mcp-aggregation/contracts/mcp-contract.md`](../../specs/002-mcp-aggregation/contracts/mcp-contract.md)
+> and [`mcp-manifest-block.md`](../../specs/002-mcp-aggregation/contracts/mcp-manifest-block.md).
+
+An app that exposes MCP tools to the operator's agents declares `accepts: ["mcp@1"]` and a
+plural `mcp` block naming, per endpoint, a Compose service, port, path, transport
+(`streamable-http`) and upstream auth (`none`, or `bearer` from an `isSecret` env entry). The
+platform's MCP gateway is the provider: it aggregates every enabled endpoint behind one
+authenticated public endpoint.
+
+| Property | Value | Why |
+| --- | --- | --- |
+| `providerKind` | `platform` | the gateway is a platform service, like Authentik for `auth@1`; a catalog `provides: ["mcp@1"]` is dropped |
+| `shape` | `provisioned` | MCP is a connection, not an operation (§5) |
+| `participation` | `declared` | an endpoint exists only if the manifest names it (§11) |
+| `acceptorBlock` | `mcp` (plural) | an app can expose more than one endpoint (§9) |
+| provider grant | none | the privilege is exposing the acceptor's own tools, so it is answered by operator enablement and per-endpoint consent |
+
+Consent and the §5 invariant:
+
+- **Default off.** Declaring the block exposes nothing. The operator enables MCP per deployment
+  and consents per endpoint; consent is pinned to the release and recorded in grant history.
+  On promote or rollback, a narrowing (endpoint removed) is applied automatically and a
+  widening (new endpoint, or a changed service, port, path or auth mode) waits for re-consent.
+- **No ambient reach.** The gateway reaches an app through a declared attachment row
+  (ADR 0008, proposed amendment), only while that deployment's MCP participation is enabled.
+  Apps never reach each other through it: every call is authorised per request by a
+  Hola-private auth adapter against a default-deny connection profile, and the gateway calls
+  only targets Hola rendered from Hola-built hosts.
+- **Credentials.** The upstream bearer is read from an owner-only file per endpoint and never
+  passes through the manifest, the config file or the client; client credentials are stripped
+  before any upstream call.
+- **Legacy isolation.** Under `HOLA_APP_NETWORK_ISOLATION=legacy` the contract cannot be enabled,
+  and its status says so.
+
+Cost, accepted: like every contract (Consequences), `mcp@1` needs a server release before the
+catalog can use it, and the try-hola/apps schema must learn the block before any bundle can
+carry it.
 
 ### Rejected alternatives
 

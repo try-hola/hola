@@ -1,0 +1,42 @@
+[
+  {
+    "VulnerabilityID": "CVE-2026-42559",
+    "PkgName": "rmcp",
+    "InstalledVersion": "0.10.0",
+    "FixedVersion": "1.4.0",
+    "Severity": "HIGH",
+    "Title": "rmcp Streamable HTTP server transport has a DNS rebinding vulnerability"
+  },
+  {
+    "VulnerabilityID": "CVE-2026-63127",
+    "PkgName": "rmcp",
+    "InstalledVersion": "0.10.0",
+    "FixedVersion": "2.0.0",
+    "Severity": "HIGH",
+    "Title": "rmcp: RMCP: Token impersonation via missing OAuth resource field validation"
+  },
+  {
+    "VulnerabilityID": "CVE-2026-63128",
+    "PkgName": "rmcp",
+    "InstalledVersion": "0.10.0",
+    "FixedVersion": "2.0.0",
+    "Severity": "HIGH",
+    "Title": "rmcp: RMCP: Denial of Service via unauthenticated session table leak"
+  },
+  {
+    "VulnerabilityID": "CVE-2026-64684",
+    "PkgName": "rmcp",
+    "InstalledVersion": "0.10.0",
+    "FixedVersion": "2.1.0",
+    "Severity": "MEDIUM",
+    "Title": "rmcp: RMCP: Sensitive HTTP headers leaked during cross-origin redirects"
+  },
+  {
+    "VulnerabilityID": "GHSA-c9xm-49cp-xcr9",
+    "PkgName": "rmcp",
+    "InstalledVersion": "0.10.0",
+    "FixedVersion": "2.0.0",
+    "Severity": "MEDIUM",
+    "Title": "rmcp OAuth client fetches server-controlled resource_metadata URLs"
+  }
+]

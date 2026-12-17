@@ -82,6 +82,9 @@ app; an unknown value resolves to `enforce` with a warning. The mode is reported
   detached on the next pass. `hola-contracts` and `hola-api` are reserved names.
 - A spec 002-style MCP endpoint that expected apps on `hola` needs the same treatment: an
   attachment row, not a shared network.
+  *(Note, 2026-12-16, spec 002 — PROPOSED:)* the MCP gateway's row, its trust boundary and its
+  refusal rules are a PROPOSED amendment below ("Amendment (PROPOSED, 2026-12-16): the MCP
+  gateway as a declared-attachment member").
 - `docker network connect` is now part of the platform's control path, so a Docker daemon
   that refuses it leaves an app unrouted (logged on the deployment and retried by the periodic
   reconcile) rather than silently exposed.
@@ -95,6 +98,50 @@ app; an unknown value resolves to `enforce` with a warning. The mode is reported
   own rule management.
 - **One network per app shared by Traefik and every platform service.** Re-creates ambient
   reach to the API and the identity provider.
+
+## Amendment (PROPOSED, 2026-12-16): the MCP gateway as a declared-attachment member
+
+> **PROPOSED, pending owner ratification**, like the rest of this ADR. Nothing here is
+> implemented. Source: spec 002 revised for MCP Gateway 01, owner decision 2 ("match
+> Authentik's approach"); the row is specified in
+> [`specs/002-mcp-aggregation/contracts/attachment-row.md`](../../specs/002-mcp-aggregation/contracts/attachment-row.md).
+
+The MCP gateway (`hola-mcp-gateway`) becomes a platform member of the §2 table, attached the
+same way Traefik, `hola-contracts` and the Authentik containers are:
+
+| Platform container | Joins when | Channel |
+|---|---|---|
+| `hola-mcp-gateway` | the operator enabled MCP for the deployment, at least one of its MCP endpoints is consented for the active release, and isolation is `enforce` | MCP data plane (reason `mcp`), to the declared endpoints only |
+
+- **The app's default network, never a shared one.** There is no MCP network that apps join;
+  per-app Compose-injected MCP networks and runtime per-service connects were considered and
+  not chosen.
+- **Trust boundary, stated plainly.** While attached, the gateway can reach every service on
+  that app's default network, not only the declared MCP service. Confinement to the declared
+  service comes from the configuration Hola generates (the gateway calls only targets Hola
+  rendered, at hosts Hola built), not from the network. Apps on that network can reach the
+  gateway's data-plane port; it refuses any request not arriving from the platform's ingress
+  side, and its admin, stats and readiness listeners are unix sockets, not network ports.
+- **Hosts are deployment-unique.** Docker DNS from a container on several app networks
+  resolves a name present on two of them to one, silently; the gateway therefore never
+  addresses a bare service name.
+  *(2026-12-17, PROPOSED:)* an app can also capture another deployment's host by declaring it as
+  an alias on a network that sorts earlier (measured, HOST-ALIAS-SPOOF), so two guards are part of
+  the row: Hola refuses app-declared aliases, hostnames and container names matching reserved
+  platform names (the Hola-injected `mcp-<deploymentId>` host included), and never renders a
+  target whose host resolves on more than one attached network.
+- **Same reconciler, same rules.** The gateway joins the reconciler's managed set: it is
+  refused with the others on a network carrying a foreign or impersonating container, detached
+  before every `compose down`, detached from unclaimed app networks, and healed by the periodic
+  pass. Its container name becomes a reserved platform name.
+- **Legacy mode.** Under `HOLA_APP_NETWORK_ISOLATION=legacy` no `mcp` row is ever made and MCP
+  cannot be enabled; the deployment's MCP status says why. The gateway never relies on apps
+  being on `hola`.
+- **Validation owed.** Real-Docker negative reach tests are mandatory before this row ships:
+  from app containers the gateway's data plane is refused and its admin/stats/readiness are
+  unreachable; from the gateway, undeclared services on an enabled network are never reachable
+  through a public MCP route, and nothing on a disabled app's network is reachable; disabling
+  MCP or switching to `legacy` removes the row.
 
 ## Open validation
 
@@ -111,3 +158,7 @@ app; an unknown value resolves to `enforce` with a warning. The mode is reported
   that Traefik still routes to both.
 - A real-host upgrade from a pre-012 install (migration restart, then `legacy` rollback) has
   not been exercised.
+- *(2026-12-16, PROPOSED with the MCP amendment above)* The `mcp` row's negative reach tests
+  have not run anywhere. The MCP Gateway 01 PoC measured the gateway's listener exposure on
+  real Docker (`specs/002-mcp-aggregation/research.md`, gates ISO-1 to ISO-6) but with a
+  hand-built topology, not with this reconciler.

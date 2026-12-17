@@ -1,0 +1,32 @@
+# MCP Gateway 01 PoC — gateway 3: listener hardening. Admin, stats and readiness are moved
+# off TCP onto unix sockets in a volume shared only with the control plane (Hola server),
+# so nothing but the data-plane port is reachable from any Docker network.
+config:
+  enableIpv6: false
+  adminAddr: unix:/run/agentgateway/admin.sock
+  statsAddr: unix:/run/agentgateway/stats.sock
+  readinessAddr: unix:/run/agentgateway/ready.sock
+  storage: { mode: readOnly }
+gateways:
+  default:
+    port: 3000
+mcp:
+  gateways: default
+  targets:
+  - name: b
+    mcp: { host: "http://mcp01-gw-upb:8080/mcp" }
+  policies:
+    timeout: { responseIdleTimeout: 4s }   # the only timeout that bounds a streamed (SSE) tool call
+    localRateLimit:
+    - { maxTokens: 10, tokensPerFill: 10, fillInterval: 60s, type: requests }
+    # Data-plane listener binds on all of the gateway's interfaces (bindAddress takes a single
+    # IP and Docker assigns per-network IPs dynamically), so requests are only authorized when
+    # they arrive from the front/ingress network's subnet (Traefik side). App networks are refused.
+    authorization:
+      rules:
+      - allow: 'cidr("__FRONT_CIDR__").containsIP(source.address)'
+    apiKey:
+      mode: strict
+      location: { header: { name: x-api-key } }
+      keys:
+      - { keyHash: "__KH_FULL__", metadata: { profile: full } }

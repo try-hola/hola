@@ -1,0 +1,56 @@
+# MCP Gateway 01 PoC — main aggregate config (agentgateway v1.8.1 standalone schema).
+# Rendered by fixtures/checks.mjs: __KH_*__ placeholders become sha256 hashes of throwaway
+# keys generated at run time. No raw credential appears in this file: upstream bearer
+# tokens are referenced by FILE path, client keys only as sha256 hashes.
+# `# tag:` / `# begin:`/`# end:` markers let the driver derive revocation/removal variants.
+config:
+  enableIpv6: false                 # readiness bind on [::] fails on IPv6-less hosts otherwise
+gateways:
+  default:
+    port: 3000
+mcp:
+  gateways: default
+  failureMode: failOpen             # default is failClosed: one dead target breaks initialize
+  targets:
+  - name: a                         # upstream A: requires bearer auth
+    mcp: { host: "http://mcp01-gw-upa:8080/mcp" }
+    policies:
+      backendAuth: { key: { file: /run/secrets/hola-mcp/a.token } }
+      requestHeaderModifier: { remove: [cookie, x-authentik-username, x-forwarded-for] }
+      http: { requestTimeout: 5s }
+  - name: b                         # upstream B: no auth; client credential headers stripped
+    mcp: { host: "http://mcp01-gw-upb:8080/mcp" }
+    policies:
+      requestHeaderModifier: { remove: [authorization, cookie, x-authentik-username, x-forwarded-for] }
+  - name: c                         # upstream C: unreachable (NXDOMAIN)
+    mcp: { host: "http://mcp01-gw-dead-c:8080/mcp" }
+  - name: d                         # upstream D: slow (3s per JSON-RPC request)
+    mcp: { host: "http://mcp01-gw-upd:8080/mcp" }
+    policies:
+      requestHeaderModifier: { remove: [authorization, cookie, x-authentik-username, x-forwarded-for] }
+  - name: e                         # one target, two endpoints (Docker DNS alias shared by e1+e2)
+    mcp: { host: "http://mcp01-gw-upe:8080/mcp" }
+    policies:
+      requestHeaderModifier: { remove: [authorization, cookie, x-authentik-username, x-forwarded-for] }
+  # begin:target-f
+  - name: f                         # DEFAULT header behaviour (no header policy) + CEL condition
+    condition: 'apiKey.profile == "full"'
+    mcp: { host: "http://mcp01-gw-upf:8080/mcp" }
+  # end:target-f
+  - name: dep-7f3c2a9e-1b4d-4e8a-9c6f-2d5b8a1e3f70   # deployment-UUID-shaped prefix (same upstream as b)
+    mcp: { host: "http://mcp01-gw-upb:8080/mcp" }
+    policies:
+      requestHeaderModifier: { remove: [authorization, cookie, x-authentik-username, x-forwarded-for] }
+  policies:
+    # ratelimit-anchor
+    apiKey:
+      mode: strict
+      location: { header: { name: x-api-key } }
+      keys:
+      - { keyHash: "__KH_FULL__", metadata: { name: full-key, profile: full } }          # tag:key-full
+      - { keyHash: "__KH_LIMITED__", metadata: { name: limited-key, profile: limited } } # tag:key-limited
+      - { keyHash: "__KH_NOPROF__", metadata: { name: noprofile-key, profile: none } }   # tag:key-noprof
+    mcpAuthorization:
+      rules:
+      - allow: 'apiKey.profile == "full" && mcp.tool.name != "admin_secret"'
+      - allow: 'apiKey.profile == "limited" && mcp.tool.name == "search"'

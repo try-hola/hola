@@ -1,0 +1,1260 @@
+[
+  {
+    "id": "SEC-LAYOUT",
+    "area": "secrets",
+    "title": "Non-root hola uid builds the recommended layout: per-consumer dirs 2750 hola:<consumer-gid> (setgid), files 0440, inside a 0700 hola-owned state dir",
+    "result": "PASS",
+    "expected": "mkdir/chgrp/chmod 2750 and temp+rename writes succeed as uid 1500; files inherit the consumer gid (setgid dir) with mode 0440",
+    "observed": {
+      "mkdirRc": 0,
+      "mkdirErr": "",
+      "writes": [
+        {
+          "at": 1797465896720,
+          "uid": 1500,
+          "gid": 1600,
+          "mode": "440"
+        },
+        {
+          "at": 1797465896828,
+          "uid": 1500,
+          "gid": 1600,
+          "mode": "440"
+        },
+        {
+          "at": 1797465896934,
+          "uid": 1500,
+          "gid": 1601,
+          "mode": "440"
+        },
+        {
+          "at": 1797465897046,
+          "uid": 1500,
+          "gid": 1601,
+          "mode": "440"
+        },
+        {
+          "at": 1797465897146,
+          "uid": 1500,
+          "gid": 1500,
+          "mode": "600"
+        },
+        {
+          "at": 1797465897242,
+          "uid": 1500,
+          "gid": 1500,
+          "mode": "600"
+        }
+      ],
+      "stat": [
+        "/state 1500:1500 700",
+        "/state/mcp 1500:1500 700",
+        "/state/mcp/gateway 1500:1600 2750",
+        "/state/mcp/gateway/7c1e5a90.token 1500:1600 440",
+        "/state/mcp/gateway/9d04b7e3.token 1500:1600 440",
+        "/state/mcp/adapter 1500:1601 2750",
+        "/state/mcp/adapter/introspection.secret 1500:1601 440",
+        "/state/mcp/adapter/tokens.json 1500:1601 440",
+        "/state/mcp-literal/gateway 1500:1500 700",
+        "/state/mcp-literal/gateway/7c1e5a90.token 1500:1500 600",
+        "/state/mcp-literal/gateway/9d04b7e3.token 1500:1500 600"
+      ]
+    },
+    "ms": 757
+  },
+  {
+    "id": "SEC-ROOTCHOWN",
+    "area": "secrets",
+    "title": "Alternative C (files owned by the gateway uid 65532) needs root: a non-root hola uid cannot chown",
+    "result": "INFO",
+    "expected": "EPERM for uid 1500",
+    "observed": {
+      "rc": 1,
+      "err": "chown: /state/mcp/gateway/.probe: Operation not permitted"
+    },
+    "ms": 64
+  },
+  {
+    "id": "SEC-LITERAL",
+    "area": "secrets",
+    "title": "Decision 4 as written (dir 0700 / files 0600 owned by the hola uid) mounted into the gateway (uid 65532): can the gateway read its upstream credential?",
+    "result": "FAIL",
+    "expected": "gateway reads its files (validate-only rc 0)",
+    "observed": {
+      "rc": 1,
+      "msg": " | Caused by: |     failed to read from file `/run/secrets/hola-mcp/7c1e5a90.token`: Permission denied (os error 13)"
+    },
+    "note": "FAIL = owner-only for the HOLA uid is unreadable by the gateway uid; see SEC-B / SEC-C for the working layouts",
+    "ms": 185
+  },
+  {
+    "id": "SEC-B",
+    "area": "secrets",
+    "title": "Recommended layout B (dir 2750 hola:1600, files 0440): gateway (uid 65532 + supplementary gid 1600) validates and reads its files",
+    "result": "PASS",
+    "expected": "validate-only rc 0",
+    "observed": {
+      "withGroup": {
+        "rc": 0,
+        "msg": "Configuration is valid!"
+      }
+    },
+    "ms": 196
+  },
+  {
+    "id": "SEC-B-CONTROL",
+    "area": "secrets",
+    "title": "Control: the same gateway WITHOUT the supplementary group cannot read layout B",
+    "result": "PASS",
+    "expected": "validate-only fails (permission denied)",
+    "observed": {
+      "rc": 1,
+      "msg": "Error: read resource file /run/secrets/hola-mcp/7c1e5a90.token\n\nCaused by:\n    failed to read from file `/run/secrets/hola-mcp/7c1e5a90.token`: Permission denied (os error 13)"
+    },
+    "ms": 180
+  },
+  {
+    "id": "SEC-B-CROSS",
+    "area": "secrets",
+    "title": "Least privilege: gateway identity reads ONLY gateway files; adapter identity reads ONLY adapter files (both dirs mounted into each probe)",
+    "result": "PASS",
+    "expected": "gateway: /g read, /a denied; adapter: /a read, /g denied; an app uid (1000): all denied",
+    "observed": {
+      "gatewayIdentity": [
+        "/g/7c1e5a90.token readable",
+        "/g/9d04b7e3.token readable",
+        "/a/tokens.json DENIED",
+        "/a/introspection.secret DENIED",
+        "/g listable",
+        "/a list DENIED"
+      ],
+      "adapterIdentity": [
+        "/g/7c1e5a90.token DENIED",
+        "/g/9d04b7e3.token DENIED",
+        "/a/tokens.json readable",
+        "/a/introspection.secret readable",
+        "/g list DENIED",
+        "/a listable"
+      ],
+      "appUid1000": [
+        "/g/7c1e5a90.token DENIED",
+        "/g/9d04b7e3.token DENIED",
+        "/a/tokens.json DENIED",
+        "/a/introspection.secret DENIED",
+        "/g list DENIED",
+        "/a list DENIED"
+      ]
+    },
+    "ms": 549
+  },
+  {
+    "id": "SEC-B-GW-NOREAD-STORE",
+    "area": "secrets",
+    "title": "The gateway process itself cannot read the token-hash store even if it were mounted (config pointing backendAuth at it fails validation)",
+    "result": "PASS",
+    "expected": "validate-only fails with permission denied",
+    "observed": {
+      "rc": 1,
+      "msg": " | Caused by: |     failed to read from file `/run/secrets/hola-mcp-adapter/tokens.json`: Permission denied (os error 13)"
+    },
+    "ms": 205
+  },
+  {
+    "id": "SEC-C",
+    "area": "secrets",
+    "title": "Alternative C (root-written: dir 0700 + file 0400 owned by uid 65532, no group): gateway reads, adapter uid cannot",
+    "result": "PASS",
+    "expected": "gateway validate rc 0; other uid DENIED",
+    "observed": {
+      "gatewayValidateRc": 0,
+      "otherUid": "DENIED",
+      "note": "requires a root writer (SEC-ROOTCHOWN); the shipped Hola server runs as root (packages/server/Dockerfile has no USER)"
+    },
+    "ms": 646
+  },
+  {
+    "id": "CFG-VALIDATE",
+    "area": "config",
+    "title": "The ONE combined config (binds form) passes --validate-only with the real secret mounts, as the gateway user",
+    "result": "PASS",
+    "expected": "rc 0",
+    "observed": {
+      "rc": 0,
+      "msg": "Configuration is valid!"
+    },
+    "ms": 183
+  },
+  {
+    "id": "CFG-ROUTESFORM-VALIDATE",
+    "area": "config",
+    "title": "The same config in the non-deprecated top-level gateways:+routes: form also validates (binds is documented \"Deprecated\" in v1.8.1, types/local.rs:372)",
+    "result": "PASS",
+    "expected": "rc 0",
+    "observed": {
+      "rc": 0,
+      "msg": "Configuration is valid!"
+    },
+    "ms": 194
+  },
+  {
+    "id": "CFG-NO-JWKS",
+    "area": "config",
+    "title": "Rendered config carries no JWKS URL, no jwtAuth, no mcpAuthentication, no apiKey, no raw credential",
+    "result": "PASS",
+    "expected": "none present",
+    "observed": {
+      "keywordsFound": [],
+      "rawSecretsFound": 0
+    },
+    "ms": 1
+  },
+  {
+    "id": "GW-START",
+    "area": "gateway",
+    "title": "Gateway (uid 65532, read-only rootfs, cap-drop ALL, read-only config + secrets mounts) starts on the combined config and serves through Traefik",
+    "result": "PASS",
+    "expected": "tools/list 200 via Traefik; configReload.synchronized",
+    "observed": {
+      "ms": 94,
+      "status": 200,
+      "tools": 16,
+      "configReload": {
+        "synchronized": true,
+        "lastError": null
+      }
+    },
+    "ms": 342
+  },
+  {
+    "id": "AGG-ALWAYS",
+    "area": "gateway",
+    "title": "Aggregate tools/list: every name is <target>_<tool> with the short [a-z0-9] ids (prefixMode always), both deployments present",
+    "result": "PASS",
+    "expected": "all names prefixed; both targets",
+    "observed": {
+      "status": 200,
+      "count": 16,
+      "sample": [
+        "7c1e5a90_search",
+        "7c1e5a90_rich_schema",
+        "7c1e5a90_fail_tool",
+        "7c1e5a90_annotated"
+      ],
+      "longest": 137,
+      "over64": 2
+    },
+    "ms": 20
+  },
+  {
+    "id": "CALL-THROUGH",
+    "area": "gateway",
+    "title": "tools/call reaches the right deployment, with the per-target credential from its file (upstream requires it)",
+    "result": "PASS",
+    "expected": "7c1e5a90_search -> 7c1e5a90; 9d04b7e3_search -> 9d04b7e3",
+    "observed": {
+      "a": {
+        "status": 200,
+        "upstream": "7c1e5a90"
+      },
+      "b": {
+        "status": 200,
+        "upstream": "9d04b7e3"
+      }
+    },
+    "ms": 34
+  },
+  {
+    "id": "STATELESS",
+    "area": "gateway",
+    "title": "statefulMode stateless: no Mcp-Session-Id to clients; upstream sees initialize + initialized + call + DELETE per call",
+    "result": "PASS",
+    "expected": "no session id; per-call upstream session",
+    "observed": {
+      "initSid": null,
+      "callSid": null,
+      "upstreamRequestsForOneCall": [
+        "POST initialize",
+        "DELETE",
+        "POST initialize",
+        "POST notifications/initialized",
+        "POST tools/call",
+        "DELETE"
+      ]
+    },
+    "ms": 315
+  },
+  {
+    "id": "AUTHZ-DENY",
+    "area": "gateway",
+    "title": "mcpAuthorization on extauthz.profile: admin_secret denied to every profile; readonly sees only *_search; denied calls never reach upstream",
+    "result": "PASS",
+    "expected": "all three denied; 0 upstream tools/call; reader list = 2 search tools",
+    "observed": {
+      "adminAdminSecret": {
+        "code": -32602,
+        "message": "unknown resource"
+      },
+      "readerAdminSecret": {
+        "code": -32602,
+        "message": "unknown resource"
+      },
+      "readerRichSchema": {
+        "code": -32602,
+        "message": "unknown resource"
+      },
+      "readerTools": [
+        "7c1e5a90_search",
+        "9d04b7e3_search"
+      ],
+      "upstreamToolCalls": []
+    },
+    "ms": 336
+  },
+  {
+    "id": "PRM-CHALLENGE",
+    "area": "gateway",
+    "title": "No credential: 401 with the adapter WWW-Authenticate resource_metadata challenge; PRM served (public, static)",
+    "result": "PASS",
+    "expected": "401 + challenge; PRM 200; upstream untouched",
+    "observed": {
+      "status": 401,
+      "www": "Bearer resource_metadata=\"https://mcp.mcp01.test/.well-known/oauth-protected-resource/mcp\"",
+      "prmStatus": 200,
+      "prm": {
+        "resource": "https://mcp.mcp01.test/mcp",
+        "authorization_servers": [
+          "https://auth.mcp01.test/application/o/hola-mcp-aud/"
+        ],
+        "scopes_supported": [
+          "openid",
+          "profile",
+          "email",
+          "hola:mcp"
+        ],
+        "bearer_methods_supported": [
+          "header"
+        ]
+      }
+    },
+    "ms": 6
+  },
+  {
+    "id": "TIMEOUT",
+    "area": "gateway",
+    "title": "Route responseIdleTimeout 10s bounds a streamed 14 s tool call",
+    "result": "PASS",
+    "expected": "ends at ~10 s",
+    "observed": {
+      "elapsedMs": 10010,
+      "status": 502,
+      "body": "Bad Gateway"
+    },
+    "ms": 10010
+  },
+  {
+    "id": "FAILOPEN",
+    "area": "gateway",
+    "title": "failureMode failOpen: with deployment 2 stopped, tools/list still serves deployment 1 (names still prefixed)",
+    "result": "PASS",
+    "expected": "only 7c1e5a90_* while 9d04b7e3 is down; back after restart",
+    "observed": {
+      "whileDown": {
+        "status": 200,
+        "count": 8,
+        "ms": 14
+      },
+      "callT1": 200,
+      "afterRestartCount": 16
+    },
+    "ms": 3810
+  },
+  {
+    "id": "CIDR-NETAUTHZ",
+    "area": "gateway",
+    "title": "frontendPolicies.networkAuthorization (front CIDR): a request from an app network with a VALID token is refused before the adapter is called",
+    "result": "PASS",
+    "expected": "app network refused; adapter called only for the front request",
+    "observed": {
+      "fromAppNetwork": "ERR UND_ERR_SOCKET",
+      "fromFrontViaTraefik": 200,
+      "adapterCallsDuring": 1
+    },
+    "ms": 498
+  },
+  {
+    "id": "SOCKETS",
+    "area": "gateway",
+    "title": "Admin/stats/readiness only on unix sockets: TCP 15000/15020/15021 refused from app and front networks; socket API works; storage readOnly refuses POST /api/config; config_dump has no raw secret",
+    "result": "PASS",
+    "expected": "TCP refused; socket runtime synchronized; ready 200; metrics on socket; POST /api/config 403; no secret in config_dump",
+    "observed": {
+      "fromAppNetwork": "15000:ECONNREFUSED 15020:ECONNREFUSED 15021:ECONNREFUSED 3000:UND_ERR_SOCKET",
+      "fromFrontNetwork": "15000:ECONNREFUSED 15020:ECONNREFUSED 15021:ECONNREFUSED",
+      "configReload": {
+        "synchronized": true,
+        "lastError": null
+      },
+      "readySock": "200",
+      "metricsSockLines": 282,
+      "postApiConfig": "403",
+      "secretsInConfigDump": [],
+      "configDumpBytes": 13774
+    },
+    "ms": 1770
+  },
+  {
+    "id": "ADMIN-SOCK-NONROOT",
+    "area": "gateway",
+    "title": "Who can use the admin socket: uid 65532 yes; a non-root hola uid (1500, in gid 1600) — the socket is created by the gateway with its own mode",
+    "result": "INFO",
+    "expected": "recorded",
+    "observed": {
+      "socketDir": "total 0\nsrwxr-xr-x    1 65532    65532            0 Dec 17 00:05 admin.sock\nsrwxr-xr-x    1 65532    65532            0 Dec 17 00:05 ready.sock\nsrwxr-xr-x    1 65532    65532            0 Dec 17 00:05 stats.sock",
+      "nonRootHolaUid": {
+        "rc": 7,
+        "http": "000"
+      },
+      "root": {
+        "rc": 0,
+        "http": "200"
+      }
+    },
+    "ms": 732
+  },
+  {
+    "id": "POSTURE",
+    "area": "gateway",
+    "title": "Runtime posture of the running gateway",
+    "result": "PASS",
+    "expected": "uid 65532, groups 1600, ro rootfs, cap-drop ALL, ro config + secrets, no ports, no docker socket",
+    "observed": {
+      "user": "65532",
+      "groupAdd": [
+        "1600"
+      ],
+      "readOnlyRootfs": true,
+      "capDrop": [
+        "ALL"
+      ],
+      "securityOpt": [
+        "no-new-privileges"
+      ],
+      "ports": {},
+      "mounts": [
+        {
+          "dst": "/etc/agentgateway",
+          "rw": false
+        },
+        {
+          "dst": "/run/agentgateway",
+          "rw": true
+        },
+        {
+          "dst": "/run/secrets/hola-mcp",
+          "rw": false
+        }
+      ],
+      "networks": [
+        "mcp01-cmb-app-7c1e5a90-2b4d-4f6a-9e3c-1d8b6a4f2e01",
+        "mcp01-cmb-app-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24",
+        "mcp01-cmb-front"
+      ],
+      "procUid": "65532",
+      "procGroups": "1600 65532"
+    },
+    "ms": 20
+  },
+  {
+    "id": "TOK-PRESENT",
+    "area": "auth",
+    "title": "Hola token accepted as Authorization: Bearer hola_mcp_… (also lowercase scheme) and as X-API-Key",
+    "result": "PASS",
+    "expected": "all 200; reader profile applied",
+    "observed": {
+      "bearer": 200,
+      "xApiKey": 200,
+      "lowercaseBearer": 200,
+      "readerTools": [
+        "7c1e5a90_search",
+        "9d04b7e3_search"
+      ]
+    },
+    "ms": 28
+  },
+  {
+    "id": "TOK-REJECT",
+    "area": "auth",
+    "title": "Wrong / unknown / malformed / expired / revoked-flag Hola tokens, garbage bearer, both headers: 401, upstream untouched, decided on the right path",
+    "result": "PASS",
+    "expected": "all 401; hola-format values never reach the JWT verifier",
+    "observed": {
+      "status": {
+        "wrongSecretBearer": 401,
+        "unknownIdBearer": 401,
+        "malformedHolaBearer": 401,
+        "wrongSecretXApiKey": 401,
+        "garbageXApiKey": 401,
+        "garbageBearer": 401,
+        "bothHeaders": 401,
+        "expiredRecord": 401,
+        "revokedFlagRecord": 401
+      },
+      "adapterDecisions": [
+        "401 token-unknown via=bearer",
+        "401 token-unknown via=bearer",
+        "401 token-malformed via=bearer",
+        "401 token-unknown via=x-api-key",
+        "401 token-malformed via=x-api-key",
+        "401 jwt-invalid:ERR_JWS_INVALID via=jwt",
+        "401 ambiguous-credentials via=-",
+        "401 token-expired via=bearer",
+        "401 token-revoked via=x-api-key"
+      ],
+      "upstreamRequests": 0
+    },
+    "ms": 819
+  },
+  {
+    "id": "TOK-STORE-DOWN",
+    "area": "auth",
+    "title": "Token store unreadable (file removed): Hola tokens fail closed (503), restored store serves again with no restart",
+    "result": "PASS",
+    "expected": "503 then 200",
+    "observed": {
+      "whileMissing": 503,
+      "afterRestore": 200
+    },
+    "ms": 154
+  },
+  {
+    "id": "TOK-REVOKE",
+    "area": "auth",
+    "title": "Revocation: removing a token from the store denies the NEXT request of an already-connected SDK client (TS SDK 1.32.2, Bearer hola_mcp_…)",
+    "result": "PASS",
+    "expected": "first request after the store rename is denied; 0 upstream calls after",
+    "observed": {
+      "beforeRevocation": "7c1e5a90",
+      "writeToFirstDenialMs": 14,
+      "successfulCallsAfterWrite": 0,
+      "firstAttempt": {
+        "ok": false,
+        "at": 11,
+        "err": "Streamable HTTP error: Error POSTing to endpoint: {\"error\":\"invalid_token\",\"error_description\":\"token-unknown\"}"
+      },
+      "storeWrite": {
+        "mode": "440",
+        "gid": 1601
+      }
+    },
+    "ms": 438
+  },
+  {
+    "id": "JWT-OK",
+    "area": "auth",
+    "title": "Authentik access token (code + S256 via headless Chromium) on the same /mcp: admin lists+calls, reader sees only search, ID token refused",
+    "result": "PASS",
+    "expected": "admin 200 (list+call); reader 2 search tools; ID token 401",
+    "observed": {
+      "adminList": 16,
+      "adminCall": 200,
+      "readerTools": [
+        "7c1e5a90_search",
+        "9d04b7e3_search"
+      ],
+      "idToken": 401,
+      "aud": "https://mcp.mcp01.test/mcp",
+      "scope": "hola:mcp openid email profile",
+      "profile": "admin",
+      "adapterDecisions": [
+        "200  via=jwt",
+        "200  via=jwt",
+        "200  via=jwt",
+        "401 not-an-access-token-or-missing-scope via=jwt"
+      ]
+    },
+    "ms": 11505
+  },
+  {
+    "id": "OUT-PREP",
+    "area": "outage",
+    "title": "Fresh access token minted, then Authentik server + worker stopped",
+    "result": "PASS",
+    "expected": "JWT 200 before the outage",
+    "observed": {
+      "preOutageJwt": 200,
+      "tokenSecondsLeft": 294
+    },
+    "ms": 6216
+  },
+  {
+    "id": "OUT-C1",
+    "area": "outage",
+    "title": "(c) OAuth during the outage, adapter running (JWKS cached): fails closed — status recorded; upstream untouched",
+    "result": "PASS",
+    "expected": "503 or 401, no upstream contact",
+    "observed": {
+      "status": 503,
+      "adapter": [
+        "503 introspection-unavailable:fetch failed"
+      ]
+    },
+    "ms": 2712
+  },
+  {
+    "id": "OUT-B1",
+    "area": "outage",
+    "title": "(b) Hola tokens keep working during the outage (bearer and X-API-Key)",
+    "result": "PASS",
+    "expected": "200",
+    "observed": {
+      "bearerCall": 200,
+      "xApiKeyList": 200
+    },
+    "ms": 21
+  },
+  {
+    "id": "OUT-A1",
+    "area": "outage",
+    "title": "(a) Gateway RESTART during the outage: starts and serves (no JWKS in its config)",
+    "result": "PASS",
+    "expected": "serves Hola-token requests after restart",
+    "observed": {
+      "restartToServingMs": 631,
+      "ms": 216,
+      "status": 200,
+      "tools": 16,
+      "jwksErrorsInLog": []
+    },
+    "ms": 631
+  },
+  {
+    "id": "OUT-A2",
+    "area": "outage",
+    "title": "(a) Gateway COLD CREATE (rm + create + start) during the outage: starts and serves",
+    "result": "PASS",
+    "expected": "serves",
+    "observed": {
+      "createToServingMs": 866,
+      "ms": 217,
+      "status": 200,
+      "tools": 16,
+      "state": "running restarts=0"
+    },
+    "ms": 866
+  },
+  {
+    "id": "OUT-C2",
+    "area": "outage",
+    "title": "(c) OAuth after the ADAPTER restarts during the outage (empty JWKS cache, and a NEW IP on the front network): fails closed; Hola tokens recover without touching the gateway",
+    "result": "PASS",
+    "expected": "JWT 503/401; Hola 503 while the adapter starts, then 200 within dns.maxTtl (5 s) of it listening",
+    "observed": {
+      "jwt": 503,
+      "hola": 200,
+      "adapterIp": {
+        "before": "172.18.0.6",
+        "after": "172.18.0.5"
+      },
+      "adapterRestartToListeningMs": 233,
+      "holaWhileAdapterStarting": 503,
+      "holaRecovery": {
+        "recoveredMs": 2787,
+        "statuses": {
+          "200": 1,
+          "503": 10
+        }
+      },
+      "adapter": [
+        "503 jwks-unavailable:fetch",
+        "200 "
+      ]
+    },
+    "ms": 5470
+  },
+  {
+    "id": "OUT-D",
+    "area": "outage",
+    "title": "(d) Authentik back: OAuth served again without touching the gateway or the adapter",
+    "result": "PASS",
+    "expected": "JWT 200 again, no operator action",
+    "observed": {
+      "startToServingMs": 6609,
+      "outageMs": 16311,
+      "usedFreshToken": false,
+      "lastAdapterDecisions": [
+        "503 jwks-unavailable:ERR_JOSE_GENERIC",
+        "503 jwks-unavailable:ERR_JOSE_GENERIC",
+        "200 "
+      ],
+      "gateway": "0 2026-12-17T00:05:41.134176597Z"
+    },
+    "ms": 6609
+  },
+  {
+    "id": "HDR-EXACT",
+    "area": "headers",
+    "title": "Exact-name strip list (route + every target): none of 26 hostile/identity headers nor the client credential reaches either upstream (Bearer and X-API-Key presentations; X-Forwarded-*/X-Real-Ip are Traefik-set)",
+    "result": "PASS",
+    "expected": "no forbidden header; Authorization at upstream = the gateway file bearer only",
+    "observed": {
+      "bearer": {
+        "status": {
+          "7c1e5a90": 200,
+          "9d04b7e3": 200
+        },
+        "upstreamRequests": {
+          "7c1e5a90": 4,
+          "9d04b7e3": 4
+        },
+        "leaks": {
+          "7c1e5a90": [],
+          "9d04b7e3": []
+        },
+        "authorizationAtUpstream": {
+          "7c1e5a90": [
+            "gateway-file-bearer"
+          ],
+          "9d04b7e3": [
+            "gateway-file-bearer"
+          ]
+        }
+      },
+      "xApiKey": {
+        "status": {
+          "7c1e5a90": 200,
+          "9d04b7e3": 200
+        },
+        "upstreamRequests": {
+          "7c1e5a90": 4,
+          "9d04b7e3": 4
+        },
+        "leaks": {
+          "7c1e5a90": [],
+          "9d04b7e3": []
+        },
+        "authorizationAtUpstream": {
+          "7c1e5a90": [
+            "gateway-file-bearer"
+          ],
+          "9d04b7e3": [
+            "gateway-file-bearer"
+          ]
+        }
+      }
+    },
+    "ms": 637
+  },
+  {
+    "id": "HDR-WILDCARD",
+    "area": "headers",
+    "title": "Wildcards: remove [x-authentik-*, x-forwarded-*] (route + targets) — accepted by --validate-only, but are they honoured?",
+    "result": "FAIL",
+    "expected": "see note",
+    "observed": {
+      "apply": {
+        "confirmed": true,
+        "confirmMs": 472
+      },
+      "status": {
+        "7c1e5a90": 200,
+        "9d04b7e3": 200
+      },
+      "upstreamRequests": {
+        "7c1e5a90": 4,
+        "9d04b7e3": 4
+      },
+      "leaks": {
+        "7c1e5a90": [
+          "x-forwarded-port",
+          "x-forwarded-server",
+          "x-forwarded-proto",
+          "x-forwarded-host",
+          "x-authentik-email",
+          "x-authentik-entitlements",
+          "x-authentik-groups",
+          "x-authentik-jwt",
+          "x-authentik-meta-app",
+          "x-authentik-meta-jwks",
+          "x-authentik-meta-outpost",
+          "x-authentik-meta-provider",
+          "x-authentik-meta-version",
+          "x-authentik-name",
+          "x-authentik-uid",
+          "x-authentik-username",
+          "x-forwarded-for"
+        ],
+        "9d04b7e3": [
+          "x-forwarded-port",
+          "x-forwarded-server",
+          "x-forwarded-proto",
+          "x-forwarded-host",
+          "x-authentik-email",
+          "x-authentik-entitlements",
+          "x-authentik-groups",
+          "x-authentik-jwt",
+          "x-authentik-meta-app",
+          "x-authentik-meta-jwks",
+          "x-authentik-meta-outpost",
+          "x-authentik-meta-provider",
+          "x-authentik-meta-version",
+          "x-authentik-name",
+          "x-authentik-uid",
+          "x-authentik-username",
+          "x-forwarded-for"
+        ]
+      },
+      "authorizationAtUpstream": {
+        "7c1e5a90": [
+          "gateway-file-bearer"
+        ],
+        "9d04b7e3": [
+          "gateway-file-bearer"
+        ]
+      }
+    },
+    "ms": 994
+  },
+  {
+    "id": "HDR-ROUTE-ONLY",
+    "area": "headers",
+    "title": "Route-level exact list only (no per-target lists): is the route strip enough for MCP fan-out requests?",
+    "result": "PASS",
+    "expected": "clean",
+    "observed": {
+      "apply": {
+        "confirmed": true,
+        "confirmMs": 470
+      },
+      "status": {
+        "7c1e5a90": 200,
+        "9d04b7e3": 200
+      },
+      "upstreamRequests": {
+        "7c1e5a90": 4,
+        "9d04b7e3": 4
+      },
+      "leaks": {
+        "7c1e5a90": [],
+        "9d04b7e3": []
+      },
+      "authorizationAtUpstream": {
+        "7c1e5a90": [
+          "gateway-file-bearer"
+        ],
+        "9d04b7e3": [
+          "gateway-file-bearer"
+        ]
+      }
+    },
+    "ms": 974
+  },
+  {
+    "id": "HDR-TARGET-ONLY",
+    "area": "headers",
+    "title": "Per-target exact lists only (no route list; authorization NOT stripped per target because backendAuth overwrites it)",
+    "result": "PASS",
+    "expected": "clean",
+    "observed": {
+      "apply": {
+        "confirmed": true,
+        "confirmMs": 475
+      },
+      "status": {
+        "7c1e5a90": 200,
+        "9d04b7e3": 200
+      },
+      "upstreamRequests": {
+        "7c1e5a90": 4,
+        "9d04b7e3": 4
+      },
+      "leaks": {
+        "7c1e5a90": [],
+        "9d04b7e3": []
+      },
+      "authorizationAtUpstream": {
+        "7c1e5a90": [
+          "gateway-file-bearer"
+        ],
+        "9d04b7e3": [
+          "gateway-file-bearer"
+        ]
+      }
+    },
+    "ms": 985
+  },
+  {
+    "id": "HDR-TARGET-AUTHZ",
+    "area": "headers",
+    "title": "Per-target list that ALSO removes authorization on a backendAuth target: does the gateway still send its own upstream credential?",
+    "result": "FAIL",
+    "expected": "see note",
+    "observed": {
+      "apply": {
+        "confirmed": true,
+        "confirmMs": 504
+      },
+      "status": {
+        "7c1e5a90": 401,
+        "9d04b7e3": 200
+      },
+      "upstreamRequests": {
+        "7c1e5a90": 1,
+        "9d04b7e3": 4
+      },
+      "leaks": {
+        "7c1e5a90": [],
+        "9d04b7e3": []
+      },
+      "authorizationAtUpstream": {
+        "7c1e5a90": [
+          "absent"
+        ],
+        "9d04b7e3": [
+          "gateway-file-bearer"
+        ]
+      }
+    },
+    "ms": 1015
+  },
+  {
+    "id": "PREFIX-SINGLE",
+    "area": "gateway",
+    "title": "prefixMode always with ONE configured target: names still <target>_<tool>",
+    "result": "PASS",
+    "expected": "all 7c1e5a90_*",
+    "observed": {
+      "confirmed": true,
+      "count": 8,
+      "sample": [
+        "7c1e5a90_search",
+        "7c1e5a90_rich_schema",
+        "7c1e5a90_fail_tool"
+      ]
+    },
+    "ms": 636
+  },
+  {
+    "id": "RATE",
+    "area": "gateway",
+    "title": "localRateLimit (variant: 3 requests / 60 s): over-budget requests rejected without upstream contact",
+    "result": "PASS",
+    "expected": "<=3 ok, rest rejected; upstream tools/call count == ok count",
+    "observed": {
+      "confirmed": true,
+      "results": [
+        "ok",
+        "ok",
+        "ok",
+        "200:isError",
+        "200:isError",
+        "200:isError"
+      ],
+      "upstreamToolCalls": 3
+    },
+    "ms": 1478
+  },
+  {
+    "id": "CIDR-ROUTE",
+    "area": "gateway",
+    "title": "Contrast: the same CIDR rule as ROUTE authorization (gateway PoC ISO-3b form) runs AFTER extAuthz — an app network gets 403 but the adapter is consulted (valid/invalid token oracle)",
+    "result": "INFO",
+    "expected": "recorded (the networkAuthorization form is the one in the template)",
+    "observed": {
+      "confirmed": true,
+      "validTokenFromApp": "403",
+      "invalidTokenFromApp": "401",
+      "adapterCalls": 2
+    },
+    "ms": 1294
+  },
+  {
+    "id": "ROUTESFORM-RUN",
+    "area": "config",
+    "title": "The gateways:+routes: form of the same config, applied by hot reload, serves the same aggregate",
+    "result": "PASS",
+    "expected": "same tool count; call OK",
+    "observed": {
+      "confirmed": true,
+      "count": 16,
+      "call": 200
+    },
+    "ms": 670
+  },
+  {
+    "id": "HOST-DNS",
+    "area": "hostnames",
+    "title": "DNS from a container on BOTH app networks (the gateway's position), 500 lookups per name",
+    "result": "PASS",
+    "expected": "alias and container name each resolve to exactly their own deployment, every time",
+    "observed": {
+      "answers": {
+        "mcp": [
+          "172.19.0.4"
+        ],
+        "mcp-7c1e5a90-2b4d-4f6a-9e3c-1d8b6a4f2e01": [
+          "172.19.0.4"
+        ],
+        "mcp-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24": [
+          "172.20.0.4"
+        ],
+        "mcp01-cmb-hola-7c1e5a90-2b4d-4f6a-9e3c-1d8b6a4f2e01-mcp-1": [
+          "172.19.0.4"
+        ],
+        "mcp01-cmb-hola-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24-mcp-1": [
+          "172.20.0.4"
+        ],
+        "mcp01-cmb-hola-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24-mcp-streamable-http-server-1": [
+          "ERR ENOTFOUND"
+        ]
+      },
+      "ipC1": "172.19.0.4",
+      "ipC2": "172.20.0.4",
+      "ipLong": "172.20.0.2",
+      "nameLengths": {
+        "mcp": 3,
+        "mcp-7c1e5a90-2b4d-4f6a-9e3c-1d8b6a4f2e01": 40,
+        "mcp-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24": 40,
+        "mcp01-cmb-hola-7c1e5a90-2b4d-4f6a-9e3c-1d8b6a4f2e01-mcp-1": 57,
+        "mcp01-cmb-hola-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24-mcp-1": 57,
+        "mcp01-cmb-hola-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24-mcp-streamable-http-server-1": 80
+      }
+    },
+    "ms": 795
+  },
+  {
+    "id": "HOST-GW-VALIDATE",
+    "area": "hostnames",
+    "title": "Gateway variant with six targets (alias x2, container name x2, a >63-char container name, bare service name) validates and applies",
+    "result": "PASS",
+    "expected": "valid + confirmed",
+    "observed": {
+      "apply": {
+        "valid": true,
+        "validate": {
+          "rc": 0,
+          "msg": "Configuration is valid!"
+        },
+        "confirmed": true,
+        "confirmMs": 462,
+        "reload": {
+          "synchronized": true,
+          "lastError": null
+        }
+      },
+      "toolsPerTarget": {
+        "a1": 8,
+        "a2": 8,
+        "c1": 8,
+        "c2": 8,
+        "c2long": 0,
+        "bare": 8
+      }
+    },
+    "ms": 644
+  },
+  {
+    "id": "HOST-ALIAS",
+    "area": "hostnames",
+    "title": "Hola-injected per-deployment alias mcp-<deploymentId>: 100/100 calls per target land on the right deployment",
+    "result": "PASS",
+    "expected": "100 -> own deployment each",
+    "observed": {
+      "a1": {
+        "counts": {
+          "7c1e5a90": 100
+        },
+        "errors": {}
+      },
+      "a2": {
+        "counts": {
+          "9d04b7e3": 100
+        },
+        "errors": {}
+      },
+      "aliasLength": 40
+    },
+    "ms": 0
+  },
+  {
+    "id": "HOST-CNAME",
+    "area": "hostnames",
+    "title": "Compose container name <project>-<service>-1: 100/100 calls per target land on the right deployment",
+    "result": "PASS",
+    "expected": "100 -> own deployment each",
+    "observed": {
+      "c1": {
+        "counts": {
+          "7c1e5a90": 100
+        },
+        "errors": {}
+      },
+      "c2": {
+        "counts": {
+          "9d04b7e3": 100
+        },
+        "errors": {}
+      },
+      "nameLength": 57
+    },
+    "ms": 0
+  },
+  {
+    "id": "HOST-CNAME-LONG",
+    "area": "hostnames",
+    "title": "Container name longer than 63 characters (one DNS label): resolvable and usable as a target?",
+    "result": "FAIL",
+    "expected": "100 calls reach the long-named service",
+    "observed": {
+      "c2long": {
+        "counts": {},
+        "errors": {
+          "500 {\"code\":-32603,\"message\":\"failed to send message\"}": 100
+        }
+      },
+      "name": "mcp01-cmb-hola-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24-mcp-streamable-http-server-1",
+      "length": 80,
+      "holaEquivalent": "hola-<uuid>-<service>-1 = 44+len(service) chars"
+    },
+    "ms": 0
+  },
+  {
+    "id": "HOST-BARE",
+    "area": "hostnames",
+    "title": "Bare compose service name `mcp` (ISO-4): can it address deployment 2?",
+    "result": "FAIL",
+    "expected": "each deployment addressable (it is not)",
+    "observed": {
+      "bare": {
+        "counts": {
+          "7c1e5a90": 100
+        },
+        "errors": {}
+      },
+      "note": "the name exists on both app networks; the gateway always gets the same one"
+    },
+    "ms": 0
+  },
+  {
+    "id": "HOST-ALIAS-SPOOF",
+    "area": "hostnames",
+    "title": "A service of one deployment declares the network alias mcp-<OTHER deployment> on its own network (something a compose file can say), in both directions: do alias-target calls still land on the right deployment?",
+    "result": "FAIL",
+    "expected": "100/100 on the right deployment in both directions",
+    "observed": {
+      "d2ClaimsD1Alias": {
+        "counts": {
+          "7c1e5a90": 100
+        },
+        "dualHomedLookup": "172.19.0.4",
+        "spooferIp": "172.20.0.3",
+        "correct": true
+      },
+      "d1ClaimsD2Alias": {
+        "counts": {
+          "7c1e5a90-db": 100
+        },
+        "dualHomedLookup": "172.19.0.3",
+        "spooferIp": "172.19.0.3",
+        "correct": false
+      },
+      "realIps": {
+        "d1": "172.19.0.4",
+        "d2": "172.20.0.4"
+      },
+      "networkOrder": [
+        "mcp01-cmb-app-7c1e5a90-2b4d-4f6a-9e3c-1d8b6a4f2e01",
+        "mcp01-cmb-app-9d04b7e3-5c2a-4e8b-a1f6-3b7d9e0c5a24"
+      ]
+    },
+    "ms": 20008
+  },
+  {
+    "id": "HOST-RECREATE",
+    "area": "hostnames",
+    "title": "After `docker compose up --force-recreate` of deployment 1's MCP service on a NEW IP (a squatter holds the old one), both naming schemes route to deployment 1 again within dns.maxTtl, and never to deployment 2",
+    "result": "PASS",
+    "expected": "new IP; settles within 30 s; never deployment 2; then 20/20 each",
+    "observed": {
+      "ipBefore": "172.19.0.4",
+      "ipAfter": "172.19.0.7",
+      "settledMs": 613,
+      "untilSettled": {
+        "ERR 500 -32603": 2,
+        "7c1e5a90": 2
+      },
+      "after": {
+        "a1": {
+          "7c1e5a90": 20
+        },
+        "c1": {
+          "7c1e5a90": 20
+        }
+      }
+    },
+    "ms": 11386
+  },
+  {
+    "id": "DNS-NO-MAXTTL",
+    "area": "gateway",
+    "title": "Contrast: the same config WITHOUT config.dns.maxTtl (startup-only setting, so the gateway is restarted): adapter comes back on a new IP — how long does the gateway keep calling the old one?",
+    "result": "FAIL",
+    "expected": "Hola token served again within 90 s (it is not: Docker DNS TTL is 600 s and the gateway honours it)",
+    "observed": {
+      "dockerDnsTtlSeconds": "600",
+      "gatewayUp": {
+        "ms": 220,
+        "status": 200,
+        "tools": 16
+      },
+      "confirmed": true,
+      "adapterIp": {
+        "before": "172.18.0.5",
+        "after": "172.18.0.8"
+      },
+      "adapterRestartToListeningMs": 253,
+      "holaRecovery": {
+        "recoveredMs": null,
+        "stillFailingAfterMs": 90224,
+        "statuses": {
+          "503": 356
+        }
+      },
+      "restoredWithRestart": {
+        "ms": 219,
+        "status": 200,
+        "tools": 16
+      }
+    },
+    "ms": 94664
+  },
+  {
+    "id": "RESTORE",
+    "area": "config",
+    "title": "Main config re-applied via validate -> atomic write -> confirm",
+    "result": "PASS",
+    "expected": "confirmed",
+    "observed": {
+      "confirmMs": 461,
+      "tools": 16
+    },
+    "ms": 626
+  },
+  {
+    "id": "SEC-ROTATE",
+    "area": "secrets",
+    "title": "Hot rotation under layout B: hola (uid 1500) rotates deployment 1's credential (app side, then the gateway file by temp+rename); calls recover with no restart",
+    "result": "PASS",
+    "expected": "recovers; new file 0440 gid 1600",
+    "observed": {
+      "beforeGatewayRotation": 401,
+      "recoveredMsAfterRename": 336,
+      "newFile": {
+        "at": 1797466093279,
+        "uid": 1500,
+        "gid": 1600,
+        "mode": "440"
+      }
+    },
+    "ms": 741
+  }
+]
