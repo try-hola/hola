@@ -15,4 +15,4 @@
 | [gateway-config.md](./gateway-config.md) | Generated agentgateway config template; apply protocol; secret-file layout | 03, 04 | `poc/gateway/configs/hardened.yaml`, `poc/auth/config/agentgateway/config.tmpl.yaml`; *(2026-12-17)* validated whole: `poc/combined/evidence/gateway.config.validated.yaml`, SEC-* |
 | [attachment-row.md](./attachment-row.md) | `mcp` row in `desiredAttachments`; upstream host naming | 02, 03 | ADR 0008 (proposed row); ISO-1..6; *(2026-12-17)* `poc/combined` HOST-* |
 
-Spec requirements referenced: FR-044–FR-058 ([spec.md](../spec.md#added-2026-12-16-mcp-gateway-01)).
+Spec requirements referenced: FR-044–FR-061 ([spec.md](../spec.md#added-2026-12-16-mcp-gateway-01)).

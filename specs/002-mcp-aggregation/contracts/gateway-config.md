@@ -56,7 +56,7 @@ binds:                                                # v1.8.1: "Deprecated; use
       - path: { exact: /mcp }
       policies:
         extAuthz:                        # the ONLY allow/deny path (no jwtAuth/mcpAuthentication/apiKey)
-          host: ${ADAPTER_HOST}:9001     # Hola-private adapter; see auth-adapter-extauthz.md
+          host: ${ADAPTER_HOST}:9001     # Hola-private adapter, an endpoint IP or verified-unique reserved name (FR-059); see auth-adapter-extauthz.md
           protocol:
             http:
               path: '"/check"'
@@ -129,7 +129,7 @@ Never generated (each is a defect if it appears):
 ```yaml
 # PROPOSED — one per endpoint whose participation state is `active` or being activated.
 - name: ${TARGET_ID}                   # 8–12 chars [a-z0-9], derived from deployment id + endpoint id, persisted
-  mcp: { host: "http://mcp-${DEPLOYMENT_ID}:${PORT}${PATH}" }   # host: attachment-row.md; never from the manifest
+  mcp: { host: "http://${TARGET_HOST}:${PORT}${PATH}" }   # TARGET_HOST: the endpoint IP the reconciler read, or a verified-unique `mcp-<deploymentId>` (FR-059); attachment-row.md; never from the manifest
   policies:
     backendAuth: { key: { file: /run/secrets/hola-mcp/${TARGET_ID}.token } }   # only when auth.mode = bearer
     requestHeaderModifier:
@@ -184,24 +184,28 @@ PROPOSED (Decision 4, FR-053). New owner-only paths, separate from the release m
 the existing per-app env files. Paths are relative to Hola's data directory; slice 03 fixes the
 exact root.
 
+**Decided 2026-12-17 (owner decision): layout B, per-consumer group.** Credential files are mode
+`0440` in directories of mode `2750` (setgid), owned `root:<per-consumer group>`; the gateway
+container joins that group via `--group-add`. Files are written atomically — temp file in the same
+directory, owner and mode applied to the temp file, then `rename` — so hot reload never sees a
+partially written or wrongly-moded file.
+
 **Measured 2026-12-17 (combined PoC, gap 4).** Decision 4's literal wording — `0600` files and
 `0700` directories owned by Hola — is **unreadable by the gateway** (uid 65532): `--validate-only`
 fails with `failed to read from file …: Permission denied (os error 13)` (SEC-LITERAL). The table
-below is the least-privilege layout that was measured to work for a Hola writer running as a
-non-root uid (layout B: SEC-LAYOUT, SEC-B, SEC-B-CONTROL, SEC-B-CROSS, SEC-B-GW-NOREAD-STORE,
-SEC-ROTATE). **It is pending the owner's confirmation** (spec Owner Decisions Pending 9); until
-then it is the recommendation, not a decision.
+below is the layout that was measured to work (layout B: SEC-LAYOUT, SEC-B, SEC-B-CONTROL,
+SEC-B-CROSS, SEC-B-GW-NOREAD-STORE, SEC-ROTATE), with owner `root`.
 
 | Path | Owner:group / mode | Mounted into | Contents |
 |---|---|---|---|
-| `runtime/mcp/` | hola:hola `0700` | — | root of all MCP runtime material |
-| `runtime/mcp/gateway/` | hola:hola `0755` (config only) | gateway at `/etc/agentgateway`, read-only | `config.yaml` (no secret values) |
-| `runtime/mcp/gateway/config.yaml` | hola `0644` | (via directory) | rendered config; written temp + rename |
-| `runtime/mcp/secrets/` | hola:`hola-mcp-gw` `2750` (setgid) | gateway at `/run/secrets/hola-mcp/`, read-only | — |
-| `runtime/mcp/secrets/<target-id>.token` | hola:`hola-mcp-gw` `0440` | (via directory) | the upstream bearer for one endpoint; rotated by atomic rename (SEC-ROTATE: recovered 336 ms after the rename, no restart) |
-| `runtime/mcp/adapter/` | hola:`hola-mcp-auth` `2750` | adapter, read-only | — |
-| `runtime/mcp/adapter/tokens.json` | hola:`hola-mcp-auth` `0440` | (via directory) | Hola MCP token store projection: verifiers only ([auth-adapter-extauthz.md](./auth-adapter-extauthz.md#token-store)) |
-| `runtime/mcp/adapter/introspection.secret` | hola:`hola-mcp-auth` `0440` | (via directory) | the public MCP provider's client secret used for introspection (Decision 11) |
+| `runtime/mcp/` | root:root `0700` | — | root of all MCP runtime material |
+| `runtime/mcp/gateway/` | root:root `0755` (config only) | gateway at `/etc/agentgateway`, read-only | `config.yaml` (no secret values) |
+| `runtime/mcp/gateway/config.yaml` | root `0644` | (via directory) | rendered config; written temp + rename |
+| `runtime/mcp/secrets/` | root:`hola-mcp-gw` `2750` (setgid) | gateway at `/run/secrets/hola-mcp/`, read-only | — |
+| `runtime/mcp/secrets/<target-id>.token` | root:`hola-mcp-gw` `0440` | (via directory) | the upstream bearer for one endpoint; rotated by atomic rename (SEC-ROTATE: recovered 336 ms after the rename, no restart) |
+| `runtime/mcp/adapter/` | root:`hola-mcp-auth` `2750` | adapter, read-only | — |
+| `runtime/mcp/adapter/tokens.json` | root:`hola-mcp-auth` `0440` | (via directory) | Hola MCP token store projection: verifiers only ([auth-adapter-extauthz.md](./auth-adapter-extauthz.md#token-store)) |
+| `runtime/mcp/adapter/introspection.secret` | root:`hola-mcp-auth` `0440` | (via directory) | the public MCP provider's client secret used for introspection (Decision 11) |
 | `runtime/mcp/sockets/` (named volume `hola-mcp-sockets`) | 65532 `0700` | gateway at `/run/agentgateway/`; Hola server | `admin.sock`, `stats.sock`, `ready.sock` (created `srwxr-xr-x 65532`) |
 
 Runtime identities: gateway uid 65532 with `--group-add <hola-mcp-gw>`; adapter its own uid with
@@ -211,10 +215,10 @@ read the gateway's; an app uid reads nothing. A gateway config that points at th
 fails validation (SEC-B-GW-NOREAD-STORE). Without the `--group-add` the gateway cannot read its
 own files (SEC-B-CONTROL).
 
-Alternative measured (layout C, SEC-C): each consumer's files `chown`ed to its uid, `0400`, in a
+**Rejected alternative (layout C, SEC-C):** each consumer's files `chown`ed to its uid, `0400`, in a
 `0700` directory owned by that uid. It needs no shared gid but needs a **root** writer (a non-root
-Hola cannot `chown`: SEC-ROOTCHOWN). Today's Hola server runs as root (`packages/server/Dockerfile`
-has no `USER`), so C would work today and stop working if Hola drops root; B works in both cases.
+Hola cannot `chown`: SEC-ROOTCHOWN), so it would stop working if Hola drops root. Not chosen
+(research.md Decision 4).
 
 The admin socket is usable by root or uid 65532 only (ADMIN-SOCK-NONROOT): fine for today's root
 Hola server; a non-root Hola needs the gateway to share a gid on the socket directory.
@@ -229,11 +233,30 @@ Rules:
   file, a release manifest, a log line, an event, a status payload or an API response.
 - The canonical MCP token record (hash, prefix, profile, expiry, revoked, last used) is Hola
   state; `tokens.json` is a projection for the adapter, rebuilt from state on start.
-- *(Measured 2026-12-17; the mode wording is pending owner confirmation, Owner Decisions Pending 9.)* Uid/gid
-  alignment between Hola (writer) and the gateway (uid 65532, reader) was open; the earlier PoC ran
-  with `0755`/`0444`. The combined PoC measured it (above): `0600` Hola-owned fails; the
-  per-consumer group layout works. Slice 03 keeps SEC-LITERAL/SEC-B/SEC-B-CROSS as gates.
+- *(Decided 2026-12-17, owner decision; Owner Decisions Pending 9 closed.)* Uid/gid alignment
+  between Hola (writer) and the gateway (uid 65532, reader) was open; the earlier PoC ran with
+  `0755`/`0444`. The combined PoC measured it (above): `0600` Hola-owned fails; the per-consumer
+  group layout works and is the layout. Slice 03 keeps SEC-LITERAL/SEC-B/SEC-B-CROSS as gates, plus
+  a test that a reload never observes a partially written or wrongly-moded file.
 - No `SESSION_KEY` is needed in stateless mode. If a stateful mode is ever enabled, the key comes
   from an owner-only env file (`runtime/mcp/gateway/session.env`, `0600`) and is visible in
   `docker inspect` (SESS-1).
 - Removing a target deletes its `.token` file after the config without it is confirmed.
+
+## Name resolution (FR-059–FR-061)
+
+*(Added 2026-12-17, owner decision.)* The gateway is attached to many app networks, and Docker's
+embedded DNS answers a name present on several of them from the network that sorts first; a
+container's `hostname:` is also a DNS name on every network it joins (observed on Docker Engine
+29.9.3), and dotted names can match `<name>.<network>` qualified forms (HOST-ALIAS-SPOOF). So:
+
+- The rendered config never addresses an upstream target, the auth adapter, hola-api or Authentik
+  by a bare or network-qualified name an app could also register. `${TARGET_HOST}` and
+  `${ADAPTER_HOST}` are the endpoint IP the reconciler read from that container's own network
+  endpoint, or a reserved name the reconciler verified unique among all endpoints' DNSNames on
+  every network the gateway is attached to.
+- The reconciler re-reads the address whenever the container is recreated and re-renders through
+  the normal validate → atomic write → confirm protocol; a target whose address cannot be read, or
+  whose reserved name is not verified unique, is not rendered (status `host-ambiguous`).
+- Inspection of DNSNames, and the attach/detach refusal, are specified in
+  [attachment-row.md](./attachment-row.md#upstream-host-naming-iso-4).

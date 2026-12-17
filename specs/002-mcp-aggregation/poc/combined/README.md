@@ -234,6 +234,11 @@ recommended because it holds in both cases. Neither is the literal Decision 4 wo
 
 ## Blocker for the owner
 
+> **Resolved 2026-12-17.** The owner chose arrangement B (a per-consumer group: `0440` files in
+> `2750` setgid directories, `--group-add` on the consumer). It is recorded in
+> [spec.md](../../spec.md) FR-053 and [gateway-config.md](../../contracts/gateway-config.md). The
+> measurements below are kept as the evidence for that decision.
+
 **Decision 4 says "`0600` files, `0700` directories, readable by Hola … mounted read-only into the
 gateway".** Measured (SEC-LITERAL): a file that is `0600` and owned by Hola's uid cannot be read by
 the gateway's uid 65532; `--validate-only` refuses the config and the gateway would not start.

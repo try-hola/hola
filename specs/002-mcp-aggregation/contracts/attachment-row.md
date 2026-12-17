@@ -102,18 +102,42 @@ with the gateway attached to both:
 So the alias is only deployment-unique if Hola makes it so. Two guards are mandatory, whichever
 name form is used (a container name is just as capturable — it is also only a DNS name):
 
-1. **Reserved-name refusal.** At compose validation and in the reconciler's refusal pass, Hola
+1. **Reserved-name refusal** *(extended 2026-12-17, owner decision; FR-061)*. At compose validation
+   — on install **and** on upgrade and rollback — and in the reconciler's refusal pass, Hola
    refuses any app-declared `networks.*.aliases`, `hostname`, `container_name` or service name that
-   matches `mcp-<uuid>`, `hola-<uuid>-*`, or any other reserved platform name — the rule
-   `refusalReason` already applies to `managed()` container names, extended to these patterns.
-2. **Pre-render ambiguity check.** Before rendering a target, Hola resolves (or inspects Docker
-   for) the planned host on every network the gateway is attached to; a name present on more than
-   one is not rendered and status reports `host-ambiguous`.
+   matches `mcp-<uuid>`, `hola-<uuid>-*`, or any other reserved platform name, **case-insensitively**
+   (a trailing dot is ignored) — the rule `refusalReason` already applies to `managed()` container
+   names, extended to these patterns. Further, Hola refuses `hostname:` unless it equals the
+   service key (Docker registers a container's `hostname:` as a DNS name on every network it joins;
+   observed on Docker Engine 29.9.3), refuses `domainname:`, and refuses **dots** in service keys,
+   `container_name`, aliases and `hostname`, so no app name can imitate a `<name>.<network>`
+   qualified form.
+2. **Pre-render ambiguity check and runtime DNSNames inspection** *(extended 2026-12-17; FR-059,
+   FR-060)*. Before attaching the gateway to an app network, and on every reconcile pass, the
+   reconciler reads every endpoint's DNSNames and aliases on that network (Docker network/container
+   inspect) and refuses the attachment, or detaches the gateway, when any name — compared
+   case-insensitively, trailing dot ignored — equals a platform or reserved name or another
+   deployment's routing or target name, or contains a dot. If the inspection fails, it fails closed
+   (no attachment; an existing one is detached) and status says why. Before rendering a target,
+   Hola also checks the planned host against every network the gateway is attached to; a name
+   present on more than one is not rendered and status reports `host-ambiguous`.
+
+**Addressing (FR-059).** The gateway does not rely on a bare or network-qualified name an app could
+also register — not for upstream targets, and not for platform services (auth adapter, hola-api,
+Authentik). A target is addressed by the IP the reconciler reads from the target container's own
+network endpoint on that deployment's default network, re-read (and the config re-rendered) whenever
+the container is recreated; or by a reserved name (`mcp-<deploymentId>`) the reconciler has verified
+unique among all endpoints' DNSNames on every network the gateway is attached to. The guards above
+are what keep the second form honest; the first form does not depend on DNS at all.
 
 The container name is the second choice: no compose injection, but it fails for service names over
 19 characters and needs the same two guards. A contract test attaches the gateway to two app
 networks whose services share a name and asserts each target reaches its own deployment (the
 combined PoC's HOST-* gates are that test's prototype), and another asserts the spoof is refused.
+*(2026-12-17, gate 12 / SC-018.)* A further test has a target app declare `hostname:` equal to a
+platform name, in mixed case and with a trailing dot, and as a dotted name; each is refused at
+install, upgrade, rollback and attachment, and 100% of gateway calls to every target and platform
+service reach the genuine upstream.
 
 *(History: the 2026-12-16 version of this section proposed the container name and noted it was
 not exercised — the PoC had proved only that a unique alias resolves correctly. Both forms are now
@@ -134,7 +158,10 @@ Run on real Docker with two MCP-enabled apps and one MCP-disabled app:
 6. Switching to `legacy` isolation removes every `mcp` row and reports `legacy-isolation`.
 7. *(Added 2026-12-17.)* An app that declares another deployment's MCP host as an alias, hostname
    or container name is refused, and no target ever resolves on two attached networks
-   (HOST-ALIAS-SPOOF).
+   (HOST-ALIAS-SPOOF). *(Extended 2026-12-17, owner decision: the refusal is case-insensitive,
+   covers `hostname:` not equal to the service key, `domainname:` and dotted names, holds on
+   upgrade and rollback, and the reconciler's DNSNames inspection refuses or detaches; a failed
+   inspection fails closed — FR-059–FR-061, SC-018.)*
 8. *(Added 2026-12-17.)* From an app container, a request with a **valid** credential to the
    gateway's data-plane port is refused at connection level and the adapter is not called
    (CIDR-NETAUTHZ; `frontendPolicies.networkAuthorization`).

@@ -273,7 +273,7 @@ Gap numbers are the ones this run was asked to close.
 | 1. Placement findings | CIDR-ROUTE (INFO), DNS-NO-MAXTTL (finding) | recorded | Front-CIDR rule must be `frontendPolicies.networkAuthorization` (route form lets apps test credentials, 403 vs 401); `config.dns.maxTtl` required (Docker DNS TTL 600 s; ≥ 90 s of 503s without it) |
 | 2. Hola tokens in the adapter | TOK-PRESENT, TOK-REJECT, TOK-STORE-DOWN, TOK-REVOKE, JWT-OK | **PASS** (5/5) | `Bearer hola_mcp_…` and `X-API-Key` accepted; ambiguous/wrong/unknown/malformed/expired/revoked → 401 with no upstream contact; revocation 14 ms on a connected client; store unreadable → 503; JWT path unchanged |
 | 3. Authentik outage | OUT-PREP, OUT-A1, OUT-A2, OUT-B1, OUT-C1, OUT-C2, OUT-D | **PASS** (7/7) | (a) gateway restarts/starts and serves in < 1 s; (b) Hola tokens 200; (c) OAuth **503** (`introspection-unavailable` warm, `jwks-unavailable` after adapter restart); (d) OAuth back 6.6 s after Authentik, no operator action |
-| 4. Owner-only secrets | SEC-LAYOUT, SEC-B, SEC-B-CONTROL, SEC-B-CROSS, SEC-B-GW-NOREAD-STORE, SEC-C, SEC-ROTATE PASS; SEC-LITERAL **FAIL (finding)**; SEC-ROOTCHOWN, ADMIN-SOCK-NONROOT INFO | **Decision 4's literal modes do not work**; layout B works | `0600` Hola-owned files are unreadable by uid 65532. Per-consumer group layout (`2750`/`0440`, `--group-add`) works for a non-root writer, each consumer reads only its own files; layout C (`chown` to consumer, `0400`) needs root. **Blocker for the owner** (spec Owner Decisions Pending 9) |
+| 4. Owner-only secrets | SEC-LAYOUT, SEC-B, SEC-B-CONTROL, SEC-B-CROSS, SEC-B-GW-NOREAD-STORE, SEC-C, SEC-ROTATE PASS; SEC-LITERAL **FAIL (finding)**; SEC-ROOTCHOWN, ADMIN-SOCK-NONROOT INFO | **Decision 4's literal modes do not work**; layout B works | `0600` Hola-owned files are unreadable by uid 65532. Per-consumer group layout (`2750`/`0440`, `--group-add`) works, each consumer reads only its own files; layout C (`chown` to consumer, `0400`) needs root. **Decided 2026-12-17: layout B** (spec Clarifications, Session 2026-12-17; C rejected) |
 | 5. Header stripping | HDR-EXACT, HDR-ROUTE-ONLY, HDR-TARGET-ONLY PASS; HDR-WILDCARD, HDR-TARGET-AUTHZ **FAIL (findings)** | exact names only | Wildcards validate and do nothing; exact 26/27-name lists strip everything; `authorization` must not be stripped on a `backendAuth` target |
 | 6. Upstream host names | HOST-DNS, HOST-GW-VALIDATE, HOST-ALIAS, HOST-CNAME, HOST-RECREATE PASS; HOST-CNAME-LONG, HOST-BARE, HOST-ALIAS-SPOOF **FAIL (findings)** | alias recommended, with guards | Alias and container name both 100/100 and survive recreate; container name breaks past 63 chars (Hola: service names > 19 chars); bare name ambiguous (ISO-4); an app alias on an earlier-sorting network captures another deployment's target 100/100 |
 
@@ -310,12 +310,12 @@ Each finding cites the gate(s) that produced it. The spec change it drives is in
 | F-A11 | RFC 8414 path-insert works only with trailing slash; `none` missing from auth methods | D3 | Owner test per real client (§7) |
 | F-A12 | A denied `tools/call` is indistinguishable from a missing tool (`-32602`) | GW7, CB1 | Audit distinguishes; clients cannot (recorded, no change) |
 | F-A13 | Hosted Anthropic clients cannot set `X-API-Key` | DK2, DK3 (desk) | Accept `Authorization: Bearer hola_mcp_…` too (owner decision 1); **this presentation was not exercised by either PoC** *(2026-12-17: exercised by the combined PoC — TOK-PRESENT, TOK-REJECT, TOK-REVOKE; real hosted clients still NOT RUN)* |
-| F-C1 *(2026-12-17)* | Decision 4's `0600`/`0700` Hola-owned files are unreadable by the gateway (uid 65532) | SEC-LITERAL, SEC-B*, SEC-C | Blocker for the owner (spec Owner Decisions Pending 9); recommended layout B in [contracts/gateway-config.md](./contracts/gateway-config.md#secret-file-layout) |
+| F-C1 *(2026-12-17)* | Decision 4's `0600`/`0700` Hola-owned files are unreadable by the gateway (uid 65532) | SEC-LITERAL, SEC-B*, SEC-C | Decided 2026-12-17: layout B ([contracts/gateway-config.md](./contracts/gateway-config.md#secret-file-layout)); spec Owner Decisions Pending 9 closed |
 | F-C2 *(2026-12-17)* | `requestHeaderModifier.remove` wildcards are accepted and ignored | HDR-WILDCARD | Exact-name lists (FR-027 amended) |
 | F-C3 *(2026-12-17)* | `backendAuth` runs before the target's header modifier; stripping `authorization` there deletes the gateway's credential | HDR-TARGET-AUTHZ | Renderer rule (FR-027 amended) |
 | F-C4 *(2026-12-17)* | Route-level CIDR `authorization` runs after `extAuthz`: apps on attached networks can test credentials | CIDR-ROUTE, CIDR-NETAUTHZ | `frontendPolicies.networkAuthorization` (FR-045, FR-051 amended) |
 | F-C5 *(2026-12-17)* | Gateway caches Docker DNS for 600 s: a recreated adapter/upstream on a new IP is unreachable for minutes | DNS-NO-MAXTTL, OUT-C2, HOST-RECREATE | `config.dns.maxTtl` (FR-051 amended) |
-| F-C6 *(2026-12-17)* | Container names over 63 chars are unresolvable; an app-declared alias can capture another deployment's host | HOST-CNAME-LONG, HOST-ALIAS-SPOOF | Host = Hola-injected `mcp-<deploymentId>` alias + reserved-name refusal + ambiguity check (FR-032, FR-045 amended) |
+| F-C6 *(2026-12-17)* | Container names over 63 chars are unresolvable; an app-declared alias can capture another deployment's host | HOST-CNAME-LONG, HOST-ALIAS-SPOOF | Host = Hola-injected `mcp-<deploymentId>` alias + reserved-name refusal + ambiguity check (FR-032, FR-045 amended); *(owner decision 2026-12-17)* addressed by endpoint IP or a verified-unique reserved name, with DNSNames inspection and `hostname:` refusal (FR-059–FR-061, SC-018) |
 | F-C7 *(2026-12-17)* | v1.8.1 documents `binds` as deprecated; `gateways`+`routes` validates and serves the same | CFG-ROUTESFORM-VALIDATE, ROUTESFORM-RUN | Render `gateways`+`routes` (FR-051 amended) |
 | Side | `?managed=` lookup returns 400 on Authentik 2025.10.4 (Hola provisioner bug) | auth README side finding | Filed as hola#730; MCP provisioning must not depend on that lookup |
 
@@ -393,6 +393,18 @@ hostnames and container names that match reserved platform names, and never rend
 resolves on more than one attached network ([contracts/attachment-row.md](./contracts/attachment-row.md#upstream-host-naming-iso-4)).
 The front-CIDR negative test now runs at connection level (CIDR-NETAUTHZ).
 
+*(Owner decision 2026-12-17: name-resolution hardening, FR-059–FR-061.)* The gateway is attached to
+many app networks; Docker's embedded DNS answers a name present on several of them from the network
+that sorts first, a container's `hostname:` is registered as a DNS name on every network it joins
+(observed on Docker Engine 29.9.3), and `<name>.<network>` qualified names can be matched by dotted
+names (HOST-ALIAS-SPOOF). So the gateway addresses an upstream target, and every platform service
+(auth adapter, hola-api, Authentik), by an address the reconciler reads from that container's own
+network endpoint and re-reads when it is recreated, or by a reserved name verified unique among all
+endpoints' DNSNames on every attached network; the reconciler inspects every endpoint's
+DNSNames/aliases before attaching and on every pass (fail closed), and compose validation refuses
+`hostname:` unless it equals the service key, `domainname:`, and dots, case-insensitively, on
+install, upgrade and rollback. Name-based guards alone were not chosen as sufficient.
+
 ### Decision 3 (owner) — Legacy isolation mode refuses MCP
 
 **Decision**: while `HOLA_APP_NETWORK_ISOLATION=legacy` (apps share `hola`; `platformTarget`
@@ -419,15 +431,20 @@ without an explicit mode (`deployment.ts:10129-10133`). Owner-only files with at
 secret Hola holds; deferred); embedding raw secrets in generated proxy config as
 `identitySecretEnv` does for Traefik (`routing.ts:468`) — rejected for MCP.
 
-**PoC note 2026-12-17 (blocker; the decision is not re-taken here).** The combined PoC measured
+**Layout decided 2026-12-17 (owner): option B**, recorded below with the PoC measurement it rests
+on. Files are `0440` in `2750` directories owned `root:<per-consumer group>`, the gateway joins its
+group via `--group-add`, writes are temp + rename. Option C stays here as a **rejected
+alternative**.
+
+**PoC note 2026-12-17.** The combined PoC measured
 the wording: `0600` files in a `0700` directory owned by Hola's uid are unreadable by the
 gateway's uid 65532 (SEC-LITERAL: `--validate-only` → `Permission denied (os error 13)`). Two
 owner-only arrangements work: **B** — per-consumer group, `2750` directories and `0440` files
 owned by Hola with the consumer's gid, gateway/adapter started with `--group-add` (works with a
 root or a non-root Hola; each consumer reads only its own files, SEC-B-CROSS); **C** — files
 `chown`ed to the consumer uid, `0400`, `0700` directory (needs a root writer; today's Hola server
-is root). B is the recommendation recorded in the contracts; the owner confirms the mode wording
-(spec Owner Decisions Pending 9). The intent — owner-only, separate from manifests, one file per
+is root) — **rejected**: it ties the design to a root Hola and gives each consumer ownership of its
+credential files. B is the layout in the contracts. The intent — owner-only, separate from manifests, one file per
 target, read-only mounts — holds.
 
 ### Decision 5 — Pin agentgateway v1.8.1 by index digest; keep Authentik 2025.10 and Traefik v3.5.6

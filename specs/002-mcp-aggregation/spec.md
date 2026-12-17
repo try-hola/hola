@@ -126,12 +126,13 @@ records what shipped, the owner's decisions, and the editorial rulings taken fro
   owner-only secret files** (`0600` files, `0700` directories, readable by Hola), separate from
   release manifests; one upstream credential file per target, mounted read-only into the gateway;
   MCP token verifiers in Hola state. Migrating other app secrets out of release manifests is a
-  later follow-up, out of scope here. (Decision 4; FR-053.)
+  later follow-up, out of scope here. (Decision 4; FR-053.) *(File modes decided 2026-12-17: layout
+  B, see Session 2026-12-17 below; the `0600`/`0700` wording above is superseded by it.)*
   *(PoC note 2026-12-17 — not a new decision: the combined PoC measured that a `0600` file owned
   by Hola's uid is **not readable** by the gateway's uid 65532 (SEC-LITERAL: `--validate-only`
   fails with `Permission denied`), so the mode wording cannot be implemented as written. Two
-  owner-only arrangements were measured to work; the choice is recorded as
-  [Owner Decisions Pending 9](#owner-decisions-pending). [poc/combined](./poc/combined/README.md).)*
+  owner-only arrangements were measured to work; the owner chose layout B on 2026-12-17 (see
+  Session 2026-12-17 below; ~~Owner Decisions Pending 9~~). [poc/combined](./poc/combined/README.md).)*
 
 ### Session 2026-12-17 (owner decisions)
 
@@ -147,6 +148,14 @@ records what shipped, the owner's decisions, and the editorial rulings taken fro
   profiles and assigns each to an Authentik group (for example `hola-mcp-<profile>`); only members
   of an assigned group get that profile's tools. No group, `hola-admins` included, maps to a
   profile implicitly. (Resolves Owner Decisions Pending 2; slice 04 provisioning defaults.)
+- Q: What file layout holds MCP credential files so the gateway can read them and nothing else
+  can? → A: **Option B, per-consumer group.** Credential files are mode `0440` in directories of
+  mode `2750`, owned `root:<per-consumer group>`; the gateway container joins that group via
+  `--group-add` (the adapter likewise for its own group). Files are written atomically (temp +
+  rename, owner and mode applied to the temp file before the rename), so hot reload never sees a
+  partially written or wrongly-moded file. The alternative of `chown`ing files to each consumer's
+  uid (`0400`/`0700`) is not chosen (research.md Decision 4). (Resolves Owner Decisions Pending 9;
+  FR-053; slice 03 mount, slice 04 writer.)
 
 **Editorial rulings from evidence (2026-12-16).** Each is recorded as decided, with its evidence
 in [research.md](./research.md) §4–§5.
@@ -162,6 +171,7 @@ in [research.md](./research.md) §4–§5.
 | Never combine `jwtAuth` and `mcpAuthentication` on one route | GW9 |
 | Deployment-unique upstream host names (same alias on two networks silently resolves to one) | ISO-4 |
 | *(Added 2026-12-17, combined PoC)* Upstream host recommendation: the Hola-injected alias `mcp-<deploymentId>` on the declared service, plus refusal of app-declared aliases/hostnames/container names that match a reserved platform name, plus a pre-render ambiguity check — an app alias on an earlier-sorting network captured another deployment's target 100/100 | HOST-ALIAS, HOST-CNAME, HOST-CNAME-LONG, HOST-BARE, HOST-ALIAS-SPOOF ([poc/combined](./poc/combined/README.md)) |
+| *(Added 2026-12-17, owner decision)* Name-resolution hardening: the gateway reaches upstream targets and platform services by an address read from the target's own endpoint (or a reserved name verified unique among all endpoints' DNSNames), never by a bare or network-qualified name an app could also register; the reconciler inspects every endpoint's DNSNames on each attached network before attaching and on every pass; compose validation refuses `hostname:` unless it equals the service key, refuses `domainname:` and dots in names, case-insensitively, on install, upgrade and rollback | HOST-ALIAS-SPOOF (FR-059–FR-061, SC-018, gate 12) |
 | *(Added 2026-12-17)* `config.dns.maxTtl` (5 s in the PoC) is mandatory: Docker DNS answers TTL 600 s and the gateway honours it, so an adapter or upstream back on a new IP is unreachable for up to 10 min | DNS-NO-MAXTTL, OUT-C2, HOST-RECREATE |
 | *(Added 2026-12-17)* Header strip: exact names only (`x-authentik-*` is accepted by validation and ignored); never `authorization` on a `backendAuth` target (it deletes the gateway's own credential); the route-level list covers the MCP fan-out | HDR-EXACT, HDR-WILDCARD, HDR-TARGET-AUTHZ, HDR-ROUTE-ONLY |
 | *(Added 2026-12-17)* The front-CIDR rule lives in `frontendPolicies.networkAuthorization` (connection level); as a route `authorization` rule it runs after `extAuthz` and lets an app test credentials (403 vs 401) | CIDR-NETAUTHZ, CIDR-ROUTE |
@@ -732,6 +742,10 @@ arbitrary substitution).
   (HOST-ALIAS-SPOOF), so Hola MUST refuse app-declared aliases, hostnames and container names
   matching reserved platform names and MUST NOT render a target whose host resolves on more than
   one attached network. [poc/combined](./poc/combined/README.md).)*
+  *(Amended 2026-12-17, owner decision: the host is not resolved by name when avoidable — Hola
+  addresses a target by the IP it reads from the target's own network endpoint, re-read when the
+  container is recreated, or by a reserved name it has verified unique among every endpoint's
+  DNSNames on every network the gateway is attached to; FR-059–FR-061.)*
 - Network and service-name injection MUST remain deterministic across restart, upgrade, rollback,
   and multiple installations of the same app.
 - *(Added 2026-12-16)* Under `HOLA_APP_NETWORK_ISOLATION=legacy` no `mcp` attachment is made and MCP
@@ -903,7 +917,7 @@ OAuth requirements:
   Hola state. Base64 is still not encryption. Moving other app secrets out of release manifests is
   a recorded follow-up (FR-053).
   *(PoC note 2026-12-17: the `0600`/`0700` Hola-owned wording is not readable by the gateway's
-  uid 65532 — see FR-053's note and Owner Decisions Pending 9.)*
+  uid 65532; superseded by the layout decided 2026-12-17 — see FR-053.)*
 - Runtime config/secret writes are atomic. Permissions are applied at creation, not repaired later.
 - Secrets are redacted from structured logs and error messages, including upstream response
   headers/bodies that might echo authorization material.
@@ -1294,6 +1308,9 @@ behaviors. Exact route grouping may follow existing conventions.
     aliases, hostnames and container names that match a reserved platform name (including every
     `mcp-<deploymentId>` host), because an app can otherwise capture another deployment's target
     (HOST-ALIAS-SPOOF).
+  - **Amended 2026-12-17 (owner decision):** the refusal set is extended and made concrete by
+    FR-059–FR-061 (hostnames, case-insensitivity, dotted names, upgrade/rollback, runtime DNSNames
+    inspection).
 - **FR-046**: While `HOLA_APP_NETWORK_ISOLATION=legacy`, MCP MUST NOT be enabled for any deployment,
   no `mcp` attachment is made, existing targets are withdrawn, and status MUST name the reason.
 - **FR-047** *(supersedes FR-019)*: The gateway MUST run `statefulMode: stateless`. Configuration-
@@ -1353,13 +1370,15 @@ behaviors. Exact route grouping may follow existing conventions.
   mounted read-only into the gateway; the adapter's introspection credential mounted read-only
   into the adapter; MCP token verifiers in Hola state; written atomically with the mode applied at
   creation; deleted when no longer desired and reconciled at start-up.
-  - **PoC note 2026-12-17 (blocker, not re-decided):** as worded this cannot work — a `0600` file
-    owned by Hola's uid is unreadable by the gateway (uid 65532): `--validate-only` fails with
-    `Permission denied` (SEC-LITERAL). Measured alternatives that keep every file unreadable to apps
-    and to the other consumer: (B) per-consumer group, directories `2750` hola:<consumer-gid>,
-    files `0440`, consumer run with `--group-add` — works for a root or non-root Hola; (C) files
-    owned by the consumer uid, `0400`, directory `0700` — needs a root writer, which today's
-    Hola server is. B is the recommendation; the choice is Owner Decisions Pending 9.
+  - **Layout decided 2026-12-17 (owner decision; supersedes the `0600`/`0700` wording above):**
+    layout B. Credential files MUST be mode `0440` in directories of mode `2750` (setgid), owned
+    `root:<per-consumer group>`; the gateway container MUST join its group via `--group-add` (the
+    adapter likewise for its own group), and each consumer MUST be unable to read the other's
+    files. Files MUST be written atomically — temp file in the same directory, owner and mode
+    applied to the temp file, then `rename` — so hot reload never sees a partially written or
+    wrongly-moded file. (The literal `0600`/`0700` Hola-owned wording is unreadable by the gateway's
+    uid 65532: SEC-LITERAL. The `chown`-to-consumer-uid alternative is not chosen; research.md
+    Decision 4.)
 - **FR-054**: A declared MCP service MUST be single-replica behind its host, or an upstream that does
   not require `Mcp-Session-Id`; the validator and documentation state it (MULTI-1).
 - **FR-055**: Each target's prefix MUST be a deterministic 8–12 character `[a-z0-9]` id derived from
@@ -1376,6 +1395,32 @@ behaviors. Exact route grouping may follow existing conventions.
   valid until `exp` (RV5).
 - **FR-058**: MCP MUST default to disabled. When enabled, the route is private unless the operator
   explicitly opts in to public exposure; authentication stays mandatory in every exposure mode.
+
+#### Added 2026-12-17 (owner decision: name-resolution hardening)
+
+The gateway is attached to many app networks. Docker's embedded DNS resolves a name that exists on
+several attached networks to whichever network sorts first; a container's `hostname:` is also
+registered as a DNS name on every network the container joins (observed on Docker Engine 29.9.3);
+and `<name>.<network>` qualified names can be matched by dotted names. Evidence:
+[HOST-ALIAS-SPOOF](./poc/combined/README.md) (research.md §3.5 gap 6).
+
+- **FR-059**: The gateway MUST NOT reach an upstream MCP target, or any platform service (the auth
+  adapter, hola-api, Authentik), by a bare or network-qualified DNS name that an app could also
+  register. Upstream targets MUST be addressed either by an address the reconciler reads from the
+  target container's own network endpoint (its IP on that deployment's network), re-read whenever
+  that container is recreated and the configuration re-rendered; or by a reserved name the
+  reconciler has verified is unique among all endpoints' DNSNames on every network the gateway is
+  attached to. Platform services MUST be addressed the same way.
+- **FR-060**: Before attaching the gateway to an app network, and on every reconcile pass, the
+  reconciler MUST read every endpoint's DNSNames and aliases on that network and MUST refuse the
+  attachment, or detach the gateway, when any name — compared case-insensitively, ignoring a
+  trailing dot — equals a platform or reserved name or another deployment's routing or target
+  name, or contains a dot. If the inspection fails, the reconciler MUST fail closed (no attachment,
+  existing attachment detached) and status MUST say why.
+- **FR-061**: App compose validation MUST refuse `hostname:` unless it equals its service key,
+  MUST refuse `domainname:`, MUST refuse dots in service keys, `container_name`, network aliases
+  and `hostname`, and MUST refuse reserved names case-insensitively. The checks MUST run on
+  install **and** on upgrade and rollback.
 
 ## Security Invariants
 
@@ -1403,6 +1448,9 @@ These are release blockers:
     accepted; no `provider: authentik` mode; no `jwtAuth` beside `mcpAuthentication` (FR-050,
     FR-051, FR-056).
 15. *(Added 2026-12-16)* No MCP on a host in `legacy` isolation mode (FR-046).
+16. *(Added 2026-12-17)* No gateway call to an upstream target or platform service by a name an app
+    could also register; no attachment to a network carrying a reserved, colliding or dotted name
+    (FR-059–FR-061).
 
 ## Failure Semantics
 
@@ -1588,6 +1636,10 @@ the feature is treated as implementation-ready:
     → **PASS** natively and via the adapter (CB1, CB2). The `Bearer hola_mcp_…` form is NOT RUN.
     *(2026-12-17: the combined PoC ran it — TOK-PRESENT, TOK-REJECT PASS, including
     `ambiguous-credentials` when both forms are sent.)*
+12. *(Added 2026-12-17.)* A target app that declares `hostname:` (or an alias or container name)
+    equal to a platform or reserved name is refused at attachment, and 100% of gateway calls reach
+    the genuine upstream. → **NOT RUN on Hola's reconciler** (PoC HOST-ALIAS-SPOOF: the unguarded
+    alias form captured 100/100 calls); owned by slice 03 (FR-059–FR-061, SC-018).
 
 *Status 2026-12-16:* the full per-gate report with expected/observed values, reproduction
 commands and evidence links is [research.md §3](./research.md#3-gate-results). Gates that remain
@@ -1663,6 +1715,12 @@ outage, negative reach on Hola's real reconciler) are owned by the slices in
 - **SC-017**: Across a target-set change, a connected client built on each supported SDK line keeps
   working without reconnecting (stateless; PoC SESS-6, ERA-5), and the negotiated protocol
   revision equals the lowest revision the upstreams share.
+- **SC-018** *(added 2026-12-17)*: With two or more app networks attached, a target app that
+  declares `hostname:`, a network alias or a `container_name` equal to a platform name, a reserved
+  name or another deployment's routing/target name (in any letter case, with or without a trailing
+  dot), or a dotted name, is refused at install, upgrade, rollback and attachment, and 100% of
+  gateway calls to every target and platform service reach the genuine upstream (gate 12,
+  FR-059–FR-061); a failed DNSNames inspection leaves no gateway attachment.
 
 ## Requirement Traceability (2026-12-16)
 
@@ -1753,6 +1811,9 @@ side finding). Owner-brief gates M01–M10 are mapped in [plan.md](./plan.md#gat
 | FR-056 | N | Authentik provisioning | 04 | #145, #730 |
 | FR-057 | N | delete tokens on access removal | 04 | #145 |
 | FR-058 | N | default disabled, private | 03/05 | #145 |
+| FR-059 | N | address/verified-unique name; no bare names | 03 | #145 |
+| FR-060 | N | DNSNames inspection, fail closed | 03 | #145 |
+| FR-061 | N | compose hostname/dot/reserved refusal | 02/03 | #145 |
 
 ### Success criteria
 
@@ -1775,6 +1836,7 @@ side finding). Owner-brief gates M01–M10 are mapped in [plan.md](./plan.md#gat
 | SC-015 | N | config rejection | 03 | #145 |
 | SC-016 | N | legacy refusal | 02 | #661 |
 | SC-017 | N | stateless/era | 03 | #145 |
+| SC-018 | N | name-resolution hardening | 03 | #145 |
 
 ### Proof-of-concept gates (spec 002 §Proof-of-Concept Gates)
 
@@ -1791,6 +1853,7 @@ side finding). Owner-brief gates M01–M10 are mapped in [plan.md](./plan.md#gat
 | 9 | A | PASS in harness; real clients NOT RUN | 04/07 | #145 |
 | 10 | A | PASS with hardening | 03 | #145 |
 | 11 | K | PASS; `Bearer hola_mcp_…` NOT RUN *(2026-12-17: PASS in the combined harness, TOK-PRESENT/TOK-REJECT)* | 04 | #145 |
+| 12 | N | NOT RUN on the reconciler (PoC HOST-ALIAS-SPOOF finding) | 03 | #145 |
 
 ### Totals
 
@@ -1800,7 +1863,7 @@ side finding). Owner-brief gates M01–M10 are mapped in [plan.md](./plan.md#gat
 | FR-001–FR-043 (43) | 15 | 26 | 2 | — |
 | SC-001–SC-011 (11) | 3 | 8 | 0 | — |
 | PoC gates 1–11 (11) | 4 | 6 | 1 | — |
-| New | — | — | — | 15 FR (FR-044–FR-058), 6 SC (SC-012–SC-017), 5 security invariants (11–15) |
+| New | — | — | — | 18 FR (FR-044–FR-061), 7 SC (SC-012–SC-018), 6 security invariants (11–16), 1 PoC gate (12) |
 
 ## Owner Decisions Pending
 
@@ -1828,15 +1891,15 @@ Recorded, not decided. None blocks slice 02 unless stated.
    may want to make).
 8. **Concurrency bound**: accept `localRateLimit` + `responseIdleTimeout` as the MVP resource bound,
    or require a concurrency cap the gateway lacks (CONC-1) before launch (slice 03/07).
-9. *(Added 2026-12-17, from the combined PoC — blocker for slice 03/04 secret handling.)*
-   **Owner-only file modes (Decision 4 wording).** Decision 4 says `0600` files and `0700`
+9. ~~*(Added 2026-12-17, from the combined PoC — blocker for slice 03/04 secret handling.)*
+   **Owner-only file modes (Decision 4 wording).**~~ *(Decided 2026-12-17: layout B, per-consumer group — `0440` files in `2750` directories owned `root:<per-consumer group>`, gateway joins via `--group-add`, atomic writes; see Clarifications, Session 2026-12-17.)* ~~Decision 4 says `0600` files and `0700`
    directories readable by Hola, mounted read-only into the gateway; measured, the gateway (uid
    65532) cannot read such files (SEC-LITERAL). Options measured to work: **B** — per-consumer
    group (`2750` directories, `0440` files, gateway/adapter run with `--group-add`), recommended
    because it also holds for a non-root Hola; **C** — files `chown`ed to each consumer's uid
    (`0400`/`0700`), needs Hola to keep running as root. The intent of the decision (owner-only,
    separate from manifests, one file per target, read-only mounts) is unaffected; only the mode
-   wording needs the owner's confirmation. Gates slice 03's mount and slice 04's writer.
+   wording needs the owner's confirmation. Gates slice 03's mount and slice 04's writer.~~
 
 Follow-ups recorded (out of scope here): migrate other app secrets out of release manifests
 (owner decision 4); hola#730 fix in the provisioner; SBOM for the pinned gateway image

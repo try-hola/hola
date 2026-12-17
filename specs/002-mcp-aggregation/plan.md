@@ -239,9 +239,9 @@ both pass (owner brief, MCP-04 row).
 3. **Secret file layout** — paths, owners, modes, mounts for upstream credentials, adapter store and
    introspection credential. PROPOSED: [contracts/gateway-config.md § Secret files](./contracts/gateway-config.md#secret-file-layout).
    *(2026-12-17: measured — Decision 4's literal `0600`/`0700` Hola-owned modes are unreadable by
-   the gateway; the contract records the measured per-consumer-group layout as the recommendation,
-   pending the owner's confirmation (spec Owner Decisions Pending 9). Blocks slices 03/04 merging,
-   not their design.)*
+   the gateway; the owner decided on 2026-12-17 for the measured per-consumer-group layout B —
+   `0440` files, `2750` directories, `root:<per-consumer group>`, `--group-add`, atomic writes — recorded in the contract
+   (spec Owner Decisions Pending 9, closed).)*
 4. **Attachment row** — the `AttachmentInput` fields and the `mcp` row's network/alias semantics,
    shared with slice 02. PROPOSED: [contracts/attachment-row.md](./contracts/attachment-row.md).
 
@@ -269,7 +269,7 @@ both pass (owner brief, MCP-04 row).
 | No native concurrency cap (CONC-1); crude streamed-call timeout (TIME-1/2) | One app can tie up the gateway | `localRateLimit`, `responseIdleTimeout`; owner decision pending 8 |
 | Multi-replica stateful upstreams break (MULTI-1) | Intermittent failures | FR-054 contract rule |
 | Default `prefixMode` renames tools; 64-char limits | Client breakage | `always`, short ids, warning (FR-055) |
-| Address-pool or alias collisions | Silent misrouting (ISO-4) | Deployment-unique host, contract test. *(2026-12-17: an app-declared alias on an earlier-sorting network captured another deployment's target 100/100 — HOST-ALIAS-SPOOF; add reserved-name refusal and a pre-render ambiguity check; recommended host `mcp-<deploymentId>`.)* |
+| Address-pool or alias collisions | Silent misrouting (ISO-4) | Deployment-unique host, contract test. *(2026-12-17: an app-declared alias on an earlier-sorting network captured another deployment's target 100/100 — HOST-ALIAS-SPOOF; add reserved-name refusal and a pre-render ambiguity check; recommended host `mcp-<deploymentId>`. Owner decision 2026-12-17: address targets and platform services by endpoint IP or a verified-unique reserved name, inspect every endpoint's DNSNames, refuse `hostname:`/dotted/reserved names — FR-059–FR-061, SC-018, gate 12.)* |
 | *(Added 2026-12-17)* Docker DNS TTL is 600 s and the gateway honours it | An adapter or upstream recreated on a new IP is unreachable for up to 10 min (DNS-NO-MAXTTL) | `config.dns.maxTtl` in the template (recovery 0.6–2.8 s measured) |
 | *(Added 2026-12-17)* Header wildcards accepted by validation but ignored; `authorization` stripped on a `backendAuth` target deletes the gateway's credential | Identity headers leak, or upstream 401 | Exact-name lists; renderer rule; contract test against Traefik's/Authentik's actual header set (HDR-*) |
 | Missing SBOM / unverified signature for the gateway image | Supply-chain record gap | Recorded; verify cosign where Sigstore is reachable (owner test 10) |
@@ -280,7 +280,7 @@ both pass (owner brief, MCP-04 row).
 |---|---|---|---|
 | M01 Pinned gateway + Authentik qualify the agreed client/protocol matrix; spec 002 revised | PoC gates 1–11; Clarifications | 01 | Partially met: infrastructure qualified (amd64, TS SDKs); real clients and arm64 NOT RUN (research.md §3.4) |
 | M02 `mcp@1`, plural schema, upgrade compatibility, opt-in consent, no widening | FR-001–004, FR-048, SC-016 | 02 | Not started |
-| M03 Real Docker: gateway reaches only declared endpoints; apps isolated from each other and from gateway admin; no host ports or shared network; app unaffected with gateway off | FR-044–046, FR-032, SC-008, SC-012 | 02 + 03 | PoC evidence only (ISO-1..6, ADMIN-2); not on Hola's reconciler. *(2026-12-17: plus combined PoC CIDR-NETAUTHZ, SOCKETS, HOST-* — two app networks, same service name; still not on Hola's reconciler)* |
+| M03 Real Docker: gateway reaches only declared endpoints; apps isolated from each other and from gateway admin; no host ports or shared network; app unaffected with gateway off; *(2026-12-17)* name-resolution hardening, spoofed `hostname:` refused and 100% of calls reach the genuine upstream | FR-044–046, FR-059–061, FR-032, SC-008, SC-012, SC-018 | 02 + 03 | PoC evidence only (ISO-1..6, ADMIN-2); not on Hola's reconciler. *(2026-12-17: plus combined PoC CIDR-NETAUTHZ, SOCKETS, HOST-* — two app networks, same service name; still not on Hola's reconciler)* |
 | M04 One stable endpoint, two native apps, namespaced tools, duplicates and multiple installs safe | FR-010–011, FR-055, SC-001, SC-002 | 03 + 06 | PoC (AGG-1) with fixtures only |
 | M05 OAuth real client PKCE + resource binding, named scoped token, revocation/expiry ≤ 10 s, deny guessed tool before upstream, no leaks | FR-020–027, FR-049, FR-050, FR-056, FR-057, SC-004, SC-009, SC-010, SC-013 | 04 | Harness PASS (E2E1/2, RV3/4, AUTHZ-1, GW6); real client NOT RUN. *(2026-12-17: plus combined PoC TOK-*, JWT-OK, OUT-* — `Bearer hola_mcp_…`, Authentik outage)* |
 | M06 Least-privilege upstream identities or disclosed exceptions; bank/graph isolation; rotation; no passthrough; redacted audit | FR-027–031, FR-038, FR-053 | 04 + 06 | PoC (UPAUTH-1/2b, SECRET-1); pilot identities open (pending 4) |

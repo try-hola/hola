@@ -144,10 +144,11 @@ Accepted as `X-API-Key: <token>` or `Authorization: Bearer <token>` (not both: r
 ### Token store
 
 Canonical record in Hola state (slice 04 fixes the table). The adapter reads a projection,
-`runtime/mcp/adapter/tokens.json` (`0600`), re-read when its mtime changes (as the PoC did), so a
+`runtime/mcp/adapter/tokens.json` (`0440`, `root:hola-mcp-auth`, layout B decided 2026-12-17), re-read when its mtime changes (as the PoC did), so a
 revocation applies on the next request (RV4: milliseconds).
-*(2026-12-17: mode per the measured layout, `0440` hola:`hola-mcp-auth` — see gateway-config.md;
-`0600` Hola-owned is unreadable by a non-root adapter uid. The combined PoC re-reads on any change
+*(2026-12-17: mode per the decided layout B, `0440` root:`hola-mcp-auth` — see gateway-config.md;
+`0600` Hola-owned is unreadable by a non-root adapter uid. Hola writes it temp + rename. The gateway
+addresses the adapter by its endpoint IP or a verified-unique reserved name, never a bare name: FR-059.) The combined PoC re-reads on any change
 of inode, mtime or size, so an atomic rename is always seen; a removed record was denied 14 ms
 after the write on a connected SDK client, TOK-REVOKE.)*
 
