@@ -23,7 +23,8 @@ accepts, any elevated grants it needs, and the oldest Hola version it runs on
   [review checklist](https://github.com/try-hola/apps/blob/main/docs/contributing/review-checklist.md).
 - **Compose rules.** Hola validates every Compose file against a policy, and checks it again
   at deploy time. It refuses host ports, host namespaces, host devices, added capabilities,
-  and `env_file`/`extends`/`volumes_from`. Image tags must be pinned. Bind mounts must be
+  `env_file`/`extends`/`volumes_from`/`use_api_socket`, and a top-level `include`. Service
+  names, `container_name`s and network aliases must be literal ASCII labels. Image tags must be pinned. Bind mounts must be
   literal paths under `${HOLA_APP_DATA}`. A `privileged` service must be declared as an
   elevated grant that the operator consents to
   ([ARCHITECTURE.md](ARCHITECTURE.md#deployment-lifecycle), [security model](security/threat-model.md)).

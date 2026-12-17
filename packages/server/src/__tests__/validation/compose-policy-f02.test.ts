@@ -171,6 +171,7 @@ configs:
     ['cgroup_parent', 'cgroup_parent: /elsewhere'],
     ['runtime', 'runtime: sysbox-runc'],
     ['volumes_from', 'volumes_from:\n      - container:hola-server'],
+    ['use_api_socket', 'use_api_socket: true'],
   ];
 
   test.each(refused)('`%s` is refused, naming the key and the service', (key, snippet) => {
@@ -188,6 +189,19 @@ configs:
     // a comment-shaped no-op rather than a privilege.
     const yaml = 'services:\n  app:\n    image: nginx:1.27\n    cap_add:\n    devices: []\n';
     expect(errors(validateComposeDocument(yaml))).toEqual([]);
+  });
+
+  test('`use_api_socket: false` requests nothing and is not refused', () => {
+    const yaml = 'services:\n  app:\n    image: nginx:1.27\n    use_api_socket: false\n';
+    expect(errors(validateComposeDocument(yaml))).toEqual([]);
+  });
+
+  test('a top-level `include` is refused: its services are never validated', () => {
+    const yaml = 'include:\n  - path: /elsewhere/compose.yml\nservices:\n  app:\n    image: nginx:1.27\n';
+    const refusal = errors(validateComposeDocument(yaml)).find((i) => i.code === 'INCLUDE_NOT_ALLOWED');
+    expect(refusal?.path).toBe('include');
+    // Only a present-but-empty `include` is a no-op.
+    expect(errorCodes(validateComposeDocument('include: []\nservices:\n  app:\n    image: nginx:1.27\n'))).toEqual([]);
   });
 
   test('`cap_drop` is a narrowing and stays allowed', () => {

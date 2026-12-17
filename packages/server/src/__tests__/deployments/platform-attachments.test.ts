@@ -6,7 +6,7 @@
 
 import { describe, test, expect } from 'bun:test';
 
-import { MockDockerService } from '../../services/core/docker';
+import { MockDockerService, endpointFromInspect } from '../../services/core/docker';
 import {
   PlatformAttachmentReconciler,
   attachIntervalMs,
@@ -272,3 +272,174 @@ describe('PlatformAttachmentReconciler', () => {
     expect(docker.containerAttachments.get('traefik')!.has('app-x')).toBe(true);
   });
 });
+
+/**
+ * The reconciler judges the names Docker itself records for every container on
+ * the app's network (hostname, aliases, DNSNames), not the compose file, so a
+ * release that predates the validator's rules is still caught at attach time
+ * and on every later pass.
+ */
+describe('PlatformAttachmentReconciler: DNS names on the app network', () => {
+  const ID = 'gitea-3f9a2c7b';
+  const NET = `app-${ID}`;
+  const routing = [{ container: 'traefik', network: NET, reason: 'routing' as const }];
+  const tgt = (foreignRoutingNames?: string[]): ReconcileTarget => ({
+    deploymentId: ID,
+    projectName: `hola-${ID}`,
+    network: NET,
+    attachments: routing,
+    ...(foreignRoutingNames ? { foreignRoutingNames } : {}),
+  });
+  const member = (over: Record<string, unknown> = {}) => ({
+    id: 'c0ffee000001aa', name: `hola-${ID}-side-1`, project: `hola-${ID}`, service: 'side', state: 'running', ...over,
+  });
+  function on(members: Array<ReturnType<typeof member>>, opts: { traefikAttached?: boolean } = {}) {
+    const docker = new MockDockerService();
+    for (const c of Object.values(containers)) docker.containerAttachments.set(c, new Set(['hola']));
+    if (opts.traefikAttached) docker.containerAttachments.get('traefik')!.add(NET);
+    docker.existingNetworks.set(NET, members);
+    return { docker, reconciler: new PlatformAttachmentReconciler(docker, containers) };
+  }
+
+  test.each(['authentik-server', 'hola-web', 'hola-api', 'authentik-postgres'])(
+    'a container whose hostname registers %s is refused, and an existing attachment is detached',
+    async (name) => {
+      const { docker, reconciler } = on([member({ hostname: name })], { traefikAttached: true });
+      const r = await reconciler.reconcileDeployment(tgt());
+      expect(r.refused).toContain(`'${name}'`);
+      expect(r.refused).toContain('named like a platform service');
+      expect(r.connected).toEqual([]);
+      expect(r.disconnected).toEqual([{ container: 'traefik', network: NET }]);
+      expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(false);
+    },
+  );
+
+  test('a platform name in DNSNames is refused in any case and with a trailing dot', async () => {
+    for (const dns of ['Authentik-Server', 'HOLA-WEB.', 'hola-contracts']) {
+      const { reconciler } = on([member({ dnsNames: [`hola-${ID}-side-1`, 'side', dns] })]);
+      expect((await reconciler.reconcileDeployment(tgt())).refused).toContain(`'${dns}'`);
+    }
+  });
+
+  test("an alias equal to another deployment's routing name is refused, whatever its shape", async () => {
+    const { reconciler } = on([member({ aliases: [`hola-${ID}-side-1`, 'side', 'Old-Install'] })]);
+    const r = await reconciler.reconcileDeployment(tgt(['old-install', 'uptime-kuma-0a1b2c3d']));
+    expect(r.refused).toContain("another deployment's routing name");
+    expect(r.connected).toEqual([]);
+  });
+
+  test('an id-shaped name that is no deployment\'s routing name does not detach an existing release', async () => {
+    // The validator refuses the shape in new releases; at runtime only real
+    // routing names count, so an older release named like `backup-20240101`
+    // keeps its route.
+    const { docker, reconciler } = on([member({ dnsNames: ['side', 'backup-20240101'] })], { traefikAttached: true });
+    const r = await reconciler.reconcileDeployment(tgt(['nextcloud-deadbeef']));
+    expect(r.refused).toBeUndefined();
+    expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(true);
+  });
+
+  test('the same name is refused once a deployment with that id exists', async () => {
+    const { reconciler } = on([member({ dnsNames: ['side', 'backup-20240101'] })]);
+    expect((await reconciler.reconcileDeployment(tgt(['backup-20240101']))).refused).toContain("another deployment's routing name");
+  });
+
+  test("the app's own routing name on its ingress container is not a refusal", async () => {
+    const { docker, reconciler } = on([member({ service: 'web', name: `hola-${ID}-web-1`, aliases: [`hola-${ID}-web-1`, 'web', ID], dnsNames: [`hola-${ID}-web-1`, 'web', ID.toUpperCase()] })]);
+    const r = await reconciler.reconcileDeployment(tgt(['other-1a2b3c4d']));
+    expect(r.refused).toBeUndefined();
+    expect(r.connected.map((a) => a.container)).toEqual(['traefik']);
+    expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(true);
+  });
+
+  test('a dotted name is refused (a qualified platform name, or an external host)', async () => {
+    for (const dns of ['authentik-server.hola', 'acme-v02.api.letsencrypt.org']) {
+      const { reconciler } = on([member({ dnsNames: ['side', dns] })]);
+      expect((await reconciler.reconcileDeployment(tgt())).refused).toContain('contains a dot');
+    }
+  });
+
+  test('a non-ASCII alias that Docker folds into a platform name is refused', async () => {
+    // Docker compares names after Go's per-code-point lowercase: U+0130 → 'i'.
+    const folded = 'authent\u0130k-server';
+    const { docker, reconciler } = on([member({ aliases: [`hola-${ID}-side-1`, 'side', folded] })], { traefikAttached: true });
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.refused).toContain('named like a platform service');
+    expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(false);
+  });
+
+  test('any other name that is not a plain ASCII label is refused', async () => {
+    for (const dns of ['caf\u00e9', 'po\u017ftgres', ' side', '${CN}']) {
+      const { reconciler } = on([member({ dnsNames: ['side', dns] })]);
+      expect((await reconciler.reconcileDeployment(tgt())).refused).toContain('not a plain ASCII DNS name');
+    }
+  });
+
+  test('a domainname is refused', async () => {
+    const { reconciler } = on([member({ hostname: 'side', domainname: 'example.test' })]);
+    expect((await reconciler.reconcileDeployment(tgt())).refused).toContain("'side.example.test'");
+  });
+
+  test('ordinary names attach', async () => {
+    const { reconciler } = on([member(), member({ id: 'c0ffee000002bb', name: `hola-${ID}-db-1`, service: 'db' })]);
+    const r = await reconciler.reconcileDeployment(tgt(['other-1a2b3c4d']));
+    expect(r.refused).toBeUndefined();
+    expect(r.connected.map((a) => a.container)).toEqual(['traefik']);
+  });
+
+  test('when the names cannot be read it fails closed: nothing attached, an existing attachment detached', async () => {
+    const { docker, reconciler } = on([member()], { traefikAttached: true });
+    docker.failEndpointInspect = true;
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.refused).toContain('could not be read');
+    expect(r.errors.join('\n')).toContain(NET);
+    expect(r.connected).toEqual([]);
+    expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(false);
+  });
+
+  test('every pass re-checks: a name that appears after attaching detaches the platform', async () => {
+    const { docker, reconciler } = on([member()]);
+    await reconciler.reconcileAll([tgt()]);
+    expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(true);
+    docker.existingNetworks.set(NET, [member({ hostname: 'authentik-server' })]);
+    const results = await reconciler.reconcileAll([tgt()]);
+    expect(results.get(ID)?.refused).toContain('authentik-server');
+    expect(docker.containerAttachments.get('traefik')!.has(NET)).toBe(false);
+  });
+});
+
+describe('endpointFromInspect', () => {
+  // Shape measured from `docker inspect` on Docker 29 (trimmed).
+  const inspected = {
+    Id: '2012e31fe7ae8dde5758f72c01ca1b3b0906cd383426eae8958902daec00003e',
+    Name: '/hola-x-web-1',
+    State: { Status: 'exited' },
+    Config: { Hostname: 'Authentik-Server', Domainname: 'example.test', Labels: { 'com.docker.compose.project': 'hola-x', 'com.docker.compose.service': 'web' } },
+    NetworkSettings: {
+      Networks: {
+        'app-x': { Aliases: ['hola-x-web-1', 'web', 'Foo.Bar'], DNSNames: ['hola-x-web-1', 'web', 'Foo.Bar', '2012e31fe7ae', 'Authentik-Server'] },
+        other: { Aliases: ['elsewhere'], DNSNames: ['elsewhere'] },
+      },
+    },
+  };
+
+  test('reads the names on the requested network only', () => {
+    expect(endpointFromInspect(inspected, 'app-x')).toEqual({
+      id: inspected.Id,
+      name: 'hola-x-web-1',
+      project: 'hola-x',
+      service: 'web',
+      state: 'exited',
+      hostname: 'Authentik-Server',
+      domainname: 'example.test',
+      aliases: ['hola-x-web-1', 'web', 'Foo.Bar'],
+      dnsNames: ['hola-x-web-1', 'web', 'Foo.Bar', '2012e31fe7ae', 'Authentik-Server'],
+    });
+  });
+
+  test('a container not on the network, or with no labels, yields empty names rather than a guess', () => {
+    const ep = endpointFromInspect({ ...inspected, Config: { Hostname: 'h' } }, 'missing');
+    expect(ep).toMatchObject({ project: '', service: '', aliases: [], dnsNames: [], hostname: 'h' });
+    expect(endpointFromInspect(null, 'app-x')).toBeUndefined();
+  });
+});
+

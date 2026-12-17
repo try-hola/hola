@@ -121,6 +121,13 @@ export function uncontainedBindMounts(
 ): UncontainedBindMount[] {
   const allowed = [opts.appRoot, ...(opts.allowedPaths ?? [])].filter((p) => p && p.startsWith('/'));
   const bad: UncontainedBindMount[] = [];
+  // `use_api_socket` (Compose 2.35+) binds the host's Docker socket at create
+  // time without a `volumes:` entry, so it never appears as a bind mount here.
+  // The platform's own socket grant (the container-logs proxy) is a `volumes:`
+  // bind, so no service the platform injects uses it.
+  for (const service of apiSocketServices(config)) {
+    bad.push({ service, source: 'Docker API socket', target: '', reason: 'is bound by use_api_socket, which hands the container control of the host' });
+  }
   for (const mount of resolvedBindMounts(config)) {
     if (!mount.source) {
       bad.push({ ...mount, reason: 'has no readable host source' });
@@ -136,6 +143,19 @@ export function uncontainedBindMounts(
     bad.push({ ...mount, reason: `resolves to '${normalizeHostPath(mount.source)}', outside the app data root` });
   }
   return bad;
+}
+
+/** Services of a resolved configuration that set `use_api_socket` to anything but false. */
+export function apiSocketServices(config: unknown): string[] {
+  const services = (config as { services?: unknown } | null)?.services;
+  if (!services || typeof services !== 'object' || Array.isArray(services)) return [];
+  const out: string[] = [];
+  for (const [service, raw] of Object.entries(services as Record<string, unknown>)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const v = (raw as { use_api_socket?: unknown }).use_api_socket;
+    if (v !== undefined && v !== null && v !== false && v !== 'false') out.push(service);
+  }
+  return out;
 }
 
 /** One human-readable line per refusal, for the error the deploy fails with. */

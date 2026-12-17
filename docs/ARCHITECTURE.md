@@ -68,7 +68,12 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   public issuer URL). A reconciler (`platform-attachments.ts`) applies that table after
   every `compose up`, at start-up and every 60 s, detaches before every `compose down`,
   and refuses to attach to a network that carries another project's container or a
-  container named like a platform service. Authentik's Postgres is only on the internal
+  container that answers there to a platform name, a dotted name or another
+  deployment's routing name (judged from the names Docker records for it on that
+  network: its name, service, `hostname`, aliases and DNS names, compared
+  case-insensitively without a trailing dot), or one that is not a plain ASCII label. A refusal detaches any platform
+  container already on that network, and so does a pass that cannot read those
+  names. Authentik's Postgres is only on the internal
   `hola-identity` network. `legacy` restores the pre-012 topology (below) on each app's
   next restart. Residual trust: Traefik itself sits on every routed app's network, and a
   contract provider reaches every `/api/contracts/` route at the network level (its token
@@ -106,7 +111,7 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
     install against the installed apps (HTTP 409, `details.code`
     `HOLA_NETWORK_NAME_COLLISION`, naming both deployments and the name),
     comparing names case-insensitively. A "name" is a service name, a
-    `container_name` or a `networks.<net>.aliases` entry. Always refused: a name
+    `container_name`, a `hostname` or a `networks.<net>.aliases` entry. Always refused: a name
     equal to another deployment's id (the alias Traefik routes by), and a
     platform-reserved name. Refused only while the app that would be harmed is
     *exposed*, otherwise logged as a warning: its ingress/provider names equal an
@@ -123,17 +128,32 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
     a service name, a `container_name` or an alias, and a package may not
     declare a network named `hola`: the compose validator rejects each, matching
     case-insensitively. (The validator checks service keys, `container_name`,
-    aliases and the network name; the collision rules above are the install check's.) The generic platform names `server` and `web` are also
+    `hostname`, aliases and the network name; the collision rules above are the install check's.) The generic platform names `server`, `web` and `contracts` are also
     on `hola`; they are not refused, and an internal sibling of that name is
-    logged at install.
-  - **Existing apps** are never refused on restart, upgrade or rollback. Their
+    logged at install. The validator also reserves every name starting with
+    `hola-` or `authentik-`, refuses a name containing a dot, refuses a name
+    with the shape of a deployment id (`<name>-<8 hex digits>`, or a UUID),
+    refuses a name that is not a literal ASCII label (a `${VAR}` reference,
+    which Compose resolves after validation, whitespace, or a non-ASCII
+    letter), allows `hostname` only when it equals the service name, and refuses
+    `domainname` (`DNS_NAME_NOT_ALLOWED`, `HOSTNAME_NOT_ALLOWED`,
+    `DOMAINNAME_NOT_ALLOWED`), and a top-level `include` (`INCLUDE_NOT_ALLOWED`),
+    whose services it would never see. A name is compared as Docker compares
+    it: lowercased one code point at a time (so U+0130 is an `i`) and without a
+    trailing dot.
+  - **Upgrade and rollback** refuse, at request time and before anything moves,
+    a release holding a platform-reserved name or another deployment's id, or
+    one breaking the validator's name rules (HTTP 409,
+    `HOLA_NETWORK_NAME_COLLISION`), in both isolation modes: a rollback target
+    may have been installed before a rule existed.
+  - **Existing apps** are never refused on restart. Their
     networks are renamed the next time they are brought up: while a container
     of an active service (no `profiles:`, or a selected profile) is still on the old
     network, or Docker cannot be asked, that one `up` runs with
     `--force-recreate`, because Compose recreates running containers on a
     rename but restarts exited one-shot init services in place on the old
     network. A collision the check would refuse for a new install is logged and
-    written to the job's log. The pre-rename `hola-<deploymentId>_*` network is
+    written to the job's log (under `enforce`, only a platform or routing name). The pre-rename `hola-<deploymentId>_*` network is
     removed after that `up` succeeds, only when no container in any state still
     references it, and on uninstall. Leftover containers (orphans of
     dropped services, services in unselected profiles, foreign containers) keep it,
@@ -150,8 +170,9 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   (`devices`, `device_cgroup_rules`), capability and group widening (`cap_add`,
   `group_add`), a widening `security_opt`, host file reads (`env_file`, a
   file-backed top-level `secrets`/`configs`), and definition smuggling
-  (`extends`, `volumes_from`, `userns_mode`, `sysctls`, `cgroup_parent`,
-  `runtime`). `privileged` is reported as a warning rather than refused: two
+  (`extends`, a top-level `include`, `volumes_from`, `userns_mode`, `sysctls`,
+  `cgroup_parent`, `runtime`), and the host's Docker API (`use_api_socket`).
+  `privileged` is reported as a warning rather than refused: two
   shipped catalog apps run Docker-in-Docker sidecars precisely because the host
   socket is forbidden them. Bind sources must be literal paths under
   `${HOLA_APP_DATA}` — no interpolation after the platform's own token, because
@@ -160,7 +181,8 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   `assertResolvedMountsContained` re-checks the configuration Compose actually
   resolved (`docker compose config`, under the same allowlisted environment
   `up` runs with) and refuses to create containers when a bind source landed
-  outside the app's own data root or the platform's own granted mounts.
+  outside the app's own data root or the platform's own granted mounts, or when a
+  service sets `use_api_socket`.
 
 ## Server services
 

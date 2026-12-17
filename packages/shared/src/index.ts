@@ -2732,7 +2732,13 @@ export type ComposeIssueCode =
   | 'FILE_SOURCE_NOT_ALLOWED'
   | 'UNKNOWN_PLATFORM_TOKEN'
   | 'RESERVED_SERVICE_NAME'
-  | 'RESERVED_NETWORK_NAME';
+  | 'RESERVED_NETWORK_NAME'
+  // DNS names an app may hold on a network a platform container joins.
+  | 'DNS_NAME_NOT_ALLOWED'
+  | 'HOSTNAME_NOT_ALLOWED'
+  | 'DOMAINNAME_NOT_ALLOWED'
+  // Top-level `include`: services from a file the validator never sees.
+  | 'INCLUDE_NOT_ALLOWED';
 
 /**
  * Stable, machine-readable codes emitted by typed app-parameter validation

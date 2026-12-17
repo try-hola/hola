@@ -33,7 +33,7 @@
 
 import type { DockerService } from './docker';
 import type { NetworkIsolationMode } from '@hola/shared';
-import { PLATFORM_HOLA_ALIASES } from '@hola/shared/compose-validate';
+import { PLATFORM_HOLA_ALIASES, isPlainDnsName, normalizeDnsName } from '@hola/shared/compose-validate';
 import { getLogger } from '../../lib/logger';
 
 export type IsolationMode = NetworkIsolationMode;
@@ -155,6 +155,13 @@ export interface ReconcileTarget {
   /** The app's default network. */
   network: string;
   attachments: DesiredAttachment[];
+  /**
+   * Every OTHER deployment's routing name (its id: Traefik's upstream host).
+   * An app container answering to one of these on its network would take that
+   * deployment's traffic from an attached Traefik. Names of the routing-name
+   * shape are refused whether listed or not; this covers ids of any shape.
+   */
+  foreignRoutingNames?: string[];
 }
 
 export interface ReconcileResult {
@@ -207,26 +214,62 @@ export class PlatformAttachmentReconciler {
   /**
    * Why attaching platform containers to `network` would be unsafe, or
    * undefined (FR-014). A container from another compose project on an app's
-   * network is something that was not supposed to be there; a container of the
-   * app itself named like a platform service would answer for that name to the
-   * attached platform container (Docker resolves the first network in lexical
-   * order, and `app-*` sorts before `hola`). Either way, attaching would let an
-   * app intercept traffic meant for the platform.
+   * network is something that was not supposed to be there. A container of the
+   * app itself answering to a name a platform container resolves would answer
+   * for it to the attached platform container (Docker resolves the first
+   * network in lexical order, and `app-*` sorts before `hola`). Either way,
+   * attaching would let an app intercept traffic meant for the platform or for
+   * another app.
+   *
+   * The names judged are the ones Docker itself records for each container on
+   * this network (`networkEndpoints`: its name, Compose service, `hostname`,
+   * endpoint aliases and `DNSNames`), not the ones its compose file declares,
+   * so a name the validator never saw is still caught. Each is compared
+   * case-insensitively without a trailing dot, as Docker's resolver compares
+   * them, and refused when it is a platform name, another deployment's routing
+   * name or has the routing-name shape, contains a dot (Docker answers a
+   * container's name qualified by its network name, and answers a dotted alias
+   * before any upstream resolver), or holds a character outside ASCII letters,
+   * digits, `-` and `_` (Docker folds some non-ASCII letters to ASCII ones when
+   * it compares names). Throws when the names cannot be read.
    */
   private async refusalReason(target: ReconcileTarget): Promise<string | undefined> {
     const platform = new Set(this.managed());
-    // Every name a platform container is reached by (lowercased: Docker's DNS is
-    // case-insensitive). A Compose SERVICE name is a DNS alias on the network
-    // too, so an app container whose service is called `authentik-server` would
-    // answer for that name as surely as one whose container is.
-    const platformNames = new Set([...platform, this.containers.contractsAlias, ...PLATFORM_HOLA_ALIASES].map((n) => n.toLowerCase()));
-    const members = await this.docker.containersOnNetwork(target.network);
+    // Every name a platform container is reached by. A Compose SERVICE name is
+    // a DNS alias on the network too, so an app container whose service is
+    // called `authentik-server` would answer for that name as surely as one
+    // whose container is.
+    const platformNames = new Set([...platform, this.containers.contractsAlias, ...PLATFORM_HOLA_ALIASES].map(normalizeDnsName));
+    const foreignRouting = new Set((target.foreignRoutingNames ?? []).map(normalizeDnsName));
+    const ownRouting = normalizeDnsName(target.deploymentId);
+    const members = await this.docker.networkEndpoints(target.network);
     for (const c of members) {
       if (platform.has(c.name) && c.project !== target.projectName) continue; // the real platform container
-      if (platformNames.has(c.name.toLowerCase())) return `container '${c.name}' of this app is named like a platform service`;
-      if (c.service && platformNames.has(c.service.toLowerCase())) return `service '${c.service}' of this app is named like a platform service`;
+      if (platformNames.has(normalizeDnsName(c.name))) return `container '${c.name}' of this app is named like a platform service`;
+      if (c.service && platformNames.has(normalizeDnsName(c.service))) return `service '${c.service}' of this app is named like a platform service`;
       if (c.project && c.project !== target.projectName) return `container '${c.name}' of another project (${c.project}) is on this app's network`;
       if (!c.project) return `container '${c.name}', not created by this app, is on this app's network`;
+      const names = [c.name, c.service, c.hostname, ...c.aliases, ...c.dnsNames];
+      if (c.domainname) names.push(`${c.hostname}.${c.domainname}`);
+      for (const raw of names) {
+        if (!raw) continue;
+        const name = normalizeDnsName(raw);
+        const why = platformNames.has(name)
+          ? 'which is named like a platform service'
+          : // Only routing names of deployments that exist. The validator refuses
+            // every id-shaped name in a new release; refusing the shape here too
+            // would silently take down an older release whose ordinary name
+            // happens to end in eight hex digits (a date, say), for no gain: a
+            // future deployment's id is random and joins this set when created.
+            name !== ownRouting && foreignRouting.has(name)
+            ? "which is reserved for another deployment's routing name"
+            : raw.includes('.')
+              ? 'which contains a dot and can stand in for a qualified or external name'
+              : !isPlainDnsName(raw)
+                ? 'which is not a plain ASCII DNS name and can fold to another name'
+                : undefined;
+        if (why) return `container '${c.name}' of this app answers to '${raw}' on ${target.network}, ${why}`;
+      }
     }
     return undefined;
   }
@@ -243,8 +286,11 @@ export class PlatformAttachmentReconciler {
     try {
       refused = await this.refusalReason(target);
     } catch (err) {
-      result.errors.push(`could not list containers on ${target.network}: ${err instanceof Error ? err.message : String(err)}`);
-      return result;
+      // Fail closed: names that could not be read are not names that are
+      // absent. Nothing is attached, and an existing attachment is removed.
+      const detail = err instanceof Error ? err.message : String(err);
+      result.errors.push(`could not read the containers on ${target.network} and the names they answer to: ${detail}`);
+      refused = `the names the containers on ${target.network} answer to could not be read, so they could not be checked`;
     }
     const desired = refused ? [] : target.attachments;
     if (refused) result.refused = refused;

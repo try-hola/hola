@@ -12,6 +12,7 @@
 
 import { describe, test, expect } from 'bun:test';
 import {
+  apiSocketServices,
   normalizeHostPath,
   resolvedBindMounts,
   uncontainedBindMounts,
@@ -135,5 +136,23 @@ describe('uncontainedBindMounts', () => {
     const bad = uncontainedBindMounts(config, { appRoot: APP_ROOT });
     expect(bad.map((m) => m.service)).toEqual(['side', 'other']);
     expect(describeUncontained(bad)).toContain('/host-etc');
+  });
+});
+
+describe('use_api_socket in the resolved configuration', () => {
+  // Compose binds the host's Docker socket at create time for this key, with
+  // no `volumes:` entry for the bind-mount check to read.
+  const config = (value: unknown) => ({ services: { app: { image: 'nginx:1.27', use_api_socket: value }, side: { image: 'nginx:1.27' } } });
+
+  test('a service that sets it is refused, whatever else it mounts', () => {
+    const bad = uncontainedBindMounts(config(true), { appRoot: APP_ROOT, allowedPaths: ['/var/run/docker.sock'] });
+    expect(bad.map((m) => m.service)).toEqual(['app']);
+    expect(describeUncontained(bad)).toContain('use_api_socket');
+  });
+
+  test('unset or false is not a refusal', () => {
+    expect(apiSocketServices(config(false))).toEqual([]);
+    expect(apiSocketServices({ services: { app: { image: 'nginx:1.27' } } })).toEqual([]);
+    expect(uncontainedBindMounts(config(false), { appRoot: APP_ROOT })).toEqual([]);
   });
 });

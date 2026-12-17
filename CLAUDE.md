@@ -57,8 +57,8 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
 - **Compose policy is enforced twice (F02).** The validator refuses
   privilege-bearing service keys (host/foreign namespaces, `devices`, `cap_add`,
   `group_add`, widening `security_opt`, `env_file`, `extends`, `volumes_from`,
-  `userns_mode`, `sysctls`, `cgroup_parent`, `runtime`, file-backed top-level
-  `secrets`/`configs`) and requires bind sources to be **literal** paths under
+  `userns_mode`, `sysctls`, `cgroup_parent`, `runtime`, `use_api_socket`,
+  file-backed top-level `secrets`/`configs`, top-level `include`) and requires bind sources to be **literal** paths under
   `${HOLA_APP_DATA}` — containment is proved against literal segments, so an
   interpolated suffix is unprovable and refused. `privileged` only WARNS: two
   shipped catalog apps (gitea, running-man) run dind sidecars. Then
@@ -94,10 +94,24 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   or another deployment's id, and for names that would take over, or be taken
   over by, an installed app's while that app is still `exposed` (legacy network,
   or a network Hola does not rename; otherwise only a warning)
-  (`HOLA_NETWORK_NAME_COLLISION`, 409); restart, promote
-  and rollback only log and write to the job log, so a running app is never
-  failed by it. The validator reserves the platform aliases (service name,
-  `container_name`, `networks.*.aliases`) and the network name `hola`.
+  (`HOLA_NETWORK_NAME_COLLISION`, 409); promote and rollback refuse (same 409,
+  at request time, both isolation modes) only a platform name, another
+  deployment's id, or a name the validator's DNS rules refuse; restart only logs
+  and writes to the job log, so a running app is never failed by it. The
+  validator reserves the platform aliases and the `hola-`/`authentik-` prefixes
+  in every DNS name a service declares (service name, `container_name`,
+  `hostname`, `networks.*.aliases`), refuses dotted and deployment-id-shaped
+  names and any name that is not a literal ASCII label (`${VAR}`, which Compose
+  resolves after validation, or a non-ASCII letter: Docker lowercases names per
+  code point, so U+0130 compares as `i`; `normalizeDnsName` folds the same way), allows `hostname` only equal to the service name, refuses
+  `domainname`, and reserves the network name `hola`. `hostname` counts as an
+  own name in `holaNetworkNames`. The attachment reconciler judges the names
+  Docker records on the app network (`DockerService.networkEndpoints`: hostname,
+  aliases, DNSNames), not the compose, and refuses (detaching) on a platform,
+  dotted or non-ASCII name, another existing deployment's routing name, or when
+  it cannot read them. It does not refuse the id SHAPE: that rule is the
+  validator's, for new releases, so an older release named like
+  `backup-20240101` is not taken off its route.
 - **Deploy lifecycle is async.** `createFromDraft`/`promote`/`rollback` enqueue a
   job; the actual `docker compose up` runs later in `RealDeploymentService.runLifecycleJob`.
   Per-deploy work (auth provisioning, env injection) belongs there, not at create time.
