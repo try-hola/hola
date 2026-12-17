@@ -1486,13 +1486,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // and `${HOLA_USER_USERNAME}`. An SSO user is themselves; the admin key is
       // attributed to the host's named admin (see installer-identity). Server-
       // supplied — we ignore any client-sent installedBy.
-      requireGrantCapability(req, [body.grants, body.elevatedConsents]);
+      requireGrantCapability(req, [body.grants, body.elevatedConsents, body.mcpConsents]);
       // Consent answers are lists of ids, never coerced: a bare string would be
       // read character by character (or substring-matched) further down.
       const grants = stringList(body.grants, 'grants');
       const elevatedConsents = stringList(body.elevatedConsents, 'elevatedConsents');
+      const mcpConsents = stringList(body.mcpConsents, 'mcpConsents');
       const installedBy = resolveInstalledBy(getPrincipal(req));
-      const payload = await services.deployments.createFromDraft({ ...body, grants, elevatedConsents, installedBy });
+      const payload = await services.deployments.createFromDraft({ ...body, grants, elevatedConsents, mcpConsents, installedBy });
       return json(payload);
     } catch (err) {
       return errorResponse(req, err);
@@ -1672,7 +1673,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const deploymentId = deploymentPromoteMatch[1];
     try {
       const body = (await req.json().catch(() => ({}))) as PromoteDeploymentRequest;
-      requireGrantCapability(req, [body.grants, body.declinedGrants, body.elevatedConsents, body.declinedElevated]);
+      requireGrantCapability(req, [body.grants, body.declinedGrants, body.elevatedConsents, body.declinedElevated, body.mcpConsents]);
       const context = getRequestContext(req);
       const services = getServices();
       const detail = await services.deployments.getDeployment(deploymentId);
@@ -1779,6 +1780,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
           declinedGrants: stringList(body.declinedGrants, 'declinedGrants'),
           elevatedConsents: stringList(body.elevatedConsents, 'elevatedConsents'),
           declinedElevated: stringList(body.declinedElevated, 'declinedElevated'),
+          mcpConsents: stringList(body.mcpConsents, 'mcpConsents'),
           principal: grantActor(req),
         });
         return json(payload);
@@ -1801,7 +1803,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const body = (await req.json().catch(() => ({}))) as AddDeploymentGrantsRequest;
       const payload: DeploymentGrantChangeResponse = await getServices().deployments.addGrants(
         deploymentGrantsMatch[1],
-        { grants: stringList(body.grants, 'grants'), elevatedConsents: stringList(body.elevatedConsents, 'elevatedConsents') },
+        {
+          grants: stringList(body.grants, 'grants'),
+          elevatedConsents: stringList(body.elevatedConsents, 'elevatedConsents'),
+          mcpConsents: stringList(body.mcpConsents, 'mcpConsents'),
+        },
         grantActor(req),
       );
       return json(payload);

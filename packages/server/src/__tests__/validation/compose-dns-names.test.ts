@@ -132,6 +132,32 @@ describe('reserved platform names', () => {
   });
 });
 
+describe('MCP aggregation names (spec 002, D02-8)', () => {
+  const names = ['hola-mcp-gateway', 'hola-mcp-auth', 'Hola-MCP-Gateway', 'HOLA-MCP-AUTH', 'hola-mcp-gateway.'];
+
+  test('are in the explicit reserved list the reconciler reads', () => {
+    expect(PLATFORM_HOLA_ALIASES).toContain('hola-mcp-gateway');
+    expect(PLATFORM_HOLA_ALIASES).toContain('hola-mcp-auth');
+  });
+
+  test.each(names)('%s is refused as a hostname', (name) => {
+    expect(errorCodes(withHostname(name))).toContain('HOSTNAME_NOT_ALLOWED');
+  });
+
+  test.each(names)('%s is refused as a network alias', (name) => {
+    expect(errorCodes(withAlias(name)).length).toBeGreaterThan(0);
+  });
+
+  test.each(names)('%s is refused as a container_name and as a service key', (name) => {
+    expect(errorCodes(withContainerName(name)).length).toBeGreaterThan(0);
+    expect(errorCodes(withKey(name)).length).toBeGreaterThan(0);
+  });
+
+  test.each(['hola-mcp-gateway', 'hola-mcp-auth', 'HOLA-MCP-GATEWAY.'])('appDnsNameProblem(%s) is reserved', (name) => {
+    expect(appDnsNameProblem(name)).toBe('reserved');
+  });
+});
+
 describe('names Docker or Compose would answer differently from how they are written', () => {
   // Docker lowercases a name one code point at a time (Go's strings.ToLower),
   // which folds U+0130 to an ASCII 'i'; a full Unicode lowercase does not.

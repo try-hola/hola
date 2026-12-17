@@ -49,7 +49,8 @@
  * label keys applied to every app container.
  */
 
-import type { AppBackupConfig, AppBackupDeclaration, AppBackupHook, AppBackupParticipation, AppRestoreDeclaration, BackupCoverageState, ContractCoverage, RestoreCoverage, RestoreCoverageState } from './index';
+import { appDnsNameProblem } from './compose-validate';
+import type { AppBackupConfig, AppBackupDeclaration, AppBackupHook, AppBackupParticipation, AppMcpEndpoint, AppRestoreDeclaration, BackupCoverageState, ContractCoverage, RestoreCoverage, RestoreCoverageState } from './index';
 
 /**
  * How a contract's two sides actually exchange (ADR 0004 §5).
@@ -214,6 +215,15 @@ export const CONTRACTS: readonly ContractDefinition[] = [
     },
     summary: 'A held capture delivered into the staging root the platform nominates for a restoring install.',
   },
+  {
+    id: 'mcp',
+    version: 1,
+    shape: 'provisioned',
+    providerKind: 'platform',
+    participation: 'declared',
+    acceptorBlock: 'mcp',
+    summary: 'Aggregate application MCP tools behind one authenticated endpoint.',
+  },
 ] as const;
 
 /**
@@ -240,6 +250,13 @@ export const RESTORE_CONTRACT_REF = 'restore@1';
  * label rather than a branch.
  */
 export const CONTAINER_LOGS_CONTRACT_REF = 'container-logs@1';
+
+/**
+ * The MCP aggregation contract's canonical ref (spec 002, slice 02). A label
+ * for callers that name it (the agreement check, a test); the server keys on
+ * the table's `acceptorBlock` and `providerKind`, never on this string.
+ */
+export const MCP_CONTRACT_REF = 'mcp@1';
 
 /** Canonical ref for a definition (`backup@1`). */
 export function formatContractRef(def: ContractDefinition): string {
@@ -438,6 +455,134 @@ export function backupParticipations(value: unknown): AppBackupParticipation[] {
   }
 
   return [];
+}
+
+// ---------------------------------------------------------------------------
+// MCP aggregation: the plural `mcp` block (spec 002, slice 02; D02-1, D02-6)
+// ---------------------------------------------------------------------------
+
+/**
+ * The grammar of every `mcp` field. These regexes are the SOURCE of the
+ * try-hola/apps `schemas/manifest.schema.json` patterns: the manifest
+ * agreement check compares `.source` verbatim, so edit both repositories
+ * together.
+ */
+export const MCP_ID_PATTERN = /^[a-z0-9]{1,16}$/;
+export const MCP_SERVICE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/;
+/**
+ * Canonical by construction: no `%` (so no encoded traversal or ambiguous
+ * escaping), no empty, `.` or `..` segment, and none of `:` `@` `?` `#` `\`,
+ * whitespace or control characters. `{name}` is a whole-segment placeholder.
+ */
+export const MCP_PATH_PATTERN = /^\/$|^(?:\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}|\{[a-z][a-z0-9]{0,15}\}))+\/?$/;
+export const MCP_PATH_MAX_LENGTH = 256;
+export const MCP_PARAM_NAME_PATTERN = /^[a-z][a-z0-9]{0,15}$/;
+/** The value a path placeholder may take once resolved from the app's env. */
+export const MCP_PARAM_VALUE_PATTERN = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$/;
+/** An env key named by `auth.secretEnv` or `params.<name>.env`. */
+export const MCP_ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+export const MCP_MAX_ENDPOINTS = 8;
+export const MCP_MAX_PARAMS = 2;
+
+const MCP_PLACEHOLDER_RE = /\{([a-z][a-z0-9]{0,15})\}/g;
+
+/** The `{name}` placeholders of a path, in order of appearance. */
+export function mcpPathPlaceholders(path: string): string[] {
+  return Array.from(path.matchAll(MCP_PLACEHOLDER_RE), (m) => m[1]);
+}
+
+function onlyKeys(rec: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Object.keys(rec).every((k) => allowed.includes(k));
+}
+
+/** The outcome of checking one raw `mcp` entry: the typed endpoint, or the first rule it breaks. */
+export type McpEndpointCheck = { ok: true; endpoint: AppMcpEndpoint } | { ok: false; reason: string };
+
+/**
+ * Check one raw entry of the `mcp` block against the shape rules (everything
+ * that needs no compose or env: the cross-checks against `defaultEnv` live in
+ * the server's coercer). Pure; a returned `reason` is for the publish-time
+ * warning, never for an API payload.
+ */
+export function checkMcpEndpoint(raw: unknown): McpEndpointCheck {
+  if (!isRecord(raw)) return { ok: false, reason: 'not an object' };
+  if (!onlyKeys(raw, ['id', 'transport', 'service', 'port', 'path', 'params', 'auth'])) return { ok: false, reason: 'unknown key' };
+  const { id, transport, service, port, path, params, auth } = raw;
+  if (typeof id !== 'string' || !MCP_ID_PATTERN.test(id)) return { ok: false, reason: 'invalid id' };
+  if (transport !== 'streamable-http') return { ok: false, reason: 'invalid transport' };
+  if (typeof service !== 'string' || !MCP_SERVICE_PATTERN.test(service) || appDnsNameProblem(service) !== undefined) {
+    return { ok: false, reason: 'invalid service' };
+  }
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, reason: 'invalid port' };
+  if (typeof path !== 'string' || path.length > MCP_PATH_MAX_LENGTH || !MCP_PATH_PATTERN.test(path)) return { ok: false, reason: 'invalid path' };
+
+  const placeholders = mcpPathPlaceholders(path);
+  let endpointParams: Record<string, { env: string }> | undefined;
+  if (params !== undefined) {
+    if (!isRecord(params)) return { ok: false, reason: 'invalid params' };
+    const names = Object.keys(params);
+    if (names.length > MCP_MAX_PARAMS) return { ok: false, reason: 'too many params' };
+    endpointParams = {};
+    for (const name of names) {
+      const p = params[name];
+      if (!MCP_PARAM_NAME_PATTERN.test(name) || !isRecord(p) || !onlyKeys(p, ['env'])) return { ok: false, reason: 'invalid param' };
+      if (typeof p.env !== 'string' || !MCP_ENV_KEY_PATTERN.test(p.env)) return { ok: false, reason: 'invalid param env' };
+      endpointParams[name] = { env: p.env };
+    }
+  }
+  if (placeholders.length > MCP_MAX_PARAMS) return { ok: false, reason: 'too many placeholders' };
+  const paramNames = Object.keys(endpointParams ?? {});
+  const placeholderSet = new Set(placeholders);
+  if (paramNames.length !== placeholderSet.size || !paramNames.every((n) => placeholderSet.has(n))) {
+    return { ok: false, reason: 'placeholders and params differ' };
+  }
+
+  if (!isRecord(auth)) return { ok: false, reason: 'invalid auth' };
+  let endpointAuth: AppMcpEndpoint['auth'];
+  if (auth.mode === 'none') {
+    if (!onlyKeys(auth, ['mode'])) return { ok: false, reason: 'invalid auth' };
+    endpointAuth = { mode: 'none' };
+  } else if (auth.mode === 'bearer') {
+    if (!onlyKeys(auth, ['mode', 'secretEnv'])) return { ok: false, reason: 'invalid auth' };
+    if (typeof auth.secretEnv !== 'string' || !MCP_ENV_KEY_PATTERN.test(auth.secretEnv)) return { ok: false, reason: 'invalid secretEnv' };
+    endpointAuth = { mode: 'bearer', secretEnv: auth.secretEnv };
+  } else {
+    return { ok: false, reason: 'invalid auth mode' };
+  }
+
+  // Keys in the manifest's own order (id … path, params, auth): the agreement
+  // check compares serialized forms.
+  const endpoint: AppMcpEndpoint = {
+    id,
+    transport: 'streamable-http',
+    service,
+    port,
+    path,
+    ...(endpointParams && paramNames.length > 0 ? { params: endpointParams } : {}),
+    auth: endpointAuth,
+  };
+  return { ok: true, endpoint };
+}
+
+/**
+ * The one reader of the `mcp` block. Plural only (D02-1): anything but an
+ * array — the singular object included — yields nothing, as does a block of
+ * more than {@link MCP_MAX_ENDPOINTS} entries. Well-formed entries are kept in
+ * declaration order, a duplicate `id` dropped (first wins). Pure and
+ * warning-less like `backupParticipations`: it runs on every stored manifest,
+ * while `coerceManifestMcp` (server) is where an author gets one warning per drop.
+ */
+export function mcpEndpoints(block: unknown): AppMcpEndpoint[] {
+  if (!Array.isArray(block) || block.length > MCP_MAX_ENDPOINTS) return [];
+  const out: AppMcpEndpoint[] = [];
+  const seen = new Set<string>();
+  for (const raw of block) {
+    const checked = checkMcpEndpoint(raw);
+    if (!checked.ok || seen.has(checked.endpoint.id)) continue;
+    seen.add(checked.endpoint.id);
+    out.push(checked.endpoint);
+  }
+  return out;
 }
 
 /** Re-exported so a caller can accept either the config or declaration type without importing both. */

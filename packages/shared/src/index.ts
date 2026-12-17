@@ -410,6 +410,85 @@ export type AppRestoreDeclaration = {
   requiresEnv?: boolean;
 };
 
+// ------------------------------------------------------
+// MCP aggregation (spec 002, slice 02): the `mcp@1` contract's vocabulary
+// ------------------------------------------------------
+
+/** How an endpoint's upstream credential is presented (`none` or one bearer secret, by key name). */
+export type AppMcpAuth = { mode: 'none' } | { mode: 'bearer'; secretEnv: string };
+
+/**
+ * One entry of a bundle manifest's plural `mcp` block: an internal MCP endpoint
+ * the app offers to the platform's aggregate endpoint. Declaring it exposes
+ * nothing; the operator enables MCP per deployment and consents per endpoint.
+ * Read through `mcpEndpoints()` (`@hola/shared/contracts`), the only reader.
+ */
+export type AppMcpEndpoint = {
+  id: string;
+  transport: 'streamable-http';
+  service: string;
+  port: number;
+  /** Canonical path, possibly with `{name}` whole-segment placeholders bound by `params`. */
+  path: string;
+  params?: Record<string, { env: string }>;
+  auth: AppMcpAuth;
+};
+
+/** Why a declared endpoint cannot be consented to (decided at finalize, never at install). */
+export type McpInvalidReason =
+  | 'service-missing'
+  | 'multi-replica'
+  | 'network-mode'
+  | 'not-on-default-network'
+  | 'secret-not-declared'
+  | 'secret-empty'
+  | 'param-not-declared'
+  | 'param-value-invalid';
+
+/** Finalize-time result for one endpoint; `path` is concrete (placeholders substituted). */
+export type McpEndpointResolution =
+  | { status: 'ok'; path: string }
+  | { status: 'invalid'; reason: McpInvalidReason };
+
+/** What a consent freezes. Names and numbers only: `secretEnv` is a key, never a value. */
+export type McpSnapshot = {
+  service: string;
+  port: number;
+  path: string;
+  authMode: 'none' | 'bearer';
+  secretEnv?: string;
+};
+
+/** One per-endpoint consent held on a deployment record. */
+export type McpEndpointConsent = {
+  endpointId: string;
+  releaseId: string;
+  /** `[a-z2-7]{10,12}`, persisted at first consent so it never changes. */
+  targetId: string;
+  snapshot: McpSnapshot;
+  consentedAt: string;
+  consentedBy?: string;
+};
+
+/** Why a consented endpoint is blocked by a platform condition. */
+export type McpDeniedReason = 'legacy-isolation' | 'provider-disabled' | 'attachment-refused' | 'not-running' | 'multi-replica';
+
+/** Per-endpoint participation, computed and never stored (`active`/`degraded` come from slice 03). */
+export type McpParticipationState = {
+  endpointId: string;
+  state: 'declared' | 'invalid' | 'pending-consent' | 'consented' | 'active' | 'degraded' | 'denied';
+  /** Present for `invalid` (an {@link McpInvalidReason}) and `denied` (a {@link McpDeniedReason}). */
+  reason?: McpInvalidReason | McpDeniedReason;
+  /** Operator-facing detail for a `denied: attachment-refused` (never a secret). */
+  detail?: string;
+};
+
+/** The rollup's provider state for `mcp@1` (`healthy`/`degraded` come from slice 03). */
+export type McpProviderState = {
+  state: 'available' | 'enabled' | 'healthy' | 'degraded' | 'denied';
+  reason?: 'legacy-isolation';
+};
+
 /** The operator's restore decision at draft creation. Created once, consumed once. */
 export type RestoreChoice = {
   /**
@@ -1031,7 +1110,12 @@ export type SystemStatus = {
 export type NetworkIsolationMode = 'enforce' | 'legacy';
 
 /** Grant changes on a running deployment (spec 012). */
-export type AddDeploymentGrantsRequest = { grants?: string[]; elevatedConsents?: string[] };
+export type AddDeploymentGrantsRequest = {
+  grants?: string[];
+  elevatedConsents?: string[];
+  /** Endpoint ids (`mcp[].id`) to enable MCP aggregation for and consent to (spec 002, slice 02). */
+  mcpConsents?: string[];
+};
 export type DeploymentGrantChangeResponse = { deploymentId: string; jobId?: string };
 
 /** One browser session, as listed to an administrator (spec 012). Never carries the session secret. */
@@ -1580,6 +1664,11 @@ export type GetCatalogAppVersionDetailResponse = {
   // reported as "not covered" rather than assumed fine.
   provides?: string[];
   accepts?: string[];
+  // The plural `mcp` block (spec 002, slice 02): internal MCP endpoints the app
+  // offers to the platform's aggregate endpoint (`mcp@1`), coerced at catalog
+  // time. Declaring exposes nothing; the operator enables MCP per deployment and
+  // consents per endpoint. Absent when the bundle declares none.
+  mcp?: AppMcpEndpoint[];
   // Whether the app may be installed more than once, declared in its bundle
   // manifest (#246). Absent/false ⇒ singleton (the default): the server rejects a
   // second install unless the operator opts in per-install. `true` (e.g. a browser
@@ -1913,7 +2002,7 @@ export type GrantHistoryEntry = {
 /** One grant in an upgrade's delta (spec 012 FR-030). */
 export type GrantRef = {
   id: string;
-  kind: 'contract' | 'elevated' | 'legacy';
+  kind: 'contract' | 'elevated' | 'legacy' | 'mcp';
   /** What holding it means for the host or the other apps. */
   impact: string;
   privileges?: string[];
@@ -2017,6 +2106,12 @@ export type Draft = {
   // bundle manifest and carried through finalize (read-only; not user-editable)
   // so the restore sequence can apply discards/hooks without re-reading the bundle.
   restore?: AppRestoreDeclaration[];
+  // The bundle's `mcp` block (spec 002, slice 02), seeded from the manifest and
+  // carried through finalize (read-only; never in an update request).
+  mcp?: AppMcpEndpoint[];
+  // Finalize-time verdict per endpoint id (`ok` with the concrete path, or
+  // `invalid` with a reason); computed server-side, read-only.
+  mcpResolution?: Record<string, McpEndpointResolution>;
   // Optional Compose profiles the app declares (#162), seeded from the bundle
   // manifest so the install wizard can render a checkbox per profile. The
   // selected keys are sent on create; the declared list itself is read-only.
@@ -2180,6 +2275,10 @@ export type DeploymentDetail = {
   contracts?: DeploymentContracts;
   /** Append-only grant consent history (spec 012, FR-035); absent when empty. */
   grantHistory?: GrantHistoryEntry[];
+  /** MCP aggregation is enabled for this deployment (spec 002, slice 02); absent = disabled. */
+  mcpEnabled?: true;
+  /** Per-endpoint MCP consents (names and numbers only, never a secret value); absent = none. */
+  mcpConsents?: McpEndpointConsent[];
   /**
    * App network isolation in force (spec 012, FR-010). Host-wide, never per
    * app; carried on the detail so it can say when isolation is off (`legacy`).
@@ -3129,6 +3228,16 @@ export type DeploymentContracts = {
   /** Contracts this app opts in to being a subject of. */
   accepts?: string[];
   /**
+   * `mcp@1` (spec 002, slice 02): the active release's declared endpoints, their
+   * finalize-time resolution and each endpoint's computed participation. Present
+   * only when the release declares at least one endpoint.
+   */
+  mcp?: {
+    endpoints: AppMcpEndpoint[];
+    resolution: Record<string, McpEndpointResolution>;
+    participation: McpParticipationState[];
+  };
+  /**
    * Accepted contracts whose typed block is filled in (`backup` → pre/post hooks).
    * The difference between "covered by quiescing" and "covered as-is": an app that
    * accepts and declares no hook is safe to copy exactly as it sits, which is a
@@ -3197,6 +3306,8 @@ export type ContractParticipant = {
   coverage?: ContractCoverage;
   /** Acceptors of `restore@1`: the restore-coverage judgement (spec 008). */
   restoreCoverage?: RestoreCoverage;
+  /** Acceptors of `mcp@1`: each declared endpoint's participation state and why (spec 002). */
+  mcp?: McpParticipationState[];
 };
 
 /**
@@ -3227,6 +3338,11 @@ export type ContractRollup = {
    * `providerKind` tells a client so it can say so rather than render "none".
    */
   providers: ContractParticipant[];
+  /**
+   * The platform provider's state for a contract the platform itself provides
+   * (`mcp@1`, spec 002): why it is or is not participating on this host.
+   */
+  platformProvider?: McpProviderState;
   acceptors: ContractParticipant[];
   /** Installs filling neither role. Always empty for an `implicit` contract. */
   unaffiliated: ContractParticipant[];
@@ -3306,6 +3422,11 @@ export type CreateDeploymentFromDraftRequest = {
   // refused (`ELEVATED_CONSENT_REQUIRED`). Client-supplied — the wizard's
   // consent rows, the CLI's `--accept-elevated`.
   elevatedConsents?: string[];
+  // MCP endpoint ids (`mcp[].id`) to enable aggregation for and consent to
+  // (spec 002, slice 02). Each must be declared by the release and `ok` at
+  // finalize, and isolation must be `enforce`; otherwise the install is refused
+  // before anything is staged. Absent: MCP stays off. Client-supplied.
+  mcpConsents?: string[];
 };
 
 export type CreateDeploymentFromDraftResponse = {
@@ -3343,6 +3464,12 @@ export type PromoteDeploymentRequest = {
   declinedGrants?: string[];
   elevatedConsents?: string[];
   declinedElevated?: string[];
+  /**
+   * MCP endpoint ids the upgrade adds (new, or changed since consent) that the
+   * operator consents to (spec 002, slice 02). Unanswered ones stay
+   * `pending-consent` and never block the upgrade.
+   */
+  mcpConsents?: string[];
   /**
    * Force a pre-upgrade app-data snapshot even when the target doesn't declare
    * `upgrade.preUpgradeBackup: "required"` (which always snapshots).

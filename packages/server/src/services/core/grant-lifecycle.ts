@@ -11,24 +11,33 @@
  * service applies the result.
  */
 
-import { providerGrantsFor, grantKindsFor, type ProviderGrantKind } from '@hola/shared/contracts';
+import { MCP_CONTRACT_REF, MCP_ID_PATTERN, mcpEndpoints, providerGrantsFor, grantKindsFor, type ProviderGrantKind } from '@hola/shared/contracts';
 import {
   ELEVATED_IMPACT,
   elevatedGrantId,
   type AppSecurityConfig,
+  type AppMcpEndpoint,
   type ElevatedGrantRecord,
   type ElevatedPermissionType,
   type GrantDelta,
   type GrantHistoryEntry,
   type GrantRef,
   type LegacyElevatedGrants,
+  type McpEndpointConsent,
+  type McpEndpointResolution,
+  type McpSnapshot,
 } from '@hola/shared';
 
 import { declaredElevatedGrants } from './elevated-grants';
+import { mcpSnapshot, sameMcpSnapshot } from './manifest-mcp';
 
 /** The id the legacy `consumes: apps-data` access is listed under in a delta and in history. */
 export const LEGACY_APPS_DATA_GRANT = 'legacy:apps-data';
 const BACKUP_REF = 'backup@1';
+
+/** MCP aggregation (spec 002, slice 02): the grant id of one endpoint's consent, and of the whole-feature disable. */
+export const mcpGrantId = (endpointId: string): string => `mcp:${endpointId}`;
+export const MCP_ALL_GRANTS = 'mcp:*';
 
 /** What the deployment holds today. */
 export interface HeldGrants {
@@ -36,6 +45,8 @@ export interface HeldGrants {
   legacyGrantedPrivileges?: string[];
   grantedElevated?: ElevatedGrantRecord[];
   legacyElevated?: LegacyElevatedGrants;
+  mcpEnabled?: true;
+  mcpConsents?: McpEndpointConsent[];
 }
 
 /** What the target release declares. */
@@ -43,6 +54,38 @@ export interface TargetDeclaration {
   provides?: string[];
   security?: AppSecurityConfig;
   ingressService: string;
+  /** Contracts the release accepts; `mcp@1` is required for its `mcp` block to count (both halves). */
+  accepts?: string[];
+  /** The release's `mcp` block, read through `mcpEndpoints()`. */
+  mcp?: unknown;
+  /** The release's finalize-time resolution; an endpoint without an `ok` entry is never consentable. */
+  mcpResolution?: Record<string, McpEndpointResolution>;
+}
+
+/** An endpoint the target release declares AND finalize resolved `ok`: the only kind consent can answer. */
+export interface ConsentableMcpEndpoint {
+  endpoint: AppMcpEndpoint;
+  snapshot: McpSnapshot;
+}
+
+export function consentableMcpEndpoints(target: Pick<TargetDeclaration, 'accepts' | 'mcp' | 'mcpResolution'>): ConsentableMcpEndpoint[] {
+  if (!target.accepts?.includes(MCP_CONTRACT_REF)) return [];
+  const out: ConsentableMcpEndpoint[] = [];
+  for (const endpoint of mcpEndpoints(target.mcp)) {
+    const snapshot = mcpSnapshot(endpoint, target.mcpResolution?.[endpoint.id]);
+    if (snapshot) out.push({ endpoint, snapshot });
+  }
+  return out;
+}
+
+function mcpRef(c: ConsentableMcpEndpoint): GrantRef {
+  const { service, port, path, authMode } = c.snapshot;
+  return {
+    id: mcpGrantId(c.endpoint.id),
+    kind: 'mcp',
+    impact: `Lets the MCP gateway reach service '${service}' on port ${port}, path '${path}', over this app's own network (auth: ${authMode}).`,
+    privileges: [authMode],
+  };
 }
 
 function contractRef(ref: string, risk: string): GrantRef {
@@ -67,6 +110,28 @@ export function computeGrantDelta(held: HeldGrants, target: TargetDeclaration): 
   const targetRefs = new Set(targetContracts.map((g) => g.ref));
   for (const ref of heldContracts) {
     if (!targetRefs.has(ref)) delta.removed.push({ id: ref, kind: 'contract', impact: 'Provider role no longer declared.', privileges: grantKindsFor([ref]) });
+  }
+
+  // MCP aggregation (spec 002, D02-3): only a deployment that enabled MCP is
+  // asked about new endpoints, but a held consent is judged either way. Any
+  // snapshot difference is a widening: the old consent is dropped and the
+  // endpoint is asked again. An endpoint that is gone or no longer valid drops.
+  const consentable = new Map(consentableMcpEndpoints(target).map((c) => [c.endpoint.id, c]));
+  const heldMcp = new Map((held.mcpConsents ?? []).map((c) => [c.endpointId, c]));
+  for (const c of consentable.values()) {
+    const prior = heldMcp.get(c.endpoint.id);
+    if (prior && sameMcpSnapshot(prior.snapshot, c.snapshot)) delta.carried.push(mcpRef(c));
+    else if (held.mcpEnabled) delta.added.push(mcpRef(c));
+  }
+  for (const prior of heldMcp.values()) {
+    const now = consentable.get(prior.endpointId);
+    if (now && sameMcpSnapshot(prior.snapshot, now.snapshot)) continue;
+    delta.removed.push({
+      id: mcpGrantId(prior.endpointId),
+      kind: 'mcp',
+      impact: now ? 'The endpoint changed; the earlier consent no longer applies.' : 'The endpoint is no longer declared or is no longer valid.',
+      privileges: [prior.snapshot.authMode],
+    });
   }
 
   // The legacy self-declared data access (F06): never carried. The backup
@@ -104,9 +169,15 @@ export interface UpgradeAnswers {
   declinedGrants?: string[];
   elevatedConsents?: string[];
   declinedElevated?: string[];
+  /** MCP endpoint ids (not grant ids) the upgrade's `added` MCP refs are answered with. */
+  mcpConsents?: string[];
 }
 
-/** Added grants the request neither consented to nor declined. */
+/**
+ * Added grants the request neither consented to nor declined. MCP refs are
+ * never counted: an unanswered MCP endpoint stays `pending-consent` and does
+ * not block the upgrade (it grants nothing until answered).
+ */
 export function unansweredAdded(delta: GrantDelta, answers: UpgradeAnswers): GrantRef[] {
   const answered = new Set([
     ...(answers.grants ?? []),
@@ -114,15 +185,16 @@ export function unansweredAdded(delta: GrantDelta, answers: UpgradeAnswers): Gra
     ...(answers.elevatedConsents ?? []),
     ...(answers.declinedElevated ?? []),
   ]);
-  return delta.added.filter((g) => !answered.has(g.id));
+  return delta.added.filter((g) => g.kind !== 'mcp' && !answered.has(g.id));
 }
 
 /** Answers that name a grant the delta does not add (refused: consent answers a declaration). */
 export function unknownAnswers(delta: GrantDelta, answers: UpgradeAnswers): string[] {
   const added = new Set(delta.added.map((g) => g.id));
-  return [...(answers.grants ?? []), ...(answers.declinedGrants ?? []), ...(answers.elevatedConsents ?? []), ...(answers.declinedElevated ?? [])].filter(
-    (id) => !added.has(id),
-  );
+  return [
+    ...[...(answers.grants ?? []), ...(answers.declinedGrants ?? []), ...(answers.elevatedConsents ?? []), ...(answers.declinedElevated ?? [])],
+    ...(answers.mcpConsents ?? []).map(mcpGrantId),
+  ].filter((id) => !added.has(id));
 }
 
 export interface AppliedUpgradeGrants {
@@ -130,7 +202,19 @@ export interface AppliedUpgradeGrants {
   grantedElevated: ElevatedGrantRecord[];
   /** Whether the legacy apps-data stamp survives (never: it is replaced or removed). */
   keepLegacyAppsData: false;
+  /** MCP stays enabled across an upgrade once enabled; consents follow the delta. */
+  mcpEnabled: boolean;
+  mcpConsents: McpEndpointConsent[];
   history: GrantHistoryEntry[];
+}
+
+/** The two things apply needs that are not in the delta: when and by whom, and a host-unique target id. */
+export interface ApplyMeta {
+  at: string;
+  principal?: string;
+  releaseId: string;
+  /** Allocates a host-unique target id for a first consent (D02-11); a re-consent of the same endpoint reuses its id. */
+  allocateMcpTargetId?: (endpointId: string) => string;
 }
 
 /**
@@ -144,9 +228,10 @@ export function applyUpgradeGrants(
   target: TargetDeclaration,
   delta: GrantDelta,
   answers: UpgradeAnswers,
-  meta: { at: string; principal?: string; releaseId: string },
+  meta: ApplyMeta,
 ): AppliedUpgradeGrants {
   const yes = new Set([...(answers.grants ?? []), ...(answers.elevatedConsents ?? [])]);
+  const yesMcp = new Set(answers.mcpConsents ?? []);
   const declined = new Set([...(answers.declinedGrants ?? []), ...(answers.declinedElevated ?? [])]);
   const history: GrantHistoryEntry[] = [];
   const entry = (action: GrantHistoryEntry['action'], g: GrantRef): GrantHistoryEntry => ({
@@ -158,16 +243,41 @@ export function applyUpgradeGrants(
     releaseId: meta.releaseId,
   });
 
+  const consentable = new Map(consentableMcpEndpoints(target).map((c) => [c.endpoint.id, c]));
+  const priorMcp = new Map((held.mcpConsents ?? []).map((c) => [c.endpointId, c]));
+  const mcpConsents: McpEndpointConsent[] = [];
+
   const grantedContracts: string[] = [];
   const carriedElevated = new Set<string>();
   for (const g of delta.carried) {
     history.push(entry('carried', g));
     if (g.kind === 'contract') grantedContracts.push(g.id);
-    else carriedElevated.add(g.id);
+    else if (g.kind === 'mcp') {
+      const prior = priorMcp.get(g.id.slice('mcp:'.length));
+      if (prior) mcpConsents.push({ ...prior, releaseId: meta.releaseId });
+    } else carriedElevated.add(g.id);
   }
   const newlyElevated = new Set<string>();
+  // A changed MCP endpoint is both removed (the old consent) and added (asked again) under one
+  // id: record the drop first, so the history's last word on that id is the answer it got.
+  for (const g of delta.removed) if (g.kind === 'mcp') history.push(entry('dropped', g));
   for (const g of delta.added) {
-    if (yes.has(g.id)) {
+    if (g.kind === 'mcp') {
+      const endpointId = g.id.slice('mcp:'.length);
+      const target = consentable.get(endpointId);
+      if (!yesMcp.has(endpointId) || !target) continue; // unanswered: stays pending-consent
+      history.push(entry('consented', g));
+      const targetId = priorMcp.get(endpointId)?.targetId ?? meta.allocateMcpTargetId?.(endpointId);
+      if (!targetId) throw new Error(`no target id could be allocated for MCP endpoint '${endpointId}'`);
+      mcpConsents.push({
+        endpointId,
+        releaseId: meta.releaseId,
+        targetId,
+        snapshot: target.snapshot,
+        consentedAt: meta.at,
+        ...(meta.principal ? { consentedBy: meta.principal } : {}),
+      });
+    } else if (yes.has(g.id)) {
       history.push(entry('consented', g));
       if (g.kind === 'contract') grantedContracts.push(g.id);
       else newlyElevated.add(g.id);
@@ -175,7 +285,7 @@ export function applyUpgradeGrants(
       history.push(entry('declined', g));
     }
   }
-  for (const g of delta.removed) history.push(entry('dropped', g));
+  for (const g of delta.removed) if (g.kind !== 'mcp') history.push(entry('dropped', g));
 
   const declared = declaredElevatedGrants(target.security, target.ingressService);
   const previous = new Map((held.grantedElevated ?? []).map((g) => [g.id, g]));
@@ -188,7 +298,14 @@ export function applyUpgradeGrants(
       grantedElevated.push({ id: d.id, type: d.type, service: d.service, reason: d.reason, consentedAt: meta.at, consentedBy: meta.principal, releaseId: meta.releaseId });
     }
   }
-  return { grantedContracts, grantedElevated, keepLegacyAppsData: false, history };
+  return {
+    grantedContracts,
+    grantedElevated,
+    keepLegacyAppsData: false,
+    mcpEnabled: held.mcpEnabled === true,
+    mcpConsents,
+    history,
+  };
 }
 
 // ---- Reverting an upgrade that never started (spec 014 FR-003 × spec 012) ----
@@ -211,10 +328,12 @@ export interface GrantState {
   legacyGrantedPrivileges?: ProviderGrantKind[];
   grantedElevated?: ElevatedGrantRecord[];
   legacyElevated?: LegacyElevatedGrants;
+  mcpEnabled?: true;
+  mcpConsents?: McpEndpointConsent[];
 }
 
 /** The fields of {@link GrantState}, in the order a snapshot writes them. */
-export const GRANT_STATE_FIELDS = ['grantedContracts', 'grantedPrivileges', 'legacyGrantedPrivileges', 'grantedElevated', 'legacyElevated'] as const;
+export const GRANT_STATE_FIELDS = ['grantedContracts', 'grantedPrivileges', 'legacyGrantedPrivileges', 'grantedElevated', 'legacyElevated', 'mcpEnabled', 'mcpConsents'] as const;
 
 /**
  * Carried in a promote's deploy-job payload (persisted, hence JSON-safe): the
@@ -284,6 +403,29 @@ function parseElevatedRecord(v: unknown): ElevatedGrantRecord | undefined {
   return { id, type, service, reason, consentedAt, ...(consentedBy ? { consentedBy } : {}), ...(releaseId ? { releaseId } : {}) };
 }
 
+const MCP_TARGET_ID = /^[a-z2-7]{10,12}$/;
+
+function parseMcpConsent(v: unknown): McpEndpointConsent | undefined {
+  if (!isObject(v) || unknownKeys(v, ['endpointId', 'releaseId', 'targetId', 'snapshot', 'consentedAt', 'consentedBy']).length) return undefined;
+  const { endpointId, releaseId, targetId, snapshot, consentedAt, consentedBy } = v;
+  if (typeof endpointId !== 'string' || !MCP_ID_PATTERN.test(endpointId)) return undefined;
+  if (!isString(releaseId) || typeof targetId !== 'string' || !MCP_TARGET_ID.test(targetId) || !isString(consentedAt)) return undefined;
+  if (consentedBy !== undefined && !isString(consentedBy)) return undefined;
+  if (!isObject(snapshot) || unknownKeys(snapshot, ['service', 'port', 'path', 'authMode', 'secretEnv']).length) return undefined;
+  const { service, port, path, authMode, secretEnv } = snapshot;
+  if (!isString(service) || typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535 || !isString(path)) return undefined;
+  if (authMode !== 'none' && authMode !== 'bearer') return undefined;
+  if (secretEnv !== undefined && (authMode !== 'bearer' || !isString(secretEnv))) return undefined;
+  return {
+    endpointId,
+    releaseId,
+    targetId,
+    snapshot: { service, port, path, authMode, ...(secretEnv !== undefined ? { secretEnv } : {}) },
+    consentedAt,
+    ...(consentedBy ? { consentedBy } : {}),
+  };
+}
+
 function parseGrantState(v: unknown): Parsed<GrantState> {
   if (!isObject(v)) return { ok: false, reason: 'held grants are not an object' };
   const extra = unknownKeys(v, GRANT_STATE_FIELDS);
@@ -318,6 +460,19 @@ function parseGrantState(v: unknown): Parsed<GrantState> {
       grants.push({ type: g.type, service: g.service });
     }
     out.legacyElevated = { releaseId: l.releaseId, grants, migratedAt: l.migratedAt };
+  }
+  if (v.mcpEnabled !== undefined) {
+    if (v.mcpEnabled !== true) return { ok: false, reason: 'mcpEnabled is not true' };
+    out.mcpEnabled = true;
+  }
+  if (v.mcpConsents !== undefined) {
+    if (!Array.isArray(v.mcpConsents)) return { ok: false, reason: 'mcpConsents is not a list' };
+    const consents = v.mcpConsents.map(parseMcpConsent);
+    if (consents.some((c) => c === undefined)) return { ok: false, reason: 'mcpConsents holds a malformed consent' };
+    const list = consents as McpEndpointConsent[];
+    if (new Set(list.map((c) => c.endpointId)).size !== list.length) return { ok: false, reason: 'mcpConsents repeats an endpoint' };
+    if (list.length > 0 && out.mcpEnabled !== true) return { ok: false, reason: 'mcpConsents are held while mcpEnabled is not' };
+    out.mcpConsents = list;
   }
   return { ok: true, value: out };
 }
@@ -379,7 +534,11 @@ export function planGrantRevert(
     if (i < revert.historyStart) return;
     const afterPromote = i >= revert.historyMark;
     if (h.action === 'revoked' || (afterPromote && h.action === 'dropped')) removed.add(h.grant);
-    else if (afterPromote && h.action === 'consented') removed.delete(h.grant);
+    else if (afterPromote && h.action === 'consented') {
+      removed.delete(h.grant);
+      // Enabling MCP again is recorded as consents, never as a `mcp:*` entry.
+      if (h.grant.startsWith('mcp:')) removed.delete(MCP_ALL_GRANTS);
+    }
   });
 
   const restored = captureGrantState(revert.held);
@@ -412,6 +571,15 @@ export function planGrantRevert(
     const kept = restored.legacyElevated.grants.filter((g) => take(`legacy:${elevatedGrantId(g.type, g.service)}`));
     if (kept.length) restored.legacyElevated = { ...restored.legacyElevated, grants: kept };
     else delete restored.legacyElevated;
+  }
+  if (restored.mcpEnabled && !take(MCP_ALL_GRANTS)) {
+    delete restored.mcpEnabled;
+    delete restored.mcpConsents;
+  }
+  if (restored.mcpConsents) {
+    const kept = restored.mcpConsents.filter((c) => take(mcpGrantId(c.endpointId)));
+    if (kept.length) restored.mcpConsents = kept;
+    else delete restored.mcpConsents;
   }
   return { ok: true, value: { restored, withheld } };
 }

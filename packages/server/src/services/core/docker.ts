@@ -401,6 +401,14 @@ export interface NetworkEndpoint extends NetworkContainer {
   aliases: string[];
   /** `NetworkSettings.Networks[<network>].DNSNames` (Docker 25+). */
   dnsNames: string[];
+  /**
+   * `NetworkSettings.Networks[<network>].IPAddress`. Empty when the container
+   * has no IPv4 address there (stopped, or an IPv6-only network): never a
+   * guessed value, so a caller that needs an address fails closed on `''`.
+   */
+  ipv4Address: string;
+  /** The `sh.hola.deployment` label (the deployment id), empty when absent. */
+  deploymentLabel: string;
 }
 
 /** One `docker inspect` record reduced to what `networkEndpoints` reports. */
@@ -411,7 +419,7 @@ export function endpointFromInspect(raw: unknown, network: string): NetworkEndpo
     Name?: unknown;
     State?: { Status?: unknown };
     Config?: { Hostname?: unknown; Domainname?: unknown; Labels?: Record<string, unknown> | null };
-    NetworkSettings?: { Networks?: Record<string, { Aliases?: unknown; DNSNames?: unknown } | null> | null };
+    NetworkSettings?: { Networks?: Record<string, { Aliases?: unknown; DNSNames?: unknown; IPAddress?: unknown } | null> | null };
   };
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
   const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -427,6 +435,8 @@ export function endpointFromInspect(raw: unknown, network: string): NetworkEndpo
     domainname: str(r.Config?.Domainname),
     aliases: strings(ep?.Aliases),
     dnsNames: strings(ep?.DNSNames),
+    ipv4Address: str(ep?.IPAddress),
+    deploymentLabel: str(labels['sh.hola.deployment']),
   };
 }
 
@@ -1295,7 +1305,7 @@ export class MockDockerService implements DockerService {
    * network-migration paths. An entry may also carry the DNS names Docker
    * records for it on that network (`networkEndpoints`).
    */
-  readonly existingNetworks = new Map<string, Array<NetworkContainer & Partial<Pick<NetworkEndpoint, 'hostname' | 'domainname' | 'aliases' | 'dnsNames'>>>>();
+  readonly existingNetworks = new Map<string, Array<NetworkContainer & Partial<Pick<NetworkEndpoint, 'hostname' | 'domainname' | 'aliases' | 'dnsNames' | 'ipv4Address' | 'deploymentLabel'>>>>();
   /** Make `networkExists` / `containersOnNetwork` fail, as when the daemon cannot be asked. */
   failNetworkChecks = false;
   /** Make only `networkEndpoints` fail (the listing still answers). */
@@ -1516,6 +1526,10 @@ export class MockDockerService implements DockerService {
         domainname: c.domainname ?? '',
         aliases,
         dnsNames: c.dnsNames ?? [...aliases, shortId, ...(c.hostname ? [c.hostname] : [])],
+        // Unlike the names above, an address is never invented: an entry that
+        // sets none has none, exactly as a container with no IPv4 does.
+        ipv4Address: c.ipv4Address ?? '',
+        deploymentLabel: c.deploymentLabel ?? '',
       };
     });
   }

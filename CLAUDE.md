@@ -817,7 +817,7 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   server reads must also have an entry in `MANIFEST_FIELD_CONTRACT`
   (`manifest-contract.ts`), which is checked against try-hola/apps' schema
   (`docs/MANIFEST_AGREEMENT.md`, hola#642).
-- **App network isolation (spec 012, ADR 0008 — Proposed).** No app joins `hola`
+- **App network isolation (spec 012, ADR 0008 — Accepted 2026-12-17).** No app joins `hola`
   under `HOLA_APP_NETWORK_ISOLATION=enforce` (default). `platform-attachments.ts`
   `desiredAttachments` is the ONLY place platform containers get onto an app network
   (Traefik if routed; the `/api/contracts/`-only gateway `hola-contracts`, aliased

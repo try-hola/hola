@@ -1,10 +1,15 @@
-# `mcp` platform attachment row (PROPOSED)
+# `mcp` platform attachment row
 
-> **PROPOSED, NOT YET SUPPORTED.** `AttachmentReason` today is
-> `'routing' | 'contract' | 'directory' | 'identity'`
-> (`packages/server/src/services/core/platform-attachments.ts:112`), and nothing attaches an MCP
-> gateway. ADR 0008 carries the matching row as a PROPOSED amendment pending owner ratification.
-> Owners: slice 02 (input derivation), slice 03 (row, reconciler, host naming).
+> **Status: IMPLEMENTED by slice 02 (2026-12-17); not yet released.** `AttachmentReason` includes
+> `'mcp'`, and `PlatformContainers.mcp` (`HOLA_MCP_GATEWAY_CONTAINER`), `AttachmentInput.mcpServices`,
+> `DesiredAttachment.whenServicesRunning`, the address reader (`mcp-identity.ts`) and the reserved
+> names are in the server as written below, proven against a real daemon with a stand-in gateway
+> (`mcp-channel-isolation.it.ts`). Slice 02 ships no gateway container: on a host without one the
+> row is reported (`denied: attachment-refused`), never attached. ADR 0008's `mcp` row was
+> ratified by the owner 2026-12-17. Owners: slice 02 (row, input, address reader, reserved names,
+> negative reach with a stand-in gateway), slice 03 (the gateway container itself and rendering
+> targets from the address reader). Decisions D02-n:
+> [plan.md § Slice 02 detailed design](../plan.md#slice-02-detailed-design-mcp-gateway-02).
 
 ## Decision being encoded
 
@@ -20,47 +25,60 @@ reach every service on that app's default network**, not only the declared MCP s
 Confinement to the declared service comes from the Hola-generated config (the only targets are
 the ones Hola renders, from Hola-built hosts), and the negative reach tests below are mandatory.
 
-## Proposed code shape
+## Code shape (slice 02)
 
 ```ts
-// PROPOSED — packages/server/src/services/core/platform-attachments.ts
+// packages/server/src/services/core/platform-attachments.ts
 export type AttachmentReason = 'routing' | 'contract' | 'directory' | 'identity' | 'mcp';
 
 export interface PlatformContainers {
   // …existing fields…
-  /** The MCP gateway (spec 002). */
-  mcp: string;                       // default 'hola-mcp-gateway', env HOLA_MCP_GATEWAY_CONTAINER
+  /** The MCP gateway (spec 002). HOLA_MCP_GATEWAY_CONTAINER, default 'hola-mcp-gateway'. */
+  mcp: string;
 }
 
 export interface AttachmentInput {
   // …existing fields…
   /**
-   * The operator enabled MCP for this deployment AND at least one of its endpoints is consented
-   * for the active release AND the host is not in legacy isolation. Derived by the server from
-   * operator state only; nothing in a manifest can set it.
+   * Compose services of this deployment's consented, valid MCP endpoints. Empty unless the MCP
+   * provider is enabled (HOLA_MCP_ENABLED), isolation is `enforce`, and the operator enabled the
+   * deployment. Derived by the server from operator state only; nothing in a manifest sets it.
    */
-  mcpParticipation: boolean;
+  mcpServices: string[];
+}
+
+export interface DesiredAttachment {
+  // …existing fields…
+  /** Keep this row only while one of these services has a running endpoint on the network. */
+  whenServicesRunning?: string[];
 }
 
 // in desiredAttachments():
-if (input.mcpParticipation) add(containers.mcp, 'mcp');   // no aliases: the gateway is a client here
+if (input.mcpServices.length > 0) {
+  out.push({ container: containers.mcp, network: input.network, reason: 'mcp', whenServicesRunning: input.mcpServices });
+}   // no aliases: the gateway is a client on app networks
 ```
 
-`managed()` gains `containers.mcp`, so every existing behaviour applies to it unchanged: refusal
-on a suspicious network (FR-014 of spec 012) detaches it with the others, `detachAll` removes it
-before every `compose down`, `reconcileAll` detaches it from unclaimed app networks, and the
-periodic pass heals a recreated gateway container.
+`managed()` gains `containers.mcp`, so every existing behaviour applies to it unchanged: refusal on
+a suspicious network detaches it with the others, `detachAll` removes it before every
+`compose down`, `reconcileAll` detaches it from unclaimed app networks (orphans), and the periodic
+pass heals a recreated gateway container. `reconcileDeployment` already lists the network's
+endpoints for the refusal pass; it drops a row whose `whenServicesRunning` has no running member.
 
-`refusalReason` also adds the gateway's container name to the platform names an app container
-or service must not impersonate (it already does this for every `managed()` name).
+`hola-mcp-gateway` and `hola-mcp-auth` join `PLATFORM_HOLA_ALIASES` (compose validation already
+refuses the `hola-` prefix since #732; the explicit entries are what the reconciler's runtime
+refusal set reads), so an app container answering to either, in any letter case or with a trailing
+dot, makes the reconciler refuse the network and detach every platform container.
 
 ## Row semantics
 
 | Condition | Row present? | Status reason when absent |
 |---|---|---|
-| MCP enabled, ≥1 consented endpoint, isolation `enforce` | yes | — |
+| provider on, MCP enabled, ≥1 consented valid endpoint whose service is running, isolation `enforce` | yes | — |
+| as above, but no consented service has a running container | no | `not-running` |
 | MCP enabled, no consented endpoint (all `pending-consent`) | no | `pending-consent` |
-| MCP disabled for the deployment, or the platform gateway disabled | no | `disabled` |
+| MCP disabled for the deployment | no | `declared` |
+| MCP provider off (`HOLA_MCP_ENABLED` unset/false, the default) | no | `provider-disabled` |
 | `HOLA_APP_NETWORK_ISOLATION=legacy` | no, never | `legacy-isolation`: MCP cannot be enabled; status says why (owner decision 3) |
 | Reconciler refused the network (foreign container, impersonation) | no (reconciler detaches all) | `attachment-refused: <reason>` |
 | App network is a platform network (`hola`, `hola-identity`, …) | no | `attachment-refused` |
@@ -75,6 +93,17 @@ Ordering:
 - `down`, uninstall and rollback follow the reconciler's existing `detachAll` path.
 
 ## Upstream host naming (ISO-4)
+
+> **Decided 2026-12-17 (slice 02, D02-7): addressing by endpoint IP.** The target's host is the
+> IPv4 address of the one container of the deployment's compose project and declared service
+> (labels `com.docker.compose.project`, `com.docker.compose.service`, `sh.hola.deployment`) on the
+> deployment's default network, read by `readMcpEndpointAddress` and re-read on every reconcile
+> pass (zero containers → `not-running`, more than one → `multi-replica`). This is FR-059's first
+> form; no alias is injected into compose, so materialized compose is byte-identical for every app
+> and there is no MCP name an app could capture. The alias recommendation and the two guards below
+> are kept as the measured record; the guards still protect every platform name the gateway
+> resolves (slice 03 addresses platform services the same way, FR-059).
+
 
 The gateway is attached to several app networks at once, and Docker DNS from a multi-homed
 container resolves a name that exists on two of them to one, silently (ISO-4 FAIL). So the target
@@ -145,7 +174,9 @@ measured; the alias is recommended for its fixed length.)*
 
 ## Mandatory negative reach tests (M03)
 
-Run on real Docker with two MCP-enabled apps and one MCP-disabled app:
+Run on real Docker with two MCP-enabled apps and one MCP-disabled app. *(Slice 02 runs 2–7 and the
+listener half of 1 with a stand-in gateway in `mcp-channel-isolation.it.ts`; the front-CIDR half of
+1 and test 8 need the real gateway and are slice 03's.)*
 
 1. From each app container: the gateway's data-plane port answers 403/refused (front-CIDR rule),
    and admin/stats/readiness are unreachable (unix sockets; ISO-3b, ADMIN-2).

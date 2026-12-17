@@ -35,6 +35,7 @@ import { coerceManifestUpgrade } from './manifest-upgrade';
 import { coerceManifestBackup } from './manifest-backup';
 import { coerceManifestRestore } from './manifest-restore';
 import { coerceManifestPush } from './manifest-push';
+import { coerceManifestMcp } from './manifest-mcp';
 import { coerceManifestPlatformFields } from './manifest-platform-fields';
 import { validateParamSpec, PARAM_TYPES, GENERATE_KINDS } from '@hola/shared/param-validate';
 import { BundleError, BundleUnavailableError, ValidationError, assertValidChannelName } from '../../middleware/error-mapping';
@@ -725,6 +726,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         backup?: unknown;
         restore?: unknown;
         push?: unknown;
+        mcp?: unknown;
         profiles?: unknown;
         ingress?: { service?: unknown; port?: unknown; largeUploads?: unknown };
         minHolaVersion?: unknown;
@@ -802,6 +804,13 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         this.logger.warn('Manifest declares a contract block without accepting the contract', { appId, version, ref });
       }
 
+      // The plural `mcp` block (spec 002, slice 02): internal MCP endpoints the
+      // app offers to the platform's aggregate endpoint. Shape faults are dropped
+      // with one warning each; whether an endpoint is usable (service, replicas,
+      // secret, parameter values) is decided later, at finalize. A block without
+      // `accepts: ["mcp@1"]` was reported above and registers nothing.
+      const mcp = coerceManifestMcp(manifest.mcp, manifestEnv, this.logger, { appId, version });
+
       // The scalar fields: multiInstance (#246, absent unless literally `true`, so
       // singleton stays the clean common case), ingress.service (the compose
       // service to route to and inject auth env into, for a multi-service app whose
@@ -848,7 +857,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       const platformCompat = minHolaVersion !== undefined ? platformCompatFor(minHolaVersion) : undefined;
 
       return {
-        ...merged, version, composeOverride, auth, consumes, provides, accepts, multiInstance, security, upgrade, backup, restore, push, profiles, ingressService,
+        ...merged, version, composeOverride, auth, consumes, provides, accepts, multiInstance, security, upgrade, backup, restore, push, mcp, profiles, ingressService,
         ...(minHolaVersion !== undefined ? { minHolaVersion, platformCompat } : {}),
         ...(largeUploads ? { largeUploads } : {}),
       } satisfies GetCatalogAppVersionDetailResponse;

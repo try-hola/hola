@@ -17,7 +17,8 @@ honours something apps can never publish. `manifest-agreement` (hola#642) makes 
 
 `packages/server/src/services/core/manifest-contract.ts` lists, per field, what the server
 reads (`MANIFEST_FIELD_CONTRACT`): today `minHolaVersion`, `multiInstance`,
-`ingress.service` and `ingress.largeUploads`. Against the apps schema it checks:
+`ingress.service` and `ingress.largeUploads`, plus the plural `mcp` block (spec 002, slice 02),
+an array of objects. Against the apps schema it checks:
 
 1. **Keywords.** The field exists at the same path with the same JSON type; a
    pattern-validated string (`minHolaVersion`) carries exactly the server's pattern
@@ -27,6 +28,20 @@ reads (`MANIFEST_FIELD_CONTRACT`): today `minHolaVersion`, `multiInstance`,
    honoured with the meaning it has in the schema (`schema-accepts-server-drops` otherwise);
    a value the schema rejects must be ignored or refused, never honoured
    (`schema-rejects-server-honours`).
+
+For `mcp` the evaluator also understands `items`, `minItems`, `maxItems`, `properties`,
+`required`, `additionalProperties`, `patternProperties`, `maxProperties`, `minimum`,
+`maximum`, `oneOf` and `$ref` (within the document). Its probes include the path attack
+corpus, the 256-character length edge and one entry per omitted required key, and the nested
+patterns (`id`, `service`, `path`, both env-key grammars, and the placeholder-name grammar as
+the `params.patternProperties` key) must match the server's regex `source` verbatim. Rules the schema cannot express (unique `id`,
+`secretEnv` names an `isSecret` entry, each param env is non-secret, placeholders equal
+`params`) are mirrored by `appsValidatorRules`, the twin of `bin/validate-manifest.mjs`
+in try-hola/apps, and a probe the apps validator rejects counts as rejected. A separate
+check (`checkContractRefAgreement`) asserts `mcp@1` is in the apps `contractRef` and
+`acceptableContractRef` enums and NOT in `appProvidedContractRef`. Against apps `main` the
+scheduled run reports `mcp missing-in-schema` until the apps change merges (expected and
+non-required); the apps change is held until the hola release that honours `mcp@1`.
 
 Probes are canonical values: the server trims surrounding whitespace, which the schema does
 not model, so padded values are not probed. A schema keyword the check cannot evaluate

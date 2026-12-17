@@ -29,6 +29,7 @@ describe('Simple Service Factory', () => {
       // Verify these are mock implementations by checking constructor names
       expect(services.storage.constructor.name).toBe('MockStorageService');
       expect(services.docker.constructor.name).toBe('MockDockerService');
+      expect(services.mcp.constructor.name).toBe('MockMcpAggregationService');
     });
 
     it('should create real services for production environment', () => {
@@ -51,6 +52,7 @@ describe('Simple Service Factory', () => {
       // Verify these are real implementations by checking constructor names
       expect(services.storage.constructor.name).toBe('RealStorageService');
       expect(services.docker.constructor.name).toBe('RealDockerService');
+      expect(services.mcp.constructor.name).toBe('RealMcpAggregationService');
     });
 
     it('should create mixed services for development environment', () => {
@@ -74,6 +76,7 @@ describe('Simple Service Factory', () => {
       expect(services.storage.constructor.name).toBe('RealStorageService');
       expect(services.docker.constructor.name).toBe('MockDockerService'); // Mock for safety
       expect(services.systemMonitoring.constructor.name).toBe('RealSystemMonitoringService');
+      expect(services.mcp.constructor.name).toBe('RealMcpAggregationService');
     });
   });
 

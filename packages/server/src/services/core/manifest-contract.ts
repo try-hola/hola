@@ -33,7 +33,20 @@
  * Pure: no network, no filesystem.
  */
 import { checkPlatformCompat, HOLA_VERSION_PATTERN } from '@hola/shared';
+import type { AppEnvVar } from '@hola/shared';
+import {
+  MCP_CONTRACT_REF,
+  MCP_ENV_KEY_PATTERN,
+  MCP_ID_PATTERN,
+  MCP_PARAM_NAME_PATTERN,
+  MCP_PATH_PATTERN,
+  MCP_SERVICE_PATTERN,
+  CONTRACTS,
+  formatContractRef,
+  mcpPathPlaceholders,
+} from '@hola/shared/contracts';
 
+import { coerceManifestMcp } from './manifest-mcp';
 import { coerceManifestPlatformFields } from './manifest-platform-fields';
 import type { ManifestPlatformFields } from './manifest-platform-fields';
 
@@ -56,6 +69,17 @@ export interface FieldContract {
   refused?(effective: unknown): boolean;
   /** An effective value the server treats as if the field were absent. Default: equal to the absent reading. */
   ignored?(effective: unknown): boolean;
+  /**
+   * Rules the apps VALIDATOR (`bin/validate-manifest.mjs`) enforces beyond what JSON Schema can express
+   * (see {@link appsValidatorRules}). A probe counts as accepted by apps only if the schema AND these
+   * hold, so a block the validator rejects is judged as rejected.
+   */
+  appsRules?(value: unknown): boolean;
+  /**
+   * Nested server patterns the apps schema must carry verbatim: `at` walks the field's schema node
+   * (`items.properties.id`, an array index for `oneOf`); a missing node is a finding too.
+   */
+  patterns?: Array<{ at: string; pattern: RegExp }>;
 }
 
 export interface AgreementFinding {
@@ -116,7 +140,191 @@ export function buildContract(deps: ContractDeps): FieldContract[] {
       canonical: (v) => (typeof v === 'string' ? v.trim() : v),
     },
     literalTrue('ingress.largeUploads', (m) => m.largeUploads),
+    mcpFieldContract(),
   ];
+}
+
+// --- the plural `mcp` block (spec 002, slice 02; contracts/mcp-manifest-block.md) -----
+
+/** The fixed `defaultEnv` every `mcp` probe runs against, so only the block varies. */
+const MCP_PROBE_ENV: AppEnvVar[] = [
+  { key: 'APP_MCP_TOKEN', value: '', isSecret: true },
+  { key: 'APP_BANK', value: 'default', isSecret: false },
+  { key: 'APP_REGION', value: 'eu', isSecret: false },
+];
+
+type McpManifestView = { mcp?: unknown; defaultEnv?: readonly AppEnvVar[]; accepts?: readonly string[]; minHolaVersion?: unknown };
+
+/**
+ * A rule apps' `bin/validate-manifest.mjs` enforces that JSON Schema cannot express. The server enforces the
+ * same rule in `coerceManifestMcp` (dropping the entry, with a warning); listing them once here is what keeps
+ * the two from drifting, and `docs/MANIFEST_AGREEMENT.md` names the twin in the validator for each.
+ */
+export interface AppsValidatorRule {
+  id: string;
+  description: string;
+  /** `block` rules judge the `mcp` array alone (over a `defaultEnv`); `manifest` rules need other fields. */
+  scope: 'block' | 'manifest';
+  holds(manifest: McpManifestView): boolean;
+}
+
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const entriesOf = (m: McpManifestView): Record<string, unknown>[] => (Array.isArray(m.mcp) ? m.mcp.filter(isRec) : []);
+const envEntry = (m: McpManifestView, key: unknown): AppEnvVar | undefined => (typeof key === 'string' ? m.defaultEnv?.find((e) => e.key === key) : undefined);
+
+export const appsValidatorRules: readonly AppsValidatorRule[] = [
+  {
+    id: 'unique-id',
+    description: 'every `mcp[].id` is unique within the block',
+    scope: 'block',
+    holds: (m) => new Set(entriesOf(m).map((e) => e.id)).size === entriesOf(m).length,
+  },
+  {
+    id: 'secret-env-is-secret',
+    description: '`auth.secretEnv` names a `defaultEnv` entry with `isSecret: true`',
+    scope: 'block',
+    holds: (m) => entriesOf(m).every((e) => !isRec(e.auth) || e.auth.mode !== 'bearer' || envEntry(m, e.auth.secretEnv)?.isSecret === true),
+  },
+  {
+    id: 'param-env-is-not-secret',
+    description: 'each `params.<name>.env` names a `defaultEnv` entry with `isSecret: false`',
+    scope: 'block',
+    holds: (m) =>
+      entriesOf(m).every((e) => !isRec(e.params) || Object.values(e.params).every((p) => isRec(p) && envEntry(m, p.env) !== undefined && envEntry(m, p.env)?.isSecret === false)),
+  },
+  {
+    id: 'placeholders-match-params',
+    description: 'the `{name}` placeholders of `path` are exactly the keys of `params`',
+    scope: 'block',
+    holds: (m) =>
+      entriesOf(m).every((e) => {
+        const names = typeof e.path === 'string' ? new Set(mcpPathPlaceholders(e.path)) : new Set<string>();
+        const keys = isRec(e.params) ? Object.keys(e.params) : [];
+        return keys.length === names.size && keys.every((k) => names.has(k));
+      }),
+  },
+  {
+    id: 'requires-accepts-and-floor',
+    description: 'a bundle declaring `mcp` also declares `accepts: ["mcp@1"]` and a `minHolaVersion` floor',
+    scope: 'manifest',
+    holds: (m) => m.mcp === undefined || (Boolean(m.accepts?.includes(MCP_CONTRACT_REF)) && typeof m.minHolaVersion === 'string' && m.minHolaVersion.length > 0),
+  },
+];
+
+function mcpFieldContract(): FieldContract {
+  const entry = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: 'default',
+    transport: 'streamable-http',
+    service: 'api',
+    port: 3000,
+    path: '/mcp/',
+    auth: { mode: 'none' },
+    ...over,
+  });
+  const withParams = (path: string, params: Record<string, unknown>): Record<string, unknown> => {
+    const { auth, ...rest } = entry({ path });
+    return { ...rest, params, auth };
+  };
+  const bearer = { mode: 'bearer', secretEnv: 'APP_MCP_TOKEN' };
+  const attackPaths = ['', 'mcp', '//', '/a//b', '/..', '/.', '/a/../b', '/%2e%2e', '/a%2Fb', '/a\\b', '/a:b', '/a@b', '/a?x', '/a#x', '/a b', '/a\nb', '/é', `/${'a'.repeat(65)}`, '/{bank}'];
+  const probes: unknown[] = [
+    [entry()],
+    [entry({ auth: bearer })],
+    [entry({ path: '/' })],
+    [entry({ port: 1 }), entry({ id: 'b', port: 65535 })],
+    [withParams('/mcp/{bank}/', { bank: { env: 'APP_BANK' } })],
+    [withParams('/{bank}/{region}', { bank: { env: 'APP_BANK' }, region: { env: 'APP_REGION' } })],
+    [entry({ params: {} })],
+    Array.from({ length: 8 }, (_, i) => entry({ id: `e${i}` })),
+    Array.from({ length: 9 }, (_, i) => entry({ id: `e${i}` })),
+    entry(),
+    [],
+    [entry({ id: '' })],
+    [entry({ id: 'Upper' })],
+    [entry({ id: 'a'.repeat(17) })],
+    [entry({ transport: 'sse' })],
+    [entry({ service: '' })],
+    [entry({ service: 'has.dot' })],
+    [entry({ service: '-lead' })],
+    [entry({ port: 0 })],
+    [entry({ port: 65536 })],
+    [entry({ port: 80.5 })],
+    [entry({ port: '80' })],
+    ...attackPaths.map((p) => [entry({ path: p })]),
+    // Each required key, omitted: the server drops the entry, so the schema must reject it.
+    ...(['id', 'transport', 'service', 'port', 'path', 'auth'] as const).map((k) => [Object.fromEntries(Object.entries(entry()).filter(([key]) => key !== k))]),
+    [entry({ url: 'http://x/' })],
+    [entry({ host: 'x' })],
+    [entry({ auth: { mode: 'basic' } })],
+    [entry({ auth: { mode: 'none', secretEnv: 'APP_MCP_TOKEN' } })],
+    [entry({ auth: { mode: 'bearer' } })],
+    [entry({ auth: { mode: 'bearer', secretEnv: 'bad-key' } })],
+    [entry({ auth: { mode: 'bearer', secretEnv: 'APP_BANK' } })],
+    [entry({ auth: { mode: 'bearer', secretEnv: 'MISSING' } })],
+    [entry({ auth: { mode: 'bearer', secretEnv: 'APP_MCP_TOKEN', extra: 1 } })],
+    [withParams('/mcp/', { bank: { env: 'APP_BANK' } })],
+    [entry({ path: '/mcp/{bank}/' })],
+    [withParams('/mcp/{bank}/', { bank: { env: 'APP_MCP_TOKEN' } })],
+    [withParams('/mcp/{bank}/', { bank: { env: 'MISSING' } })],
+    [withParams('/mcp/{bank}/', { Bank: { env: 'APP_BANK' } })],
+    [withParams('/mcp/{bank}/', { bank: { env: 'APP_BANK', extra: 1 } })],
+    [withParams('/a/{x}/{y}/{z}', { x: { env: 'APP_BANK' }, y: { env: 'APP_BANK' }, z: { env: 'APP_BANK' } })],
+    // The length cap at its edge: 256 characters is a path, 257 is not (a raised `maxLength` drifts).
+    [entry({ path: `/${'a'.repeat(63)}/${'b'.repeat(63)}/${'c'.repeat(63)}/${'d'.repeat(63)}` })],
+    [entry({ path: `/${'a'.repeat(63)}/${'b'.repeat(63)}/${'c'.repeat(63)}/${'d'.repeat(63)}/` })],
+  ];
+  return {
+    path: 'mcp',
+    type: 'array',
+    probes,
+    effective: (v) => coerceManifestMcp(v, MCP_PROBE_ENV) ?? null,
+    // An empty `params` object says nothing; the server keeps the entry without it.
+    canonical: (v) => (Array.isArray(v) ? v.map((e) => (isRec(e) && isRec(e.params) && Object.keys(e.params).length === 0 ? Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'params')) : e)) : v),
+    appsRules: (v) => appsValidatorRules.filter((r) => r.scope === 'block').every((r) => r.holds({ mcp: v, defaultEnv: MCP_PROBE_ENV })),
+    patterns: [
+      { at: 'items.properties.id', pattern: MCP_ID_PATTERN },
+      { at: 'items.properties.service', pattern: MCP_SERVICE_PATTERN },
+      { at: 'items.properties.path', pattern: MCP_PATH_PATTERN },
+      // The env-key grammar on both sides that name one, and the placeholder-name grammar
+      // (the `patternProperties` KEY: a renamed key is reported as missing).
+      { at: `items.properties.params.patternProperties.${MCP_PARAM_NAME_PATTERN.source}.properties.env`, pattern: MCP_ENV_KEY_PATTERN },
+      { at: 'items.properties.auth.oneOf.1.properties.secretEnv', pattern: MCP_ENV_KEY_PATTERN },
+    ],
+  };
+}
+
+/**
+ * The contract-ref enums of the apps schema (`$defs`): `mcp@1` is acceptable by an app, and is NOT
+ * app-provided (the platform is its provider; a catalog `provides: ["mcp@1"]` is dropped by the server).
+ */
+export function checkContractRefAgreement(schema: unknown): AgreementFinding[] {
+  if (!isNode(schema)) return [{ path: '(root)', rule: 'unsupported-schema', detail: 'the apps manifest schema is not a JSON object' }];
+  const defs = isNode(schema.$defs) ? schema.$defs : {};
+  const enumOf = (name: string): string[] | undefined => {
+    const node = defs[name];
+    return isNode(node) && Array.isArray(node.enum) ? node.enum.filter((x): x is string => typeof x === 'string') : undefined;
+  };
+  const findings: AgreementFinding[] = [];
+  const mcpRef = MCP_CONTRACT_REF;
+  const expectIn = (name: string, present: boolean): void => {
+    const list = enumOf(name);
+    if (!list) findings.push({ path: `$defs.${name}`, rule: 'missing-in-schema', detail: `the apps schema has no enum \`${name}\` to carry ${mcpRef}` });
+    else if (list.includes(mcpRef) !== present) {
+      findings.push({
+        path: `$defs.${name}`,
+        rule: present ? 'schema-rejects-server-honours' : 'schema-accepts-server-drops',
+        detail: present ? `apps ${name} does not list ${mcpRef}, which the server honours` : `apps ${name} lists ${mcpRef}, which the server drops from \`provides\``,
+      });
+    }
+  };
+  const all = enumOf('contractRef');
+  if (!all) findings.push({ path: '$defs.contractRef', rule: 'missing-in-schema', detail: 'the apps schema has no enum `contractRef`' });
+  else if (CONTRACTS.map(formatContractRef).includes(mcpRef) && !all.includes(mcpRef)) {
+    findings.push({ path: '$defs.contractRef', rule: 'schema-rejects-server-honours', detail: `apps contractRef does not list ${mcpRef}` });
+  }
+  expectIn('acceptableContractRef', true);
+  expectIn('appProvidedContractRef', false);
+  return findings;
 }
 
 /** The contract as this server runs it. */
@@ -131,7 +339,12 @@ export const MANIFEST_FIELD_CONTRACT: FieldContract[] = buildContract({
 // finding (`unsupported-schema`), never silently ignored: extend the evaluator.
 
 const ANNOTATIONS = new Set(['description', 'title', '$comment', 'default', 'examples', 'deprecated', 'markdownDescription']);
-const ASSERTIONS = new Set(['type', 'pattern', 'minLength', 'maxLength', 'enum', 'const']);
+const ASSERTIONS = new Set([
+  'type', 'pattern', 'minLength', 'maxLength', 'enum', 'const',
+  'items', 'minItems', 'maxItems',
+  'properties', 'required', 'additionalProperties', 'patternProperties', 'maxProperties',
+  'minimum', 'maximum', 'oneOf',
+]);
 
 type Node = Record<string, unknown>;
 const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -169,12 +382,51 @@ export function schemaAt(root: Node, path: string): Node | string {
   return deref(root, node);
 }
 
-function unsupported(node: Node): string[] {
-  return Object.keys(node).filter((k) => !ANNOTATIONS.has(k) && !ASSERTIONS.has(k));
+/** Every keyword outside the evaluated set, at `node` and in every sub-schema it reaches (resolving `$ref`). */
+function unsupported(node: Node, root: Node = node, depth = 0): string[] {
+  const out = Object.keys(node).filter((k) => !ANNOTATIONS.has(k) && !ASSERTIONS.has(k) && k !== '$ref');
+  if (depth > 12) return [...out, '(nesting too deep)'];
+  const sub = (child: unknown): void => {
+    if (!isNode(child)) return;
+    const resolved = deref(root, child);
+    if (typeof resolved === 'string') out.push(resolved);
+    else out.push(...unsupported(resolved, root, depth + 1));
+  };
+  sub(node.items);
+  if (isNode(node.additionalProperties)) sub(node.additionalProperties);
+  for (const group of [node.properties, node.patternProperties]) if (isNode(group)) Object.values(group).forEach(sub);
+  if (Array.isArray(node.oneOf)) node.oneOf.forEach(sub);
+  return [...new Set(out)];
 }
 
-/** Does `value` satisfy the (supported-keyword) schema node? */
-export function schemaAccepts(node: Node, value: unknown): boolean {
+/** `source` of a regex escapes `/` as `\/`; a JSON Schema pattern may or may not. Compare them unescaped. */
+const normalizePattern = (p: unknown): unknown => (typeof p === 'string' ? p.replaceAll('\\/', '/') : p);
+
+/** Walk `a.b.0.c` from `node` through keys and array indexes, resolving `$ref` at each step. */
+function walk(root: Node, node: Node, at: string): Node | string {
+  let cur: unknown = node;
+  for (const key of at.split('.')) {
+    if (Array.isArray(cur)) {
+      // `oneOf.1`: an index into a list of schemas.
+      cur = /^\d+$/.test(key) ? cur[Number(key)] : undefined;
+      if (cur === undefined) return `no \`${key}\` in \`${at}\``;
+      continue;
+    }
+    const resolved: Node | string = isNode(cur) ? deref(root, cur) : 'not an object';
+    if (typeof resolved === 'string') return resolved;
+    cur = resolved[key];
+    if (cur === undefined) return `no \`${key}\` in \`${at}\``;
+  }
+  return isNode(cur) ? deref(root, cur) : `\`${at}\` is not a schema`;
+}
+
+/** Does `value` satisfy the (supported-keyword) schema node? `root` resolves `$ref` inside nested schemas. */
+export function schemaAccepts(node: Node, value: unknown, root?: Node): boolean {
+  if (typeof node.$ref === 'string') {
+    if (!root) return false;
+    const target = deref(root, node);
+    return typeof target === 'string' ? false : schemaAccepts(target, value, root);
+  }
   const t = node.type;
   if (t !== undefined) {
     const types = Array.isArray(t) ? t : [t];
@@ -188,6 +440,42 @@ export function schemaAccepts(node: Node, value: unknown): boolean {
     if (typeof node.minLength === 'number' && length < node.minLength) return false;
     if (typeof node.maxLength === 'number' && length > node.maxLength) return false;
     if (typeof node.pattern === 'string' && !new RegExp(node.pattern, 'u').test(value)) return false;
+  }
+  if (typeof value === 'number') {
+    if (typeof node.minimum === 'number' && value < node.minimum) return false;
+    if (typeof node.maximum === 'number' && value > node.maximum) return false;
+  }
+  if (Array.isArray(value)) {
+    if (typeof node.minItems === 'number' && value.length < node.minItems) return false;
+    if (typeof node.maxItems === 'number' && value.length > node.maxItems) return false;
+    if (isNode(node.items) && !value.every((el) => schemaAccepts(node.items as Node, el, root))) return false;
+  }
+  if (isNode(value)) {
+    const keys = Object.keys(value);
+    if (Array.isArray(node.required) && !node.required.every((k) => typeof k === 'string' && Object.hasOwn(value, k))) return false;
+    if (typeof node.maxProperties === 'number' && keys.length > node.maxProperties) return false;
+    const props = isNode(node.properties) ? node.properties : {};
+    const patterns = isNode(node.patternProperties) ? Object.entries(node.patternProperties) : [];
+    for (const key of keys) {
+      let matched = false;
+      if (Object.hasOwn(props, key) && isNode(props[key])) {
+        matched = true;
+        if (!schemaAccepts(props[key] as Node, value[key], root)) return false;
+      }
+      for (const [pattern, sub] of patterns) {
+        if (!new RegExp(pattern, 'u').test(key)) continue;
+        matched = true;
+        if (isNode(sub) && !schemaAccepts(sub, value[key], root)) return false;
+      }
+      if (!matched) {
+        if (node.additionalProperties === false) return false;
+        if (isNode(node.additionalProperties) && !schemaAccepts(node.additionalProperties, value[key], root)) return false;
+      }
+    }
+  }
+  if (Array.isArray(node.oneOf)) {
+    const hits = node.oneOf.filter((sub) => isNode(sub) && schemaAccepts(sub, value, root));
+    if (hits.length !== 1) return false;
   }
   return true;
 }
@@ -205,14 +493,22 @@ export function checkManifestAgreement(schema: unknown, contract: FieldContract[
       findings.push({ path: field.path, rule: 'missing-in-schema', detail: `the server reads \`${field.path}\` but the apps schema has ${node}` });
       continue;
     }
-    const extra = unsupported(node);
+    const extra = unsupported(node, schema);
     if (extra.length > 0) {
       findings.push({ path: field.path, rule: 'unsupported-schema', detail: `schema keyword(s) ${extra.join(', ')} are outside what this check evaluates; extend schemaAccepts` });
       continue;
     }
     if (node.type !== field.type) findings.push({ path: field.path, rule: 'type-mismatch', detail: `server reads ${field.type}, apps schema says ${show(node.type)}` });
-    if (field.pattern && node.pattern !== field.pattern.source) {
+    if (field.pattern && normalizePattern(node.pattern) !== normalizePattern(field.pattern.source)) {
       findings.push({ path: field.path, rule: 'pattern-mismatch', detail: `server pattern ${field.pattern.source}, apps schema pattern ${show(node.pattern)}` });
+    }
+    for (const { at, pattern } of field.patterns ?? []) {
+      const nested = walk(schema, node, at);
+      const where = `${field.path}.${at}`;
+      if (typeof nested === 'string') findings.push({ path: where, rule: 'missing-in-schema', detail: `the server reads \`${where}\` but the apps schema has ${nested}` });
+      else if (normalizePattern(nested.pattern) !== normalizePattern(pattern.source)) {
+        findings.push({ path: where, rule: 'pattern-mismatch', detail: `server pattern ${pattern.source}, apps schema pattern ${show(nested.pattern)}` });
+      }
     }
     if (typeof node.pattern === 'string') {
       try {
@@ -230,7 +526,7 @@ export function checkManifestAgreement(schema: unknown, contract: FieldContract[
       const key = show(value);
       if (seen.has(key)) continue;
       seen.add(key);
-      const accepted = schemaAccepts(node, value);
+      const accepted = schemaAccepts(node, value, schema) && (field.appsRules?.(value) ?? true);
       const effective = field.effective(value);
       const refused = field.refused?.(effective) ?? false;
       if (accepted) {

@@ -85,7 +85,7 @@ records what shipped, the owner's decisions, and the editorial rulings taken fro
 | Capability contracts: closed table, `provides`/`accepts`, `provisioned` shape, `providerKind: 'platform'`, `acceptorBlock` (ADR 0004, spec 004) | `packages/shared/src/contracts.ts:71-217`; coercion `packages/server/src/services/core/contracts.ts:25-61` | `mcp` becomes the acceptor block of a platform-provided provisioned contract `mcp@1`, modelled on `auth@1` (`contracts.ts:147-155`); a catalog `provides: ["mcp@1"]` is already dropped |
 | Plural acceptor participation (ADR 0004 §9, spec 004) | `contracts.ts:410-441` (`backupParticipations`) | Singular `mcp` object → plural `mcp: [...]` with stable `id` |
 | Consent freezes the privilege (#496) | `contracts.ts:310-370` | MCP consent snapshots endpoint + credential scope at consent time |
-| Per-app networks; platform reach only through a declared-attachment table (spec 012, ADR 0008 **Proposed**) | `packages/server/src/services/core/platform-attachments.ts:112-148,189-354`; `deployment.ts:3513-3590` | Fixed decision 9 / FR-008 (shared `hola-mcp`) superseded (#661) |
+| Per-app networks; platform reach only through a declared-attachment table (spec 012, ADR 0008 **Accepted 2026-12-17**) | `packages/server/src/services/core/platform-attachments.ts:112-148,189-354`; `deployment.ts:3513-3590` | Fixed decision 9 / FR-008 (shared `hola-mcp`) superseded (#661) |
 | Contract gateway `hola-contracts` attached under an alias, path-scoped (hola#660) | `packages/compose/docker-compose.yml:267-288` | Precedent for a platform proxy on `hola` plus N app networks |
 | Grant lifecycle: add/revoke, `grantHistory`, upgrade delta, revert on unstarted promote (spec 012, spec 014) | `grant-lifecycle.ts:58-100,217-247,366`; `deployment.ts:2560-2717` | Home for MCP enablement/consent; acceptor-side consent does not exist yet (slice 02) |
 | Hashed, prefixed, one-time-reveal tokens; opaque sessions (#471, #525) | `services/auth/contract-tokens.ts:46-167`; `session-store.ts:66-72` | Precedent for MCP tokens; MCP tokens must never be registered in the control-plane `AuthService` (`simple-factory.ts:227-235`) |
@@ -156,6 +156,12 @@ records what shipped, the owner's decisions, and the editorial rulings taken fro
   partially written or wrongly-moded file. The alternative of `chown`ing files to each consumer's
   uid (`0400`/`0700`) is not chosen (research.md Decision 4). (Resolves Owner Decisions Pending 9;
   FR-053; slice 03 mount, slice 04 writer.)
+- Q: Is the isolation model MCP builds on accepted? → A: **Yes, ratified.** ADR 0008 (including its
+  MCP amendment and the `mcp` attachment row), constitution 2.2.0 (Principle I: apps never join
+  the shared `hola` network) and ADR 0004 §14 (`mcp@1`) are accepted as of 2026-12-17. The
+  constitution amendment is applied to `.specify/memory/constitution.md`. The real-host
+  validation of ADR 0008 is a separate open item and is not claimed. (Resolves Owner Decisions
+  Pending 3; FR-043.)
 
 **Editorial rulings from evidence (2026-12-16).** Each is recorded as decided, with its evidence
 in [research.md](./research.md) §4–§5.
@@ -179,6 +185,67 @@ in [research.md](./research.md) §4–§5.
 
 **Owner decisions pending** are listed in [§ Owner Decisions Pending](#owner-decisions-pending);
 none of them blocks slice 02.
+
+### Session 2026-12-17 (slice 02)
+
+Taken unattended while planning MCP Gateway 02 (contract, schema, consent, channel); each answer
+is the documented recommendation, applied in the sections named. Evidence for Q1: every
+`src/*/src/manifest.json` and `examples/*/src/manifest.json` in try-hola/apps `origin/main`
+(`5048b18`, 33 manifests) and the generated `catalog.json` carry no `mcp` key in either shape
+(only Hindsight's and Omnigraph's descriptions and tags mention MCP), and the apps manifest schema
+root is `additionalProperties: false` with no `mcp` property, so no published bundle can carry one.
+
+- Q: Should a singular `mcp` object (the 2026-07 draft shape) be normalized into a one-entry
+  plural list, as `backup` is? → A: **No. Plural only.** No published manifest has ever carried a
+  singular block, so there is nothing to stay compatible with. The server's reader returns no
+  endpoints for a non-array `mcp` and the publish-time coercer reports it once; the apps schema
+  declares `mcp` as `type: array`, so it rejects the object; the manifest agreement probes the
+  singular object on both sides (schema rejects, server ignores). Applied: § Manifest Contract
+  (Contract rules), § Compatibility and Migration, FR-001.
+- Q: When a declared MCP endpoint is invalid, does draft finalization fail, or is the endpoint
+  dropped and reported? → A: **Split by when the fault is knowable; install is never blocked by a
+  passive declaration.** A shape fault (schema-level: unknown key, bad id, path, port, transport,
+  auth) drops that entry at publish-time coercion with one warning, as every manifest coercer
+  fails open. A resolution fault (service absent from the finalized compose, scaled beyond one
+  replica, not on the app's default network or using `network_mode`; `secretEnv` not an
+  `isSecret` entry or resolving empty; a path parameter value outside its grammar) is recorded
+  at finalize on the endpoint as `invalid` with a reason, shown in preflight and status, and the
+  endpoint can never be consented or activated. The install proceeds — unless the operator's
+  create, promote or grant request consents to an invalid endpoint, which is refused before
+  anything is staged with `MCP_ENDPOINT_INVALID`. Applied: § Manifest Contract (preamble), FR-003,
+  § Failure Semantics.
+- Q: Where is MCP enablement and per-endpoint consent recorded — as a new grant kind in the
+  existing grant machinery, or in a sibling store? → A: **A new grant kind in the existing
+  machinery.** `GrantRef.kind` gains `mcp`, the grant id is `mcp:<endpointId>`, and the deployment
+  record carries `mcpEnabled` and `mcpConsents` as grant-state fields, so the spec 012 history
+  (`consented`/`revoked`/`carried`/`dropped`/`declined`), the upgrade delta, the spec 014
+  revert-on-unstarted-promote snapshot and both locks (the grant lock and the deployment
+  lifecycle lock) apply unchanged. Three differences from provider grants, all fail-closed: an
+  added MCP grant never blocks an upgrade (unanswered stays `pending-consent`); any change to a
+  consented snapshot field (service, port, concrete path, auth mode, `secretEnv`) counts as
+  widening and needs re-consent, and an endpoint the target release no longer declares is
+  `dropped`; an MCP-only grant change re-applies by reconciling platform attachments, never by
+  restarting the app. Disabling a deployment's participation revokes every endpoint consent.
+  Applied: FR-048, § Service and State Model (Key entities), § Desired-State Reconciliation
+  (Lifecycle ordering).
+- Q: How may an endpoint path carry an install-time value such as Hindsight's memory bank
+  (Owner Decisions Pending 5)? → A: **Bounded, whole-segment parameters bound to an install-time
+  setting.** A path segment may be a placeholder `{name}` (`^[a-z][a-z0-9]{0,15}$`, at most two
+  per path), and the entry's `params` map binds each placeholder to a non-secret `defaultEnv`
+  key. At finalize the value is read from the resolved environment and must match
+  `^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$` (unreserved characters only, so it needs no escaping and
+  cannot be a dot segment); the concrete path is what consent snapshots, so changing the value
+  later needs re-consent. No other substitution exists. Whether a bundle uses it stays slice 06's
+  call. Applied: § Manifest Contract (Field semantics), § Owner Decisions Pending 5, § Edge Cases.
+- Q: How does the gateway address a consented endpoint on an app network? → A: **By the IP the
+  reconciler reads from the declared service's own endpoint on the deployment's default network
+  (FR-059's first form), not by any name.** The reader requires exactly one container of the
+  deployment's compose project and declared service (labels `com.docker.compose.project`,
+  `com.docker.compose.service`, `sh.hola.deployment`) with an IPv4 address on that network, and
+  re-reads it on every reconcile pass. No alias is injected into compose (so every app's rendered
+  compose is byte-identical whether or not it declares MCP), and the gateway and auth-adapter
+  container names join the reserved platform names. Applied: § Network and Container Contract,
+  FR-032, FR-045.
 
 ## Fixed Decisions for Planning
 
@@ -288,7 +355,7 @@ spec change rather than silently substituted during planning.
 - **MCP access token**: a Hola-issued compatibility credential accepted by the aggregate
   endpoint. It is not the Hola control-plane admin key and not an Authentik access token.
 - *(Added 2026-12-16)* **`mcp@1`**: the platform-provided, provisioned capability contract an app
-  accepts to participate (ADR 0004 §14, proposed).
+  accepts to participate (ADR 0004 §14, accepted 2026-12-17).
 - *(Added 2026-12-16)* **MCP endpoint (participation)**: one entry of an app's plural `mcp` block,
   identified by a stable `id` unique within the manifest.
 - *(Added 2026-12-16)* **MCP enablement / endpoint consent**: the operator's persisted decision to
@@ -298,7 +365,7 @@ spec change rather than silently substituted during planning.
 - *(Added 2026-12-16)* **Auth adapter**: the Hola-private ext_authz service that decides every MCP
   request and returns its principal and profile.
 - *(Added 2026-12-16)* **Declared attachment (`mcp` row)**: the reconciler row that connects the
-  gateway to an enabled deployment's default network (ADR 0008 §2, proposed row).
+  gateway to an enabled deployment's default network (ADR 0008 §2, accepted row).
 - *(Added 2026-12-16)* **Target id**: the short deterministic `[a-z0-9]` prefix derived from
   deployment id + endpoint id.
 
@@ -549,7 +616,8 @@ Hola, and verify the same target/tool set and public endpoint are restored from 
 - *(Added 2026-12-16)* An upstream enforces a Host allow-list that names the public app host, not
   the internal name the gateway uses (HOST-1; Omnigraph's `OMNIGRAPH_MCP_ALLOWED_HOSTS`).
 - *(Added 2026-12-16)* An endpoint path needs an install-time parameter (Hindsight's per-bank
-  `/mcp/<bank>/`).
+  `/mcp/<bank>/`). *(2026-12-17: bounded `{name}` placeholder bound to a non-secret setting; a
+  value outside the grammar makes the endpoint `invalid`; a changed value needs re-consent.)*
 
 ## Manifest Contract
 
@@ -559,7 +627,11 @@ declares MCP but violates this contract. *(Amended 2026-12-16: the shipped manif
 every server coercer fails open for forward compatibility (`docs/MANIFEST_AGREEMENT.md`). Slice 02
 reconciles the two: an invalid entry MUST never become activatable — whether it fails finalize or
 is dropped with a reported warning, and apps CI rejects it at publish. A block without
-`accepts: ["mcp@1"]`, or `accepts` without a valid block, registers nothing and is reported.)* The failure-isolation rule applies after a valid app has
+`accepts: ["mcp@1"]`, or `accepts` without a valid block, registers nothing and is reported.)*
+*(Settled 2026-12-17, slice 02: shape faults drop the entry at publish-time coercion with a
+warning; resolution faults mark the endpoint `invalid` at finalize, so it can never be consented
+or activated, and the install proceeds unless the request consents to an invalid endpoint, which
+is refused with `MCP_ENDPOINT_INVALID` — Clarifications, Session 2026-12-17 (slice 02).)* The failure-isolation rule applies after a valid app has
 been deployed: endpoint discovery and invocation failures degrade MCP without failing the app.
 
 ### Shape
@@ -634,6 +706,14 @@ Unauthenticated internal endpoint example:
 replica or an upstream that does not require `Mcp-Session-Id` (FR-054); `path` stays a literal
 (install-time path parameters such as Hindsight's bank are a slice 06 design question, never
 arbitrary substitution).
+*Amended 2026-12-17 (slice 02):* `path` is canonical by grammar: `/`, or one or more segments
+each `[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}` or a placeholder `{name}`, with an optional trailing
+`/`, at most 256 characters. No `%`, so no encoded traversal or ambiguous escaping; no `.`/`..`
+or empty segment; no `?`, `#`, `\`, `:`, `@`, whitespace or control character, so no query,
+fragment, scheme, authority, userinfo or header injection. A placeholder is bound through the
+entry's `params` (`{"<name>": {"env": "<non-secret defaultEnv key>"}}`, at most two) and resolved
+at finalize to a value matching `^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$`; the concrete path is what
+consent snapshots. `id` follows `^[a-z0-9]{1,16}$`; an entry has no other keys.
 
 ### Contract rules
 
@@ -652,6 +732,10 @@ arbitrary substitution).
 - *(Added 2026-12-16)* `mcp` requires `accepts: ["mcp@1"]`; `provides: ["mcp@1"]` is dropped with a
   warning (platform-provided contract). Bundles adding `mcp` set a `minHolaVersion` floor so an
   older server that drops the unknown contract does not install them believing MCP works.
+- *(Added 2026-12-17, slice 02)* Plural only: a singular `mcp` object is never normalized. No
+  published manifest carries one (try-hola/apps `origin/main`, every bundle manifest and
+  `catalog.json`); the reader returns no endpoints for it, the coercer reports it, and apps CI
+  rejects it (`type: array`).
 - *(Added 2026-12-16)* The block is registered in the manifest agreement
   (`manifest-contract.ts`, `docs/MANIFEST_AGREEMENT.md`) and in try-hola/apps
   `schemas/manifest.schema.json` before any bundle ships it.
@@ -746,6 +830,11 @@ arbitrary substitution).
   addresses a target by the IP it reads from the target's own network endpoint, re-read when the
   container is recreated, or by a reserved name it has verified unique among every endpoint's
   DNSNames on every network the gateway is attached to; FR-059–FR-061.)*
+  *(Decided 2026-12-17, slice 02: the address form. The reconciler reads the IP of the one
+  container of the deployment's project and declared service on its default network and
+  re-reads it every pass; no alias is injected, so compose output is unchanged for every app;
+  `hola-mcp-gateway` and `hola-mcp-auth` are reserved platform names — Clarifications, Session
+  2026-12-17 (slice 02).)*
 - Network and service-name injection MUST remain deterministic across restart, upgrade, rollback,
   and multiple installations of the same app.
 - *(Added 2026-12-16)* Under `HOLA_APP_NETWORK_ISOLATION=legacy` no `mcp` attachment is made and MCP
@@ -958,7 +1047,7 @@ manually add persistent targets through agentgateway and expect Hola to preserve
 | Delete | Remove/disable target and runtime secret before Compose teardown whenever possible; deletion proceeds even if gateway reconciliation fails, with startup cleanup guaranteed. *(Amended 2026-12-16: the removal step sits beside the private-ingress offboard, before teardown — `onDeploymentRemoved` runs too late; profile grants naming the deployment are withdrawn in the same step.)* |
 | Hola startup | Rehydrate deployments, compute complete desired set, remove stale files, emit full deterministic config, then verify observed state. |
 | Gateway restart | Reload the last valid desired config, then accept a full reconcile from Hola; no manual registration. *(Amended 2026-12-16: holds only because the gateway config carries no JWKS URL — with one, the gateway refuses to start while Authentik is unreachable, FL2; the adapter owns JWT validation. Config is re-applied from the read-only file, RESTART-1.)* |
-| *(Added 2026-12-16)* Enable / consent / disable on a running deployment | Enable: record consent, attach, add target, no app restart. Disable or revoke: apply the withdrawal barrier (adapter denial / detach) first, then remove the target; confirmed within 10 s. |
+| *(Added 2026-12-16)* Enable / consent / disable on a running deployment | Enable: record consent (grant kind `mcp`, under the grant lock; 2026-12-17), attach, add target, no app restart. Disable or revoke: apply the withdrawal barrier (adapter denial / detach) first, then remove the target; confirmed within 10 s. |
 | *(Added 2026-12-16)* Host switches to `legacy` isolation | Every MCP target is withdrawn and the `mcp` attachments removed; status names the reason (FR-046). |
 
 ### Reconciliation properties
@@ -1030,6 +1119,9 @@ format. Agentgateway-specific rendering and health behavior live behind the Real
 - *(Added 2026-12-16)* **McpEnablement / McpEndpointConsent**: per deployment: enabled flag, and per
   endpoint the consented snapshot (service, port, path, auth mode, secret reference) pinned to the
   release it answers, appended to the deployment's grant history, revocable.
+  *(Amended 2026-12-17, slice 02: stored on the deployment record as grant-state fields
+  `mcpEnabled` and `mcpConsents` — each consent `{endpointId, releaseId, targetId, snapshot,
+  consentedAt, consentedBy?}` — under grant kind `mcp`; see [data-model.md](./data-model.md).)*
 - *(Added 2026-12-16)* **McpConnectionProfile**: id, name, default-deny grants
   `{deploymentId, endpointId, tools?: string[]}`, which Authentik groups map to it (if any).
 - *(Added 2026-12-16)* **McpAccessToken** *(amended)*: bound to one profile; prefix `hola_mcp_`;
@@ -1116,6 +1208,8 @@ behaviors. Exact route grouping may follow existing conventions.
     the platform-provided provisioned contract `mcp@1`; requires `accepts: ["mcp@1"]`; parsed by one
     shared pure reader (pattern `backupParticipations`). Declaration is support, not privilege
     (FR-048). [contracts/mcp-contract.md](./contracts/mcp-contract.md)
+  - **Amended 2026-12-17 (slice 02):** plural only; a singular object yields no endpoints and is
+    reported (no published manifest carries one).
 - **FR-002**: The system MUST preserve `mcp` metadata unchanged through catalog detail, draft,
   finalize, release, deployment, promote, rollback, and restart rehydration paths.
 - **FR-003**: The system MUST reject invalid service, port, path, transport, auth mode, or bearer
@@ -1124,6 +1218,11 @@ behaviors. Exact route grouping may follow existing conventions.
     from the resolved compose, or whose `secretEnv` resolves empty, MUST never become activatable;
     slice 02 settles fail-finalize vs drop-with-report against the manifest agreement's fail-open
     coercers.
+  - **Settled 2026-12-17 (slice 02):** shape faults are dropped with a warning at publish-time
+    coercion; resolution faults (service absent, more than one replica, not on the default network
+    or `network_mode` set, `secretEnv` not an `isSecret` entry or empty, path parameter value
+    outside its grammar) mark the endpoint `invalid` at finalize with a reason; an invalid endpoint
+    cannot be consented, and a request consenting to one is refused (`MCP_ENDPOINT_INVALID`).
 - **FR-004**: Apps without `mcp` metadata MUST retain their current install/runtime behavior.
   - **Amended 2026-12-16:** also: an app that declares `mcp@1` but is not enabled, and every app
     while the MCP provider is disabled, renders a byte-identical compose and gets no `mcp`
@@ -1245,6 +1344,9 @@ behaviors. Exact route grouping may follow existing conventions.
   - **Amended 2026-12-17:** recommended host and its two mandatory guards (reserved-name refusal,
     pre-render ambiguity check): § Network and Container Contract and
     [contracts/attachment-row.md](./contracts/attachment-row.md#upstream-host-naming-iso-4).
+  - **Decided 2026-12-17 (slice 02):** the target's host is the IP read from the declared
+    service's endpoint on the deployment's default network (FR-059's first form); its port and
+    concrete path come from the consented snapshot. No name, so no alias to spoof.
 - **FR-033**: The gateway MUST enforce bounded connection, initialization, invocation, response,
   and schema limits so one target cannot exhaust the platform.
   - **Amended 2026-12-16:** natively available: route `responseIdleTimeout` (crude: drops the
@@ -1311,6 +1413,9 @@ behaviors. Exact route grouping may follow existing conventions.
   - **Amended 2026-12-17 (owner decision):** the refusal set is extended and made concrete by
     FR-059–FR-061 (hostnames, case-insensitivity, dotted names, upgrade/rollback, runtime DNSNames
     inspection).
+  - **Amended 2026-12-17 (slice 02):** `hola-mcp-gateway` and `hola-mcp-auth` join the reserved
+    platform names (compose validation and the reconciler's refusal pass); targets are addressed
+    by endpoint IP (FR-032), so no Hola-injected MCP alias exists to reserve.
 - **FR-046**: While `HOLA_APP_NETWORK_ISOLATION=legacy`, MCP MUST NOT be enabled for any deployment,
   no `mcp` attachment is made, existing targets are withdrawn, and status MUST name the reason.
 - **FR-047** *(supersedes FR-019)*: The gateway MUST run `statefulMode: stateless`. Configuration-
@@ -1325,6 +1430,13 @@ behaviors. Exact route grouping may follow existing conventions.
   endpoint or changes any snapshotted field needs re-consent before that endpoint activates; one
   that removes or narrows an endpoint withdraws it automatically; a promote reverted before `up`
   reverts MCP consent with the other grants.
+  - **Amended 2026-12-17 (slice 02):** recorded as grant kind `mcp` (grant id `mcp:<endpointId>`)
+    in the existing grant machinery, with `mcpEnabled`/`mcpConsents` as grant-state fields. Any
+    change to a snapshotted field is a widening (re-consent); an endpoint no longer declared is
+    `dropped`. An unanswered MCP grant never blocks an upgrade; it stays `pending-consent`. An
+    MCP-only grant change re-applies by reconciling attachments, never by restarting the app.
+    Disabling revokes every endpoint consent. Enabling is refused under `legacy` isolation
+    (FR-046) and for an `invalid` endpoint. Existing installs start disabled.
 - **FR-049**: Access MUST be governed by operator-created connection profiles, default deny. A
   profile grants specific `(deploymentId, endpointId)` pairs, optionally narrowed to exact tool
   names; an all-tools grant is explicit and discloses that new tools appear automatically. Every
@@ -1456,8 +1568,8 @@ These are release blockers:
 
 | Failure | Required behavior |
 |---|---|
-| Invalid manifest MCP block | Reject/coerce it consistently before target activation; catalog quality tests fail for official bundles. |
-| Missing bearer secret | Fail draft/finalize clearly before deployment; never configure an empty credential. |
+| Invalid manifest MCP block | Reject/coerce it consistently before target activation; catalog quality tests fail for official bundles. *(Settled 2026-12-17, slice 02: shape faults dropped with a warning; resolution faults mark the endpoint `invalid`; it is never consentable.)* |
+| Missing bearer secret | Fail draft/finalize clearly before deployment; never configure an empty credential. *(Amended 2026-12-17, slice 02: the endpoint is marked `invalid` at finalize and a request consenting to it fails before anything is staged (`MCP_ENDPOINT_INVALID`); an install that does not opt in proceeds, with the endpoint unavailable.)* |
 | App starts but MCP endpoint is unavailable | App remains running; target is degraded/not advertised; retry with backoff. |
 | Gateway unavailable during app install | App lifecycle completes; desired MCP state persists/recomputes; system MCP health is degraded; retry later. *(Amended 2026-12-16: a failed `mcp` attachment is logged on the deployment and retried by the periodic reconcile, like every attachment.)* |
 | Invalid generated gateway config | Retain last-known-good config for unrelated targets, report failure, and never partially load. *(Amended 2026-12-16: caught before write by `--validate-only`; if the gateway still rejects it, it keeps the old config (RELOAD-2), so MCP readiness fails closed and any withdrawal in that generation is enforced by the barrier of FR-052.)* |
@@ -1511,6 +1623,9 @@ These are release blockers:
   before any bundle ships it (slice 06), and the two repos' changes are ordered so no
   intermediate state lets a bundle install believing MCP works.
 - *(Added 2026-12-16)* A host on `legacy` isolation upgrades with MCP unavailable (FR-046).
+- *(Added 2026-12-17, slice 02)* No published bundle carries an `mcp` block in either shape, so
+  there is no singular-to-plural migration; existing deployments start with MCP disabled and no
+  consents, and nothing is enabled for them by a server upgrade.
 - The selected agentgateway version is pinned and its config schema/version is recorded. Upgrades
   require compatibility tests and last-known-good rollback behavior. *(2026-12-16: v1.8.1 by index
   digest; a version bump re-runs `poc/gateway/run.sh` and `poc/auth/run.sh` as its qualification.)*
@@ -1732,6 +1847,27 @@ Hindsight; try-hola/apps) · 07 end-to-end qualification and release decision. I
 feature), #661 (declared attachment, not a shared network), #730 (Authentik `?managed=` lookup,
 side finding). Owner-brief gates M01–M10 are mapped in [plan.md](./plan.md#gates-m01m10).
 
+### Slice 02 coverage (added 2026-12-17)
+
+Tests live under `packages/server/src/__tests__/`; Docker-gated proof is
+`integration/mcp-channel-isolation.it.ts`. A claim here is hermetic unless it names the IT.
+
+| Requirement | Covered by |
+|---|---|
+| FR-001 (plural `mcp` block, `mcp@1`) | `shared/mcp-endpoints.test.ts`, `bundles/contracts.test.ts`, `catalog/manifest-mcp.test.ts`, `catalog/manifest-agreement.test.ts` |
+| FR-002, FR-003 (declared, never activatable by declaring) | `drafts/mcp-resolution.test.ts`, `deployments/mcp-consent.test.ts`, `services/mcp-aggregation.test.ts` |
+| FR-004 (byte-identical when not enabled) | `deployments/mcp-compose-unchanged.test.ts` |
+| FR-032 (deployment-unique address) | `services/mcp-identity.test.ts`, `services/mcp-endpoint-address.test.ts`, `docker/network-endpoint.test.ts`; IT (d) |
+| FR-040 (no secret in any record, payload or log) | `deployments/mcp-no-secret-leak.test.ts`, `deployments/mcp-backup-restore.test.ts` |
+| FR-044 (declared `mcp` attachment) | `deployments/platform-attachments.test.ts`, `deployments/mcp-attachment-lifecycle.test.ts`, `deployments/network-isolation-lifecycle.test.ts`; IT |
+| FR-046 (legacy refusal) | `deployments/mcp-consent.test.ts`, `services/mcp-aggregation.test.ts`; IT (switch to legacy) |
+| FR-048 (enablement and per-endpoint consent) | `deployments/mcp-consent.test.ts`, `deployments/mcp-promote.test.ts`, `deployments/mcp-rollback.test.ts`, `deployments/mcp-grant-lifecycle.test.ts`, `auth/credential-boundaries.test.ts` |
+| FR-054 (single replica) | `drafts/mcp-resolution.test.ts`, `deployments/platform-attachments.test.ts` (`multi-replica`) |
+| SC-012 (a), (b), (d), (e), (f) | IT `mcp-channel-isolation.it.ts` against a stand-in gateway; hermetic halves in `deployments/platform-attachments.test.ts` |
+| SC-012 (c) | **Slice 03** (needs the real gateway data plane); NOT RUN |
+| SC-016 (enable refused under `legacy`) | `deployments/mcp-consent.test.ts`, `services/mcp-aggregation.test.ts` |
+| SC-018, gateway-call half | **Slice 03**; NOT RUN. The address-read half is covered by `services/mcp-endpoint-address.test.ts` and IT (d) |
+
 ### Fixed decisions
 
 | Item | Disp. | Now | Slice | Issue |
@@ -1795,7 +1931,7 @@ side finding). Owner-brief gates M01–M10 are mapped in [plan.md](./plan.md#gat
 | FR-040 | K | — | 03/04 | #145 |
 | FR-041 | K | — | all | #145 |
 | FR-042 | A | + negative reach, profiles, revocation, clients | 07 (rehearsed 06) | #145, #661 |
-| FR-043 | A | ADR 0004 §14 + ADR 0008 row, proposed | 01 (this change) → ratify before 02 merges | #145, #661 |
+| FR-043 | A | ADR 0004 §14 + ADR 0008 row, ratified 2026-12-17 | 01 (drafted) → 02 (aligned, ratified) | #145, #661 |
 | FR-044 | N | declared `mcp` attachment | 02 | #661 |
 | FR-045 | N | config confinement, listener isolation | 03 (02 for the host name) | #661 |
 | FR-046 | N | legacy refusal | 02 | #661 |
@@ -1876,14 +2012,19 @@ Recorded, not decided. None blocks slice 02 unless stated.
 2. ~~**Default group → profile mapping.**~~ *(Decided 2026-12-17: nothing until granted; no implicit mapping, admins included; see Clarifications, Session 2026-12-17.)* Which Authentik groups grant which connection profiles by
    default (the PoC used `hola-admins` → `admin`, `hola-mcp-readonly` → `readonly`). Default deny
    either way. Gates slice 04's provisioning defaults.
-3. **Ratification of ADR 0008 and constitution 2.2.0** (spec 012). The isolation model MCP builds on
+3. ~~**Ratification of ADR 0008 and constitution 2.2.0** (spec 012). The isolation model MCP builds on
    is shipped in code but still "Proposed"; Principle I still says apps join `hola`. Ratify before
    slice 02 code merges, alongside the proposed ADR 0004 §14 and ADR 0008 `mcp` row appended in
-   this change. Does not block slice 02 planning.
+   this change. Does not block slice 02 planning.~~
+   *(Decided 2026-12-17: ratified, relayed by the coordinator as the owner's decision; see
+   Clarifications, Session 2026-12-17 (owner decisions).)*
 4. **Upstream least privilege for the pilot.** Omnigraph's only token is an admin actor; using it is
    an explicit, disclosed exception or the pilot waits for a scoped identity (slice 06).
-5. **Install-time path parameters** (Hindsight's `/mcp/<bank>/`) — bounded, allow-listed
-   parameters or one endpoint per bank (slice 06; schema impact on slice 02 if allowed).
+5. ~~**Install-time path parameters** (Hindsight's `/mcp/<bank>/`) — bounded, allow-listed
+   parameters or one endpoint per bank (slice 06; schema impact on slice 02 if allowed).~~
+   *(Schema decided 2026-12-17 in slice 02, per the MCP Gateway 02 brief: bounded whole-segment
+   placeholders bound to a non-secret setting; see Clarifications, Session 2026-12-17 (slice 02).
+   Whether Hindsight uses one placeholder or one endpoint per bank stays slice 06's call.)*
 6. **Existing public `/mcp` routes of catalog apps** (Hindsight, Omnigraph forward-auth bypasses):
    keep, restrict or remove once the aggregate exists (slice 06).
 7. **Tool-surface default for a target grant**: exact tool allowlist by default vs explicit
@@ -1943,7 +2084,7 @@ Follow-ups recorded (out of scope here): migrate other app secrets out of releas
 - Catalog changes in `try-hola/apps` for real MCP-capable apps or dedicated fixtures.
 - *(Added 2026-12-16)* The shipped capability-contract registry and coercion (ADR 0004, spec 004),
   grant lifecycle and revert (specs 012, 014), declared-attachment reconciler and per-app networks
-  (spec 012, ADR 0008 — Proposed), hashed-token and redaction precedents, platform image pin file,
+  (spec 012, ADR 0008 — Accepted 2026-12-17), hashed-token and redaction precedents, platform image pin file,
   and manifest agreement checker (spec 015, scalar-only today — must learn an array of objects).
 - *(Added 2026-12-16)* A Hola-owned auth adapter image, built and pinned like other platform images.
 - *(Added 2026-12-16)* try-hola/apps `schemas/manifest.schema.json` and `bin/validate-manifest.mjs`

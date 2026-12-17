@@ -77,6 +77,7 @@ const CONTAINERS: PlatformContainers = {
   contracts: `${RUN}-hola-contracts`,
   // The host a provider's HOLA_API_URL names: on its network, the gateway.
   contractsAlias: `${RUN}-hola-server`,
+  mcp: `${RUN}-hola-mcp-gateway`,
 };
 const WEB = `${RUN}-hola-web`;
 const PG = `${RUN}-authentik-postgres`;

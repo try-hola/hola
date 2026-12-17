@@ -196,6 +196,44 @@ describe('findUndeclaredAcceptorBlocks', () => {
   });
 });
 
+describe('mcp@1 (spec 002, slice 02)', () => {
+  test('is a known ref and acceptable', () => {
+    const { logger, warnings } = makeSpyLogger();
+    expect(coerceAccepts(['mcp@1'], logger, ctx)).toEqual(['mcp@1']);
+    expect(warnings).toHaveLength(0);
+  });
+
+  test('`provides: ["mcp@1"]` from a catalog app is dropped with a warning (platform-provided)', () => {
+    const { logger, warnings } = makeSpyLogger();
+    expect(coerceProvides(['mcp@1', 'backup@1'], logger, ctx)).toEqual(['backup@1']);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.context).toMatchObject({ ref: 'mcp@1' });
+  });
+
+  test('an unknown version is dropped with a warning and the app participates in nothing', () => {
+    const { logger, warnings } = makeSpyLogger();
+    expect(coerceAccepts(['mcp@2'], logger, ctx) ?? []).toEqual([]);
+    expect(warnings).toHaveLength(1);
+  });
+
+  test('an `mcp` block without `accepts: ["mcp@1"]` is reported, and nothing is repaired', () => {
+    expect(findUndeclaredAcceptorBlocks({ mcp: [] }, undefined)).toEqual(['mcp@1']);
+    expect(findUndeclaredAcceptorBlocks({ mcp: [] }, ['mcp@1'])).toEqual([]);
+  });
+
+  test('carries no provider grant, so `consumes: mcp` and a provider role grant nothing', () => {
+    expect(providerGrantsFor(['mcp@1'])).toEqual([]);
+    expect(grantKindsFor(['mcp@1'])).toEqual([]);
+    expect(missingGrantConsents(['mcp@1'], [])).toEqual([]);
+  });
+
+  test('appears in the rollup with no providers', () => {
+    const rollup = buildContractRollup([]);
+    const mcp = rollup.find((r) => r.ref === 'mcp@1');
+    expect(mcp).toMatchObject({ shape: 'provisioned', providerKind: 'platform', providers: [] });
+  });
+});
+
 describe('provider grants (ADR 0004 §4)', () => {
   test('backup@1 carries the apps-data grant; the other contracts carry none', () => {
     expect(providerGrantsFor(['backup@1'])).toEqual([
@@ -843,5 +881,47 @@ describe('restore@1 promoted to a real brokered contract (spec 008, supersedes s
     expect('PARTICIPATION_MARKERS' in contracts).toBe(false);
     expect('RESTORE_PARTICIPATION_REF' in contracts).toBe(false);
     expect('isParticipationMarker' in contracts).toBe(false);
+  });
+});
+
+describe('buildContractRollup: the mcp@1 row (spec 002, slice 02; T046)', () => {
+  const deployment = (id: string): ContractRollupEntry['deployment'] => ({ deploymentId: id, name: id, app: id, icon: '📦', status: 'running' });
+  const row = (items: ContractRollup[]) => items.find((i) => i.ref === 'mcp@1')!;
+
+  test.each([
+    [{ state: 'available' }],
+    [{ state: 'enabled' }],
+    [{ state: 'denied', reason: 'legacy-isolation' }],
+  ] as const)('the provider state %j rides the mcp@1 row and no other', (state) => {
+    const items = buildContractRollup([], undefined, state as never);
+    expect(row(items).platformProvider).toEqual(state as never);
+    expect(items.filter((i) => i.ref !== 'mcp@1').every((i) => i.platformProvider === undefined)).toBe(true);
+  });
+
+  test('without a provider state the row carries none (an absent switch is not "available")', () => {
+    expect(row(buildContractRollup([])).platformProvider).toBeUndefined();
+  });
+
+  test('each declared endpoint\'s participation reaches the acceptor, and never reads healthy, degraded or active', () => {
+    const participation = [
+      { endpointId: 'a', state: 'consented' },
+      { endpointId: 'b', state: 'pending-consent' },
+      { endpointId: 'c', state: 'invalid', reason: 'service-missing' },
+      { endpointId: 'd', state: 'denied', reason: 'attachment-refused' },
+    ] as never;
+    const items = buildContractRollup(
+      [{ deployment: deployment('notes'), contracts: { accepts: ['mcp@1'], mcp: { endpoints: [], resolution: {}, participation } } as never }],
+      undefined,
+      { state: 'enabled' },
+    );
+    const acceptor = row(items).acceptors[0]!;
+    expect(acceptor.mcp).toEqual(participation);
+    expect(JSON.stringify(acceptor.mcp)).not.toMatch(/"(healthy|degraded|active)"/);
+    expect(row(items).providers).toEqual([]);
+  });
+
+  test('an acceptor with no declared endpoint carries no mcp key', () => {
+    const items = buildContractRollup([{ deployment: deployment('plain'), contracts: { accepts: ['mcp@1'] } }]);
+    expect('mcp' in row(items).acceptors[0]!).toBe(false);
   });
 });

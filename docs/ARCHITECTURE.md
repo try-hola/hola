@@ -58,7 +58,7 @@ browser ──TLS──▶ Traefik ──▶ web (nginx: SPA + /api proxy) ─�
   the service named after the app id, else the first service. So a multi-service
   app whose web service is neither named after the app id nor listed first is
   routed correctly as long as its manifest declares `ingress.service`.
-- **App network isolation (spec 012, ADR 0008 — Proposed).** With
+- **App network isolation (spec 012, ADR 0008 — Accepted 2026-12-17).** With
   `HOLA_APP_NETWORK_ISOLATION=enforce` (the default) no app container joins `hola`.
   Each app keeps its own `app-<deploymentId>` network(s); the server attaches
   platform containers to an app's default network only through declared channels:

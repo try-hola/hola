@@ -47,6 +47,8 @@ const PINNED: Readonly<Record<string, ProviderGrantKind | null>> = {
   'push@1': null,
   'container-logs@1': 'container-logs',
   'restore@1': 'restore-staging',
+  // Spec 002: platform-provided, consent is the endpoint grant (kind 'mcp'), no provider privilege.
+  'mcp@1': null,
 };
 
 function liveGrantKinds(): Record<string, ProviderGrantKind | null> {

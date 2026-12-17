@@ -22,6 +22,10 @@
  *                  host of the API URL the provider is given (`hola-server`) as
  *                  an alias, so that URL reaches the gateway unchanged.
  *  - `directory` — the LDAP outpost, for a `native-ldap` app.
+ *  - `mcp`       — the MCP gateway (spec 002), for a deployment that holds a
+ *                  consent for at least one endpoint whose service is running.
+ *                  No alias: the gateway addresses the endpoint by the container's
+ *                  IP on this network (D02-7), so nothing is injected into the app.
  *  - `identity`  — the identity provider, for a `native-oidc` app ONLY when no
  *                  public identity-provider URL is configured (the issuer then
  *                  falls back to the internal address).
@@ -31,7 +35,9 @@
  * the app's provisioned auth mode.
  */
 
-import type { DockerService } from './docker';
+import type { DockerService, NetworkEndpoint } from './docker';
+import { mcpAddressFromMembers } from './mcp-identity';
+import type { McpAttachmentObservation } from './mcp-aggregation';
 import type { NetworkIsolationMode } from '@hola/shared';
 import { PLATFORM_HOLA_ALIASES, isPlainDnsName, normalizeDnsName } from '@hola/shared/compose-validate';
 import { getLogger } from '../../lib/logger';
@@ -63,6 +69,8 @@ export interface PlatformContainers {
   contracts: string;
   /** The name the gateway answers to on a provider's network: the API URL's host. */
   contractsAlias: string;
+  /** The MCP gateway (spec 002; `HOLA_MCP_GATEWAY_CONTAINER`, default `hola-mcp-gateway`). */
+  mcp: string;
 }
 
 /**
@@ -106,10 +114,11 @@ export function platformContainers(env: Record<string, string | undefined> = pro
     identity: pick('HOLA_AUTHENTIK_SERVER_CONTAINER', 'authentik-server'),
     contracts: pick('HOLA_CONTRACTS_CONTAINER', 'hola-contracts'),
     contractsAlias: contractsAliasFrom(env.HOLA_INTERNAL_API_URL),
+    mcp: pick('HOLA_MCP_GATEWAY_CONTAINER', 'hola-mcp-gateway'),
   };
 }
 
-export type AttachmentReason = 'routing' | 'contract' | 'directory' | 'identity';
+export type AttachmentReason = 'routing' | 'contract' | 'directory' | 'identity' | 'mcp';
 
 export interface DesiredAttachment {
   container: string;
@@ -117,6 +126,13 @@ export interface DesiredAttachment {
   reason: AttachmentReason;
   /** DNS names the container answers to on that network only. */
   aliases?: string[];
+  /**
+   * The row stands only while at least one of these compose services has a
+   * running container on the network (`mcp`, spec 002). Judged by the
+   * reconciler from Docker's own record; a row none of whose services runs is
+   * dropped, which detaches the container.
+   */
+  whenServicesRunning?: string[];
 }
 
 export interface AttachmentInput {
@@ -132,6 +148,12 @@ export interface AttachmentInput {
   ssoEnabled: boolean;
   /** `HOLA_AUTHENTIK_PUBLIC_URL` is set (OIDC back-channel goes via the public address). */
   identityPublicUrlSet: boolean;
+  /**
+   * Services of consented, valid MCP endpoints, derived by the caller only when
+   * the provider is on, isolation is `enforce`, the deployment is enabled and
+   * the consent still matches the active release. Empty or absent: no row.
+   */
+  mcpServices?: string[];
 }
 
 /** What a deployment is entitled to (pure; see the module comment for the table). */
@@ -144,6 +166,10 @@ export function desiredAttachments(input: AttachmentInput, containers: PlatformC
   }
   if (input.ssoEnabled && input.authMode === 'native-ldap') add(containers.ldap, 'directory');
   if (input.ssoEnabled && input.authMode === 'native-oidc' && !input.identityPublicUrlSet) add(containers.identity, 'identity');
+  const mcpServices = [...new Set(input.mcpServices ?? [])];
+  if (mcpServices.length > 0) {
+    out.push({ container: containers.mcp, network: input.network, reason: 'mcp', whenServicesRunning: mcpServices });
+  }
   return out;
 }
 
@@ -171,6 +197,8 @@ export interface ReconcileResult {
   refused?: string;
   /** Per-container failures (Docker refused, container missing). Reported, never thrown. */
   errors: string[];
+  /** What the pass saw of the `mcp` channel; present only for a target that asked for one. */
+  mcp?: McpAttachmentObservation;
 }
 
 /** Networks owned by an app (`app-<id>…`, or Compose's legacy `hola-<id>_…`), never the platform's own. */
@@ -201,14 +229,16 @@ export class PlatformAttachmentReconciler {
   constructor(
     private readonly docker: DockerService,
     private readonly containers: PlatformContainers = platformContainers(),
+    /** Told what each pass saw of a deployment's `mcp` channel (`undefined`: it asked for none). */
+    private readonly observer?: (deploymentId: string, observation: McpAttachmentObservation | undefined) => void,
   ) {}
 
   private managed(): string[] {
     // The API server stays managed although nothing attaches it any more
     // (hola#660): a provider network it joined before the gateway existed is
     // detached on the next pass, which is the migration.
-    const { traefik, server, ldap, identity, contracts } = this.containers;
-    return [...new Set([traefik, server, ldap, identity, contracts])];
+    const { traefik, server, ldap, identity, contracts, mcp } = this.containers;
+    return [...new Set([traefik, server, ldap, identity, contracts, mcp])];
   }
 
   /**
@@ -233,7 +263,7 @@ export class PlatformAttachmentReconciler {
    * digits, `-` and `_` (Docker folds some non-ASCII letters to ASCII ones when
    * it compares names). Throws when the names cannot be read.
    */
-  private async refusalReason(target: ReconcileTarget): Promise<string | undefined> {
+  private async refusalReason(target: ReconcileTarget, members: readonly NetworkEndpoint[]): Promise<string | undefined> {
     const platform = new Set(this.managed());
     // Every name a platform container is reached by. A Compose SERVICE name is
     // a DNS alias on the network too, so an app container whose service is
@@ -242,7 +272,6 @@ export class PlatformAttachmentReconciler {
     const platformNames = new Set([...platform, this.containers.contractsAlias, ...PLATFORM_HOLA_ALIASES].map(normalizeDnsName));
     const foreignRouting = new Set((target.foreignRoutingNames ?? []).map(normalizeDnsName));
     const ownRouting = normalizeDnsName(target.deploymentId);
-    const members = await this.docker.networkEndpoints(target.network);
     for (const c of members) {
       if (platform.has(c.name) && c.project !== target.projectName) continue; // the real platform container
       if (platformNames.has(normalizeDnsName(c.name))) return `container '${c.name}' of this app is named like a platform service`;
@@ -277,14 +306,27 @@ export class PlatformAttachmentReconciler {
   /** Make Docker match one deployment's desired attachments. Never throws. */
   async reconcileDeployment(target: ReconcileTarget): Promise<ReconcileResult> {
     const result: ReconcileResult = { connected: [], disconnected: [], errors: [] };
+    try {
+      await this.reconcileInto(target, result);
+    } finally {
+      this.observer?.(target.deploymentId, result.mcp);
+    }
+    return result;
+  }
+
+  private async reconcileInto(target: ReconcileTarget, result: ReconcileResult): Promise<ReconcileResult> {
     if (isPlatformNetwork(target.network)) {
       // Neither attach nor detach: the platform is meant to be on it.
       result.refused = `'${target.network}' is a platform network, not this app's own; the app's compose must not use it as its default network`;
       return result;
     }
     let refused: string | undefined;
+    let members: NetworkEndpoint[] = [];
+    let membersRead = false;
     try {
-      refused = await this.refusalReason(target);
+      members = await this.docker.networkEndpoints(target.network);
+      membersRead = true;
+      refused = await this.refusalReason(target, members);
     } catch (err) {
       // Fail closed: names that could not be read are not names that are
       // absent. Nothing is attached, and an existing attachment is removed.
@@ -292,8 +334,26 @@ export class PlatformAttachmentReconciler {
       result.errors.push(`could not read the containers on ${target.network} and the names they answer to: ${detail}`);
       refused = `the names the containers on ${target.network} answer to could not be read, so they could not be checked`;
     }
-    const desired = refused ? [] : target.attachments;
+    // An `mcp` row stands only while one of its services runs (D02-9), judged
+    // from the same read the refusal used. Members that could not be read
+    // were refused above, so no row survives them (fail closed).
+    const services: Record<string, 'ok' | 'not-running' | 'multi-replica' | 'unreadable'> = {};
+    const desired = (refused ? [] : target.attachments).filter((a) => {
+      if (!a.whenServicesRunning) return true;
+      if (!membersRead) return false;
+      let any = false;
+      for (const service of a.whenServicesRunning) {
+        const at = mcpAddressFromMembers(members, { project: target.projectName, deploymentId: target.deploymentId, service });
+        services[service] = at.ok ? 'ok' : at.reason;
+        any ||= at.ok;
+      }
+      return any;
+    });
     if (refused) result.refused = refused;
+    const asksForMcp = target.attachments.some((a) => a.reason === 'mcp');
+    if (asksForMcp) {
+      result.mcp = { services, ...(refused ? { refused } : {}) };
+    }
 
     for (const container of this.managed()) {
       let current: string[] | null;
@@ -303,6 +363,7 @@ export class PlatformAttachmentReconciler {
         result.errors.push(`could not inspect ${container}: ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
+      if (asksForMcp && container === this.containers.mcp && result.mcp) result.mcp.gatewayPresent = current !== null;
       const want = desired.find((a) => a.container === container);
       const attached = current?.includes(target.network) ?? false;
       if (want && !attached) {

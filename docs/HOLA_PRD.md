@@ -52,7 +52,7 @@ skeleton with placeholder images, not yet runnable. Closing exactly these gaps i
 - **Traefik-only ingress; no per-app host ports.** Apps run on their own Compose networks and are
   reached only through Traefik. (Until spec 012 the routed service of every app also joined the
   shared `hola` network, so apps were not isolated from each other or from the platform; ADR 0008,
-  Proposed, makes the per-app network the only one an app is on.) The former host-port reservation/registry is being removed.
+  Accepted 2026-12-17, makes the per-app network the only one an app is on.) The former host-port reservation/registry is being removed.
 - **HTTP framework migration is planned, not done.** The server currently uses a hand-rolled router
   on Bun's `Bun.serve()`. Adopting a Bun web framework (Hono — the pragmatic default — or Elysia)
   is tracked as dedicated future work, separate from the recovery critical path. The PRD's earlier
@@ -186,7 +186,7 @@ while retaining full control of their infrastructure.
   deployment/release state.
 - **Runtime:** Docker engine with Compose v2; deterministic per-deployment project names prevent
   conflicts; each app runs on its own network, which only Traefik and the platform services it
-  declared a need for are attached to (spec 012, ADR 0008 — Proposed).
+  declared a need for are attached to (spec 012, ADR 0008 — Accepted 2026-12-17).
 - **Ingress & Auth:** Traefik terminates HTTPS and routes by host. Authentication is two-phase
   (§0): control-plane admin/API-key first, then consolidated SSO (forward-auth / Authentik) in
   front of deployed apps.
