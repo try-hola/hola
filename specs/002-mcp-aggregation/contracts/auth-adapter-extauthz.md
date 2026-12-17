@@ -1,6 +1,21 @@
-# Auth adapter ext_authz contract (PROPOSED)
+# Auth adapter ext_authz contract (AGREED 2026-12-17)
 
-> **PROPOSED, NOT YET SUPPORTED.** The adapter does not exist in Hola. The PoC adapter
+> **AGREED between slices 03 and 04 on 2026-12-17 (design pass): interface 1 of
+> [plan.md](../plan.md#interfaces-slices-03-and-04-must-agree-before-either-merges). NOT YET
+> IMPLEMENTED.** Decision: the adapter returns `{profile, principal}` only — the body the combined
+> PoC proved. The profile → target/tool policy is rendered into the gateway configuration (target
+> `condition` + `mcpAuthorization`, [gateway-config.md § Rendering rules](./gateway-config.md#rendering-rules-agreed-2026-12-17)),
+> and reload-independent withdrawal comes from the adapter-side profile barrier
+> ([adapter-store.md](./adapter-store.md)): a barred profile gets `503 withdrawal-pending` on the
+> next request, on the same re-read path that applied a token revocation 14 ms after the write
+> (TOK-REVOKE). Returning the granted target set was rejected: untested in the PoC, it would put one
+> policy in two places, and the barrier already makes FR-026's 10 s bound independent of reloads
+> (RELOAD-2). Other agreed deltas, each marked *(AGREED)* below: OAuth profiles come from Hola's
+> subject bindings, not a token claim; the store file is `store.json`; `mcp-session-id` is not
+> forwarded; the gateway reaches the adapter by IP; last-used is a usage file; `HOLA_AUTH_MODE=none`
+> disables only the OAuth path.
+
+> *(Earlier banner, kept for history.)* **PROPOSED, NOT YET SUPPORTED.** The adapter does not exist in Hola. The PoC adapter
 > (`poc/auth/fixtures/adapter/adapter.mjs`) is a design probe; this contract generalises what it
 > proved (CB2, RV3, RV4, FL1) and adds what it did not implement (`Bearer hola_mcp_…`, expiry,
 > last-used tracking). Owners: slice 04 (adapter, token store), slice 03 (gateway route).
@@ -19,8 +34,17 @@ validation of its own and has no startup dependency on Authentik's JWKS.
 ## Deployment
 
 - Container `hola-mcp-auth`, on the platform `hola` network only (never attached to an app
-  network). Reached by the gateway at `hola-mcp-auth:9001`; the gateway is on `hola` for this
-  purpose and for nothing else. Non-root, read-only root filesystem, no Docker socket.
+  network). ~~Reached by the gateway at `hola-mcp-auth:9001`~~ *(AGREED 2026-12-17: reached at
+  `<adapter IPv4 on hola>:9001`, the address Hola reads from the adapter's own `hola` endpoint at
+  every render — FR-059; a changed address is re-rendered like any other.)* The gateway is on
+  `hola` for this purpose and for Traefik's requests. Non-root, read-only root filesystem, no
+  Docker socket.
+- *(AGREED 2026-12-17.)* Runs from the Hola server's own image (pinned with it, spec 013), command
+  `bun src/mcp-auth/main.ts`, user `65533:65533`, `group_add: [64991]`, `read_only`, `tmpfs: /tmp`,
+  `cap_drop: [ALL]`, `no-new-privileges`, Compose profile `mcp`, no host port. Its code is
+  `packages/server/src/mcp-auth/` and may import only `node:*`, `jose` and the pure foundation
+  modules (`services/core/mcp/types.ts`, `services/core/mcp/adapter-codec.ts`); a test enforces
+  the import boundary. `GET /healthz` answers 200 with no body detail.
 - Reads `runtime/mcp/adapter/` read-only ([gateway-config.md](./gateway-config.md#secret-file-layout)).
 - Calls Authentik (JWKS, introspection) on its internal address over `hola`.
 - *(Added 2026-12-17.)* The gateway resolves the adapter by name and caches the answer for the
@@ -42,7 +66,7 @@ adapter reads only these request headers, which are the gateway's `includeReques
 |---|---|
 | `authorization` | `Bearer <token>`: OAuth access token or Hola MCP token |
 | `x-api-key` | Hola MCP token, header form |
-| `mcp-session-id` | logged as present/absent only; not an authorization input. *(2026-12-17: the combined PoC forwarded only `authorization` and `x-api-key`; with `statefulMode: stateless` the client never holds a session id (STATELESS), so this header may be dropped from `includeRequestHeaders`.)* |
+| ~~`mcp-session-id`~~ | *(AGREED 2026-12-17: not forwarded; the gateway is stateless.)* logged as present/absent only; not an authorization input. *(2026-12-17: the combined PoC forwarded only `authorization` and `x-api-key`; with `statefulMode: stateless` the client never holds a session id (STATELESS), so this header may be dropped from `includeRequestHeaders`.)* |
 
 The body is ignored. Nothing else from the client request is forwarded to the adapter.
 
@@ -58,15 +82,19 @@ Evaluated in order; the first matching row decides.
 | 4 | … record revoked | 401 `invalid_token` | `token-revoked` |
 | 5 | … record expired | 401 `invalid_token` | `token-expired` |
 | 6 | … valid | 200 | — |
+| 6a | *(AGREED)* … valid, but its profile is barred | 503 `temporarily_unavailable` | `withdrawal-pending` |
 | 7 | neither header | 401 with challenge, no `error` | `missing` |
 | 8 | `authorization` not `Bearer <token68>` | 401 `invalid_token` | `malformed` |
+| 8a | *(AGREED)* Bearer JWT while `config.json` has no `oauth` block (`HOLA_AUTH_MODE=none`, or not provisioned) | 401 `invalid_token` | `oauth-unavailable` |
 | 9 | Bearer JWT: signature, `iss`, `aud`, `exp`, `iat`, `sub` fail locally | 401 `invalid_token` | `jwt-invalid:<code>` |
 | 10 | … JWKS unreachable | 503 `temporarily_unavailable` | `jwks-unavailable` |
 | 11 | … no `scope` claim or scope lacks the MCP scope (rejects ID tokens; CB2) | 401 `invalid_token` | `not-an-access-token-or-missing-scope` |
 | 12 | … introspection unreachable or non-2xx | 503 `temporarily_unavailable` | `introspection-unavailable` |
 | 13 | … introspection `active: false` | 401 `invalid_token` | `revoked-or-inactive` |
-| 14 | … active | 200 | — |
-| — | Hola token store missing or unreadable (Hola-token path only) | 503 `temporarily_unavailable` | `token-store-unavailable:<errno>` *(2026-12-17, TOK-STORE-DOWN)* |
+| 14 | … active | 200, profile = the subject binding's, else `none` | — |
+| 14a | *(AGREED)* … active, bound profile barred | 503 `temporarily_unavailable` | `withdrawal-pending` |
+| — | Store (`store.json`) missing or unreadable — *(AGREED: both credential paths, since OAuth profiles come from the store)* | 503 `temporarily_unavailable` | `token-store-unavailable:<errno>` *(2026-12-17, TOK-STORE-DOWN)* |
+| — | *(AGREED)* `config.json` missing or invalid (OAuth path only) | 503 `temporarily_unavailable` | `adapter-config-unavailable` |
 | — | any internal error | 503 `temporarily_unavailable` | `adapter-error` |
 
 - Rows 2–6 are the Hola-token path. The prefix `hola_mcp_` is what routes a Bearer value there; a
@@ -86,10 +114,13 @@ Evaluated in order; the first matching row decides.
   cached for 2 s (`ADAPTER_INTROSPECT_CACHE_MS`, default 2000, `poc/auth/scripts/render-config.mjs:76`;
   `adapter.mjs:44-55`), which is why RV3 measured revocation at ≈2.1 s. The TTL plus the
   introspection timeout must stay well inside FR-026's ≤10 s bound; the proposal keeps 2 s.
-- Profile for OAuth: from the access token's profile claim set by Hola's Authentik scope mapping
+- ~~Profile for OAuth: from the access token's profile claim set by Hola's Authentik scope mapping
   (PoC: `hola_mcp_profile`); absent → `none`. The group→profile default mapping is an owner
-  decision pending.
-- Profile for Hola tokens: from the token record.
+  decision pending.~~ *(AGREED 2026-12-17, owner decision 2 applied: from the store's `subjects`
+  entry for `sha256(sub)`, where `sub` is the Authentik user UUID; absent → `none`. No token claim
+  is trusted for the profile, and there is no group → profile mapping.)*
+- Profile for Hola tokens: from the token record. *(AGREED: a profile id absent from the store's
+  `profiles` list resolves to `none`.)*
 
 ## Response (adapter → gateway)
 
@@ -126,13 +157,17 @@ WWW-Authenticate: Bearer resource_metadata="https://<mcp-host>/.well-known/oauth
 No `WWW-Authenticate` on 503. If the adapter itself is unreachable, the gateway's
 `failureMode: { denyWithStatus: 503 }` produces a 503 (FL1).
 
-`error_description` carries the reason code only. Whether it is returned to the client or only
-logged is slice 04's call; it never contains token material.
+`error_description` carries the reason code only. ~~Whether it is returned to the client or only
+logged is slice 04's call;~~ *(AGREED 2026-12-17: returned to the client — a reason code tells a
+client nothing it did not send — and logged.)* It never contains token material.
 
 ## Token format and store
 
 ### Presentation
 
+*(AGREED 2026-12-17: `<id>` is exactly 12 characters of `[a-z2-7]`; `<secret>` is exactly 32 bytes as
+base64url, 43 characters; parser `^hola_mcp_([a-z2-7]{12})_([A-Za-z0-9_-]{43})$`; every token
+expires — default 90 days, at most 365.)*
 `hola_mcp_<id>_<secret>`: `<id>` is 12 lowercase base32 characters (public, shown in UI/CLI as the
 token's identity), `<secret>` ≥ 32 bytes of CSPRNG output, base64url.
 *(2026-12-17: the PoC adapter's parser is `^hola_mcp_([a-z0-9]{12})_([A-Za-z0-9_-]{43})$` — exactly
@@ -143,8 +178,11 @@ Accepted as `X-API-Key: <token>` or `Authorization: Bearer <token>` (not both: r
 
 ### Token store
 
+*(AGREED 2026-12-17: the canonical record is `config/mcp/access.json`
+([mcp-access-service.md](./mcp-access-service.md)); the projection is `runtime/mcp/adapter/store.json`
+with the exact type in [adapter-store.md](./adapter-store.md), which supersedes the example below.)*
 Canonical record in Hola state (slice 04 fixes the table). The adapter reads a projection,
-`runtime/mcp/adapter/tokens.json` (`0440`, `root:hola-mcp-auth`, layout B decided 2026-12-17), re-read when its mtime changes (as the PoC did), so a
+`runtime/mcp/adapter/tokens.json` (*AGREED 2026-12-17: named `store.json`, re-read on inode, mtime or size change — [adapter-store.md](./adapter-store.md)*) (`0440`, `root:hola-mcp-auth`, layout B decided 2026-12-17), re-read when its mtime changes (as the PoC did), so a
 revocation applies on the next request (RV4: milliseconds).
 *(2026-12-17: mode per the decided layout B, `0440` root:`hola-mcp-auth` — see gateway-config.md;
 `0600` Hola-owned is unreadable by a non-root adapter uid. Hola writes it temp + rename. The gateway
@@ -171,7 +209,9 @@ after the write on a connected SDK client, TOK-REVOKE.)*
   verifier is sufficient because the secret is high-entropy; no password hash is needed.
 - No name, owner, email or note in the projection; those stay in Hola state.
 - Last-used time is recorded by the adapter as an append-only, rate-limited event to Hola (or a
-  local counter file Hola folds in); the projection is never written by the adapter.
+  local counter file Hola folds in); the projection is never written by the adapter. *(AGREED
+  2026-12-17: the counter file — `usage.json` on the adapter's own writable volume, minute
+  resolution, at most one write per 60 s; [adapter-store.md](./adapter-store.md).)*
 - A malformed or unreadable store fails closed for the Hola-token path (401 `token-unknown` is
   wrong here: it is 503 `adapter-error`), and is reported. *(2026-12-17: measured as 503
   `token-store-unavailable:ENOENT` with the file removed; restored file served again with no
@@ -180,7 +220,8 @@ after the write on a connected SDK client, TOK-REVOKE.)*
 ## Logging
 
 One structured line per decision: status, reason code, profile, principal, token id (Hola tokens
-only), session-present flag, latency. Never a token, key, secret, `Authorization` value,
+only), session-present flag, latency. *(AGREED 2026-12-17: plus the store `revision` and a
+correlation id the adapter mints per request; the session-present flag is dropped with the header.)* Never a token, key, secret, `Authorization` value,
 introspection response body or `sub` in clear.
 
 ## Introspection
@@ -189,3 +230,9 @@ introspection response body or `sub` in clear.
 provider's client id and its Authentik-generated client secret, read from
 `runtime/mcp/adapter/introspection.secret` (Decision 11). The PoC sourced the same credential at
 `poc/auth/scripts/bootstrap-authentik.mjs:202` and `poc/auth/scripts/render-config.mjs:72-77`.
+
+*(AGREED 2026-12-17: the JWKS and introspection URLs, issuer, audience, client id and cache bound
+come from `config.json` ([adapter-store.md](./adapter-store.md)); Hola builds the two URLs from
+Authentik's IPv4 address on `hola`, read from Authentik's own endpoint and rewritten when it
+changes, so the adapter resolves no platform name either. Cache ≤ 2000 ms, introspection timeout
+≤ 3000 ms, so cache + timeout stays well inside the 10 s bound.)*

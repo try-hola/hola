@@ -40,7 +40,9 @@ base fixed by slice 04).
 
 **Storage**: deployment record `deployments/<id>/metadata.json` (enablement, consents, grant
 history); platform JSON stores under `config/` (profiles, MCP token verifiers, target-id mapping)
-in the `json-record-store.ts` / `contract-tokens.ts` pattern; generated runtime under
+in the `json-record-store.ts` / `contract-tokens.ts` pattern *(2026-12-17, slices 03/04 design:
+the location pattern only — the MCP stores read **fail closed**, unlike those two, which fail open
+by design; see D04-5)*; generated runtime under
 `runtime/mcp/` (config, sockets) and owner-only secret files (layout:
 [contracts/gateway-config.md](./contracts/gateway-config.md)).
 
@@ -130,6 +132,12 @@ stats or readiness listeners (no TCP), the adapter (never attached to app networ
 | Catalog pilot: Omnigraph, Hindsight; apps schema + validator | 06 | try-hola/apps |
 | VM qualification, client matrix, release decision | 07 | `docs/MCP_VM_TESTING.md` flow |
 
+*(2026-12-17, slices 03/04 design: the anchors above are from MCP Gateway 01; the verified anchors
+at `fa7edcd` and the hunk-by-hunk split between the shared foundation, slice 03 and slice 04 are in
+[§ File ownership](#file-ownership-slices-03-and-04). The auth adapter runs from the server image
+— no new image or package — and upstream credential files are written by slice 04's
+`McpUpstreamCredentials`, called from slice 03's apply.)*
+
 ## Slices
 
 Dependencies: **02 → (03 ∥ 04) → 05 → 06 → 07**. 03 and 04 run in parallel after 02 merges, but
@@ -172,6 +180,10 @@ both pass (owner brief, MCP-04 row).
   FR-010–019, FR-033, FR-037, FR-045, FR-047, FR-051, FR-052, FR-055, FR-058. *(2026-12-17,
   traceability fix: plus FR-030 for the gateway credential files it mounts and removes, FR-032's
   pre-render ambiguity check, and FR-040.)*
+- *(2026-12-17, design pass.)* Detailed design: [§ Slice 03 detailed design](#slice-03-detailed-design-mcp-gateway-03);
+  tasks: [tasks-slice03.md](./tasks-slice03.md). Exit gates there add FR-059/FR-060 (rendering by
+  address, the gateway-call half of SC-018) and SC-012 (c); SC-002's warning half is BLOCKED on
+  Owner Decisions Pending 10.
 
 ### Slice 04 — Auth adapter, Authentik, profiles, tokens, upstream secrets
 
@@ -188,6 +200,9 @@ both pass (owner brief, MCP-04 row).
   SC-014; FR-020–028, FR-030, FR-031, FR-038, FR-040, FR-049, FR-050, FR-053, FR-056, FR-057
   *(FR-030 and FR-040 added 2026-12-17, traceability fix)*. Owner-decision
   dependency: default group → profile mapping (pending 2) for defaults only.
+- *(2026-12-17, design pass.)* Detailed design: [§ Slice 04 detailed design](#slice-04-detailed-design-mcp-gateway-04);
+  tasks: [tasks-slice04.md](./tasks-slice04.md). Pending 2 is decided (nothing until granted), so
+  there are no default bindings; OAuth principals get a profile only by explicit per-user binding.
 
 ### Slice 05 — Operator experience
 
@@ -223,27 +238,61 @@ both pass (owner brief, MCP-04 row).
 
 ## Interfaces slices 03 and 04 must agree before either merges
 
+*(AGREED 2026-12-17 by the joint slice 03/04 design pass. Each item below keeps its original
+text; the dated note under it is the agreement both slices now build to. The types and file
+paths are fixed in the [shared foundation](#shared-foundation-for-slices-03-and-04), which lands
+first.)*
+
 1. **Auth adapter API** — the ext_authz HTTP contract (request headers forwarded, response codes,
-   body fields mapped to CEL metadata, failure mode). PROPOSED:
+   body fields mapped to CEL metadata, failure mode). ~~PROPOSED~~ **AGREED 2026-12-17**:
    [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md). Open: whether the
    adapter returns only `profile` (gateway CEL carries the profile → target/tool map, reload
    dependent) or also the granted target set (reload independent) — the latter is untested in the
    PoC.
+   - **Decided 2026-12-17: only `{profile, principal}`.** The gateway configuration carries the
+     profile → target map (a Hola-generated target `condition` on `extauthz.profile`) and the tool
+     map (`mcpAuthorization`). Reload independence — the reason the alternative existed — comes from
+     the adapter-side **profile barrier** instead: before any narrowing candidate is written, the
+     affected profiles are marked `barred` in the adapter store, and the adapter answers
+     `503 withdrawal-pending` for them on its next request (same re-read path as TOK-REVOKE, 14 ms).
+     Weighed against FR-026's ≤ 10 s bound: with the barrier the bound is set by the adapter's
+     re-read (milliseconds, measured) and holds even when the reload is rejected (RELOAD-2, where a
+     reload-dependent design fails outright); OAuth revocation is bounded by the 2 s introspection
+     cache (RV3 ≈ 2.1 s). The granted-target-set alternative was rejected because it is unproven
+     (the PoC never fed an ext_authz list into a target condition), it would split one policy
+     across the adapter and the gateway, and it would still need the barrier for tool-level
+     narrowing. Two real-gateway gates remain NOT RUN and are slice 03 tasks: the target condition
+     on `extauthz.profile` (COND-EXTAUTHZ; COND-1 used `apiKey.profile`) and the `mcp.tool.target`
+     CEL variable (CEL-TARGET).
 2. **Gateway config generation** — the renderer's input type (desired targets, profiles, front
-   CIDR, socket paths) and the template. PROPOSED:
+   CIDR, socket paths) and the template. ~~PROPOSED~~ **AGREED 2026-12-17**:
    [contracts/gateway-config.md](./contracts/gateway-config.md), derived from
    `poc/gateway/configs/hardened.yaml` and the `mcp-adapter` route of
    `poc/auth/config/agentgateway/config.tmpl.yaml`. *(2026-12-17: the template is now the file that
    passed `--validate-only` and served the combined PoC, with each key's v1.8.1 source location;
    still PROPOSED as an interface.)*
+   - **Agreed 2026-12-17:** input type `McpRenderInput` in
+     `packages/server/src/services/core/mcp/types.ts` (foundation T101), renderer
+     `renderGatewayConfig` in `services/core/mcp/render.ts` (slice 03); rendering rules 1–9 and the
+     bootstrap document in the contract; `McpRenderProfile[]` is produced by slice 04's
+     `McpAccessService.renderProfiles()` through the foundation interface `McpProfileSource`.
 3. **Secret file layout** — paths, owners, modes, mounts for upstream credentials, adapter store and
-   introspection credential. PROPOSED: [contracts/gateway-config.md § Secret files](./contracts/gateway-config.md#secret-file-layout).
+   introspection credential. ~~PROPOSED~~ **AGREED 2026-12-17**: [contracts/gateway-config.md § Secret files](./contracts/gateway-config.md#secret-file-layout).
    *(2026-12-17: measured — Decision 4's literal `0600`/`0700` Hola-owned modes are unreadable by
    the gateway; the owner decided on 2026-12-17 for the measured per-consumer-group layout B —
    `0440` files, `2750` directories, `root:<per-consumer group>`, `--group-add`, atomic writes — recorded in the contract
    (spec Owner Decisions Pending 9, closed).)*
+   - **Agreed 2026-12-17:** five named volumes with fixed names (`hola-mcp-gateway`,
+     `hola-mcp-secrets`, `hola-mcp-adapter`, `hola-mcp-usage`, `hola-mcp-sockets`) mounted by the
+     server under `/data/runtime/mcp/` and by each consumer read-only at fixed paths; gids 64990
+     (`hola-mcp-gw`) and 64991 (`hola-mcp-auth`); one writer primitive, `McpFileStore.writeGroupFile`
+     (foundation T104); the adapter's files and types in [contracts/adapter-store.md](./contracts/adapter-store.md).
 4. **Attachment row** — the `AttachmentInput` fields and the `mcp` row's network/alias semantics,
-   shared with slice 02. PROPOSED: [contracts/attachment-row.md](./contracts/attachment-row.md).
+   shared with slice 02. ~~PROPOSED~~ **AGREED 2026-12-17**: [contracts/attachment-row.md](./contracts/attachment-row.md).
+   - **Agreed 2026-12-17:** the row as slice 02 shipped it (#736) is unchanged; slice 03 adds only
+     ordering — startup and periodic passes go through the per-deployment chain (#737 item 4) — and
+     renders targets from `readMcpEndpointAddress` read fresh at each render, never from a cached
+     observation or a service name (#737 item 1). Slice 04 does not touch it.
 
 ## Parallelization
 
@@ -252,6 +301,13 @@ both pass (owner brief, MCP-04 row).
 - Expect merge conflicts in `deployment.ts` (02, 03, 04), `packages/shared/src/index.ts` (02, 04,
   05), `platform-attachments.ts` (02, 03), `compose-validate.ts` (02, 03), `middleware/auth.ts`
   (04, 05). Land 02's type additions first; 03/04 rebase onto them.
+- *(2026-12-17, slices 03/04 design.)* The predicted conflicts are designed out: a **shared
+  foundation** (tasks-slice03.md T100–T117) lands first and owns every hunk both slices would
+  otherwise touch — the `packages/shared/src/index.ts` MCP types, `simple-factory.ts`, the
+  `RealDeploymentService` constructor, the compose volumes/env/init service — and each remaining
+  hunk in a hot file is assigned to exactly one slice
+  ([§ File ownership](#file-ownership-slices-03-and-04)). `middleware/auth.ts` is touched by neither
+  (slice 05 adds the routes).
 - 06's apps-side schema work can be drafted in parallel with 03/04 but must not merge before the
   hola server that honours `mcp@1` is released (cross-repo ordering; spec § Compatibility).
 
@@ -317,8 +373,14 @@ specs/002-mcp-aggregation/
 │   ├── mcp-contract.md
 │   ├── mcp-manifest-block.md
 │   ├── auth-adapter-extauthz.md
-│   ├── gateway-config.md
+│   ├── gateway-config.md         # AGREED 2026-12-17 (slices 03/04)
+│   ├── adapter-store.md          # new 2026-12-17, AGREED
+│   ├── mcp-access-service.md     # new 2026-12-17, AGREED
 │   └── attachment-row.md
+├── data-model.md, quickstart.md  # slice 02, extended 2026-12-17 for slices 03/04
+├── tasks.md                      # slice 02
+├── tasks-slice03.md              # 2026-12-17: shared foundation (T100–T117) + slice 03
+├── tasks-slice04.md              # 2026-12-17: slice 04 + joint acceptance (T300–T312)
 ├── checklists/requirements.md
 └── poc/                          # PoC harnesses and evidence (gateway/, auth/)
 ```
@@ -592,3 +654,509 @@ a real gateway) and SC-018's gateway-call half are slice 03's, recorded NOT RUN 
 - **Apps-schema merge order** (D02-13). Merging the apps schema before the hola release (inert
   until a bundle declares `mcp`, which the floor rule blocks) would keep the scheduled agreement
   run green; the plan follows the stated order and accepts a red non-required scheduled run.
+
+---
+
+## Shared foundation for slices 03 and 04
+
+**Branch**: `002-mcp-slice03-04-design` (design only; implementation branches are cut by the
+implementers) | **Date**: 2026-12-17 | **Tasks**: [tasks-slice03.md](./tasks-slice03.md) T100–T117
+(the foundation phase) | **Lands**: first, as its own pull request, before either slice's code.
+
+Slices 03 and 04 are built in parallel. Everything both of them would otherwise edit — the cross-
+slice types, the composition point, the file writer, the compose volumes — is in this foundation,
+which lands first and which both slices build on. It is fully implemented code, not stubs: every
+piece it ships has a Real and a Mock and its own tests. The only deliberately empty pieces are the
+two **wiring hooks** (`wireGatewayParts`, `wireAccessParts`): until a slice replaces its hook, its
+slot in `McpRuntime` stays absent and `McpRuntime.status()` reports `not-built` for it (slice 03's
+provider rollup surfaces that as `degraded: not-built` when enabled) — nothing is served, no route
+is emitted (fail closed, reported, never silent). The slice that lands
+second makes both slots required and removes `not-built` (T246).
+
+### Contents (anchors verified at `fa7edcd`)
+
+| File | Hunk / content | Used by |
+|---|---|---|
+| `packages/shared/src/index.ts:487-490` (one hunk, directly after `McpProviderState`) | `McpProviderState.reason` gains `'not-built' \| 'gateway-absent' \| 'adapter-absent' \| 'validate-failed' \| 'apply-unconfirmed' \| 'stopped-fail-closed' \| 'access-store-unavailable'`; new `McpGatewayStatus`, `McpTargetStatus`, `McpToolScope`, `McpProfileGrant`, `McpProfile`, `McpTokenMetadata`, `McpTokenCreated`, `McpSubjectBinding` ([contracts/mcp-access-service.md](./contracts/mcp-access-service.md)) | 03, 04, 05 |
+| `packages/server/src/services/core/mcp/types.ts` (new) | constants (uids 65532/65533, gids 64990/64991, ports 3000/9001, volume names, server-side paths, container-name resolvers `resolveMcpAuthContainer`); `McpRenderInput` + parts; `McpAdapterStoreV1`, `McpAdapterConfigV1`, `McpAdapterUsageV1`; grammars (`MCP_PROFILE_ID`, `MCP_TOKEN`, `MCP_TOOL_NAME`); interfaces `McpProfileSource`, `McpApplyTrigger`, `McpUpstreamCredentialWriter`, `McpAdapterStoreWriter`, `McpFileStore`, `McpGatewayControl`, `McpAccessControl`, `McpRuntime` | 03, 04 |
+| `packages/server/src/services/core/mcp/adapter-codec.ts` (new, pure) | canonical serialize / strict parse of the three adapter files ([contracts/adapter-store.md](./contracts/adapter-store.md)) | 03 (writer), 04 (adapter reader) |
+| `packages/server/src/services/core/mcp/files.ts` (new) | `RealMcpFileStore`: `ensureGroupDir(dir, gid, 0o2750)`, `writeGroupFile(path, bytes, gid, 0o440)` (temp in the same directory, `fchown`+`fchmod` on the open temp, `fsync`, `rename`), `writePrivateFile(path, bytes)` (`0600 root`), `remove`, `list`; `MockMcpFileStore` (records owner, mode and the order of renames) | 03, 04 |
+| `packages/server/src/services/core/mcp/adapter-store-writer.ts` (new) | `RealMcpAdapterStoreWriter` / `MockMcpAdapterStoreWriter` per the contract's writer protocol (mutex, `revision`, `setAccess`, `raiseBarrier`, `lowerBarrier`, `barAll`) | 03 (barrier), 04 (access sections) |
+| `packages/server/src/services/core/mcp/platform-address.ts` (new) | `readPlatformAddress(docker, { network: 'hola', container, project: 'hola', service })` → `{ ok: true, ip } \| { ok: false, reason }`, exactly one running endpoint with that container name, Compose project and service, IPv4 present; anything else fails closed. Uses the existing `networkEndpoints` (`docker.ts:218`) | 03 (adapter IP, FR-059), 04 (Authentik IP for `config.json`) |
+| `packages/server/src/services/core/mcp/runtime.ts` (new) | `createMcpRuntime(deps)` / `createMockMcpRuntime()`: builds files, adapter-store writer, calls `wireGatewayParts(rt, deps)` then `wireAccessParts(rt, deps)`; `McpRuntime.start()` runs `writer.load()` → `gateway?.beginBoot()` → `access?.start(loaded)` → `gateway?.start()` ([adapter-store.md § Writer protocol](./contracts/adapter-store.md#writer-protocol-mcpadapterstorewriter-foundation)); `status()` reports `not-built` for an absent slot | 03, 04 |
+| `packages/server/src/services/core/mcp/runtime-gateway.ts`, `runtime-access.ts` (new) | the two wiring hooks, empty in the foundation; **owned afterwards by slice 03 and slice 04 respectively** | 03 / 04 |
+| `packages/server/src/services/simple-factory.ts:74-75`, `:128`, `:170-171`, `:266-268` | `Services.mcpRuntime`; Mock in the test branch; `createMcpRuntime` in the development and production branches, passed to `RealDeploymentService` | all |
+| `packages/server/src/services/core/deployment.ts:3754-3763` (constructor) | accepts `mcpRuntime?: McpRuntime` after `mcp`; stores it; nothing else in `deployment.ts` is foundation's | 03 |
+| `packages/compose/docker-compose.yml:230-234` (server `volumes:`), `:411-416` (`volumes:`), server `environment:` block, new `mcp-init` service after `traefik-init` (`:25-31`) | the five named volumes with explicit `name:`; the server's five mounts under `/data/runtime/mcp/`; env passthrough `HOLA_MCP_ENABLED`, `HOLA_MCP_DOMAIN`, `HOLA_MCP_EXPOSURE`, `HOLA_MCP_PRIVATE_SOURCES`, `HOLA_MCP_RATE_LIMIT_PER_MINUTE`, `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS`, `HOLA_MCP_GATEWAY_CONTAINER`, `HOLA_MCP_AUTH_CONTAINER`; `mcp-init` (profile `mcp`, `traefik:v3.5.6`, root, one-shot) that sets the owners/modes of the five volumes and writes the bootstrap gateway config when none exists | 03, 04 |
+| `packages/compose/.env.example` | the MCP keys, commented, default off and private | 05 documents them |
+
+Foundation tests (hermetic): codec round-trip and byte-identical canonical output; parser
+rejects unknown versions and malformed entries; `writeGroupFile` sets gid and mode on the temp
+before the rename and never leaves a temp behind on failure (run on a temp dir with the test
+process's own gid; root-only `chown` to 64990/64991 is proven in the Docker-gated suites);
+writer serialization, `revision` monotonicity, bars kept across `setAccess`; platform-address
+reader table; runtime `not-built` status; compose structure (volumes named, mounts present,
+`mcp-init` profile `mcp`, the gateway and adapter volumes never mount `hola-data`).
+
+### File ownership (slices 03 and 04)
+
+Hot files, hunk by hunk. "F" = foundation. A slice
+edits only its own rows; anything not listed below is owned by the one slice that creates it.
+
+| File | F | Slice 03 | Slice 04 |
+|---|---|---|---|
+| `packages/shared/src/index.ts` | `:487-490` MCP types (only hunk) | — | — |
+| `simple-factory.ts` | `:74-75`, `:128`, `:170-171`, `:266-268` (only hunks) | — | — |
+| `server.ts` | — | — | `:2765-2782` `initializePlatformAuth`: a separately guarded block beside the LDAP outpost one, `mcpRuntime.access?.ensureOAuth()` |
+| `deployment.ts` | `:3754-3763` constructor | `:1350` `takenMcpTargets` + ledger; `:1403-1420` `buildMcpConsents` re-mint; `:2728` `allocateMcpTargetId` re-mint; `:3129` rollup provider state; `:3418` `performDelete` retire ids; after `:3876` new `mcpDesiredTargets()`; `:3902-3921` `scheduleMcpReconcile` → `requestApply`; `:3945-3970` include + `requestApply`; `:3985-3995` `detachPlatformAttachments` withdraw first; `:3997-4004` `allPlatformTargets` → per-id chain; `:9782-9798` `startNetworkIsolation` chain + `mcpRuntime.start()` | — (reads deployments only through public `DeploymentService` methods) |
+| `packages/compose/docker-compose.yml` | volumes, server mounts, server env, `mcp-init` | new `mcp-gateway` service block after `contracts` (`:288`) | new `mcp-auth` service block after `authentik-ldap` (`:409`) |
+| `platform-attachments.ts` | — | `:409-445` `reconcileAll` → `detachUnclaimed`; `:362-372` absent gateway reported, not an error | — |
+| `routing.ts` | — | `:166-173` `reservedCoreHosts`; new `mcpRouteFromEnv`, `renderMcpRouteConfig`, `emitMcpRoute` (Real `:665+`, Mock `:842+`) | — |
+| `docker.ts` | — | `DockerService` `:125-249` + Real + Mock: `networkSubnets`, `runEphemeral`, `stopContainer`, `startContainer` | — |
+| `provisioner.ts` | — | — | interface `:126-160`; Real after `:921`; Mock `:1888+`; None `:2018+` |
+| `mcp-identity.ts`, `mcp-aggregation.ts` | — | re-mint salt and retired set; provider/participation from gateway status | — |
+| `platform-images.ts`, `.github/dependabot.yml` | — | agentgateway pin | — |
+| `packages/server/package.json` `test:integration` | — | adds `mcp-gateway.it.ts` | adds `mcp-adapter.it.ts`, `mcp-oauth.it.ts` |
+| `compose-validate.ts`, `middleware/auth.ts`, `grant-lifecycle.ts` | — | — | — (unchanged; reserved names shipped in slice 02; routes are slice 05) |
+
+The joint suite `integration/mcp-gateway-auth.it.ts` and its `test:integration` entry belong to
+whichever slice lands **second** (T300–T312 in tasks-slice04.md, mirrored by a pointer in
+tasks-slice03.md).
+
+---
+
+## Slice 03 detailed design (MCP Gateway 03)
+
+**Branch**: implementation branch cut from `main` after the foundation merges | **Date**:
+2026-12-17 | **Gates**: M03 (with 02), M04 (with 06), M07 | **Tasks**:
+[tasks-slice03.md](./tasks-slice03.md) | **Artifacts**: [contracts/gateway-config.md](./contracts/gateway-config.md)
+(AGREED), [contracts/adapter-store.md](./contracts/adapter-store.md) (barrier half),
+[data-model.md § Slices 03 and 04](./data-model.md#slices-03-and-04), [quickstart.md § Slices 03 and 04](./quickstart.md#slices-03-and-04).
+
+Spec answers taken: spec § Clarifications, Session 2026-12-17 (slice 03).
+
+### Scope
+
+**In**: the `mcp-gateway` compose service, pin file and dependabot entry; the pure renderer and
+bootstrap document; `RealMcpGatewayService`/`MockMcpGatewayService` (desired set, apply protocol,
+barrier, generations, status, route emission); the target-id ledger and re-mint (#737 item 3); the
+per-deployment ordering of startup and periodic passes (#737 item 4); rendering from fresh
+addresses (#737 item 1); lifecycle hooks; the MCP core route with private-by-default exposure;
+the MVP resource bound (pending 8 recorded, not decided); status and provider/participation
+states; the Docker-gated real-gateway suite.
+
+**Out**: the adapter, Authentik, profiles, tokens, bindings and upstream credential files
+(slice 04 — slice 03 consumes them through `McpProfileSource`, `McpAdapterStoreWriter` and
+`McpUpstreamCredentialWriter`); HTTP routes, CLI, SDK, web, docs and claims (05); bundles (06);
+the VM run and release verdict (07). Tailscale exposure of the MCP route: not supported (D03-14).
+
+### Technical context (slice 03 deltas)
+
+| Item | Value |
+|---|---|
+| New dependencies | none (YAML via the existing `yaml` package; unix-socket HTTP via Bun `fetch({ unix })`) |
+| New image | `ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695`, pin file `packages/server/platform-images/agentgateway/Dockerfile` |
+| Storage | `config/mcp/gateway-state.json` (`0600`: desired/applied generation, applied hash, last error), `config/mcp/target-ledger.json` (`0600`: current and retired target ids); runtime files per contract |
+| Settings | `HOLA_MCP_DOMAIN`, `HOLA_MCP_EXPOSURE` (`private` default \| `public`), `HOLA_MCP_PRIVATE_SOURCES`, `HOLA_MCP_RATE_LIMIT_PER_MINUTE` (600; 1–6000), `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS` (120; 10–3600); existing `HOLA_MCP_ENABLED`, `HOLA_MCP_GATEWAY_CONTAINER` |
+| Testing | hermetic under `packages/server/src/__tests__/mcp/`, `deployments/`, `routing/`; Docker-gated `integration/mcp-gateway.it.ts` (real agentgateway, fixture ext_authz and fixture upstreams from `__tests__/fixtures/mcp/`, real reconciler) |
+| Constraints | localized hunks per § File ownership; FR-037: no gateway state ever blocks `/readyz`, an app lifecycle job or an app route |
+
+### Constitution Check (slice 03, before and after design)
+
+| Principle | Before | After design | Notes |
+|---|---|---|---|
+| I. Traefik default ingress | Pass | Pass | One file-provider core route; no host port; the gateway's other listeners are unix sockets. No new path bypasses Traefik |
+| II. Remote catalog SSOT | Pass | Pass | Nothing per app; targets come from consented manifests |
+| III. Async lifecycle | Pass | Pass | Applies run in the gateway service's single-flight loop, triggered by lifecycle jobs and the reconciler; request handlers never call Docker |
+| IV. Real/Mock | Pass | Pass | `McpGatewayService`, `RoutingService.emitMcpRoute`, `DockerService` additions each Real + Mock |
+| V. Generic primitives | Pass | Pass | No per-app branch |
+| VI. Auth | Pass | Pass | Slice 03 never authenticates; every route decision is the adapter's (slice 04) |
+| VII. Quality gates | Pass | Pass | `*.it.ts` Docker-gated and listed in `test:integration` |
+
+### Decisions
+
+- **D03-1 Gateway service.** Compose service `mcp-gateway` (container `hola-mcp-gateway`), profile
+  `mcp`, pinned image, `user: "65532:65532"`, `group_add: ["64990"]`, `read_only`, `cap_drop: [ALL]`,
+  `no-new-privileges`, `pids_limit: 512`, `mem_limit: 512m` (the combined PoC's posture,
+  `checks.mjs:136`), command `-f /etc/agentgateway/config.yaml`, mounts per the contract, network
+  `hola` only (app networks by attachment), no `ports:`, `depends_on: mcp-init`. The image ref is
+  written twice (compose and pin file); a hermetic test parses the pin file with the strict
+  `platform-images.ts` rules and asserts equality. · Mirrors the Tailscale pin pattern. · Image ref
+  from env only (rejected: an unpinned override path).
+- **D03-2 Renderer.** Pure `renderGatewayConfig(McpRenderInput)` per the contract's rules 1–9,
+  emitting the routes form; grammar assertions make injection impossible; golden tests. ·
+  Contract-agreed. · String templating of the PoC file (rejected: no type checks on inputs).
+- **D03-3 Apply protocol.** Exactly the contract's steps 1–8: candidate `.candidate-<gen>.yaml`;
+  `--validate-only` through a new `DockerService.runEphemeral` (`docker run --rm --network none
+  --user 65532:65532 --group-add 64990 --read-only --cap-drop ALL --security-opt no-new-privileges
+  -v hola-mcp-gateway:/etc/agentgateway:ro -v hola-mcp-secrets:/run/secrets/hola-mcp:ro <pin> -f
+  … --validate-only`); barrier; rename; confirm over the admin socket (`GET /api/runtime`
+  `configReload.synchronized && lastError == null`, plus `hola-mcp-g<gen>` in `GET /config_dump`)
+  within 5 s; single-flight loop with coalescing (`requestApply(reason)` sets a dirty flag the
+  running loop re-checks, the pattern of `scheduleMcpReconcile`, `deployment.ts:3902-3921`);
+  unconfirmed → backoff 1 s → 60 s. An identical render (same sha256 as applied) is not
+  re-applied. · FR-052; RELOAD-2. · Trusting readiness (rejected: stays 200 on a rejected config).
+- **D03-4 Barrier.** `narrowedProfiles(appliedMap, candidateMap)` (pure) over
+  profile → {targetId → tool scope}; non-empty → `raiseBarrier(affected, gen)` before the rename;
+  `lowerBarrier(gen)` after confirmation. First apply of a server lifetime: `barAll(gen)`.
+  Store write fails → apply anyway; unconfirmed in 5 s → `stopContainer(hola-mcp-gateway)`,
+  status `stopped-fail-closed`; the next candidate that validates is written, then
+  `startContainer`, then confirmed. · Interface 1 decision. · Detach-only barrier (rejected: does
+  not cover grant or tool narrowing, which change no attachment).
+- **D03-5 Desired set (#737 item 1).** `RealDeploymentService.mcpDesiredTargets()` (slice 03 hunk
+  after `deployment.ts:3876`) yields, per consent that `consentedMcpServices` would admit and whose
+  deployment is not excluded: `readMcpEndpointAddress` **read now** (never a cached observation,
+  never a service name), mapped `ok` → rendered, `not-running` → `pending`, `multi-replica` →
+  `degraded`, `unreadable` → `degraded`; for `bearer`, the slice 04 credential writer's verdict
+  (`credential-unavailable` → not rendered). Snapshot port/path come from the consent. · FR-032,
+  FR-059. · Render from the observation map (rejected: a cache the issue forbids).
+- **D03-6 Lifecycle hooks.** (a) `detachPlatformAttachments` (`deployment.ts:3985`), the one choke
+  point before every `compose down` (stop/delete `:9389`, rollback `:9505`, teardown `:4158`,
+  removal `:10493`), first calls `gateway.withdrawDeployment(id)`: exclude the deployment, apply,
+  wait for confirmation up to 10 s; on timeout the barrier is already up and teardown proceeds (FR-037).
+  (b) `reconcilePlatformAttachmentsNow` (`:3945`) re-includes the deployment and calls
+  `requestApply('attachment')` after every pass, so deploy/start/restart/rollback (`:9465`,
+  `:9604`) add targets after `compose up` and the attachment. (c) `scheduleMcpReconcile` grant
+  changes reach the gateway through (b). (d) `performDelete` (`:3418`) retires the deployment's ids.
+  (e) `startNetworkIsolation` (`:9782`) calls `mcpRuntime.start()` after the first chained pass.
+  Exclusion is in memory: after a crash the deployment's containers are either down (address
+  `not-running`, not rendered) or up (rendered) — both correct.
+- **D03-7 Periodic and startup passes (#737 item 4).** `allPlatformTargets` + `reconcileAll` are
+  replaced by `reconcileEveryDeployment()`: for each id, `reconcilePlatformAttachments(id)` (the
+  chain, `:3936`), which computes the target when the chained pass starts; then
+  `platformAttachments.detachUnclaimed(claimedNetworks)` with claims read after those passes.
+  `start(interval, …)` takes that function. The serialization of whole passes (`this.running`) is
+  kept. · Spec Clarifications Q2. · Epoch counter per deployment (rejected: the chain already
+  orders every pass).
+- **D03-8 Target-id ledger and re-mint (#737 item 3).** `config/mcp/target-ledger.json`
+  `{version: 1, current: {targetId → {deploymentId, endpointId, service, state: 'consented' |
+  'reserved'}}, retired: {targetId → {retiredAt, reason}}}`. `mcpTargetId` gains the `service`
+  salt and a retired set: candidates are SHA-256 over `deploymentId \0 endpointId`, then with
+  `\0 service`, then with `\0 service \0 n` (10 chars, then 12), taking the first neither current for
+  another pair nor retired. Re-mint on a changed `service` in `buildMcpConsents` (`:1403-1420`) and
+  in the upgrade path (`allocateMcpTargetId`, `:2728`); the old id is retired with reason
+  `service-changed`. Revoke → `reserved`; endpoint dropped by a release → retired; delete →
+  retired. Existing consents (slice 02) seed the ledger on first start. · Prompt 03 "no reuse of
+  deleted target ID". · Keep the id (rejected: a narrow tool grant would silently follow a
+  different program).
+- **D03-9 Core route and exposure.** Separate file `runtime/traefik/mcp.yml` written by
+  `RoutingService.emitMcpRoute(route | undefined)` (absent → file removed), so the per-app and core
+  writers never clobber it. Router `Host(<domain>) && (Path(\`/mcp\`) ||
+  Path(\`/.well-known/oauth-protected-resource/mcp\`))`, `websecure`, existing TLS block, service
+  `http://hola-mcp-gateway:3000`, middleware `ipAllowList.sourceRange` = private ranges unless
+  `HOLA_MCP_EXPOSURE=public`; no forward-auth, no basicAuth. Emitted only when the provider is
+  enabled, the domain is set, the gateway and adapter containers exist, and both runtime slots are
+  built; public is refused under `HOLA_AUTH_MODE=none`. `reservedCoreHosts` adds `HOLA_MCP_DOMAIN`.
+  Traefik reaches the gateway by its reserved container name, which the attachment refusal pass
+  already refuses on every app network (D02-8, FR-060) — the same addressing as every other core
+  route; addressing all core routes by IP is #734 item 1.
+- **D03-10 Front CIDR and adapter address.** `frontCidrs` = the IPv4 subnets of `hola` from a new
+  `DockerService.networkSubnets('hola')`; empty → no render, status `degraded: front-cidr-unreadable`.
+  `adapter.ip` from the foundation's `readPlatformAddress`; failure → no render (the running config
+  stays; the next pass retries). Known limit: an app that joins `hola` through its own compose
+  (#667) is inside the CIDR; it still needs a credential, and the reconciler cannot attach anything
+  to it.
+- **D03-11 Resource bound (pending 8, not decided).** `localRateLimit` and `responseIdleTimeout`
+  from bounded settings; no retry policy; status `concurrencyBound: none`.
+- **D03-12 Status.** `McpGatewayStatus` (foundation type): state, reason, desired/applied
+  generation, last good generation and time, sanitized last error (validator stderr's last line,
+  max 500 chars, run through `redactKnownSecrets` with the current upstream secrets), barrier
+  (profile count, since), route (`emitted` \| `withheld` + reason), limits, `concurrencyBound`,
+  `toolNames: 'not-observed'`, per-target `McpTargetStatus`. `providerStatus()` and participation
+  `active`/`degraded` derive from it; nothing reads it on `/readyz`.
+- **D03-13 Failure isolation.** `failOpen` (FAILC-1); a missing gateway container is reported
+  (`gateway-absent`) and the `mcp` row is skipped without an error line per pass; app attachments,
+  routes and jobs are unaffected (SC-012 f, FR-037).
+- **D03-14 Tailscale.** Not supported for the MCP route: no platform-service tailnet path is
+  qualified (prompt 03). Status says so if `HOLA_MCP_EXPOSURE` names anything else.
+- **D03-15 Tool-name warning.** Pure `longToolNames(targetId, names)` and the status field ship;
+  the input needs a listing principal (spec Owner Decisions Pending 10, OPEN), so the field reads
+  `not-observed` and SC-002's warning half is BLOCKED, not passed.
+- **D03-16 Protocol surface.** `statefulMode: stateless`, `prefixMode: always`, legacy `initialize`
+  served; no notification; per-request authorization (FR-047). Method scope is slice 04's rule set,
+  verified jointly (DENY-METHODS).
+
+### Design by flow
+
+1. **Boot** — `warmUp` → `startNetworkIsolation` → `reconcileEveryDeployment()` → `mcpRuntime.start()`
+   → `writer.load()` → `gateway.beginBoot()` (ledger load/seed, `barAll(g)`) → `access?.start()`
+   (restore detection, projection) → `gateway.start()`: render, validate, write, confirm, lower,
+   emit or withhold the route, then the retry timer.
+2. **Install / start / restart / rollback** — job: `compose up` → `reconcilePlatformAttachments`
+   (attach) → include → `requestApply('attachment')` → target rendered from the address read now.
+3. **Grant / revoke / disable** (slice 02 paths) — record → `scheduleMcpReconcile` → chained
+   attachment pass → `requestApply` → narrowing ⇒ barrier → write → confirm → lower → detach (by the
+   same pass, if the row is no longer desired).
+4. **Profile / grant / token change** (slice 04) — access → store projection → `requestApply('access')`.
+5. **Stop / delete / teardown** — `detachPlatformAttachments` → `withdrawDeployment` (exclude, apply,
+   ≤ 10 s) → detach → `compose down`; delete retires ids and deletes credential files after confirm.
+6. **Upgrade with a changed service** — re-consent mints a new id; old id retired; grants of it
+   `stale`; render drops the old target (narrowing ⇒ barrier).
+7. **Rejected reload** — validate passes but reload fails: unconfirmed → `degraded:
+   apply-unconfirmed`, barrier stays, retries back off; a later fixing generation lowers it.
+8. **Periodic** — every 60 s: `reconcileEveryDeployment()` then `requestApply('periodic')`.
+
+### Files (anchors verified at `fa7edcd`)
+
+| File | Change |
+|---|---|
+| `packages/server/src/services/core/mcp/render.ts` (new) | renderer, bootstrap, `narrowedProfiles`, `longToolNames`, grammar assertions |
+| `packages/server/src/services/core/mcp/gateway.ts` (new) | `McpGatewayService` + Real + Mock: `beginBoot`, `start`, `stop`, `requestApply`, `withdrawDeployment`, `include`, `status` |
+| `packages/server/src/services/core/mcp/settings.ts` (new) | bounded parsing of `HOLA_MCP_DOMAIN`, `HOLA_MCP_EXPOSURE`, `HOLA_MCP_PRIVATE_SOURCES`, `HOLA_MCP_RATE_LIMIT_PER_MINUTE`, `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS`; an out-of-range or unknown value withholds the route with a named reason (never a silent default) |
+| `packages/server/src/services/core/mcp/admin-client.ts` (new) | unix-socket client: `runtime()`, `configDump()` |
+| `packages/server/src/services/core/mcp/target-ledger.ts` (new) | ledger load/seed/mint/reserve/retire (`0600`, atomic, fail closed: an unreadable ledger blocks new consents with `MCP_TARGET_LEDGER_UNAVAILABLE`) |
+| `packages/server/src/services/core/mcp/runtime-gateway.ts` | `wireGatewayParts`: construct `RealMcpGatewayService` |
+| `packages/server/src/services/core/mcp-identity.ts:41-58` | `mcpTargetId(deploymentId, endpointId, taken, opts?: { service?: string; retired?: Set<string> })` |
+| `packages/server/src/services/core/mcp-aggregation.ts:57-189` | provider/participation from `McpGatewayStatus` |
+| `packages/server/src/services/core/platform-attachments.ts:362-372`, `:409-455` | `detachUnclaimed`; absent gateway reported |
+| `packages/server/src/services/core/deployment.ts` | hunks per § File ownership |
+| `packages/server/src/services/core/routing.ts:166-173`, `:226`, `:665+`, `:842+` | MCP route file, reserved host, `emitMcpRoute` |
+| `packages/server/src/services/core/docker.ts:125-249` (+ Real, Mock) | `networkSubnets`, `runEphemeral`, `stopContainer`, `startContainer` |
+| `packages/server/src/services/core/platform-images.ts:23-45`, `packages/server/platform-images/agentgateway/Dockerfile` (new), `.github/dependabot.yml:71-80` | pin |
+| `packages/compose/docker-compose.yml` after `:288` | `mcp-gateway` service |
+| `packages/server/src/__tests__/integration/mcp-gateway.it.ts` (new) + `package.json` `test:integration` | real-gateway suite |
+
+### Test strategy
+
+Hermetic (default suite, Mock services): renderer golden files and the never-generated list; strip
+lists (route 27, target 26, no `authorization` beside `backendAuth`); condition and rule text for
+`all` and `tools`; grammar refusals; bootstrap equals the compose inline text; `narrowedProfiles`
+table; apply protocol on Mocks (validate failure leaves the file, barrier before rename on
+narrowing only, confirmation lowers, unconfirmed keeps it and backs off, store failure +
+unconfirmed stops the gateway, coalescing, identical render skipped, generation persisted, boot
+bars all); desired-set mapping for each address verdict and credential verdict; ledger
+(re-mint on service change, retired never reissued, revoke reserves, seed from slice 02 consents,
+unreadable ledger refuses); periodic ordering (a revoke during a pass ends detached); lifecycle
+order (withdraw before detach before `compose down` on every path; include after up; ≤ 10 s
+bound never blocks the job); route file (paths, private ranges, public opt-in, refused under
+`none`, withheld reasons, reserved host); pin equality; compose posture (no `ports`, no socket,
+no `hola-data`, read-only, `cap_drop`, uid).
+
+Docker-gated (`mcp-gateway.it.ts`, real daemon, real agentgateway at the pinned digest, real
+reconciler and gateway service, a test-only ext_authz fixture that maps a header to a profile —
+**no auth claim is made from this file**): validate-only refusal before write (SC-015 first half);
+forced rejected reload detected, status degraded (RELOAD-2); confirmation by marker; add/remove
+visible ≤ 10 s on the next discovery request (SC-003); two installs of one fixture app, colliding
+tool names, distinct prefixes (SC-002 naming half, M04 with fixtures); one failing upstream, healthy
+calls continue (SC-006); data-plane call from an app container refused with a valid fixture
+credential (SC-012 c); sockets not reachable (SC-012 b); spoofed alias on an earlier-sorting
+network, 100% of calls reach the genuine upstream (SC-018 gateway half); address re-read after a
+recreate; exact-name header strip; COND-EXTAUTHZ and CEL-TARGET probes; bootstrap validates;
+gateway stopped → apps deploy and serve (SC-012 f); delete generated state + restart → identical
+config bytes and ids (SC-007); no host ports.
+
+### Merge gates (slice 03)
+
+1. Foundation merged; full CI green (`typecheck`, `lint`, `test`, `build`, docs/launch/ledger/
+   decision checks).
+2. `mcp-gateway.it.ts` run on a Docker daemon with its output recorded; every row NOT RUN is
+   reported NOT RUN (never as passed).
+3. If slice 03 lands second: the joint suite (§ Joint acceptance) passes in the same pull request.
+4. No external route: until both slots are built and the joint suite has passed, the route stays
+   withheld by construction (D03-9) and docs keep the "not shipped" claim (`mcp-shipped`).
+
+### OPEN for the owner (designed around, not decided here)
+
+- **Owner Decisions Pending 8** (concurrency bound): slice 03 ships the MVP bound and reports the
+  gap; launch acceptance stays with slice 07.
+- **Owner Decisions Pending 10** (tool inventory principal, new): blocks SC-002's warning half and
+  the new-tool review of all-tools grants; nothing in slice 03 waits on it.
+
+---
+
+## Slice 04 detailed design (MCP Gateway 04)
+
+**Branch**: implementation branch cut from `main` after the foundation merges | **Date**:
+2026-12-17 | **Gates**: M05, M06 (platform half), M07 (withdrawal half) | **Tasks**:
+[tasks-slice04.md](./tasks-slice04.md) | **Artifacts**: [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md),
+[contracts/adapter-store.md](./contracts/adapter-store.md), [contracts/mcp-access-service.md](./contracts/mcp-access-service.md)
+(all AGREED), [data-model.md § Slices 03 and 04](./data-model.md#slices-03-and-04).
+
+Spec answers taken: spec § Clarifications, Session 2026-12-17 (slice 04).
+
+### Scope
+
+**In**: the auth adapter program and its compose service; the canonical access store and
+`McpAccessService` (profiles, grants, OAuth bindings, tokens, last-used, restore quarantine) with
+its adapter projection; Authentik provisioning and drift check for the MCP provider (FR-056) and
+FR-057 deletion; the adapter's `config.json` and introspection secret; upstream credential files
+(`McpUpstreamCredentials`); `HOLA_AUTH_MODE=none` behaviour; audit and redaction; the Docker-gated
+adapter and Authentik suites.
+
+**Out**: HTTP/SDK/CLI/web surfaces (05, using the proposed route table); rendering and applying
+the gateway configuration and the barrier mechanics (03); bundle identities (06, pending 4).
+
+### Technical context (slice 04 deltas)
+
+| Item | Value |
+|---|---|
+| New dependencies | none (`jose` is already a server dependency) |
+| Adapter runtime | the server image, `bun src/mcp-auth/main.ts`, uid 65533, group 64991, port 9001 on `hola` |
+| Storage | `config/mcp/access.json` (`0600`, canonical, fail closed); adapter files per [adapter-store.md](./contracts/adapter-store.md) |
+| Authentik | 2025.10 (pinned by tag in compose today; qualified 2025.10.4); provider `client_type: public`, `sub_mode: user_uuid`, `issuer_mode: per_provider` |
+| Testing | hermetic under `__tests__/mcp-auth/`, `__tests__/mcp/`, `__tests__/provisioner/`, `__tests__/auth/`; Docker-gated `mcp-adapter.it.ts`; Authentik-gated `mcp-oauth.it.ts` (the `authentik-provision.it.ts` gating pattern) |
+
+### Constitution Check (slice 04, before and after design)
+
+| Principle | Before | After design | Notes |
+|---|---|---|---|
+| I. Traefik default ingress | Pass | Pass | The adapter is on `hola` only, no host port, reached only by the gateway |
+| III. Async lifecycle | Pass | Pass | Access mutations write state and request a gateway pass; no Docker call in a request path |
+| IV. Real/Mock | Pass | Pass | `McpAccessService`, `McpUpstreamCredentials`, the new `ProvisionerService` methods (Real, Mock, None) |
+| V. Least privilege | Pass | Pass | Default deny; explicit grants; no group → profile mapping; tokens profile-bound |
+| VI. Auth platform-agnostic | Pass, watch | Pass | `ProvisionerService` gains platform-agnostic `ensureMcpResource`/`setMcpAccess`/`deleteMcpAccessTokens`; Authentik objects stay in the Authentik implementation; `None` answers "OAuth unavailable" and Hola tokens still work |
+| VII. Quality gates | Pass | Pass | Authentik and Docker suites separately gated |
+
+### Decisions
+
+- **D04-1 Adapter program.** `packages/server/src/mcp-auth/` (`main.ts`, `decide.ts`,
+  `store-reader.ts`, `config-reader.ts`, `jwt.ts`, `introspection.ts`, `usage.ts`, `log.ts`), run from
+  the server image like `hola-docker-proxy` (`compose-mounts.ts:129-131`). Import boundary: `node:*`,
+  `jose`, `services/core/mcp/types.ts`, `services/core/mcp/adapter-codec.ts`, enforced by a test.
+  · Same signed image and toolchain; no new image to pin. · Separate image (rejected for now:
+  a second release artifact; recorded as a follow-up if the attack surface warrants it).
+- **D04-2 Decision table** exactly as the AGREED contract (rows 1–14 with 6a, 8a, 14a, store and
+  config rows); the pure `decide(input, store, config, now)` is the unit under test; I/O only in
+  `main.ts`.
+- **D04-3 JWT.** `jose` `jwtVerify` with a remote JWKS from `config.oauth.jwksUrl`, `algorithms:
+  ['RS256']`, exact `issuer`, `audience`, `clockTolerance: 0`, `requiredClaims: ['exp','iat','sub']`,
+  then `scope` must contain `hola:mcp` (rejects ID tokens, CB2), then introspection.
+- **D04-4 Introspection.** POST with the client id and `introspection.secret`; cache keyed by
+  `sha256(token)` for `introspectionCacheMs` ≤ 2000; timeout ≤ 3000 ms → 503.
+- **D04-5 Canonical store.** `config/mcp/access.json` via `McpFileStore.writePrivateFile`; read
+  fails closed (unlike `contract-tokens.ts:98-110` and `JsonRecordStore`, which fail open by design
+  for bookkeeping — the wrong policy for an authorization store).
+- **D04-6 Tokens.** Format, verifier, expiry, rotation, last-used per spec Clarifications
+  (slice 04) Q2 and [mcp-access-service.md](./contracts/mcp-access-service.md).
+- **D04-7 OAuth bindings.** Per user, by `sha256(user UUID)`; binding adds the user to the
+  Hola-managed group `hola-mcp-users` that the MCP application's policy requires; unbinding:
+  projection first, then group removal, then FR-057 deletion of the user's MCP access tokens.
+- **D04-8 Authentik provisioning (FR-056).** `access.ensureOAuth()` (called from
+  `initializePlatformAuth`, `server.ts:2765-2782`, only when the provider is enabled and
+  `HOLA_AUTH_MODE=authentik`) → `ProvisionerService.ensureMcpResource({ resource, redirectUris })`:
+  public OAuth2 provider + application `hola-mcp`, `per_provider` issuer, `sub_mode: user_uuid`,
+  access-token validity 5 min, strict redirect URIs (the documented clients' fixed loopback
+  callbacks from research.md §7 — exact list in the Real implementation, slice 05 lets operators
+  add), scope mapping named `hola-mcp-audience` for `hola:mcp` that sets `aud` to the resource,
+  expression policy requiring `code_challenge_method=S256`, group policy `hola-mcp-users`, no
+  registration capability; looked up by name, never by `?managed=` (`provisioner.ts:1660`,
+  hola#730). Returns client id, issuer and the client secret; `ensureOAuth` writes
+  `introspection.secret` and `config.json` (Authentik's IP via `readPlatformAddress`). Re-run at
+  every boot = the drift check (differences are corrected and logged).
+- **D04-9 Upstream credentials.** `McpUpstreamCredentials` implements the foundation's
+  `McpUpstreamCredentialWriter`: `prepare(targetId, value | undefined)` writes `secrets/<id>.token`
+  when the bytes differ (atomic, `0440 root:64990`) or reports `credential-unavailable`;
+  `retain(ids)` deletes others — slice 03 calls it only after confirmation. The value is resolved
+  by slice 03's `mcpDesiredTargets()` from `readActiveAppEnv` (`deployment.ts:5056`) at each render
+  and handed straight to the writer; it is never stored elsewhere, logged or returned.
+- **D04-10 Restore quarantine.** A platform restore puts back `hola-data` (with `access.json`) but
+  not the MCP runtime volumes. `access.json` carries an `epoch` and a `revision`; every projection
+  records them in `store.json` `source`. At start-up, before the first projection, a missing
+  projection, another epoch, or a projection newer than `access.json` means a restore (or a
+  platform rollback), and `quarantineAfterRestore()` runs: every token `revoked` (`restore`), every
+  binding dropped, a new epoch ([mcp-access-service.md § Restore detection](./contracts/mcp-access-service.md#restore-detection)).
+  Losing only the runtime volume also quarantines; accepted, since the alternative can resurrect a
+  revoked token. · Prompt 04 "never silently resurrects revoked tokens … or proven current epoch". ·
+  A restore flag set by the operator (rejected: a forgotten flag resurrects access).
+- **D04-11 `HOLA_AUTH_MODE=none`.** `config.json` without `oauth`; JWT → `401 oauth-unavailable`;
+  PRM not rendered; public exposure refused (slice 03 route rule).
+- **D04-12 Audit and redaction.** Adapter: one decision line per request (contract § Logging).
+  Access: one event per mutation. A sweep test plants synthetic tokens and upstream secrets and
+  asserts they appear in no log, event, status, export, config or API payload (FR-029, SC-005).
+- **D04-13 Not a control-plane credential.** No provider for `hola_mcp_` is registered in
+  `AuthService` (`simple-factory.ts:233-241`); a test presents one to the control-plane API and
+  expects 401 (FR-025).
+
+### Design by flow
+
+1. **Boot** — `mcpRuntime.start()` → (after the gateway's `barAll`) `access.start(loaded)`: load
+   `access.json` (fail closed), restore detection against the loaded projection's `source`
+   (quarantine on a restore, D04-10), fold usage, write the projection (`setAccess`), write `config.json` (OAuth block only once
+   provisioned); `initializePlatformAuth` later runs `ensureOAuth()` and rewrites `config.json`.
+2. **Request** — gateway → `POST /check` → adapter re-reads changed files → `decide` → 200
+   `{profile, principal}` / 401 / 503 → gateway policy.
+3. **Create / rotate / revoke token** — `access.json` → projection → (revocation effective on the
+   adapter's next re-read) → `requestApply('access')` (no config change for tokens; the pass is a
+   no-op unless a profile changed).
+4. **Grant change / profile delete** — `access.json` → projection → `requestApply('access')` →
+   slice 03 bars narrowed profiles, writes, confirms, lowers.
+5. **Bind / unbind** — projection first (unbinding effective at the adapter), then Authentik group
+   membership, then FR-057 deletion; an Authentik failure is reported and retried, the projection
+   already denies.
+6. **Render** — slice 03 asks `renderProfiles()` and, per bearer target, `prepare(...)`.
+
+### Files (anchors verified at `fa7edcd`)
+
+| File | Change |
+|---|---|
+| `packages/server/src/mcp-auth/*.ts` (new) | the adapter |
+| `packages/server/src/services/core/mcp/access.ts`, `access-store.ts` (new) | `McpAccessService` Real + Mock; canonical store |
+| `packages/server/src/services/core/mcp/upstream-credentials.ts` (new) | Real + Mock |
+| `packages/server/src/services/core/mcp/runtime-access.ts` | `wireAccessParts` |
+| `packages/server/src/services/core/provisioner.ts:126-160`, after `:921`, `:1888+`, `:2018+` | new methods on interface, Real, Mock, None |
+| `packages/server/src/server.ts:2765-2782` | `ensureOAuth()` in its own guarded block beside the LDAP outpost block |
+| `packages/compose/docker-compose.yml` after `:409` | `mcp-auth` service |
+| `packages/server/src/__tests__/integration/mcp-adapter.it.ts`, `mcp-oauth.it.ts` (new) + `package.json` `test:integration` | gated suites |
+
+### Test strategy
+
+Hermetic: every decision-table row and reason code with challenge headers; store/config re-read
+on inode, mtime and size, failure → 503 with no last-good reuse; JWT (RS256 only, `none`/HS256
+refused, exact issuer, audience, zero leeway on `exp`/`nbf`, scope, ID token); introspection cache
+bound and timeout; usage throttling; import boundary; access service (default deny, grant
+validation, `all` acknowledgement, tool-name grammar, profile delete cascade, bind/unbind order,
+token bounds, one-time reveal, list never returns verifier, rotation atomicity, fail-closed store,
+projection bytes); restore quarantine; upstream credentials (write only on change, atomic,
+unavailable on empty, `retain`); provisioner Mock/Real against a recorded Authentik API fake (objects,
+no `?managed=`, drift correction, FR-057 deletion); `hola_mcp_` refused by the control plane; secret
+sweep.
+
+Docker-gated `mcp-adapter.it.ts` (real adapter process in a container as uid 65533 with group
+64991, real files with real owners): rows 1–8a and the store rows against the process; SEC-B-CROSS
+for the adapter directory; store removed → 503, restored → served without restart; revocation and
+unbinding applied on the next request (TOK-REVOKE shape); usage file written and folded.
+Authentik-gated `mcp-oauth.it.ts`: provisioning creates exactly the FR-056 objects and is idempotent;
+a PKCE S256 login with the TS SDK harness client (SC-009 harness; a real client stays slice 07);
+wrong issuer, wrong audience, ID token, expired and no token refused; introspection revocation ≤ 10 s
+(SC-013 OAuth); FR-057 deletion; Authentik stopped → OAuth 503, Hola tokens 200 (SC-014); binding by
+`sub` UUID.
+
+### Merge gates (slice 04)
+
+1. Foundation merged; full CI green.
+2. `mcp-adapter.it.ts` and `mcp-oauth.it.ts` run with output recorded; NOT RUN reported as such.
+3. If slice 04 lands second: the joint suite passes in the same pull request.
+4. No route is emitted before both slots are built and the joint suite passed (D03-9).
+
+### OPEN for the owner
+
+- None new from slice 04. Owner Decisions Pending 4 (pilot least privilege), 6 (existing public
+  `/mcp` routes) and 7 (tool-surface default in the UI) stay open for slices 05/06; slice 04's
+  `McpToolScope` supports both answers to 7.
+
+---
+
+## Joint acceptance (slices 03 + 04)
+
+The auth-gated real-gateway suite `packages/server/src/__tests__/integration/mcp-gateway-auth.it.ts`
+runs Hola's real gateway service, real renderer, real adapter, real access service and two
+deterministic fixture MCP servers behind Traefik with a throwaway TLS certificate, on a Docker
+daemon. It is written and merged by **whichever slice lands second** (tasks-slice04.md T300–T312;
+tasks-slice03.md points at them). It is the gate before any external route: the route stays
+withheld by construction until both runtime slots are built (D03-9), and no doc or claim changes
+before slice 07's verdict.
+
+| Row | Proves | Requirement |
+|---|---|---|
+| J1 | one TLS URL lists and calls tools of two fixtures through a profile granting both | SC-001 (harness), M04 |
+| J2 | two profiles see and call disjoint targets; a guessed or stale tool name never reaches an upstream (fixture counters) | FR-049, SC-004, COND-EXTAUTHZ, CEL-TARGET |
+| J3 | no credential, invalid, ambiguous, wrong-profile → zero tools, zero upstream requests | SC-004 |
+| J4 | Hola token revoked / profile narrowed / enablement withdrawn on a connected client with a cached list → denied ≤ 10 s, zero upstream calls after denial; repeated with a forced rejected reload | SC-013, SC-015 (second half), FR-026, FR-052 |
+| J5 | the client's `Authorization`/`X-API-Key`/identity headers never reach an upstream; the upstream secret reaches only its own target | FR-027, SC-005 |
+| J6 | resources, prompts, tasks, sampling, elicitation and an unknown method are refused with zero upstream contact | DENY-METHODS |
+| J7 | an upstream answering 401 with a challenge or a redirect does not leak to the client and is not followed | prompt 04 |
+| J8 | tool descriptions and results carrying instructions pass as data; no MCP request changes any Hola state | prompt 04 |
+| J9 | `HOLA_AUTH_MODE=none`: Hola token works, JWT `401 oauth-unavailable`, public exposure refused | FR-058 |
+| J10 | adapter stopped → 503 for all; restarted → served (FL1, OUT-C2 shape) | FR-050 |
+| J11 | delete generated state and restart Hola → identical config, ids and projection; tokens still valid, bars lifted after confirm | SC-007 |
+| J12 | synthetic secrets absent from logs, config, exports, status | SC-005, FR-029 |

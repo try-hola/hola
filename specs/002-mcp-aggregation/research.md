@@ -663,3 +663,59 @@ Evidence gathered for slice 02 (read-only, no PoC run):
 | Can the agreement checker express the block today? | `manifest-contract.ts:129-193` evaluates `type/pattern/minLength/maxLength/enum/const` only | No; extend (D02-12) |
 | Does the reconciler already see what the address reader needs? | `docker.ts:395-430` `NetworkEndpoint` has project/service labels, state, aliases, `DNSNames`, but no IP | Add `IPAddress` and the `sh.hola.deployment` label to the same inspect read |
 | Are the gateway/adapter names already refused at compose validation? | `compose-validate.ts:113` reserves the `hola-` prefix (#732); `platform-attachments.ts:242` builds the runtime refusal set from `managed()` + `PLATFORM_HOLA_ALIASES`, not the prefix | Prefix covers validation; explicit entries needed for runtime refusal (D02-8) |
+
+## Slices 03 and 04 research (MCP Gateway 03/04 design, 2026-12-17)
+
+Decisions D03-1 … D03-16 and D04-1 … D04-13, each with rationale and the alternative rejected,
+are in [plan.md § Slice 03 detailed design](./plan.md#slice-03-detailed-design-mcp-gateway-03) and
+[§ Slice 04 detailed design](./plan.md#slice-04-detailed-design-mcp-gateway-04); the shared
+foundation and the file ownership split are in [§ Shared foundation](./plan.md#shared-foundation-for-slices-03-and-04).
+Spec answers: Clarifications, Sessions 2026-12-17 (slice 03) and (slice 04). No PoC was run for
+this pass; every claim below is from reading code at `fa7edcd`, the PoC evidence already
+recorded, or issue text.
+
+### Interface 1 — what the adapter returns (decided: `{profile, principal}` + adapter barrier)
+
+| Option | Withdrawal bound when the reload succeeds | … when the reload is rejected (RELOAD-2) | Evidence | Verdict |
+|---|---|---|---|---|
+| Profile only, policy in gateway config, no barrier | reload ≈ 0.3–0.6 s (RELOAD-1, confirmation 0.4–0.6 s) | **unbounded**: the old, wider config stays | RELOAD-2 | rejected alone |
+| Profile + granted target set from the adapter | adapter re-read (ms) for targets; tools still need config | targets bounded; tool narrowing unbounded | none — untested in the PoC | rejected |
+| **Profile only + adapter profile barrier** | adapter re-read (TOK-REVOKE: 14 ms) | **bounded by the same re-read**: the barred profile is denied before the gateway policy runs | TOK-REVOKE, TOK-STORE-DOWN, FL1 | **chosen** |
+
+The barrier denies a whole profile briefly (until confirmation, measured 0.4–0.6 s), which is the
+accepted cost of fail-closed withdrawal. OAuth revocation stays bounded by the 2 s introspection
+cache (RV3 ≈ 2.1 s); unbinding is bounded by the store re-read.
+
+### Code facts that shaped the design (read at `fa7edcd`)
+
+| Question | Evidence | Result |
+|---|---|---|
+| Can a periodic pass re-attach after a revoke (#737 item 4)? | `deployment.ts:9795` and `:9797` pass `allPlatformTargets()` (a snapshot, `:3997-4004`) to `reconcileAll`, which calls `reconcileDeployment` directly (`platform-attachments.ts:420`), outside the per-deployment chain (`deployment.ts:3928-3946`) | Yes, until the next pass; closed by D03-7 |
+| Does a re-consent keep the target id when the service changes (#737 item 3)? | `buildMcpConsents` keeps `before?.targetId` (`deployment.ts:1417`); upgrade path the same (`grant-lifecycle.ts:270`) | Yes; changed by D03-8 |
+| Can the existing JSON stores hold authorization state? | `contract-tokens.ts:98-110` and `json-record-store.ts:52-63` both read **fail open** to empty (the latter by design) | No; MCP stores fail closed (D04-5) |
+| Can `StorageService.writeFile` produce group-owned `0440` files atomically? | `storage.ts:187-239`: temp + rename, mode set on the temp and re-asserted after the rename, no `chown` or group | No; new `McpFileStore.writeGroupFile` (foundation) applies owner and mode to the temp before the rename |
+| Is there a precedent for a sidecar from the server image? | `compose-mounts.ts:129-131` (`bun src/docker-proxy.ts`) | Yes; the adapter follows it (D04-1) |
+| Can the core-route writer carry a path-restricted, source-restricted route without clobbering? | `routing.ts:612-662` renders `Host()` only; `CORE_CONFIG_PATH` is rewritten whole at startup (`routing.ts:30`, `server.ts:150`) | Separate `runtime/traefik/mcp.yml` file (D03-9) |
+| Where would MCP tokens leak into the control plane? | providers registered at `simple-factory.ts:233-241` | Nothing registered for `hola_mcp_`; tested (D04-13) |
+| Can the bundle ship a bootstrap gateway config file? | the stack writes inline config for `contracts` because "the bundle ships nothing beside this compose file" (`docker-compose.yml:264-266`) | Inline in `mcp-init`, asserted equal to `renderBootstrapConfig()` |
+
+### Still unproven — new gates owned by slices 03/04 (each NOT RUN until run)
+
+- **COND-EXTAUTHZ**: a target `condition` on `extauthz.profile` excludes the target before contact
+  (COND-1 proved it with `apiKey.profile`).
+- **CEL-TARGET**: `mcp.tool.target` exists in v1.8.1's `mcpAuthorization` context. If not, `tools`
+  scopes are refused at grant time — a BLOCKER for narrow grants, never a widening.
+- **DENY-METHODS**: resources, prompts, tasks, sampling, elicitation and unknown methods are refused
+  with no rule granting them, without upstream contact.
+- **BOOTSTRAP-VALIDATE**: the generation-0 document validates and serves 503 on `/mcp`.
+- **AUTH-SUB-UUID**: Authentik 2025.10 issues `sub` = user UUID with `sub_mode: user_uuid`.
+- **UPSTREAM-401 / NO-REDIRECT**: an upstream challenge or redirect neither reaches the client nor is
+  followed.
+- **SEC-ROOT-CHOWN-VOLUME**: the server (root) writes `0440 root:64990` files into a named volume the
+  gateway reads as 65532 with `group_add` — SEC-B measured it with bind mounts, not named volumes.
+- **PRIVATE-SOURCES**: whether `ipAllowList` sees the true client address on the host's Docker
+  networking setup (a userland proxy can present every client as a private bridge address); slice
+  07 must prove a public client is refused in private mode on the real host.
+
+Carried over, unchanged: real clients, arm64, IPv6, Podman, a non-root Hola (ADMIN-SOCK-NONROOT),
+and the tool inventory (new Owner Decisions Pending 10).

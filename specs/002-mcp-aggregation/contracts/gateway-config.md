@@ -1,6 +1,14 @@
-# Generated agentgateway configuration (PROPOSED)
+# Generated agentgateway configuration (AGREED 2026-12-17)
 
-> **PROPOSED, NOT YET SUPPORTED — VALIDATED AS A WHOLE 2026-12-17.** This is the template slice 03's
+> **AGREED between slices 03 and 04 on 2026-12-17 (design pass): interfaces 2 (config generation)
+> and 3 (secret file layout) of [plan.md](../plan.md#interfaces-slices-03-and-04-must-agree-before-either-merges).
+> NOT YET IMPLEMENTED.** What is agreed: the renderer input type and module path (§ Renderer input),
+> the rendering rules that refine the validated template (§ Rendering rules), the apply protocol as
+> refined below, and the secret file layout with its volumes, owners, modes and gids. The PoC
+> evidence below still governs every key; anything the PoC did not exercise is marked NOT RUN and
+> is a gate in tasks-slice03.md, never a claim.
+
+> *(Earlier banner, kept for history.)* **PROPOSED, NOT YET SUPPORTED — VALIDATED AS A WHOLE 2026-12-17.** This is the template slice 03's
 > renderer is expected to produce for agentgateway v1.8.1. The combined PoC
 > ([`poc/combined/`](../poc/combined/README.md)) rendered exactly this shape, passed it through the
 > pinned image's `--validate-only` with the secret files mounted as uid 65532 (CFG-VALIDATE), ran
@@ -15,6 +23,88 @@
 > `cookie`/`authorization`/`x-api-key` on the route, forwarded `mcp-session-id` to the adapter and
 > had no `dns` section. Each of those changed for a measured reason, cited inline below.)*
 
+## Renderer input (AGREED 2026-12-17)
+
+The renderer is a pure function in the shared foundation's sibling module, owned by slice 03:
+`renderGatewayConfig(input: McpRenderInput): string` in
+`packages/server/src/services/core/mcp/render.ts`. Its input type is foundation-owned
+(`packages/server/src/services/core/mcp/types.ts`, tasks-slice03.md T101), so slice 04 builds the
+profile half against the same type before slice 03's renderer exists.
+
+```ts
+export const MCP_GATEWAY_PORT = 3000;
+export const MCP_ADAPTER_PORT = 9001;
+
+export interface McpRenderInput {
+  /** Monotonic; rendered as the `mcp` route's name `hola-mcp-g<generation>` (the confirmation marker). */
+  generation: number;
+  /** IPv4 subnets of the `hola` network, read from Docker at render time; empty → no render. */
+  frontCidrs: string[];
+  /** The adapter's IPv4 address on `hola`, read at render time (FR-059); never a name. */
+  adapter: { ip: string; port: typeof MCP_ADAPTER_PORT };
+  /** RFC 9728 document; absent (HOLA_AUTH_MODE=none, or OAuth not provisioned) → no PRM route. */
+  prm?: { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] };
+  limits: { rateLimitPerMinute: number; responseIdleTimeoutSeconds: number };
+  /** Desired targets whose address (and, for bearer, credential file) is in hand this pass. */
+  targets: McpRenderTarget[];
+  /** From McpProfileSource (slice 04). Grants naming a target absent from `targets` are not rendered. */
+  profiles: McpRenderProfile[];
+}
+
+export interface McpRenderTarget {
+  targetId: string;            // [a-z2-7]{10,12}; rendered as the target name and the tool prefix
+  ip: string;                  // IPv4 read from the service's own endpoint this pass (D02-7, FR-059)
+  port: number;
+  path: string;                // concrete path from the consented snapshot
+  auth: 'none' | 'bearer';     // bearer → backendAuth.key.file /run/secrets/hola-mcp/<targetId>.token
+  deploymentId: string;        // status/audit only; never rendered
+  endpointId: string;          // status/audit only; never rendered
+}
+
+export type McpRenderToolScope = { kind: 'all' } | { kind: 'tools'; names: string[] };
+export interface McpRenderProfile { id: string; grants: { targetId: string; tools: McpRenderToolScope }[] }
+```
+
+Determinism: targets sorted by `targetId`, profiles by `id`, tool names sorted; identical input →
+byte-identical output (golden test). The renderer asserts every `targetId`, profile id, tool name,
+IP and CIDR against its grammar and throws on a violation, so no input can inject policy text.
+
+## Rendering rules (AGREED 2026-12-17)
+
+These refine the validated template below; each is a gate in tasks-slice03.md.
+
+1. **Form.** Render `gateways: { default: { port: 3000 } }` + top-level `routes:` (the
+   `toRoutesForm` shape, CFG-ROUTESFORM-VALIDATE, ROUTESFORM-RUN), not the deprecated `binds`.
+2. **Generation marker.** The `/mcp` route is named `hola-mcp-g<generation>`; confirmation looks
+   for that string in `/config_dump` (the PoC's marker method, `poc/combined/scripts/checks.mjs:150-158`).
+3. **Adapter address.** `extAuthz.host` is `<adapter.ip>:9001`. `includeRequestHeaders` is exactly
+   `[authorization, x-api-key]` (`mcp-session-id` is dropped: stateless, STATELESS).
+4. **Target scoping.** Every rendered target carries
+   `condition: 'extauthz.profile in ["<p1>", "<p2>"]'` listing the profiles that hold a current grant
+   on it (possibly `[]`). COND-1 proved target exclusion before contact with `apiKey.profile`; with
+   `extauthz.profile` it is NOT RUN (gate COND-EXTAUTHZ, joint suite).
+5. **Tool scoping.** One `mcpAuthorization` rule per (profile, grant):
+   `extauthz.profile == "<p>" && mcp.tool.target == "<targetId>"` for `all`, plus
+   `&& mcp.tool.name in ["<a>", "<b>"]` for `tools` (names unprefixed, AUTHZ-DENY). The
+   `mcp.tool.target` variable is NOT RUN on v1.8.1 (gate CEL-TARGET, slice 03 real-gateway suite);
+   if it does not exist, `tools` scopes cannot be rendered and slice 04 refuses them at grant time
+   until it is resolved — a BLOCKER for slice 04's narrow-grant acceptance, never a silent widening.
+6. **Method scope.** No rule grants anything but tools; resources, prompts, tasks, sampling,
+   elicitation and extension methods must be refused (gate DENY-METHODS, NOT RUN).
+7. **PRM.** The `mcp-prm` route is rendered only when `prm` is present.
+8. **Limits.** `localRateLimit` from `limits.rateLimitPerMinute` (`fillInterval: 60s`),
+   `timeout.responseIdleTimeout` from `limits.responseIdleTimeoutSeconds`. No `retry` policy is
+   ever rendered.
+9. **Front rule.** `frontendPolicies.networkAuthorization` allows `cidr(...)` for each of
+   `frontCidrs`, joined with `||`.
+
+`renderBootstrapConfig()` (same module) returns the generation-0 document: the same `config:`
+section, a front rule that allows nothing (`false`), and a `/mcp` route answering `directResponse`
+503 with no backend. The stack's `mcp-init` one-shot writes it inline (the bundle ships nothing
+beside the compose file, as `contracts` already does) only when no `config.yaml` exists, so the
+gateway can start before Hola's first render; a hermetic test asserts the inline text equals
+`renderBootstrapConfig()` byte for byte (gate BOOTSTRAP-VALIDATE runs it through `--validate-only`).
+
 Sources: `poc/combined/` (the validated whole), `poc/gateway/configs/hardened.yaml` and
 `main.yaml`, `poc/auth/config/agentgateway/config.tmpl.yaml`, `poc/gateway/README.md` § Spec
 revision recommendations 4–13. Source locations below are in agentgateway `v1.8.1`
@@ -27,7 +117,7 @@ value: upstream credentials are referenced by file path, client credentials neve
 adapter holds verifiers).
 
 ```yaml
-# PROPOSED — generated by Hola; do not hand-edit. agentgateway v1.8.1 (pinned by index digest).
+# AGREED 2026-12-17 (validated shape; rendered in the routes form, rule 1) — generated by Hola; do not hand-edit. agentgateway v1.8.1 (pinned by index digest).
 config:                                               # read at startup only (types/local.rs:362-368)
   enableIpv6: false                                   # README rec. 13; IPv6-less hosts
   adminAddr: unix:/run/agentgateway/admin.sock        # ADMIN-2: off every Docker network
@@ -56,7 +146,7 @@ binds:                                                # v1.8.1: "Deprecated; use
       - path: { exact: /mcp }
       policies:
         extAuthz:                        # the ONLY allow/deny path (no jwtAuth/mcpAuthentication/apiKey)
-          host: ${ADAPTER_HOST}:9001     # Hola-private adapter, an endpoint IP or verified-unique reserved name (FR-059); see auth-adapter-extauthz.md
+          host: ${ADAPTER_HOST}:9001     # AGREED: the adapter's IP on `hola`, read at render time (rule 3, FR-059)
           protocol:
             http:
               path: '"/check"'
@@ -127,8 +217,9 @@ Never generated (each is a defect if it appears):
 ### Target entry
 
 ```yaml
-# PROPOSED — one per endpoint whose participation state is `active` or being activated.
-- name: ${TARGET_ID}                   # 8–12 chars [a-z0-9], derived from deployment id + endpoint id, persisted
+# AGREED 2026-12-17 — one per desired endpoint whose address (and bearer credential) is in hand.
+- name: ${TARGET_ID}                   # [a-z2-7]{10,12}, derived and persisted (FR-055); re-minted on a service change
+  condition: 'extauthz.profile in [${GRANTING_PROFILES}]'   # rule 4; Hola-generated, never manifest data
   mcp: { host: "http://${TARGET_HOST}:${PORT}${PATH}" }   # TARGET_HOST: the endpoint IP the reconciler read, or a verified-unique `mcp-<deploymentId>` (FR-059); attachment-row.md; never from the manifest
   policies:
     backendAuth: { key: { file: /run/secrets/hola-mcp/${TARGET_ID}.token } }   # only when auth.mode = bearer
@@ -162,13 +253,20 @@ A contract test renders every target and asserts its list, and a second test com
 
 ## Apply protocol (FR-052)
 
+*(AGREED 2026-12-17: steps 3, 5 and 6 refined as marked; implemented by slice 03's
+`RealMcpGatewayService.apply` in `packages/server/src/services/core/mcp/gateway.ts`.)*
+
 1. Render the candidate to a temp file in the config directory.
 2. Run the **same pinned image** with `--validate-only` against it, **as the gateway's own uid and
    groups**, with the real secret files and session environment mounted (CFG-VALIDATE: validation reads key files and fails on a
    missing one). Non-zero exit → keep the current file, report, stop.
 3. Before a **narrowing** change (target removed, consent withdrawn, profile narrowed, token
    revoked in a way only config can express): raise the withdrawal barrier (adapter/route deny for
-   the affected scope) first.
+   the affected scope) first. *(AGREED: the barrier is `McpAdapterStoreWriter.raiseBarrier(affected,
+   generation)` — [adapter-store.md](./adapter-store.md); "affected" = every profile whose rendered
+   reach in the candidate is not a superset of its reach in the last confirmed generation, computed
+   by the pure `narrowedProfiles(applied, candidate)`; unknown applied state (first apply of a
+   server lifetime) bars every profile.)*
 4. Rename the candidate into place (atomic).
 5. Poll `configReload` over `unix:/run/agentgateway/admin.sock` until
    `synchronized == true && lastError == null`, bounded. Optionally compare `/config_dump`
@@ -177,12 +275,39 @@ A contract test renders every target and asserts its list, and a second test com
 6. Not confirmed within the bound → MCP status `degraded`, barrier stays up, readiness of the
    MCP feature fails closed (the process readiness endpoint stays 200 on a rejected config, so it
    is never the signal; RELOAD-2).
+7. *(AGREED.)* Confirmed → `lowerBarrier(generation)`, then delete the credential files of targets
+   no longer rendered, then persist `applied = {generation, sha256}` in `config/mcp/gateway-state.json`.
+   The confirmation bound is 5 s; retries back off 1 s → 60 s; every lifecycle-triggered request
+   coalesces into the running apply.
+8. *(AGREED.)* If step 3 failed (the store could not be written) and step 5 does not confirm within
+   the bound, Hola stops the gateway container (`stopped-fail-closed`) and starts it again only
+   after a later candidate has passed step 2 and been written.
 
 ## Secret file layout
 
-PROPOSED (Decision 4, FR-053). New owner-only paths, separate from the release manifests and from
-the existing per-app env files. Paths are relative to Hola's data directory; slice 03 fixes the
-exact root.
+AGREED 2026-12-17 (Decision 4, FR-053, layout B). New owner-only paths, separate from the release
+manifests and from the existing per-app env files. Paths are relative to Hola's data directory
+(`/data` in the stack). **Each consumer directory is the mount point of its own named volume**, so
+neither the gateway nor the adapter ever mounts `hola-data` (which holds the admin key and every
+app's environment); the server mounts all five under `/data/runtime/mcp/`.
+
+| Volume (`name:` fixed) | Server mount | Consumer mount | Directory owner / mode | Files |
+|---|---|---|---|---|
+| `hola-mcp-gateway` | `/data/runtime/mcp/gateway` (rw) | gateway `/etc/agentgateway` (ro) | `root:root 0755` | `config.yaml` `0644`; `.candidate-<gen>.yaml` while validating |
+| `hola-mcp-secrets` | `/data/runtime/mcp/secrets` (rw) | gateway `/run/secrets/hola-mcp` (ro) | `root:64990 2750` | `<targetId>.token` `0440 root:64990` |
+| `hola-mcp-adapter` | `/data/runtime/mcp/adapter` (rw) | adapter `/etc/hola-mcp-auth` (ro) | `root:64991 2750` | `store.json`, `config.json`, `introspection.secret`, each `0440 root:64991` |
+| `hola-mcp-usage` | `/data/runtime/mcp/usage` (ro) | adapter `/var/lib/hola-mcp-auth` (rw) | `65533:65533 0700` | `usage.json` `0600` (token ids and minutes only) |
+| `hola-mcp-sockets` | `/data/runtime/mcp/sockets` (rw) | gateway `/run/agentgateway` (rw) | `65532:65532 0700` | `admin.sock`, `stats.sock`, `ready.sock` |
+
+Identities (constants in `packages/server/src/services/core/mcp/types.ts`): gateway uid/gid
+`65532`, supplementary group `hola-mcp-gw` = **64990**; adapter uid/gid `65533`, supplementary
+group `hola-mcp-auth` = **64991**. The PoC used 1600/1601 for the two groups; only distinctness and
+membership matter, and the high values keep clear of the host's and the images' system groups.
+Owners and modes are set once per boot by the `mcp-init` one-shot service (root, the
+`traefik:v3.5.6` image already used by `traefik-init`, so no extra pull) and re-asserted by Hola
+on every write (`McpFileStore`, foundation T104). Volumes are declared in
+`packages/compose/docker-compose.yml` with explicit `name:` so the server can pass them to the
+`--validate-only` run by name.
 
 **Decided 2026-12-17 (owner decision): layout B, per-consumer group.** Credential files are mode
 `0440` in directories of mode `2750` (setgid), owned `root:<per-consumer group>`; the gateway
@@ -195,6 +320,9 @@ partially written or wrongly-moded file.
 fails with `failed to read from file …: Permission denied (os error 13)` (SEC-LITERAL). The table
 below is the layout that was measured to work (layout B: SEC-LAYOUT, SEC-B, SEC-B-CONTROL,
 SEC-B-CROSS, SEC-B-GW-NOREAD-STORE, SEC-ROTATE), with owner `root`.
+*(The table below is the PoC-measured layout this agreement implements; 2026-12-17 deltas: the
+adapter file `tokens.json` is now `store.json` ([adapter-store.md](./adapter-store.md)), the
+adapter also gets `config.json` and a separate writable usage volume, and the gids are 64990/64991.)*
 
 | Path | Owner:group / mode | Mounted into | Contents |
 |---|---|---|---|
@@ -204,8 +332,10 @@ SEC-B-CROSS, SEC-B-GW-NOREAD-STORE, SEC-ROTATE), with owner `root`.
 | `runtime/mcp/secrets/` | root:`hola-mcp-gw` `2750` (setgid) | gateway at `/run/secrets/hola-mcp/`, read-only | — |
 | `runtime/mcp/secrets/<target-id>.token` | root:`hola-mcp-gw` `0440` | (via directory) | the upstream bearer for one endpoint; rotated by atomic rename (SEC-ROTATE: recovered 336 ms after the rename, no restart) |
 | `runtime/mcp/adapter/` | root:`hola-mcp-auth` `2750` | adapter, read-only | — |
-| `runtime/mcp/adapter/tokens.json` | root:`hola-mcp-auth` `0440` | (via directory) | Hola MCP token store projection: verifiers only ([auth-adapter-extauthz.md](./auth-adapter-extauthz.md#token-store)) |
+| `runtime/mcp/adapter/store.json` (formerly `tokens.json`) | root:`hola-mcp-auth` `0440` | (via directory) | projection of the access store: token verifiers, subject references, profile ids, the barrier ([adapter-store.md](./adapter-store.md)) |
+| `runtime/mcp/adapter/config.json` | root:`hola-mcp-auth` `0440` | (via directory) | issuer, audience, URLs, client id, cache bounds; no secret ([adapter-store.md](./adapter-store.md)) |
 | `runtime/mcp/adapter/introspection.secret` | root:`hola-mcp-auth` `0440` | (via directory) | the public MCP provider's client secret used for introspection (Decision 11) |
+| `runtime/mcp/usage/` (named volume `hola-mcp-usage`) | 65533 `0700` | adapter at `/var/lib/hola-mcp-auth/`, read-write; Hola server read-only | `usage.json` (token id → last-used minute; no secret) |
 | `runtime/mcp/sockets/` (named volume `hola-mcp-sockets`) | 65532 `0700` | gateway at `/run/agentgateway/`; Hola server | `admin.sock`, `stats.sock`, `ready.sock` (created `srwxr-xr-x 65532`) |
 
 Runtime identities: gateway uid 65532 with `--group-add <hola-mcp-gw>`; adapter its own uid with
@@ -232,7 +362,8 @@ Rules:
 - Hola writes every file via temp + rename; it never writes a secret into `config.yaml`, a compose
   file, a release manifest, a log line, an event, a status payload or an API response.
 - The canonical MCP token record (hash, prefix, profile, expiry, revoked, last used) is Hola
-  state; `tokens.json` is a projection for the adapter, rebuilt from state on start.
+  state; `store.json` (formerly `tokens.json`) is a projection for the adapter, rebuilt from state
+  on start ([adapter-store.md](./adapter-store.md)).
 - *(Decided 2026-12-17, owner decision; Owner Decisions Pending 9 closed.)* Uid/gid alignment
   between Hola (writer) and the gateway (uid 65532, reader) was open; the earlier PoC ran with
   `0755`/`0444`. The combined PoC measured it (above): `0600` Hola-owned fails; the per-consumer

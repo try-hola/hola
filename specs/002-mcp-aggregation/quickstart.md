@@ -78,7 +78,7 @@ bun test ./src/__tests__/integration/app-network-isolation.it.ts \
 ## 4. Repository gates
 
 ```bash
-bun run typecheck && bun run lint && bun run typecheck && bun run test && bun run build
+bun run typecheck && bun run lint && bun run test && bun run build
 bun run --cwd packages/release docs check
 ```
 
@@ -87,3 +87,68 @@ bun run --cwd packages/release docs check
 The front-CIDR rule on a real gateway (SC-012 c), gateway-side calls reaching only rendered
 targets with a real agentgateway (SC-018 call half), authentication, and anything on a real host
 (slices 03, 04, 07).
+
+## Slices 03 and 04
+
+*(Added 2026-12-17 by the joint slice 03/04 design pass. Nothing below exists yet; this is how
+the implementers and reviewers validate it once it does. Task ids: [tasks-slice03.md](./tasks-slice03.md),
+[tasks-slice04.md](./tasks-slice04.md).)*
+
+### Prerequisites (in addition to slice 02's)
+
+- Images `ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695`,
+  `traefik:v3.5.6`, `oven/bun:1.3.14` (the adapter runs from the server image, or from the Bun
+  image with `packages/server` mounted in the Docker-gated suites).
+- For the Authentik-gated suite: the same environment `authentik-provision.it.ts` uses
+  (Authentik `ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2`).
+- `openssl` on the host for the joint suite's throwaway TLS certificate.
+
+### 1. Hermetic (every PR)
+
+```bash
+bun run --cwd packages/server test
+```
+
+Foundation: codec, file store, adapter-store writer, platform address, runtime `not-built`,
+compose structure. Slice 03: renderer goldens and never-generated list, strip lists, bootstrap,
+`narrowedProfiles`, apply protocol on Mocks, desired-set mapping, ledger, periodic ordering,
+lifecycle ordering, route file, pin. Slice 04: decision table, re-read rules, JWT, introspection,
+usage, import boundary, access service, restore quarantine, upstream credentials, provisioner,
+`hola_mcp_` refused by the control plane, secret sweep.
+
+### 2. Docker-gated
+
+```bash
+cd packages/server
+bun test ./src/__tests__/integration/mcp-gateway.it.ts      # slice 03: real agentgateway, fixture ext_authz
+bun test ./src/__tests__/integration/mcp-adapter.it.ts      # slice 04: real adapter process and file owners
+bun test ./src/__tests__/integration/mcp-oauth.it.ts        # slice 04: Authentik-gated
+bun test ./src/__tests__/integration/mcp-gateway-auth.it.ts # joint: lands with the second slice
+```
+
+Each skips visibly without its dependency. A skipped or unrun suite is reported **NOT RUN** with
+the reason; hermetic results are never evidence for a Docker-gated row, and `mcp-gateway.it.ts`
+(fixture ext_authz) is never evidence for an authentication claim. Record for each run: daemon
+version, image digests, command, pass/fail/skip per row, sanitized output.
+
+Expected highlights: a rejected candidate never reaches `config.yaml`; a forced rejected reload
+leaves MCP `degraded` and the barred profile denied within 10 s with zero upstream calls (joint
+J4); a spoofed alias on an earlier-sorting network never receives a call; an app container is
+refused by the data plane with a valid credential; deleting `runtime/mcp/gateway/` and
+`config/mcp/gateway-state.json` and restarting reproduces identical bytes and ids.
+
+### 3. Repository gates
+
+```bash
+bun run typecheck && bun run lint && bun run test && bun run build
+bun run --cwd packages/release docs check
+bun run --cwd packages/release launch claims check
+bun run --cwd packages/release ledger check
+bun run --cwd packages/release decision check
+```
+
+### What slices 03 and 04 do not prove
+
+Real MCP clients (owner tests, research.md §7), arm64, a real host and real exposure modes, public
+reachability (slice 07); SC-002's warning half and the all-tools new-tool review (Owner Decisions
+Pending 10); the launch acceptability of the concurrency bound (pending 8).
