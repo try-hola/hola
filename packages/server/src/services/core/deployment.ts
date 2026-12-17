@@ -201,6 +201,7 @@ import { acceptorBlocksPresent, buildContractRollup } from './contracts';
 import { declaredMcpEndpoints, sameMcpSnapshot } from './manifest-mcp';
 import { mcpTargetId, type TakenMcpTarget } from './mcp-identity';
 import { resolveMcpProvider, type McpAggregationService } from './mcp-aggregation';
+import type { McpRuntime } from './mcp/types';
 import { BackupBrokerStateStore, isPrepareExpired, prepareTimeoutMs, hookLockWaitMs, type BrokerParticipationRef } from './backup-broker-state';
 import { logsLastJobError } from './logs-job-error';
 import { parse as parseYaml } from 'yaml';
@@ -1336,6 +1337,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
 
   /** MCP provider switch and participation (spec 002); absent in a graph that wires none. */
   protected mcpService?: McpAggregationService;
+  /** The MCP gateway/access composition point; slice 03 drives it from the lifecycle. */
+  protected mcpRuntime?: McpRuntime;
 
   /**
    * Ask for one reconcile pass over a deployment after an MCP change. The
@@ -3754,9 +3757,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Optional; the MCP provider switch and participation (spec 002). Absent ⇒
     // no participation is computed and no observation is kept.
     mcp?: McpAggregationService,
+    // Optional; the MCP gateway/access composition point (spec 002 foundation).
+    // Stored for slices 03 and 04; nothing here reads it yet.
+    mcpRuntime?: McpRuntime,
   ) {
     super(jobService);
     this.mcpService = mcp;
+    this.mcpRuntime = mcpRuntime;
     this.tailscale = tailscaleIngress ?? new RealTailscaleIngressService(dockerService);
     this.platformAttachments = new PlatformAttachmentReconciler(dockerService, platformContainers(), (id, observation) => {
       if (observation) this.mcpService?.observe(id, observation);

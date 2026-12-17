@@ -28,6 +28,8 @@ import { ClientAddressResolver, TrustedProxies, recordPeerAddress } from '../../
 import { getServices } from '../../services/simple-factory';
 import type { Principal } from '../../services/auth/auth-service';
 import { REDACTED, redactKnownSecrets, secretsFromCompose, secretsFromDotenv } from '../../services/core/secret-redaction';
+import { MCP_VOLUMES } from '../../services/core/mcp/types';
+import { composeDoc } from '../mcp/compose-helpers';
 
 const ADMIN: Principal = { id: 'admin', type: 'user', name: 'Administrator', roles: ['admin'], capabilities: ['*'], metadata: { provider: 'admin-key' } };
 const READONLY: Principal = { id: 'user-1', type: 'user', name: 'Viewer', roles: ['user'], capabilities: [...READONLY_CAPABILITIES] };
@@ -473,5 +475,56 @@ describe('consent answers in install and upgrade bodies need manage:grants', () 
     expect((await post('/api/deployments', { draftId: 'x', elevatedConsents: 'privileged:runner' }, ADMIN)).status).toBe(400);
     expect((await post('/api/deployments', { draftId: 'x', grants: 'backup@1,restore@1' }, ADMIN)).status).toBe(400);
     expect(reached).toEqual([]);
+  });
+});
+
+/**
+ * MCP runtime volumes (spec 002 foundation, contracts/gateway-config.md § Secret
+ * file layout): the gateway and the auth adapter will each mount ONLY their own
+ * volume, so neither sees the admin API key, an app's environment or the Docker
+ * socket. This is the static half; the file modes and cross-reads are proven in
+ * the Docker-gated suites. It also holds once a slice adds its service: a
+ * service that mounts an MCP volume is held to the same rules.
+ */
+describe('credential boundaries: MCP runtime volumes', () => {
+  const MCP_VOLUME_NAMES = Object.values(MCP_VOLUMES) as string[];
+  const mountSource = (v: string) => v.split(':')[0]!;
+
+  test('no MCP volume is hola-data, and none is a bind of the Docker socket or a host path', () => {
+    const { volumes } = composeDoc();
+    for (const name of MCP_VOLUME_NAMES) {
+      expect(name).not.toBe('hola-data');
+      expect(volumes[name]).toBeDefined();
+      // A named volume: no driver_opts bind, no external host path.
+      expect(JSON.stringify(volumes[name])).not.toMatch(/bind|docker\.sock|device/);
+    }
+  });
+
+  test('a service other than the server that mounts an MCP volume mounts neither hola-data nor the Docker socket, and carries no admin key', () => {
+    for (const [name, svc] of Object.entries(composeDoc().services)) {
+      if (name === 'server') continue;
+      const mounts = (svc.volumes ?? []) as string[];
+      if (!mounts.some((v) => MCP_VOLUME_NAMES.includes(mountSource(v)))) continue;
+      expect(mounts.map(mountSource), `${name} must not mount hola-data`).not.toContain('hola-data');
+      expect(mounts.some((v) => v.includes('docker.sock')), `${name} must not mount the Docker socket`).toBe(false);
+      const env = ((svc.environment ?? []) as string[]).join('\n');
+      expect(env, `${name} must not receive the admin API key`).not.toMatch(/HOLA_API_KEY|HOLA_ADMIN|AUTHENTIK_BOOTSTRAP|AUTHENTIK_SECRET_KEY/);
+      expect(svc.env_file, `${name} must not load an env file`).toBeUndefined();
+    }
+  });
+
+  test('mcp-init mounts only the five MCP volumes and is given no environment, env file or secret', () => {
+    const init = composeDoc().services['mcp-init']!;
+    expect((init.volumes as string[]).map(mountSource).sort()).toEqual([...MCP_VOLUME_NAMES].sort());
+    expect(init.environment).toBeUndefined();
+    expect(init.env_file).toBeUndefined();
+    expect(init.secrets).toBeUndefined();
+    expect(init.ports).toBeUndefined();
+  });
+
+  test('the server mounts the MCP volumes only beneath the data root, never over it', () => {
+    const mounts = (composeDoc().services.server!.volumes as string[]).filter((v) => MCP_VOLUME_NAMES.includes(mountSource(v)));
+    expect(mounts).toHaveLength(MCP_VOLUME_NAMES.length);
+    for (const v of mounts) expect(v.split(':')[1]).toMatch(/^\/data\/runtime\/mcp\/[a-z]+$/);
   });
 });

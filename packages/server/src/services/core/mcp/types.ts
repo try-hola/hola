@@ -1,0 +1,419 @@
+/**
+ * MCP aggregation: the types, constants and interfaces slices 03 (gateway) and
+ * 04 (auth adapter, access) agree on (spec 002; plan.md § Shared foundation).
+ *
+ * Everything here is data or an interface. The shapes follow
+ * `specs/002-mcp-aggregation/contracts/` exactly: `gateway-config.md` (renderer
+ * input), `adapter-store.md` (the adapter's files and the writer protocol) and
+ * `mcp-access-service.md` (the access service). A change to a shape is a
+ * change to that contract, made in the same commit.
+ *
+ * Nothing here holds a secret value.
+ */
+
+import { join } from 'node:path';
+
+import type {
+  McpGatewayStatus,
+  McpProfile,
+  McpProfileGrant,
+  McpSubjectBinding,
+  McpTokenCreated,
+  McpTokenMetadata,
+} from '@hola/shared';
+
+import type { HealthCheckable } from '../types';
+import type { DeploymentService } from '../deployment';
+import type { DockerService } from '../docker';
+
+// ---------------------------------------------------------------------------
+// Identities, ports and volumes (contracts/gateway-config.md § Secret file layout)
+// ---------------------------------------------------------------------------
+
+/** The gateway container's uid and primary gid. */
+export const MCP_GATEWAY_UID = 65532;
+export const MCP_GATEWAY_GID = 65532;
+/** The auth adapter's uid and primary gid. */
+export const MCP_ADAPTER_UID = 65533;
+export const MCP_ADAPTER_GID = 65533;
+/** Supplementary group `hola-mcp-gw`: the gateway reads its credential files through it. */
+export const MCP_GATEWAY_GROUP_GID = 64990;
+/** Supplementary group `hola-mcp-auth`: the adapter reads its store files through it. */
+export const MCP_ADAPTER_GROUP_GID = 64991;
+
+export const MCP_GATEWAY_PORT = 3000;
+export const MCP_ADAPTER_PORT = 9001;
+
+/** The five named volumes, with the fixed names the server passes to `--validate-only` runs. */
+export const MCP_VOLUMES = {
+  gateway: 'hola-mcp-gateway',
+  secrets: 'hola-mcp-secrets',
+  adapter: 'hola-mcp-adapter',
+  usage: 'hola-mcp-usage',
+  sockets: 'hola-mcp-sockets',
+} as const;
+
+/** Directory and file modes of the per-consumer-group layout (layout B). */
+export const MCP_GROUP_DIR_MODE = 0o2750;
+export const MCP_GROUP_FILE_MODE = 0o440;
+export const MCP_PRIVATE_FILE_MODE = 0o600;
+
+/** The Compose project and network the platform's own services live on. */
+export const MCP_PLATFORM_NETWORK = 'hola';
+export const MCP_PLATFORM_PROJECT = 'hola';
+
+/** The auth adapter's container name (`HOLA_MCP_AUTH_CONTAINER`, default `hola-mcp-auth`). */
+export function resolveMcpAuthContainer(raw: string | undefined = process.env.HOLA_MCP_AUTH_CONTAINER): string {
+  return raw?.trim() || 'hola-mcp-auth';
+}
+
+/** Absolute server-side paths of everything MCP keeps, derived from the data directory. */
+export interface McpPaths {
+  /** `<data>/runtime/mcp`, `root 0700`. */
+  root: string;
+  gatewayDir: string;
+  /** The rendered configuration the gateway reads. */
+  gatewayConfig: string;
+  secretsDir: string;
+  adapterDir: string;
+  adapterStore: string;
+  adapterConfig: string;
+  adapterIntrospectionSecret: string;
+  usageDir: string;
+  usageFile: string;
+  socketsDir: string;
+  adminSocket: string;
+  /** `<data>/config/mcp`: Hola's own state (never mounted into a container). */
+  stateDir: string;
+  access: string;
+  targetLedger: string;
+  gatewayState: string;
+}
+
+export function mcpPaths(dataDir: string): McpPaths {
+  const root = join(dataDir, 'runtime', 'mcp');
+  const stateDir = join(dataDir, 'config', 'mcp');
+  const adapterDir = join(root, 'adapter');
+  const socketsDir = join(root, 'sockets');
+  return {
+    root,
+    gatewayDir: join(root, 'gateway'),
+    gatewayConfig: join(root, 'gateway', 'config.yaml'),
+    secretsDir: join(root, 'secrets'),
+    adapterDir,
+    adapterStore: join(adapterDir, 'store.json'),
+    adapterConfig: join(adapterDir, 'config.json'),
+    adapterIntrospectionSecret: join(adapterDir, 'introspection.secret'),
+    usageDir: join(root, 'usage'),
+    usageFile: join(root, 'usage', 'usage.json'),
+    socketsDir,
+    adminSocket: join(socketsDir, 'admin.sock'),
+    stateDir,
+    access: join(stateDir, 'access.json'),
+    targetLedger: join(stateDir, 'target-ledger.json'),
+    gatewayState: join(stateDir, 'gateway-state.json'),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Grammars (contracts/adapter-store.md § Types, mcp-access-service.md)
+// ---------------------------------------------------------------------------
+
+export const MCP_RESERVED_PROFILE_NONE = 'none';
+/** `none` and `hola-*` are reserved on top of this grammar. */
+export const MCP_PROFILE_ID = /^[a-z][a-z0-9-]{0,31}$/;
+export const MCP_TOKEN_ID = /^[a-z2-7]{12}$/;
+export const MCP_TOKEN = /^hola_mcp_([a-z2-7]{12})_([A-Za-z0-9_-]{43})$/;
+/** The MCP tool-name grammar; the renderer embeds names in CEL string literals. */
+export const MCP_TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/** `sha256:` + 64 lowercase hex. */
+export type Sha256Ref = `sha256:${string}`;
+
+// ---------------------------------------------------------------------------
+// Renderer input (contracts/gateway-config.md § Renderer input)
+// ---------------------------------------------------------------------------
+
+export interface McpRenderInput {
+  /** Monotonic; rendered as the `mcp` route's name `hola-mcp-g<generation>` (the confirmation marker). */
+  generation: number;
+  /** IPv4 subnets of the `hola` network, read from Docker at render time; empty → no render. */
+  frontCidrs: string[];
+  /** The adapter's IPv4 address on `hola`, read at render time (FR-059); never a name. */
+  adapter: { ip: string; port: typeof MCP_ADAPTER_PORT };
+  /** RFC 9728 document; absent (HOLA_AUTH_MODE=none, or OAuth not provisioned) → no PRM route. */
+  prm?: { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] };
+  limits: { rateLimitPerMinute: number; responseIdleTimeoutSeconds: number };
+  /** Desired targets whose address (and, for bearer, credential file) is in hand this pass. */
+  targets: McpRenderTarget[];
+  /** From McpProfileSource (slice 04). Grants naming a target absent from `targets` are not rendered. */
+  profiles: McpRenderProfile[];
+}
+
+export interface McpRenderTarget {
+  /** `[a-z2-7]{10,12}`; rendered as the target name and the tool prefix. */
+  targetId: string;
+  /** IPv4 read from the service's own endpoint this pass (D02-7, FR-059). */
+  ip: string;
+  port: number;
+  /** Concrete path from the consented snapshot. */
+  path: string;
+  /** `bearer` → `backendAuth.key.file /run/secrets/hola-mcp/<targetId>.token`. */
+  auth: 'none' | 'bearer';
+  /** Status and audit only; never rendered. */
+  deploymentId: string;
+  /** Status and audit only; never rendered. */
+  endpointId: string;
+}
+
+export type McpRenderToolScope = { kind: 'all' } | { kind: 'tools'; names: string[] };
+
+export interface McpRenderProfile {
+  id: string;
+  grants: { targetId: string; tools: McpRenderToolScope }[];
+}
+
+// ---------------------------------------------------------------------------
+// Adapter files (contracts/adapter-store.md § Types)
+// ---------------------------------------------------------------------------
+
+export interface McpAdapterStoreV1 {
+  version: 1;
+  /** Monotonic per write; the adapter logs it with each decision. */
+  revision: number;
+  /**
+   * The canonical store this projection was made from: `access.json`'s `epoch` and `revision`.
+   * Ignored by the adapter; read by Hola at start-up to detect a restored `access.json`.
+   */
+  source: { epoch: string; revision: number };
+  /** Sorted by id. */
+  tokens: McpStoreToken[];
+  /** Sorted by subject. */
+  subjects: McpStoreSubject[];
+  /** Every existing profile id, sorted. A token or subject naming another id resolves to `none`. */
+  profiles: string[];
+  /** The withdrawal barrier (FR-052): sorted by profile, at most one entry per profile. */
+  barred: McpStoreBar[];
+}
+
+export interface McpStoreToken {
+  /** `MCP_TOKEN_ID`. */
+  id: string;
+  /** sha256 of the `<secret>` part as presented (43 ASCII chars), never of the id. */
+  verifier: Sha256Ref;
+  /** `MCP_PROFILE_ID`. */
+  profile: string;
+  /** RFC 3339 UTC, always present. */
+  expiresAt: string;
+  revoked: boolean;
+}
+
+export interface McpStoreSubject {
+  /** sha256 of the OAuth `sub` (the Authentik user UUID). */
+  subject: Sha256Ref;
+  profile: string;
+}
+
+export interface McpStoreBar {
+  profile: string;
+  /** The candidate generation whose confirmation lifts this bar. */
+  generation: number;
+  /** RFC 3339 UTC. */
+  since: string;
+}
+
+export interface McpAdapterConfigV1 {
+  version: 1;
+  /** `https://<HOLA_MCP_DOMAIN>/.well-known/oauth-protected-resource/mcp`; absent → no `resource_metadata` in challenges. */
+  resourceMetadataUrl?: string;
+  /** Absent under `HOLA_AUTH_MODE=none` or before provisioning: every JWT gets `401 oauth-unavailable`. */
+  oauth?: {
+    /** Exact `iss` (per-provider issuer). */
+    issuer: string;
+    /** `https://<HOLA_MCP_DOMAIN>/mcp`. */
+    audience: string;
+    scope: 'hola:mcp';
+    /** Built from Authentik's IP on `hola`, read by Hola (FR-059 applied to the adapter too). */
+    jwksUrl: string;
+    introspectionUrl: string;
+    clientId: string;
+    /** 0–2000. */
+    introspectionCacheMs: number;
+    /** 500–3000. */
+    introspectionTimeoutMs: number;
+  };
+}
+
+export interface McpAdapterUsageV1 {
+  version: 1;
+  /** token id → last use, truncated to the minute (RFC 3339 UTC). */
+  lastUsed: Record<string, string>;
+}
+
+// ---------------------------------------------------------------------------
+// Foundation interfaces
+// ---------------------------------------------------------------------------
+
+/** Produced by slice 04's access service, consumed by slice 03's renderer input builder. */
+export interface McpProfileSource {
+  renderProfiles(): Promise<McpRenderProfile[]>;
+}
+
+/** Why a gateway pass was requested; coalesced by the gateway, never a payload. */
+export type McpApplyReason = 'start' | 'attachment' | 'access' | 'periodic';
+
+/** What slice 04 (and the lifecycle hooks) call to ask the gateway for a pass. Never throws, never waits. */
+export interface McpApplyTrigger {
+  requestApply(reason: McpApplyReason): void;
+}
+
+/** The verdict of preparing one upstream credential file. */
+export type McpCredentialVerdict = { ok: true } | { ok: false; reason: 'credential-unavailable' };
+
+/**
+ * Slice 04 implements, slice 03 calls. `prepare` writes `secrets/<targetId>.token`
+ * when the bytes differ (or reports `credential-unavailable` for no value);
+ * `retain` deletes every other `*.token`, and is called only after a
+ * confirmed apply. The value is never returned, logged or stored.
+ */
+export interface McpUpstreamCredentialWriter {
+  prepare(targetId: string, value: string | undefined): Promise<McpCredentialVerdict>;
+  retain(targetIds: string[]): Promise<void>;
+}
+
+/** The one primitive every MCP file is written through. */
+export interface McpFileStore {
+  /** Create `dir` (and parents) if absent, then set its group and mode (default `2750`). */
+  ensureGroupDir(dir: string, gid: number, mode?: number): Promise<void>;
+  /**
+   * Atomic: temp in the same directory, group and mode applied to the open temp,
+   * `fsync`, `rename`. A failure leaves no temp behind and the old file intact.
+   */
+  writeGroupFile(path: string, bytes: Uint8Array | string, gid: number, mode?: number): Promise<void>;
+  /** `0600`, atomic the same way; creates missing parent directories. */
+  writePrivateFile(path: string, bytes: Uint8Array | string): Promise<void>;
+  /** The file's text, or `undefined` when it does not exist. Any other failure throws. */
+  read(path: string): Promise<string | undefined>;
+  /** Removes a file; an absent file is not an error. */
+  remove(path: string): Promise<void>;
+  /** File names (not paths) in `dir`, sorted; `[]` when the directory does not exist. */
+  list(dir: string): Promise<string[]>;
+}
+
+/** The adapter store's writer protocol (contracts/adapter-store.md § Writer protocol). */
+export interface McpAdapterStoreWriter {
+  /**
+   * Read the `store.json` already on disk once, at start-up, before any write: seeds `revision`
+   * (so it stays monotonic across restarts) and returns the document, or `undefined` when it is
+   * absent or unreadable (slice 04's restore detection reads `source` from it).
+   */
+  load(): Promise<McpAdapterStoreV1 | undefined>;
+  /** Replace the sections slice 04 owns, and `source`; the barrier is kept as is. */
+  setAccess(access: {
+    tokens: McpStoreToken[];
+    subjects: McpStoreSubject[];
+    profiles: string[];
+    source: { epoch: string; revision: number };
+  }): Promise<void>;
+  /** Add bars (slice 03). Resolves only after the file carrying them is renamed into place. */
+  raiseBarrier(profiles: string[], generation: number): Promise<void>;
+  /** Remove every bar whose generation is ≤ `confirmed` (slice 03). */
+  lowerBarrier(confirmed: number): Promise<void>;
+  /** Bar every profile until `generation` confirms (start-up). */
+  barAll(generation: number): Promise<void>;
+  current(): McpAdapterStoreV1;
+}
+
+/** Slice 03's side of the runtime. */
+export interface McpGatewayControl extends McpApplyTrigger {
+  /** Boot step 2: load the ledger and bar every profile at the next generation. */
+  beginBoot(): Promise<void>;
+  /** Boot step 4: the first apply, which lowers the bars once confirmed. */
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  /** Exclude the deployment, apply, wait for confirmation (bounded by the implementation); never throws. */
+  withdrawDeployment(deploymentId: string): Promise<void>;
+  /** Re-include a deployment `withdrawDeployment` excluded. */
+  include(deploymentId: string): void;
+  status(): McpGatewayStatus;
+}
+
+/** The access service's surface (contracts/mcp-access-service.md § Service interface). */
+export interface McpAccessService extends HealthCheckable, McpProfileSource {
+  listProfiles(): Promise<McpProfile[]>;
+  createProfile(input: { id: string; name: string }, by?: string): Promise<McpProfile>;
+  renameProfile(id: string, name: string, by?: string): Promise<McpProfile>;
+  /** Replaces the grant list. Narrowing is legal at any time; the gateway pass bars the profile first. */
+  setGrants(id: string, grants: McpProfileGrant[], by?: string): Promise<McpProfile>;
+  /** Revokes its tokens (reason `profile-deleted`) and drops its bindings in the same store write. */
+  deleteProfile(id: string, by?: string): Promise<void>;
+
+  bind(userUuid: string, profile: string, by?: string): Promise<McpSubjectBinding>;
+  /** Projection first, then Authentik: group membership removed, MCP access tokens deleted (FR-057). */
+  unbind(userUuid: string, by?: string): Promise<void>;
+  listBindings(): Promise<McpSubjectBinding[]>;
+
+  /** `expiresInDays`: 1–365, default 90. */
+  createToken(input: { name: string; profile: string; expiresInDays?: number }, by?: string): Promise<McpTokenCreated>;
+  rotateToken(id: string, by?: string): Promise<McpTokenCreated>;
+  revokeToken(id: string, by?: string): Promise<void>;
+  listTokens(): Promise<McpTokenMetadata[]>;
+
+  /** Restore hook (FR-014): revoke every token (reason `restore`), drop every binding. */
+  quarantineAfterRestore(): Promise<void>;
+}
+
+/** The access side's own state, as the runtime reports it. */
+export interface McpAccessStatus {
+  state: 'starting' | 'ready' | 'unavailable';
+  reason?: 'access-store-unavailable' | 'adapter-absent';
+}
+
+/** Slice 04's side of the runtime. */
+export interface McpAccessControl extends McpAccessService {
+  /** Boot step 3: restore detection against the `store.json` `load()` returned, then the first projection. */
+  start(loaded: McpAdapterStoreV1 | undefined): Promise<void>;
+  status(): McpAccessStatus;
+}
+
+/** One slot's report: absent until its slice builds it. */
+export type McpSlotStatus<T> = { built: false; reason: 'not-built' } | { built: true; status: T };
+
+export interface McpRuntimeStatus {
+  gateway: McpSlotStatus<McpGatewayStatus>;
+  access: McpSlotStatus<McpAccessStatus>;
+}
+
+/** What `createMcpRuntime` is built from. */
+export interface McpRuntimeDeps {
+  /** The Hola data directory (`HOLA_DATA_DIR`, `/data` in the stack). */
+  dataDir: string;
+  docker: DockerService;
+  /** Defaults to `process.env`; read by the wiring hooks. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * The composition point. `gateway`, `access` and `credentials` stay absent
+ * until a slice's wiring hook sets them; an absent slot is reported as
+ * `not-built` and nothing is served for it (fail closed, reported).
+ */
+export interface McpRuntime {
+  readonly files: McpFileStore;
+  readonly adapterStore: McpAdapterStoreWriter;
+  readonly paths: McpPaths;
+  readonly deps: McpRuntimeDeps;
+  gateway?: McpGatewayControl;
+  access?: McpAccessControl;
+  /** Slice 04's upstream credential writer, which slice 03's apply calls. */
+  credentials?: McpUpstreamCredentialWriter;
+  /**
+   * The deployment service, bound after construction by the service that owns the
+   * lifecycle (it is built from this runtime, so it cannot be a dependency of it).
+   */
+  bindDeployments(deployments: DeploymentService): void;
+  deployments(): DeploymentService | undefined;
+  /** Boot order: `load()` → `gateway.beginBoot()` → `access.start(loaded)` → `gateway.start()`. */
+  start(): Promise<void>;
+  status(): McpRuntimeStatus;
+}

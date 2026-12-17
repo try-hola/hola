@@ -316,6 +316,7 @@ code at `fa7edcd`. Design detail: [plan.md § Slice 03 detailed design](./plan.m
 Auto-accepted by the same design pass. Inputs: the MCP Gateway 04 brief, owner decisions 1, 2 and
 9 above, the combined PoC adapter. Design detail: [plan.md § Slice 04 detailed design](./plan.md#slice-04-detailed-design-mcp-gateway-04).
 
+- Q: Who reads each target's tool list (Owner Decisions Pending 10)? → A: **An operator, on explicit request, with that operator's own bound profile** (owner decision, 2026-12-17). No Hola-internal data-plane principal exists. The 64-character warning (FR-055, SC-002), the all-tools new-tool review and per-target health beyond "configured" (FR-034) cover what that profile sees, and are built in slice 05; slice 03 ships the pure check and `toolNames: not-observed`.
 - Q: With no implicit group → profile mapping (owner decision 2), how does an OAuth principal get
   a profile? → A: **By an explicit per-user binding held in Hola state.** An operator binds one
   Authentik user to exactly one profile. Hola records the binding against the user's subject (the
@@ -2242,7 +2243,7 @@ Recorded, not decided. None blocks slice 02 unless stated.
    (`0400`/`0700`), needs Hola to keep running as root. The intent of the decision (owner-only,
    separate from manifests, one file per target, read-only mounts) is unaffected; only the mode
    wording needs the owner's confirmation. Gates slice 03's mount and slice 04's writer.~~
-10. **Tool inventory principal** *(added 2026-12-17 by the slice 03/04 design pass; OPEN)*. Three
+10. ~~**Tool inventory principal**~~ *(added 2026-12-17 by the slice 03/04 design pass; decided 2026-12-17 by the owner: **(c)** — listing only on an operator's explicit request, made with that operator's own bound profile; no Hola-internal data-plane principal. Slice 03 ships the pure check and `toolNames: not-observed`; the operator-triggered listing, the 64-character warning it feeds and the all-tools new-tool review are built in slice 05, scoped to what the requesting operator's profile sees.)* Three
    requirements need the list of tools each target offers, which only the gateway's data plane can
    give: the 64-character warning (FR-055, SC-002), the review an all-tools grant owes when a target
    gains a tool (MCP Gateway 04 brief), and per-target upstream health beyond "configured"

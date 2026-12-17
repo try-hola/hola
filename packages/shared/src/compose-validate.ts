@@ -98,6 +98,13 @@ export const PLATFORM_HOLA_ALIASES: readonly string[] = [
   // refusal set names them explicitly, beyond the `hola-` prefix (D02-8).
   'hola-mcp-gateway',
   'hola-mcp-auth',
+  // The MCP one-shot that sets the owners and modes of the MCP volumes (foundation), and the
+  // Compose service keys of the gateway and the auth adapter (slices 03 and 04): each service
+  // key is also an alias on the `hola` network, so it is reserved with the container names.
+  'hola-mcp-init',
+  'mcp-init',
+  'mcp-gateway',
+  'mcp-auth',
 ];
 /**
  * Generic platform service names that are ALSO aliases on `hola` (`server`,

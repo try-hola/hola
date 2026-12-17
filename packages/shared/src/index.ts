@@ -486,8 +486,97 @@ export type McpParticipationState = {
 /** The rollup's provider state for `mcp@1` (`healthy`/`degraded` come from slice 03). */
 export type McpProviderState = {
   state: 'available' | 'enabled' | 'healthy' | 'degraded' | 'denied';
-  reason?: 'legacy-isolation';
+  reason?:
+    | 'legacy-isolation'
+    | 'not-built'
+    | 'gateway-absent'
+    | 'adapter-absent'
+    | 'validate-failed'
+    | 'apply-unconfirmed'
+    | 'stopped-fail-closed'
+    | 'access-store-unavailable';
 };
+
+/**
+ * One target as the gateway sees it (spec 002, slices 03 and 04; data-model.md §13).
+ * Names, numbers and ids only: never an address, a credential or a path.
+ */
+export type McpTargetStatus = {
+  targetId: string;
+  deploymentId: string;
+  endpointId: string;
+  state: 'active' | 'pending' | 'degraded' | 'withdrawn';
+  reason?:
+    | 'not-running'
+    | 'multi-replica'
+    | 'unreadable'
+    | 'credential-unavailable'
+    | 'attachment-refused'
+    | 'apply-unconfirmed'
+    | 'excluded';
+};
+
+/** The gateway's state as the operator sees it (data-model.md §13). `lastError` is sanitized. */
+export type McpGatewayStatus = {
+  state: 'disabled' | 'starting' | 'healthy' | 'degraded';
+  reason?: NonNullable<McpProviderState['reason']>;
+  desiredGeneration: number;
+  appliedGeneration: number;
+  /** RFC 3339 UTC of the last confirmed apply. */
+  lastGood?: string;
+  lastError?: string;
+  barrier: { profiles: number; since?: string };
+  route: 'emitted' | 'withheld';
+  routeReason?: string;
+  limits: { rateLimitPerMinute: number; responseIdleTimeoutSeconds: number };
+  concurrencyBound: 'none';
+  toolNames: 'not-observed';
+  targets: McpTargetStatus[];
+};
+
+/** What a profile may call on one target (contracts/mcp-access-service.md). */
+export type McpToolScope =
+  | { kind: 'all'; acknowledgedAt: string; acknowledgedBy?: string }
+  | { kind: 'tools'; names: string[] };
+
+export interface McpProfileGrant {
+  deploymentId: string;
+  endpointId: string;
+  /** The target id the grant was made for; a re-minted id leaves the grant `stale` (#737 item 3). */
+  targetId: string;
+  tools: McpToolScope;
+}
+
+export interface McpProfile {
+  id: string;
+  name: string;
+  grants: (McpProfileGrant & { state: 'current' | 'stale' })[];
+  tokenCount: number;
+  bindingCount: number;
+}
+
+export interface McpTokenMetadata {
+  id: string;
+  name: string;
+  profile: string;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt?: string;
+  state: 'active' | 'expired' | 'revoked';
+  revokedReason?: string;
+}
+
+export interface McpTokenCreated extends McpTokenMetadata {
+  /** Returned once, by create and rotate only. */
+  token: string;
+}
+
+export interface McpSubjectBinding {
+  userUuid: string;
+  username?: string;
+  profile: string;
+  boundAt: string;
+}
 
 /** The operator's restore decision at draft creation. Created once, consumed once. */
 export type RestoreChoice = {

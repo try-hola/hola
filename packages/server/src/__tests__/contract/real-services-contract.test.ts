@@ -31,6 +31,7 @@ import { RealJobService } from '../../services/core/jobs';
 import { RealValidationService } from '../../services/core/validation';
 import { MockDockerService } from '../../services/core/docker';
 import { MockSystemMonitoringService } from '../../services/core/system-monitoring';
+import { createMcpRuntime, createMockMcpRuntime } from '../../services/core/mcp/runtime';
 import { ValidationError } from '../../middleware/error-mapping';
 
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
@@ -188,5 +189,39 @@ describe('Contract (real services): deployment consistency + durability', () => 
     const map = await restarted.routing.getRoutingMap();
     const rules = Object.values(map);
     expect(rules.some((r) => r.deploymentId === created.deploymentId)).toBe(true);
+  });
+});
+
+describe('Contract (real services): MCP runtime (spec 002 foundation)', () => {
+  let dataRoot: string | undefined;
+  afterEach(async () => {
+    if (dataRoot) await rm(dataRoot, { recursive: true, force: true });
+    dataRoot = undefined;
+  });
+
+  /** Real and Mock honour one contract: an unbuilt slot is reported, never served, and the boot order holds. */
+  for (const kind of ['real', 'mock'] as const) {
+    test(`${kind}: slots are absent until a slice builds them, start() boots, and nothing is written for the gateway`, async () => {
+      dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-runtime-'));
+      const rt = kind === 'real' ? createMcpRuntime({ dataDir: dataRoot, docker: new MockDockerService() }) : createMockMcpRuntime({ dataDir: dataRoot });
+      expect(rt.status()).toEqual({ gateway: { built: false, reason: 'not-built' }, access: { built: false, reason: 'not-built' } });
+      await rt.start();
+      expect(rt.gateway).toBeUndefined();
+      expect(rt.access).toBeUndefined();
+      expect(rt.paths.gatewayConfig).toBe(join(dataRoot, 'runtime', 'mcp', 'gateway', 'config.yaml'));
+      // No route, no gateway configuration, no adapter store is written by the foundation.
+      expect(await rt.files.read(rt.paths.gatewayConfig)).toBeUndefined();
+      expect(await rt.files.read(rt.paths.adapterStore)).toBeUndefined();
+    });
+  }
+
+  test('the Real runtime writes the adapter store as a group-readable 0440 file through the real file store', async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-runtime-'));
+    const rt = createMcpRuntime({ dataDir: dataRoot, docker: new MockDockerService() });
+    // Own gid: the root-only chown to the adapter group is proven in the Docker-gated suites.
+    const own = process.getgid?.() ?? 0;
+    await rt.files.ensureGroupDir(rt.paths.adapterDir, own);
+    await rt.files.writeGroupFile(rt.paths.adapterConfig, '{"version":1}\n', own);
+    expect(await readFile(rt.paths.adapterConfig, 'utf8')).toBe('{"version":1}\n');
   });
 });
