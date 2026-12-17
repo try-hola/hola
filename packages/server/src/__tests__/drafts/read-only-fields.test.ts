@@ -81,4 +81,19 @@ describe('draft PATCH allowlist', () => {
     expect(draft.provides).toBeUndefined();
     expect(draft.composeOverride).toBe(FORGED.composeOverride);
   });
+
+  // Spec 002, slice 02: the `mcp` block and its finalize-time resolution are manifest-seeded
+  // read-only fields. A PATCH that could write either could make an endpoint consentable
+  // that finalize judged invalid, or rewrite what the operator consents to.
+  test('mcp and mcpResolution are not operator-editable', () => {
+    expect([...OPERATOR_EDITABLE_DRAFT_KEYS]).not.toContain('mcp');
+    expect([...OPERATOR_EDITABLE_DRAFT_KEYS]).not.toContain('mcpResolution');
+    const dropped: string[] = [];
+    const forged = {
+      mcp: [{ id: 'x', transport: 'streamable-http', service: 'api', port: 1, path: '/', auth: { mode: 'none' } }],
+      mcpResolution: { x: { status: 'ok', path: '/' } },
+    } as unknown as PatchDraftRequest;
+    expect(operatorDraftPatch(forged, (keys) => dropped.push(...keys))).toEqual({});
+    expect(dropped.sort()).toEqual(['mcp', 'mcpResolution']);
+  });
 });

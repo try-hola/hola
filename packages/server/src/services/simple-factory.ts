@@ -31,6 +31,7 @@ import { RealDraftService, MockDraftService, type DraftService } from './core/dr
 import { RealValidationService, MockValidationService, type ValidationService } from './core/validation';
 import { RealRoutingService, MockRoutingService, type RoutingService } from './core/routing';
 import { RealDeploymentService, MockDeploymentService, type DeploymentService } from './core/deployment';
+import { RealMcpAggregationService, MockMcpAggregationService, type McpAggregationService } from './core/mcp-aggregation';
 import { RealAuthentikProvisionerService, MockProvisionerService, NoneProvisionerService, type ProvisionerService } from './core/provisioner';
 import { RealTailscaleIngressService, MockTailscaleIngressService, type TailscaleIngressService } from './core/tailscale-ingress';
 import { authConfig } from '../config/auth';
@@ -70,6 +71,8 @@ export interface Services {
   /** Drives the opt-in private-ingress companion (spec 010). */
   tailscaleIngress: TailscaleIngressService;
   deployments: DeploymentService;
+  /** MCP provider switch and per-endpoint participation (spec 002). */
+  mcp: McpAggregationService;
   /** Measured diagnostics for `hola doctor` and the operations overview (spec 016). */
   diagnostics: DiagnosticsService;
 }
@@ -122,6 +125,7 @@ export function createServices(env: ServiceEnvironment): Services {
       provisioner: new MockProvisionerService(),
       tailscaleIngress: new MockTailscaleIngressService(),
       deployments: new MockDeploymentService(jobs),
+      mcp: new MockMcpAggregationService(),
       diagnostics: new MockDiagnosticsService(),
     };
   }
@@ -163,7 +167,8 @@ export function createServices(env: ServiceEnvironment): Services {
     const provisioner = new MockProvisionerService();
     const tailscaleIngress = new MockTailscaleIngressService();
 
-    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, undefined, tailscaleIngress);
+    const mcp = new RealMcpAggregationService();
+    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, undefined, tailscaleIngress, mcp);
     // Restore-on-install (spec 007): wire the back-reference draft-creation
     // needs to resolve/validate a restoreFrom choice. Set post-construction —
     // `deployments` itself takes `drafts` as a constructor argument, so this
@@ -196,6 +201,7 @@ export function createServices(env: ServiceEnvironment): Services {
       provisioner,
       tailscaleIngress,
       deployments,
+      mcp,
       diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }),
     };
   }
@@ -257,7 +263,9 @@ export function createServices(env: ServiceEnvironment): Services {
       : new NoneProvisionerService();
 
   const tailscaleIngress = new RealTailscaleIngressService(docker);
-  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, contractTokens, tailscaleIngress);
+  const mcp = new RealMcpAggregationService();
+  mcp.logStartup();
+  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, contractTokens, tailscaleIngress, mcp);
   // Restore-on-install (spec 007): see the development block above for why
   // this is a post-construction setter rather than a constructor argument.
   drafts.setDeploymentsService(deployments);
@@ -287,6 +295,7 @@ export function createServices(env: ServiceEnvironment): Services {
     provisioner,
     tailscaleIngress,
     deployments,
+    mcp,
     diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }),
   };
 }

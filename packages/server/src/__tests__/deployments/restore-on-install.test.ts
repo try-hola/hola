@@ -292,7 +292,7 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
   test('scenario 54 (superseded by spec 008): CONTRACTS now includes restore@1, promoted from a marker to a brokered contract', async () => {
     const { CONTRACTS } = await import('@hola/shared/contracts');
     expect(CONTRACTS.map((c) => `${c.id}@${c.version}`).sort()).toEqual(
-      ['auth@1', 'backup@1', 'container-logs@1', 'push@1', 'restore@1'].sort(),
+      ['auth@1', 'backup@1', 'container-logs@1', 'mcp@1', 'push@1', 'restore@1'].sort(),
     );
   });
 

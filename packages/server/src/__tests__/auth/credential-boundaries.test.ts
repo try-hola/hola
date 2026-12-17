@@ -359,6 +359,17 @@ describe('non-admin authorization sweep', () => {
     expect(decide(operator, 'DELETE', '/api/deployments/x1/grants/privileged:runner')).toBe('missing-capability');
     expect(decide(operator, 'GET', '/api/auth/sessions')).toBe('missing-capability');
   });
+
+  // Spec 002, slice 02: MCP consent rides the existing grant routes, so it needs the same
+  // capability; no new route exists to forget to protect.
+  test('MCP consent, revoke and disable need manage:grants on the existing routes', () => {
+    const operator: Principal = { id: 'op', type: 'user', name: 'Operator', roles: ['user'], capabilities: ['read:deployments', 'write:deployments'] };
+    expect(decide(operator, 'POST', '/api/deployments/x1/grants')).toBe('missing-capability');
+    expect(decide(operator, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:notes')}`)).toBe('missing-capability');
+    expect(decide(operator, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:*')}`)).toBe('missing-capability');
+    expect(decide(READONLY, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:*')}`)).toBe('missing-capability');
+    expect(decide(ADMIN, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:*')}`)).toBe('allow');
+  });
 });
 
 describe('consent answers in install and upgrade bodies need manage:grants', () => {
@@ -429,6 +440,23 @@ describe('consent answers in install and upgrade bodies need manage:grants', () 
     expect(reached).toEqual([]);
     await post('/api/deployments/d1/promote', { grants: ['backup@1'] }, ADMIN);
     expect(reached).toEqual(['getDeployment']);
+  });
+
+  test('an MCP consent in an install, an upgrade or a grant body is a grant answer: an operator is refused before the service', async () => {
+    stubDeployments();
+    expect((await post('/api/deployments', { draftId: 'x', mcpConsents: ['notes'] }, OPERATOR)).status).toBe(403);
+    expect((await post('/api/deployments', { draftId: 'x', mcpConsents: 'notes' }, OPERATOR)).status).toBe(403);
+    expect((await post('/api/deployments/d1/promote', { mcpConsents: ['notes'] }, OPERATOR)).status).toBe(403);
+    expect(reached).toEqual([]);
+    // An empty list asks for nothing.
+    expect((await post('/api/deployments', { draftId: 'x', mcpConsents: [] }, OPERATOR)).status).toBe(200);
+  });
+
+  test('MCP answers must be lists of strings, even for the administrator', async () => {
+    stubDeployments();
+    expect((await post('/api/deployments', { draftId: 'x', mcpConsents: 'notes' }, ADMIN)).status).toBe(400);
+    expect((await post('/api/deployments/d1/grants', { mcpConsents: 'notes' }, ADMIN)).status).toBe(400);
+    expect(reached).toEqual([]);
   });
 
   test('answers must be lists of strings', async () => {

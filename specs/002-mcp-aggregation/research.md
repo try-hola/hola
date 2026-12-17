@@ -643,3 +643,23 @@ Recorded so later slices do not inherit an error:
   environment overrides with the old values as defaults (`poc/auth/client/lib/net.mjs`:
   `MCP01_RUN_DIR`, `MCP01_TRAEFIK`, `MCP01_NET`; `poc/auth/scripts/gen-runtime.sh`:
   `MCP01_RUN_DIR`). The auth PoC's own runs are unaffected; they were not re-run.
+
+## Slice 02 research (MCP Gateway 02, 2026-12-17)
+
+Slice 02's decisions (D02-1 … D02-15: plural-only block, invalid-entry handling, consent as grant
+kind `mcp`, rollback pruning, bounded path parameters, canonical path grammar, addressing by
+endpoint IP, reserved names, attach-while-running, provider switch and state vocabulary, target
+identity, array-of-objects manifest agreement, cross-repo sequencing, no sidecar, export) are
+recorded with rationale and alternatives in
+[plan.md § Slice 02 detailed design](./plan.md#slice-02-detailed-design-mcp-gateway-02); the spec
+answers behind them are in spec § Clarifications, Session 2026-12-17 (slice 02).
+
+Evidence gathered for slice 02 (read-only, no PoC run):
+
+| Question | Evidence | Result |
+|---|---|---|
+| Does any published bundle carry an `mcp` block (singular or plural)? | try-hola/apps `origin/main` `5048b18`: all 33 `src/*/src/manifest.json` + `examples/*/src/manifest.json`, generated `catalog.json`, `git log -S'"mcp"'` over manifests and schemas | No. Only Hindsight's and Omnigraph's `description`/`tags` mention MCP; the schema root is closed and has no `mcp` |
+| Does the catalog index need to carry the block? | `schemas/catalog.schema.json` (open to unknown keys; entries carry `id,name,description,icon,category,tags,versions,qualification`); hola reads blocks from the OCI bundle manifest (`catalog.ts:787-855`) | No; index compatibility is the existing `minHolaVersion` → `gatedVersions` rule |
+| Can the agreement checker express the block today? | `manifest-contract.ts:129-193` evaluates `type/pattern/minLength/maxLength/enum/const` only | No; extend (D02-12) |
+| Does the reconciler already see what the address reader needs? | `docker.ts:395-430` `NetworkEndpoint` has project/service labels, state, aliases, `DNSNames`, but no IP | Add `IPAddress` and the `sh.hola.deployment` label to the same inspect read |
+| Are the gateway/adapter names already refused at compose validation? | `compose-validate.ts:113` reserves the `hola-` prefix (#732); `platform-attachments.ts:242` builds the runtime refusal set from `managed()` + `PLATFORM_HOLA_ALIASES`, not the prefix | Prefix covers validation; explicit entries needed for runtime refusal (D02-8) |

@@ -1,14 +1,12 @@
 # ADR 0008: App network isolation — the reverse proxy is the only shared member
 
-- **Status:** **Proposed — awaiting owner ratification** (December 2026, spec 012). The code
-  ships with `HOLA_APP_NETWORK_ISOLATION=enforce` as the default and `legacy` as the
-  rollback; the matching constitution amendment (2.2.0) is drafted in
-  `specs/012-app-isolation-grants/constitution-amendment.md` and has **not** been applied.
-  Docker-backed verification (`app-network-isolation.it.ts`) and a real-host run are still
-  outstanding; see "Open validation".
-- **Note (2026-12-15, spec 018):** the code is merged to `main` (untagged, unreleased). The
-  status is still Proposed, ratification is still pending, and the real-host validation
-  has still not been run.
+- **Status:** **Accepted** (ratified by the owner 2026-12-17; spec 012, amended by spec 002).
+  The code ships with `HOLA_APP_NETWORK_ISOLATION=enforce` as the default and `legacy` as the
+  rollback; the matching constitution amendment (2.2.0) was ratified the same day and applied to
+  `.specify/memory/constitution.md`. A real-host run is still outstanding; see "Open validation".
+- **Note (2026-12-15, spec 018):** the code is merged to `main` (untagged, unreleased). At that
+  date the status was Proposed, ratification was pending, and the real-host validation had not
+  been run. *(2026-12-17: ratified; the real-host validation is still outstanding.)*
 - **Context:** hola#480. Every installed app, the platform API, the dashboard, Traefik and
   Authentik (including its Postgres) shared the `hola` bridge network. Membership is
   reachability: any app could open a connection to any other app, to the API and to the
@@ -82,9 +80,9 @@ app; an unknown value resolves to `enforce` with a warning. The mode is reported
   detached on the next pass. `hola-contracts` and `hola-api` are reserved names.
 - A spec 002-style MCP endpoint that expected apps on `hola` needs the same treatment: an
   attachment row, not a shared network.
-  *(Note, 2026-12-16, spec 002 — PROPOSED:)* the MCP gateway's row, its trust boundary and its
-  refusal rules are a PROPOSED amendment below ("Amendment (PROPOSED, 2026-12-16): the MCP
-  gateway as a declared-attachment member").
+  *(Note, 2026-12-16, spec 002; ratified 2026-12-17:)* the MCP gateway's row, its trust boundary
+  and its refusal rules are the accepted amendment below ("Amendment (2026-12-16, ratified
+  2026-12-17): the MCP gateway as a declared-attachment member").
 - `docker network connect` is now part of the platform's control path, so a Docker daemon
   that refuses it leaves an app unrouted (logged on the deployment and retried by the periodic
   reconcile) rather than silently exposed.
@@ -99,11 +97,13 @@ app; an unknown value resolves to `enforce` with a warning. The mode is reported
 - **One network per app shared by Traefik and every platform service.** Re-creates ambient
   reach to the API and the identity provider.
 
-## Amendment (PROPOSED, 2026-12-16): the MCP gateway as a declared-attachment member
+## Amendment (2026-12-16, ratified 2026-12-17): the MCP gateway as a declared-attachment member
 
-> **PROPOSED, pending owner ratification**, like the rest of this ADR. Nothing here is
-> implemented. Source: spec 002 revised for MCP Gateway 01, owner decision 2 ("match
-> Authentik's approach"); the row is specified in
+> **Accepted**, ratified by the owner 2026-12-17 together with the rest of this ADR. The
+> reconciler's `mcp` row, the reserved gateway names and the endpoint address reader are
+> implemented by spec 002 slice 02 (MCP Gateway 02); the gateway itself, its data plane and its
+> generated configuration are slice 03 and are **not** shipped. Source: spec 002 revised for MCP
+> Gateway 01, owner decision 2 ("match Authentik's approach"); the row is specified in
 > [`specs/002-mcp-aggregation/contracts/attachment-row.md`](../../specs/002-mcp-aggregation/contracts/attachment-row.md).
 
 The MCP gateway (`hola-mcp-gateway`) becomes a platform member of the §2 table, attached the
@@ -111,7 +111,7 @@ same way Traefik, `hola-contracts` and the Authentik containers are:
 
 | Platform container | Joins when | Channel |
 |---|---|---|
-| `hola-mcp-gateway` | the operator enabled MCP for the deployment, at least one of its MCP endpoints is consented for the active release, and isolation is `enforce` | MCP data plane (reason `mcp`), to the declared endpoints only |
+| `hola-mcp-gateway` | the operator enabled MCP for the deployment, at least one of its MCP endpoints is consented for the active release, isolation is `enforce`, and a consented service has a running container with an IPv4 address on that network | MCP data plane (reason `mcp`), to the declared endpoints only |
 
 - **The app's default network, never a shared one.** There is no MCP network that apps join;
   per-app Compose-injected MCP networks and runtime per-service connects were considered and
@@ -122,14 +122,21 @@ same way Traefik, `hola-contracts` and the Authentik containers are:
   rendered, at hosts Hola built), not from the network. Apps on that network can reach the
   gateway's data-plane port; it refuses any request not arriving from the platform's ingress
   side, and its admin, stats and readiness listeners are unix sockets, not network ports.
-- **Hosts are deployment-unique.** Docker DNS from a container on several app networks
-  resolves a name present on two of them to one, silently; the gateway therefore never
-  addresses a bare service name.
-  *(2026-12-17, PROPOSED:)* an app can also capture another deployment's host by declaring it as
+- **Hosts are deployment-unique: the gateway addresses an endpoint by its container IP.** Docker
+  DNS from a container on several app networks resolves a name present on two of them to one,
+  silently; the gateway therefore never addresses a service name, and Hola injects no alias into
+  any app's compose for it (spec 002 D02-7). The address is read from Docker for the one running,
+  single-replica container of the consented service on that deployment's default network
+  (matched on project, service and the `sh.hola.deployment` label), re-read on every reconcile
+  pass, and never cached across a recreate. A service with no running container, more than one, or
+  no readable IPv4 address is not attached and its participation says why.
+  *(2026-12-17, ratified:)* an app can also capture another deployment's host by declaring it as
   an alias on a network that sorts earlier (measured, HOST-ALIAS-SPOOF), so two guards are part of
   the row: Hola refuses app-declared aliases, hostnames and container names matching reserved
-  platform names (the Hola-injected `mcp-<deploymentId>` host included), and never renders a
-  target whose host resolves on more than one attached network.
+  platform names, and never renders a target whose address is not the one read from Docker for
+  that deployment. The reserved gateway names are `hola-mcp-gateway` and `hola-mcp-auth` (spec 002
+  D02-8), refused in any case, with or without a trailing dot, by compose validation and again by
+  the reconciler's per-pass read of every container's DNS names.
 - **Same reconciler, same rules.** The gateway joins the reconciler's managed set: it is
   refused with the others on a network carrying a foreign or impersonating container, detached
   before every `compose down`, detached from unclaimed app networks, and healed by the periodic
@@ -137,7 +144,9 @@ same way Traefik, `hola-contracts` and the Authentik containers are:
 - **Legacy mode.** Under `HOLA_APP_NETWORK_ISOLATION=legacy` no `mcp` row is ever made and MCP
   cannot be enabled; the deployment's MCP status says why. The gateway never relies on apps
   being on `hola`.
-- **Validation owed.** Real-Docker negative reach tests are mandatory before this row ships:
+- **Validation.** Real-Docker negative reach tests are mandatory before this row ships. Slice 02
+  runs them against a stand-in gateway (`mcp-channel-isolation.it.ts`, SC-012 a, b, d, e, f); SC-012
+  (c), a data-plane request refused with a valid credential, waits for the real gateway (slice 03):
   from app containers the gateway's data plane is refused and its admin/stats/readiness are
   unreachable; from the gateway, undeclared services on an enabled network are never reachable
   through a public MCP route, and nothing on a disabled app's network is reachable; disabling
@@ -152,13 +161,16 @@ same way Traefik, `hola-contracts` and the Authentik containers are:
   server matches the raw path). The same Docker-gated test below runs the compose file's
   own `contracts` service against a stand-in server and has not run either.
 
-- `packages/server/src/__tests__/integration/app-network-isolation.it.ts` (Docker-gated) has
-  not run: no Docker daemon in the environment that wrote this. It proves, against a real
-  daemon, that app A cannot resolve or connect to app B, the API or the identity database, and
-  that Traefik still routes to both.
+- `packages/server/src/__tests__/integration/app-network-isolation.it.ts` (Docker-gated) proves,
+  against a real daemon, that app A cannot resolve or connect to app B, the API or the identity
+  database, and that Traefik still routes to both. It had not run when this ADR was written; it
+  ran green on a local Docker 29.9.3 on 2026-12-17 (spec 002 slice 02). That is a stand-in
+  topology on one developer host, not a real-host run.
 - A real-host upgrade from a pre-012 install (migration restart, then `legacy` rollback) has
   not been exercised.
-- *(2026-12-16, PROPOSED with the MCP amendment above)* The `mcp` row's negative reach tests
-  have not run anywhere. The MCP Gateway 01 PoC measured the gateway's listener exposure on
+- *(2026-12-16, with the MCP amendment above; updated 2026-12-17)* The `mcp` row's negative reach
+  tests (a, b, d, e, f) ran against a stand-in gateway on a local Docker 29.9.3 on 2026-12-17; the
+  real gateway's data plane (SC-012 c) and a real-host run, including an `enforce` → `legacy` →
+  `enforce` round trip, have not run. The MCP Gateway 01 PoC measured the gateway's listener exposure on
   real Docker (`specs/002-mcp-aggregation/research.md`, gates ISO-1 to ISO-6) but with a
   hand-built topology, not with this reconciler.

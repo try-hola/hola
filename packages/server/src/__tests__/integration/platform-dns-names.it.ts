@@ -61,6 +61,7 @@ const CONTAINERS: PlatformContainers = {
   identity: `${RUN}-authentik-server`,
   contracts: `${RUN}-hola-contracts`,
   contractsAlias: `${RUN}-hola-server`,
+  mcp: `${RUN}-hola-mcp-gateway`,
 };
 /** The platform name under test: the identity provider's name on `hola`, which Traefik's forward-auth resolves. */
 const PLATFORM_NAME = 'authentik-server';

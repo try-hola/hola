@@ -479,7 +479,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "5829f3f1ded189267d9db2f95b7d7d21f63d34b78c724c40fff492e8d7c1ea1b",
+  "inputFingerprint": "744fa00d836df293707c920c57545963939efbd31ecf77b462a6db995ad5483e",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -488,7 +488,7 @@
       "action": "Authorize external preview recruitment and the approved channel"
     },
     {
-      "action": "Approve docs/release/POLICY.md, ADR 0005 and ADR 0008"
+      "action": "Approve docs/release/POLICY.md and ADR 0005 (ADR 0008 was ratified 2026-12-17)"
     },
     {
       "action": "Enable private vulnerability reporting and create the Discussions categories",
@@ -680,10 +680,7 @@
       "anchor": "hola#652"
     },
     {
-      "action": "Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md"
-    },
-    {
-      "action": "Owner ratifies (or records why not) ADRs 0005 and 0008."
+      "action": "Owner ratifies (or records why not) ADR 0005."
     },
     {
       "action": "Owner review of the private drafts; re-run the drafts validation on the day they are published."
@@ -1128,7 +1125,7 @@
       ],
       "evidence": 4,
       "id": "01",
-      "openBlockers": 5,
+      "openBlockers": 4,
       "priority": "P0",
       "risk": {
         "class": "security",

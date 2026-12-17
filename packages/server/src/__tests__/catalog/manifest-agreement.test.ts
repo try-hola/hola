@@ -13,11 +13,15 @@ import { checkPlatformCompat, HOLA_VERSION_PATTERN } from '@hola/shared';
 
 import { appsSchemaUrl, main } from '../../check-manifest-agreement';
 import type { Io } from '../../check-manifest-agreement';
-import { buildContract, checkManifestAgreement, MANIFEST_FIELD_CONTRACT, schemaAccepts } from '../../services/core/manifest-contract';
+import { appsValidatorRules, buildContract, checkContractRefAgreement, checkManifestAgreement, MANIFEST_FIELD_CONTRACT, schemaAccepts } from '../../services/core/manifest-contract';
 import { coerceManifestPlatformFields } from '../../services/core/manifest-platform-fields';
 
-/** try-hola/apps commit the fixture was copied from. */
-const APPS_FIXTURE_REF = '077328028330da40e1b22a877d0ce3940879a944';
+/**
+ * try-hola/apps commit the fixture was copied from: the held `mcp` schema change on
+ * branch `002-mcp-schema` (spec 002 slice 02), which is `main` at 5048b18 plus that change.
+ * Re-pin to the merge commit when the apps PR merges.
+ */
+const APPS_FIXTURE_REF = 'ef527e9a6b62e8f7b642d5fc3d49fc2185860016';
 const FIXTURE_PATH = join(import.meta.dir, '../fixtures/apps-manifest.schema.json');
 const FIXTURE_TEXT = readFileSync(FIXTURE_PATH, 'utf8');
 
@@ -206,5 +210,122 @@ describe('manifest-agreement CLI (hermetic)', () => {
       expect(await main(argv, run)).toBe(2);
       expect(run.fetched).toEqual([]);
     }
+  });
+});
+
+// ---- spec 002, slice 02: the `mcp` block and the contract-ref enums ----
+
+type Mutable = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- a perturbed copy of a JSON schema
+const mutable = (): Mutable => JSON.parse(FIXTURE_TEXT) as Mutable;
+const mcpRules = (s: unknown): string[] => [...new Set([...checkManifestAgreement(s), ...checkContractRefAgreement(s)].map((f) => `${f.path} ${f.rule}`))];
+
+describe('the mcp block agrees with the apps schema (fixture)', () => {
+  test('the fixture carries the mcp property and the contract-ref enums agree', () => {
+    expect(MANIFEST_FIELD_CONTRACT.map((c) => c.path)).toContain('mcp');
+    expect(checkContractRefAgreement(JSON.parse(FIXTURE_TEXT))).toEqual([]);
+    expect(mcpRules(mutable())).toEqual([]);
+  });
+
+  // Each case perturbs ONE thing in the apps schema and expects the check to say so: a
+  // check that cannot fail is not a check.
+  const perturbations: Array<[string, (s: Mutable) => void, string]> = [
+    ['the mcp property is missing', (s) => delete s.properties.mcp, 'mcp missing-in-schema'],
+    ['maxItems raised past the server cap', (s) => (s.properties.mcp.maxItems = 9), 'mcp schema-accepts-server-drops'],
+    ['an empty block allowed', (s) => (s.properties.mcp.minItems = 0), 'mcp schema-accepts-server-drops'],
+    ['a loosened path pattern', (s) => (s.$defs.mcpEndpoint.properties.path.pattern = '^/.*$'), 'mcp.items.properties.path pattern-mismatch'],
+    ['a loosened service pattern', (s) => (s.$defs.mcpEndpoint.properties.service.pattern = '^.*$'), 'mcp.items.properties.service pattern-mismatch'],
+    ['additionalProperties opened', (s) => delete s.$defs.mcpEndpoint.additionalProperties, 'mcp schema-accepts-server-drops'],
+    ['a url property added', (s) => (s.$defs.mcpEndpoint.properties.url = { type: 'string' }), 'mcp schema-accepts-server-drops'],
+    ['the port ceiling raised', (s) => (s.$defs.mcpEndpoint.properties.port.maximum = 70000), 'mcp schema-accepts-server-drops'],
+    ['another transport required', (s) => (s.$defs.mcpEndpoint.properties.transport = { const: 'sse' }), 'mcp schema-rejects-server-honours'],
+    ['required narrowed to id', (s) => (s.$defs.mcpEndpoint.required = ['id']), 'mcp schema-accepts-server-drops'],
+    ['params allowed to grow', (s) => (s.$defs.mcpEndpoint.properties.params.maxProperties = 3), 'mcp schema-accepts-server-drops'],
+    ['the path length cap raised', (s) => (s.$defs.mcpEndpoint.properties.path.maxLength = 300), 'mcp schema-accepts-server-drops'],
+    ['a loosened bearer secretEnv pattern', (s) => (s.$defs.mcpEndpoint.properties.auth.oneOf[1].properties.secretEnv.pattern = '^.*$'), 'mcp.items.properties.auth.oneOf.1.properties.secretEnv pattern-mismatch'],
+    [
+      'a loosened param env pattern',
+      (s) => (s.$defs.mcpEndpoint.properties.params.patternProperties['^[a-z][a-z0-9]{0,15}$'].properties.env.pattern = '^.*$'),
+      'mcp.items.properties.params.patternProperties.^[a-z][a-z0-9]{0,15}$.properties.env pattern-mismatch',
+    ],
+    [
+      'a renamed placeholder-name grammar',
+      (s) => {
+        const pp = s.$defs.mcpEndpoint.properties.params.patternProperties;
+        pp['^[a-z_][a-z0-9_]{0,15}$'] = pp['^[a-z][a-z0-9]{0,15}$'];
+        delete pp['^[a-z][a-z0-9]{0,15}$'];
+      },
+      'mcp.items.properties.params.patternProperties.^[a-z][a-z0-9]{0,15}$.properties.env missing-in-schema',
+    ],
+    ['mcp@1 listed as app-provided', (s) => s.$defs.appProvidedContractRef.enum.push('mcp@1'), '$defs.appProvidedContractRef schema-accepts-server-drops'],
+    ['mcp@1 missing from the acceptable refs', (s) => (s.$defs.acceptableContractRef.enum = s.$defs.acceptableContractRef.enum.filter((x: string) => x !== 'mcp@1')), '$defs.acceptableContractRef schema-rejects-server-honours'],
+    ['mcp@1 missing from the contract refs', (s) => (s.$defs.contractRef.enum = s.$defs.contractRef.enum.filter((x: string) => x !== 'mcp@1')), '$defs.contractRef schema-rejects-server-honours'],
+  ];
+  for (const [name, perturb, expected] of perturbations) {
+    test(`drift: ${name}`, () => {
+      const s = mutable();
+      perturb(s);
+      expect(mcpRules(s)).toContain(expected);
+    });
+  }
+
+  test('a schema keyword the evaluator cannot judge, or a $ref it cannot resolve, fails closed inside mcp', () => {
+    const keyword = mutable();
+    keyword.$defs.mcpEndpoint.properties.path.if = {};
+    expect(mcpRules(keyword)).toEqual(['mcp unsupported-schema']);
+    const ref = mutable();
+    ref.properties.mcp.items = { $ref: '#/$defs/nope' };
+    expect(mcpRules(ref)).toEqual(['mcp unsupported-schema']);
+  });
+
+  test('the apps-side rules the schema cannot express are judged by the same probes', () => {
+    const rule = (id: string) => appsValidatorRules.find((r) => r.id === id)!;
+    const env = [
+      { key: 'APP_MCP_TOKEN', value: '', isSecret: true },
+      { key: 'APP_BANK', value: 'default', isSecret: false },
+    ];
+    const ep = { id: 'a', transport: 'streamable-http', service: 'api', port: 1, path: '/m/{bank}/', params: { bank: { env: 'APP_BANK' } }, auth: { mode: 'bearer', secretEnv: 'APP_MCP_TOKEN' } };
+    const ok = (mcp: unknown) => appsValidatorRules.filter((r) => r.scope === 'block').every((r) => r.holds({ mcp, defaultEnv: env }));
+    expect(ok([ep])).toBe(true);
+    expect(ok([ep, { ...ep }])).toBe(false); // unique id
+    expect(ok([{ ...ep, auth: { mode: 'bearer', secretEnv: 'APP_BANK' } }])).toBe(false); // secret env must be secret
+    expect(ok([{ ...ep, params: { bank: { env: 'APP_MCP_TOKEN' } } }])).toBe(false); // param env must not be secret
+    expect(ok([{ ...ep, path: '/m/' }])).toBe(false); // placeholders match params
+    expect(rule('unique-id')).toBeDefined();
+  });
+});
+
+describe('the evaluator keywords the mcp block relies on', () => {
+  const accepts = (node: unknown, value: unknown, root?: unknown): boolean => schemaAccepts(node as never, value, root as never);
+  test('items, minItems, maxItems', () => {
+    const node = { type: 'array', minItems: 1, maxItems: 2, items: { type: 'integer', minimum: 1, maximum: 5 } };
+    expect(accepts(node, [1, 5])).toBe(true);
+    expect(accepts(node, [])).toBe(false);
+    expect(accepts(node, [1, 2, 3])).toBe(false);
+    expect(accepts(node, [0])).toBe(false);
+    expect(accepts(node, [1.5])).toBe(false);
+  });
+  test('properties, required, additionalProperties false', () => {
+    const node = { type: 'object', required: ['a'], additionalProperties: false, properties: { a: { type: 'string' } } };
+    expect(accepts(node, { a: 'x' })).toBe(true);
+    expect(accepts(node, {})).toBe(false);
+    expect(accepts(node, { a: 'x', b: 1 })).toBe(false);
+    expect(accepts(node, { a: 1 })).toBe(false);
+  });
+  test('patternProperties and maxProperties', () => {
+    const node = { type: 'object', maxProperties: 1, additionalProperties: false, patternProperties: { '^[a-z]+$': { type: 'string' } } };
+    expect(accepts(node, { ab: 'x' })).toBe(true);
+    expect(accepts(node, { AB: 'x' })).toBe(false);
+    expect(accepts(node, { a: 'x', b: 'y' })).toBe(false);
+  });
+  test('oneOf accepts exactly one branch', () => {
+    const node = { oneOf: [{ const: 'a' }, { type: 'string', pattern: '^[ab]$' }] };
+    expect(accepts(node, 'b')).toBe(true);
+    expect(accepts(node, 'a')).toBe(false); // both branches match
+    expect(accepts(node, 'c')).toBe(false);
+  });
+  test('$ref resolves within the document and an unknown one is not accepted', () => {
+    const root = { $defs: { n: { type: 'integer' } } };
+    expect(accepts({ $ref: '#/$defs/n' }, 3, root)).toBe(true);
+    expect(accepts({ $ref: '#/$defs/n' }, 'x', root)).toBe(false);
   });
 });

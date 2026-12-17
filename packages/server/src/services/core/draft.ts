@@ -27,6 +27,8 @@ import type {
   AppRestoreDeclaration,
   AppPushTarget,
   AppProfileConfig,
+  AppMcpEndpoint,
+  McpEndpointResolution,
   RestoreChoice,
   PreflightDraftRequest,
   InstanceCheckVerdict,
@@ -41,6 +43,7 @@ import { NotFoundError, ConflictError, ValidationError, DraftValidationError, Bu
 import { validateComposeDocument, BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
 import { assertPlatformCompat } from './platform-compat';
 import { mergeUpgradeAppEnv } from './upgrade-env';
+import { declaredMcpEndpoints, resolveMcpEndpoints } from './manifest-mcp';
 import { deriveEnvNotCarriedKeys, judgeRestoreChoice, judgeProviderRestoreChoice, parseCandidateId, type CandidateSource } from './restore-candidates';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
@@ -126,6 +129,12 @@ export interface FinalizedManifest {
   // Pushable directories (#409) carried from the bundle manifest so `push-targets`
   // can resolve them against the deployment's data root without re-reading the bundle.
   push?: AppPushTarget[];
+  // The bundle's plural `mcp` block (spec 002, slice 02) and the finalize-time
+  // verdict per endpoint. Both sit INSIDE `canonicalSpec`, so the checksum
+  // covers them; both stay undefined (and so out of the checksum) for an app
+  // that declares none.
+  mcp?: AppMcpEndpoint[];
+  mcpResolution?: Record<string, McpEndpointResolution>;
   // Optional Compose profiles (#162) carried from the bundle manifest so
   // createFromDraft can resolve the operator's enabled set against the declared
   // keys without re-reading the bundle.
@@ -760,6 +769,7 @@ export class RealDraftService implements DraftService {
         backup: defaults.backup,
         restore: defaults.restore,
         push: defaults.push,
+        mcp: defaults.mcp,
         profiles: defaults.profiles,
         channel: resolvedChannel,
         // Is that channel one the catalog actually publishes this app on (#431)?
@@ -901,6 +911,7 @@ export class RealDraftService implements DraftService {
         backup: detail.backup,
         restore: detail.restore,
         push: detail.push,
+        mcp: detail.mcp,
         profiles: detail.profiles,
         // Install-by-ref bypasses the catalog index (#428): always `stable`.
         // With no index there is no published-channel set to consult, so the
@@ -1185,6 +1196,13 @@ export class RealDraftService implements DraftService {
         }))
         .sort((a, b) => a.uploadId.localeCompare(b.uploadId));
 
+      // MCP endpoints are judged against the FINAL compose and env (the operator
+      // may have edited both), once, here: consent later answers this verdict.
+      const mcpDeclared = declaredMcpEndpoints(draft);
+      const mcpResolution = mcpDeclared.length
+        ? resolveMcpEndpoints(mcpDeclared, draft.composeOverride, draft.appEnv)
+        : undefined;
+
       const canonicalSpec = {
         draftId,
         appId: draft.appId,
@@ -1206,6 +1224,8 @@ export class RealDraftService implements DraftService {
         backup: draft.backup,
         restore: draft.restore,
         push: draft.push,
+        mcp: mcpDeclared.length ? mcpDeclared : undefined,
+        mcpResolution,
         profiles: draft.profiles,
         files: specFiles,
       };
@@ -1298,7 +1318,7 @@ export class RealDraftService implements DraftService {
     };
   }
 
-  async getDraftDefaults(appId: string, version?: string, source?: string, channel?: string): Promise<{ env: AppEnvVar[]; defaults: DraftDefaults; composeOverride: string; auth?: AppAuthConfig; consumes?: string[]; provides?: string[]; accepts?: string[]; multiInstance?: boolean; minHolaVersion?: string; largeUploads?: boolean; security?: AppSecurityConfig; ingressService?: string; upgrade?: AppUpgradeMeta; backup?: AppBackupDeclaration; restore?: AppRestoreDeclaration[]; push?: AppPushTarget[]; profiles?: AppProfileConfig[]; resolvedVersion?: string; resolvedChannel?: string; channels?: string[]; bundleSignature?: BundleSignatureRecord }> {
+  async getDraftDefaults(appId: string, version?: string, source?: string, channel?: string): Promise<{ env: AppEnvVar[]; defaults: DraftDefaults; composeOverride: string; auth?: AppAuthConfig; consumes?: string[]; provides?: string[]; accepts?: string[]; multiInstance?: boolean; minHolaVersion?: string; largeUploads?: boolean; security?: AppSecurityConfig; ingressService?: string; upgrade?: AppUpgradeMeta; backup?: AppBackupDeclaration; restore?: AppRestoreDeclaration[]; push?: AppPushTarget[]; mcp?: AppMcpEndpoint[]; profiles?: AppProfileConfig[]; resolvedVersion?: string; resolvedChannel?: string; channels?: string[]; bundleSignature?: BundleSignatureRecord }> {
     try {
       const versionDetail = await this.catalogService.getVersionDetail(appId, version || 'latest', source, channel);
       return {
@@ -1318,6 +1338,7 @@ export class RealDraftService implements DraftService {
         backup: versionDetail.backup,
         restore: versionDetail.restore,
         push: versionDetail.push,
+        mcp: versionDetail.mcp,
         profiles: versionDetail.profiles,
         // The concrete version the catalog resolved (e.g. "latest" → "1.4.1"), so
         // the draft persists a real version for display + update detection.
@@ -1527,6 +1548,7 @@ export class MockDraftService implements DraftService {
       upgrade: draft.upgrade,
       backup: draft.backup,
       push: draft.push,
+      mcp: draft.mcp,
       files: [],
       checksum: 'mock-checksum',
       finalizedAt: new Date().toISOString(),

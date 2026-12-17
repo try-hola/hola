@@ -1,6 +1,6 @@
 # ADR 0004: Capability contracts — `provides` / `accepts`
 
-- **Status:** Accepted (August 2026; amended 2026-09-04 by spec 004)
+- **Status:** Accepted (August 2026; amended 2026-09-04 by spec 004; amended 2026-12-17 by spec 002 (§14))
 - **Context:** ADR 0002 defined cross-app integration one-directionally: an app declares
   `consumes: <capability>` and the server reconciles a generic primitive. Since then the
   *other* half of several integrations has appeared as one-off manifest blocks (`auth`,
@@ -170,15 +170,15 @@ The rule: **broker if the interaction is an operation; provision if it is a conn
 contract declares its shape in the registry (§3), and the choice is made per contract at
 design time, not per call.
 
-> **Note (December 2026, spec 012 / ADR 0008 — Proposed).** "Join networks" in the
+> **Note (December 2026, spec 012 / ADR 0008 — Accepted 2026-12-17).** "Join networks" in the
 > provisioned row used to mean the shared `hola` network, which gave every provider (and every
 > other app) ambient reach to the platform. Under ADR 0008 apps never join `hola`; the server
 > attaches the one platform container a channel needs (the `/api/contracts/`-only gateway
 > `hola-contracts` for a brokered grant, hola#660,
 > `authentik-ldap`/`authentik-server` for auth) to the app's own network instead.
 
-> **Note (2026-12-16, spec 002 — PROPOSED, pending owner ratification).** A third provisioned
-> example is proposed: `mcp@1`, whose provider is the platform's MCP gateway. The server wires
+> **Note (2026-12-16, spec 002; ratified by the owner 2026-12-17).** A third provisioned
+> example is `mcp@1`, whose provider is the platform's MCP gateway. The server wires
 > the channel (an `mcp` attachment row) and a per-endpoint upstream credential, then steps out
 > of the data path; MCP traffic never passes through the API server. See §14.
 
@@ -285,7 +285,7 @@ occurrence wins — never a failed catalog load.
 `push@1` already conformed (`AppPushTarget[]`). `auth@1` is the deliberate exception: an app
 has **one identity**, so its acceptor block stays a single object by nature, not by omission.
 
-> **Note (2026-12-16, spec 002 — PROPOSED, pending owner ratification).** The proposed `mcp`
+> **Note (2026-12-16, spec 002; ratified by the owner 2026-12-17).** The `mcp`
 > acceptor block is plural from its first version, with no singular form to normalise: each
 > entry is one MCP endpoint with a stable `id` (`^[a-z0-9]{1,16}$`, unique within the app),
 > and operator consent is recorded per endpoint id. See §14.
@@ -425,11 +425,13 @@ holding. Labels merge into whichever form the app declared (list or map), preser
 other user label; a user-authored value under the `sh.hola.` prefix is overwritten, since the
 platform is the source of truth for who's who.
 
-### 14. `mcp@1`: a platform-provided, provisioned, declared contract (PROPOSED)
+### 14. `mcp@1`: a platform-provided, provisioned, declared contract (accepted 2026-12-17)
 
-> **PROPOSED amendment, 2026-12-16, pending owner ratification.** Nothing in this section is
-> implemented. It records the contract shape spec 002 (revised for MCP Gateway 01) proposes;
-> the status of this ADR is unchanged. Details:
+> **Accepted amendment, drafted 2026-12-16 and ratified by the owner 2026-12-17.** It records the
+> contract shape spec 002 (revised for MCP Gateway 01) specifies. Slice 02 implements the
+> contract entry, the `mcp` manifest block, per-endpoint consent and the attachment row; the
+> gateway and its data plane (slices 03 onward) are not shipped, so the contract participates in
+> nothing at run time yet. Details:
 > [`specs/002-mcp-aggregation/contracts/mcp-contract.md`](../../specs/002-mcp-aggregation/contracts/mcp-contract.md)
 > and [`mcp-manifest-block.md`](../../specs/002-mcp-aggregation/contracts/mcp-manifest-block.md).
 
@@ -454,7 +456,7 @@ Consent and the §5 invariant:
   On promote or rollback, a narrowing (endpoint removed) is applied automatically and a
   widening (new endpoint, or a changed service, port, path or auth mode) waits for re-consent.
 - **No ambient reach.** The gateway reaches an app through a declared attachment row
-  (ADR 0008, proposed amendment), only while that deployment's MCP participation is enabled.
+  (ADR 0008, accepted amendment), only while that deployment's MCP participation is enabled.
   Apps never reach each other through it: every call is authorised per request by a
   Hola-private auth adapter against a default-deny connection profile, and the gateway calls
   only targets Hola rendered from Hola-built hosts.

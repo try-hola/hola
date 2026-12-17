@@ -10,6 +10,7 @@
 
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { setupTestServer, teardownTestServer } from '../utils/bun-server';
+import { mapErrorToResponse, ValidationError } from '../../middleware/error-mapping';
 
 const baseURL = 'http://localhost:3001';
 
@@ -71,5 +72,34 @@ describe('API contract: shared error envelope', () => {
       body: JSON.stringify({ action: 'not-a-real-action' }),
     });
     await expectErrorEnvelope(res, 400);
+  });
+
+  // MCP consent (spec 002, slice 02): the new refusals use the shared envelope; the
+  // specific code rides in `details.code`, like every other grant refusal.
+  test('mcp consent codes map to a 400 envelope carrying the code in details', () => {
+    for (const code of ['MCP_LEGACY_ISOLATION', 'MCP_ENDPOINT_INVALID']) {
+      const { status, body } = mapErrorToResponse(new ValidationError(`refused: ${code}`, { code }), 'req-1');
+      expect(status).toBe(400);
+      expect(body.error.code).toBe('VALIDATION_ERROR');
+      expect((body.error.details as { code?: string }).code).toBe(code);
+      expect(body.error.message).toContain(code);
+    }
+  });
+
+  test('mcpConsents must be a list of strings, and a grant on an unknown deployment is a 404 envelope', async () => {
+    const bad = await fetch(`${baseURL}/api/deployments/${unknownId}/grants`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mcpConsents: 'notes' }),
+    });
+    await expectErrorEnvelope(bad, 400);
+    const unknown = await fetch(`${baseURL}/api/deployments/${unknownId}/grants`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mcpConsents: ['notes'] }),
+    });
+    await expectErrorEnvelope(unknown, 404);
+    const revoke = await fetch(`${baseURL}/api/deployments/${unknownId}/grants/${encodeURIComponent('mcp:notes')}`, { method: 'DELETE' });
+    await expectErrorEnvelope(revoke, 404);
   });
 });

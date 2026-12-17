@@ -9,8 +9,8 @@
  * honor, in the same style as `coerceManifestAuth` / `coerceConsumes`.
  */
 
-import { CONTRACTS, formatContractRef, parseContractRef } from '@hola/shared/contracts';
-import type { ContractBrokerActivity, ContractParticipant, ContractRollup, DeploymentContracts } from '@hola/shared';
+import { CONTRACTS, MCP_CONTRACT_REF, formatContractRef, parseContractRef } from '@hola/shared/contracts';
+import type { ContractBrokerActivity, ContractParticipant, ContractRollup, DeploymentContracts, McpProviderState } from '@hola/shared';
 
 import type { Logger } from '../../lib/logger';
 
@@ -134,6 +134,8 @@ export function buildContractRollup(
    * "never announced a backup" would be true and meaningless.
    */
   activity?: Readonly<Record<string, ContractBrokerActivity | undefined>>,
+  /** The `mcp@1` provider state on this host (spec 002); attached to that contract's row only. */
+  mcpProvider?: McpProviderState,
 ): ContractRollup[] {
   return CONTRACTS.map((def) => {
     const ref = formatContractRef(def);
@@ -179,6 +181,9 @@ export function buildContractRollup(
           hooks: contracts.hooks?.includes(ref) ?? false,
           ...(coverage ? { coverage } : {}),
           ...(restoreCoverage ? { restoreCoverage } : {}),
+          // `mcp@1` participation (spec 002): one state per declared endpoint,
+          // so a client says why an endpoint is or is not participating.
+          ...(ref === MCP_CONTRACT_REF && contracts.mcp?.participation.length ? { mcp: contracts.mcp.participation } : {}),
         });
       }
       if (!provides && !accepts) {
@@ -206,6 +211,7 @@ export function buildContractRollup(
       ...(def.shape === 'brokered' && providers.length > 0 && activity?.[ref]
         ? { activity: activity[ref] }
         : {}),
+      ...(ref === MCP_CONTRACT_REF && mcpProvider ? { platformProvider: mcpProvider } : {}),
     };
   });
 }

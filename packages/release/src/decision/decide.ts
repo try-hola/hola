@@ -13,7 +13,7 @@ import type { ApprovalFile, DecisionInputs, EvidenceSummary, GateReport, GoNoGo,
 export const FIXED_OWNER_ACTIONS: readonly { action: string; anchor?: string }[] = Object.freeze([
   { action: 'Choose the candidate version and tag' },
   { action: 'Authorize external preview recruitment and the approved channel' },
-  { action: 'Approve docs/release/POLICY.md, ADR 0005 and ADR 0008' },
+  { action: 'Approve docs/release/POLICY.md and ADR 0005 (ADR 0008 was ratified 2026-12-17)' },
   { action: 'Enable private vulnerability reporting and create the Discussions categories', anchor: 'hola#699' },
   { action: 'Publish the first signed release and SHA256SUMS', anchor: 'hola#652' },
   { action: 'Make the integration check required after 10 consecutive green runs on main', anchor: 'hola#635' },

@@ -12,7 +12,7 @@
  */
 import { readFileSync } from 'node:fs';
 
-import { checkManifestAgreement } from './services/core/manifest-contract';
+import { checkContractRefAgreement, checkManifestAgreement } from './services/core/manifest-contract';
 
 export const appsSchemaUrl = (ref: string): string => `https://raw.githubusercontent.com/try-hola/apps/${ref}/schemas/manifest.schema.json`;
 
@@ -72,7 +72,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
     return 2;
   }
 
-  const findings = checkManifestAgreement(parsed);
+  const findings = [...checkManifestAgreement(parsed), ...checkContractRefAgreement(parsed)];
   for (const f of findings) io.out(`MISMATCH ${f.path} [${f.rule}]: ${f.detail}`);
   io.out(
     findings.length === 0

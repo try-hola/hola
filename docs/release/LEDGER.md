@@ -20,7 +20,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 
 | ID | Title | Owner | Status | Risk | Prompt | Gates | Anchors | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 01 | Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety. | TBD | In review | security/high | 02 | G03, G04 | [hola#480](https://github.com/try-hola/hola/issues/480) | 4 | 5 |
+| 01 | Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety. | TBD | In review | security/high | 02 | G03, G04 | [hola#480](https://github.com/try-hola/hola/issues/480) | 4 | 4 |
 | 02 | Replace privileged-container warning with declared, narrowly scoped operator consent; Gitea runner and Running Man need explicit policy or safe alternatives. | TBD | In review | security/high | 02 | G03, G04 | [hola#522](https://github.com/try-hola/hola/issues/522) | 3 | 4 |
 | 03 | Review, grant and revoke provider privileges at install/upgrade/runtime; no silent Backrest loss or privilege gain; reconcile legacy grants. | TBD | In review | security/high | 02 | G03, G04 | [hola#531](https://github.com/try-hola/hola/issues/531), [hola#500](https://github.com/try-hola/hola/issues/500) | 3 | 3 |
 | 04 | Close secret exposure through app-visible .hola/env.json, backups, logs, non-admin API and admin-key cookies; opaque revocable server sessions; redaction. | TBD | In review | security/high | 02 | G03 | [hola#478](https://github.com/try-hola/hola/issues/478), [hola#525](https://github.com/try-hola/hola/issues/525), [hola#438](https://github.com/try-hola/hola/issues/438) | 3 | 6 |
@@ -125,7 +125,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - NOT RUN: real-host negative isolation (an app container cannot reach the platform API or Authentik database). This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy.
 - Blocker (open) since 2026-12-15: Docker-gated app-network-isolation.it.ts (8 cases) not run: no Docker daemon in the implementing environment Removable by: A CI or host run with Docker executing the integration suite
 - Blocker (open) since 2026-12-15: Real-host migration enforce <-> legacy and rollback not exercised Removable by: bin/vm-qualify run on a Proxmox host against a candidate built from this branch
-- Blocker (open) since 2026-12-15: ADR 0008 is Proposed and the Principle I constitution amendment is drafted, not applied Removable by: Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md
+- Blocker (closed) since 2026-12-15: ADR 0008 is Proposed and the Principle I constitution amendment is drafted, not applied. Closed: owner ratified 2026-12-17 (ADR 0008 Accepted; constitution 2.2.0 applied to .specify/memory/constitution.md in spec 002 slice 02). The real-host validation stays open below. Removable by: Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md
 - Blocker (open) since 2026-12-15: Deferred hardening: path-scoped contract channel (hola#660); spec 002 MCP must use a declared attachment (hola#661) Removable by: Those issues closed or explicitly deferred by the owner
 - Blocker (open) since 2026-12-15: No real-host evidence: real-host negative isolation (an app container cannot reach the platform API or Authentik database). Removable by: Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.
 
@@ -611,7 +611,8 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - docs/adr/0008-app-network-isolation.md
 - Evidence `pass` at `3fddb4e` on 2026-12-15: `bun run --cwd packages/release docs check` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
   - docs check over 35 documents: 0 issues (links, anchors, registered hola commands, experimental Tailscale, MCP rule). Documentation consistency only, not a tested install.
-- Blocker (open) since 2026-12-15: ADR 0005 (release channels) is implemented but still Proposed, and ADR 0008 (app network isolation) awaits ratification; the docs note this but cannot resolve it. Removable by: Owner ratifies (or records why not) ADRs 0005 and 0008.
+- Blocker (open) since 2026-12-15: ADR 0005 (release channels) is implemented but still Proposed; the docs note this but cannot resolve it. Removable by: Owner ratifies (or records why not) ADR 0005.
+- Blocker (closed) since 2026-12-15: ADR 0008 (app network isolation) awaits ratification; the docs note this but cannot resolve it. Closed: owner ratified 2026-12-17 (ADR 0008 Accepted, status note dated in the ADR). Removable by: Owner ratifies (or records why not) ADR 0008.
 - Blocker (open) since 2026-12-15: Proposed Notion edits (tracker log entry, project status, backup and MCP wording) are not applied; only the queue row was edited. Removable by: Owner applies or rejects specs/018-release-docs-governance/notion-updates.md.
 
 #### Task 32: Tested public quickstart independent of maintainer knowledge.

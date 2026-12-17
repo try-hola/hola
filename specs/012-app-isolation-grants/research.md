@@ -98,7 +98,7 @@ The read sweep (`secret-read-sweep.test.ts`) enumerates every `GET` in `@hola/sh
 
 ## Decision 12 — Governance
 
-**Decision**: ADR 0008 "App network isolation" (Status: Proposed — awaiting owner ratification) records Decisions 1–6; `specs/012-app-isolation-grants/constitution-amendment.md` holds the proposed Principle I text (version 2.1.0 → 2.2.0 proposed), not applied to `.specify/memory/constitution.md`. ADR 0004 §5 gets a dated note pointing at ADR 0008. `docs/HOLA_PRD.md` isolation claims corrected; `packages/release/src/baseline/features.ts` #622 label corrected to "Per-app network names (no cross-app DNS alias collision)" (the committed `docs/release/baseline.json` is 011's dated measurement and is not regenerated here — it needs network access to the catalog and GitHub).
+**Decision**: ADR 0008 "App network isolation" (Status: Proposed — awaiting owner ratification; *ratified 2026-12-17*) records Decisions 1–6; `specs/012-app-isolation-grants/constitution-amendment.md` holds the proposed Principle I text (version 2.1.0 → 2.2.0 proposed), not applied to `.specify/memory/constitution.md`. ADR 0004 §5 gets a dated note pointing at ADR 0008. `docs/HOLA_PRD.md` isolation claims corrected; `packages/release/src/baseline/features.ts` #622 label corrected to "Per-app network names (no cross-app DNS alias collision)" (the committed `docs/release/baseline.json` is 011's dated measurement and is not regenerated here — it needs network access to the catalog and GitHub).
 
 ## Deferred work (each becomes a GitHub issue)
 

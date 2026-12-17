@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `5829f3f1ded189267d9db2f95b7d7d21f63d34b78c724c40fff492e8d7c1ea1b`.
+Approval on record: absent. Input fingerprint: `744fa00d836df293707c920c57545963939efbd31ecf77b462a6db995ad5483e`.
 
 ## Why
 
@@ -146,7 +146,7 @@ Not frozen because:
 
 | Task | Priority | Status | Risk | Anchors | Evidence | Open blockers |
 | --- | --- | --- | --- | --- | --- | --- |
-| 01 | P0 | In review | security/high | hola#480 | 4 | 5 |
+| 01 | P0 | In review | security/high | hola#480 | 4 | 4 |
 | 02 | P0 | In review | security/high | hola#522 | 3 | 4 |
 | 03 | P0 | In review | security/high | hola#500, hola#531 | 3 | 3 |
 | 04 | P0 | In review | security/high | hola#438, hola#478, hola#525 | 3 | 6 |
@@ -234,7 +234,7 @@ Open critical issues: none.
 
 - Choose the candidate version and tag
 - Authorize external preview recruitment and the approved channel
-- Approve docs/release/POLICY.md, ADR 0005 and ADR 0008
+- Approve docs/release/POLICY.md and ADR 0005 (ADR 0008 was ratified 2026-12-17)
 - Enable private vulnerability reporting and create the Discussions categories (hola#699)
 - Publish the first signed release and SHA256SUMS (hola#652)
 - Make the integration check required after 10 consecutive green runs on main (hola#635)
@@ -289,8 +289,7 @@ Open critical issues: none.
 - Owner provides the infrastructure; the findings are re-run on the candidate. (hola#691)
 - Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install. (hola#695)
 - Owner publishes the first signed release and runs the apps backfill. (hola#652)
-- Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md
-- Owner ratifies (or records why not) ADRs 0005 and 0008.
+- Owner ratifies (or records why not) ADR 0005.
 - Owner review of the private drafts; re-run the drafts validation on the day they are published.
 - Owner reviews and approves or rejects the private draft.
 - Owner reviews the private drafts.

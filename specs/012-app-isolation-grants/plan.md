@@ -32,7 +32,7 @@ Separate apps from each other and from the platform by giving up the shared `hol
 
 | Principle | Status | Notes |
 |---|---|---|
-| I. Traefik is the default ingress | **Amendment proposed** | Text says the ingress joins the external `hola` network. Ingress stays Traefik-only (no host ports, file provider) but reachability moves to per-app networks joined by Traefik. Proposed text: [constitution-amendment.md](./constitution-amendment.md) + ADR 0008, both "awaiting owner ratification"; `.specify/memory/constitution.md` is NOT edited. |
+| I. Traefik is the default ingress | **Amendment proposed** | Text says the ingress joins the external `hola` network. Ingress stays Traefik-only (no host ports, file provider) but reachability moves to per-app networks joined by Traefik. Proposed text: [constitution-amendment.md](./constitution-amendment.md) + ADR 0008, both "awaiting owner ratification"; `.specify/memory/constitution.md` is NOT edited. *(2026-12-17: ratified by the owner and applied; constitution 2.2.0.)* |
 | II. Remote catalog SSOT | Pass | Privileged declarations ship in try-hola/apps bundles first. |
 | III. Async deploy lifecycle | Pass | Attach/detach, migration restarts and grant changes run inside `runLifecycleJob` or as queued jobs; create/promote only record consent. |
 | IV. Real/Mock pairs | Pass | `SessionService` Real/Mock; `DockerService` gains connect/disconnect/inspect on Real and Mock; the reconciler is pure + service-injected. |

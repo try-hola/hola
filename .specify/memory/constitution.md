@@ -1,7 +1,14 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 2.0.0 → 2.1.0 (2026-11-21, #596); earlier: 1.0.0 → 2.0.0
+Version change: 2.1.0 → 2.2.0 (2026-12-17, spec 012 / ADR 0008, ratified by the owner);
+  earlier: 2.0.0 → 2.1.0 (2026-11-21, #596); 1.0.0 → 2.0.0
+2.2.0 amendment (MINOR, spec 012): Principle I's MECHANISM changes, its intent does not.
+  Apps no longer join the shared `hola` network; each runs on its own private
+  network(s) and the platform attaches Traefik, and any other platform service only
+  through a declared channel (ADR 0008, which spec 002 amends with the `mcp` row).
+  Wording as proposed in specs/012-app-isolation-grants/constitution-amendment.md.
+  No principle added or removed.
 2.1.0 amendment (MINOR, #596): Principle I stays true under Tailscale-only exposure.
   A deployment may be operator-opted into having NO Traefik route, but only
   together with the platform companion (which is the way in instead); it is the
@@ -12,14 +19,18 @@ Version change: 2.0.0 → 2.1.0 (2026-11-21, #596); earlier: 1.0.0 → 2.0.0
   A deployment may now carry one platform-injected, operator-enabled private
   ingress companion (spec 010, ADR 0007) that does not pass through Traefik.
 
-Modified principles:
+Modified principles (2.2.0):
+  I. the reachability clause (joining the app's ingress service to the external
+     `hola` network) is replaced by per-app private networks with declared
+     platform attachments; the pinned-image and validator rules are unchanged.
+Modified principles (2.0.0):
   I. Traefik-Only Ingress → Traefik Is the Default Ingress; a Second Path Is
      Platform-Owned and Opt-In. The enforcement half (no host ports, pinned
      images, validator not bypassed) is unchanged.
 Added sections: none
 Removed sections: none
 
-Templates requiring updates (checked 2026-11-20):
+Templates requiring updates (checked 2026-11-20; rechecked 2026-12-17 for 2.2.0, no template restates the clause):
   ✅ .specify/templates/plan-template.md — "Constitution Check" gate reads the
        constitution dynamically; does not restate Principle I; no edit required.
   ✅ .specify/templates/spec-template.md — no constitution-specific slots.
@@ -53,10 +64,14 @@ coherent, safe to operate, and consistent across the Bun-workspace monorepo
 
 Every deployment's normal address (`<app>.<HOLA_BASE_DOMAIN>`) MUST enter through
 Traefik, except a deployment the operator has explicitly opted into Tailscale-only
-exposure (below), which has no Traefik route at all. Apps MUST NOT publish host ports; reachability is granted only by emitting
-Traefik file-provider config (`/data/runtime/traefik/dynamic.yml`) and joining the
-app's ingress service to the external `hola` network. Every app image reference MUST
-be a pinned tag — never `latest` or a floating tag. The compose validator
+exposure (below), which has no Traefik route at all. Apps have no host ports. Traefik
+is the only ingress for app traffic. Each app runs on its own private network(s); the
+platform attaches Traefik to an app's default network, and attaches any other
+platform service only through a declared channel derived from the operator's consent
+or the app's declared auth mode (ADR 0008). App containers never join the platform's
+shared network. The opt-in private Tailscale companion (ADR 0007) remains the one
+permitted, platform-owned second path. Every app image reference MUST be a pinned tag
+— never `latest` or a floating tag. The compose validator
 (`@hola/shared/compose-validate`) is the enforcement point: it MUST reject host ports
 and unpinned images, and that check MUST NOT be bypassed for convenience.
 
@@ -205,4 +220,4 @@ convenience shortcut, this document wins.
   detail; where they and this constitution diverge on a non-negotiable, this
   constitution governs and the guidance MUST be corrected.
 
-**Version**: 2.1.0 | **Ratified**: 2026-07-06 | **Last Amended**: 2026-11-21
+**Version**: 2.2.0 | **Ratified**: 2026-07-06 | **Last Amended**: 2026-12-17

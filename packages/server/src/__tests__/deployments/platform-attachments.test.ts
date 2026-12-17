@@ -45,6 +45,7 @@ describe('platformContainers', () => {
       identity: 'authentik-server',
       contracts: 'hola-contracts',
       contractsAlias: 'hola-server',
+      mcp: 'hola-mcp-gateway',
     });
     expect(platformContainers({ HOLA_SERVER_CONTAINER: 'hola-server-dev' }).server).toBe('hola-server-dev');
     expect(platformContainers({ HOLA_CONTRACTS_CONTAINER: 'hola-contracts-dev' }).contracts).toBe('hola-contracts-dev');
@@ -433,6 +434,8 @@ describe('endpointFromInspect', () => {
       domainname: 'example.test',
       aliases: ['hola-x-web-1', 'web', 'Foo.Bar'],
       dnsNames: ['hola-x-web-1', 'web', 'Foo.Bar', '2012e31fe7ae', 'Authentik-Server'],
+      ipv4Address: '',
+      deploymentLabel: '',
     });
   });
 
@@ -443,3 +446,127 @@ describe('endpointFromInspect', () => {
   });
 });
 
+
+// ---- spec 002, slice 02: the `mcp` row (D02-9) ---------------------------------------------------
+
+describe('desiredAttachments: the mcp row', () => {
+  const mcpRows = (input: Partial<typeof base> & { mcpServices?: string[] }) =>
+    desiredAttachments({ ...base, ...input }, containers).filter((a) => a.reason === 'mcp');
+
+  test('no consented service: no row', () => {
+    expect(mcpRows({})).toEqual([]);
+    expect(mcpRows({ mcpServices: [] })).toEqual([]);
+  });
+  test('consented services: one row for the gateway, no alias, gated on those services (deduplicated)', () => {
+    const rows = mcpRows({ mcpServices: ['api', 'api', 'tools'] });
+    expect(rows).toEqual([{ container: 'hola-mcp-gateway', network: 'app-x', reason: 'mcp', whenServicesRunning: ['api', 'tools'] }]);
+    expect(rows[0]!.aliases).toBeUndefined();
+  });
+  test('it is independent of the other channels', () => {
+    const all = desiredAttachments({ ...base, traefikRoute: true, contractChannel: true, mcpServices: ['api'] }, containers).map((a) => a.reason);
+    expect(all).toEqual(['routing', 'contract', 'mcp']);
+  });
+});
+
+describe('PlatformAttachmentReconciler: the mcp channel', () => {
+  const ID = 'notes-3f9a2c7b';
+  const NET = `app-${ID}`;
+  const row = { container: 'hola-mcp-gateway', network: NET, reason: 'mcp' as const, whenServicesRunning: ['api'] };
+  const tgt = (attachments: ReconcileTarget['attachments'] = [row]): ReconcileTarget => ({ deploymentId: ID, projectName: `hola-${ID}`, network: NET, attachments });
+  const svc = (over: Record<string, unknown> = {}) => ({
+    id: 'c0ffee000002bb', name: `hola-${ID}-api-1`, project: `hola-${ID}`, service: 'api', state: 'running', ipv4Address: '172.30.0.10', deploymentLabel: ID, ...over,
+  });
+  function on(members: Array<ReturnType<typeof svc>>) {
+    const docker = new MockDockerService();
+    for (const c of Object.values(containers)) docker.containerAttachments.set(c, new Set(['hola']));
+    docker.existingNetworks.set(NET, members);
+    const seen: Array<[string, unknown]> = [];
+    const reconciler = new PlatformAttachmentReconciler(docker, containers, (id, o) => seen.push([id, o]));
+    return { docker, reconciler, seen };
+  }
+
+  test('a running consented service gets the gateway attached, with no alias', async () => {
+    const { docker, reconciler, seen } = on([svc()]);
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.connected.map((a) => a.container)).toEqual(['hola-mcp-gateway']);
+    expect(docker.containerAttachments.get('hola-mcp-gateway')!.has(NET)).toBe(true);
+    expect(r.mcp).toEqual({ services: { api: 'ok' }, gatewayPresent: true });
+    expect(seen).toEqual([[ID, r.mcp]]);
+  });
+
+  test('no running service: nothing is attached, an existing attachment is detached, and the reason is named', async () => {
+    const { docker, reconciler } = on([svc({ state: 'exited' })]);
+    docker.containerAttachments.get('hola-mcp-gateway')!.add(NET);
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.connected).toEqual([]);
+    expect(r.disconnected).toEqual([{ container: 'hola-mcp-gateway', network: NET }]);
+    expect(r.mcp?.services).toEqual({ api: 'not-running' });
+  });
+
+  test('two replicas: not attached, named multi-replica', async () => {
+    const { reconciler } = on([svc(), svc({ id: 'c0ffee000003cc', name: `hola-${ID}-api-2` })]);
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.connected).toEqual([]);
+    expect(r.mcp?.services).toEqual({ api: 'multi-replica' });
+  });
+
+  test('a running service with no readable IPv4 address is not attached', async () => {
+    const { reconciler } = on([svc({ ipv4Address: '' })]);
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.connected).toEqual([]);
+    expect(r.mcp?.services).toEqual({ api: 'unreadable' });
+  });
+
+  test('a container of another deployment with the same service name is never counted', async () => {
+    const { reconciler } = on([svc({ deploymentLabel: 'other-0a1b2c3d' })]);
+    expect((await reconciler.reconcileDeployment(tgt())).mcp?.services).toEqual({ api: 'not-running' });
+  });
+
+  test('an app container named like the gateway is refused, and the gateway detached', async () => {
+    const { docker, reconciler } = on([svc(), svc({ id: 'c0ffee000004dd', name: 'hola-mcp-gateway', service: 'impostor' })]);
+    docker.containerAttachments.get('hola-mcp-gateway')!.add(NET);
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.refused).toContain('named like a platform service');
+    expect(r.connected).toEqual([]);
+    expect(docker.containerAttachments.get('hola-mcp-gateway')!.has(NET)).toBe(false);
+    expect(r.mcp?.refused).toBeDefined();
+  });
+
+  test('a hostname equal to the other reserved gateway name is refused', async () => {
+    const { reconciler } = on([svc({ hostname: 'hola-mcp-auth' })]);
+    expect((await reconciler.reconcileDeployment(tgt())).refused).toContain("'hola-mcp-auth'");
+  });
+
+  test('unreadable endpoints fail closed: no mcp row survives, the gateway is detached, the reason is named', async () => {
+    const { docker, reconciler } = on([svc()]);
+    docker.containerAttachments.get('hola-mcp-gateway')!.add(NET);
+    docker.failEndpointInspect = true;
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.connected).toEqual([]);
+    expect(r.refused).toContain('could not be read');
+    expect(docker.containerAttachments.get('hola-mcp-gateway')!.has(NET)).toBe(false);
+  });
+
+  test('the gateway missing from the host is reported, not thrown', async () => {
+    const { docker, reconciler } = on([svc()]);
+    docker.containerAttachments.delete('hola-mcp-gateway');
+    const r = await reconciler.reconcileDeployment(tgt());
+    expect(r.errors.join('\n')).toContain("platform container 'hola-mcp-gateway' does not exist");
+    expect(r.mcp?.gatewayPresent).toBe(false);
+  });
+
+  test('reconcileAll detaches the gateway from an app network no deployment claims', async () => {
+    const { docker, reconciler } = on([svc()]);
+    docker.containerAttachments.get('hola-mcp-gateway')!.add('app-ghost-1a2b3c4d');
+    await reconciler.reconcileAll([tgt()]);
+    expect(docker.containerAttachments.get('hola-mcp-gateway')!.has('app-ghost-1a2b3c4d')).toBe(false);
+    expect(docker.containerAttachments.get('hola-mcp-gateway')!.has('hola')).toBe(true);
+  });
+
+  test('a target that asks for no mcp channel reports no observation', async () => {
+    const { reconciler, seen } = on([svc()]);
+    const r = await reconciler.reconcileDeployment(tgt([]));
+    expect(r.mcp).toBeUndefined();
+    expect(seen).toEqual([[ID, undefined]]);
+  });
+});

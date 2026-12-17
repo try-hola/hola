@@ -53,6 +53,9 @@ const APPS: Record<string, AppDef> = {
       'networks:', '  custom:', '    name: fixed-by-the-package', '',
     ].join('\n'),
   },
+  // MCP aggregation names (spec 002, D02-8): the gateway and its auth adapter.
+  'uses-mcp-gateway-name': { ingress: 'web', compose: compose('web', 'hola-mcp-gateway') },
+  'uses-mcp-gateway-alias': { ingress: 'web', compose: `${compose('web')}    networks:\n      default:\n        aliases: ["Hola-MCP-Gateway."]\n` },
   'uses-generic-platform-name': { ingress: 'web', compose: compose('web', 'server') },
   // A sibling whose `hostname` is a platform name: Docker registers it as a DNS name.
   'uses-platform-hostname': { ingress: 'web', compose: `${compose('web', 'side')}    hostname: authentik-server\n` },
@@ -221,6 +224,11 @@ describe('shared-network name guard (#622)', () => {
     expect(err.message).toContain('platform');
   });
 
+  test.each(['uses-mcp-gateway-name', 'uses-mcp-gateway-alias'])('install refuses an app naming itself the MCP gateway (%s)', async (appId) => {
+    const err = await refusal(makeSystem(), appId);
+    expect(err.message.toLowerCase()).toContain('hola-mcp-gateway');
+  });
+
   test('an app whose service hostname is a platform name is refused', async () => {
     const err = await refusal(makeSystem(), 'uses-platform-hostname');
     expect(err.message).toContain('authentik-server');
@@ -373,7 +381,7 @@ describe('shared-network name guard (#622)', () => {
           else process.env.HOLA_APP_NETWORK_ISOLATION = saved;
         });
 
-        test.each(['authentik-server', 'hola-web', 'hola-api', 'authentik-postgres'])(
+        test.each(['authentik-server', 'hola-web', 'hola-api', 'authentik-postgres', 'hola-mcp-gateway', 'hola-mcp-auth'])(
           'a promote to a release whose service has hostname %s is refused, nothing staged',
           async (name) => {
             const sys = makeSystem();
@@ -422,6 +430,16 @@ describe('shared-network name guard (#622)', () => {
           await waitForJob(sys.jobs, promoted.jobId);
           // A release staged before this rule existed.
           await writeFile(join(dataRoot, 'deployments', app.deploymentId, 'releases', app.releaseId, 'compose-override.yml'), withHostname('authentik-server'));
+          await refusedConflict(() => sys.deployments.rollback(app.deploymentId, { targetReleaseId: app.releaseId, imageOnly: true }));
+          expect(await currentRelease(app.deploymentId)).toBe(promoted.releaseId);
+        });
+
+        test('a rollback to a release naming itself the MCP gateway is refused before the pointer moves', async () => {
+          const sys = makeSystem();
+          const app = await install(sys, 'plain-a');
+          const promoted = await sys.deployments.promote(app.deploymentId, { draftId: await finalized(sys, 'plain-a', APPS['plain-a'].compose) });
+          await waitForJob(sys.jobs, promoted.jobId);
+          await writeFile(join(dataRoot, 'deployments', app.deploymentId, 'releases', app.releaseId, 'compose-override.yml'), withHostname('Hola-MCP-Gateway'));
           await refusedConflict(() => sys.deployments.rollback(app.deploymentId, { targetReleaseId: app.releaseId, imageOnly: true }));
           expect(await currentRelease(app.deploymentId)).toBe(promoted.releaseId);
         });

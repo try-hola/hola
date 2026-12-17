@@ -86,10 +86,10 @@
           "open": true
         },
         {
-          "what": "ADR 0008 is Proposed and the Principle I constitution amendment is drafted, not applied",
+          "what": "ADR 0008 is Proposed and the Principle I constitution amendment is drafted, not applied. Closed: owner ratified 2026-12-17 (ADR 0008 Accepted; constitution 2.2.0 applied to .specify/memory/constitution.md in spec 002 slice 02). The real-host validation stays open below.",
           "removableBy": "Owner ratification of ADR 0008 and specs/012-app-isolation-grants/constitution-amendment.md",
           "since": "2026-12-15",
-          "open": true
+          "open": false
         },
         {
           "what": "Deferred hardening: path-scoped contract channel (hola#660); spec 002 MCP must use a declared attachment (hola#661)",
@@ -2667,10 +2667,16 @@
       ],
       "blockers": [
         {
-          "what": "ADR 0005 (release channels) is implemented but still Proposed, and ADR 0008 (app network isolation) awaits ratification; the docs note this but cannot resolve it.",
-          "removableBy": "Owner ratifies (or records why not) ADRs 0005 and 0008.",
+          "what": "ADR 0005 (release channels) is implemented but still Proposed; the docs note this but cannot resolve it.",
+          "removableBy": "Owner ratifies (or records why not) ADR 0005.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "ADR 0008 (app network isolation) awaits ratification; the docs note this but cannot resolve it. Closed: owner ratified 2026-12-17 (ADR 0008 Accepted, status note dated in the ADR).",
+          "removableBy": "Owner ratifies (or records why not) ADR 0008.",
+          "since": "2026-12-15",
+          "open": false
         },
         {
           "what": "Proposed Notion edits (tracker log entry, project status, backup and MCP wording) are not applied; only the queue row was edited.",

@@ -117,8 +117,11 @@ import {
   applyUpgradeGrants,
   captureGrantState,
   computeGrantDelta,
+  consentableMcpEndpoints,
   GRANT_STATE_FIELDS,
   LEGACY_APPS_DATA_GRANT,
+  MCP_ALL_GRANTS,
+  mcpGrantId,
   parsePromoteGrantRevert,
   planGrantRevert,
   sameGrantState,
@@ -195,6 +198,9 @@ import {
 } from '@hola/shared/contracts';
 import type { ContractDefinition, ProviderGrantKind } from '@hola/shared/contracts';
 import { acceptorBlocksPresent, buildContractRollup } from './contracts';
+import { declaredMcpEndpoints, sameMcpSnapshot } from './manifest-mcp';
+import { mcpTargetId, type TakenMcpTarget } from './mcp-identity';
+import { resolveMcpProvider, type McpAggregationService } from './mcp-aggregation';
 import { BackupBrokerStateStore, isPrepareExpired, prepareTimeoutMs, hookLockWaitMs, type BrokerParticipationRef } from './backup-broker-state';
 import { logsLastJobError } from './logs-job-error';
 import { parse as parseYaml } from 'yaml';
@@ -690,6 +696,8 @@ export interface PromoteRequest {
   declinedGrants?: string[];
   elevatedConsents?: string[];
   declinedElevated?: string[];
+  /** Endpoint ids (`mcp[].id`) to consent to, which also enables MCP aggregation (spec 002). */
+  mcpConsents?: string[];
   /** Who answered (recorded in the consent history). */
   principal?: string;
 }
@@ -782,6 +790,12 @@ export interface DeploymentService extends HealthCheckable {
   addGrants(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse>;
   /** Revoke one held grant (spec 012, FR-034); re-applies a running deployment. */
   revokeGrant(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse>;
+  /**
+   * Disable MCP aggregation for a deployment (spec 002): revoke `mcp:*`, which clears
+   * `mcpEnabled` and every endpoint consent (one `revoked` entry each). `GRANT_NOT_HELD`
+   * when MCP is not enabled. Records only; the detach is a scheduled reconcile pass.
+   */
+  disableMcp(deploymentId: string, principal?: string): Promise<DeploymentGrantChangeResponse>;
   /** The active release's carry-forward config (app env incl. secrets + system overrides), for an upgrade. */
   getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
   /** The active release's full config (typed appEnv rows, spec intact, + system
@@ -1058,6 +1072,9 @@ function toDetailResponse(d: EnhancedDeploymentDetail): GetDeploymentResponse {
     ...(d.restoredAt ? { restoredAt: d.restoredAt } : {}),
     // Append-only grant consent history (spec 012, FR-035).
     ...(d.grantHistory?.length ? { grantHistory: d.grantHistory } : {}),
+    // MCP aggregation consent (spec 002): names, numbers and ids only.
+    ...(d.mcpEnabled ? { mcpEnabled: true as const } : {}),
+    ...(d.mcpConsents?.length ? { mcpConsents: d.mcpConsents } : {}),
     // Private Tailscale ingress (spec 010): summary only, no exec on a detail read.
     ...(d.tailscaleIngress
       ? {
@@ -1259,6 +1276,11 @@ function mapActionToJobType(action: DeploymentAction): Job['type'] {
  * unanswered. `changedSinceRequest`: the delta was recomputed under the grant
  * lock (#669) after the record changed under the request, which the message says.
  */
+/** Answering an MCP endpoint on a promote enables MCP for the deployment, so the delta is computed as if it were. */
+function heldForPromote(deployment: EnhancedDeploymentDetail, request: PromoteRequest): EnhancedDeploymentDetail {
+  return (request.mcpConsents?.length ?? 0) > 0 && !deployment.mcpEnabled ? { ...deployment, mcpEnabled: true } : deployment;
+}
+
 function assertUpgradeAnswered(deploymentId: string, delta: GrantDelta, request: PromoteRequest, opts: { changedSinceRequest?: boolean } = {}): void {
   const changed = opts.changedSinceRequest ? ` The deployment's grants changed while this upgrade was being prepared; review them and answer again.` : '';
   const unknown = unknownAnswers(delta, request);
@@ -1311,6 +1333,92 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   private readonly grantLocks = new DeploymentLocks();
 
   constructor(protected jobService: JobService) {}
+
+  /** MCP provider switch and participation (spec 002); absent in a graph that wires none. */
+  protected mcpService?: McpAggregationService;
+
+  /**
+   * Ask for one reconcile pass over a deployment after an MCP change. The
+   * request never waits for it and never touches Docker (constitution III);
+   * the periodic pass is the backstop. Base: nothing to attach to.
+   */
+  protected scheduleMcpReconcile(deploymentId: string): void {
+    void deploymentId;
+  }
+
+  /** Every target id held on this host, with the pair it was derived from (D02-11). */
+  private takenMcpTargets(): TakenMcpTarget[] {
+    const out: TakenMcpTarget[] = [];
+    for (const d of this.deployments.values()) {
+      for (const c of d.mcpConsents ?? []) out.push({ targetId: c.targetId, deploymentId: d.id, endpointId: c.endpointId });
+    }
+    return out;
+  }
+
+  /**
+   * Refuse an MCP consent request before anything is staged or persisted.
+   * `MCP_LEGACY_ISOLATION` when the host runs `legacy` isolation (no per-app
+   * network to isolate a channel on); `GRANT_NOT_DECLARED` for an id the
+   * release does not declare (or declares without accepting `mcp@1`);
+   * `MCP_ENDPOINT_INVALID` for one finalize resolved `invalid`.
+   */
+  private assertMcpConsentable(
+    app: string,
+    declaration: { accepts?: string[]; mcp?: unknown; mcpResolution?: Record<string, import('@hola/shared').McpEndpointResolution> },
+    ids: readonly string[],
+  ): void {
+    if (ids.length === 0) return;
+    if (this.networkIsolationMode() === 'legacy') {
+      throw new ValidationError(
+        `MCP aggregation needs per-app network isolation, and this host runs HOLA_APP_NETWORK_ISOLATION=legacy. Switch to enforce to consent to MCP endpoints.`,
+        { code: 'MCP_LEGACY_ISOLATION' },
+      );
+    }
+    const declared = new Set(declaredMcpEndpoints({ accepts: declaration.accepts, mcp: declaration.mcp }).map((e) => e.id));
+    const undeclared = ids.filter((id) => !declared.has(id));
+    if (undeclared.length > 0) {
+      throw new ValidationError(
+        `'${app}' does not declare MCP endpoint ${undeclared.map((i) => `'${i}'`).join(', ')}; consent can only answer what the manifest asks for.`,
+        { code: 'GRANT_NOT_DECLARED', grants: undeclared.map(mcpGrantId) },
+      );
+    }
+    this.assertMcpAnswersValid(app, declaration, ids);
+  }
+
+  /** `MCP_ENDPOINT_INVALID` for an answered id the declaration declares but does not resolve `ok`. */
+  private assertMcpAnswersValid(app: string, declaration: Pick<TargetDeclaration, 'accepts' | 'mcp' | 'mcpResolution'>, ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    const declared = new Set(declaredMcpEndpoints({ accepts: declaration.accepts, mcp: declaration.mcp }).map((e) => e.id));
+    const consentable = new Set(consentableMcpEndpoints(declaration).map((c) => c.endpoint.id));
+    const invalid = [...new Set(ids)].filter((id) => declared.has(id) && !consentable.has(id));
+    if (invalid.length > 0) {
+      throw new ValidationError(
+        `MCP endpoint ${invalid.map((i) => `'${i}'`).join(', ')} of '${app}' cannot be consented to: it does not resolve against the release's compose. Fix the bundle or read its resolution on the draft.`,
+        { code: 'MCP_ENDPOINT_INVALID', endpoints: invalid },
+      );
+    }
+  }
+
+  /** The consent records for `ids` against one declaration: new consents get a host-unique, persisted target id. */
+  private buildMcpConsents(
+    deploymentId: string,
+    declaration: { accepts?: string[]; mcp?: unknown; mcpResolution?: Record<string, import('@hola/shared').McpEndpointResolution> },
+    ids: readonly string[],
+    prior: readonly import('@hola/shared').McpEndpointConsent[],
+    meta: { at: string; by?: string; releaseId: string },
+  ): import('@hola/shared').McpEndpointConsent[] {
+    const consentable = new Map(consentableMcpEndpoints(declaration).map((c) => [c.endpoint.id, c]));
+    const taken = this.takenMcpTargets();
+    const out: import('@hola/shared').McpEndpointConsent[] = [];
+    for (const id of ids) {
+      const c = consentable.get(id);
+      if (!c) continue;
+      const before = prior.find((p) => p.endpointId === id);
+      const targetId = before?.targetId ?? mcpTargetId(deploymentId, id, [...taken, ...out.map((o) => ({ targetId: o.targetId, deploymentId, endpointId: o.endpointId }))]);
+      out.push({ endpointId: id, releaseId: meta.releaseId, targetId, snapshot: c.snapshot, consentedAt: meta.at, ...(meta.by ? { consentedBy: meta.by } : {}) });
+    }
+    return out;
+  }
 
   abstract healthCheck(): Promise<ServiceHealth>;
   abstract getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
@@ -2196,6 +2304,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         releaseId,
       });
 
+      // MCP endpoint consent (spec 002, D02-3): validated up front like the
+      // grants above, so a refusal leaves nothing staged. Consenting to any
+      // endpoint is also what enables MCP aggregation for this install.
+      const mcpIds = [...new Set(request.mcpConsents ?? [])];
+      this.assertMcpConsentable(app, { accepts: artifacts?.manifest.accepts, mcp: artifacts?.manifest.mcp, mcpResolution: artifacts?.manifest.mcpResolution }, mcpIds);
+      const mcpConsents = this.buildMcpConsents(deploymentId, { accepts: artifacts?.manifest.accepts, mcp: artifacts?.manifest.mcp, mcpResolution: artifacts?.manifest.mcpResolution }, mcpIds, [], { at: now, by: installer, releaseId });
+
       // What this install actually holds: declared ∩ consented. Consent answers a
       // declaration, so it can never widen what the manifest asked for.
       const grantedContracts = resolveGrantedContracts(artifacts?.manifest.provides, request.grants);
@@ -2284,7 +2399,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         // Elevated container permissions consented to at install (spec 012),
         // and the append-only record of every consent decision made here.
         ...(grantedElevated.length ? { grantedElevated } : {}),
-        ...(grantedContracts.length || grantedElevated.length
+        ...(mcpConsents.length ? { mcpEnabled: true as const, mcpConsents } : {}),
+        ...(grantedContracts.length || grantedElevated.length || mcpConsents.length
           ? {
               grantHistory: [
                 ...grantedContracts.map((grant) => ({
@@ -2300,6 +2416,14 @@ abstract class InMemoryDeploymentService implements DeploymentService {
                   action: 'consented' as const,
                   grant: g.id,
                   kinds: [g.type],
+                  releaseId,
+                  ...(installer ? { principal: installer } : {}),
+                })),
+                ...mcpConsents.map((c) => ({
+                  at: now,
+                  action: 'consented' as const,
+                  grant: mcpGrantId(c.endpointId),
+                  kinds: [c.snapshot.authMode],
                   releaseId,
                   ...(installer ? { principal: installer } : {}),
                 })),
@@ -2430,10 +2554,28 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // Grant delta (spec 012, US3, #531): what this upgrade carries, adds and
     // drops. An added grant must be answered — consented or declined — before
     // anything is staged; nothing is silently gained or lost.
-    const target = { provides: artifacts?.manifest.provides, security: artifacts?.manifest.security, ingressService: artifacts?.manifest.ingressService ?? app };
+    const target: TargetDeclaration = {
+      provides: artifacts?.manifest.provides,
+      security: artifacts?.manifest.security,
+      ingressService: artifacts?.manifest.ingressService ?? app,
+      accepts: artifacts?.manifest.accepts,
+      mcp: artifacts?.manifest.mcp,
+      mcpResolution: artifacts?.manifest.mcpResolution,
+    };
+    // An MCP answer on a promote is refused up front on a legacy host (D02-3).
+    if ((request.mcpConsents ?? []).length > 0 && this.networkIsolationMode() === 'legacy') {
+      throw new ValidationError(
+        `MCP aggregation needs per-app network isolation, and this host runs HOLA_APP_NETWORK_ISOLATION=legacy. Switch to enforce to consent to MCP endpoints.`,
+        { code: 'MCP_LEGACY_ISOLATION' },
+      );
+    }
+    // Consenting to an endpoint the target declares but finalize judged invalid is refused as
+    // such (spec, Clarifications 2026-12-17: create, promote or grant → `MCP_ENDPOINT_INVALID`),
+    // not as an unknown answer; an id the target does not declare stays `GRANT_ANSWER_UNKNOWN`.
+    this.assertMcpAnswersValid(deployment.app, target, request.mcpConsents ?? []);
     // Checked here so the common case fails before anything is staged, and
     // again under the grant lock right before it is recorded (#669).
-    assertUpgradeAnswered(deploymentId, computeGrantDelta(deployment, target), request);
+    assertUpgradeAnswered(deploymentId, computeGrantDelta(heldForPromote(deployment, request), target), request);
 
     this.releases.set(releaseId, release);
 
@@ -2504,7 +2646,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // (a revoked grant the target needs is asked for again rather than
       // carried back); one that arrives while this runs waits and applies after.
       return this.grantLocks.runExclusive(deploymentId, async () => {
-        const grantDelta = computeGrantDelta(this.requireDeployment(deploymentId), target);
+        const grantDelta = computeGrantDelta(heldForPromote(this.requireDeployment(deploymentId), request), target);
         assertUpgradeAnswered(deploymentId, grantDelta, request, { changedSinceRequest: true });
 
         // What a deploy job that fails before `up` must put back (spec 014
@@ -2571,7 +2713,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // as added (answered) or removed (dropped and recorded).
     const hadLegacyElevated = deployment.legacyElevated !== undefined;
     delete deployment.legacyElevated;
-    if (!delta.carried.length && !delta.added.length && !delta.removed.length) {
+    if (!delta.carried.length && !delta.added.length && !delta.removed.length && !(answers.mcpConsents?.length)) {
       const mark = deployment.grantHistory?.length ?? 0;
       if (hadLegacyElevated) {
         this.deployments.set(deploymentId, deployment);
@@ -2579,7 +2721,16 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       }
       return mark;
     }
-    const applied = applyUpgradeGrants(deployment, target, delta, answers, { at: new Date().toISOString(), principal: answers.principal, releaseId });
+    const applied = applyUpgradeGrants(heldForPromote(deployment, answers), target, delta, answers, {
+      at: new Date().toISOString(),
+      principal: answers.principal,
+      releaseId,
+      allocateMcpTargetId: (endpointId) => mcpTargetId(deploymentId, endpointId, this.takenMcpTargets()),
+    });
+    if (applied.mcpEnabled) deployment.mcpEnabled = true;
+    else delete deployment.mcpEnabled;
+    if (applied.mcpConsents.length) deployment.mcpConsents = applied.mcpConsents;
+    else delete deployment.mcpConsents;
     if (applied.grantedContracts.length) {
       deployment.grantedContracts = applied.grantedContracts;
       deployment.grantedPrivileges = grantKindsFor(applied.grantedContracts, this.contractTable);
@@ -2627,8 +2778,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     const target = await this.readActiveDeclaration(deployment);
     const grants = [...new Set(request.grants ?? [])];
     const elevated = [...new Set(request.elevatedConsents ?? [])];
-    if (grants.length === 0 && elevated.length === 0) {
-      throw new ValidationError('Name at least one grant (grants) or elevated permission (elevatedConsents) to grant.', { code: 'GRANT_NOT_DECLARED' });
+    const mcpIds = [...new Set(request.mcpConsents ?? [])];
+    if (grants.length === 0 && elevated.length === 0 && mcpIds.length === 0) {
+      throw new ValidationError('Name at least one grant (grants), elevated permission (elevatedConsents) or MCP endpoint (mcpConsents) to grant.', { code: 'GRANT_NOT_DECLARED' });
     }
     if (!target) {
       throw new ValidationError(`Deployment ${deploymentId} has no readable active release; nothing can be granted.`, { code: 'GRANT_NOT_DECLARED' });
@@ -2645,6 +2797,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         { code: 'GRANT_NOT_DECLARED', grants: notDeclared },
       );
     }
+
+    this.assertMcpConsentable(deployment.app, target, mcpIds);
 
     const at = new Date().toISOString();
     const releaseId = deployment.currentReleaseId;
@@ -2685,9 +2839,47 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       }
     }
 
+    // MCP endpoints (spec 002, D02-3): an equal-snapshot consent already held is
+    // a no-op; a changed one is a fresh consent that keeps its target id.
+    let mcpChanged = false;
+    if (mcpIds.length) {
+      const heldMcp = deployment.mcpConsents ?? [];
+      const fresh = this.buildMcpConsents(deploymentId, target, mcpIds, heldMcp, { at, by: principal, releaseId: releaseId ?? '' });
+      const next = [...heldMcp];
+      for (const c of fresh) {
+        const i = next.findIndex((h) => h.endpointId === c.endpointId);
+        if (i >= 0 && sameMcpSnapshot(next[i]!.snapshot, c.snapshot)) continue;
+        if (i >= 0) next[i] = c;
+        else next.push(c);
+        history.push(entry('consented', mcpGrantId(c.endpointId), [c.snapshot.authMode]));
+        mcpChanged = true;
+      }
+      if (mcpChanged || !deployment.mcpEnabled) {
+        deployment.mcpEnabled = true;
+        deployment.mcpConsents = next;
+      }
+    }
+
     if (history.length === 0) return { deploymentId };
     deployment.grantHistory = [...(deployment.grantHistory ?? []), ...history];
-    return this.commitGrantChange(deployment);
+    // An MCP-only change re-attaches a channel, it never restarts the app.
+    if (history.every((h) => h.grant.startsWith('mcp:'))) return this.commitMcpGrantChange(deployment);
+    const committed = await this.commitGrantChange(deployment);
+    if (mcpChanged) this.scheduleMcpReconcile(deploymentId);
+    return committed;
+  }
+
+  /**
+   * Persist an MCP-only grant change and ask for one reconcile pass. It never
+   * queues a restart (the app's containers do not change) and never waits for
+   * Docker: the handler only records the decision (constitution III).
+   */
+  private async commitMcpGrantChange(deployment: EnhancedDeploymentDetail): Promise<DeploymentGrantChangeResponse> {
+    deployment.lastUpdated = new Date().toISOString();
+    this.deployments.set(deployment.id, deployment);
+    await this.persistDeployment(deployment);
+    this.scheduleMcpReconcile(deployment.id);
+    return { deploymentId: deployment.id };
   }
 
   /**
@@ -2701,6 +2893,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     await this.ensureLoaded();
     this.requireDeployment(deploymentId);
     return this.grantLocks.runExclusive(deploymentId, () => this.revokeGrantLocked(deploymentId, grantId, principal));
+  }
+
+  async disableMcp(deploymentId: string, principal?: string): Promise<DeploymentGrantChangeResponse> {
+    return this.revokeGrant(deploymentId, MCP_ALL_GRANTS, principal);
   }
 
   private async revokeGrantLocked(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse> {
@@ -2717,7 +2913,28 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     });
 
     let entry: GrantHistoryEntry | undefined;
-    if (grantId === LEGACY_APPS_DATA_GRANT) {
+    let mcpOnly = false;
+    const extraEntries: GrantHistoryEntry[] = [];
+    if (grantId === MCP_ALL_GRANTS) {
+      // Disable MCP aggregation: one `mcp:*` entry, then one `revoked` per consent.
+      if (deployment.mcpEnabled) {
+        entry = record();
+        for (const c of deployment.mcpConsents ?? []) extraEntries.push({ ...record([c.snapshot.authMode]), grant: mcpGrantId(c.endpointId) });
+        delete deployment.mcpEnabled;
+        delete deployment.mcpConsents;
+        mcpOnly = true;
+      }
+    } else if (grantId.startsWith('mcp:')) {
+      const endpointId = grantId.slice('mcp:'.length);
+      const held = deployment.mcpConsents?.find((c) => c.endpointId === endpointId);
+      if (held) {
+        entry = record([held.snapshot.authMode]);
+        const remaining = (deployment.mcpConsents ?? []).filter((c) => c !== held);
+        if (remaining.length) deployment.mcpConsents = remaining;
+        else delete deployment.mcpConsents;
+        mcpOnly = true;
+      }
+    } else if (grantId === LEGACY_APPS_DATA_GRANT) {
       if (deployment.legacyGrantedPrivileges?.length) {
         entry = record(deployment.legacyGrantedPrivileges);
         delete deployment.legacyGrantedPrivileges;
@@ -2756,8 +2973,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       notHeld.code = 'GRANT_NOT_HELD';
       throw notHeld;
     }
-    deployment.grantHistory = [...(deployment.grantHistory ?? []), entry];
-    return this.commitGrantChange(deployment);
+    deployment.grantHistory = [...(deployment.grantHistory ?? []), entry, ...extraEntries];
+    return mcpOnly ? this.commitMcpGrantChange(deployment) : this.commitGrantChange(deployment);
   }
 
   /** Persist a grant change and, for a running deployment, queue the restart that re-applies it. */
@@ -2909,7 +3126,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         contracts: await this.readDeploymentContracts(deployment),
       });
     }
-    return { items: buildContractRollup(entries, await this.brokerActivity()) };
+    return { items: buildContractRollup(entries, await this.brokerActivity(), this.mcpService?.providerStatus()) };
   }
 
   /**
@@ -3198,6 +3415,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       }
     }
 
+    this.mcpService?.forget(deploymentId);
     try {
       await this.removeStorage(deploymentId);
     } catch (error) {
@@ -3262,6 +3480,39 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       this.logger.error('Failed to execute deployment action', error as Error, { deploymentId, action });
       throw error;
     }
+  }
+
+  /**
+   * Drop the MCP consents the rolled-back-to release does not match (D02-4). Runs under the
+   * grant lock inside rollback's lifecycle lock, after the pointer moved, and only records
+   * (no Docker): the attachments follow from the job's post-`up` reconcile and the read-time
+   * intersection. A rollback only removes; re-enabling is a fresh consent. An unreadable
+   * target declares nothing to compare against, so the records are left for the read-time
+   * intersection (which opens nothing for it) rather than guessed at.
+   */
+  private async pruneMcpConsentsAfterRollback(deploymentId: string, targetReleaseId: string): Promise<void> {
+    await this.grantLocks.runExclusive(deploymentId, async () => {
+      const deployment = this.requireDeployment(deploymentId);
+      if (!deployment.mcpConsents?.length) return;
+      const target = await this.readActiveDeclaration(deployment).catch(() => undefined);
+      if (!target) return;
+      const live = new Map(consentableMcpEndpoints(target).map((c) => [c.endpoint.id, c.snapshot]));
+      const kept = deployment.mcpConsents.filter((c) => {
+        const now = live.get(c.endpointId);
+        return now !== undefined && sameMcpSnapshot(now, c.snapshot);
+      });
+      if (kept.length === deployment.mcpConsents.length) return;
+      const at = new Date().toISOString();
+      const dropped = deployment.mcpConsents.filter((c) => !kept.includes(c));
+      deployment.grantHistory = [
+        ...(deployment.grantHistory ?? []),
+        ...dropped.map((c): GrantHistoryEntry => ({ at, action: 'dropped', grant: mcpGrantId(c.endpointId), kinds: [c.snapshot.authMode], releaseId: targetReleaseId })),
+      ];
+      if (kept.length) deployment.mcpConsents = kept;
+      else delete deployment.mcpConsents;
+      this.deployments.set(deploymentId, deployment);
+      await this.persistDeployment(deployment);
+    });
   }
 
   async rollback(deploymentId: string, request: RollbackRequest): Promise<RollbackResponse> {
@@ -3362,6 +3613,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       await this.promoteRelease(deploymentId, targetReleaseId);
       // The selection follows the release rolled back TO (#711), as on promote.
       const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, targetReleaseId);
+      // MCP consent never survives a rollback it does not match (D02-4): a consent whose
+      // endpoint the target does not declare with an equal snapshot is dropped; none is added.
+      await this.pruneMcpConsentsAfterRollback(deploymentId, targetReleaseId);
 
       // The record now reports the release rolled back TO (#585), synced at the
       // same point `promote` syncs it — see `syncReleaseDisplayFields` for why
@@ -3497,10 +3751,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Optional; drives the opt-in private Tailscale ingress companion (spec 010).
     // Defaults to the real exec-driven implementation over this docker service.
     tailscaleIngress?: TailscaleIngressService,
+    // Optional; the MCP provider switch and participation (spec 002). Absent ⇒
+    // no participation is computed and no observation is kept.
+    mcp?: McpAggregationService,
   ) {
     super(jobService);
+    this.mcpService = mcp;
     this.tailscale = tailscaleIngress ?? new RealTailscaleIngressService(dockerService);
-    this.platformAttachments = new PlatformAttachmentReconciler(dockerService, platformContainers());
+    this.platformAttachments = new PlatformAttachmentReconciler(dockerService, platformContainers(), (id, observation) => {
+      if (observation) this.mcpService?.observe(id, observation);
+      else this.mcpService?.forget(id);
+    });
     // Perform real Compose lifecycle work when a deployment job runs.
     this.jobService.setExecutor(ctx => this.runLifecycleJob(ctx));
     this.brokerState = new BackupBrokerStateStore(storageService);
@@ -3595,6 +3856,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         authMode: deployment.metadata?.auth?.mode,
         ssoEnabled: process.env.HOLA_AUTH_MODE === 'authentik',
         identityPublicUrlSet: Boolean(process.env.HOLA_AUTHENTIK_PUBLIC_URL?.trim()),
+        mcpServices: await this.consentedMcpServices(deployment),
       },
       platformContainers(),
     );
@@ -3604,14 +3866,100 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return { deploymentId, projectName, network, attachments, foreignRoutingNames };
   }
 
-  /** Attach (or detach) platform services for one deployment after its containers are up. Never throws. */
-  private async reconcilePlatformAttachments(
+  /**
+   * The services whose MCP consent still stands: provider on, `enforce`, the
+   * deployment's MCP enabled, and each consent's snapshot equal to what the
+   * ACTIVE release resolves today (read-time intersection, D02-4) — a consent
+   * for a release that dropped or changed the endpoint opens nothing. An
+   * unreadable manifest yields none (fail closed). `legacy` never gets here.
+   */
+  private async consentedMcpServices(deployment: EnhancedDeploymentDetail): Promise<string[]> {
+    if (this.isolation.mode !== 'enforce' || !deployment.mcpEnabled || !deployment.mcpConsents?.length) return [];
+    const provider = this.mcpService ? this.mcpService.providerStatus().state === 'enabled' : resolveMcpProvider().enabled;
+    if (!provider) return [];
+    const manifest = await this.readActiveManifest(deployment).catch(() => undefined);
+    if (!manifest) return [];
+    const live = new Map(consentableMcpEndpoints(manifest).map((c) => [c.endpoint.id, c.snapshot]));
+    const services = new Set<string>();
+    for (const c of deployment.mcpConsents) {
+      const now = live.get(c.endpointId);
+      if (now && sameMcpSnapshot(now, c.snapshot)) services.add(c.snapshot.service);
+    }
+    return [...services];
+  }
+
+  private readonly mcpReconciles = new Map<string, Promise<void>>();
+  /** Deployments whose record changed again while their scheduled pass was already queued or running. */
+  private readonly mcpReconcileAgain = new Set<string>();
+
+  /**
+   * One non-awaited reconcile pass after an MCP change; the 60 s pass is the backstop.
+   * A change that arrives while a pass is queued or running may postdate what that
+   * pass read, so it is never dropped: the pass runs once more after it. Otherwise a
+   * revoke landing mid-pass left the gateway attached until the periodic pass (which
+   * an operator can turn off), against the spec's "confirmed within 10 s".
+   */
+  protected override scheduleMcpReconcile(deploymentId: string): void {
+    if (this.mcpReconciles.has(deploymentId)) {
+      this.mcpReconcileAgain.add(deploymentId);
+      return;
+    }
+    const run = (async () => {
+      try {
+        do {
+          this.mcpReconcileAgain.delete(deploymentId);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          await this.reconcilePlatformAttachments(deploymentId);
+        } while (this.mcpReconcileAgain.has(deploymentId));
+      } finally {
+        // Synchronously after the last check, so no request can slip between them.
+        this.mcpReconciles.delete(deploymentId);
+      }
+    })();
+    this.mcpReconciles.set(deploymentId, run);
+  }
+
+  /** Resolves when every scheduled MCP reconcile pass has finished (tests and shutdown). */
+  async settleMcpReconciles(): Promise<void> {
+    while (this.mcpReconciles.size > 0) await Promise.all([...this.mcpReconciles.values()]);
+  }
+
+  /** The last attachment pass per deployment; the next one waits for it (see `reconcilePlatformAttachments`). */
+  private readonly attachmentPasses = new Map<string, Promise<void>>();
+
+  /**
+   * Attach (or detach) platform services for one deployment after its containers are up. Never throws.
+   * Passes for one deployment run one at a time: each reads the record when it starts, so a pass
+   * started after a grant change (the scheduled MCP pass) cannot be overtaken by an older one (a
+   * lifecycle job's) that read the record before it and re-attaches what was just withdrawn.
+   */
+  private reconcilePlatformAttachments(
+    deploymentId: string,
+    jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    const previous = this.attachmentPasses.get(deploymentId) ?? Promise.resolve();
+    const pass = previous.then(() => this.reconcilePlatformAttachmentsNow(deploymentId, jobLog));
+    this.attachmentPasses.set(deploymentId, pass);
+    void pass.finally(() => {
+      if (this.attachmentPasses.get(deploymentId) === pass) this.attachmentPasses.delete(deploymentId);
+    });
+    return pass;
+  }
+
+  private async reconcilePlatformAttachmentsNow(
     deploymentId: string,
     jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<void> {
     try {
       const target = await this.platformTarget(deploymentId);
-      if (!target) return;
+      if (!target) {
+        // A stopped app has no network: its consented endpoints are not running.
+        const stopped = this.deployments.get(deploymentId);
+        if (stopped?.status === 'stopped' && stopped.mcpConsents?.length) {
+          this.mcpService?.observe(deploymentId, { services: Object.fromEntries(stopped.mcpConsents.map((c) => [c.snapshot.service, 'not-running' as const])) });
+        } else this.mcpService?.forget(deploymentId);
+        return;
+      }
       const r = await this.platformAttachments.reconcileDeployment(target);
       if (r.refused) {
         const message = `Refused to attach platform services to ${target.network}: ${r.refused}. The app is not routed until this is resolved.`;
@@ -4558,9 +4906,30 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       };
     }
 
+    // `mcp@1` (spec 002): the declared endpoints, their finalize-time resolution
+    // and each one's participation, only for a release that accepts it.
+    let mcp: DeploymentContracts['mcp'];
+    const endpoints = declaredMcpEndpoints({ accepts, mcp: manifest.mcp });
+    if (endpoints.length > 0) {
+      const resolution = manifest.mcpResolution ?? {};
+      mcp = {
+        endpoints,
+        resolution,
+        participation:
+          this.mcpService?.participation({
+            deploymentId: deployment.id,
+            endpoints,
+            resolution,
+            mcpEnabled: deployment.mcpEnabled === true,
+            consents: deployment.mcpConsents ?? [],
+          }) ?? [],
+      };
+    }
+
     return {
       ...(manifest.provides ? { provides: manifest.provides } : {}),
       ...(accepts ? { accepts } : {}),
+      ...(mcp ? { mcp } : {}),
       ...(hooks?.length ? { hooks } : {}),
       ...(granted.length ? { granted } : {}),
       ...(legacyGranted.length ? { legacyGranted } : {}),
@@ -4573,7 +4942,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   protected override async readActiveDeclaration(deployment: EnhancedDeploymentDetail): Promise<TargetDeclaration | undefined> {
     const manifest = await this.readActiveManifest(deployment);
     if (!manifest) return undefined;
-    return { provides: manifest.provides, security: manifest.security, ingressService: manifest.ingressService ?? deployment.app };
+    return {
+      provides: manifest.provides,
+      security: manifest.security,
+      ingressService: manifest.ingressService ?? deployment.app,
+      accepts: manifest.accepts,
+      mcp: manifest.mcp,
+      mcpResolution: manifest.mcpResolution,
+    };
   }
 
   /**

@@ -93,6 +93,11 @@ export const PLATFORM_HOLA_ALIASES: readonly string[] = [
   // A provider app named either would intercept the channel (#622 ordering).
   'hola-contracts',
   'hola-api',
+  // MCP aggregation (spec 002): the gateway Hola joins to enabled apps' default
+  // networks and its auth adapter. Reserved by name so the reconciler's runtime
+  // refusal set names them explicitly, beyond the `hola-` prefix (D02-8).
+  'hola-mcp-gateway',
+  'hola-mcp-auth',
 ];
 /**
  * Generic platform service names that are ALSO aliases on `hola` (`server`,

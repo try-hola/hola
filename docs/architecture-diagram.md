@@ -6,7 +6,7 @@ component that document names, and the legend gives the exact term. A test
 (`packages/release/src/__tests__/launch-diagram.test.ts`) fails if a box has no legend row or
 a legend term is missing from ARCHITECTURE.md.
 
-It shows the code on `main`. App network isolation is ADR 0008, still **Proposed**; private
+It shows the code on `main`. App network isolation is ADR 0008, **Accepted** 2026-12-17 (its real-host validation is outstanding); private
 Tailscale ingress is **experimental** and not shown as a way in.
 
 ```mermaid

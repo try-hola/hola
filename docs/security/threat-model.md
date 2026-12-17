@@ -43,7 +43,7 @@ findings, and whether they still hold, are in [september-findings.md](september-
 | Non-admin user → app secrets | Secret disclosure to read-only users (F03) | Secret values are withheld from non-admin principals | `packages/server/src/__tests__/auth/secret-read-authorization.test.ts` |
 | App Compose → orchestrator | Reading platform credentials through Compose interpolation (F01) | Every app-directed `docker compose` call gets an allowlisted environment | `packages/server/src/__tests__/docker/compose-env.test.ts` |
 | App Compose → host | Host mounts, privileged mode, host networking (F02) | Compose policy runs on the rendered configuration. `privileged` and other elevated settings are declared grants that need operator consent | `packages/server/src/__tests__/validation/compose-policy-f02.test.ts`; `packages/server/src/services/core/elevated-grants.ts` |
-| App → other apps | Lateral movement over a shared network | Each app gets its own network; the reverse proxy is the only shared member (`HOLA_APP_NETWORK_ISOLATION=enforce` by default, `legacy` to roll back) | [ADR 0008](../adr/0008-app-network-isolation.md) (Proposed, awaiting ratification); `packages/server/src/services/core/platform-attachments.ts` |
+| App → other apps | Lateral movement over a shared network | Each app gets its own network; the reverse proxy is the only shared member (`HOLA_APP_NETWORK_ISOLATION=enforce` by default, `legacy` to roll back) | [ADR 0008](../adr/0008-app-network-isolation.md) (Accepted 2026-12-17); `packages/server/src/services/core/platform-attachments.ts` |
 | App → another app's data | Cross-app data access (F06) | Only through capability contracts (`auth@1`, `backup@1`, `restore@1`, `push@1`, `container-logs@1`) with operator consent | [ADR 0004](../adr/0004-capability-contracts.md); `packages/server/src/__tests__/deployments/legacy-apps-data-grant.test.ts` |
 | Log collector → Docker | Leaking host paths and environment through the Docker API (F08) | A read-only Docker proxy with an allowlist of fields | `packages/server/src/__tests__/lib/docker-proxy.test.ts` |
 | Catalog → server | Tampered or substituted bundle (F05) | Registry allowlist per source. Signature verdict `verified`, `unsigned` or `unverifiable`. `HOLA_SIGNATURE_POLICY=required` blocks anything not verified. The default `optional` only warns | `packages/server/src/__tests__/bundles/signature-verification.test.ts`; [OPERATIONS.md](../OPERATIONS.md#bundle-signature-verification) |
@@ -63,8 +63,9 @@ findings, and whether they still hold, are in [september-findings.md](september-
    mitigated by origin checks.
 5. **Shared credentials.** The Traefik dashboard password and the admin API key are single,
    shared credentials. They are not per-person identities.
-6. **Network isolation is not ratified.** ADR 0008 is still Proposed, and its Docker-backed
-   and real-host validation is outstanding.
+6. **Network isolation has not been validated on a real host.** ADR 0008 was ratified on
+   2026-12-17; its Docker-backed tests have run on a developer host, and a real-host run
+   is outstanding.
 7. **Tailscale ingress is experimental.** It has not been verified on a real tailnet
    ([TAILSCALE_INGRESS.md](../TAILSCALE_INGRESS.md), [ADR 0007](../adr/0007-private-tailscale-ingress.md)).
 8. **Real-host verification is missing for this candidate.** Every control above is backed

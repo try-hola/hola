@@ -13,11 +13,17 @@ contains it.
 
 ### Added
 
+- **MCP aggregation groundwork** (spec 002, slice 02; MCP aggregation is **not shipped**): the
+  `mcp@1` contract, a plural `mcp` block in the manifest, per-endpoint operator consent through
+  the existing grant machinery (`mcp:<endpoint id>`, `mcp:*`), the `mcp` platform attachment
+  row, and the reserved names `hola-mcp-gateway` and `hola-mcp-auth`. There is no gateway, route
+  or listener yet, so nothing is exposed and no app behaves differently. ADR 0008 (including its
+  MCP row), constitution 2.2.0 and ADR 0004 §14 were accepted on 2026-12-17.
 - **Release evidence and qualification** (spec 011): the readiness ledger
   ([LEDGER.md](docs/release/LEDGER.md)), baseline, governance checks and qualification
   tooling in `packages/release`.
 - **App isolation and consented grants** (spec 012): a network per app, with the reverse
-  proxy as the only shared member (`HOLA_APP_NETWORK_ISOLATION`, ADR 0008 still Proposed);
+  proxy as the only shared member (`HOLA_APP_NETWORK_ISOLATION`, ADR 0008, accepted 2026-12-17);
   `privileged` declared as an elevated grant that needs operator consent; opaque, revocable
   browser sessions with login throttling.
 - **Signed artifacts** (spec 013): `SHA256SUMS` signed with keyless Sigstore;

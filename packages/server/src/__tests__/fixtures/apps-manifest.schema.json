@@ -466,6 +466,15 @@
         }
       }
     },
+    "mcp": {
+      "description": "Internal MCP endpoints this app offers to the platform's aggregate endpoint (mcp@1). Requires \"mcp@1\" in accepts[] and a minHolaVersion floor. Declaring exposes nothing: the operator enables MCP per deployment and consents per endpoint. A singular object is not accepted; the block is an array.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/mcpEndpoint"
+      }
+    },
     "push": {
       "type": "array",
       "minItems": 1,
@@ -521,6 +530,37 @@
           "postHook": {
             "$ref": "#/$defs/backupHook",
             "description": "Run in one of the app's own services after the push — a reindex/reconnect, for apps that would otherwise need a `quiesce: stop` bounce. Same exec-form shape as a backup hook, and subject to the same ~60s budget."
+          }
+        }
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Optional Docker Compose profiles this app offers (try-hola/hola#162): each gates one or more compose services carrying `profiles: [<key>]`, which do not start unless the profile is enabled. The install wizard shows one checkbox per profile (`hola install <app> --profile <key>` on the CLI); with no explicit choice the profiles marked `default` are enabled. The choice is made at install and kept for the life of the deployment. Mirrors the server's coerceManifestProfiles, which drops anything this schema rejects.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key"],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+            "description": "The Compose profile name (the activation token passed in COMPOSE_PROFILES). Must be a profile named by at least one service in compose.yaml, and unique within this list."
+          },
+          "label": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Checkbox label in the install wizard. The server falls back to `key` when it is absent."
+          },
+          "description": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Help text under the checkbox: what the profile adds and what it costs (image size, memory)."
+          },
+          "default": {
+            "type": "boolean",
+            "description": "true pre-selects the profile in the wizard and enables it for an install that does not choose (a plain CLI install). Only `true` is honoured; omit it for an opt-in profile."
           }
         }
       }
@@ -584,6 +624,7 @@
         "auth@1",
         "backup@1",
         "container-logs@1",
+        "mcp@1",
         "push@1",
         "restore@1"
       ]
@@ -594,6 +635,7 @@
       "enum": [
         "auth@1",
         "backup@1",
+        "mcp@1",
         "push@1",
         "restore@1"
       ]
@@ -606,6 +648,100 @@
         "container-logs@1",
         "restore@1"
       ]
+    },
+    "mcpEndpoint": {
+      "type": "object",
+      "description": "One internal MCP endpoint: the compose service, port and path the platform's gateway reaches over the app's own network. No URL, host, network, alias, header or policy key exists; every one is rejected.",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "transport",
+        "service",
+        "port",
+        "path",
+        "auth"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]{1,16}$",
+          "description": "Stable identifier, unique within this app's mcp block."
+        },
+        "transport": {
+          "const": "streamable-http"
+        },
+        "service": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$",
+          "description": "A compose service of this app (single replica, on the default network)."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^/$|^(?:/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}|\\{[a-z][a-z0-9]{0,15}\\}))+/?$",
+          "description": "Canonical absolute path. A segment may be a `{name}` placeholder bound by `params`; nothing else (no query, fragment, scheme, host, escape or traversal) can be written."
+        },
+        "params": {
+          "type": "object",
+          "maxProperties": 2,
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z][a-z0-9]{0,15}$": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "env"
+              ],
+              "properties": {
+                "env": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+                  "description": "A non-secret defaultEnv key whose install-time value fills the placeholder."
+                }
+              }
+            }
+          }
+        },
+        "auth": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode"
+              ],
+              "properties": {
+                "mode": {
+                  "const": "none"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode",
+                "secretEnv"
+              ],
+              "properties": {
+                "mode": {
+                  "const": "bearer"
+                },
+                "secretEnv": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+                  "description": "An isSecret defaultEnv key holding the bearer credential. Only its name is ever recorded."
+                }
+              }
+            }
+          ]
+        }
+      }
     },
     "backupHook": {
       "type": "object",

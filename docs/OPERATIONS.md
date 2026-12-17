@@ -524,6 +524,16 @@ OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
   `name:`, or a `network_mode` other than `none` or `service:<sibling>` (a bare
   network name — `hola`, `hola-identity`, another app's `app-<id>`, `bridge` —
   would join that network directly).
+- **MCP gateway settings (groundwork; MCP aggregation is not shipped).** Two server settings
+  exist for the unshipped MCP gateway (spec 002); no gateway is built, so neither changes what
+  an app can do today. `HOLA_MCP_ENABLED` (`true` to switch the provider on; unset, empty or
+  `false` is off; any other value is off, with a warning) and `HOLA_MCP_GATEWAY_CONTAINER`
+  (the gateway container's name; default `hola-mcp-gateway`). The names `hola-mcp-gateway`
+  and `hola-mcp-auth` are reserved: a compose that answers to either, in any case or with a
+  trailing dot, is refused like any other platform name. Under `HOLA_APP_NETWORK_ISOLATION=legacy`
+  MCP cannot be enabled. An operator can record consent per MCP endpoint on a deployment
+  (`mcp:<endpoint id>`, or `mcp:*` to switch it all off), but nothing is exposed: there is no
+  gateway, route or listener yet.
 
 ### The Traefik dashboard requires a credential
 

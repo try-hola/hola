@@ -80,7 +80,7 @@
       "id": "HC-006",
       "statement": "By default each app runs on its own Docker network and no app container joins the platform network (`HOLA_APP_NETWORK_ISOLATION=enforce`).",
       "kind": "capability",
-      "qualifier": "on `main`, not in any release tag yet; ADR 0008 is Proposed and its real-host validation is outstanding",
+      "qualifier": "on `main`, not in any release tag yet; ADR 0008 is accepted (2026-12-17) and its real-host validation is outstanding",
       "sources": [
         {
           "path": "docs/ARCHITECTURE.md",
