@@ -8,7 +8,7 @@ updates:
   # JS/TS dependencies across the Bun workspace. The root bun.lock covers every
   # packages/* workspace, so a single "/" entry updates them all. The ecosystem is
   # "bun": Dependabot's npm ecosystem refuses a repository whose only lockfile is
-  # bun.lock ("Bun is misconfigured"), so it never updated anything here.
+  # bun.lock ("Bun is misconfigured") and aborts every run.
   - package-ecosystem: "bun"
     directory: "/"
     schedule:
