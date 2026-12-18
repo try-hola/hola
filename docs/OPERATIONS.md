@@ -534,6 +534,20 @@ OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
   MCP cannot be enabled. An operator can record consent per MCP endpoint on a deployment
   (`mcp:<endpoint id>`, or `mcp:*` to switch it all off), but nothing is exposed: there is no
   gateway, route or listener yet.
+- **MCP gateway tuning settings (the gateway service exists in the codebase; MCP aggregation is
+  not shipped).** These five settings are read when the MCP gateway is built, and the stock
+  stack does not build it, so none of them changes anything on an install today. A value that
+  is invalid is reported by name in the MCP status and never echoed back.
+  - `HOLA_MCP_DOMAIN`: the host name of the MCP route. Unset or empty: no route is written.
+    The name is reserved, so no deployed app can take it.
+  - `HOLA_MCP_EXPOSURE`: `private` (default) limits the route to `HOLA_MCP_PRIVATE_SOURCES`;
+    `public` removes that limit; any other value withholds the route. Tailscale exposure of
+    the MCP route is not supported.
+  - `HOLA_MCP_PRIVATE_SOURCES`: comma-separated CIDR ranges allowed to reach a `private`
+    route. Default: loopback, RFC 1918 and the IPv6 local ranges.
+  - `HOLA_MCP_RATE_LIMIT_PER_MINUTE`: requests per minute per route, 1 to 6000, default 600.
+  - `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS`: how long a silent upstream response is held,
+    10 to 3600, default 120.
 
 ### The Traefik dashboard requires a credential
 

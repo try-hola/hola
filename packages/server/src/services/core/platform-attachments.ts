@@ -303,6 +303,27 @@ export class PlatformAttachmentReconciler {
     return undefined;
   }
 
+  /**
+   * The refusal (FR-014, FR-060) for `members` on this target's network, or undefined. The MCP
+   * gateway's target builder calls it with the members it already read, so a target on a refused
+   * network is never rendered. Throws when the names cannot be judged.
+   */
+  async refusalFor(target: ReconcileTarget, members: readonly NetworkEndpoint[]): Promise<string | undefined> {
+    if (isPlatformNetwork(target.network)) return `'${target.network}' is a platform network, not this app's own`;
+    return this.refusalReason(target, members);
+  }
+
+  private gatewayPresent: boolean | undefined;
+
+  /** Log the gateway container appearing or disappearing once per change, not once per pass. */
+  private noteGatewayPresence(container: string, present: boolean): void {
+    if (this.gatewayPresent === present) return;
+    const was = this.gatewayPresent;
+    this.gatewayPresent = present;
+    if (!present) this.logger.warn(`The MCP gateway container '${container}' does not exist on this host; MCP endpoints are not served until it does`);
+    else if (was === false) this.logger.info(`The MCP gateway container '${container}' is back`);
+  }
+
   /** Make Docker match one deployment's desired attachments. Never throws. */
   async reconcileDeployment(target: ReconcileTarget): Promise<ReconcileResult> {
     const result: ReconcileResult = { connected: [], disconnected: [], errors: [] };
@@ -363,11 +384,20 @@ export class PlatformAttachmentReconciler {
         result.errors.push(`could not inspect ${container}: ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
-      if (asksForMcp && container === this.containers.mcp && result.mcp) result.mcp.gatewayPresent = current !== null;
+      if (asksForMcp && container === this.containers.mcp && result.mcp) {
+        result.mcp.gatewayPresent = current !== null;
+        if (current !== null) this.noteGatewayPresence(container, true);
+      }
       const want = desired.find((a) => a.container === container);
       const attached = current?.includes(target.network) ?? false;
       if (want && !attached) {
         if (current === null) {
+          // An absent MCP gateway is a reported state (provider status, participation), not an error
+          // on every pass: the row is skipped and the change is logged once (FR-037, D03-13).
+          if (want.reason === 'mcp') {
+            this.noteGatewayPresence(container, false);
+            continue;
+          }
           result.errors.push(`platform container '${container}' does not exist; cannot attach it to ${target.network} (${want.reason})`);
           continue;
         }
@@ -410,15 +440,13 @@ export class PlatformAttachmentReconciler {
   }
 
   /**
-   * Reconcile every deployment, then detach platform containers from app
-   * networks no target claims (an uninstalled app's network). Serialized: a
-   * pass already running is awaited rather than doubled.
+   * Detach platform containers from app networks no deployment claims (an uninstalled app's
+   * network). Serialized with other whole passes: one already running is awaited, not doubled.
+   * The caller computes `claimed` AFTER the per-deployment passes have run, so a claim is never
+   * judged from a target read before a grant change.
    */
-  async reconcileAll(targets: ReconcileTarget[]): Promise<Map<string, ReconcileResult>> {
-    const results = new Map<string, ReconcileResult>();
+  async detachUnclaimed(claimed: ReadonlySet<string>): Promise<void> {
     const run = async () => {
-      for (const t of targets) results.set(t.deploymentId, await this.reconcileDeployment(t));
-      const claimed = new Set(targets.map((t) => t.network));
       for (const container of this.managed()) {
         let current: string[] | null;
         try {
@@ -436,6 +464,23 @@ export class PlatformAttachmentReconciler {
       this.running = undefined;
     });
     await this.running;
+  }
+
+  /**
+   * Reconcile every target, then detach what no target claims. Kept for callers that already hold
+   * their targets (the Docker integration suites); the deployment service runs each deployment's own
+   * chained pass and then `detachUnclaimed` instead, so a target is computed when its pass starts.
+   */
+  async reconcileAll(targets: ReconcileTarget[]): Promise<Map<string, ReconcileResult>> {
+    const results = new Map<string, ReconcileResult>();
+    while (this.running) await this.running;
+    this.running = (async () => {
+      for (const t of targets) results.set(t.deploymentId, await this.reconcileDeployment(t));
+    })().finally(() => {
+      this.running = undefined;
+    });
+    await this.running;
+    await this.detachUnclaimed(new Set(targets.map((t) => t.network)));
     for (const [deploymentId, r] of results) {
       if (r.refused) this.logger.warn('Refused to attach platform services to an app network', { deploymentId, reason: r.refused });
       if (r.errors.length) this.logger.warn('Platform attachment problems', { deploymentId, errors: r.errors });
@@ -443,13 +488,18 @@ export class PlatformAttachmentReconciler {
     return results;
   }
 
-  /** Re-run `reconcileAll` every `intervalMs` (heals a recreated Traefik, SC-004). */
-  start(intervalMs: number, targets: () => Promise<ReconcileTarget[]>): void {
+  /** Run `pass` every `intervalMs` (heals a recreated Traefik, SC-004); a pass still running is not doubled. */
+  start(intervalMs: number, pass: () => Promise<void>): void {
     if (this.timer || intervalMs <= 0) return;
+    let inFlight = false;
     this.timer = setInterval(() => {
-      targets()
-        .then((t) => this.reconcileAll(t))
-        .catch((err) => this.logger.warn('Periodic platform attachment reconcile failed', { error: err instanceof Error ? err.message : String(err) }));
+      if (inFlight) return;
+      inFlight = true;
+      pass()
+        .catch((err) => this.logger.warn('Periodic platform attachment reconcile failed', { error: err instanceof Error ? err.message : String(err) }))
+        .finally(() => {
+          inFlight = false;
+        });
     }, intervalMs);
     (this.timer as { unref?: () => void }).unref?.();
   }

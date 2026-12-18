@@ -87,3 +87,23 @@ updates:
       default-days: 7
     commit-message:
       prefix: "chore(tailscale)"
+
+  # The agentgateway image of the MCP gateway (spec 002). The server's own copy of
+  # the reference is a never-built pin file imported as text (it validates every
+  # candidate configuration with this exact image); the Compose `mcp-gateway`
+  # service repeats the reference and a hermetic test fails when the two differ.
+  # Its own entry, label and prefix, never grouped with other images: a new
+  # release can change the configuration keys Hola renders. Check a bump against
+  # the real-gateway suite before merging; CI does not run it.
+  - package-ecosystem: "docker"
+    directory: "/packages/server/platform-images/agentgateway"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "agentgateway-gateway"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(mcp-gateway)"

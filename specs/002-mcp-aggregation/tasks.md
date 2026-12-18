@@ -13,6 +13,7 @@ description: "Task list for slice 02 (MCP Gateway 02): contract, schema, consent
 **Scope**: slice 02 only. Slices 03–07 (gateway container, renderer, auth adapter, tokens, operator
 UI, catalog pilot, qualification) are out of scope and get no tasks here. Slice 02 starts no
 data-plane listener, adds no route, and publishes nothing; no bundle declares `mcp` in this slice.
+Slices 03 and 04, and their shared foundation, are tracked in [tasks-slice03.md](./tasks-slice03.md) (T100–T175) and [tasks-slice04.md](./tasks-slice04.md) (T200–T251, joint T300–T312).
 
 **Tests**: required. The spec's Test Requirements and the slice 02 exit gates (M02; SC-012 (a)/(d)/(e)
 with a stand-in gateway; SC-016; FR-001–004, FR-032, FR-040, FR-044, FR-046, FR-048, FR-054) demand

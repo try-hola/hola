@@ -36,26 +36,55 @@ export interface TakenMcpTarget {
   endpointId: string;
 }
 
-/** Lengths tried in order: 10, then 12 on a host-wide collision with a different pair. */
+/** Lengths tried in order for each digest: 10, then 12 on a host-wide collision. */
 const TARGET_ID_LENGTHS = [10, 12] as const;
 
+/** How many `\0 service \0 n` digests are tried before an install gives up (each has two lengths). */
+const MAX_SALTED_DIGESTS = 64;
+
+export interface McpTargetIdOptions {
+  /**
+   * The endpoint's service (spec 002, slice 03, D03-8). With it, the candidates after the first
+   * digest are salted by the service, so an endpoint pointed at a different service gets a
+   * different id. Absent: the slice 02 sequence (the first digest only).
+   */
+  service?: string;
+  /** Ids that were once issued and then retired; a candidate in this set is never issued again. */
+  retired?: ReadonlySet<string>;
+}
+
 /**
- * The target id of one consented endpoint: the first 10 characters of the
- * lowercase base32 of SHA-256(`deploymentId` + NUL + `endpointId`), extended to
- * 12 when another (deployment, endpoint) pair on this host already holds the
- * 10-character form. Deterministic, so a restore onto a new host re-derives the
- * same id; persisted on the consent, so it never changes once granted.
+ * The target id of one consented endpoint: lowercase base32 of SHA-256 over
+ * `deploymentId \0 endpointId`, 10 characters, extended to 12 when another (deployment, endpoint)
+ * pair on this host already holds the 10-character form. Deterministic, so a restore onto a new
+ * host re-derives the same id; persisted on the consent, so it never changes once granted.
  *
- * Throws when even the 12-character form collides with a different pair
- * (a 60-bit collision); an install must not guess.
+ * When `opts.retired` holds a candidate (an id that was issued before and then retired: a changed
+ * service, a dropped endpoint, a deleted deployment) it is skipped, and when `opts.service` is
+ * given the sequence continues with `deploymentId \0 endpointId \0 service`, then
+ * `… \0 service \0 n` for n = 2, 3, …, each at 10 then 12 characters. The first candidate that is
+ * neither held by a different pair nor retired is the id. With neither option the sequence is the
+ * slice 02 one, unchanged.
+ *
+ * Throws when no candidate is free (a 60-bit collision with a different pair, or every candidate
+ * retired); an install must not guess.
  */
-export function mcpTargetId(deploymentId: string, endpointId: string, taken: Iterable<TakenMcpTarget> = []): string {
-  const digest = base32(createHash('sha256').update(`${deploymentId}\0${endpointId}`).digest());
+export function mcpTargetId(deploymentId: string, endpointId: string, taken: Iterable<TakenMcpTarget> = [], opts: McpTargetIdOptions = {}): string {
   const held = [...taken];
-  for (const length of TARGET_ID_LENGTHS) {
-    const candidate = digest.slice(0, length);
-    const clash = held.some((t) => t.targetId === candidate && (t.deploymentId !== deploymentId || t.endpointId !== endpointId));
-    if (!clash) return candidate;
+  const retired = opts.retired;
+  const salts: string[] = [''];
+  if (opts.service !== undefined) {
+    salts.push(`\0${opts.service}`);
+    for (let n = 2; n <= MAX_SALTED_DIGESTS; n++) salts.push(`\0${opts.service}\0${n}`);
+  }
+  for (const salt of salts) {
+    const digest = base32(createHash('sha256').update(`${deploymentId}\0${endpointId}${salt}`).digest());
+    for (const length of TARGET_ID_LENGTHS) {
+      const candidate = digest.slice(0, length);
+      if (retired?.has(candidate)) continue;
+      const clash = held.some((t) => t.targetId === candidate && (t.deploymentId !== deploymentId || t.endpointId !== endpointId));
+      if (!clash) return candidate;
+    }
   }
   throw new Error(`no free MCP target id for deployment '${deploymentId}' endpoint '${endpointId}'`);
 }

@@ -247,6 +247,119 @@ root is `additionalProperties: false` with no `mcp` property, so no published bu
   container names join the reserved platform names. Applied: § Network and Container Contract,
   FR-032, FR-045.
 
+### Session 2026-12-17 (slice 03)
+
+Auto-accepted by the MCP Gateway 03/04 design pass (the owner decisions of the session above are
+inputs, not reopened). Inputs: issue #737 (slice 03 inputs), the combined PoC, the shipped slice 02
+code at `fa7edcd`. Design detail: [plan.md § Slice 03 detailed design](./plan.md#slice-03-detailed-design-mcp-gateway-03).
+
+- Q: An upgrade can keep an endpoint `id` while pointing it at a different Compose service, and
+  `buildMcpConsents` then keeps the old target id (#737 item 3). Does the re-consented endpoint
+  keep it? → A: **No. A new target id is minted whenever the consented snapshot's `service`
+  changes.** The new id is derived like the first one but over `deploymentId \0 endpointId \0
+  service` (same alphabet, 10 characters, extended to 12 on collision); a change of port, path or
+  auth mode on the same service keeps the id, because the upstream is the same program. Profile
+  grants are pinned to the target id they were made for, so a re-minted id leaves every grant of
+  the old id `stale` — not rendered, reported — until an operator grants the new one. Every id
+  that stops being current (re-minted, endpoint dropped by a release, deployment deleted) is
+  retired in the persisted target-id ledger and never issued again; a derivation that lands on a
+  retired id takes the next candidate. A consent that is merely revoked keeps its id reserved to
+  its (deployment, endpoint, service), so re-consenting the same service restores the same id.
+  Applied: FR-011, FR-049, FR-055, § Edge Cases.
+- Q: The periodic attachment pass snapshots every deployment's target before it starts and
+  reconciles them outside the per-deployment chain, so a revoke that lands mid-pass can be
+  re-attached until the next pass, up to 60 s (#737 item 4). Close the window or show the barrier
+  covers it? → A: **Close it, and keep configuration confinement as the second line.** Startup and
+  periodic passes run every deployment through the same per-deployment chain lifecycle jobs and
+  scheduled MCP passes use, and compute that deployment's target when its chained pass starts,
+  never earlier; the unclaimed-network sweep reads the claims after those passes. A revoke during
+  a pass is therefore ordered after it and detached by the pass it schedules. Independently, a
+  client reaches only what the rendered configuration names, and every narrowing change is
+  covered by the barrier below, so an attachment that outlives its consent for one pass reaches
+  nothing. Applied: FR-015, FR-044, § Edge Cases.
+- Q: What does the auth adapter return to the gateway, and how is a withdrawal enforced without
+  depending on a reload (interface 1; FR-026, FR-052)? → A: **`{profile, principal}` only — the
+  shape the PoC proved — with the profile → target/tool policy rendered into the gateway
+  configuration, and every withdrawal guarded by an adapter-side profile barrier.** Targets are
+  scoped by a Hola-generated target `condition` on `extauthz.profile` (COND-1 proved the mechanism
+  with `apiKey.profile`; slice 03's real-gateway suite must prove it with `extauthz.profile`), tools
+  by `mcpAuthorization` rules (AUTHZ-DENY). Before Hola writes a candidate that narrows any
+  profile's reach (a target withdrawn, a grant removed or narrowed, a profile deleted), it marks
+  each affected profile `barred` in the adapter store; the adapter answers `503
+  withdrawal-pending` for any credential resolving to a barred profile, on the same re-read path
+  that applied a token revocation 14 ms after the write (TOK-REVOKE). The bar lifts only after the
+  generation carrying the narrowing is confirmed. If the bar cannot be raised, the candidate is
+  still applied and, unless confirmed within the bound, the gateway container is stopped.
+  Returning the granted target set from the adapter was rejected: it is untested in the PoC, it
+  would split one policy across two components, and the barrier already makes withdrawal
+  reload-independent. Applied: FR-026, FR-050, FR-052, [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md), [contracts/adapter-store.md](./contracts/adapter-store.md).
+- Q: How is the MCP route exposed, given "private by default, public only by explicit opt-in"
+  (owner decision 1)? → A: **One file-provider core route, source-restricted by default.** Router
+  `Host(HOLA_MCP_DOMAIN) && (Path(/mcp) || Path(/.well-known/oauth-protected-resource/mcp))` to the
+  gateway's data-plane listener, no forward-auth. Private (the default) adds a Traefik
+  `ipAllowList` of loopback, RFC 1918 and IPv6 unique-local ranges (operator override
+  `HOLA_MCP_PRIVATE_SOURCES`); `HOLA_MCP_EXPOSURE=public` omits it. Authentication is mandatory in
+  both. The route is emitted only while the provider is enabled, `HOLA_MCP_DOMAIN` is set and the
+  gateway and adapter containers both exist; otherwise status says why (`route-withheld`). Private
+  Tailscale exposure is not supported in this feature: no platform-service tailnet path has been
+  qualified. Applied: FR-006, FR-058, § Public Endpoint and Routing Contract.
+- Q: Owner decision 8 (concurrency bound) is pending; what does slice 03 ship? → A: **The
+  measured native bounds, configurable and reported; the launch decision stays open.** The route
+  renders `localRateLimit` (default 600 requests per 60 s, `HOLA_MCP_RATE_LIMIT_PER_MINUTE`,
+  1–6000) and `timeout.responseIdleTimeout` (default 120 s, `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS`,
+  10–3600); no retry policy is ever rendered, so a side-effecting call is never retried blindly;
+  status reports `concurrencyBound: none`. Whether that suffices for launch remains Owner
+  Decisions Pending 8, for slice 07. Applied: FR-033, § Owner Decisions Pending 8.
+
+### Session 2026-12-17 (slice 04)
+
+Auto-accepted by the same design pass. Inputs: the MCP Gateway 04 brief, owner decisions 1, 2 and
+9 above, the combined PoC adapter. Design detail: [plan.md § Slice 04 detailed design](./plan.md#slice-04-detailed-design-mcp-gateway-04).
+
+- Q: Who reads each target's tool list (Owner Decisions Pending 10)? → A: **An operator, on explicit request, with that operator's own bound profile** (owner decision, 2026-12-17). No Hola-internal data-plane principal exists. The 64-character warning (FR-055, SC-002), the all-tools new-tool review and per-target health beyond "configured" (FR-034) cover what that profile sees, and are built in slice 05; slice 03 ships the pure check and `toolNames: not-observed`.
+- Q: With no implicit group → profile mapping (owner decision 2), how does an OAuth principal get
+  a profile? → A: **By an explicit per-user binding held in Hola state.** An operator binds one
+  Authentik user to exactly one profile. Hola records the binding against the user's subject (the
+  MCP provider issues `sub` as the user's UUID) and projects `sha256(sub)` → profile into the
+  adapter store; the adapter takes the profile from there, never from a token claim. Binding also
+  adds the user to the Hola-managed group the MCP application's access policy names; unbinding
+  removes the projection entry (enforced on the adapter's next re-read), the group membership and
+  the user's MCP access tokens in Authentik (FR-057). An unbound subject resolves to the reserved
+  profile `none`, which no rule grants. Group bindings are not part of slice 04. Applied: FR-049,
+  FR-050, FR-056, FR-057, [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md).
+- Q: What are the exact token format, expiry, rotation and last-used rules? → A: Format
+  `hola_mcp_<id>_<secret>`, `<id>` 12 characters of `[a-z2-7]`, `<secret>` exactly 32 CSPRNG bytes
+  in base64url (43 characters); any other shape is `token-malformed`. Every token expires: default
+  90 days, at most 365, never unbounded. Stored as a `sha256:` verifier of the secret and compared
+  in constant time; the raw token is returned once, at creation. Rotation mints a new token with
+  the same profile and name and revokes the old one in the same store write (no overlap window).
+  Last-used: the adapter records token id → minute-resolution time, at most once per token per
+  60 s, in a usage file on its own writable volume; Hola folds it into the canonical record; the
+  adapter never writes the store. Applied: FR-024, FR-036, [contracts/mcp-access-service.md](./contracts/mcp-access-service.md).
+- Q: Where does an upstream credential come from, and when is its file written, rotated and
+  removed? → A: From the active release's resolved environment, by the consented snapshot's
+  `secretEnv`, read at every render and never cached. It is written to
+  `secrets/<targetId>.token` (`0440 root:hola-mcp-gw`, atomic) before the candidate is validated;
+  a changed value is rotated by atomic rename in the same apply; a target's file is deleted after
+  the generation without it is confirmed; a rollback uses the rolled-back-to release's value; a
+  missing or empty value leaves the target unrendered with status `credential-unavailable`, never
+  an empty credential. Applied: FR-028, FR-030, FR-053.
+- Q: What do backup and restore do with MCP access state, so that nothing revoked comes back?
+  → A: **Profiles and the target-id ledger are restored; tokens and OAuth bindings never come back
+  live.** A restore marks every restored token `revoked` with reason `restore` and drops every
+  OAuth binding; with the provider starting disabled on a restored host (D02-15), the operator
+  re-issues access deliberately. Nothing secret is in a backup: tokens are verifiers, upstream
+  files are regenerated from release environments, and the introspection secret is re-read from
+  Authentik. Applied: FR-014, FR-036, § Edge Cases.
+- Q: How does MCP behave under `HOLA_AUTH_MODE=none`, and which MCP methods are allowed through?
+  → A: **No anonymous MCP and no public listener.** The adapter still decides every request; only
+  Hola MCP tokens can succeed (a JWT gets `401 oauth-unavailable`), the protected-resource metadata
+  route is not rendered, and `HOLA_MCP_EXPOSURE=public` is refused (`route-withheld:
+  auth-none-public`). Methods: the rendered policy grants tools only; resources, prompts, tasks,
+  sampling, elicitation and extension methods are allowed by no rule, and slice 04's real-gateway
+  suite must show each refused with zero upstream contact before anything claims it (DENY-METHODS,
+  NOT RUN). Applied: FR-020, FR-049, FR-058.
+
 ## Fixed Decisions for Planning
 
 The implementation plan MUST treat these decisions as settled unless implementation research
@@ -618,6 +731,17 @@ Hola, and verify the same target/tool set and public endpoint are restored from 
 - *(Added 2026-12-16)* An endpoint path needs an install-time parameter (Hindsight's per-bank
   `/mcp/<bank>/`). *(2026-12-17: bounded `{name}` placeholder bound to a non-secret setting; a
   value outside the grammar makes the endpoint `invalid`; a changed value needs re-consent.)*
+- *(Added 2026-12-17, slice 03 design)* An upgrade keeps an endpoint `id` but points it at a
+  different service: re-consent mints a new target id and every profile grant of the old id turns
+  `stale` (#737 item 3).
+- *(Added 2026-12-17, slice 03 design)* A revoke lands while a periodic attachment pass is
+  running: the pass it schedules runs after it in the deployment's chain and detaches (#737 item 4).
+- *(Added 2026-12-17, slice 03 design)* The adapter store cannot be written while a narrowing
+  generation is pending: the candidate is still applied; unconfirmed in time, the gateway stops.
+- *(Added 2026-12-17, slice 04 design)* A host is restored from a backup taken before a token was
+  revoked: every restored token is `revoked` (reason `restore`), no OAuth binding survives.
+- *(Added 2026-12-17, slice 04 design)* An upstream's declared secret is emptied by an upgrade:
+  the target is not rendered (`credential-unavailable`) and its file is deleted after confirmation.
 
 ## Manifest Contract
 
@@ -756,6 +880,9 @@ consent snapshots. `id` follows `^[a-z0-9]{1,16}$`; an entry has no other keys.
   clients (claude.ai, ChatGPT, the Claude API connector) need it for the MCP route **and**
   Authentik (research.md §6). Authentication is mandatory in every exposure mode, including LAN
   and `HOLA_AUTH_MODE=none` dev hosts.
+  *(Decided 2026-12-17, slice 03 design: private = Traefik `ipAllowList` of loopback, RFC 1918 and
+  IPv6 unique-local ranges, overridable by `HOLA_MCP_PRIVATE_SOURCES`; public =
+  `HOLA_MCP_EXPOSURE=public`, refused under `HOLA_AUTH_MODE=none`; Tailscale exposure not supported.)*
 - New setting: `HOLA_MCP_DOMAIN`.
 - Turnkey install default: `mcp.${HOLA_BASE_DOMAIN}`.
 - Canonical MCP resource URI: `https://${HOLA_MCP_DOMAIN}/mcp`.
@@ -1238,6 +1365,10 @@ behaviors. Exact route grouping may follow existing conventions.
     platform service under the same rules.
 - **FR-006**: Traefik MUST expose one stable TLS MCP hostname as a platform/core route using only
   the file provider.
+  - **Amended 2026-12-17 (slice 03 design):** the router is `Host(HOLA_MCP_DOMAIN) && (Path(/mcp) ||
+    Path(/.well-known/oauth-protected-resource/mcp))`, emitted only while the provider is enabled,
+    the domain is set and both the gateway and the adapter containers exist (status
+    `route-withheld` otherwise); private by default (FR-058).
 - **FR-007**: The MCP route MUST NOT use browser-oriented Authentik forward-auth middleware.
 - **FR-008**: ~~The system MUST create/use a dedicated `hola-mcp` network and attach only the
   gateway and declared MCP service for each eligible app.~~ **Superseded 2026-12-16 → FR-044.**
@@ -1255,17 +1386,30 @@ behaviors. Exact route grouping may follow existing conventions.
 - **FR-011**: Public target/tool names MUST be deterministic, deployment-scoped, and collision-safe.
   - **Amended 2026-12-16:** basis = immutable deployment ID + endpoint `id` + upstream tool name;
     short target id (FR-055).
+  - **Amended 2026-12-17 (slice 03 design):** the target id is re-minted when a re-consented snapshot names a different `service`
+    (Clarifications, Session 2026-12-17 (slice 03)); ids are never reused.
 - **FR-012**: The system MUST add/update a target after the corresponding release becomes active.
 - **FR-013**: The system MUST remove/disable a target before app teardown whenever possible and
   MUST guarantee eventual removal after partial failure.
+  - **Amended 2026-12-17 (slice 03 design):** "before teardown" means the target has left the rendered set and that generation
+    is confirmed — or the profile barrier is up — before `detachPlatformAttachments` and `compose
+    down`; a `compose down` that fails still leaves the target removed; start-up drops every target
+    whose deployment no longer exists and deletes its credential file.
 - **FR-014**: Startup MUST fully reconstruct gateway desired state from persisted Hola deployments.
   - **Amended 2026-12-16:** from persisted deployments **and** the persisted MCP platform state
     (enablement, consents, profiles, token verifiers, target-id mapping).
+  - **Amended 2026-12-17 (slice 04 design):** after a restore, profiles and the target-id ledger come back, tokens come back
+    `revoked` (reason `restore`) and OAuth bindings do not come back (Clarifications, Session
+    2026-12-17 (slice 04)).
 - **FR-015**: Reconciliation MUST be idempotent, serialized, atomic, and safe under concurrent app
   lifecycle completions.
   - **Amended 2026-12-16:** plus: generation ids; candidate validated with the pinned image's
     `--validate-only` before an atomic write; reload confirmed via `configReload` (FR-052);
     serialized like `PlatformAttachmentReconciler.reconcileAll` (a pass already running is awaited).
+  - **Amended 2026-12-17 (slice 03 design):** startup and periodic attachment passes run each deployment through the
+    per-deployment chain and compute its target when that pass starts (#737 item 4); the gateway
+    pass keeps a persisted desired/applied generation pair and one apply runs at a time,
+    coalescing requests that arrive while it runs.
 - **FR-016**: A degraded MCP target MUST NOT fail an otherwise healthy app deployment or unrelated
   MCP targets.
 - **FR-017**: Removed targets MUST fail closed for both new and stale sessions.
@@ -1283,6 +1427,8 @@ behaviors. Exact route grouping may follow existing conventions.
   tools, schemas, prompts, resources, or invocation results.
   - **Amended 2026-12-16:** and **authorization**: discovery is filtered to the requester's profile
     and every invocation is re-checked (FR-049).
+  - **Amended 2026-12-17 (slice 04 design):** under `HOLA_AUTH_MODE=none` only Hola MCP tokens can authenticate and the route
+    stays private; there is no anonymous MCP.
 - **FR-021**: OAuth-capable requests MUST follow MCP protected-resource discovery and use Authentik
   Authorization Code + PKCE with a pre-registered public client in MVP.
   - **Amended 2026-12-16:** one pre-registered public client per instance under FR-056; no DCR/CIMD
@@ -1299,6 +1445,9 @@ behaviors. Exact route grouping may follow existing conventions.
   - **Amended 2026-12-16:** each token is bound to one connection profile, prefixed `hola_mcp_`,
     presented as `X-API-Key` or `Authorization: Bearer`, hashed at rest, with expiry and last-used
     kept by Hola.
+  - **Amended 2026-12-17 (slice 04 design):** `<id>` is 12 characters of `[a-z2-7]`, `<secret>` exactly 32 bytes base64url;
+    expiry is mandatory (default 90 days, at most 365); rotation revokes the old token in the same
+    store write; last-used comes from the adapter's usage file at minute resolution.
 - **FR-025**: The Hola admin API key MUST NOT serve as an MCP access token.
   - **Amended 2026-12-16:** and MCP tokens are not control-plane credentials: they are never
     registered in the control-plane `AuthService` (`simple-factory.ts:227-235`); control-plane
@@ -1308,6 +1457,9 @@ behaviors. Exact route grouping may follow existing conventions.
   - **Amended 2026-12-16:** also OAuth access tokens (adapter introspection, ≈2 s in RV3), and
     withdrawal of a profile grant or of a deployment's enablement; applies to existing connections
     and cached lists on their next request; Hola-token revocation is milliseconds (RV4).
+  - **Amended 2026-12-17 (slice 03 design):** profile-grant and enablement withdrawal is enforced by the adapter's profile
+    barrier before and independently of the reload (FR-052); OAuth unbinding by the adapter store
+    on its next re-read. The 10 s bound therefore holds when a reload is rejected (RELOAD-2).
 - **FR-027**: The gateway MUST NOT forward external client credentials to app targets.
   - **Amended 2026-12-16:** every rendered target carries a header-strip policy removing at least
     `authorization`, `x-api-key`, `cookie`, `x-authentik-*`, `x-forwarded-*`; a contract test
@@ -1329,6 +1481,9 @@ behaviors. Exact route grouping may follow existing conventions.
     credential file (FR-053) from the active release's resolved env; a missing or empty value leaves
     the endpoint non-activatable and reported — never an empty credential (contrast
     `resolveIdentitySecret`, which only warns).
+  - **Amended 2026-12-17 (slice 04 design):** read from the active release's resolved environment at every render, never
+    cached; a rollback uses the rolled-back-to release's value; missing or empty → the target is
+    not rendered (`credential-unavailable`).
 - **FR-029**: Secret values MUST be write-only and redacted from APIs, logs, metrics, events,
   exports, status, tool metadata, and non-secret gateway configuration.
 - **FR-030**: Runtime secret files MUST be owner-only, atomically written, and removed when no
@@ -1353,6 +1508,9 @@ behaviors. Exact route grouping may follow existing conventions.
     stream, TIME-2) and `localRateLimit` (RATE-1); no concurrency cap exists (CONC-1) and per-target
     `requestTimeout` does not bound streams (TIME-1). Slice 03 records the remaining gap or closes
     it.
+  - **Amended 2026-12-17 (slice 03 design):** slice 03 renders `localRateLimit` (default 600 requests/60 s) and
+    `responseIdleTimeout` (default 120 s), both bounded settings, never a retry policy, and reports
+    `concurrencyBound: none`; the launch decision stays Owner Decisions Pending 8.
 
 ### Operations and visibility
 
@@ -1399,6 +1557,8 @@ behaviors. Exact route grouping may follow existing conventions.
   operator-enabled and at least one consented endpoint's service is running; the reconciler
   detaches it before every `compose down`, on disable, on revoke and when the row stops being
   desired, and applies its existing refusal rules. No shared MCP network may exist.
+  - **Amended 2026-12-17 (slice 03 design):** the startup and periodic passes go through the per-deployment chain, so a revoke
+    during a pass is detached by the pass it schedules (#737 item 4).
 - **FR-045**: Because the attachment gives the gateway reach to every service on that network,
   confinement MUST come from configuration apps cannot influence: Hola alone renders the gateway
   config; a target's host is a Hola-built deployment-unique name, its port and path come from the
@@ -1443,6 +1603,10 @@ behaviors. Exact route grouping may follow existing conventions.
   credential resolves to exactly one profile; a principal with no profile sees nothing.
   Enforcement happens at discovery (filtered lists, target conditions evaluated before any
   upstream contact) and at invocation (guessed or stale names denied, upstream never contacted).
+  - **Amended 2026-12-17 (slice 04 design):** a grant is pinned to the target id it was made for (a re-minted id leaves it
+    `stale`); OAuth principals get a profile only through an explicit per-user binding; the reserved
+    profile `none` is granted nothing; only tools are grantable — resources, prompts, tasks,
+    sampling, elicitation and extensions are allowed by no rule (DENY-METHODS, NOT RUN).
 - **FR-050**: Every request on the MCP route MUST be decided by a Hola-private ext_authz auth
   adapter. It accepts exactly one credential: an Authentik OAuth access token (validated per
   FR-022 and by introspection with a cache of at most 2 s), or a Hola MCP token as
@@ -1459,6 +1623,10 @@ behaviors. Exact route grouping may follow existing conventions.
     (OUT-A1/A2), Hola tokens work (OUT-B1), OAuth fails closed with **503** (introspection or JWKS
     unavailable; OUT-C1/C2), and OAuth recovers when Authentik returns with no operator action
     (OUT-D). While the adapter itself restarts, every request is 503 (denyWithStatus).
+  - **Amended 2026-12-17 (slice 03 design):** the 200 body stays `{profile, principal}` (interface 1, AGREED 2026-12-17); the
+    adapter also answers `503 withdrawal-pending` for a barred profile, takes OAuth profiles from
+    the store's subject bindings, and is addressed by the gateway at the IP Hola reads from its
+    `hola` endpoint (FR-059). Under `HOLA_AUTH_MODE=none` a JWT gets `401 oauth-unavailable`.
 - **FR-051**: The generated gateway configuration MUST include the hardening of research.md
   Decision 7: per-target header strip (FR-027); unix-socket admin/stats/readiness;
   `storage.mode: readOnly` and a read-only config mount; `failureMode: failOpen`;
@@ -1477,6 +1645,10 @@ behaviors. Exact route grouping may follow existing conventions.
   the generation applied. Failure to confirm makes MCP readiness fail closed. A withdrawal MUST
   NOT depend on a reload alone: until confirmation, Hola applies a fail-closed barrier (adapter
   denial for the affected profiles, gateway detach, or gateway stop).
+  - **Amended 2026-12-17 (slice 03 design):** the barrier is the adapter store's `barred` profile list, raised before a narrowing
+    candidate is written and lowered only after that generation is confirmed; confirmation is
+    `configReload` plus the generation marker in `/config_dump`; if the bar cannot be raised and the
+    generation is not confirmed in time, the gateway container is stopped.
 - **FR-053**: MCP secrets MUST live in owner-only secret files separate from release manifests
   (`0600` files, `0700` directories, Hola-readable): one upstream credential file per target,
   mounted read-only into the gateway; the adapter's introspection credential mounted read-only
@@ -1491,11 +1663,19 @@ behaviors. Exact route grouping may follow existing conventions.
     wrongly-moded file. (The literal `0600`/`0700` Hola-owned wording is unreadable by the gateway's
     uid 65532: SEC-LITERAL. The `chown`-to-consumer-uid alternative is not chosen; research.md
     Decision 4.)
+  - **Amended 2026-12-17 (slice 03 design):** each consumer directory is its own named volume mounted under the server's
+    `/data/runtime/mcp/` (the gateway and adapter never mount `hola-data`); fixed gids
+    `hola-mcp-gw` 64990 and `hola-mcp-auth` 64991; the adapter also gets a writable usage volume it
+    alone writes ([contracts/gateway-config.md](./contracts/gateway-config.md#secret-file-layout)).
 - **FR-054**: A declared MCP service MUST be single-replica behind its host, or an upstream that does
   not require `Mcp-Session-Id`; the validator and documentation state it (MULTI-1).
 - **FR-055**: Each target's prefix MUST be a deterministic 8–12 character `[a-z0-9]` id derived from
   deployment ID + endpoint `id`, with the mapping persisted; status MUST warn for any public tool
   name longer than 64 characters.
+  - **Amended 2026-12-17 (slice 03 design):** a new id is minted when the consented `service` changes, and retired ids are never
+    reissued. The 64-character warning needs the upstream tool names, which Hola cannot observe
+    without a listing principal; the decision (Pending 10, 2026-12-17) is an operator-requested listing with the operator's own profile,
+    built in slice 05. Until then the warning half of SC-002 is not passed, never reported as passed.
 - **FR-056**: Hola MUST provision, and drift-check, one public Authentik OAuth2 provider/application
   per instance for MCP: `per_provider` issuer; strict redirect URIs with a fixed callback port per
   documented client (no regex); 5-minute access tokens; a scope mapping on `hola:mcp` that sets
@@ -1505,8 +1685,13 @@ behaviors. Exact route grouping may follow existing conventions.
 - **FR-057**: Removing a principal's MCP access in Hola MUST also delete that user's MCP access
   tokens in Authentik (`/api/v3/oauth2/access_tokens/`); group removal alone leaves issued tokens
   valid until `exp` (RV5).
+  - **Amended 2026-12-17 (slice 04 design):** triggered by unbinding the principal from its profile, which also removes the
+    projection entry and the group membership.
 - **FR-058**: MCP MUST default to disabled. When enabled, the route is private unless the operator
   explicitly opts in to public exposure; authentication stays mandatory in every exposure mode.
+  - **Amended 2026-12-17 (slice 03 design):** private = a Traefik `ipAllowList` of loopback, RFC 1918 and IPv6 unique-local
+    ranges (`HOLA_MCP_PRIVATE_SOURCES` overrides); public = `HOLA_MCP_EXPOSURE=public`; refused
+    under `HOLA_AUTH_MODE=none`. Tailscale exposure is not supported in this feature.
 
 #### Added 2026-12-17 (owner decision: name-resolution hardening)
 
@@ -1773,6 +1958,8 @@ outage, negative reach on Hola's real reconciler) are owned by the slices in
   collisions across two installations of the same app and duplicate upstream tool names.
   - **Amended 2026-12-16:** name basis = deployment ID + endpoint `id` (two endpoints of one app also
     collide-free); 100% of public names ≤ 64 characters or flagged in status.
+  - **Amended 2026-12-17 (slice 03 design):** the naming half is slice 03's; the warning half is slice 05 (owner decision 2026-12-17)
+    (operator-requested listing, operator's own profile).
 - **SC-003**: A successfully installed active MCP app appears in new-session `tools/list` within
   10 seconds of reconciliation; a removed app disappears and becomes non-callable within 10 seconds.
   - **Amended 2026-12-16:** "new-session `tools/list`" → "the next discovery request" (stateless); the
@@ -1818,6 +2005,8 @@ outage, negative reach on Hola's real reconciler) are owned by the slices in
   Hola MCP token ≤ 10 s (PoC: 3–4 ms, RV4); OAuth token deleted in Authentik ≤ 10 s (PoC ≈2.1 s,
   RV3); profile grant or enablement withdrawal ≤ 10 s; zero upstream requests after denial in every
   case.
+  - **Amended 2026-12-17 (slice 03 design):** profile and enablement withdrawal are measured with a forced rejected reload as
+    well as a normal one (the barrier, not the reload, carries the bound).
 - **SC-014**: With Authentik unreachable: 100% of OAuth requests fail closed with zero upstream
   requests; a gateway restart completes; Hola-token requests are served (not yet run with an
   adapter-only config). *(2026-12-17: run with the adapter-only combined config — OUT-C1, OUT-A1,
@@ -1864,9 +2053,89 @@ Tests live under `packages/server/src/__tests__/`; Docker-gated proof is
 | FR-048 (enablement and per-endpoint consent) | `deployments/mcp-consent.test.ts`, `deployments/mcp-promote.test.ts`, `deployments/mcp-rollback.test.ts`, `deployments/mcp-grant-lifecycle.test.ts`, `auth/credential-boundaries.test.ts` |
 | FR-054 (single replica) | `drafts/mcp-resolution.test.ts`, `deployments/platform-attachments.test.ts` (`multi-replica`) |
 | SC-012 (a), (b), (d), (e), (f) | IT `mcp-channel-isolation.it.ts` against a stand-in gateway; hermetic halves in `deployments/platform-attachments.test.ts` |
-| SC-012 (c) | **Slice 03** (needs the real gateway data plane); NOT RUN |
+| SC-012 (c) | Slice 03: IT `mcp-gateway.it.ts` (an app container is refused by the real data plane with a valid fixture credential; run 2026-12-17) |
 | SC-016 (enable refused under `legacy`) | `deployments/mcp-consent.test.ts`, `services/mcp-aggregation.test.ts` |
-| SC-018, gateway-call half | **Slice 03**; NOT RUN. The address-read half is covered by `services/mcp-endpoint-address.test.ts` and IT (d) |
+| SC-018, gateway-call half | Slice 03: IT `mcp-gateway.it.ts` (20 of 20 calls reach the genuine upstream beside a spoofed alias; run 2026-12-17). The address-read half is covered by `services/mcp-endpoint-address.test.ts` and IT (d) |
+
+### Slice 03 coverage (added 2026-12-17)
+
+Hermetic tests are under `packages/server/src/__tests__/`; Docker-gated proof is
+`integration/mcp-gateway.it.ts` against the real pinned agentgateway. Its ext_authz responder is a
+test-only STUB: nothing in it is an authentication claim; the real adapter, the real gateway and a real
+Authentik together are proven by the joint suite `integration/mcp-gateway-auth.it.ts` (28 tests, run
+2026-12-18, pinned agentgateway v1.8.1, Docker 29.9.3). Real MCP clients and a public host are NOT RUN. SC-002's warning half is slice 05 (owner decision 2026-12-17).
+
+| Requirement | Covered by |
+|---|---|
+| FR-005 (pinned image, posture) | `services/mcp-gateway-pin.test.ts`, `mcp/compose-gateway.test.ts` |
+| FR-006, FR-007 (route only when every precondition holds) | `routing/mcp-route.test.ts`, `deployments/mcp-gateway-lifecycle.test.ts` |
+| FR-010, FR-011 (exactly the desired set, deployment-scoped names) | `deployments/mcp-desired-targets.test.ts`, `mcp/render.test.ts`, `mcp/target-ledger.test.ts`, `deployments/mcp-target-remint.test.ts`; IT |
+| FR-014 (startup reconstruction) | `mcp/restart-reproducible.test.ts`; IT (derived state deleted, identical bytes) |
+| FR-015, FR-052 (validate, confirm, barrier) | `mcp/gateway-apply.test.ts`, `mcp/narrowed-profiles.test.ts`, `mcp/admin-client.test.ts`; IT (validate-only refusal, forced rejected reload, marker, barrier order) |
+| FR-016, FR-037 (a degraded target or gateway fails no app) | `mcp/gateway-status.test.ts`, `deployments/platform-attachments.test.ts`; IT (one failing upstream, gateway stopped) |
+| FR-017, FR-018 (stale sessions closed, change visible within 10 s) | `deployments/mcp-gateway-lifecycle.test.ts`; IT (add and remove within 10 s, withdrawal ordering) |
+| FR-027 (strip lists) | `mcp/render.test.ts`; IT (exact header names removed at the upstream) |
+| FR-045 (config confinement, no host port) | `mcp/compose-gateway.test.ts`; IT (no published port, file owners and modes) |
+| FR-047 (stateless, era-aware) | `mcp/render.test.ts`; IT (both protocol eras, no session id) |
+| FR-059, FR-060, FR-061 (address-based rendering) | `mcp/render.test.ts`; IT (spoofed alias) |
+| SC-002 (naming half) | IT (two instances, colliding tool names, distinct prefixes) |
+| SC-003, SC-006, SC-007, SC-015, SC-017 | IT, rows named in the test titles |
+| DENY-METHODS, COND-EXTAUTHZ, CEL-TARGET | IT (real gateway; see contracts/gateway-config.md amendments); joint J2 (CEL-TARGET on a shared URL), J6 (13 methods, zero upstream requests) |
+| FR-006, FR-007, joint (route emitted when every precondition holds; both slots required, no `not-built`) | `routing/mcp-route.test.ts`, `mcp/runtime.test.ts`; joint IT (route emitted through `mcpRouteDecision` and served behind TLS; withheld in none mode with public exposure) |
+| FR-017, FR-018, joint (the real adapter's barrier during a real reload) | joint IT J4: a Hola token revoked (denied after ~6 ms), a profile narrowed (~330 ms), an enablement withdrawn (~610 ms), and a forced rejected reload where the barrier alone denies (~3 ms); zero upstream calls after each denial |
+| FR-027, joint (no client credential reaches an upstream; each secret reaches only its own target) | joint IT J5 (every name in the strip list sent as a hostile header), J7 (an upstream's redirect is not followed) |
+| FR-053, joint (credential rotation and rollback) | joint IT: rotated value visible after ~0.4 s with no restart, an unreadable value fails that target closed, the old value returns |
+| FR-014, joint (derived state deleted) | joint IT J11 (gateway state, ledger and config reset; Hola restarted; same configuration, ids and projection; tokens stay valid) |
+| FR-016, FR-037, joint (dependency failure fails closed) | joint IT J10 (adapter stopped → 503 for every request, zero upstream contact), Authentik stopped → JWT 503 |
+| SC-006, SC-007, SC-015, SC-017 and the injected-content rule (J8) | joint IT J8 (hostile descriptions and results are data; a snapshot of Hola state is unchanged by any MCP request) |
+| Upstream HTTP status and body relayed on a failed call | **BLOCKER, FAILS by design** (`test.failing` in joint IT J7): the pinned gateway relays an upstream's 401 status and body; only headers are stripped |
+
+### Slices 03 and 04 planned coverage (added 2026-12-17, design)
+
+Each slice's requirement → task map is in its task file:
+[tasks-slice03.md § Requirement map](./tasks-slice03.md#requirement-map) and
+[tasks-slice04.md § Requirement map](./tasks-slice04.md#requirement-map). Rows there are
+planned, not covered; a requirement moves into a coverage table like the one above only when the
+named test exists and passes. Real-gateway rows (SC-012 (c), the SC-018 gateway-call half,
+SC-013, SC-014, DENY-METHODS, the `extauthz.profile` target condition) are Docker-gated and stay
+NOT RUN until run on a daemon with the output recorded.
+
+### Slice 04 coverage (added 2026-12-17)
+
+Tests live under `packages/server/src/__tests__/`. Docker-gated proof is
+`integration/mcp-adapter.it.ts` (the real adapter process in a container, real files and owners) and
+`integration/mcp-oauth.it.ts` (a real Authentik, a real PKCE login, the real adapter). A claim is
+hermetic unless it names an IT. The rows that need the real gateway are proven by the joint suite
+`integration/mcp-gateway-auth.it.ts` (real gateway, real adapter, real Authentik, run 2026-12-18).
+
+| Requirement | Covered by |
+|---|---|
+| FR-020 (authenticate before revealing anything) | `mcp-auth/decide.test.ts` (rows 1–14); IT `mcp-adapter.it.ts` over HTTP |
+| FR-021 (discovery, Authentik) | `mcp-auth/decide.test.ts` (challenge); `provisioner/mcp-oauth.test.ts`; IT `mcp-oauth.it.ts` (resource, audience mapping, policies) |
+| FR-022 (issuer, signature, time, MCP claims) | `mcp-auth/jwt.test.ts` (RS256 only, zero leeway); IT `mcp-oauth.it.ts` (expired token) |
+| FR-023 (ID tokens and other apps' tokens refused) | `mcp-auth/jwt.test.ts`; IT `mcp-oauth.it.ts` (ID token, another provider's token) |
+| FR-024 (named, revocable, profile-bound tokens) | `mcp/access-tokens.test.ts`, `mcp/access-store.test.ts`; IT `mcp-adapter.it.ts` |
+| FR-025 (not a control-plane credential) | `auth/mcp-token-not-control-plane.test.ts` |
+| FR-026 (revoked or expired before upstream, ≤ 10 s) | IT `mcp-adapter.it.ts` (next request); IT `mcp-oauth.it.ts` (introspection, measured 2.3 s and 1.9 s) |
+| FR-029 (no secret in logs, events, metadata) | `auth/mcp-secret-sweep.test.ts`; `mcp-auth/log.test.ts`; IT `mcp-adapter.it.ts` (adapter log) |
+| FR-030, FR-053 (owner-only, atomic, removed; layout B) | `mcp/upstream-credentials.test.ts`, `mcp/files-owner.test.ts`; IT `mcp-adapter.it.ts` (real owners and groups) |
+| FR-038 (audit) | `mcp/access.test.ts` (one event per mutation, no secret) |
+| FR-049 (profiles, default deny) | `mcp/access.test.ts`, `mcp/access-store.test.ts` |
+| FR-050 (adapter, fail closed) | `mcp-auth/store-reader.test.ts`, `mcp-auth/decide.test.ts`; IT `mcp-adapter.it.ts` (store removed or torn → 503 on both credential paths) |
+| FR-056 (provisioning, drift) | `provisioner/mcp-oauth.test.ts`; IT `mcp-oauth.it.ts` (scoped token, drift correction, idempotence) |
+| FR-057 (token deletion on access removal) | `mcp/access-bindings.test.ts`, `provisioner/mcp-oauth.test.ts`; IT `mcp-oauth.it.ts` |
+| FR-058, auth half (`none` mode) | `mcp/access-none-mode.test.ts`; IT `mcp-adapter.it.ts` (`oauth-unavailable`) |
+| FR-014, restore amendment | `mcp/access-restore.test.ts`; IT `mcp-adapter.it.ts` (restored `access.json`, lost `access.json`) |
+| M07 (withdrawal half: a raised bar) | `mcp-auth/decide.test.ts` (rows 6a, 14a); IT `mcp-adapter.it.ts` (raised and lowered bar) |
+| SC-004 (OAuth rows) | IT `mcp-oauth.it.ts` |
+| SC-010 | `auth/mcp-token-not-control-plane.test.ts`, `mcp/access-tokens.test.ts` |
+| SC-013 (OAuth half), SC-014 | IT `mcp-oauth.it.ts` (introspection revocation; Authentik stopped → 503, Hola token 200) |
+| FR-020 to FR-026, FR-050, joint (OAuth and Hola tokens through the real gateway) | joint IT: a real PKCE login then list and call through TLS; denied with zero upstream contact: no token, the ID token, another issuer's token, a tampered signature, an expired token (zero leeway); a revoked OAuth session denied within 10 s (measured 6 ms after the unbind completed, 1.7 s from before it); an unbound user is profile none; Authentik stopped → 503 |
+| FR-058, joint (`none` mode) | joint IT J9: a Hola token works, a JWT gets 401 `oauth-unavailable`, public exposure withheld |
+| FR-014, restore, joint | joint IT: an `access.json` restored from before a revocation quarantines every token; a lost `store.json` quarantines too |
+| FR-029, FR-040, joint (secrets absent) | joint IT J12 (logs of every container and of the suite, configuration, `/config_dump`, status, store files, listings, the route file) |
+| FR-056, protected-resource metadata | `mcp/access-prm.test.ts`, `mcp/gateway-apply.test.ts` (the route is rendered when the issuer is https); end to end over https **NOT RUN** (the joint Authentik issuer is http) |
+| SC-009 (harness) | **NOT RUN** with the TS SDK harness client; the PKCE login in `mcp-oauth.it.ts` is the suite's own authorization-code client |
 
 ### Fixed decisions
 
@@ -2032,6 +2301,9 @@ Recorded, not decided. None blocks slice 02 unless stated.
    may want to make).
 8. **Concurrency bound**: accept `localRateLimit` + `responseIdleTimeout` as the MVP resource bound,
    or require a concurrency cap the gateway lacks (CONC-1) before launch (slice 03/07).
+   *(2026-12-17, slice 03 design: slice 03 ships `localRateLimit` + `responseIdleTimeout` as the
+   MVP bound, configurable and reported as `concurrencyBound: none` in status; the launch decision
+   is still open and belongs to slice 07.)*
 9. ~~*(Added 2026-12-17, from the combined PoC — blocker for slice 03/04 secret handling.)*
    **Owner-only file modes (Decision 4 wording).**~~ *(Decided 2026-12-17: layout B, per-consumer group — `0440` files in `2750` directories owned `root:<per-consumer group>`, gateway joins via `--group-add`, atomic writes; see Clarifications, Session 2026-12-17.)* ~~Decision 4 says `0600` files and `0700`
    directories readable by Hola, mounted read-only into the gateway; measured, the gateway (uid
@@ -2041,6 +2313,20 @@ Recorded, not decided. None blocks slice 02 unless stated.
    (`0400`/`0700`), needs Hola to keep running as root. The intent of the decision (owner-only,
    separate from manifests, one file per target, read-only mounts) is unaffected; only the mode
    wording needs the owner's confirmation. Gates slice 03's mount and slice 04's writer.~~
+10. ~~**Tool inventory principal**~~ *(added 2026-12-17 by the slice 03/04 design pass; decided 2026-12-17 by the owner: **(c)** — listing only on an operator's explicit request, made with that operator's own bound profile; no Hola-internal data-plane principal. Slice 03 ships the pure check and `toolNames: not-observed`; the operator-triggered listing, the 64-character warning it feeds and the all-tools new-tool review are built in slice 05, scoped to what the requesting operator's profile sees.)* Three
+   requirements need the list of tools each target offers, which only the gateway's data plane can
+   give: the 64-character warning (FR-055, SC-002), the review an all-tools grant owes when a target
+   gains a tool (MCP Gateway 04 brief), and per-target upstream health beyond "configured"
+   (FR-034). Reading it means Hola itself calling the data plane with a credential. Options:
+   **(a)** a Hola-internal principal bound to a reserved profile, its token held only in server
+   memory and rotated, confined to listing if v1.8.1's policy language can express "list, never
+   call" (unverified) and otherwise able to call every target; **(b)** no inventory — the warning,
+   the review and target health stay unimplemented and the claims say so; **(c)** listing only on
+   an operator's explicit request, with that operator's own bound profile. Blast radius: a new
+   data-plane credential held by the control plane (a), or three requirements left unmet (b), or
+   coverage limited to what an operator's profile sees (c). Designed around: slice 03 ships the pure
+   check and a status field reporting `toolNames: not-observed`; SC-002's warning half and the
+   new-tool review are slice 05 (owner decision 2026-12-17). Not a blocker for building slices 03 or 04.
 
 Follow-ups recorded (out of scope here): migrate other app secrets out of release manifests
 (owner decision 4); hola#730 fix in the provisioner; SBOM for the pinned gateway image

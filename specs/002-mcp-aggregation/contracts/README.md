@@ -5,6 +5,13 @@
 > banner says which half. `auth-adapter-extauthz.md` and `gateway-config.md` stay PROPOSED for
 > slices 03/04, and the paragraph below now applies to those two only.)*
 >
+> *(2026-12-17, slices 03/04 design pass:* `auth-adapter-extauthz.md` and `gateway-config.md` are now
+> **AGREED** between slices 03 and 04 (interfaces 1–3 of plan.md), and two new AGREED contracts
+> fix what both slices build against: `adapter-store.md` (the adapter's files and their exact
+> types) and `mcp-access-service.md` (profiles, grants, bindings, tokens). AGREED means the two
+> slices will build to it; it is still **not implemented and not supported**. The paragraph below
+> now applies to nothing in this directory except as history.)*
+>
 > **PROPOSED, NOT YET SUPPORTED.** Nothing in this directory is implemented, accepted by the Hola
 > server, accepted by try-hola/apps CI, or part of any released contract. These are the interface
 > sketches MCP Gateway 01 hands to slices 02–04 so they can agree before merging. Field names,
@@ -18,6 +25,8 @@
 | [mcp-manifest-block.md](./mcp-manifest-block.md) | Plural `mcp` manifest block: JSON-schema sketch and validation rules | 02, 06 (try-hola/apps) | spec § Manifest Contract |
 | [auth-adapter-extauthz.md](./auth-adapter-extauthz.md) | Gateway ↔ auth adapter ext_authz request/response; adapter decision table; adapter store | 03, 04 | `poc/auth/fixtures/adapter/adapter.mjs`; CB2, RV3, RV4, FL1; *(2026-12-17)* `poc/combined/adapter/adapter.mjs`, TOK-*, OUT-* |
 | [gateway-config.md](./gateway-config.md) | Generated agentgateway config template; apply protocol; secret-file layout | 03, 04 | `poc/gateway/configs/hardened.yaml`, `poc/auth/config/agentgateway/config.tmpl.yaml`; *(2026-12-17)* validated whole: `poc/combined/evidence/gateway.config.validated.yaml`, SEC-* |
+| [adapter-store.md](./adapter-store.md) | *(AGREED 2026-12-17)* Adapter `store.json` / `config.json` / `introspection.secret` / `usage.json`: paths, TypeScript types, writer protocol, barrier, re-read rules | 03 (barrier), 04 (owner) | `poc/combined/adapter/adapter.mjs`; TOK-REVOKE, TOK-STORE-DOWN |
+| [mcp-access-service.md](./mcp-access-service.md) | *(AGREED 2026-12-17)* `McpAccessService`: profiles, grants, OAuth subject bindings, MCP tokens; canonical store; proposed HTTP routes | 04 (owner), 03 (`renderProfiles`), 05 (HTTP/SDK/CLI/web) | spec FR-024, FR-036, FR-049, FR-057 |
 | [attachment-row.md](./attachment-row.md) | `mcp` row in `desiredAttachments`; upstream host naming | 02, 03 | ADR 0008 (`mcp` row, ratified 2026-12-17); ISO-1..6; *(2026-12-17)* `poc/combined` HOST-* |
 
 Spec requirements referenced: FR-044–FR-061 ([spec.md](../spec.md#added-2026-12-16-mcp-gateway-01)).

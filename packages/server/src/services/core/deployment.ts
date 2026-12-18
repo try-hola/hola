@@ -165,7 +165,7 @@ import type { DeploymentSignature } from '@hola/shared';
 import { toDeploymentSignature } from './signature-surface';
 import type { CatalogService } from './catalog';
 import type { EventBus } from './event-bus';
-import type { RoutingService } from './routing';
+import { mcpRouteDecision, type RoutingService } from './routing';
 import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
 import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN, validateComposeDocument } from '@hola/shared/compose-validate';
@@ -199,8 +199,11 @@ import {
 import type { ContractDefinition, ProviderGrantKind } from '@hola/shared/contracts';
 import { acceptorBlocksPresent, buildContractRollup } from './contracts';
 import { declaredMcpEndpoints, sameMcpSnapshot } from './manifest-mcp';
-import { mcpTargetId, type TakenMcpTarget } from './mcp-identity';
-import { resolveMcpProvider, type McpAggregationService } from './mcp-aggregation';
+import { mcpAddressFromMembers, mcpTargetId, type TakenMcpTarget } from './mcp-identity';
+import { redactKnownSecrets } from './secret-redaction';
+import { mcpProviderIsOn, resolveMcpGatewayContainer, resolveMcpProvider, type McpAggregationService } from './mcp-aggregation';
+import { MCP_GATEWAY_PORT, resolveMcpAuthContainer } from './mcp/types';
+import type { McpRuntime } from './mcp/types';
 import { BackupBrokerStateStore, isPrepareExpired, prepareTimeoutMs, hookLockWaitMs, type BrokerParticipationRef } from './backup-broker-state';
 import { logsLastJobError } from './logs-job-error';
 import { parse as parseYaml } from 'yaml';
@@ -796,6 +799,12 @@ export interface DeploymentService extends HealthCheckable {
    * when MCP is not enabled. Records only; the detach is a scheduled reconcile pass.
    */
   disableMcp(deploymentId: string, principal?: string): Promise<DeploymentGrantChangeResponse>;
+  /**
+   * What the MCP gateway should serve now (spec 002, slice 03): one entry per consented endpoint,
+   * with its address read fresh and, for bearer, its credential prepared. Optional: the mock
+   * deployment service has none.
+   */
+  mcpDesiredTargets?(options?: import('./mcp/desired').McpDesiredOptions): Promise<import('./mcp/desired').McpDesiredTargets>;
   /** The active release's carry-forward config (app env incl. secrets + system overrides), for an upgrade. */
   getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
   /** The active release's full config (typed appEnv rows, spec intact, + system
@@ -1336,6 +1345,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
 
   /** MCP provider switch and participation (spec 002); absent in a graph that wires none. */
   protected mcpService?: McpAggregationService;
+  /** The MCP gateway/access composition point; slice 03 drives it from the lifecycle. */
+  protected mcpRuntime?: McpRuntime;
 
   /**
    * Ask for one reconcile pass over a deployment after an MCP change. The
@@ -1351,6 +1362,37 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     const out: TakenMcpTarget[] = [];
     for (const d of this.deployments.values()) {
       for (const c of d.mcpConsents ?? []) out.push({ targetId: c.targetId, deploymentId: d.id, endpointId: c.endpointId });
+    }
+    return out;
+  }
+
+  /**
+   * The target id for one consented endpoint. With the ledger (slice 03, D03-8) it is minted
+   * there: held ids are kept, a changed service re-mints, a retired id is never reissued, and an
+   * unreadable ledger refuses (`MCP_TARGET_LEDGER_UNAVAILABLE`). Without it, the slice 02 rule:
+   * a prior id is reused, else a host-unique one is derived.
+   */
+  private allocateMcpTarget(
+    deploymentId: string,
+    endpointId: string,
+    service: string,
+    priorTargetId: string | undefined,
+    extraTaken: readonly TakenMcpTarget[] = [],
+  ): string {
+    const ledger = this.mcpRuntime?.targetLedger;
+    if (!ledger) return priorTargetId ?? mcpTargetId(deploymentId, endpointId, [...this.takenMcpTargets(), ...extraTaken]);
+    if (!ledger.available) {
+      throw new ValidationError('The MCP target ledger cannot be read, so new MCP consents are refused until it can.', { code: 'MCP_TARGET_LEDGER_UNAVAILABLE' });
+    }
+    ledger.seed(this.ledgerConsents());
+    return ledger.mint(deploymentId, endpointId, service, [...this.takenMcpTargets(), ...extraTaken]);
+  }
+
+  /** Every consent on this host in the ledger's shape. */
+  protected ledgerConsents(): { targetId: string; deploymentId: string; endpointId: string; service: string }[] {
+    const out: { targetId: string; deploymentId: string; endpointId: string; service: string }[] = [];
+    for (const d of this.deployments.values()) {
+      for (const c of d.mcpConsents ?? []) out.push({ targetId: c.targetId, deploymentId: d.id, endpointId: c.endpointId, service: c.snapshot.service });
     }
     return out;
   }
@@ -1408,13 +1450,12 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     meta: { at: string; by?: string; releaseId: string },
   ): import('@hola/shared').McpEndpointConsent[] {
     const consentable = new Map(consentableMcpEndpoints(declaration).map((c) => [c.endpoint.id, c]));
-    const taken = this.takenMcpTargets();
     const out: import('@hola/shared').McpEndpointConsent[] = [];
     for (const id of ids) {
       const c = consentable.get(id);
       if (!c) continue;
       const before = prior.find((p) => p.endpointId === id);
-      const targetId = before?.targetId ?? mcpTargetId(deploymentId, id, [...taken, ...out.map((o) => ({ targetId: o.targetId, deploymentId, endpointId: o.endpointId }))]);
+      const targetId = this.allocateMcpTarget(deploymentId, id, c.snapshot.service, before?.targetId, out.map((o) => ({ targetId: o.targetId, deploymentId, endpointId: o.endpointId })));
       out.push({ endpointId: id, releaseId: meta.releaseId, targetId, snapshot: c.snapshot, consentedAt: meta.at, ...(meta.by ? { consentedBy: meta.by } : {}) });
     }
     return out;
@@ -2725,8 +2766,22 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       at: new Date().toISOString(),
       principal: answers.principal,
       releaseId,
-      allocateMcpTargetId: (endpointId) => mcpTargetId(deploymentId, endpointId, this.takenMcpTargets()),
+      allocateMcpTargetId: (endpointId, service, priorTargetId) => this.allocateMcpTarget(deploymentId, endpointId, service, priorTargetId),
     });
+    // An endpoint a release dropped and did not ask for again keeps no id: it is retired for good.
+    const ledger = this.mcpRuntime?.targetLedger;
+    if (ledger) {
+      const kept = new Set(applied.mcpConsents.map((c) => c.endpointId));
+      const declared = new Set(declaredMcpEndpoints({ accepts: target.accepts, mcp: target.mcp }).map((e) => e.id));
+      for (const g of delta.removed) {
+        if (g.kind !== 'mcp') continue;
+        const endpointId = g.id.slice('mcp:'.length);
+        if (kept.has(endpointId)) continue;
+        // A changed endpoint is asked again under the same id (D02-3); only one the release dropped retires.
+        if (declared.has(endpointId)) ledger.reserve(deploymentId, endpointId);
+        else ledger.retireEndpoint(deploymentId, endpointId, 'endpoint-dropped');
+      }
+    }
     if (applied.mcpEnabled) deployment.mcpEnabled = true;
     else delete deployment.mcpEnabled;
     if (applied.mcpConsents.length) deployment.mcpConsents = applied.mcpConsents;
@@ -3416,6 +3471,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     }
 
     this.mcpService?.forget(deploymentId);
+    this.mcpRuntime?.targetLedger?.retireDeployment(deploymentId, 'deployment-deleted');
     try {
       await this.removeStorage(deploymentId);
     } catch (error) {
@@ -3754,9 +3810,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Optional; the MCP provider switch and participation (spec 002). Absent ⇒
     // no participation is computed and no observation is kept.
     mcp?: McpAggregationService,
+    // Optional; the MCP gateway/access composition point (spec 002 foundation).
+    // Stored for slices 03 and 04; nothing here reads it yet.
+    mcpRuntime?: McpRuntime,
   ) {
     super(jobService);
     this.mcpService = mcp;
+    this.mcpRuntime = mcpRuntime;
+    // The gateway reads what to serve from this service, and the access side reads grants from it.
+    mcpRuntime?.bindDeployments(this);
+    // The rollup's provider state and each endpoint's participation follow the gateway's own status.
+    if (mcp && mcpRuntime) mcp.setGatewaySource(() => mcpRuntime.status().gateway);
     this.tailscale = tailscaleIngress ?? new RealTailscaleIngressService(dockerService);
     this.platformAttachments = new PlatformAttachmentReconciler(dockerService, platformContainers(), (id, observation) => {
       if (observation) this.mcpService?.observe(id, observation);
@@ -3874,18 +3938,104 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * unreadable manifest yields none (fail closed). `legacy` never gets here.
    */
   private async consentedMcpServices(deployment: EnhancedDeploymentDetail): Promise<string[]> {
+    return [...new Set((await this.admittedMcpConsents(deployment)).map((c) => c.snapshot.service))];
+  }
+
+  /** The consents that stand (see `consentedMcpServices`), whole. */
+  private async admittedMcpConsents(deployment: EnhancedDeploymentDetail): Promise<import('@hola/shared').McpEndpointConsent[]> {
     if (this.isolation.mode !== 'enforce' || !deployment.mcpEnabled || !deployment.mcpConsents?.length) return [];
-    const provider = this.mcpService ? this.mcpService.providerStatus().state === 'enabled' : resolveMcpProvider().enabled;
+    const provider = this.mcpService ? mcpProviderIsOn(this.mcpService.providerStatus().state) : resolveMcpProvider().enabled;
     if (!provider) return [];
     const manifest = await this.readActiveManifest(deployment).catch(() => undefined);
     if (!manifest) return [];
     const live = new Map(consentableMcpEndpoints(manifest).map((c) => [c.endpoint.id, c.snapshot]));
-    const services = new Set<string>();
-    for (const c of deployment.mcpConsents) {
+    return deployment.mcpConsents.filter((c) => {
       const now = live.get(c.endpointId);
-      if (now && sameMcpSnapshot(now, c.snapshot)) services.add(c.snapshot.service);
+      return now !== undefined && sameMcpSnapshot(now, c.snapshot);
+    });
+  }
+
+  /**
+   * What the gateway should serve (spec 002, slice 03, D03-1). Every address is read fresh from the
+   * deployment's own network (FR-059); a refusal (FR-060) or an unreadable credential keeps a target
+   * out of the render. The bearer value is handed to the credential writer and never kept.
+   */
+  async mcpDesiredTargets(options: import('./mcp/desired').McpDesiredOptions = {}): Promise<import('./mcp/desired').McpDesiredTargets> {
+    // The MCP runtime can start before anything asked for the deployments (server start-up runs both in
+    // the background). An unloaded map would read as "no deployment exists": the ledger sync below would
+    // retire every issued id for good, and the gateway would be handed an empty target set.
+    await this.ensureLoaded();
+    const secrets: string[] = [];
+    const out: import('./mcp/desired').McpDesiredTargets = {
+      targets: [],
+      statuses: [],
+      deploymentIds: [...this.deployments.keys()],
+      redact: (text) => redactKnownSecrets(text, secrets),
+    };
+    const ledger = this.mcpRuntime?.targetLedger;
+    if (ledger?.available) {
+      const all = this.ledgerConsents();
+      ledger.seed(all);
+      ledger.sync(all, new Set(out.deploymentIds));
     }
-    return [...services];
+    const credentials = this.mcpRuntime?.credentials;
+    for (const deployment of this.deployments.values()) {
+      const id = deployment.id;
+      const consents = await this.admittedMcpConsents(deployment);
+      if (consents.length === 0) continue;
+      const row = (c: { targetId: string; endpointId: string }, state: import('@hola/shared').McpTargetStatus['state'], reason?: import('@hola/shared').McpTargetStatus['reason']) =>
+        out.statuses.push({ targetId: c.targetId, deploymentId: id, endpointId: c.endpointId, state, ...(reason ? { reason } : {}) });
+      if (options.excluded?.has(id)) {
+        for (const c of consents) row(c, 'withdrawn', 'excluded');
+        continue;
+      }
+      const compose = deployment.status === 'stopped' ? undefined : await this.readRuntimeCompose(id).catch(() => undefined);
+      if (!compose) {
+        for (const c of consents) row(c, 'pending', 'not-running');
+        continue;
+      }
+      const projectName = this.projectName(id);
+      const network = defaultNetworkName(compose, projectName);
+      let members: Awaited<ReturnType<DockerService['networkEndpoints']>>;
+      let refused: string | undefined;
+      try {
+        members = await this.dockerService.networkEndpoints(network);
+        refused = await this.platformAttachments.refusalFor(
+          { deploymentId: id, projectName, network, attachments: [], foreignRoutingNames: [...this.deployments.keys()].filter((o) => o !== id) },
+          members,
+        );
+      } catch {
+        for (const c of consents) row(c, 'degraded', 'unreadable');
+        continue;
+      }
+      if (refused) {
+        for (const c of consents) row(c, 'degraded', 'attachment-refused');
+        continue;
+      }
+      let appEnv: Record<string, string> | undefined;
+      for (const c of consents) {
+        const at = mcpAddressFromMembers(members, { project: projectName, deploymentId: id, service: c.snapshot.service });
+        if (!at.ok) {
+          row(c, at.reason === 'not-running' ? 'pending' : 'degraded', at.reason);
+          continue;
+        }
+        if (c.snapshot.authMode === 'bearer') {
+          appEnv ??= await this.readActiveAppEnv(deployment).catch(() => ({}) as Record<string, string>);
+          const value = c.snapshot.secretEnv ? appEnv[c.snapshot.secretEnv] : undefined;
+          if (value) secrets.push(value);
+          const verdict = credentials ? await credentials.prepare(c.targetId, value) : ({ ok: false, reason: 'credential-unavailable' } as const);
+          if (!verdict.ok) {
+            row(c, 'degraded', 'credential-unavailable');
+            continue;
+          }
+        }
+        out.targets.push({ targetId: c.targetId, ip: at.ip, port: c.snapshot.port, path: c.snapshot.path, auth: c.snapshot.authMode, deploymentId: id, endpointId: c.endpointId });
+        row(c, 'active');
+      }
+    }
+    out.targets.sort((a, b) => a.targetId.localeCompare(b.targetId));
+    out.statuses.sort((a, b) => a.targetId.localeCompare(b.targetId));
+    return out;
   }
 
   private readonly mcpReconciles = new Map<string, Promise<void>>();
@@ -3958,9 +4108,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         if (stopped?.status === 'stopped' && stopped.mcpConsents?.length) {
           this.mcpService?.observe(deploymentId, { services: Object.fromEntries(stopped.mcpConsents.map((c) => [c.snapshot.service, 'not-running' as const])) });
         } else this.mcpService?.forget(deploymentId);
+        this.mcpRuntime?.gateway?.requestApply('attachment');
         return;
       }
       const r = await this.platformAttachments.reconcileDeployment(target);
+      // The deployment is up and attached: it may be served again, and the gateway re-reads what to serve.
+      // Only the deployment's own lifecycle job (it passes `jobLog`), or a pass while no job holds the
+      // deployment, may lift a withdrawal: a background pass landing while a job has withdrawn the app and
+      // is taking it down (a data-restoring rollback, an upgrade) would otherwise serve it again (FR-013).
+      if (jobLog !== undefined || !this.jobService.isDeploymentBusy(deploymentId)) this.mcpRuntime?.gateway?.include(deploymentId);
+      this.mcpRuntime?.gateway?.requestApply('attachment');
       if (r.refused) {
         const message = `Refused to attach platform services to ${target.network}: ${r.refused}. The app is not routed until this is resolved.`;
         this.logger.warn(message, { deploymentId });
@@ -3983,6 +4140,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * attachments made under `enforce`). Never throws.
    */
   private async detachPlatformAttachments(deploymentId: string): Promise<void> {
+    // FR-013: the gateway stops serving this deployment before anything is detached or taken down.
+    // Bounded, and never an error here: the gateway is not on the lifecycle's critical path (FR-037).
+    await this.withdrawFromMcpGateway(deploymentId);
     try {
       const compose = await this.readRuntimeCompose(deploymentId);
       const networks = new Set([projectNetworkName(deploymentId, 'default')]);
@@ -3994,14 +4154,93 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
   }
 
-  /** Every deployment's reconcile target (the periodic pass's input). */
-  private async allPlatformTargets(): Promise<ReconcileTarget[]> {
-    const out: ReconcileTarget[] = [];
-    for (const id of this.deployments.keys()) {
-      const t = await this.platformTarget(id);
-      if (t) out.push(t);
+  /** How long a lifecycle step waits for the gateway to confirm a withdrawal (FR-013). Overridable in tests. */
+  mcpWithdrawBoundMs = 10_000;
+
+  private async withdrawFromMcpGateway(deploymentId: string): Promise<void> {
+    const gateway = this.mcpRuntime?.gateway;
+    if (!gateway) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        gateway.withdrawDeployment(deploymentId),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, this.mcpWithdrawBoundMs);
+        }),
+      ]);
+    } catch (error) {
+      this.logger.warn('The MCP gateway could not confirm a withdrawal', { deploymentId, error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return out;
+  }
+
+  private lastMcpRoute: string | undefined;
+
+  /**
+   * Publish (or withdraw) the MCP core route (D03-9) and tell the gateway whether it is out. Evaluated
+   * at start-up and on every periodic pass; the file is only rewritten when the decision changes.
+   * Never throws: a route that cannot be written is withheld and said so.
+   */
+  private async reconcileMcpRoute(): Promise<void> {
+    const rt = this.mcpRuntime;
+    if (!rt) return;
+    try {
+      const providerOn = this.isolation.mode === 'enforce' && (this.mcpService ? mcpProviderIsOn(this.mcpService.providerStatus().state) : resolveMcpProvider().enabled);
+      const gatewayName = resolveMcpGatewayContainer();
+      const present = async (name: string) => (await this.dockerService.containerNetworks(name).catch(() => null)) !== null;
+      const decision = mcpRouteDecision(process.env, {
+        providerEnabled: providerOn,
+        gatewayContainer: providerOn ? await present(gatewayName) : false,
+        adapterContainer: providerOn ? await present(resolveMcpAuthContainer()) : false,
+        gatewayUrl: `http://${gatewayName}:${MCP_GATEWAY_PORT}`,
+      });
+      const key = JSON.stringify(decision);
+      if (key !== this.lastMcpRoute) {
+        await this.routingService.emitMcpRoute?.(decision.state === 'emitted' ? decision.route : undefined);
+        this.lastMcpRoute = key;
+        if (decision.state === 'withheld' && providerOn) this.logger.warn('The MCP route is withheld', { reason: decision.reason });
+      }
+      (rt.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void }).setRoute?.(
+        decision.state === 'emitted' ? { state: 'emitted' } : { state: 'withheld', reason: decision.reason },
+      );
+    } catch (error) {
+      this.logger.warn('Could not reconcile the MCP route', { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  private fullPass: Promise<void> | undefined;
+
+  /**
+   * One whole reconcile: every deployment through its own chained pass (each computes its target when
+   * that pass starts, so a grant change landing mid-pass is never overtaken by a stale read, #737
+   * item 4), then the platform is detached from app networks nothing claims, then the gateway is
+   * asked for a pass. Whole passes are serialized: one running is awaited, not doubled. Never throws.
+   */
+  private reconcileEveryDeployment(): Promise<void> {
+    const run = async () => {
+      while (this.fullPass) await this.fullPass.catch(() => undefined);
+      const pass = (async () => {
+        const ids = [...this.deployments.keys()];
+        await Promise.all(ids.map((id) => this.reconcilePlatformAttachments(id)));
+        // Claims are read after the passes: under `legacy` there are none, which detaches every app network.
+        const claimed = new Set<string>();
+        for (const id of [...this.deployments.keys()]) {
+          const t = await this.platformTarget(id).catch(() => undefined);
+          if (t) claimed.add(t.network);
+        }
+        await this.platformAttachments.detachUnclaimed(claimed);
+        await this.reconcileMcpRoute();
+        this.mcpRuntime?.gateway?.requestApply('periodic');
+      })();
+      this.fullPass = pass.finally(() => {
+        this.fullPass = undefined;
+      });
+      await pass;
+    };
+    return run().catch((error) => {
+      this.logger.warn('Platform attachment reconcile failed', { error: error instanceof Error ? error.message : String(error) });
+    });
   }
 
   /** Stop the periodic attachment reconcile (shutdown, tests). */
@@ -9687,6 +9926,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (!(await this.storageService.fileExists('deployments'))) {
       await this.migrateLegacyAppsDataGrants();
       await this.migrateLegacyElevatedGrants();
+      // An empty host still starts the gateway and publishes (or withholds) the MCP route: a first
+      // deployment would otherwise find an MCP runtime that was never started.
+      this.isolationStartup = this.startNetworkIsolation();
       return;
     }
 
@@ -9789,15 +10031,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       );
     }
     this.logger.info('App network isolation', { mode });
-    try {
-      // Under `legacy` the targets are empty, so this detaches the platform from
-      // every app network: rolled-back apps are reached over `hola` again.
-      await this.platformAttachments.reconcileAll(await this.allPlatformTargets());
-    } catch (error) {
-      this.logger.warn('Initial platform attachment reconcile failed', { error: error instanceof Error ? error.message : String(error) });
-    }
+    // Under `legacy` no deployment claims a network, so this detaches the platform from
+    // every app network: rolled-back apps are reached over `hola` again.
+    await this.reconcileEveryDeployment();
     await this.queueIsolationMigrations();
-    if (mode === 'enforce') this.platformAttachments.start(attachIntervalMs(), () => this.allPlatformTargets());
+    if (mode === 'enforce') this.platformAttachments.start(attachIntervalMs(), () => this.reconcileEveryDeployment());
+    // The gateway's first apply comes after the first chained pass, so what it serves is what is attached.
+    try {
+      await this.mcpRuntime?.start();
+    } catch (error) {
+      this.logger.warn('The MCP runtime did not start', { error: error instanceof Error ? error.message : String(error) });
+    }
+    await this.reconcileMcpRoute();
   }
 
   /**

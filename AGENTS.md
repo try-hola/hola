@@ -30,7 +30,8 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
 - **Integration tests** (`*.it.ts`) are **excluded** from the default suite and
   **gated on a reachable Docker daemon** (`describe.skipIf(!dockerOk)`). Run via
   `bun run test:integration`. Some boot real Authentik (slow: image pull +
-  migrations).
+  migrations). The MCP gateway/adapter/Authentik suites need root and run via
+  `bun run test:integration:root` (CI runs it under sudo).
 - Always run typecheck + lint + test + build before opening a PR. Note: CI's
   typecheck has caught issues the local run missed after a lint auto-fix — re-run
   typecheck after lint fixes.

@@ -13,6 +13,24 @@ contains it.
 
 ### Added
 
+- **MCP gateway and access control** (spec 002, slices 03 and 04; MCP aggregation is **not
+  shipped**, the public rollout is slice 07): a renderer for the pinned agentgateway
+  configuration, a gateway service that validates a candidate, applies it atomically, confirms it
+  on the running gateway and keeps withdrawn access closed until it does, a persisted target-id
+  ledger, and a periodic reconcile. Behind it sit the Hola-private auth adapter (`hola-mcp-auth`,
+  an optional compose service that runs from the server image), the access service (profiles,
+  grants, named revocable `hola_mcp_` tokens, per-user OAuth bindings, restore detection), the MCP
+  OAuth resource in Authentik (one public provider with PKCE S256, a user-UUID subject and a
+  5-minute token) and owner-only upstream credential files. The MCP core route is written only
+  when every precondition holds (both runtime slots built, the provider enabled and ready, an
+  exposure and a domain set). The stock stack does not run the gateway or the adapter, so on an
+  install no route or listener exists and no app behaves differently. The joint suite
+  (`mcp-gateway-auth.it.ts`) proves the real gateway, the real adapter and a real Authentik
+  together on a Docker daemon; it does not use real MCP clients or a public host. Known limit: an
+  upstream's HTTP status and body are relayed to the client on a failed call (headers are
+  stripped); the pinned gateway has no feature to replace them. A Hola token is refused by the
+  control plane. Listing each target's tools (the tool-name warning, the new-tool review of
+  all-tools grants) is slice 05.
 - **MCP aggregation groundwork** (spec 002, slice 02; MCP aggregation is **not shipped**): the
   `mcp@1` contract, a plural `mcp` block in the manifest, per-endpoint operator consent through
   the existing grant machinery (`mcp:<endpoint id>`, `mcp:*`), the `mcp` platform attachment

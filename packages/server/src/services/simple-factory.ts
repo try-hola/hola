@@ -32,9 +32,12 @@ import { RealValidationService, MockValidationService, type ValidationService } 
 import { RealRoutingService, MockRoutingService, type RoutingService } from './core/routing';
 import { RealDeploymentService, MockDeploymentService, type DeploymentService } from './core/deployment';
 import { RealMcpAggregationService, MockMcpAggregationService, type McpAggregationService } from './core/mcp-aggregation';
+import { createMcpRuntime, createMockMcpRuntime } from './core/mcp/runtime';
+import type { McpRuntime } from './core/mcp/types';
 import { RealAuthentikProvisionerService, MockProvisionerService, NoneProvisionerService, type ProvisionerService } from './core/provisioner';
 import { RealTailscaleIngressService, MockTailscaleIngressService, type TailscaleIngressService } from './core/tailscale-ingress';
 import { authConfig } from '../config/auth';
+import { getHolaDataDir } from '../config/paths';
 import { resolveOidcConfig } from '../config/oidc';
 import { createRealDiagnosticsService, MockDiagnosticsService, type DiagnosticsService } from './core/diagnostics';
 import { rootRedirectHost } from './core/routing';
@@ -73,6 +76,8 @@ export interface Services {
   deployments: DeploymentService;
   /** MCP provider switch and per-endpoint participation (spec 002). */
   mcp: McpAggregationService;
+  /** The MCP gateway/access composition point (spec 002 foundation); its slots are absent until slices 03 and 04 build them. */
+  mcpRuntime: McpRuntime;
   /** Measured diagnostics for `hola doctor` and the operations overview (spec 016). */
   diagnostics: DiagnosticsService;
 }
@@ -126,6 +131,7 @@ export function createServices(env: ServiceEnvironment): Services {
       tailscaleIngress: new MockTailscaleIngressService(),
       deployments: new MockDeploymentService(jobs),
       mcp: new MockMcpAggregationService(),
+      mcpRuntime: createMockMcpRuntime(),
       diagnostics: new MockDiagnosticsService(),
     };
   }
@@ -168,7 +174,8 @@ export function createServices(env: ServiceEnvironment): Services {
     const tailscaleIngress = new MockTailscaleIngressService();
 
     const mcp = new RealMcpAggregationService();
-    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, undefined, tailscaleIngress, mcp);
+    const mcpRuntime = createMcpRuntime({ dataDir: getHolaDataDir(), docker });
+    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, undefined, tailscaleIngress, mcp, mcpRuntime);
     // Restore-on-install (spec 007): wire the back-reference draft-creation
     // needs to resolve/validate a restoreFrom choice. Set post-construction —
     // `deployments` itself takes `drafts` as a constructor argument, so this
@@ -202,6 +209,7 @@ export function createServices(env: ServiceEnvironment): Services {
       tailscaleIngress,
       deployments,
       mcp,
+      mcpRuntime,
       diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }),
     };
   }
@@ -265,7 +273,8 @@ export function createServices(env: ServiceEnvironment): Services {
   const tailscaleIngress = new RealTailscaleIngressService(docker);
   const mcp = new RealMcpAggregationService();
   mcp.logStartup();
-  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, contractTokens, tailscaleIngress, mcp);
+  const mcpRuntime = createMcpRuntime({ dataDir: getHolaDataDir(), docker });
+  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, contractTokens, tailscaleIngress, mcp, mcpRuntime);
   // Restore-on-install (spec 007): see the development block above for why
   // this is a post-construction setter rather than a constructor argument.
   drafts.setDeploymentsService(deployments);
@@ -296,6 +305,7 @@ export function createServices(env: ServiceEnvironment): Services {
     tailscaleIngress,
     deployments,
     mcp,
+    mcpRuntime,
     diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }),
   };
 }

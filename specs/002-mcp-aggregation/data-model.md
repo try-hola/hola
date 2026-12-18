@@ -133,3 +133,90 @@ declared ──enable+consent──▶ consented ──(03 observes)──▶ ac
    │                            ├── legacy / provider off / refused / not running → denied (consent kept)
    └────────────────────────────┴── unstarted promote reverted → previous state (spec 014)
 ```
+
+## Slices 03 and 04
+
+*(Added 2026-12-17 by the joint slice 03/04 design pass.)* Exact TypeScript types are in the
+contracts named per entity; this section says what each entity is, where it lives, who owns it
+and how it changes. Nothing here holds a secret value except the two runtime files marked
+**secret**, which live only in their group-owned volume and are never read back into an API.
+
+### 10. Target-id ledger (slice 03) — `config/mcp/target-ledger.json`, `0600`
+
+| Field | Rule |
+|---|---|
+| `version` | `1` |
+| `current[targetId]` | `{ deploymentId, endpointId, service, state: 'consented' \| 'reserved' }` — `reserved` after a revoke, so re-consenting the same service restores the same id |
+| `retired[targetId]` | `{ retiredAt, reason: 'service-changed' \| 'endpoint-dropped' \| 'deployment-deleted' }`; never reissued |
+
+Derivation (D03-8): SHA-256 over `deploymentId \0 endpointId`, then `… \0 service`, then
+`… \0 service \0 n`, base32 `[a-z2-7]`, 10 characters then 12; the first candidate neither current
+for another pair nor retired. Seeded from slice 02 consents on first start. Unreadable → new
+consents refused (`MCP_TARGET_LEDGER_UNAVAILABLE`); existing targets keep rendering.
+
+### 11. Gateway state (slice 03) — `config/mcp/gateway-state.json`, `0600`
+
+`{ version: 1, desiredGeneration, applied: { generation, sha256, at } | null, lastGood: { generation,
+at } | null, lastError: string | null, stoppedFailClosed: boolean }`. `generation` increments per
+rendered candidate whose sha256 differs from `applied.sha256`. Generated runtime files
+(`config.yaml`, candidates) are derived and may be deleted; the same state re-renders them
+byte-identically (SC-007).
+
+### 12. Render input (foundation type, slice 03 renders) — [gateway-config.md § Renderer input](./contracts/gateway-config.md#renderer-input-agreed-2026-12-17)
+
+Built per apply, never stored: targets from `mcpDesiredTargets()` (address read now), profiles
+from `McpProfileSource.renderProfiles()`, front CIDRs and adapter IP read now, limits from settings.
+
+### 13. Gateway and target status (foundation types in `packages/shared/src/index.ts`)
+
+| Entity | Fields |
+|---|---|
+| `McpGatewayStatus` | `state: 'disabled' \| 'starting' \| 'healthy' \| 'degraded'`, `reason?`, `desiredGeneration`, `appliedGeneration`, `lastGood?`, `lastError?` (sanitized), `barrier: { profiles: number; since?: string }`, `route: 'emitted' \| 'withheld'`, `routeReason?`, `limits`, `concurrencyBound: 'none'`, `toolNames: 'not-observed'`, `targets: McpTargetStatus[]` |
+| `McpTargetStatus` | `targetId`, `deploymentId`, `endpointId`, `state: 'active' \| 'pending' \| 'degraded' \| 'withdrawn'`, `reason?: 'not-running' \| 'multi-replica' \| 'unreadable' \| 'credential-unavailable' \| 'attachment-refused' \| 'apply-unconfirmed' \| 'excluded'` |
+
+### 14. Access store (slice 04) — `config/mcp/access.json`, `0600`, read fails closed — [mcp-access-service.md](./contracts/mcp-access-service.md)
+
+| Entity | Key | Notes |
+|---|---|---|
+| Profile | `id` (`^[a-z][a-z0-9-]{0,31}$`; `none`, `hola-*` reserved) | `name`, `grants[]`, timestamps; default deny |
+| Profile grant | `(deploymentId, endpointId, targetId)` | `tools: { kind: 'all', acknowledgedAt } \| { kind: 'tools', names[] }`; `state` computed: `current` when `targetId` is the endpoint's current id, else `stale` |
+| OAuth binding | `subject` = `sha256(user UUID)` | `userUuid`, `username?`, `profile`; at most one per subject |
+| MCP token | `id` (`[a-z2-7]{12}`) | `verifier: sha256:…`, `profile`, `name`, `createdAt`, `expiresAt` (≤ 365 days), `revokedAt?`, `revokedReason?`, `lastUsedAt?` |
+| File header | — | `epoch` (32 hex, re-minted by a quarantine), `revision` (monotonic per write); compared with `store.json` `source` at start-up to detect a restore ([§ Restore detection](./contracts/mcp-access-service.md#restore-detection)) |
+
+### 15. Adapter files (foundation writer; slice 04 reads) — [adapter-store.md](./contracts/adapter-store.md)
+
+`store.json` (projection: tokens without names, subjects, profile ids, `barred`, and `source`
+= the `epoch`/`revision` of the `access.json` it came from), `config.json`
+(issuer, audience, URLs, client id, cache bounds; no secret), `introspection.secret` (**secret**),
+`usage.json` (adapter-written: token id → minute). Upstream credential files
+`secrets/<targetId>.token` (**secret**, slice 04 writer, slice 03 caller).
+
+### State transitions
+
+**Gateway apply** (one at a time): `idle → rendering → validating → (barrier raised) → written →
+confirming → confirmed (bars lowered, stale files deleted) → idle`; `validating ✗ → degraded
+(validate-failed), file untouched`; `confirming ✗ → degraded (apply-unconfirmed), bars kept,
+retry with backoff`; `barrier ✗ and confirming ✗ → stopped-fail-closed → (next valid candidate
+written) → starting → confirming`.
+
+**Target**: `pending (address not-running) ⇄ active (rendered + confirmed)`; `active → degraded`
+(multi-replica, unreadable, credential-unavailable, apply-unconfirmed); `* → withdrawn`
+(excluded for teardown, consent revoked, deployment disabled) — withdrawal confirmed or barred
+before detach; a new target id replaces a withdrawn one when the service changes.
+
+**Access store** (start-up): `access.json` older than the last projection, from another epoch, or
+without a projection → `quarantined` (every token `revoked: restore`, every binding dropped, new
+epoch) → projected; otherwise projected as is.
+
+**Token**: `active → revoked` (operator, rotated, profile-deleted, restore) · `active → expired`
+(time) — both terminal; rotation creates a new `active` token in the same write.
+
+**Grant**: `current → stale` when its target id is retired or re-minted (never back); `stale` is
+inert and reported until an operator removes or replaces it.
+
+**OAuth binding**: `absent → bound → absent`; unbinding removes the projection entry first, then
+the Authentik group membership and the user's MCP access tokens (FR-057).
+
+**Barrier** (per profile): `clear → barred(g)` before a narrowing write of generation `g` →
+`clear` when a generation ≥ `g` is confirmed; boot bars every profile until the first confirmation.

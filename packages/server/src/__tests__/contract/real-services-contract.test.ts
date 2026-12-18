@@ -31,6 +31,10 @@ import { RealJobService } from '../../services/core/jobs';
 import { RealValidationService } from '../../services/core/validation';
 import { MockDockerService } from '../../services/core/docker';
 import { MockSystemMonitoringService } from '../../services/core/system-monitoring';
+import { createMcpRuntime, createMockMcpRuntime } from '../../services/core/mcp/runtime';
+import { MockMcpAccessService } from '../../services/core/mcp/access';
+import type { McpAccessService } from '../../services/core/mcp/types';
+import { started as accessStarted } from '../mcp/access-harness';
 import { ValidationError } from '../../middleware/error-mapping';
 
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
@@ -188,5 +192,65 @@ describe('Contract (real services): deployment consistency + durability', () => 
     const map = await restarted.routing.getRoutingMap();
     const rules = Object.values(map);
     expect(rules.some((r) => r.deploymentId === created.deploymentId)).toBe(true);
+  });
+});
+
+describe('Contract (real services): MCP runtime (spec 002 foundation)', () => {
+  let dataRoot: string | undefined;
+  afterEach(async () => {
+    if (dataRoot) await rm(dataRoot, { recursive: true, force: true });
+    dataRoot = undefined;
+  });
+
+  /** Real and Mock honour one contract: both slots exist and report, and a provider-off boot writes nothing. */
+  for (const kind of ['real', 'mock'] as const) {
+    test(`${kind}: both slots are always built, a provider-off start() boots without starting them, and nothing is written for the gateway`, async () => {
+      dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-runtime-'));
+      const rt = kind === 'real' ? createMcpRuntime({ dataDir: dataRoot, docker: new MockDockerService() }) : createMockMcpRuntime({ dataDir: dataRoot });
+      expect(rt.gateway).toBeDefined();
+      expect(rt.access).toBeDefined();
+      expect(rt.credentials).toBeDefined();
+      expect(rt.status().gateway.state).toBeDefined();
+      expect(rt.status().access.state).toBeDefined();
+      await rt.start();
+      expect(rt.paths.gatewayConfig).toBe(join(dataRoot, 'runtime', 'mcp', 'gateway', 'config.yaml'));
+      // No route, no gateway configuration, no adapter store is written by the foundation.
+      expect(await rt.files.read(rt.paths.gatewayConfig)).toBeUndefined();
+      expect(await rt.files.read(rt.paths.adapterStore)).toBeUndefined();
+    });
+  }
+
+  /** Slice 04: the Real and Mock access services honour one contract. */
+  for (const kind of ['real', 'mock'] as const) {
+    test(`${kind} access service: default deny, profiles, a token that is shown once and listed without its secret`, async () => {
+      let svc: McpAccessService;
+      if (kind === 'real') {
+        const h = await accessStarted({ HOLA_AUTH_MODE: 'none' });
+        svc = h.svc;
+      } else {
+        svc = new MockMcpAccessService();
+      }
+      expect(await svc.listProfiles()).toEqual([]);
+      expect(await svc.listTokens()).toEqual([]);
+      await svc.createProfile({ id: 'dev', name: 'Dev' });
+      await expect(svc.createProfile({ id: 'none', name: 'x' })).rejects.toMatchObject({ code: 'MCP_PROFILE_RESERVED' });
+      const t = await svc.createToken({ name: 'ci', profile: 'dev' });
+      expect(t.token.startsWith(`hola_mcp_${t.id}_`)).toBe(true);
+      const listed = JSON.stringify(await svc.listTokens());
+      expect(listed).not.toContain(t.token);
+      await svc.revokeToken(t.id);
+      expect((await svc.listTokens())[0]!.state).toBe('revoked');
+      await expect(svc.revokeToken('aaaaaaaaaaaa')).rejects.toMatchObject({ code: 'MCP_TOKEN_NOT_FOUND' });
+    });
+  }
+
+  test('the Real runtime writes the adapter store as a group-readable 0440 file through the real file store', async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-runtime-'));
+    const rt = createMcpRuntime({ dataDir: dataRoot, docker: new MockDockerService() });
+    // Own gid: the root-only chown to the adapter group is proven in the Docker-gated suites.
+    const own = process.getgid?.() ?? 0;
+    await rt.files.ensureGroupDir(rt.paths.adapterDir, own);
+    await rt.files.writeGroupFile(rt.paths.adapterConfig, '{"version":1}\n', own);
+    expect(await readFile(rt.paths.adapterConfig, 'utf8')).toBe('{"version":1}\n');
   });
 });

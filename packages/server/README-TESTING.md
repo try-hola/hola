@@ -116,7 +116,14 @@ bun test
 
 # Real-Docker orchestration + end-to-end smoke (workflow + restart recovery)
 bun run test:integration
+
+# MCP gateway, adapter and Authentik suites (real Docker, need root: they write group-owned
+# files into Docker volumes and chown them to the platform gids). CI runs this under sudo.
+sudo -E env "PATH=$PATH" bun run test:integration:root
 ```
+
+The root-only suites never skip for want of root: each carries a "root prerequisite" test
+that fails when not run as root.
 
 ## Test Organization
 

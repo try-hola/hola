@@ -82,6 +82,7 @@ import { initializeLogger, getLogger } from './lib/logger';
 import { initializeMetrics } from './lib/metrics';
 import { createRequestMiddleware, createHealthMiddleware, getRequestContext, type RequestContext } from './middleware/request';
 import { getServices, resetServices } from './services/simple-factory';
+import { resolveMcpProvider } from './services/core/mcp-aggregation';
 import { coreRoutesFromEnv, traefikDashboardStatus } from './services/core/routing';
 import { parsePreflightIntent } from './services/core/validation';
 import { mergeUpgradeAppEnv } from './services/core/upgrade-env';
@@ -2717,6 +2718,28 @@ export async function createInProcessApp(options: InProcessAppOptions = {}): Pro
  * still be migrating at first boot, so this retries with backoff and never blocks
  * serving — until it succeeds, /api/auth/config reports the admin-key fallback.
  */
+/**
+ * MCP access (spec 002 slice 04): when MCP is enabled, boot the runtime (restore detection, first
+ * projection) and, under HOLA_AUTH_MODE=authentik, provision the MCP OAuth resource in the
+ * background. Best-effort and never fatal: an access service that cannot start reports
+ * `unavailable` and the adapter fails closed; OAuth stays 503 until provisioning succeeds
+ * (the access service's own maintenance tick retries it).
+ */
+async function initializeMcpAccess(): Promise<void> {
+  if (!resolveMcpProvider(process.env.HOLA_MCP_ENABLED).enabled) return;
+  const { mcpRuntime, deployments, provisioner } = getServices();
+  try {
+    mcpRuntime.bindDeployments(deployments);
+    await mcpRuntime.start();
+  } catch (error) {
+    logger.error('MCP runtime failed to start; MCP access stays unavailable', error instanceof Error ? error : new Error(String(error)));
+    return;
+  }
+  if (authConfig.mode !== 'authentik') return;
+  mcpRuntime.access.attachProvisioner(provisioner);
+  await mcpRuntime.access.ensureOAuth();
+}
+
 async function initializePlatformAuth(): Promise<void> {
   if (!featureFlags.useAuth || authConfig.mode !== 'authentik') return;
   if (process.env.HOLA_OIDC_ISSUER && process.env.HOLA_OIDC_CLIENT_ID) {
@@ -2826,6 +2849,7 @@ if (shouldAutoStart) {
 
   // Self-provision the dashboard OIDC client in the background (best-effort).
   void initializePlatformAuth();
+  void initializeMcpAccess();
 
   // Rehydrate deployments eagerly: loading them is what rebuilds the Traefik
   // dynamic config from the persisted routes, so without this an upgrade's

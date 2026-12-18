@@ -214,7 +214,7 @@ export interface ApplyMeta {
   principal?: string;
   releaseId: string;
   /** Allocates a host-unique target id for a first consent (D02-11); a re-consent of the same endpoint reuses its id. */
-  allocateMcpTargetId?: (endpointId: string) => string;
+  allocateMcpTargetId?: (endpointId: string, service: string, priorTargetId?: string) => string;
 }
 
 /**
@@ -267,7 +267,12 @@ export function applyUpgradeGrants(
       const target = consentable.get(endpointId);
       if (!yesMcp.has(endpointId) || !target) continue; // unanswered: stays pending-consent
       history.push(entry('consented', g));
-      const targetId = priorMcp.get(endpointId)?.targetId ?? meta.allocateMcpTargetId?.(endpointId);
+      const prior = priorMcp.get(endpointId);
+      // A prior id is reused while the service is the same; a changed service asks the allocator,
+      // which (with the ledger) mints a new one and retires the old (D03-8).
+      const targetId = prior && prior.snapshot.service === target.snapshot.service
+        ? prior.targetId
+        : (meta.allocateMcpTargetId?.(endpointId, target.snapshot.service, prior?.targetId) ?? prior?.targetId);
       if (!targetId) throw new Error(`no target id could be allocated for MCP endpoint '${endpointId}'`);
       mcpConsents.push({
         endpointId,

@@ -19,6 +19,7 @@ import { MockDockerService } from '../../services/core/docker';
 import { NoneProvisionerService } from '../../services/core/provisioner';
 import { MockMcpAggregationService } from '../../services/core/mcp-aggregation';
 import { projectNetworkName } from '../../services/core/compose-network';
+import type { McpRuntime } from '../../services/core/mcp/types';
 
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
 type ValidationArg = ConstructorParameters<typeof RealDraftService>[2];
@@ -69,6 +70,8 @@ export const MCP_APPS: Record<string, McpAppDef> = {
       '4.0.0': { mcp: [endpoint(), endpoint({ id: 'tools', path: '/tools/', params: undefined, auth: { mode: 'none' } })] },
       // No longer accepts mcp@1 at all.
       '5.0.0': { accepts: [], mcp: undefined },
+      // The endpoint moves to another service of the same compose.
+      '6.0.0': { mcp: [endpoint({ service: 'web' })] },
     },
   },
   // Declares the block but not `mcp@1`: nothing registers.
@@ -124,6 +127,8 @@ export interface McpSystem {
   cleanup(): Promise<void>;
   /** A second service over the same storage, Docker and provider (a server restart): its start-up pass runs. */
   restart(): Promise<RealDeploymentService>;
+  /** A second service over the same storage, Docker and provider that has NOT loaded anything yet (a server that just started). */
+  unloaded(): RealDeploymentService;
   /** The platform containers exist on this host (Traefik and the MCP gateway). */
   platformUp(): void;
   /** One running container of `service` is on the deployment's default network. */
@@ -136,7 +141,7 @@ export interface McpSystem {
   promote(deploymentId: string, appId: string, version: string, request?: Record<string, unknown>): Promise<unknown>;
 }
 
-export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; provider?: boolean } = {}): Promise<McpSystem> {
+export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; provider?: boolean; runtime?: McpRuntime } = {}): Promise<McpSystem> {
   const dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-'));
   const previous = process.env.HOLA_APP_NETWORK_ISOLATION;
   if (env.isolation) process.env.HOLA_APP_NETWORK_ISOLATION = env.isolation;
@@ -150,7 +155,7 @@ export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; pro
   const mcp = new MockMcpAggregationService();
   mcp.provider = env.provider ?? false;
   mcp.isolation = env.isolation ?? 'enforce';
-  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp);
+  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp, env.runtime);
   // The constructor resolved the isolation mode; the env var is no longer needed.
   if (previous === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
   else process.env.HOLA_APP_NETWORK_ISOLATION = previous;
@@ -166,10 +171,13 @@ export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; pro
     cleanup: () => rm(dataRoot, { recursive: true, force: true }),
     finalized,
     async restart() {
-      const next = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp);
+      const next = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp, env.runtime);
       await next.listDeployments({});
       await next.networkIsolationStarted();
       return next;
+    },
+    unloaded() {
+      return new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp, env.runtime);
     },
     platformUp() {
       for (const name of ['traefik', 'hola-mcp-gateway']) if (!docker.containerAttachments.has(name)) docker.containerAttachments.set(name, new Set());
