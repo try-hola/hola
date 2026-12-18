@@ -1,13 +1,15 @@
 # Dependabot keeps this repo's dependencies current. Note the split with the
 # catalog: try-hola/apps uses **Renovate** for upstream app image pins; this repo
-# (the server/web/CLI Bun monorepo) uses **Dependabot** for its npm workspace,
+# (the server/web/CLI Bun monorepo) uses **Dependabot** for its Bun workspace,
 # GitHub Actions, and container base images. Weekly cadence + grouped minor/patch
 # updates keep PR volume low; majors arrive individually for scrutiny.
 version: 2
 updates:
   # JS/TS dependencies across the Bun workspace. The root bun.lock covers every
-  # packages/* workspace, so a single "/" entry updates them all.
-  - package-ecosystem: "npm"
+  # packages/* workspace, so a single "/" entry updates them all. The ecosystem is
+  # "bun": Dependabot's npm ecosystem refuses a repository whose only lockfile is
+  # bun.lock ("Bun is misconfigured") and aborts every run.
+  - package-ecosystem: "bun"
     directory: "/"
     schedule:
       interval: "weekly"
