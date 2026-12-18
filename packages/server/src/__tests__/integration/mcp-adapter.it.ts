@@ -30,6 +30,7 @@ import { RealMcpFileStore } from '../../services/core/mcp/files';
 import { mcpPaths, MCP_ADAPTER_GROUP_GID, MCP_ADAPTER_UID, MCP_GATEWAY_GROUP_GID, type McpPaths } from '../../services/core/mcp/types';
 import { RealMcpUpstreamCredentials } from '../../services/core/mcp/upstream-credentials';
 import { isRoot, requireRoot } from '../helpers/require-root';
+import { tokenSecret } from '../mcp/token-parts';
 
 const execAsync = promisify(exec);
 
@@ -223,7 +224,7 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
   test('decision rows over HTTP: missing, malformed, unknown id, wrong secret, ambiguous, SEC-B-CROSS (another token\'s secret under this id)', async () => {
     const a = await svc.createToken({ name: 'a', profile: 'dev' });
     const b = await svc.createToken({ name: 'b', profile: 'ops' });
-    const secret = (t: string) => t.split('_')[3]!;
+    const secret = (t: string) => tokenSecret(t);
 
     const missing = await check({});
     expect(missing.status).toBe(401);
@@ -356,7 +357,7 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
     const logs = await sh(`docker logs ${CONTAINER}`, 30_000);
     const all = logs.stdout + logs.stderr;
     expect(all.length).toBeGreaterThan(0);
-    expect(all).not.toContain(fresh.token.split('_')[3]!);
+    expect(all).not.toContain(tokenSecret(fresh.token));
     expect(all).not.toContain(fresh.token);
     expect(all).not.toContain('B'.repeat(43));
   });

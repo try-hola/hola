@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import { RealMcpUpstreamCredentials } from '../../services/core/mcp/upstream-credentials';
 import { started, USER_A, grantAll, type Harness } from '../mcp/access-harness';
+import { tokenSecret } from '../mcp/token-parts';
 
 const INTROSPECTION = 'synthetic-introspection-secret'; // FakeProvisioner's client secret
 const UPSTREAM = 'synthetic-upstream-credential-7777';
@@ -44,9 +45,9 @@ describe('secret sweep', () => {
     await h.svc.createProfile({ id: 'dev', name: 'Dev' }, 'admin');
     await h.svc.setGrants('dev', [grantAll]);
     const t = await h.svc.createToken({ name: 'ci', profile: 'dev' }, 'admin');
-    const secret = t.token.split('_')[3]!;
+    const secret = tokenSecret(t.token);
     const rotated = await h.svc.rotateToken(t.id, 'admin');
-    const rotatedSecret = rotated.token.split('_')[3]!;
+    const rotatedSecret = tokenSecret(rotated.token);
     await h.svc.revokeToken(rotated.id, 'admin');
     await h.svc.bind(USER_A, 'dev', 'admin');
     await h.svc.ensureOAuth();

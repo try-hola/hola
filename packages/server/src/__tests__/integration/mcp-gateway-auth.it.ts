@@ -51,6 +51,7 @@ import { mcpRouteDecision, RealRoutingService } from '../../services/core/routin
 import { RealStorageService } from '../../services/core/storage';
 import { authorize, claims, tokensFor, type PkceContext } from '../helpers/authentik-pkce';
 import { isRoot, requireRoot } from '../helpers/require-root';
+import { tokenSecret } from '../mcp/token-parts';
 
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -475,8 +476,7 @@ describe.skipIf(!dockerOk || !isRoot)('MCP gateway + auth adapter + Authentik, e
   let ops: { id: string; token: string };
   let both: { id: string; token: string };
   let empty: { id: string; token: string };
-  const tokenSecret = (t: string) => t.split('_')[3]!;
-
+  
   beforeAll(async () => {
     // Capture everything Hola's own process prints, for the J12 secret scan.
     const out = process.stdout.write.bind(process.stdout);
