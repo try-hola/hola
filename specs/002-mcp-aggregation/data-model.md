@@ -157,7 +157,11 @@ consents refused (`MCP_TARGET_LEDGER_UNAVAILABLE`); existing targets keep render
 ### 11. Gateway state (slice 03) — `config/mcp/gateway-state.json`, `0600`
 
 `{ version: 1, desiredGeneration, applied: { generation, sha256, at } | null, lastGood: { generation,
-at } | null, lastError: string | null, stoppedFailClosed: boolean }`. `generation` increments per
+at } | null, lastError: string | null, stoppedFailClosed: boolean }`. *(2026-12-18, owner decision on
+#745: the persisted shape is `{ version: 1, desiredGeneration, appliedGeneration, appliedHash,
+stoppedForSafety?: { at, generation } }`; `stoppedForSafety` is written before Hola attempts to stop
+the gateway container for safety (so it is also present when that stop fails) and removed only by a
+confirmed apply, and is what lets a restarted Hola tell its own stop from an operator's.)* `generation` increments per
 rendered candidate whose sha256 differs from `applied.sha256`. Generated runtime files
 (`config.yaml`, candidates) are derived and may be deleted; the same state re-renders them
 byte-identically (SC-007).
@@ -198,7 +202,10 @@ from `McpProfileSource.renderProfiles()`, front CIDRs and adapter IP read now, l
 confirming → confirmed (bars lowered, stale files deleted) → idle`; `validating ✗ → degraded
 (validate-failed), file untouched`; `confirming ✗ → degraded (apply-unconfirmed), bars kept,
 retry with backoff`; `barrier ✗ and confirming ✗ → stopped-fail-closed → (next valid candidate
-written) → starting → confirming`.
+written) → starting → confirming`. *(2026-12-18, #745: `stopped-fail-closed` survives a Hola restart
+through the persisted `stoppedForSafety` record; a start that cannot be confirmed returns to
+`stopped-fail-closed`. A container stopped with no record reads `gateway-stopped` and is not started;
+a fail-closed stop that finds it already stopped leaves it so and writes no record.)*
 
 **Target**: `pending (address not-running) ⇄ active (rendered + confirmed)`; `active → degraded`
 (multi-replica, unreadable, credential-unavailable, apply-unconfirmed); `* → withdrawn`

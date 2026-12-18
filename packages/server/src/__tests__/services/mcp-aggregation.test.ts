@@ -134,7 +134,7 @@ describe('provider state from the gateway status (slice 03)', () => {
     expect(computeProviderState({ provider: true, isolation: 'enforce', gateway: built({ state: 'starting', appliedGeneration: 0 }) })).toEqual({ state: 'enabled' });
   });
 
-  test.each(['gateway-absent', 'adapter-absent', 'validate-failed', 'apply-unconfirmed', 'stopped-fail-closed', 'access-store-unavailable'] as const)('a degraded gateway with reason %s is degraded with that reason', (reason) => {
+  test.each(['gateway-absent', 'adapter-absent', 'validate-failed', 'apply-unconfirmed', 'stopped-fail-closed', 'gateway-stopped', 'access-store-unavailable'] as const)('a degraded gateway with reason %s is degraded with that reason', (reason) => {
     expect(computeProviderState({ provider: true, isolation: 'enforce', gateway: built({ state: 'degraded', reason }) })).toEqual({ state: 'degraded', reason });
   });
 

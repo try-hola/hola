@@ -82,6 +82,27 @@ export interface McpGatewayService extends McpGatewayControl {
 
 type Outcome = 'applied' | 'unchanged' | 'retry' | 'failed';
 
+/**
+ * Why the gateway container is stopped, when Hola stopped it itself for safety (#745). It is written to
+ * `gateway-state.json` BEFORE the stop is attempted and removed only by a confirmed apply, so a restart
+ * of Hola can tell its own stop from an operator's.
+ */
+interface StoppedForSafety {
+  /** When the record was made (ISO 8601). */
+  at: string;
+  /** The generation whose apply could not be confirmed. */
+  generation: number;
+}
+
+/** A record Hola could have written, or nothing: a malformed one is no evidence of a stop Hola made, so nothing is started on its word. */
+function readStoppedForSafety(value: unknown): StoppedForSafety | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { at, generation } = value as { at?: unknown; generation?: unknown };
+  if (typeof at !== 'string' || Number.isNaN(Date.parse(at))) return undefined;
+  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) return undefined;
+  return { at, generation };
+}
+
 const STATE_VERSION = 1;
 const GENERATION_MARKER = /hola-mcp-g(\d+)/;
 
@@ -113,7 +134,14 @@ export class RealMcpGatewayService implements McpGatewayService {
   private degraded: ProviderReason | undefined;
   private disabled: ProviderReason | undefined;
   private unconfirmed = false;
+  /** Hola stopped the container for safety: from this process's stop, or from the record a restart found. */
   private stoppedFailClosed = false;
+  /** The record of that stop, as it should be on disk. */
+  private stoppedRecord: StoppedForSafety | undefined;
+  /** Whether the state file last written (or read at boot) carries a record; a pass rewrites it while it differs from `stoppedRecord`. */
+  private recordOnDisk = false;
+  /** What the state file held for the applied generation when this process started, kept until this process applies. */
+  private carriedApplied: { generation: number; hash?: string } = { generation: 0 };
   private bootBarrierFailed = false;
   private lastStatuses: McpTargetStatus[] = [];
   private attempt: { hash: string; generation: number } | undefined;
@@ -151,8 +179,20 @@ export class RealMcpGatewayService implements McpGatewayService {
     let generation = 0;
     try {
       const text = await this.rt.files.read(this.rt.paths.gatewayState);
-      const parsed = text ? (JSON.parse(text) as { desiredGeneration?: unknown }) : undefined;
+      const parsed = text ? (JSON.parse(text) as { desiredGeneration?: unknown; appliedGeneration?: unknown; appliedHash?: unknown; stoppedForSafety?: unknown }) : undefined;
       if (typeof parsed?.desiredGeneration === 'number' && Number.isInteger(parsed.desiredGeneration)) generation = parsed.desiredGeneration;
+      if (typeof parsed?.appliedGeneration === 'number' && Number.isInteger(parsed.appliedGeneration)) {
+        this.carriedApplied = { generation: parsed.appliedGeneration, ...(typeof parsed.appliedHash === 'string' ? { hash: parsed.appliedHash } : {}) };
+      }
+      // A container Hola stopped for safety is started again by this process's first apply, exactly as
+      // if the stop had happened in it. Without the record a stopped container is an operator's.
+      const record = readStoppedForSafety(parsed?.stoppedForSafety);
+      if (record) {
+        this.stoppedRecord = record;
+        this.recordOnDisk = true;
+        this.stoppedFailClosed = true;
+        this.logger.warn('The MCP gateway was stopped for safety before this start; it is started again once its configuration is confirmed', { generation: record.generation, at: record.at });
+      }
     } catch {
       // An unreadable state file starts the numbering from what the config file says.
     }
@@ -223,8 +263,9 @@ export class RealMcpGatewayService implements McpGatewayService {
   status(): McpGatewayStatus {
     const barred = this.rt.adapterStore.current().barred;
     const since = barred.map((b) => b.since).sort()[0];
-    const state: McpGatewayStatus['state'] = this.disabled ? 'disabled' : this.degraded ? 'degraded' : this.appliedGeneration > 0 ? 'healthy' : 'starting';
-    const reason = this.disabled ?? this.degraded;
+    // A gateway Hola stopped for safety is reported from the moment it is known, ahead of any later pass's reason.
+    const reason = this.disabled ?? (this.stoppedFailClosed ? 'stopped-fail-closed' : this.degraded);
+    const state: McpGatewayStatus['state'] = this.disabled ? 'disabled' : reason ? 'degraded' : this.appliedGeneration > 0 ? 'healthy' : 'starting';
     return {
       state,
       ...(reason ? { reason } : {}),
@@ -306,6 +347,8 @@ export class RealMcpGatewayService implements McpGatewayService {
   }
 
   private async pass(): Promise<Outcome> {
+    // A record write that failed (the one before a stop, or the one clearing it) is tried again by every pass.
+    if (!this.recordInSync()) await this.persistState();
     if (this.isLegacy()) {
       this.disabled = 'legacy-isolation';
       return 'unchanged';
@@ -362,7 +405,11 @@ export class RealMcpGatewayService implements McpGatewayService {
     const hash = `sha256:${createHash('sha256').update(renderGatewayConfig({ ...input, generation: 1 })).digest('hex')}`;
     // An unconfirmed apply stays reported until a confirmation: the retry pass is not "healthy" while it runs.
     if (!this.unconfirmed) this.degraded = undefined;
-    if (hash === this.appliedHash && !this.stoppedFailClosed && !this.unconfirmed) return 'unchanged';
+    if (hash === this.appliedHash && !this.stoppedFailClosed && !this.unconfirmed) {
+      // Nothing to apply, but a container someone else stopped since is reported (and never started).
+      if (await this.stoppedByOthers()) this.degraded = 'gateway-stopped';
+      return this.recordInSync() ? 'unchanged' : 'retry';
+    }
     const started = Date.now();
     const outcome = await this.apply(input, hash);
     this.audit(outcome, hash, input, started);
@@ -427,22 +474,22 @@ export class RealMcpGatewayService implements McpGatewayService {
 
     await files.writeGroupFile(paths.gatewayConfig, text, 0, 0o644);
     await files.remove(candidate).catch(() => undefined);
-    if (this.stoppedFailClosed) {
+    // The same path serves a stop made in this process and one a restart found recorded: start it, confirm it.
+    const restarting = this.stoppedFailClosed;
+    if (restarting) {
       const started = await this.rt.deps.docker.startContainer(this.options.container);
       if (started.success) this.stoppedFailClosed = false;
       else this.logger.warn('Could not start the MCP gateway again', { output: sanitizeGatewayError(started.output) });
     }
 
-    const confirmed = await this.confirm(generation);
+    // A container that could not be started cannot confirm anything, so it is not asked to.
+    const confirmed = this.stoppedFailClosed ? { ok: false as const, detail: 'the gateway could not be started again' } : await this.confirm(generation);
     if (!confirmed.ok) {
       this.unconfirmed = true;
       this.lastError = sanitizeGatewayError(this.redact(confirmed.detail));
-      if (barrierFailed && !this.stoppedFailClosed) {
-        const stopped = await this.rt.deps.docker.stopContainer(this.options.container);
-        if (stopped.success) this.stoppedFailClosed = true;
-        else this.logger.warn('Could not stop the MCP gateway while failing closed', { output: sanitizeGatewayError(stopped.output) });
-      }
-      this.degraded = this.stoppedFailClosed ? 'stopped-fail-closed' : 'apply-unconfirmed';
+      // Without a barrier, or after a start that did not confirm, the gateway stays stopped and the record stays.
+      if ((barrierFailed || restarting) && !this.stoppedFailClosed) await this.stopForSafety(generation);
+      this.degraded = this.stoppedFailClosed ? 'stopped-fail-closed' : (await this.stoppedByOthers()) ? 'gateway-stopped' : 'apply-unconfirmed';
       return 'retry';
     }
 
@@ -463,9 +510,12 @@ export class RealMcpGatewayService implements McpGatewayService {
     this.degraded = undefined;
     this.lastError = undefined;
     this.lastGood = this.now().toISOString();
+    // Confirmed: the stop is over, so the record goes with the persisted state below.
+    this.stoppedRecord = undefined;
     await this.rt.credentials?.retain([...this.appliedTargetIds].sort()).catch((error) => this.logger.warn('Could not clean up credential files', { error: error instanceof Error ? error.message : String(error) }));
     await this.persistState();
-    return 'applied';
+    // A record still on disk would start a container an operator stops later, after a restart: retried until it is gone.
+    return this.recordInSync() ? 'applied' : 'retry';
   }
 
   /** Raise the barrier for a narrowing that cannot be applied; when even that fails, stop the gateway (fail closed). */
@@ -477,9 +527,44 @@ export class RealMcpGatewayService implements McpGatewayService {
       this.logger.warn('Could not raise the MCP withdrawal barrier for a candidate that did not validate', { generation, error: error instanceof Error ? error.message : String(error) });
     }
     if (this.stoppedFailClosed) return;
+    await this.stopForSafety(generation);
+  }
+
+  /**
+   * Stop the gateway container because nothing else can be made safe. The record of why is persisted
+   * FIRST (atomically), so a crash between the two leaves it; a record that cannot be written does not
+   * keep the gateway running, since failing closed outranks being restartable.
+   */
+  private async stopForSafety(generation: number): Promise<void> {
+    // A container already stopped, with no stop of Hola's on record, is an operator's: it serves nothing,
+    // so failing closed needs no stop, and recording one would have Hola start it later.
+    if (!this.stoppedRecord && (await this.stoppedByOthers())) {
+      this.logger.warn('The MCP gateway is already stopped by someone else; it is left stopped and not recorded as stopped for safety', { generation });
+      return;
+    }
+    // A stop that repeats keeps the first record: it says since when, and for which apply.
+    this.stoppedRecord ??= { at: this.now().toISOString(), generation };
+    if (!(await this.persistState())) this.logger.warn('Could not record that the MCP gateway is stopped for safety; it will not be started again by a restart', { generation });
     const stopped = await this.rt.deps.docker.stopContainer(this.options.container);
     if (stopped.success) this.stoppedFailClosed = true;
     else this.logger.warn('Could not stop the MCP gateway while failing closed', { output: sanitizeGatewayError(stopped.output) });
+  }
+
+  /**
+   * Whether the container is stopped while Hola has not stopped it (no stop of its own in force). Docker
+   * that cannot answer, or an absent container, is not "stopped": the caller's fail-closed path stands.
+   */
+  private async stoppedByOthers(): Promise<boolean> {
+    if (this.stoppedFailClosed) return false;
+    try {
+      return (await this.rt.deps.docker.containerRunState(this.options.container)) === 'stopped';
+    } catch {
+      return false;
+    }
+  }
+
+  private recordInSync(): boolean {
+    return this.recordOnDisk === (this.stoppedRecord !== undefined);
   }
 
   private validate(generation: number): Promise<{ exitCode: number; lastLine: string }> {
@@ -514,12 +599,23 @@ export class RealMcpGatewayService implements McpGatewayService {
     return { ok: false, detail };
   }
 
-  private async persistState(): Promise<void> {
-    const state = { version: STATE_VERSION, desiredGeneration: this.desiredGeneration, appliedGeneration: this.appliedGeneration, appliedHash: this.appliedHash };
+  /** Persist the generations, the applied hash and, while the gateway is stopped for safety, the record of it. */
+  private async persistState(): Promise<boolean> {
+    const applied = this.appliedGeneration > 0 ? { generation: this.appliedGeneration, hash: this.appliedHash } : this.carriedApplied;
+    const state = {
+      version: STATE_VERSION,
+      desiredGeneration: this.desiredGeneration,
+      appliedGeneration: applied.generation,
+      appliedHash: applied.hash,
+      ...(this.stoppedRecord ? { stoppedForSafety: this.stoppedRecord } : {}),
+    };
     try {
       await this.rt.files.writePrivateFile(this.rt.paths.gatewayState, `${JSON.stringify(state, null, 2)}\n`);
+      this.recordOnDisk = this.stoppedRecord !== undefined;
+      return true;
     } catch (error) {
       this.logger.warn('Could not persist the MCP gateway state', { error: error instanceof Error ? error.message : String(error) });
+      return false;
     }
   }
 }

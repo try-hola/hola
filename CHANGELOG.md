@@ -69,6 +69,11 @@ contains it.
 
 - The admin-key dashboard cookie now holds an opaque session token instead of the key
   (spec 012). Existing browser sessions are signed out once.
+- An MCP gateway that Hola stopped for safety now comes back after a Hola restart (#745). The
+  reason for the stop is saved beside the gateway's state before the stop. On the next start, Hola
+  starts the gateway again only when that record exists and the current configuration is
+  confirmed on it, and keeps it stopped otherwise. A gateway stopped by an operator is never
+  started, and its status reads `gateway-stopped`. MCP aggregation is still not shipped.
 
 ### Security
 
