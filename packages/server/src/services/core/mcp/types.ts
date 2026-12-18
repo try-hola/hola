@@ -375,6 +375,19 @@ export interface McpAccessControl extends McpAccessService {
   /** Boot step 3: restore detection against the `store.json` `load()` returned, then the first projection. */
   start(loaded: McpAdapterStoreV1 | undefined): Promise<void>;
   status(): McpAccessStatus;
+  /** Slice 04: hand the access service the Authentik provisioner (bound after construction, like `bindDeployments`). */
+  attachProvisioner(provisioner: McpOAuthProvisioner): void;
+  /** Slice 04: provision the MCP OAuth resource and write the adapter configuration. Never throws; failures leave OAuth unavailable (503). */
+  ensureOAuth(): Promise<void>;
+}
+
+/** What the access service needs from the Authentik provisioner (slice 04, contracts/mcp-access-service.md § OAuth). */
+export interface McpOAuthProvisioner {
+  ensureMcpResource(input: { resource: string; redirectUris: string[] }): Promise<{ issuer: string; applicationSlug: string; clientId: string; clientSecret: string }>;
+  /** Add or remove the user from the MCP access group; returns the username when known. */
+  setMcpAccess(userUuid: string, member: boolean): Promise<{ username?: string }>;
+  /** Delete the user's OAuth access tokens issued to the MCP provider (FR-057). */
+  deleteMcpAccessTokens(userUuid: string): Promise<void>;
 }
 
 /** One slot's report: absent until its slice builds it. */

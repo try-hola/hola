@@ -88,6 +88,15 @@ class SpyProvisioner implements ProvisionerService {
     // Spy backs every mode (it has a real provider in these tests).
   }
 
+  // MCP OAuth (spec 002 slice 04): not exercised by these tests.
+  async ensureMcpResource(): Promise<never> {
+    throw new ProvisioningError('not used by this spy');
+  }
+  async setMcpAccess(): Promise<{ username?: string }> {
+    return {};
+  }
+  async deleteMcpAccessTokens(): Promise<void> {}
+
   async provision(input: ProvisionInput): Promise<ProvisionResult> {
     this.provisions.push(input);
     if (this.failNext) throw new ProvisioningError('simulated provisioning failure');

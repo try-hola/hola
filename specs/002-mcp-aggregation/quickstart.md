@@ -137,6 +137,16 @@ J4); a spoofed alias on an earlier-sorting network never receives a call; an app
 refused by the data plane with a valid credential; deleting `runtime/mcp/gateway/` and
 `config/mcp/gateway-state.json` and restarting reproduces identical bytes and ids.
 
+### Slice 04 run record (2026-12-17)
+
+| Command | Result |
+|---|---|
+| `bun run --cwd packages/server test` | PASS: 3346 pass, 0 fail (baseline before slice 04: 3087) |
+| `bun test ./src/__tests__/integration/mcp-adapter.it.ts` | PASS: 14 pass, 0 fail (Docker 29.9.3; Bun `mirror.gcr.io/oven/bun:1.3.14-slim@sha256:d56a2534ffd262e92c12fd3249d3924d296d97086da773f821d7d0477435ea04`) |
+| `bun test ./src/__tests__/integration/mcp-oauth.it.ts` | PASS: 11 pass, 0 fail (Authentik `2025.10@sha256:4b4f9ae1…2730b2`, `postgres:16-alpine@sha256:32d89e53…ae585`) |
+| `mcp-gateway.it.ts`, `mcp-gateway-auth.it.ts` | NOT RUN (slice 03 / joint suite) |
+| Server image build | NOT RUN (Docker Hub rate limit, HTTP 429); the adapter suites use a small image over the pinned Bun slim base |
+
 ### 3. Repository gates
 
 ```bash

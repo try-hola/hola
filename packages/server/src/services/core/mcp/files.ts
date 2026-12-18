@@ -93,6 +93,7 @@ export class RealMcpFileStore implements McpFileStore {
     try {
       try {
         await handle.writeFile(toBytes(bytes));
+        // The owner is passed explicitly: Bun 1.3.14 turns uid -1 into 4294967294 (see ensureGroupDir).
         if (gid !== undefined) await handle.chown((await handle.stat()).uid, gid);
         // fchmod after fchown: a chown by a non-root caller can clear setuid/setgid bits, and the umask never applies here.
         await handle.chmod(mode);

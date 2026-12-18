@@ -88,13 +88,21 @@ describe('compose: mcp-init', () => {
     expect(mounted.sort()).toEqual(Object.values(MCP_VOLUMES).sort());
   });
 
-  test('no service other than the server, mcp-init and mcp-gateway mounts an MCP volume while the access slice is unbuilt', () => {
+  test('no service other than the server, mcp-init and the slices\' own services mounts an MCP volume', () => {
+    // Each slice that builds a container lists the volumes that container may mount, and no others.
+    // Slice 03's `mcp-gateway` is skipped below (compose-gateway.test.ts pins its volumes).
+    // Slice 04: the auth adapter mounts its store read-only and its own usage volume (compose-adapter.test.ts).
+    const allowed: Record<string, string[]> = {
+      'mcp-auth': [MCP_VOLUMES.adapter, MCP_VOLUMES.usage],
+    };
     const { services } = composeDoc();
     for (const [name, svc] of Object.entries(services)) {
       // `mcp-gateway` (slice 03) mounts its own three volumes; compose-gateway.test.ts pins exactly which.
       if (name === 'server' || name === 'mcp-init' || name === 'mcp-gateway') continue;
       for (const v of (svc.volumes ?? []) as string[]) {
-        expect(Object.values(MCP_VOLUMES).includes(v.split(':')[0] as never), `${name} mounts ${v}`).toBe(false);
+        const volume = v.split(':')[0]!;
+        if (!Object.values(MCP_VOLUMES).includes(volume as never)) continue;
+        expect(allowed[name] ?? [], `${name} mounts ${v}`).toContain(volume);
       }
     }
   });
