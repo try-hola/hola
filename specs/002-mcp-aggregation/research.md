@@ -717,5 +717,24 @@ cache (RV3 ≈ 2.1 s); unbinding is bounded by the store re-read.
   networking setup (a userland proxy can present every client as a private bridge address); slice
   07 must prove a public client is refused in private mode on the real host.
 
+### Measured results, slice 04 (2026-12-17)
+
+Daemon Docker 29.9.3. Authentik `ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2`,
+PostgreSQL `postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585`,
+Bun `mirror.gcr.io/oven/bun:1.3.14-slim@sha256:d56a2534ffd262e92c12fd3249d3924d296d97086da773f821d7d0477435ea04`.
+Commands: `cd packages/server && bun test ./src/__tests__/integration/mcp-adapter.it.ts` (14 pass, 0 fail)
+and `bun test ./src/__tests__/integration/mcp-oauth.it.ts` (11 pass, 0 fail).
+
+| Gate | Result | Evidence |
+|---|---|---|
+| AUTH-SUB-UUID | **PASS** | A real authorization-code + PKCE (S256) login to the `hola-mcp` provider (`sub_mode user_uuid`): the access token's `sub` is the lowercase user UUID, `aud` is `https://<domain>/mcp`, scope includes `hola:mcp`, lifetime ≤ 5 min; the adapter matched the binding by `sha256(sub)` (`mcp-oauth.it.ts`) |
+| SEC-ROOT-CHOWN-VOLUME | **PASS** | Files written by root through the real file store into a named volume are `0440 root:64991` (dir `2750`); `65533`+`64991` reads, `65533` alone, `65532`+`64990` and `65534` do not; the secrets volume file is `0440 root:64990`, read by `65532`+`64990` and not by `65533`+`64991` (`mcp-adapter.it.ts`). **Finding:** Bun 1.3.14 turns `chown(-1, gid)` into owner `4294967294`; the file store now passes the existing owner (`files-owner.test.ts`, red before the fix) |
+| Introspection revocation ≤ 10 s | **PASS** | An unexpired access token was denied 2.3 s after the user's access was removed (binding removed, group left, tokens deleted) and 1.9 s after an Authentik-side deletion (cache 2 s) |
+| Fail closed with Authentik stopped | **PASS** | JWT → 503, Hola token → 200 (`mcp-oauth.it.ts`) |
+| Scoped provisioner permissions | **PASS, two corrections** | The first real run showed `add_user_to_group` / `remove_user_from_group` were missing from the provisioner's permissions (added) and that Authentik owner-filters OAuth token endpoints, so token deletion needs the bootstrap token (contract amendment 3) |
+| COND-EXTAUTHZ, CEL-TARGET, DENY-METHODS, UPSTREAM-401 / NO-REDIRECT | **NOT RUN** | Slice 03 and the joint suite own them; slice 04 has no gateway |
+| Real MCP clients, the TS SDK harness login (SC-009) | **NOT RUN** | The PKCE login above is the suite's own client driving Authentik's flow executor; no SDK client or vendor client was run |
+| Server image build | **NOT RUN** | `packages/server/Dockerfile` needs `oven/bun:1.3.14` from Docker Hub (HTTP 429 here) plus apt and GitHub downloads; the adapter suite uses a small image over the pinned `oven/bun` slim base carrying only the adapter's files, started with the compose service's command, user, group, read-only root and capabilities |
+
 Carried over, unchanged: real clients, arm64, IPv6, Podman, a non-root Hola (ADMIN-SOCK-NONROOT),
 and the tool inventory (new Owner Decisions Pending 10).

@@ -64,8 +64,8 @@ stay slice 07).
 
 ## Phase 1: Setup
 
-- [ ] T200 Record slice 04's baseline on the foundation merge commit (`bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`, the four `packages/release` checks) and re-verify the slice 04 anchors (`provisioner.ts:126-160`, `:921`, `:1660`, `:1888`, `:2018`; `server.ts:2720`, `:2765-2782`; `simple-factory.ts:233-241`; `deployment.ts:5056`; `docker-compose.yml:409`); update `specs/002-mcp-aggregation/plan.md` if `main` moved
-- [ ] T201 [P] Confirm the gated prerequisites: a reachable Docker daemon for `mcp-adapter.it.ts`; the environment `authentik-provision.it.ts` uses, with Authentik `ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2`, for `mcp-oauth.it.ts`; record "available" or NOT RUN with the cause for T240
+- [X] T200 Record slice 04's baseline on the foundation merge commit (`bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`, the four `packages/release` checks) and re-verify the slice 04 anchors (`provisioner.ts:126-160`, `:921`, `:1660`, `:1888`, `:2018`; `server.ts:2720`, `:2765-2782`; `simple-factory.ts:233-241`; `deployment.ts:5056`; `docker-compose.yml:409`); update `specs/002-mcp-aggregation/plan.md` if `main` moved
+- [X] T201 [P] Confirm the gated prerequisites: a reachable Docker daemon for `mcp-adapter.it.ts`; the environment `authentik-provision.it.ts` uses, with Authentik `ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2`, for `mcp-oauth.it.ts`; record "available" or NOT RUN with the cause for T240
 
 ---
 
@@ -73,8 +73,8 @@ stay slice 07).
 
 **Purpose**: the fail-closed store every outcome writes through.
 
-- [ ] T202 [P] Write `packages/server/src/__tests__/mcp/access-store.test.ts` (first, failing): absent `config/mcp/access.json` → a new file with a fresh `epoch` and `revision` 0; unreadable or unparseable → `unavailable` (never empty), every mutation `MCP_ACCESS_STORE_UNAVAILABLE`, no projection rewritten; exhaustive parser rejects unknown keys, a duplicate subject binding, a token without `expiresAt`, a malformed verifier; writes are `0600` through `McpFileStore.writePrivateFile` and bump `revision`; serialization is deterministic
-- [ ] T203 Create `packages/server/src/services/core/mcp/access-store.ts` (`McpAccessFileV1` with `epoch` and `revision`, `McpProfileRecord`, `McpBindingRecord`, `McpTokenRecord` per [contracts/mcp-access-service.md § Canonical store](./contracts/mcp-access-service.md#canonical-store)); make T202 pass
+- [X] T202 [P] Write `packages/server/src/__tests__/mcp/access-store.test.ts` (first, failing): absent `config/mcp/access.json` → a new file with a fresh `epoch` and `revision` 0; unreadable or unparseable → `unavailable` (never empty), every mutation `MCP_ACCESS_STORE_UNAVAILABLE`, no projection rewritten; exhaustive parser rejects unknown keys, a duplicate subject binding, a token without `expiresAt`, a malformed verifier; writes are `0600` through `McpFileStore.writePrivateFile` and bump `revision`; serialization is deterministic
+- [X] T203 Create `packages/server/src/services/core/mcp/access-store.ts` (`McpAccessFileV1` with `epoch` and `revision`, `McpProfileRecord`, `McpBindingRecord`, `McpTokenRecord` per [contracts/mcp-access-service.md § Canonical store](./contracts/mcp-access-service.md#canonical-store)); make T202 pass
 
 **Checkpoint**: the store fails closed; nothing reads it yet.
 
@@ -93,22 +93,22 @@ status, `WWW-Authenticate` challenge, `error`, `error_description` and reason co
 
 ### Tests for Outcome A (write first, see them fail)
 
-- [ ] T204 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/decide.test.ts`: every row of [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md) in order (1–14, 6a, 8a, 14a, the store and config rows) with status, challenge header (resource-metadata URL only when `config.json` names one), `error`, `error_description` and reason; the `<id>` lookup and constant-time verifier compare; the principal never taken from a header; a token or subject naming a profile not in `profiles` resolves to `none`; `none` is never barred and grants nothing
-- [ ] T205 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/store-reader.test.ts`: `store.json` and `config.json` re-read when inode, mtime or size changes (a same-size rewrite through rename is seen); a missing or invalid `store.json` → 503 on both paths with no last-good reuse; a missing or invalid `config.json` → 503 on the OAuth path only; a valid file after a failure is served without restart
-- [ ] T206 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/jwt.test.ts`: RS256 only (`none` and HS256 refused); exact issuer; exact audience; zero leeway on `exp` and `nbf`; `exp`, `iat`, `sub` required; `scope` must contain `hola:mcp` (an ID token is refused); JWKS from `config.oauth.jwksUrl` only; JWKS unreachable → 503
-- [ ] T207 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/introspection.test.ts`: POST with client id and `introspection.secret`; cache keyed by `sha256(token)` and bounded by `introspectionCacheMs` ≤ 2000; timeout ≤ 3000 ms → 503; non-2xx → 503; `active: false` → 401; the token is never logged
-- [ ] T208 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/usage.test.ts`: at most one write per token per 60 s, minute resolution, temp + rename in `/var/lib/hola-mcp-auth/`, unknown ids ignored by the reader
-- [ ] T209 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/import-boundary.test.ts`: every module under `packages/server/src/mcp-auth/` imports only `node:*`, `jose`, `services/core/mcp/types.ts`, `services/core/mcp/adapter-codec.ts` and its own siblings (transitively)
-- [ ] T210 [P] [US3] Write `packages/server/src/__tests__/mcp/compose-adapter.test.ts`: `mcp-auth` has profile `mcp`, container name `hola-mcp-auth`, the server image, command `bun src/mcp-auth/main.ts`, `user: "65533:65533"`, `group_add: ["64991"]`, `read_only`, tmpfs `/tmp`, `cap_drop: [ALL]`, `no-new-privileges`, network `hola` only, no `ports:`, no Docker socket, no `hola-data`, mounts `hola-mcp-adapter` ro at `/etc/hola-mcp-auth` and `hola-mcp-usage` rw at `/var/lib/hola-mcp-auth`, a `/healthz` healthcheck
+- [X] T204 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/decide.test.ts`: every row of [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md) in order (1–14, 6a, 8a, 14a, the store and config rows) with status, challenge header (resource-metadata URL only when `config.json` names one), `error`, `error_description` and reason; the `<id>` lookup and constant-time verifier compare; the principal never taken from a header; a token or subject naming a profile not in `profiles` resolves to `none`; `none` is never barred and grants nothing
+- [X] T205 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/store-reader.test.ts`: `store.json` and `config.json` re-read when inode, mtime or size changes (a same-size rewrite through rename is seen); a missing or invalid `store.json` → 503 on both paths with no last-good reuse; a missing or invalid `config.json` → 503 on the OAuth path only; a valid file after a failure is served without restart
+- [X] T206 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/jwt.test.ts`: RS256 only (`none` and HS256 refused); exact issuer; exact audience; zero leeway on `exp` and `nbf`; `exp`, `iat`, `sub` required; `scope` must contain `hola:mcp` (an ID token is refused); JWKS from `config.oauth.jwksUrl` only; JWKS unreachable → 503
+- [X] T207 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/introspection.test.ts`: POST with client id and `introspection.secret`; cache keyed by `sha256(token)` and bounded by `introspectionCacheMs` ≤ 2000; timeout ≤ 3000 ms → 503; non-2xx → 503; `active: false` → 401; the token is never logged
+- [X] T208 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/usage.test.ts`: at most one write per token per 60 s, minute resolution, temp + rename in `/var/lib/hola-mcp-auth/`, unknown ids ignored by the reader
+- [X] T209 [P] [US3] Write `packages/server/src/__tests__/mcp-auth/import-boundary.test.ts`: every module under `packages/server/src/mcp-auth/` imports only `node:*`, `jose`, `services/core/mcp/types.ts`, `services/core/mcp/adapter-codec.ts` and its own siblings (transitively)
+- [X] T210 [P] [US3] Write `packages/server/src/__tests__/mcp/compose-adapter.test.ts`: `mcp-auth` has profile `mcp`, container name `hola-mcp-auth`, the server image, command `bun src/mcp-auth/main.ts`, `user: "65533:65533"`, `group_add: ["64991"]`, `read_only`, tmpfs `/tmp`, `cap_drop: [ALL]`, `no-new-privileges`, network `hola` only, no `ports:`, no Docker socket, no `hola-data`, mounts `hola-mcp-adapter` ro at `/etc/hola-mcp-auth` and `hola-mcp-usage` rw at `/var/lib/hola-mcp-auth`, a `/healthz` healthcheck
 
 ### Implementation for Outcome A
 
-- [ ] T211 [US3] Create `packages/server/src/mcp-auth/decide.ts` (pure `decide(input, store, config, now)`); make T204 pass
-- [ ] T212 [US3] Create `packages/server/src/mcp-auth/store-reader.ts` and `config-reader.ts` (re-read rules, `adapter-codec.ts` parse); make T205 pass
-- [ ] T213 [US3] Create `packages/server/src/mcp-auth/jwt.ts` and `introspection.ts`; make T206 and T207 pass
-- [ ] T214 [US3] Create `packages/server/src/mcp-auth/usage.ts` and `log.ts` (one decision line per request: time, correlation id, reason, profile, principal reference, store revision; never a token, verifier, header value or `sub` in clear); make T208 pass
-- [ ] T215 [US3] Create `packages/server/src/mcp-auth/main.ts` (HTTP on 9001: `POST /check`, `GET /healthz`; all I/O here); make T209 pass
-- [ ] T216 [US3] Add the `mcp-auth` service block after `authentik-ldap` (`packages/compose/docker-compose.yml:409`); make T210 pass
+- [X] T211 [US3] Create `packages/server/src/mcp-auth/decide.ts` (pure `decide(input, store, config, now)`); make T204 pass
+- [X] T212 [US3] Create `packages/server/src/mcp-auth/store-reader.ts` and `config-reader.ts` (re-read rules, `adapter-codec.ts` parse); make T205 pass
+- [X] T213 [US3] Create `packages/server/src/mcp-auth/jwt.ts` and `introspection.ts`; make T206 and T207 pass
+- [X] T214 [US3] Create `packages/server/src/mcp-auth/usage.ts` and `log.ts` (one decision line per request: time, correlation id, reason, profile, principal reference, store revision; never a token, verifier, header value or `sub` in clear); make T208 pass
+- [X] T215 [US3] Create `packages/server/src/mcp-auth/main.ts` (HTTP on 9001: `POST /check`, `GET /healthz`; all I/O here); make T209 pass
+- [X] T216 [US3] Add the `mcp-auth` service block after `authentik-ldap` (`packages/compose/docker-compose.yml:409`); make T210 pass
 
 **Checkpoint**: the adapter decides correctly against fixture files.
 
@@ -126,12 +126,12 @@ token; grant a target of a fixture consent → `renderProfiles()` names it; gran
 
 ### Tests for Outcome B (write first, see them fail)
 
-- [ ] T217 [P] [US3] Write `packages/server/src/__tests__/mcp/access.test.ts`: default deny; reserved ids (`none`, `hola-*`) refused; grant validation against current consents (`MCP_GRANT_TARGET_UNKNOWN`); `all` requires `acknowledgedAt`; tool names match `^[A-Za-z0-9_.-]{1,128}$`; a `tools` scope is never widened automatically; a grant of a retired or re-minted id reads `stale` and is not rendered; profile deletion revokes its tokens (`profile-deleted`) and drops its bindings; every mutation writes `access.json`, then `setAccess` (with `source`), then `requestApply('access')`, in that order; one audit event per mutation with no token, verifier or user-to-subject pair; the projection bytes for a fixture state; a fail-closed store refuses every mutation
+- [X] T217 [P] [US3] Write `packages/server/src/__tests__/mcp/access.test.ts`: default deny; reserved ids (`none`, `hola-*`) refused; grant validation against current consents (`MCP_GRANT_TARGET_UNKNOWN`); `all` requires `acknowledgedAt`; tool names match `^[A-Za-z0-9_.-]{1,128}$`; a `tools` scope is never widened automatically; a grant of a retired or re-minted id reads `stale` and is not rendered; profile deletion revokes its tokens (`profile-deleted`) and drops its bindings; every mutation writes `access.json`, then `setAccess` (with `source`), then `requestApply('access')`, in that order; one audit event per mutation with no token, verifier or user-to-subject pair; the projection bytes for a fixture state; a fail-closed store refuses every mutation
 
 ### Implementation for Outcome B
 
-- [ ] T218 [US3] Create `packages/server/src/services/core/mcp/access.ts`: `McpAccessService`, `RealMcpAccessService` and `MockMcpAccessService` — profiles, grants, `renderProfiles()` (`McpProfileSource`), the projection through `McpAdapterStoreWriter.setAccess`, `McpApplyTrigger.requestApply('access')`, audit events; consents read only through public `DeploymentService` methods; make T217 pass
-- [ ] T219 [US3] Fill the slice 04 wiring hook `packages/server/src/services/core/mcp/runtime-access.ts` (`wireAccessParts` constructs `RealMcpAccessService` and sets the `access` slot); add `McpAccessService` Real/Mock to `packages/server/src/__tests__/contract/real-services-contract.test.ts`; extend `packages/server/src/__tests__/mcp/runtime.test.ts` for a built access slot
+- [X] T218 [US3] Create `packages/server/src/services/core/mcp/access.ts`: `McpAccessService`, `RealMcpAccessService` and `MockMcpAccessService` — profiles, grants, `renderProfiles()` (`McpProfileSource`), the projection through `McpAdapterStoreWriter.setAccess`, `McpApplyTrigger.requestApply('access')`, audit events; consents read only through public `DeploymentService` methods; make T217 pass
+- [X] T219 [US3] Fill the slice 04 wiring hook `packages/server/src/services/core/mcp/runtime-access.ts` (`wireAccessParts` constructs `RealMcpAccessService` and sets the `access` slot); add `McpAccessService` Real/Mock to `packages/server/src/__tests__/contract/real-services-contract.test.ts`; extend `packages/server/src/__tests__/mcp/runtime.test.ts` for a built access slot
 
 ---
 
@@ -147,13 +147,13 @@ shows metadata only; revoke → the projection marks it revoked; present it to t
 
 ### Tests for Outcome C (write first, see them fail)
 
-- [ ] T220 [P] [US3] Write `packages/server/src/__tests__/mcp/access-tokens.test.ts`: `<id>` `[a-z2-7]{12}` and `<secret>` 32 bytes base64url (43 characters) from `crypto.randomBytes`; verifier `sha256:` of the secret text; the full token appears only in `McpTokenCreated`; `listTokens` never returns a verifier or secret; expiry mandatory, default 90 days, 1–365; rotation creates the new token and revokes the old (`rotated`) in one `access.json` write and one projection; revoke; expired tokens report `expired`; `lastUsedAt` folded from `usage.json` by the 60 s timer and by `listTokens`
-- [ ] T221 [P] [US3] Write `packages/server/src/__tests__/auth/mcp-token-not-control-plane.test.ts`: a valid `hola_mcp_…` token presented as `Authorization: Bearer` and as `X-API-Key` to the control-plane API is refused 401; no provider for `hola_mcp_` is registered in `AuthService` (`simple-factory.ts:233-241`)
+- [X] T220 [P] [US3] Write `packages/server/src/__tests__/mcp/access-tokens.test.ts`: `<id>` `[a-z2-7]{12}` and `<secret>` 32 bytes base64url (43 characters) from `crypto.randomBytes`; verifier `sha256:` of the secret text; the full token appears only in `McpTokenCreated`; `listTokens` never returns a verifier or secret; expiry mandatory, default 90 days, 1–365; rotation creates the new token and revokes the old (`rotated`) in one `access.json` write and one projection; revoke; expired tokens report `expired`; `lastUsedAt` folded from `usage.json` by the 60 s timer and by `listTokens`
+- [X] T221 [P] [US3] Write `packages/server/src/__tests__/auth/mcp-token-not-control-plane.test.ts`: a valid `hola_mcp_…` token presented as `Authorization: Bearer` and as `X-API-Key` to the control-plane API is refused 401; no provider for `hola_mcp_` is registered in `AuthService` (`simple-factory.ts:233-241`)
 
 ### Implementation for Outcome C
 
-- [ ] T222 [US3] Add the token methods (`createToken`, `rotateToken`, `revokeToken`, `listTokens`) to `packages/server/src/services/core/mcp/access.ts`; make T220 pass
-- [ ] T223 [US3] Add the 60 s usage fold to `packages/server/src/services/core/mcp/access.ts` (reads `hola-mcp-usage` read-only through the server mount) and confirm T221 passes with no change outside slice 04's files; a T221 failure means a control-plane provider accepts the token and is a BLOCKER to report, not something to patch in `middleware/auth.ts` from this slice
+- [X] T222 [US3] Add the token methods (`createToken`, `rotateToken`, `revokeToken`, `listTokens`) to `packages/server/src/services/core/mcp/access.ts`; make T220 pass
+- [X] T223 [US3] Add the 60 s usage fold to `packages/server/src/services/core/mcp/access.ts` (reads `hola-mcp-usage` read-only through the server mount) and confirm T221 passes with no change outside slice 04's files; a T221 failure means a control-plane provider accepts the token and is a BLOCKER to report, not something to patch in `middleware/auth.ts` from this slice
 
 ---
 
@@ -169,14 +169,14 @@ membership; unbind → projection entry gone first, then membership, then the to
 
 ### Tests for Outcome D (write first, see them fail)
 
-- [ ] T224 [P] [US3] Write `packages/server/src/__tests__/provisioner/mcp-oauth.test.ts` against a recorded Authentik API fake: `ensureMcpResource` creates the public OAuth2 provider and application `hola-mcp` (`per_provider` issuer, `sub_mode: user_uuid`, 5-minute access tokens, strict redirect URIs, scope mapping `hola-mcp-audience` on `hola:mcp` setting `aud`, the PKCE S256 expression policy, the `hola-mcp-users` group policy, no registration capability), looks objects up by name and never by `?managed=` (`provisioner.ts:1660`, hola#730), is idempotent, and corrects drift with a log line; `setMcpAccess` adds and removes group membership; `deleteMcpAccessTokens` calls `/api/v3/oauth2/access_tokens/` for that user only; Mock records calls; None answers "OAuth unavailable"
-- [ ] T225 [P] [US3] Write `packages/server/src/__tests__/mcp/access-bindings.test.ts`: bind is one profile per user, subject `sha256(user UUID)`; unbind order projection → group → token deletion; an Authentik failure after the projection is reported and retried while the projection already denies; binding is refused when OAuth is unavailable; `ensureOAuth` writes `config.json` (Authentik's IP from `readPlatformAddress`, cache and timeout bounds) and `introspection.secret` through `writeGroupFile` gid 64991, and never logs the secret
+- [X] T224 [P] [US3] Write `packages/server/src/__tests__/provisioner/mcp-oauth.test.ts` against a recorded Authentik API fake: `ensureMcpResource` creates the public OAuth2 provider and application `hola-mcp` (`per_provider` issuer, `sub_mode: user_uuid`, 5-minute access tokens, strict redirect URIs, scope mapping `hola-mcp-audience` on `hola:mcp` setting `aud`, the PKCE S256 expression policy, the `hola-mcp-users` group policy, no registration capability), looks objects up by name and never by `?managed=` (`provisioner.ts:1660`, hola#730), is idempotent, and corrects drift with a log line; `setMcpAccess` adds and removes group membership; `deleteMcpAccessTokens` calls `/api/v3/oauth2/access_tokens/` for that user only; Mock records calls; None answers "OAuth unavailable"
+- [X] T225 [P] [US3] Write `packages/server/src/__tests__/mcp/access-bindings.test.ts`: bind is one profile per user, subject `sha256(user UUID)`; unbind order projection → group → token deletion; an Authentik failure after the projection is reported and retried while the projection already denies; binding is refused when OAuth is unavailable; `ensureOAuth` writes `config.json` (Authentik's IP from `readPlatformAddress`, cache and timeout bounds) and `introspection.secret` through `writeGroupFile` gid 64991, and never logs the secret
 
 ### Implementation for Outcome D
 
-- [ ] T226 [US3] Add `ensureMcpResource`, `setMcpAccess` and `deleteMcpAccessTokens` to `ProvisionerService` (`packages/server/src/services/core/provisioner.ts:126-160`), the Real implementation after `:921`, the Mock (`:1888+`) and None (`:2018+`); make T224 pass
-- [ ] T227 [US3] Add `bind`, `unbind`, `listBindings` and `ensureOAuth` to `packages/server/src/services/core/mcp/access.ts`; make T225 pass
-- [ ] T228 [US3] In `packages/server/src/server.ts:2765-2782` (`initializePlatformAuth`): a separately guarded block beside the LDAP outpost block calling `mcpRuntime.access?.ensureOAuth()` only when the provider is enabled and `HOLA_AUTH_MODE=authentik`; a failure is logged and leaves the OAuth path at 503, never failing startup
+- [X] T226 [US3] Add `ensureMcpResource`, `setMcpAccess` and `deleteMcpAccessTokens` to `ProvisionerService` (`packages/server/src/services/core/provisioner.ts:126-160`), the Real implementation after `:921`, the Mock (`:1888+`) and None (`:2018+`); make T224 pass
+- [X] T227 [US3] Add `bind`, `unbind`, `listBindings` and `ensureOAuth` to `packages/server/src/services/core/mcp/access.ts`; make T225 pass
+- [X] T228 [US3] In `packages/server/src/server.ts:2765-2782` (`initializePlatformAuth`): a separately guarded block beside the LDAP outpost block calling `mcpRuntime.access?.ensureOAuth()` only when the provider is enabled and `HOLA_AUTH_MODE=authentik`; a failure is logged and leaves the OAuth path at 503, never failing startup
 
 ---
 
@@ -194,13 +194,13 @@ deleted.
 
 ### Tests for Outcome E (write first, see them fail)
 
-- [ ] T229 [P] [US4] Write `packages/server/src/__tests__/mcp/upstream-credentials.test.ts`: write only when the bytes differ; temp + `fchown`/`fchmod` + rename (Mock file store order); `undefined` or empty → `credential-unavailable` and no file; `retain(ids)` deletes every other `*.token`; a rollback's `prepare` writes that release's value; the value never appears in a return value, error or log line
-- [ ] T230 [P] [US4] Write `packages/server/src/__tests__/auth/mcp-secret-sweep.test.ts`: plant synthetic tokens, verifiers' inputs, an introspection secret and upstream secrets; drive create, rotate, revoke, bind, a render (through a Mock gateway), status, export, a backup copy of `hola-data` and every log line; assert none of the planted values appears anywhere except the one owner-only file meant to hold it
+- [X] T229 [P] [US4] Write `packages/server/src/__tests__/mcp/upstream-credentials.test.ts`: write only when the bytes differ; temp + `fchown`/`fchmod` + rename (Mock file store order); `undefined` or empty → `credential-unavailable` and no file; `retain(ids)` deletes every other `*.token`; a rollback's `prepare` writes that release's value; the value never appears in a return value, error or log line
+- [X] T230 [P] [US4] Write `packages/server/src/__tests__/auth/mcp-secret-sweep.test.ts`: plant synthetic tokens, verifiers' inputs, an introspection secret and upstream secrets; drive create, rotate, revoke, bind, a render (through a Mock gateway), status, export, a backup copy of `hola-data` and every log line; assert none of the planted values appears anywhere except the one owner-only file meant to hold it
 
 ### Implementation for Outcome E
 
-- [ ] T231 [US4] Create `packages/server/src/services/core/mcp/upstream-credentials.ts` (`RealMcpUpstreamCredentials`, `MockMcpUpstreamCredentials` implementing `McpUpstreamCredentialWriter`: `prepare(targetId, value | undefined)`, `retain(ids)`); make T229 pass
-- [ ] T232 [US4] Set the `upstreamCredentials` slot in `packages/server/src/services/core/mcp/runtime-access.ts`; make T230 pass
+- [X] T231 [US4] Create `packages/server/src/services/core/mcp/upstream-credentials.ts` (`RealMcpUpstreamCredentials`, `MockMcpUpstreamCredentials` implementing `McpUpstreamCredentialWriter`: `prepare(targetId, value | undefined)`, `retain(ids)`); make T229 pass
+- [X] T232 [US4] Set the `upstreamCredentials` slot in `packages/server/src/services/core/mcp/runtime-access.ts`; make T230 pass
 
 ---
 
@@ -213,43 +213,43 @@ PRM, no binding (FR-058 auth half, D04-11).
 
 ### Tests for Outcome F (write first, see them fail)
 
-- [ ] T233 [P] [US6] Write `packages/server/src/__tests__/mcp/access-restore.test.ts`: every row of the restore-detection table (absent `access.json`; projection absent or unreadable; other epoch; projection newer; projection older or equal) with the expected action; a quarantine revokes every token (`restore`), drops every binding, keeps profiles and grants, re-mints `epoch`, writes `access.json` before projecting; quarantine runs before the first projection and after the gateway's `barAll`
-- [ ] T234 [P] [US3] Write `packages/server/src/__tests__/mcp/access-none-mode.test.ts`: under `HOLA_AUTH_MODE=none` `config.json` has no `oauth` block and no resource-metadata URL, `ensureOAuth` is not called, `bind` is refused, tokens work; the adapter answers a JWT `401 oauth-unavailable` (shared fixture with T204)
+- [X] T233 [P] [US6] Write `packages/server/src/__tests__/mcp/access-restore.test.ts`: every row of the restore-detection table (absent `access.json`; projection absent or unreadable; other epoch; projection newer; projection older or equal) with the expected action; a quarantine revokes every token (`restore`), drops every binding, keeps profiles and grants, re-mints `epoch`, writes `access.json` before projecting; quarantine runs before the first projection and after the gateway's `barAll`
+- [X] T234 [P] [US3] Write `packages/server/src/__tests__/mcp/access-none-mode.test.ts`: under `HOLA_AUTH_MODE=none` `config.json` has no `oauth` block and no resource-metadata URL, `ensureOAuth` is not called, `bind` is refused, tokens work; the adapter answers a JWT `401 oauth-unavailable` (shared fixture with T204)
 
 ### Implementation for Outcome F
 
-- [ ] T235 [US6] Implement `start(loaded)` and `quarantineAfterRestore()` in `packages/server/src/services/core/mcp/access.ts` (restore detection against `loaded.source`, quarantine, fold usage, project, write `config.json`); make T233 pass
-- [ ] T236 [US3] Implement the `none` mode branches in `packages/server/src/services/core/mcp/access.ts`; make T234 pass
+- [X] T235 [US6] Implement `start(loaded)` and `quarantineAfterRestore()` in `packages/server/src/services/core/mcp/access.ts` (restore detection against `loaded.source`, quarantine, fold usage, project, write `config.json`); make T233 pass
+- [X] T236 [US3] Implement the `none` mode branches in `packages/server/src/services/core/mcp/access.ts`; make T234 pass
 
 ---
 
 ## Phase 9: Docker- and Authentik-gated suites — US3, US4, US6
 
-- [ ] T237 [P] Write `packages/server/src/__tests__/integration/mcp-adapter.it.ts` (skips visibly without a daemon): the real adapter process in a container as uid 65533 with group 64991 against real files with real owners; rows 1–8a and the store and config rows against the process; SEC-B-CROSS for the adapter directory (the gateway's uid and group cannot read it; the adapter cannot read `hola-mcp-secrets`); store removed → 503, restored → served without restart; a revocation, an unbinding and a raised bar applied on the next request (TOK-REVOKE shape); `usage.json` written and folded; real owners `root:64991`, `0440`/`2750` (SEC-ROOT-CHOWN-VOLUME)
-- [ ] T238 [P] Write `packages/server/src/__tests__/integration/mcp-oauth.it.ts` (Authentik-gated with the `authentik-provision.it.ts` pattern): provisioning creates exactly the FR-056 objects and is idempotent; a PKCE S256 login with the TS SDK harness client (SC-009 harness); wrong issuer, wrong audience, ID token, expired and no token refused (SC-004 OAuth rows); introspection revocation ≤ 10 s (SC-013 OAuth); FR-057 deletion; Authentik stopped → OAuth 503, Hola tokens 200 (SC-014); `sub` is the user UUID and the binding matches it (AUTH-SUB-UUID)
-- [ ] T239 Add `./src/__tests__/integration/mcp-adapter.it.ts` and `./src/__tests__/integration/mcp-oauth.it.ts` to `test:integration` in `packages/server/package.json`
-- [ ] T240 Run both suites (from `packages/server`) and record daemon version, image digests, command and pass/fail/skip per row; rows not run are NOT RUN with the cause; if AUTH-SUB-UUID fails, record a BLOCKER for OAuth bindings (bindings refused, Hola tokens unaffected) and update spec Clarifications (slice 04) Q1
+- [X] T237 [P] Write `packages/server/src/__tests__/integration/mcp-adapter.it.ts` (skips visibly without a daemon): the real adapter process in a container as uid 65533 with group 64991 against real files with real owners; rows 1–8a and the store and config rows against the process; SEC-B-CROSS for the adapter directory (the gateway's uid and group cannot read it; the adapter cannot read `hola-mcp-secrets`); store removed → 503, restored → served without restart; a revocation, an unbinding and a raised bar applied on the next request (TOK-REVOKE shape); `usage.json` written and folded; real owners `root:64991`, `0440`/`2750` (SEC-ROOT-CHOWN-VOLUME)
+- [X] T238 [P] Write `packages/server/src/__tests__/integration/mcp-oauth.it.ts` (Authentik-gated with the `authentik-provision.it.ts` pattern): provisioning creates exactly the FR-056 objects and is idempotent; a PKCE S256 login with the TS SDK harness client (SC-009 harness); wrong issuer, wrong audience, ID token, expired and no token refused (SC-004 OAuth rows); introspection revocation ≤ 10 s (SC-013 OAuth); FR-057 deletion; Authentik stopped → OAuth 503, Hola tokens 200 (SC-014); `sub` is the user UUID and the binding matches it (AUTH-SUB-UUID)
+- [X] T239 Add `./src/__tests__/integration/mcp-adapter.it.ts` and `./src/__tests__/integration/mcp-oauth.it.ts` to `test:integration` in `packages/server/package.json`
+- [X] T240 Run both suites (from `packages/server`) and record daemon version, image digests, command and pass/fail/skip per row; rows not run are NOT RUN with the cause; if AUTH-SUB-UUID fails, record a BLOCKER for OAuth bindings (bindings refused, Hola tokens unaffected) and update spec Clarifications (slice 04) Q1
 
 ---
 
 ## Phase 10: Polish & cross-cutting concerns
 
-- [ ] T241 [P] Update the slice 04 rows of `specs/002-mcp-aggregation/spec.md` § Requirement Traceability with the tests that now cover them (planned rows: [§ Requirement map](#requirement-map))
-- [ ] T242 [P] Add an Unreleased entry to `CHANGELOG.md` describing the adapter, profiles, tokens and OAuth groundwork, stating MCP aggregation is not shipped (passes the `mcp-shipped` docs rule)
-- [ ] T243 [P] Record in `specs/002-mcp-aggregation/research.md` § Slices 03 and 04 research the measured results of COND-EXTAUTHZ, CEL-TARGET, DENY-METHODS, AUTH-SUB-UUID, UPSTREAM-401 / NO-REDIRECT and SEC-ROOT-CHOWN-VOLUME from T165, T240 and the joint suite, each as PASS, FAIL or NOT RUN
-- [ ] T244 Run the slice 04 commands of `specs/002-mcp-aggregation/quickstart.md` § Slices 03 and 04 and record pass/fail/NOT RUN per command
-- [ ] T245 [P] Re-read [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md), [contracts/adapter-store.md](./contracts/adapter-store.md) and [contracts/mcp-access-service.md](./contracts/mcp-access-service.md) against the implementation and record any deviation as a contract amendment in the same PR
+- [X] T241 [P] Update the slice 04 rows of `specs/002-mcp-aggregation/spec.md` § Requirement Traceability with the tests that now cover them (planned rows: [§ Requirement map](#requirement-map))
+- [X] T242 [P] Add an Unreleased entry to `CHANGELOG.md` describing the adapter, profiles, tokens and OAuth groundwork, stating MCP aggregation is not shipped (passes the `mcp-shipped` docs rule)
+- [X] T243 [P] Record in `specs/002-mcp-aggregation/research.md` § Slices 03 and 04 research the measured results of COND-EXTAUTHZ, CEL-TARGET, DENY-METHODS, AUTH-SUB-UUID, UPSTREAM-401 / NO-REDIRECT and SEC-ROOT-CHOWN-VOLUME from T165, T240 and the joint suite, each as PASS, FAIL or NOT RUN
+- [X] T244 Run the slice 04 commands of `specs/002-mcp-aggregation/quickstart.md` § Slices 03 and 04 and record pass/fail/NOT RUN per command
+- [X] T245 [P] Re-read [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md), [contracts/adapter-store.md](./contracts/adapter-store.md) and [contracts/mcp-access-service.md](./contracts/mcp-access-service.md) against the implementation and record any deviation as a contract amendment in the same PR
 - [ ] T246 (second-landing slice only) Make both `McpRuntime` slots required: remove the optional slots and the `not-built` reason from `packages/server/src/services/core/mcp/runtime.ts`, `packages/server/src/services/core/mcp/types.ts` and `packages/shared/src/index.ts` (the foundation's hunk), and remove the `not-built` withheld reason from the route rule (`routing.ts`, slice 03's hunk) and its tests; executed by whichever of slices 03 and 04 lands second, in the same PR as T300–T312
 
 ---
 
 ## Merge gates (slice 04) — all must hold before the slice 04 PR merges
 
-- [ ] T247 Foundation (tasks-slice03.md T117) merged; full CI green on the slice 04 PR: `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`, `bun run --cwd packages/release docs check`, `launch claims check`, `ledger check`, `decision check`
-- [ ] T248 `mcp-adapter.it.ts` and `mcp-oauth.it.ts` run with output recorded in the PR (T240); every row not run is NOT RUN, never passed
+- [X] T247 Foundation (tasks-slice03.md T117) merged; full CI green on the slice 04 PR: `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`, `bun run --cwd packages/release docs check`, `launch claims check`, `ledger check`, `decision check`
+- [X] T248 `mcp-adapter.it.ts` and `mcp-oauth.it.ts` run with output recorded in the PR (T240); every row not run is NOT RUN, never passed
 - [ ] T249 If slice 04 lands second: T300–T312 and T246 are done in this PR and pass
-- [ ] T250 No route is emitted before both slots are built and the joint suite has passed (tasks-slice03.md T174); docs keep the "not shipped" claim
-- [ ] T251 File follow-up issues (not filed by the design pass) for: a separate adapter image if the server image's surface is judged too wide (D04-1); group-level OAuth bindings (only per-user in this feature); real MCP clients and the SC-009 real-client rows (slice 07); the HTTP, SDK, CLI and web surfaces of the access service (slice 05, proposed route table); pilot least-privilege upstream identities (Owner Decisions Pending 4, slice 06); existing public `/mcp` routes (Pending 6) and the UI tool-surface default (Pending 7); encryption at rest of MCP secret files (FR-031, platform-wide); any deferral found while implementing
+- [X] T250 No route is emitted before both slots are built and the joint suite has passed (tasks-slice03.md T174); docs keep the "not shipped" claim
+- [X] T251 File follow-up issues (not filed by the design pass) for: a separate adapter image if the server image's surface is judged too wide (D04-1); group-level OAuth bindings (only per-user in this feature); real MCP clients and the SC-009 real-client rows (slice 07); the HTTP, SDK, CLI and web surfaces of the access service (slice 05, proposed route table); pilot least-privilege upstream identities (Owner Decisions Pending 4, slice 06); existing public `/mcp` routes (Pending 6) and the UI tool-surface default (Pending 7); encryption at rest of MCP secret files (FR-031, platform-wide); any deferral found while implementing
 
 ---
 

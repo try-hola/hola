@@ -32,6 +32,9 @@ import { RealValidationService } from '../../services/core/validation';
 import { MockDockerService } from '../../services/core/docker';
 import { MockSystemMonitoringService } from '../../services/core/system-monitoring';
 import { createMcpRuntime, createMockMcpRuntime } from '../../services/core/mcp/runtime';
+import { MockMcpAccessService } from '../../services/core/mcp/access';
+import type { McpAccessService } from '../../services/core/mcp/types';
+import { started as accessStarted } from '../mcp/access-harness';
 import { ValidationError } from '../../middleware/error-mapping';
 
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
@@ -212,6 +215,30 @@ describe('Contract (real services): MCP runtime (spec 002 foundation)', () => {
       // No route, no gateway configuration, no adapter store is written by the foundation.
       expect(await rt.files.read(rt.paths.gatewayConfig)).toBeUndefined();
       expect(await rt.files.read(rt.paths.adapterStore)).toBeUndefined();
+    });
+  }
+
+  /** Slice 04: the Real and Mock access services honour one contract. */
+  for (const kind of ['real', 'mock'] as const) {
+    test(`${kind} access service: default deny, profiles, a token that is shown once and listed without its secret`, async () => {
+      let svc: McpAccessService;
+      if (kind === 'real') {
+        const h = await accessStarted({ HOLA_AUTH_MODE: 'none' });
+        svc = h.svc;
+      } else {
+        svc = new MockMcpAccessService();
+      }
+      expect(await svc.listProfiles()).toEqual([]);
+      expect(await svc.listTokens()).toEqual([]);
+      await svc.createProfile({ id: 'dev', name: 'Dev' });
+      await expect(svc.createProfile({ id: 'none', name: 'x' })).rejects.toMatchObject({ code: 'MCP_PROFILE_RESERVED' });
+      const t = await svc.createToken({ name: 'ci', profile: 'dev' });
+      expect(t.token.startsWith(`hola_mcp_${t.id}_`)).toBe(true);
+      const listed = JSON.stringify(await svc.listTokens());
+      expect(listed).not.toContain(t.token);
+      await svc.revokeToken(t.id);
+      expect((await svc.listTokens())[0]!.state).toBe('revoked');
+      await expect(svc.revokeToken('aaaaaaaaaaaa')).rejects.toMatchObject({ code: 'MCP_TOKEN_NOT_FOUND' });
     });
   }
 

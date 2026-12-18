@@ -2067,6 +2067,38 @@ named test exists and passes. Real-gateway rows (SC-012 (c), the SC-018 gateway-
 SC-013, SC-014, DENY-METHODS, the `extauthz.profile` target condition) are Docker-gated and stay
 NOT RUN until run on a daemon with the output recorded.
 
+### Slice 04 coverage (added 2026-12-17)
+
+Tests live under `packages/server/src/__tests__/`. Docker-gated proof is
+`integration/mcp-adapter.it.ts` (the real adapter process in a container, real files and owners) and
+`integration/mcp-oauth.it.ts` (a real Authentik, a real PKCE login, the real adapter). A claim is
+hermetic unless it names an IT. Rows that need the real gateway (SC-012 (c), DENY-METHODS,
+`extauthz.profile` conditions, the joint J1–J12) stay with slice 03 and the joint suite.
+
+| Requirement | Covered by |
+|---|---|
+| FR-020 (authenticate before revealing anything) | `mcp-auth/decide.test.ts` (rows 1–14); IT `mcp-adapter.it.ts` over HTTP |
+| FR-021 (discovery, Authentik) | `mcp-auth/decide.test.ts` (challenge); `provisioner/mcp-oauth.test.ts`; IT `mcp-oauth.it.ts` (resource, audience mapping, policies) |
+| FR-022 (issuer, signature, time, MCP claims) | `mcp-auth/jwt.test.ts` (RS256 only, zero leeway); IT `mcp-oauth.it.ts` (expired token) |
+| FR-023 (ID tokens and other apps' tokens refused) | `mcp-auth/jwt.test.ts`; IT `mcp-oauth.it.ts` (ID token, another provider's token) |
+| FR-024 (named, revocable, profile-bound tokens) | `mcp/access-tokens.test.ts`, `mcp/access-store.test.ts`; IT `mcp-adapter.it.ts` |
+| FR-025 (not a control-plane credential) | `auth/mcp-token-not-control-plane.test.ts` |
+| FR-026 (revoked or expired before upstream, ≤ 10 s) | IT `mcp-adapter.it.ts` (next request); IT `mcp-oauth.it.ts` (introspection, measured 2.3 s and 1.9 s) |
+| FR-029 (no secret in logs, events, metadata) | `auth/mcp-secret-sweep.test.ts`; `mcp-auth/log.test.ts`; IT `mcp-adapter.it.ts` (adapter log) |
+| FR-030, FR-053 (owner-only, atomic, removed; layout B) | `mcp/upstream-credentials.test.ts`, `mcp/files-owner.test.ts`; IT `mcp-adapter.it.ts` (real owners and groups) |
+| FR-038 (audit) | `mcp/access.test.ts` (one event per mutation, no secret) |
+| FR-049 (profiles, default deny) | `mcp/access.test.ts`, `mcp/access-store.test.ts` |
+| FR-050 (adapter, fail closed) | `mcp-auth/store-reader.test.ts`, `mcp-auth/decide.test.ts`; IT `mcp-adapter.it.ts` (store removed or torn → 503 on both credential paths) |
+| FR-056 (provisioning, drift) | `provisioner/mcp-oauth.test.ts`; IT `mcp-oauth.it.ts` (scoped token, drift correction, idempotence) |
+| FR-057 (token deletion on access removal) | `mcp/access-bindings.test.ts`, `provisioner/mcp-oauth.test.ts`; IT `mcp-oauth.it.ts` |
+| FR-058, auth half (`none` mode) | `mcp/access-none-mode.test.ts`; IT `mcp-adapter.it.ts` (`oauth-unavailable`) |
+| FR-014, restore amendment | `mcp/access-restore.test.ts`; IT `mcp-adapter.it.ts` (restored `access.json`, lost `access.json`) |
+| M07 (withdrawal half: a raised bar) | `mcp-auth/decide.test.ts` (rows 6a, 14a); IT `mcp-adapter.it.ts` (raised and lowered bar) |
+| SC-004 (OAuth rows) | IT `mcp-oauth.it.ts` |
+| SC-010 | `auth/mcp-token-not-control-plane.test.ts`, `mcp/access-tokens.test.ts` |
+| SC-013 (OAuth half), SC-014 | IT `mcp-oauth.it.ts` (introspection revocation; Authentik stopped → 503, Hola token 200) |
+| SC-009 (harness) | **NOT RUN** with the TS SDK harness client; the PKCE login in `mcp-oauth.it.ts` is the suite's own authorization-code client |
+
 ### Fixed decisions
 
 | Item | Disp. | Now | Slice | Issue |

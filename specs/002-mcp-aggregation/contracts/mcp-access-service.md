@@ -170,3 +170,37 @@ target-id ledger are kept.
 
 Responses carrying `token` set `cache-control: no-store`. A token never appears in a URL, a query
 string, a log line or an event.
+
+## Amendments from the slice 04 implementation (2026-12-17)
+
+Each of these was found by building or running the slice; none widens access.
+
+1. **Two more members on the runtime slot.** `McpAccessControl` (foundation `types.ts`) gains
+   `attachProvisioner(provisioner: McpOAuthProvisioner)` and `ensureOAuth()`. The provisioner is
+   bound after construction because the access service is built inside the runtime, before the
+   service graph. `ensureOAuth()` never throws: a failure leaves `config.json` without an `oauth`
+   block (every JWT is `401 oauth-unavailable`, Hola tokens unaffected) and the access service's
+   own 60 s maintenance tick retries it. A restart carries the `oauth` block already on disk until
+   `ensureOAuth()` refreshes it, so a restart is not an `oauth-unavailable` gap.
+2. **Error codes** (all `McpAccessError`, HTTP-mappable): `MCP_ACCESS_STORE_UNAVAILABLE` (503),
+   `MCP_PROJECTION_FAILED` (503, the change is saved in `access.json` and retried),
+   `MCP_GRANT_TARGET_UNKNOWN`, `MCP_ALL_TOOLS_UNACKNOWLEDGED`, `MCP_PROFILE_EXISTS` (409),
+   `MCP_PROFILE_RESERVED`, `MCP_PROFILE_NOT_FOUND` (404), `MCP_TOKEN_NOT_FOUND` (404),
+   `MCP_TOKEN_REVOKED` (409), `MCP_TOKEN_LIMIT` (409, at most 500 active tokens),
+   `MCP_OAUTH_UNAVAILABLE` (409), `MCP_BINDING_NOT_FOUND` (404), `VALIDATION_ERROR` (400).
+3. **FR-057 needs the admin bootstrap token.** Authentik lets only a token's owner or a superuser
+   list and delete OAuth tokens (measured against 2025.10: the scoped provisioner account sees
+   none). `deleteMcpAccessTokens` therefore uses `HOLA_AUTHENTIK_BOOTSTRAP_TOKEN` for that one
+   operation and refuses without it. A failure (or a missing token) never fails the unbind: the
+   projection already removed the binding, so a still-valid JWT resolves to profile `none` (no
+   grants), the cleanup is queued, and the maintenance tick and `ensureOAuth()` retry it. The
+   queue is in memory only (see the follow-ups).
+4. **Group policy is an expression policy.** The `hola-mcp-users` restriction is the expression
+   policy `hola-mcp-access-group` (`ak_is_group_member`), next to `hola-mcp-require-pkce-s256`,
+   both bound with the application's policy engine mode `all`. Looked up by name, never `?managed=`.
+5. **Registered redirect URIs.** Exactly `http://127.0.0.1:33418/callback` and
+   `http://localhost:33418/callback`, strict matching (`MCP_OAUTH_REDIRECT_URIS`). The fixed
+   callback port is the one the PoC measured; whether each documented client can be configured to
+   use it is still the owner's NOT RUN test (research.md § 7).
+6. **Usage folding** happens on every `listTokens` and on the 60 s tick; an unreadable
+   `usage.json` is ignored, never an error.

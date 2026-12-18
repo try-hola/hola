@@ -42,8 +42,9 @@ export class RealMcpFileStore implements McpFileStore {
 
   async ensureGroupDir(dir: string, gid: number, mode: number = MCP_GROUP_DIR_MODE): Promise<void> {
     await this.fs.mkdir(dir, { recursive: true });
-    // uid -1: leave the owner as the process made it (root in the stack).
-    await this.fs.chown(dir, -1, gid);
+    // Keep the owner as the process made it (root in the stack) by passing it explicitly: Bun 1.3.14
+    // treats uid -1 as "set to 4294967294" instead of "leave unchanged" (measured, slice 04).
+    await this.fs.chown(dir, (await this.fs.stat(dir)).uid, gid);
     await this.fs.chmod(dir, mode & 0o777);
     // Read back rather than assume: the runtime may drop the special bits (see McpFsOps.chmodSpecial).
     if (((await this.fs.stat(dir)).mode & 0o7777) !== mode) await this.fs.chmodSpecial(dir, mode);
@@ -91,7 +92,8 @@ export class RealMcpFileStore implements McpFileStore {
     try {
       try {
         await handle.writeFile(toBytes(bytes));
-        if (gid !== undefined) await handle.chown(-1, gid);
+        // The owner is passed explicitly: Bun 1.3.14 turns uid -1 into 4294967294 (see ensureGroupDir).
+        if (gid !== undefined) await handle.chown((await handle.stat()).uid, gid);
         // fchmod after fchown: a chown by a non-root caller can clear setuid/setgid bits, and the umask never applies here.
         await handle.chmod(mode);
         await handle.sync();

@@ -13,6 +13,14 @@ contains it.
 
 ### Added
 
+- **MCP access groundwork** (spec 002, slice 04; MCP aggregation is **not shipped**): the
+  Hola-private auth adapter (`hola-mcp-auth`, an optional compose service that runs from the server
+  image), the access service (profiles, grants, named revocable `hola_mcp_` tokens, per-user OAuth
+  bindings, restore detection), the MCP OAuth resource in Authentik (one public provider with
+  PKCE S256, a user-UUID subject and a 5-minute token), and owner-only upstream credential files.
+  There is no gateway route or listener yet and no HTTP surface for any of it, so nothing is
+  exposed and no app behaves differently. A Hola token is refused by the control plane.
+
 - **MCP aggregation groundwork** (spec 002, slice 02; MCP aggregation is **not shipped**): the
   `mcp@1` contract, a plural `mcp` block in the manifest, per-endpoint operator consent through
   the existing grant machinery (`mcp:<endpoint id>`, `mcp:*`), the `mcp` platform attachment

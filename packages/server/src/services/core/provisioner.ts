@@ -173,8 +173,52 @@ export interface ProvisionerService extends HealthCheckable {
    * rotated or lost without disturbing a working directory.
    */
   ensureLdapOutpost(): Promise<{ token: string; baseDn: string }>;
+  /**
+   * Idempotently ensure the platform's MCP OAuth resource (spec 002 slice 04): ONE public
+   * provider/application `hola-mcp` (`sub_mode user_uuid`, per-provider issuer, 5-minute
+   * access tokens, strict redirect URIs), the `hola:mcp` audience scope mapping, an S256
+   * expression policy and the `hola-mcp-users` group policy. Drift is corrected and logged.
+   * Returns the issuer, client id and the provider's own client secret (the adapter's
+   * introspection credential).
+   */
+  ensureMcpResource(input: McpResourceInput): Promise<McpResourceResult>;
+  /** Add or remove a user (by Authentik user UUID) from the MCP access group. */
+  setMcpAccess(userUuid: string, member: boolean): Promise<{ username?: string }>;
+  /** Delete the user's access and refresh tokens issued to the MCP provider (FR-057). */
+  deleteMcpAccessTokens(userUuid: string): Promise<void>;
   healthCheck(): Promise<ServiceHealth>;
 }
+
+export interface McpResourceInput {
+  /** The canonical MCP URI `https://<HOLA_MCP_DOMAIN>/mcp`; becomes the token audience. */
+  resource: string;
+  /** Exact redirect URIs (strict matching, no patterns). */
+  redirectUris: string[];
+}
+
+export interface McpResourceResult {
+  issuer: string;
+  applicationSlug: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+const MCP_APP_SLUG = 'hola-mcp';
+const MCP_GROUP = 'hola-mcp-users';
+const MCP_AUDIENCE_MAPPING = 'hola-mcp-audience';
+const MCP_PKCE_POLICY = 'hola-mcp-require-pkce-s256';
+const MCP_GROUP_POLICY = 'hola-mcp-access-group';
+const MCP_PKCE_EXPRESSION = [
+  'ctx = request.context',
+  'if ctx.get("oauth_grant_type") != "authorization_code":',
+  '    ak_message("MCP clients must use the authorization code grant")',
+  '    return False',
+  'if not ctx.get("oauth_code_challenge") or ctx.get("oauth_code_challenge_method") != "S256":',
+  '    ak_message("PKCE with S256 is required")',
+  '    return False',
+  'return True',
+].join('\n');
+const MCP_GROUP_EXPRESSION = `return ak_is_group_member(request.user, name="${MCP_GROUP}")`;
 
 // Fixed identifiers for the dashboard's own OIDC client (stable → idempotent).
 const DASHBOARD_SLUG = 'hola-dashboard';
@@ -258,6 +302,13 @@ const PROVISIONER_PERMISSIONS = [
   'authentik_policies.view_policybinding',
   'authentik_policies.add_policybinding',
   'authentik_policies.delete_policybinding',
+  // MCP OAuth resource (spec 002 slice 04): the S256 and group expression policies.
+  // Add/remove a user to/from the MCP access group (POST groups/<pk>/add_user|remove_user).
+  'authentik_core.add_user_to_group',
+  'authentik_core.remove_user_from_group',
+  'authentik_policies_expression.add_expressionpolicy',
+  'authentik_policies_expression.view_expressionpolicy',
+  'authentik_policies_expression.change_expressionpolicy',
 ];
 
 const PINNED_RECONCILE_RETRY_MS = 30_000;
@@ -667,6 +718,159 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
         error: error instanceof Error ? error.message : String(error),
       });
       return undefined;
+    }
+  }
+
+  // ---- MCP OAuth resource (spec 002 slice 04) ----------------------------
+
+  async ensureMcpResource(input: McpResourceInput): Promise<McpResourceResult> {
+    const issuer = this.issuerUrl(MCP_APP_SLUG);
+    const [authFlow, invalidationFlow, signingKey, standard, groupPk] = await Promise.all([
+      this.resolveFlowPk(AUTHZ_FLOW_SLUG, 'authorization'),
+      this.resolveFlowPk(INVALIDATION_FLOW_SLUG, 'invalidation'),
+      this.resolveSigningKeyPk(),
+      this.resolveScopeMappingPks(['openid', 'email', 'profile']),
+      this.ensureNamedGroup(MCP_GROUP),
+    ]);
+    void groupPk;
+    const audience = await this.ensureScopeMappingByName(MCP_AUDIENCE_MAPPING, 'hola:mcp', `return {"aud": ${JSON.stringify(input.resource)}}`);
+    const desired = {
+      name: MCP_APP_SLUG,
+      authorization_flow: authFlow,
+      invalidation_flow: invalidationFlow,
+      client_type: 'public',
+      redirect_uris: input.redirectUris.map((url) => ({ matching_mode: 'strict', url })),
+      property_mappings: [...standard, audience],
+      sub_mode: 'user_uuid',
+      issuer_mode: 'per_provider',
+      access_token_validity: 'minutes=5',
+      include_claims_in_id_token: true,
+      ...(signingKey ? { signing_key: signingKey } : {}),
+    };
+
+    // The application list is filtered by the caller's own policy access, so an app that denies
+    // the provisioner would look absent and be re-created (400): look it up by slug, never list it.
+    let application = await this.findMcpApplication();
+    let provider: AuthentikOAuth2Provider;
+    if (application?.provider != null) {
+      provider = await this.api<AuthentikOAuth2Provider>('GET', `/api/v3/providers/oauth2/${application.provider}/`);
+      const drift = (Object.keys(desired) as Array<keyof typeof desired>).filter((k) => JSON.stringify((provider as unknown as Record<string, unknown>)[k]) !== JSON.stringify(desired[k]));
+      if (drift.length > 0) {
+        await this.api('PATCH', `/api/v3/providers/oauth2/${application.provider}/`, desired);
+        this.logger.warn('MCP OAuth provider drifted; corrected', { fields: drift });
+      }
+    } else {
+      provider = await this.api<AuthentikOAuth2Provider>('POST', '/api/v3/providers/oauth2/', { ...desired, client_id: randomUUID() });
+      try {
+        application = await this.api<{ pk: string; provider: number | null; policy_engine_mode?: string }>('POST', '/api/v3/core/applications/', {
+          name: 'Hola MCP',
+          slug: MCP_APP_SLUG,
+          provider: provider.pk,
+          policy_engine_mode: 'all',
+        });
+      } catch (error) {
+        await this.apiDeleteIgnoreMissing(`/api/v3/providers/oauth2/${provider.pk}/`);
+        throw new ProvisioningError('failed to create the MCP Authentik application', error);
+      }
+    }
+    if (application.policy_engine_mode !== 'all') {
+      await this.api('PATCH', `/api/v3/core/applications/${MCP_APP_SLUG}/`, { policy_engine_mode: 'all' });
+      if (application.policy_engine_mode !== undefined) this.logger.warn('MCP application policy mode drifted; corrected');
+    }
+
+    const pkce = await this.ensureExpressionPolicy(MCP_PKCE_POLICY, MCP_PKCE_EXPRESSION);
+    const access = await this.ensureExpressionPolicy(MCP_GROUP_POLICY, MCP_GROUP_EXPRESSION);
+    await this.ensurePolicyBinding(application.pk, access, 0);
+    await this.ensurePolicyBinding(application.pk, pkce, 1);
+
+    this.logger.info('Ensured MCP OAuth resource', { clientId: provider.client_id });
+    return { issuer, applicationSlug: MCP_APP_SLUG, clientId: provider.client_id, clientSecret: provider.client_secret };
+  }
+
+  private async findMcpApplication(): Promise<{ pk: string; provider: number | null; policy_engine_mode?: string } | null> {
+    try {
+      return await this.api('GET', `/api/v3/core/applications/${MCP_APP_SLUG}/`);
+    } catch (error) {
+      const status = error instanceof ProvisioningError ? (error.details as { status?: number })?.status : undefined;
+      if (status === 404) return null;
+      throw error;
+    }
+  }
+
+  private async ensureNamedGroup(name: string): Promise<string> {
+    const found = (await this.api<{ results: Array<{ pk: string; name: string }> }>('GET', `/api/v3/core/groups/?name=${encodeURIComponent(name)}`)).results?.find((g) => g.name === name);
+    if (found) return found.pk;
+    return (await this.api<{ pk: string }>('POST', '/api/v3/core/groups/', { name })).pk;
+  }
+
+  /** Looked up by NAME on the polymorphic endpoint: `?managed=` only accepts existing values (hola#730). */
+  private async ensureScopeMappingByName(name: string, scopeName: string, expression: string): Promise<string> {
+    const found = (await this.api<{ results: Array<{ pk: string; name: string; expression?: string; scope_name?: string }> }>('GET', `/api/v3/propertymappings/all/?name=${encodeURIComponent(name)}`)).results?.find((m) => m.name === name);
+    const body = { name, scope_name: scopeName, expression };
+    if (!found) return (await this.api<{ pk: string }>('POST', '/api/v3/propertymappings/provider/scope/', body)).pk;
+    if (found.expression !== expression || found.scope_name !== scopeName) {
+      await this.api('PATCH', `/api/v3/propertymappings/provider/scope/${found.pk}/`, body);
+      this.logger.warn('MCP scope mapping drifted; corrected', { name });
+    }
+    return found.pk;
+  }
+
+  private async ensureExpressionPolicy(name: string, expression: string): Promise<string> {
+    const found = (await this.api<{ results: Array<{ pk: string; name: string; expression?: string }> }>('GET', `/api/v3/policies/expression/?name=${encodeURIComponent(name)}`)).results?.find((p) => p.name === name);
+    if (!found) return (await this.api<{ pk: string }>('POST', '/api/v3/policies/expression/', { name, expression, execution_logging: true })).pk;
+    if (found.expression !== expression) {
+      await this.api('PATCH', `/api/v3/policies/expression/${found.pk}/`, { expression });
+      this.logger.warn('MCP policy drifted; corrected', { name });
+    }
+    return found.pk;
+  }
+
+  private async ensurePolicyBinding(target: string, policy: string, order: number): Promise<void> {
+    const existing = await this.api<{ results: Array<{ policy: string | null }> }>('GET', `/api/v3/policies/bindings/?target=${encodeURIComponent(target)}`);
+    if (existing.results?.some((b) => b.policy === policy)) return;
+    await this.api('POST', '/api/v3/policies/bindings/', { target, policy, order, enabled: true, negate: false, timeout: 30 });
+  }
+
+  private async findUserByUuid(userUuid: string): Promise<{ pk: number; username?: string }> {
+    const res = await this.api<{ results: Array<{ pk: number; uuid?: string; username?: string }> }>('GET', `/api/v3/core/users/?uuid=${encodeURIComponent(userUuid)}`);
+    const user = res.results?.find((u) => u.uuid?.toLowerCase() === userUuid.toLowerCase());
+    if (!user) throw new ProvisioningError('Authentik user not found for the MCP binding');
+    return user;
+  }
+
+  async setMcpAccess(userUuid: string, member: boolean): Promise<{ username?: string }> {
+    const user = await this.findUserByUuid(userUuid);
+    const group = await this.ensureNamedGroup(MCP_GROUP);
+    await this.api('POST', `/api/v3/core/groups/${group}/${member ? 'add_user' : 'remove_user'}/`, { pk: user.pk });
+    return user.username ? { username: user.username } : {};
+  }
+
+  /**
+   * Delete the user's OAuth access and refresh tokens issued to the MCP provider (FR-057).
+   *
+   * Authentik lets only a token's OWNER or a superuser list and delete it (its token endpoints are
+   * owner-filtered), so the scoped provisioner account sees none of them (measured against 2025.10).
+   * This one operation therefore uses the admin bootstrap token, and refuses when none is
+   * configured; the caller treats that as a deferred cleanup (the projection already denies).
+   */
+  async deleteMcpAccessTokens(userUuid: string): Promise<void> {
+    const admin = this.config.authentikBootstrapToken;
+    if (!admin) {
+      throw new ProvisioningError('Deleting a user\'s MCP tokens needs HOLA_AUTHENTIK_BOOTSTRAP_TOKEN: Authentik lets only a token\'s owner or a superuser delete it');
+    }
+    const application = await this.findMcpApplication();
+    if (application?.provider == null) return;
+    const user = await this.findUserByUuid(userUuid);
+    for (const kind of ['access_tokens', 'refresh_tokens'] as const) {
+      const list = await this.request<{ results: Array<{ pk: number }> }>(admin, 'GET', `/api/v3/oauth2/${kind}/?user=${user.pk}&provider=${application.provider}&page_size=100`);
+      for (const t of list.results ?? []) {
+        try {
+          await this.request(admin, 'DELETE', `/api/v3/oauth2/${kind}/${t.pk}/`);
+        } catch (error) {
+          const status = error instanceof ProvisioningError ? (error.details as { status?: number })?.status : undefined;
+          if (status !== 404) throw error;
+        }
+      }
     }
   }
 
@@ -1973,6 +2177,23 @@ export class MockProvisionerService implements ProvisionerService {
     this.logger.debug('Mock ensureLdapOutpost');
     return { token: 'mock-ldap-outpost-token', baseDn: 'dc=hola,dc=internal' };
   }
+
+  /** MCP OAuth calls, in order (test inspection). */
+  readonly mcpCalls: string[] = [];
+
+  async ensureMcpResource(input: McpResourceInput): Promise<McpResourceResult> {
+    this.mcpCalls.push(`ensure:${input.resource}`);
+    return { issuer: `https://auth.mock/application/o/${MCP_APP_SLUG}/`, applicationSlug: MCP_APP_SLUG, clientId: 'mock-mcp-client', clientSecret: 'mock-mcp-client-secret' };
+  }
+
+  async setMcpAccess(userUuid: string, member: boolean): Promise<{ username?: string }> {
+    this.mcpCalls.push(`group:${member ? 'add' : 'remove'}:${userUuid}`);
+    return { username: 'mock-user' };
+  }
+
+  async deleteMcpAccessTokens(userUuid: string): Promise<void> {
+    this.mcpCalls.push(`tokens:delete:${userUuid}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2062,5 +2283,21 @@ export class NoneProvisionerService implements ProvisionerService {
     throw new ProvisioningError(
       'Cannot provision an LDAP outpost without an auth backend (HOLA_AUTH_MODE is not authentik)',
     );
+  }
+
+  async ensureMcpResource(input: McpResourceInput): Promise<McpResourceResult> {
+    void input;
+    throw new ProvisioningError('MCP OAuth requires HOLA_AUTH_MODE=authentik');
+  }
+
+  async setMcpAccess(userUuid: string, member: boolean): Promise<{ username?: string }> {
+    void userUuid;
+    void member;
+    throw new ProvisioningError('MCP OAuth requires HOLA_AUTH_MODE=authentik');
+  }
+
+  async deleteMcpAccessTokens(userUuid: string): Promise<void> {
+    void userUuid;
+    throw new ProvisioningError('MCP OAuth requires HOLA_AUTH_MODE=authentik');
   }
 }

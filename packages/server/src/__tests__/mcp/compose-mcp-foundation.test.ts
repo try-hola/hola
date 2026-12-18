@@ -88,12 +88,19 @@ describe('compose: mcp-init', () => {
     expect(mounted.sort()).toEqual(Object.values(MCP_VOLUMES).sort());
   });
 
-  test('no service other than the server mounts an MCP volume while the slices are unbuilt', () => {
+  test('no service other than the server, mcp-init and the slices\' own services mounts an MCP volume', () => {
+    // Each slice that builds a container lists the volumes that container may mount, and no others.
+    // Slice 04: the auth adapter mounts its store read-only and its own usage volume (compose-adapter.test.ts).
+    const allowed: Record<string, string[]> = {
+      'mcp-auth': [MCP_VOLUMES.adapter, MCP_VOLUMES.usage],
+    };
     const { services } = composeDoc();
     for (const [name, svc] of Object.entries(services)) {
       if (name === 'server' || name === 'mcp-init') continue;
       for (const v of (svc.volumes ?? []) as string[]) {
-        expect(Object.values(MCP_VOLUMES).includes(v.split(':')[0] as never), `${name} mounts ${v}`).toBe(false);
+        const volume = v.split(':')[0]!;
+        if (!Object.values(MCP_VOLUMES).includes(volume as never)) continue;
+        expect(allowed[name] ?? [], `${name} mounts ${v}`).toContain(volume);
       }
     }
   });

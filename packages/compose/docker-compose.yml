@@ -496,6 +496,39 @@ services:
     depends_on:
       - authentik-server
 
+  # MCP auth adapter (spec 002 slice 04, contracts/auth-adapter-extauthz.md): the
+  # gateway's ext_authz target and the ONLY allow/deny path for MCP requests. It
+  # runs from the server's own image (pinned with it), as its own uid, with the
+  # supplementary group that owns its store files (layout B), on the platform
+  # network only: no app network, no host port, no Docker socket, no hola-data.
+  # It reads store.json / config.json / introspection.secret from the adapter
+  # volume (read-only) and writes only its own usage file. It does not wait for
+  # the server: while Hola is down it keeps answering from the last files it read
+  # (a missing or unreadable store is a 503, never an allow).
+  mcp-auth:
+    image: ${HOLA_SERVER_IMAGE:-ghcr.io/try-hola/server:${HOLA_VERSION:-latest}}
+    container_name: hola-mcp-auth
+    profiles: [mcp]
+    restart: unless-stopped
+    user: "65533:65533"
+    group_add: ["64991"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["bun", "src/mcp-auth/main.ts"]
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:9001/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    volumes:
+      - hola-mcp-adapter:/etc/hola-mcp-auth:ro
+      - hola-mcp-usage:/var/lib/hola-mcp-auth
+
 volumes:
   hola-data:
   authentik-postgres:
