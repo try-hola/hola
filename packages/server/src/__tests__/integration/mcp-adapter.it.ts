@@ -12,7 +12,7 @@
  * out of reach for this suite; that build is reported separately as NOT RUN).
  *
  * Every Docker object is named with the `s04` prefix and removed in `afterAll`.
- * Gated on a reachable Docker daemon; run via `bun run test:integration`.
+ * Gated on a reachable Docker daemon; run via `bun run test:integration:root`.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -29,6 +29,7 @@ import { RealMcpAdapterStoreWriter } from '../../services/core/mcp/adapter-store
 import { RealMcpFileStore } from '../../services/core/mcp/files';
 import { mcpPaths, MCP_ADAPTER_GROUP_GID, MCP_ADAPTER_UID, MCP_GATEWAY_GROUP_GID, type McpPaths } from '../../services/core/mcp/types';
 import { RealMcpUpstreamCredentials } from '../../services/core/mcp/upstream-credentials';
+import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execAsync = promisify(exec);
 
@@ -100,7 +101,9 @@ async function readAs(user: string, groups: number[], volume: string, file: stri
   return r.ok;
 }
 
-describe.skipIf(!dockerOk)('MCP auth adapter (real container, real files)', () => {
+requireRoot('mcp-adapter.it.ts');
+
+describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real files)', () => {
   beforeAll(async () => {
     await sh(`docker rm -f ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null`, 60_000);
 

@@ -10,7 +10,7 @@
  *
  * Containers: Authentik server + worker and PostgreSQL (the pinned 2025.10 image
  * needs no Redis), the adapter test image, all prefixed `s04` and removed in
- * `afterAll`. Gated on a reachable Docker daemon; run via `bun run test:integration`.
+ * `afterAll`. Gated on a reachable Docker daemon; run via `bun run test:integration:root`.
  * First boot runs migrations: `beforeAll` takes minutes.
  */
 
@@ -30,6 +30,7 @@ import { RealMcpAdapterStoreWriter } from '../../services/core/mcp/adapter-store
 import { RealMcpFileStore } from '../../services/core/mcp/files';
 import { MCP_ADAPTER_GROUP_GID, MCP_ADAPTER_UID, mcpPaths, type McpPaths } from '../../services/core/mcp/types';
 import { RealAuthentikProvisionerService } from '../../services/core/provisioner';
+import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execAsync = promisify(exec);
 async function sh(cmd: string, timeout = 120_000): Promise<{ stdout: string; stderr: string; ok: boolean }> {
@@ -271,7 +272,9 @@ function buildService(): RealMcpAccessService {
   return s;
 }
 
-describe.skipIf(!dockerOk)('MCP OAuth (real Authentik, real adapter)', () => {
+requireRoot('mcp-oauth.it.ts');
+
+describe.skipIf(!dockerOk || !isRoot)('MCP OAuth (real Authentik, real adapter)', () => {
   const akEnv =
     `-e AUTHENTIK_SECRET_KEY=${SECRET_KEY} -e AUTHENTIK_POSTGRESQL__HOST=${PG} -e AUTHENTIK_POSTGRESQL__USER=authentik ` +
     `-e AUTHENTIK_POSTGRESQL__PASSWORD=${PG_PASS} -e AUTHENTIK_POSTGRESQL__NAME=authentik ` +

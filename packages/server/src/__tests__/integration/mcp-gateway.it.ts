@@ -36,6 +36,7 @@ import { RealMcpGatewayService } from '../../services/core/mcp/gateway';
 import { renderBootstrapConfig } from '../../services/core/mcp/render';
 import { createMcpRuntime } from '../../services/core/mcp/runtime';
 import type { McpAccessControl, McpRenderProfile, McpRenderTarget, McpRuntime } from '../../services/core/mcp/types';
+import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -248,7 +249,9 @@ async function applyNow(): Promise<void> {
   await gateway.whenSettled();
 }
 
-describe.skipIf(!dockerOk)('the MCP gateway on the real pinned agentgateway (slice 03)', () => {
+requireRoot('mcp-gateway.it.ts');
+
+describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentgateway (slice 03)', () => {
   beforeAll(async () => {
     dataDir = await mkdtemp(join(tmpdir(), `${RUN}-`));
     const realDocker = new RealDockerService();

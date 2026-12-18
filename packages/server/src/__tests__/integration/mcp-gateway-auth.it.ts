@@ -50,6 +50,7 @@ import { RealAuthentikProvisionerService } from '../../services/core/provisioner
 import { mcpRouteDecision, RealRoutingService } from '../../services/core/routing';
 import { RealStorageService } from '../../services/core/storage';
 import { authorize, claims, tokensFor, type PkceContext } from '../helpers/authentik-pkce';
+import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -467,7 +468,9 @@ async function snapshotHolaState(): Promise<Record<string, string>> {
 
 // ---- the suite ---------------------------------------------------------------------------------
 
-describe.skipIf(!dockerOk)('MCP gateway + auth adapter + Authentik, end to end (joint acceptance J1-J12)', () => {
+requireRoot('mcp-gateway-auth.it.ts');
+
+describe.skipIf(!dockerOk || !isRoot)('MCP gateway + auth adapter + Authentik, end to end (joint acceptance J1-J12)', () => {
   let dev: { id: string; token: string };
   let ops: { id: string; token: string };
   let both: { id: string; token: string };

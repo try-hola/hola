@@ -51,6 +51,13 @@ jobs:
           set -o pipefail
           bun run test:integration 2>&1 | tee integration.log
 
+      # The MCP gateway/adapter/Authentik suites write group-owned files into Docker volumes and
+      # chown them to the platform gids, which needs root. They fail (never skip) without it.
+      - name: Integration tests (root-only MCP suites)
+        run: |
+          set -o pipefail
+          sudo -E env "PATH=$PATH" bun run test:integration:root 2>&1 | tee -a integration.log
+
       - name: Summarize
         if: always()
         run: |
