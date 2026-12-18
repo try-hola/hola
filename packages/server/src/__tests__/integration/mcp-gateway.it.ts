@@ -91,6 +91,8 @@ const world = {
   log: [] as string[],
   corruptCandidate: false,
   corruptConfig: false,
+  /** Make the withdrawal barrier unwritable (the store fails), as a full disk would. */
+  failBarrier: false,
 };
 
 async function ipOf(container: string, network: string): Promise<string> {
@@ -244,6 +246,26 @@ const profilesAlphaBeta = (): McpRenderProfile[] => [
   { id: 'beta', grants: [{ targetId: T2, tools: { kind: 'all' } }] },
 ];
 
+/** A new service over the same runtime, as a Hola restart builds one. */
+function buildGateway(): RealMcpGatewayService {
+  return new RealMcpGatewayService(rt, admin, {
+    image: IMAGE,
+    volumes: { gateway: VOL.gateway, secrets: VOL.secrets },
+    container: GW,
+    network: HOLA,
+    adapter: { container: AUTH, service: 'mcp-auth' },
+    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+  });
+}
+
+async function gatewayRunning(): Promise<boolean> {
+  return (await docker(['inspect', '-f', '{{.State.Running}}', GW], 20_000)).stdout.trim() === 'true';
+}
+
+async function persistedState(): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(rt.paths.gatewayState, 'utf8')) as Record<string, unknown>;
+}
+
 async function applyNow(): Promise<void> {
   gateway.requestApply('periodic');
   await gateway.whenSettled();
@@ -272,6 +294,7 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
       const original = store[m]!.bind(rt.adapterStore);
       store[m] = async (...args: unknown[]) => {
         world.log.push(m);
+        if (m === 'raiseBarrier' && world.failBarrier) throw new Error('the adapter store is not writable');
         return original(...args);
       };
     }
@@ -618,6 +641,92 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     } finally {
       await docker(['start', GW]);
     }
+  });
+
+  describe('the MCP gateway stopped for safety is recovered after a restart (#745)', () => {
+    test('a gateway Hola stopped fail-closed is started, confirmed and cleared by a restarted Hola', async () => {
+      world.profiles = profilesAlphaBeta();
+      await applyNow();
+      expect(gateway.status().state).toBe('healthy');
+      expect(await gatewayRunning()).toBe(true);
+
+      // A narrowing whose barrier cannot be written and whose configuration the gateway rejects: Hola stops the gateway.
+      world.failBarrier = true;
+      world.corruptConfig = true;
+      world.profiles = [{ id: 'alpha', grants: [{ targetId: T1, tools: { kind: 'all' } }] }, { id: 'beta', grants: [{ targetId: T2, tools: { kind: 'all' } }] }];
+      gateway.requestApply('access');
+      const stopped = await waitFor(async () => gateway.status().reason === 'stopped-fail-closed' && !(await gatewayRunning()), 60_000, 200);
+      expect(stopped).toBe(true);
+      // The process ends as a crash would end it: the container stays stopped.
+      await gateway.stop();
+      await gateway.whenSettled();
+      expect(await gatewayRunning()).toBe(false);
+      expect((await persistedState()).stoppedForSafety).toMatchObject({ generation: expect.any(Number) });
+
+      // The condition has cleared, and Hola starts again.
+      world.failBarrier = false;
+      world.corruptConfig = false;
+      world.log.length = 0;
+      const restarted = buildGateway();
+      rt.gateway = restarted;
+      gateway = restarted;
+      await restarted.beginBoot();
+      expect(restarted.status()).toMatchObject({ state: 'degraded', reason: 'stopped-fail-closed' });
+      await restarted.start();
+      await restarted.whenSettled();
+
+      expect(restarted.status().state).toBe('healthy');
+      expect(await gatewayRunning()).toBe(true);
+      expect(await persistedState()).not.toHaveProperty('stoppedForSafety');
+      // The boot bar stayed in force until the confirmation lowered it.
+      expect(world.log.indexOf('barAll')).toBe(0);
+      expect(world.log.lastIndexOf('lowerBarrier')).toBeGreaterThan(world.log.indexOf('config'));
+      const config = await readFile(rt.paths.gatewayConfig, 'utf8');
+      expect(await admin.hasMarker(Number(/hola-mcp-g(\d+)/.exec(config)![1]))).toBe(true);
+      // And it serves the current configuration: alpha no longer reaches T2.
+      gwHolaIp = await ipOf(GW, HOLA);
+      const names = toolNames(await rpc('key-alpha', 'tools/list'));
+      expect(names.length).toBeGreaterThan(0);
+      expect(names.every((n) => n.startsWith(T1))).toBe(true);
+
+      world.profiles = profilesAlphaBeta();
+      await applyNow();
+      expect(gateway.status().state).toBe('healthy');
+    }, 240_000);
+
+    test('a gateway an operator stopped is not started by a restarted Hola, and the status says so', async () => {
+      expect(gateway.status().state).toBe('healthy');
+      await gateway.stop();
+      await gateway.whenSettled();
+      expect(await persistedState()).not.toHaveProperty('stoppedForSafety');
+      await docker(['stop', '--time', '2', GW]);
+      expect(await gatewayRunning()).toBe(false);
+
+      const restarted = buildGateway();
+      rt.gateway = restarted;
+      gateway = restarted;
+      await restarted.beginBoot();
+      const seen = new Promise<boolean>((resolve) => {
+        void waitFor(async () => restarted.status().reason === 'gateway-stopped', 60_000, 200).then(resolve);
+      });
+      await restarted.start();
+      expect(await seen).toBe(true);
+      await restarted.stop();
+      await restarted.whenSettled();
+      expect(restarted.status()).toMatchObject({ state: 'degraded', reason: 'gateway-stopped' });
+      expect(await gatewayRunning()).toBe(false);
+      expect(await persistedState()).not.toHaveProperty('stoppedForSafety');
+
+      // The operator starts it again, and a restarted Hola confirms it.
+      await docker(['start', GW]);
+      const again = buildGateway();
+      rt.gateway = again;
+      gateway = again;
+      await again.beginBoot();
+      await again.start();
+      await again.whenSettled();
+      expect(again.status().state).toBe('healthy');
+    }, 240_000);
   });
 });
 

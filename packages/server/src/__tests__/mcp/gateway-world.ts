@@ -34,11 +34,14 @@ export class World {
   reload: McpReloadState = { synchronized: true, lastError: undefined };
   retained: string[][] = [];
   delays: number[] = [];
+  /** Every write of `gateway-state.json`, parsed, in order. */
+  stateWrites: Array<Record<string, unknown>> = [];
   onSleep?: (delay: number, n: number) => void;
   gateway!: RealMcpGatewayService;
 
   constructor() {
     const note = (entry: string) => this.log.push(entry);
+    const stateWrites = this.stateWrites;
     this.files = new (class extends MockMcpFileStore {
       override async writeGroupFile(path: string, bytes: Uint8Array | string, gid: number, mode?: number) {
         await super.writeGroupFile(path, bytes, gid, mode);
@@ -47,7 +50,10 @@ export class World {
       }
       override async writePrivateFile(path: string, bytes: Uint8Array | string) {
         await super.writePrivateFile(path, bytes);
-        if (path.endsWith('gateway-state.json')) note('state');
+        if (path.endsWith('gateway-state.json')) {
+          note('state');
+          stateWrites.push(JSON.parse(typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes)) as Record<string, unknown>);
+        }
       }
     })();
     const store = this.store;
@@ -56,6 +62,13 @@ export class World {
       (store as unknown as Record<string, unknown>)[m] = async (...args: unknown[]) => {
         note(`${m}(${args.map((a) => JSON.stringify(a)).join(',')})`);
         return (original as (...a: unknown[]) => Promise<void>)(...args);
+      };
+    }
+    for (const op of ['stopContainer', 'startContainer'] as const) {
+      const original = this.docker[op].bind(this.docker);
+      this.docker[op] = async (container: string) => {
+        note(op === 'stopContainer' ? 'stop' : 'start');
+        return original(container);
       };
     }
     this.docker.networkSubnetList.set('hola', ['172.20.0.0/16']);

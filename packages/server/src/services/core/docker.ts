@@ -265,6 +265,12 @@ export interface DockerService {
   stopContainer(container: string): Promise<{ success: boolean; output: string }>;
   /** Start an existing container. An absent container is a failure. Never throws. */
   startContainer(container: string): Promise<{ success: boolean; output: string }>;
+  /**
+   * Whether a container is running, stopped, or does not exist (spec 002, slice 03: tells a gateway
+   * that was stopped from one that does not answer). THROWS when Docker cannot be asked: unknown is
+   * not absent.
+   */
+  containerRunState(container: string): Promise<'running' | 'stopped' | 'absent'>;
 
   // Log operations
   getContainerLogs(containerName: string, since?: string, tail?: number): Promise<DockerLogs>;
@@ -1073,6 +1079,18 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
+  async containerRunState(container: string): Promise<'running' | 'stopped' | 'absent'> {
+    try {
+      const { stdout } = await execFileAsync('docker', ['inspect', '--type', 'container', '--format', '{{.State.Running}}', container], { timeout: 30000, env: appComposeEnv({}) });
+      return stdout.trim() === 'true' ? 'running' : 'stopped';
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      if (/no such (object|container)/i.test(output)) return 'absent';
+      throw error;
+    }
+  }
+
   /** `docker <kind> rm <name>`, treating "no such object" as success (idempotent cleanup). */
   private async removeDockerObject(kind: 'volume' | 'network', name: string): Promise<{ success: boolean; output: string }> {
     try {
@@ -1688,6 +1706,11 @@ export class MockDockerService implements DockerService {
     if (this.failContainerOp?.('start', container)) return { success: false, output: '[mock] start failed' };
     this.stoppedContainers.delete(container);
     return { success: true, output: `[mock] started ${container}` };
+  }
+
+  /** A container is running unless `stopContainer` stopped it (or a test added it to `stoppedContainers`). */
+  async containerRunState(container: string): Promise<'running' | 'stopped' | 'absent'> {
+    return this.stoppedContainers.has(container) ? 'stopped' : 'running';
   }
 
   async getContainerLogs(containerName: string): Promise<DockerLogs> {

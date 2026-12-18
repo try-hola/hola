@@ -285,6 +285,20 @@ A contract test renders every target and asserts its list, and a second test com
 8. *(AGREED.)* If step 3 failed (the store could not be written) and step 5 does not confirm within
    the bound, Hola stops the gateway container (`stopped-fail-closed`) and starts it again only
    after a later candidate has passed step 2 and been written.
+   *(2026-12-18, owner decision on #745: the stop is remembered. Before the stop is attempted, Hola
+   writes `stoppedForSafety: { at, generation }` into `config/mcp/gateway-state.json` (atomically; a
+   record that cannot be written does not keep the gateway running). After a Hola restart that
+   finds the record, boot keeps `barAll` in force and the first apply renders the current desired
+   configuration, validates and writes it, starts the container, and confirms it as in steps 2–7;
+   the record is removed only by that confirmation. A start that cannot be confirmed stops the
+   container again and keeps the record, and the status reads `stopped-fail-closed`. The same path
+   serves a later candidate within one process lifetime. A stopped container with no record was
+   stopped by someone else: Hola never starts it, and the status reads `gateway-stopped`. So a
+   fail-closed stop finds a container already stopped with no record of Hola's, it makes no stop
+   and writes no record (the container serves nothing, and a record would have Hola start it); a
+   pass with nothing to apply reports a container stopped since as `gateway-stopped` too. A record
+   write that fails (before the stop, or the one that removes it) is tried again by every later
+   pass, and a record that is not `{ at: <ISO time>, generation: <integer ≥ 0> }` is ignored.)*
 
 ## Secret file layout
 

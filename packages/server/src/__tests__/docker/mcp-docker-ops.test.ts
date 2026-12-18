@@ -114,7 +114,35 @@ describe('RealDockerService.stopContainer / startContainer', () => {
   });
 });
 
+describe('RealDockerService.containerRunState', () => {
+  test('reads State.Running through docker inspect and maps it to running or stopped', async () => {
+    installFakeDocker('echo true');
+    const svc = new RealDockerService();
+    expect(await svc.containerRunState('hola-mcp-gateway')).toBe('running');
+    expect(argv()).toEqual(['inspect', '--type', 'container', '--format', '{{.State.Running}}', 'hola-mcp-gateway']);
+    installFakeDocker('echo false');
+    expect(await svc.containerRunState('hola-mcp-gateway')).toBe('stopped');
+  });
+
+  test('an absent container is absent, and a docker that cannot answer throws: unknown is not absent', async () => {
+    installFakeDocker('echo "Error: No such container: x" >&2; exit 1');
+    const svc = new RealDockerService();
+    expect(await svc.containerRunState('x')).toBe('absent');
+    installFakeDocker('echo "Cannot connect to the Docker daemon" >&2; exit 1');
+    await expect(svc.containerRunState('x')).rejects.toThrow();
+  });
+});
+
 describe('MockDockerService', () => {
+  test('containerRunState follows stop and start', async () => {
+    const mock = new MockDockerService();
+    expect(await mock.containerRunState('hola-mcp-gateway')).toBe('running');
+    await mock.stopContainer('hola-mcp-gateway');
+    expect(await mock.containerRunState('hola-mcp-gateway')).toBe('stopped');
+    await mock.startContainer('hola-mcp-gateway');
+    expect(await mock.containerRunState('hola-mcp-gateway')).toBe('running');
+  });
+
   test('runEphemeral records its options and answers what the test set', async () => {
     const mock = new MockDockerService();
     expect(await mock.runEphemeral(OPTIONS)).toEqual({ exitCode: 0, lastLine: 'Configuration is valid!' });

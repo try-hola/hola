@@ -493,6 +493,7 @@ export type McpProviderState = {
     | 'validate-failed'
     | 'apply-unconfirmed'
     | 'stopped-fail-closed'
+    | 'gateway-stopped'
     | 'access-store-unavailable';
 };
 

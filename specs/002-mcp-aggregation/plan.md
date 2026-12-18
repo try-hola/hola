@@ -680,7 +680,7 @@ second makes both slots required and removes `not-built` (T246). *(Done 2026-12-
 
 | File | Hunk / content | Used by |
 |---|---|---|
-| `packages/shared/src/index.ts:487-490` (one hunk, directly after `McpProviderState`) | `McpProviderState.reason` gains `'not-built' \| 'gateway-absent' \| 'adapter-absent' \| 'validate-failed' \| 'apply-unconfirmed' \| 'stopped-fail-closed' \| 'access-store-unavailable'`; new `McpGatewayStatus`, `McpTargetStatus`, `McpToolScope`, `McpProfileGrant`, `McpProfile`, `McpTokenMetadata`, `McpTokenCreated`, `McpSubjectBinding` ([contracts/mcp-access-service.md](./contracts/mcp-access-service.md)) | 03, 04, 05 |
+| `packages/shared/src/index.ts:487-490` (one hunk, directly after `McpProviderState`) | `McpProviderState.reason` gains `'not-built' \| 'gateway-absent' \| 'adapter-absent' \| 'validate-failed' \| 'apply-unconfirmed' \| 'stopped-fail-closed' \| 'gateway-stopped' (2026-12-18, #745) \| 'access-store-unavailable'`; new `McpGatewayStatus`, `McpTargetStatus`, `McpToolScope`, `McpProfileGrant`, `McpProfile`, `McpTokenMetadata`, `McpTokenCreated`, `McpSubjectBinding` ([contracts/mcp-access-service.md](./contracts/mcp-access-service.md)) | 03, 04, 05 |
 | `packages/server/src/services/core/mcp/types.ts` (new) | constants (uids 65532/65533, gids 64990/64991, ports 3000/9001, volume names, server-side paths, container-name resolvers `resolveMcpAuthContainer`); `McpRenderInput` + parts; `McpAdapterStoreV1`, `McpAdapterConfigV1`, `McpAdapterUsageV1`; grammars (`MCP_PROFILE_ID`, `MCP_TOKEN`, `MCP_TOOL_NAME`); interfaces `McpProfileSource`, `McpApplyTrigger`, `McpUpstreamCredentialWriter`, `McpAdapterStoreWriter`, `McpFileStore`, `McpGatewayControl`, `McpAccessControl`, `McpRuntime` | 03, 04 |
 | `packages/server/src/services/core/mcp/adapter-codec.ts` (new, pure) | canonical serialize / strict parse of the three adapter files ([contracts/adapter-store.md](./contracts/adapter-store.md)) | 03 (writer), 04 (adapter reader) |
 | `packages/server/src/services/core/mcp/files.ts` (new) | `RealMcpFileStore`: `ensureGroupDir(dir, gid, 0o2750)`, `writeGroupFile(path, bytes, gid, 0o440)` (temp in the same directory, `fchown`+`fchmod` on the open temp, `fsync`, `rename`), `writePrivateFile(path, bytes)` (`0600 root`), `read` (text, `undefined` when absent, a throw otherwise: the writer's `load()` and slice 04's fail-closed `access.json` read go through it), `remove`, `list` (a directory's special bits are set with the system `chmod`, because Bun's `fs.chmod` masks the mode to `0o777`: measured on 1.3.14); `MockMcpFileStore` (records owner, mode and the order of renames) | 03, 04 |
@@ -759,7 +759,7 @@ the VM run and release verdict (07). Tailscale exposure of the MCP route: not su
 |---|---|
 | New dependencies | none (YAML via the existing `yaml` package; unix-socket HTTP via Bun `fetch({ unix })`) |
 | New image | `ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695`, pin file `packages/server/platform-images/agentgateway/Dockerfile` |
-| Storage | `config/mcp/gateway-state.json` (`0600`: desired/applied generation, applied hash, last error), `config/mcp/target-ledger.json` (`0600`: current and retired target ids); runtime files per contract |
+| Storage | `config/mcp/gateway-state.json` (`0600`: desired/applied generation, applied hash, last error; 2026-12-18, #745: `stoppedForSafety` while the gateway is stopped for safety), `config/mcp/target-ledger.json` (`0600`: current and retired target ids); runtime files per contract |
 | Settings | `HOLA_MCP_DOMAIN`, `HOLA_MCP_EXPOSURE` (`private` default \| `public`), `HOLA_MCP_PRIVATE_SOURCES`, `HOLA_MCP_RATE_LIMIT_PER_MINUTE` (600; 1–6000), `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS` (120; 10–3600); existing `HOLA_MCP_ENABLED`, `HOLA_MCP_GATEWAY_CONTAINER` |
 | Testing | hermetic under `packages/server/src/__tests__/mcp/`, `deployments/`, `routing/`; Docker-gated `integration/mcp-gateway.it.ts` (real agentgateway, fixture ext_authz and fixture upstreams from `__tests__/fixtures/mcp/`, real reconciler) |
 | Constraints | localized hunks per § File ownership; FR-037: no gateway state ever blocks `/readyz`, an app lifecycle job or an app route |
@@ -804,7 +804,10 @@ the VM run and release verdict (07). Tailscale exposure of the MCP route: not su
   `lowerBarrier(gen)` after confirmation. First apply of a server lifetime: `barAll(gen)`.
   Store write fails → apply anyway; unconfirmed in 5 s → `stopContainer(hola-mcp-gateway)`,
   status `stopped-fail-closed`; the next candidate that validates is written, then
-  `startContainer`, then confirmed. · Interface 1 decision. · Detach-only barrier (rejected: does
+  `startContainer`, then confirmed. *(2026-12-18, owner decision on #745: the stop is recorded as
+  `stoppedForSafety` in `gateway-state.json` before it is attempted; a restarted Hola that finds it
+  recovers by the same path and clears it on confirmation; a stop with no record is an operator's
+  and is reported `gateway-stopped`, never undone.)* · Interface 1 decision. · Detach-only barrier (rejected: does
   not cover grant or tool narrowing, which change no attachment).
 - **D03-5 Desired set (#737 item 1).** `RealDeploymentService.mcpDesiredTargets()` (slice 03 hunk
   after `deployment.ts:3876`) yields, per consent that `consentedMcpServices` would admit and whose
