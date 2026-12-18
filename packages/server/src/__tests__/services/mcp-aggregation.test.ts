@@ -107,3 +107,115 @@ describe('participation precedence', () => {
     expect(state(input(), on, { gatewayPresent: true, services: { api: 'ok' } })).toEqual({ endpointId: 'a', state: 'consented' });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Slice 03 (T154): provider and participation derive from the gateway's status.
+// ---------------------------------------------------------------------------
+import type { McpGatewayStatus, McpParticipationState } from '@hola/shared';
+
+import type { McpSlotStatus } from '../../services/core/mcp/types';
+
+const gatewayStatus = (over: Partial<McpGatewayStatus> = {}): McpGatewayStatus => ({
+  state: 'healthy',
+  desiredGeneration: 2,
+  appliedGeneration: 2,
+  barrier: { profiles: 0 },
+  route: 'withheld',
+  limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 },
+  concurrencyBound: 'none',
+  toolNames: 'not-observed',
+  targets: [],
+  ...over,
+});
+const built = (over: Partial<McpGatewayStatus> = {}): McpSlotStatus<McpGatewayStatus> => ({ built: true, status: gatewayStatus(over) });
+const NOT_BUILT: McpSlotStatus<McpGatewayStatus> = { built: false, reason: 'not-built' };
+
+describe('provider state from the gateway status (slice 03)', () => {
+  test('a healthy gateway is healthy; a starting one is still enabled', () => {
+    expect(computeProviderState({ provider: true, isolation: 'enforce', gateway: built() })).toEqual({ state: 'healthy' });
+    expect(computeProviderState({ provider: true, isolation: 'enforce', gateway: built({ state: 'starting', appliedGeneration: 0 }) })).toEqual({ state: 'enabled' });
+  });
+
+  test.each(['gateway-absent', 'adapter-absent', 'validate-failed', 'apply-unconfirmed', 'stopped-fail-closed', 'access-store-unavailable'] as const)('a degraded gateway with reason %s is degraded with that reason', (reason) => {
+    expect(computeProviderState({ provider: true, isolation: 'enforce', gateway: built({ state: 'degraded', reason }) })).toEqual({ state: 'degraded', reason });
+  });
+
+  test('a provider that is on with no gateway slot built is degraded: not-built', () => {
+    expect(computeProviderState({ provider: true, isolation: 'enforce', gateway: NOT_BUILT })).toEqual({ state: 'degraded', reason: 'not-built' });
+  });
+
+  test('off and legacy win over whatever the gateway says', () => {
+    expect(computeProviderState({ provider: false, isolation: 'enforce', gateway: built() })).toEqual({ state: 'available' });
+    expect(computeProviderState({ provider: true, isolation: 'legacy', gateway: built() })).toEqual({ state: 'denied', reason: 'legacy-isolation' });
+  });
+
+  test('Real and Mock read the gateway source on every call', () => {
+    const env: Record<string, string | undefined> = { HOLA_MCP_ENABLED: 'true' };
+    let current = built();
+    const real = new RealMcpAggregationService(env);
+    real.setGatewaySource(() => current);
+    expect(real.providerStatus()).toEqual({ state: 'healthy' });
+    current = built({ state: 'degraded', reason: 'validate-failed' });
+    expect(real.providerStatus()).toEqual({ state: 'degraded', reason: 'validate-failed' });
+    const mock = new MockMcpAggregationService();
+    mock.provider = true;
+    mock.setGatewaySource(() => NOT_BUILT);
+    expect(mock.providerStatus()).toEqual({ state: 'degraded', reason: 'not-built' });
+  });
+
+  test('without a source the slice 02 states are unchanged', () => {
+    const real = new RealMcpAggregationService({ HOLA_MCP_ENABLED: 'true' });
+    expect(real.providerStatus()).toEqual({ state: 'enabled' });
+  });
+});
+
+describe('participation from the gateway status (slice 03)', () => {
+  const endpoint = { id: 'notes', transport: 'streamable-http', service: 'api', port: 3000, path: '/mcp/', auth: { mode: 'none' } } as never;
+  const snapshot = { service: 'api', port: 3000, path: '/mcp/', authMode: 'none' as const };
+  const input = {
+    deploymentId: 'd1',
+    endpoints: [endpoint],
+    resolution: { notes: { status: 'ok' as const, path: '/mcp/' } },
+    mcpEnabled: true,
+    consents: [{ endpointId: 'notes', releaseId: 'r1', targetId: 'aaaaaaaaaa', snapshot, consentedAt: '2026-12-17T00:00:00Z' }],
+  };
+  const c = { provider: true, isolation: 'enforce' as const, gatewayContainer: 'hola-mcp-gateway' };
+  const target = (state: 'active' | 'pending' | 'degraded' | 'withdrawn', reason?: 'apply-unconfirmed') => ({ targetId: 'aaaaaaaaaa', deploymentId: 'd1', endpointId: 'notes', state, ...(reason ? { reason } : {}) });
+  const part = (gateway: McpSlotStatus<McpGatewayStatus> | undefined): McpParticipationState => computeParticipation(input as never, { ...c, gateway }, undefined)[0]!;
+
+  test('an active target is active', () => {
+    expect(part(built({ targets: [target('active')] }))).toEqual({ endpointId: 'notes', state: 'active' });
+  });
+
+  test('a degraded target is degraded, naming why', () => {
+    expect(part(built({ state: 'degraded', reason: 'apply-unconfirmed', targets: [target('degraded', 'apply-unconfirmed')] }))).toMatchObject({ endpointId: 'notes', state: 'degraded', detail: 'apply-unconfirmed' });
+  });
+
+  test('a pending or withdrawn target, or none at all, stays consented', () => {
+    expect(part(built({ targets: [target('pending')] })).state).toBe('consented');
+    expect(part(built({ targets: [target('withdrawn')] })).state).toBe('consented');
+    expect(part(built()).state).toBe('consented');
+    expect(part(NOT_BUILT).state).toBe('consented');
+    expect(part(undefined).state).toBe('consented');
+  });
+
+  test('a denied endpoint stays denied whatever the gateway says (a platform condition outranks it)', () => {
+    const denied = computeParticipation(input as never, { ...c, gateway: built({ targets: [target('active')] }) }, { services: { api: 'not-running' } })[0]!;
+    expect(denied).toMatchObject({ state: 'denied', reason: 'not-running' });
+  });
+
+  test('one target with another deployment id does not count', () => {
+    expect(part(built({ targets: [{ ...target('active'), deploymentId: 'other' }] })).state).toBe('consented');
+  });
+});
+
+describe('readiness never reads the gateway status (D03-12)', () => {
+  test('/readyz answers from the shutdown flag alone: nothing in its body names MCP or the gateway', async () => {
+    const { createHealthMiddleware } = await import('../../middleware/request');
+    const readiness = createHealthMiddleware().readinessCheck;
+    expect(readiness.toString()).not.toMatch(/mcp|gateway/i);
+    const response = readiness();
+    expect(response.status).toBe(200);
+    expect(JSON.stringify(await response.json())).not.toMatch(/mcp|gateway/i);
+  });
+});

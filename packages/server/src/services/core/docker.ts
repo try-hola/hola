@@ -122,6 +122,21 @@ export interface ComposeExecOptions {
   timeoutMs?: number;
 }
 
+/** What `DockerService.runEphemeral` runs: one pinned image, no network, read-only, no capability. */
+export interface RunEphemeralOptions {
+  /** A pinned image reference (never starts with `-`). */
+  image: string;
+  /** `uid:gid`. */
+  user: string;
+  /** Supplementary group ids (`--group-add`). */
+  groupAdd: number[];
+  /** Named volumes mounted read-only at a container path. */
+  readOnlyVolumes: Array<{ volume: string; target: string }>;
+  /** The image's arguments. */
+  args: string[];
+  timeoutMs?: number;
+}
+
 export interface DockerService {
   // Docker availability and info
   getDockerInfo(): Promise<DockerInfo>;
@@ -232,6 +247,24 @@ export interface DockerService {
    * not exist. THROWS when Docker cannot be asked: "unknown" is not "absent".
    */
   containerNetworks(container: string): Promise<string[] | null>;
+  /**
+   * The IPv4 subnets of a network's IPAM configuration, sorted (spec 002, slice 03: the gateway's
+   * front rule allows exactly the platform network). IPv6 subnets are left out. An empty list means
+   * Docker records none. THROWS when the network is unknown or Docker cannot be asked: unknown is
+   * not empty.
+   */
+  networkSubnets(name: string): Promise<string[]>;
+  /**
+   * Run a one-shot container to completion and return its exit code and the last non-empty line of
+   * its stderr (stdout when stderr is empty) (spec 002, slice 03: the `--validate-only` run of a
+   * candidate gateway configuration). Never throws on a non-zero exit or a docker that cannot be
+   * started: both are a non-zero `exitCode`. THROWS only for an argument that could smuggle a flag.
+   */
+  runEphemeral(options: RunEphemeralOptions): Promise<{ exitCode: number; lastLine: string }>;
+  /** Stop a container (a short grace period). An absent container is a success: nothing is running. Never throws. */
+  stopContainer(container: string): Promise<{ success: boolean; output: string }>;
+  /** Start an existing container. An absent container is a failure. Never throws. */
+  startContainer(container: string): Promise<{ success: boolean; output: string }>;
 
   // Log operations
   getContainerLogs(containerName: string, since?: string, tail?: number): Promise<DockerLogs>;
@@ -981,6 +1014,65 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
+  async networkSubnets(name: string): Promise<string[]> {
+    const { stdout } = await execFileAsync('docker', ['network', 'inspect', '--format', '{{json .IPAM.Config}}', name], { timeout: 30000, env: appComposeEnv({}) });
+    const parsed = JSON.parse(stdout.trim() || 'null') as Array<{ Subnet?: unknown }> | null;
+    if (parsed !== null && !Array.isArray(parsed)) throw new Error(`docker network inspect returned an unreadable IPAM record for ${name}`);
+    const subnets = (parsed ?? [])
+      .map((c) => c?.Subnet)
+      .filter((v): v is string => typeof v === 'string' && /^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(v));
+    return [...new Set(subnets)].sort();
+  }
+
+  async runEphemeral(options: RunEphemeralOptions): Promise<{ exitCode: number; lastLine: string }> {
+    if (!options.image || options.image.startsWith('-') || /\s/.test(options.image)) throw new Error('runEphemeral: the image reference is not valid');
+    for (const v of options.readOnlyVolumes) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(v.volume) || !/^\/[A-Za-z0-9_./-]*$/.test(v.target)) throw new Error('runEphemeral: a volume mount is not valid');
+    }
+    if (!/^\d+:\d+$/.test(options.user) || options.groupAdd.some((g) => !Number.isInteger(g) || g < 0)) throw new Error('runEphemeral: the user or group is not valid');
+    const args = [
+      'run', '--rm', '--network', 'none', '--user', options.user,
+      ...options.groupAdd.flatMap((g) => ['--group-add', String(g)]),
+      '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+      ...options.readOnlyVolumes.flatMap((v) => ['-v', `${v.volume}:${v.target}:ro`]),
+      options.image, ...options.args,
+    ];
+    const last = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', args, { timeout: options.timeoutMs ?? 60000, env: appComposeEnv({}), maxBuffer: 4 * 1024 * 1024 });
+      return { exitCode: 0, lastLine: last(stdout) || last(stderr) };
+    } catch (error) {
+      const e = error as { code?: unknown; stdout?: string; stderr?: string; message?: string };
+      const code = typeof e.code === 'number' ? e.code : 125;
+      return { exitCode: code === 0 ? 125 : code, lastLine: last(e.stderr ?? '') || last(e.stdout ?? '') || last(e.message ?? '') };
+    }
+  }
+
+  async stopContainer(container: string): Promise<{ success: boolean; output: string }> {
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', ['stop', '--time', '5', container], { timeout: 30000, env: appComposeEnv({}) });
+      return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      if (/no such (object|container)/i.test(output)) return { success: true, output };
+      this.logger.warn('Failed to stop container', { container, output: output.substring(0, 500) });
+      return { success: false, output };
+    }
+  }
+
+  async startContainer(container: string): Promise<{ success: boolean; output: string }> {
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', ['start', container], { timeout: 30000, env: appComposeEnv({}) });
+      return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; message?: string };
+      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      this.logger.warn('Failed to start container', { container, output: output.substring(0, 500) });
+      return { success: false, output };
+    }
+  }
+
   /** `docker <kind> rm <name>`, treating "no such object" as success (idempotent cleanup). */
   private async removeDockerObject(kind: 'volume' | 'network', name: string): Promise<{ success: boolean; output: string }> {
     try {
@@ -1555,6 +1647,47 @@ export class MockDockerService implements DockerService {
     if (this.failNetworkChecks) throw new Error('[mock] docker unavailable');
     const set = this.containerAttachments.get(container);
     return set ? [...set] : null;
+  }
+
+  /** What `runEphemeral` answers (a passing `--validate-only` by default), and every run it was asked for. */
+  ephemeralResult: { exitCode: number; lastLine: string } = { exitCode: 0, lastLine: 'Configuration is valid!' };
+  readonly ephemeralRuns: RunEphemeralOptions[] = [];
+  /** Sets what `runEphemeral` does instead of answering `ephemeralResult` (tests that need to look at disk at that moment). */
+  onEphemeral?: (options: RunEphemeralOptions) => Promise<{ exitCode: number; lastLine: string } | undefined> | { exitCode: number; lastLine: string } | undefined;
+  /** The IPv4 subnets per network (`networkSubnets`); a network absent from the map is unknown. */
+  readonly networkSubnetList = new Map<string, string[]>();
+  /** Containers `stopContainer` stopped and `startContainer` has not restarted. */
+  readonly stoppedContainers = new Set<string>();
+  /** Every stop and start, in order. */
+  readonly containerOps: Array<{ op: 'stop' | 'start'; container: string }> = [];
+  /** Make a stop or a start fail for a container. */
+  failContainerOp?: (op: 'stop' | 'start', container: string) => boolean;
+
+  async networkSubnets(name: string): Promise<string[]> {
+    if (this.failNetworkChecks) throw new Error('[mock] docker unavailable');
+    const subnets = this.networkSubnetList.get(name);
+    if (!subnets) throw new Error(`[mock] no such network: ${name}`);
+    return [...subnets].sort();
+  }
+
+  async runEphemeral(options: RunEphemeralOptions): Promise<{ exitCode: number; lastLine: string }> {
+    this.ephemeralRuns.push(options);
+    const custom = await this.onEphemeral?.(options);
+    return custom ?? this.ephemeralResult;
+  }
+
+  async stopContainer(container: string): Promise<{ success: boolean; output: string }> {
+    this.containerOps.push({ op: 'stop', container });
+    if (this.failContainerOp?.('stop', container)) return { success: false, output: '[mock] stop failed' };
+    this.stoppedContainers.add(container);
+    return { success: true, output: `[mock] stopped ${container}` };
+  }
+
+  async startContainer(container: string): Promise<{ success: boolean; output: string }> {
+    this.containerOps.push({ op: 'start', container });
+    if (this.failContainerOp?.('start', container)) return { success: false, output: '[mock] start failed' };
+    this.stoppedContainers.delete(container);
+    return { success: true, output: `[mock] started ${container}` };
   }
 
   async getContainerLogs(containerName: string): Promise<DockerLogs> {

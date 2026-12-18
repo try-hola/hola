@@ -375,6 +375,44 @@ services:
         ROUTES
         exec traefik --providers.file.filename=/tmp/contracts.yml --entrypoints.contracts.address=:3001 --log.level=WARN
 
+  # MCP gateway (spec 002, slice 03): the pinned standalone agentgateway that aggregates the
+  # MCP endpoints apps declare and the operator consented to. Optional and OFF by default:
+  # it exists only in the `mcp` profile (HOLA_MCP_ENABLED=true is a separate switch on the
+  # server). The image is pinned by digest here AND in
+  # packages/server/platform-images/agentgateway/Dockerfile (a test keeps them equal), so Hola
+  # validates every candidate configuration with the exact image that will load it.
+  #
+  # Hardening (the combined PoC's posture): a non-root uid, a read-only root filesystem, no
+  # capability, no-new-privileges, bounded processes and memory, NO published port, NO Docker
+  # socket, NEVER hola-data and no environment at all. Its admin, stats and readiness listeners
+  # are unix sockets in its own volume. It reads only its configuration (read-only), the
+  # upstream credential files (read-only, through supplementary group 64990) and the socket
+  # directory. Hola attaches it to each consenting app's own network; this file puts it on
+  # `hola` only, so it reaches no app until the platform attaches it. Traefik reaches it by
+  # name on `hola` (the MCP route is withheld until authentication is built).
+  mcp-gateway:
+    image: ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
+    container_name: hola-mcp-gateway
+    profiles: [mcp]
+    restart: unless-stopped
+    user: "65532:65532"
+    group_add: ["64990"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 512m
+    command: ["-f", "/etc/agentgateway/config.yaml"]
+    depends_on:
+      mcp-init:
+        condition: service_completed_successfully
+    networks: [default]
+    volumes:
+      - hola-mcp-gateway:/etc/agentgateway:ro
+      - hola-mcp-secrets:/run/secrets/hola-mcp:ro
+      - hola-mcp-sockets:/run/agentgateway
+
   web:
     # Prebuilt, version-pinned image (see the server service above for HOLA_VERSION
     # and the HOLA_BUILD=1 local-build overlay).

@@ -22,6 +22,7 @@ import { slugifySubdomain, isValidSubdomain, HOLA_IDENTITY_SECRET_HEADER } from 
 import { getLogger } from '../../lib/logger';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
+import { resolveMcpSettings, type McpSettingReason } from './mcp/settings';
 
 const ROUTING_MAP_PATH = 'runtime/traefik/routing-map.json';
 const DYNAMIC_CONFIG_PATH = 'runtime/traefik/dynamic.yml';
@@ -29,6 +30,9 @@ const DYNAMIC_CONFIG_PATH = 'runtime/traefik/dynamic.yml';
 // per-app `persist()` (which rewrites dynamic.yml) never clobbers them. Traefik's
 // file provider merges every file in the watched directory.
 const CORE_CONFIG_PATH = 'runtime/traefik/core.yml';
+// The MCP route has its own file for the same reason (spec 002, slice 03, D03-9): its writer runs
+// on a different schedule and neither the per-app nor the core writer may clobber it.
+const MCP_CONFIG_PATH = 'runtime/traefik/mcp.yml';
 const DEFAULT_BASE_DOMAIN = 'local.hola';
 
 export interface GenerateRuleInput {
@@ -166,7 +170,7 @@ export function traefikDashboardStatus(env: NodeJS.ProcessEnv = process.env): Da
 export function reservedCoreHosts(env: NodeJS.ProcessEnv = process.env): Set<string> {
   // The bare base domain is reserved whether or not the redirect is on
   // (hola#603): no app may claim it, so opting back in never displaces one.
-  const hosts = [env.HOLA_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN, env.HOLA_AUTHENTIK_DOMAIN, env.HOLA_BASE_DOMAIN]
+  const hosts = [env.HOLA_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN, env.HOLA_AUTHENTIK_DOMAIN, env.HOLA_BASE_DOMAIN, env.HOLA_MCP_DOMAIN]
     .map(h => h?.trim())
     .filter((h): h is string => Boolean(h));
   return new Set(hosts);
@@ -224,6 +228,80 @@ export interface RoutingService extends HealthCheckable {
   /** (Re)write the platform's core routes (UI/dashboard/Authentik) into the
    *  file provider. Idempotent; called once at startup. */
   emitCoreRoutes(routes: CoreRoute[]): Promise<void>;
+  /** Write (or, when `undefined`, remove) the MCP route's own file (spec 002, slice 03, D03-9). */
+  emitMcpRoute(route: McpRoute | undefined): Promise<void>;
+}
+
+/** The MCP route: `Host(host)` for `/mcp` and its metadata path, served by the gateway. No auth middleware of its own. */
+export interface McpRoute {
+  host: string;
+  /** The gateway's reserved container URL (`http://hola-mcp-gateway:3000`). */
+  url: string;
+  /** Source ranges allowed to connect; absent = public exposure. */
+  sourceRange?: string[];
+}
+
+export type McpRouteWithheldReason =
+  | 'provider-disabled'
+  | 'domain-unset'
+  | 'slots-not-built'
+  | 'gateway-absent'
+  | 'adapter-absent'
+  | 'exposure-public-needs-auth'
+  | McpSettingReason;
+
+export type McpRouteDecision = { state: 'emitted'; route: McpRoute } | { state: 'withheld'; reason: McpRouteWithheldReason };
+
+/** What the caller knows that the environment does not. */
+export interface McpRouteContext {
+  providerEnabled: boolean;
+  /** Both the gateway and the access runtime slots are built (D03-9). */
+  slotsBuilt: boolean;
+  /** The gateway and adapter containers exist. */
+  gatewayContainer: boolean;
+  adapterContainer: boolean;
+  gatewayUrl: string;
+}
+
+/**
+ * Whether the MCP route may be published, and as what. Every precondition is a named reason, in a
+ * fixed order; a setting that is present but out of range withholds the route rather than being
+ * replaced by a default. The route has no authentication of its own (the adapter behind it is the
+ * only gate), so it is never emitted without the gateway, the adapter and both runtime slots.
+ */
+export function mcpRouteDecision(env: NodeJS.ProcessEnv, ctx: McpRouteContext): McpRouteDecision {
+  if (!ctx.providerEnabled) return { state: 'withheld', reason: 'provider-disabled' };
+  const settings = resolveMcpSettings(env);
+  const problem = settings.problems[0];
+  if (problem) return { state: 'withheld', reason: problem.reason };
+  if (!settings.domain) return { state: 'withheld', reason: 'domain-unset' };
+  if (settings.exposure === 'public' && (env.HOLA_AUTH_MODE?.trim() || 'none') === 'none') return { state: 'withheld', reason: 'exposure-public-needs-auth' };
+  if (!ctx.slotsBuilt) return { state: 'withheld', reason: 'slots-not-built' };
+  if (!ctx.gatewayContainer) return { state: 'withheld', reason: 'gateway-absent' };
+  if (!ctx.adapterContainer) return { state: 'withheld', reason: 'adapter-absent' };
+  return {
+    state: 'emitted',
+    route: { host: settings.domain, url: ctx.gatewayUrl, ...(settings.exposure === 'private' ? { sourceRange: settings.privateSources } : {}) },
+  };
+}
+
+/** The MCP route's Traefik file (deterministic). */
+function renderMcpRouteConfig(route: McpRoute, baseDomain: string, certResolver?: string): string {
+  const router: Record<string, unknown> = {
+    rule: `Host(\`${route.host}\`) && (Path(\`/mcp\`) || Path(\`/.well-known/oauth-protected-resource/mcp\`))`,
+    service: 'hola-mcp',
+    entryPoints: ['websecure'],
+    tls: routerTlsBlock(baseDomain, certResolver),
+  };
+  const http: Record<string, unknown> = {
+    routers: { 'hola-mcp': router },
+    services: { 'hola-mcp': { loadBalancer: { servers: [{ url: route.url }] } } },
+  };
+  if (route.sourceRange) {
+    router.middlewares = ['hola-mcp-private'];
+    http.middlewares = { 'hola-mcp-private': { ipAllowList: { sourceRange: route.sourceRange } } };
+  }
+  return stringifyYAML({ http });
 }
 
 /** Build a deterministic routing rule (pure; shared by real and mock services). */
@@ -811,6 +889,16 @@ export class RealRoutingService implements RoutingService {
     });
   }
 
+  async emitMcpRoute(route: McpRoute | undefined): Promise<void> {
+    if (!route) {
+      if (await this.storageService.fileExists(MCP_CONFIG_PATH)) await this.storageService.deleteFile(MCP_CONFIG_PATH);
+      return;
+    }
+    await this.storageService.ensureDir('runtime/traefik');
+    await this.storageService.writeFile(MCP_CONFIG_PATH, renderMcpRouteConfig(route, this.domain, this.certResolver));
+    this.logger.info('Emitted the MCP route', { host: route.host, exposure: route.sourceRange ? 'private' : 'public' });
+  }
+
   /** Persist the routing map and re-emit the Traefik dynamic config (atomic writes). */
   private async persist(): Promise<void> {
     await this.storageService.ensureDir('runtime/traefik');
@@ -894,5 +982,12 @@ export class MockRoutingService implements RoutingService {
 
   async emitCoreRoutes(): Promise<void> {
     // No file emission in tests/dev.
+  }
+
+  /** The last MCP route emitted (`undefined` after a removal). */
+  mcpRoute: McpRoute | undefined;
+
+  async emitMcpRoute(route: McpRoute | undefined): Promise<void> {
+    this.mcpRoute = route;
   }
 }

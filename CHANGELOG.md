@@ -13,6 +13,13 @@ contains it.
 
 ### Added
 
+- **MCP gateway service, renderer and lifecycle** (spec 002, slice 03; MCP aggregation is **not
+  shipped**): a renderer for the pinned agentgateway configuration, a gateway service that
+  validates a candidate, applies it atomically, confirms it on the running gateway and keeps
+  withdrawn access closed until it does, a persisted target-id ledger, a periodic reconcile
+  that no longer reports an absent gateway as an error, and an MCP core route that is written
+  only when every precondition holds. The stock stack does not run the gateway, so no route or
+  listener exists on an install and no app behaves differently.
 - **MCP aggregation groundwork** (spec 002, slice 02; MCP aggregation is **not shipped**): the
   `mcp@1` contract, a plural `mcp` block in the manifest, per-endpoint operator consent through
   the existing grant machinery (`mcp:<endpoint id>`, `mcp:*`), the `mcp` platform attachment

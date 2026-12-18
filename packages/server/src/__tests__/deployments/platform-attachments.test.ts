@@ -547,12 +547,22 @@ describe('PlatformAttachmentReconciler: the mcp channel', () => {
     expect(docker.containerAttachments.get('hola-mcp-gateway')!.has(NET)).toBe(false);
   });
 
-  test('the gateway missing from the host is reported, not thrown', async () => {
+  test('the gateway missing from the host is reported through the observation, with no error line per pass (slice 03, T158)', async () => {
     const { docker, reconciler } = on([svc()]);
     docker.containerAttachments.delete('hola-mcp-gateway');
     const r = await reconciler.reconcileDeployment(tgt());
-    expect(r.errors.join('\n')).toContain("platform container 'hola-mcp-gateway' does not exist");
+    expect(r.errors).toEqual([]);
+    expect(r.connected).toEqual([]);
     expect(r.mcp?.gatewayPresent).toBe(false);
+    // And the same on every later pass.
+    expect((await reconciler.reconcileDeployment(tgt())).errors).toEqual([]);
+  });
+
+  test('a platform container other than the gateway that is missing is still an error', async () => {
+    const { docker, reconciler, target } = setup();
+    docker.containerAttachments.delete('traefik');
+    const r = await reconciler.reconcileDeployment(target([{ container: 'traefik', network: 'app-x', reason: 'routing' }]));
+    expect(r.errors.join('\n')).toContain("platform container 'traefik' does not exist");
   });
 
   test('reconcileAll detaches the gateway from an app network no deployment claims', async () => {

@@ -391,3 +391,41 @@ container's `hostname:` is also a DNS name on every network it joins (observed o
   whose reserved name is not verified unique, is not rendered (status `host-ambiguous`).
 - Inspection of DNSNames, and the attach/detach refusal, are specified in
   [attachment-row.md](./attachment-row.md#upstream-host-naming-iso-4).
+
+## Amendments from the slice 03 implementation (2026-12-17)
+
+Measured on the pinned agentgateway v1.8.1 in `integration/mcp-gateway.it.ts` and by
+`--validate-only`. Each is a change to what an earlier section of this contract says, recorded here
+instead of drifting silently.
+
+1. **Method allowlist (DENY-METHODS).** Tool rules alone do not stop other methods: with only
+   `mcpAuthorization`, `resources/list`, `prompts/list`, `resources/templates/list`,
+   `logging/setLevel` and `ping` fanned out to every upstream. The route carries an `mcpGuardrails`
+   expression processor (`!(mcp.methodName in [allowlist])`, reject `method-not-supported`);
+   measured zero upstream contact for a method outside the list. The list is
+   `MCP_ALLOWED_METHODS` in `render.ts`.
+2. **One target has no `condition`.** The gateway refuses a target `condition` unless at least two
+   targets are configured ("mcp target condition requires at least two configured targets"). The
+   renderer emits `condition` only from two targets up. Every render now also carries a route-level
+   `authorization` rule (`extauthz.profile in [profiles holding any grant]`, or `false` when none
+   does), which runs before any MCP processing: a profile with no grant gets `403` and zero upstream
+   requests, with one target or many. COND-EXTAUTHZ and CEL-TARGET are unchanged for two or more.
+3. **Handshake contact on a denied call.** A denied `tools/call` never reaches the upstream's
+   `tools/call`, but `initialize` is sent to the targets the profile may see. Contact for a profile
+   that holds no grant on a target is prevented by the condition (two or more targets) or the
+   route-level rule.
+4. **Response headers (UPSTREAM-401, NO-REDIRECT).** The route's `responseHeaderModifier` removes
+   `www-authenticate` and `location`. Measured: both headers are gone and a redirect is not
+   followed, but the upstream's status code and body still reach the client. This is a partial
+   mitigation; see the follow-up issues of slice 03.
+5. **Apply writes.** The foundation file store has no rename primitive, so the candidate
+   (`.candidate-<gen>.yaml`) and `config.yaml` are each written atomically (temp, fsync, rename) and
+   the candidate is removed afterwards. An unconfirmed apply retries with the same generation. The
+   barrier is raised before the rename only when the candidate narrows some profile's reach. The
+   gateway directory is `root:root 0755` with `config.yaml` `0644` (table above); the secrets and
+   adapter directories are `root:<group> 2750` with `0440` files.
+6. **Status while retrying.** An unconfirmed apply stays `degraded` (`apply-unconfirmed`) for the
+   whole of every retry pass until a confirmation, never `healthy`.
+7. **Owner bits.** The file store passes the current uid to `chown` explicitly: Bun 1.3.14 turns a
+   uid of `-1` ("leave unchanged") into `4294967294`, which made every written file and directory
+   show a nonsense owner.

@@ -139,3 +139,31 @@ describe('createMcpRuntime', () => {
     expect(rt.status()).toEqual({ gateway: { built: false, reason: 'not-built' }, access: { built: false, reason: 'not-built' } });
   });
 });
+
+describe('createMcpRuntime with the gateway wiring (slice 03)', () => {
+  const dataDir = '/tmp/hola-mcp-runtime-wiring-unused';
+  const build = (env: Record<string, string>) => createMcpRuntime({ dataDir, docker: new MockDockerService(), env: env as NodeJS.ProcessEnv });
+
+  test('provider off (the default): neither the gateway nor the ledger is built, and the runtime reports not-built', () => {
+    const rt = build({});
+    expect(rt.gateway).toBeUndefined();
+    expect(rt.targetLedger).toBeUndefined();
+    expect(rt.status().gateway).toEqual({ built: false, reason: 'not-built' });
+  });
+
+  test('a value other than true leaves it off', () => {
+    expect(build({ HOLA_MCP_ENABLED: 'yes' }).gateway).toBeUndefined();
+  });
+
+  test('provider on: the gateway slot is built and reports starting; the ledger exists but refuses consents until it is read', () => {
+    const rt = build({ HOLA_MCP_ENABLED: 'true' });
+    expect(rt.gateway).toBeDefined();
+    expect(rt.status().gateway).toMatchObject({ built: true, status: { state: 'starting', appliedGeneration: 0, limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 } } });
+    expect(rt.targetLedger?.available).toBe(false);
+  });
+
+  test('settings reach the gateway limits', () => {
+    const rt = build({ HOLA_MCP_ENABLED: 'true', HOLA_MCP_RATE_LIMIT_PER_MINUTE: '60', HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS: '30' });
+    expect(rt.status().gateway).toMatchObject({ built: true, status: { limits: { rateLimitPerMinute: 60, responseIdleTimeoutSeconds: 30 } } });
+  });
+});

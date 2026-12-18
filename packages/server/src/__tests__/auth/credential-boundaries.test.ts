@@ -522,6 +522,22 @@ describe('credential boundaries: MCP runtime volumes', () => {
     expect(init.ports).toBeUndefined();
   });
 
+  test('the gateway container never receives the Docker socket, hola-data, the admin API key, an environment or a host port (slice 03, D03-1)', () => {
+    const gateway = composeDoc().services['mcp-gateway']! as Record<string, unknown> & { volumes?: string[] };
+    const mounted = (gateway.volumes ?? []).map(mountSource);
+    expect(mounted).not.toContain('hola-data');
+    for (const v of gateway.volumes ?? []) expect(v).not.toMatch(/docker\.sock|\/var\/run\/docker/);
+    expect(gateway.environment).toBeUndefined();
+    expect(gateway.env_file).toBeUndefined();
+    expect(gateway.secrets).toBeUndefined();
+    expect(gateway.ports).toBeUndefined();
+    expect(gateway.privileged).toBeUndefined();
+    expect(gateway.network_mode).toBeUndefined();
+    expect(JSON.stringify(gateway)).not.toMatch(/HOLA_API_KEY|ADMIN_KEY|docker\.sock/i);
+    // Only the three contract volumes: its config (ro), its credential files (ro) and its sockets.
+    expect(mounted.sort()).toEqual([MCP_VOLUMES.gateway, MCP_VOLUMES.secrets, MCP_VOLUMES.sockets].sort());
+  });
+
   test('the server mounts the MCP volumes only beneath the data root, never over it', () => {
     const mounts = (composeDoc().services.server!.volumes as string[]).filter((v) => MCP_VOLUME_NAMES.includes(mountSource(v)));
     expect(mounts).toHaveLength(MCP_VOLUME_NAMES.length);

@@ -7,6 +7,7 @@
  * digest that is not `latest`.
  */
 
+import agentgatewayPinFile from '../../../platform-images/agentgateway/Dockerfile' with { type: 'text' };
 import tailscalePinFile from '../../../platform-images/tailscale/Dockerfile' with { type: 'text' };
 
 const TAILSCALE_PIN_RE = /^tailscale\/tailscale:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/;
@@ -78,3 +79,35 @@ export function tailscaleImage(env: Record<string, string | undefined> = process
   }
   return override;
 }
+
+const AGENTGATEWAY_PIN_RE = /^ghcr\.io\/agentgateway\/agentgateway:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/;
+
+/**
+ * Read the MCP gateway image reference out of its pin file
+ * (`packages/server/platform-images/agentgateway/Dockerfile`), under the same strict rules as the
+ * Tailscale pin: exactly one instruction, a FROM of
+ * `ghcr.io/agentgateway/agentgateway:vX.Y.Z@sha256:<digest>`. Anything else throws, which stops
+ * the server at startup rather than validate a configuration with an unpinned image.
+ */
+export function parseAgentgatewayImagePin(dockerfile: string): string {
+  const where = 'platform-images/agentgateway/Dockerfile';
+  const instructions = dockerfile
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+  const from = instructions.filter((line) => /^FROM\s/i.test(line));
+  if (from.length !== 1) {
+    throw new Error(`${where} must contain exactly one FROM line, found ${from.length}`);
+  }
+  if (instructions.length !== 1) {
+    throw new Error(`${where} must contain only a FROM line; it is a pin file and is never built`);
+  }
+  const ref = from[0].replace(/^FROM\s+/i, '');
+  if (!AGENTGATEWAY_PIN_RE.test(ref)) {
+    throw new Error(`${where} must pin ghcr.io/agentgateway/agentgateway:vX.Y.Z@sha256:<64 hex digits>, got "${ref}"`);
+  }
+  return ref;
+}
+
+/** The MCP gateway image: tag + multi-arch index digest. The pin file is the server's only source; the Compose service repeats it. */
+export const DEFAULT_AGENTGATEWAY_IMAGE = parseAgentgatewayImagePin(agentgatewayPinFile);

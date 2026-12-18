@@ -2053,9 +2053,33 @@ Tests live under `packages/server/src/__tests__/`; Docker-gated proof is
 | FR-048 (enablement and per-endpoint consent) | `deployments/mcp-consent.test.ts`, `deployments/mcp-promote.test.ts`, `deployments/mcp-rollback.test.ts`, `deployments/mcp-grant-lifecycle.test.ts`, `auth/credential-boundaries.test.ts` |
 | FR-054 (single replica) | `drafts/mcp-resolution.test.ts`, `deployments/platform-attachments.test.ts` (`multi-replica`) |
 | SC-012 (a), (b), (d), (e), (f) | IT `mcp-channel-isolation.it.ts` against a stand-in gateway; hermetic halves in `deployments/platform-attachments.test.ts` |
-| SC-012 (c) | **Slice 03** (needs the real gateway data plane); NOT RUN |
+| SC-012 (c) | Slice 03: IT `mcp-gateway.it.ts` (an app container is refused by the real data plane with a valid fixture credential; run 2026-12-17) |
 | SC-016 (enable refused under `legacy`) | `deployments/mcp-consent.test.ts`, `services/mcp-aggregation.test.ts` |
-| SC-018, gateway-call half | **Slice 03**; NOT RUN. The address-read half is covered by `services/mcp-endpoint-address.test.ts` and IT (d) |
+| SC-018, gateway-call half | Slice 03: IT `mcp-gateway.it.ts` (20 of 20 calls reach the genuine upstream beside a spoofed alias; run 2026-12-17). The address-read half is covered by `services/mcp-endpoint-address.test.ts` and IT (d) |
+
+### Slice 03 coverage (added 2026-12-17)
+
+Hermetic tests are under `packages/server/src/__tests__/`; Docker-gated proof is
+`integration/mcp-gateway.it.ts` against the real pinned agentgateway. Its ext_authz responder is a
+test-only STUB: nothing in it is an authentication claim (the real adapter is proven in the joint
+suite). SC-002's warning half stays BLOCKED on Owner Decisions Pending 10.
+
+| Requirement | Covered by |
+|---|---|
+| FR-005 (pinned image, posture) | `services/mcp-gateway-pin.test.ts`, `mcp/compose-gateway.test.ts` |
+| FR-006, FR-007 (route only when every precondition holds) | `routing/mcp-route.test.ts`, `deployments/mcp-gateway-lifecycle.test.ts` |
+| FR-010, FR-011 (exactly the desired set, deployment-scoped names) | `deployments/mcp-desired-targets.test.ts`, `mcp/render.test.ts`, `mcp/target-ledger.test.ts`, `deployments/mcp-target-remint.test.ts`; IT |
+| FR-014 (startup reconstruction) | `mcp/restart-reproducible.test.ts`; IT (derived state deleted, identical bytes) |
+| FR-015, FR-052 (validate, confirm, barrier) | `mcp/gateway-apply.test.ts`, `mcp/narrowed-profiles.test.ts`, `mcp/admin-client.test.ts`; IT (validate-only refusal, forced rejected reload, marker, barrier order) |
+| FR-016, FR-037 (a degraded target or gateway fails no app) | `mcp/gateway-status.test.ts`, `deployments/platform-attachments.test.ts`; IT (one failing upstream, gateway stopped) |
+| FR-017, FR-018 (stale sessions closed, change visible within 10 s) | `deployments/mcp-gateway-lifecycle.test.ts`; IT (add and remove within 10 s, withdrawal ordering) |
+| FR-027 (strip lists) | `mcp/render.test.ts`; IT (exact header names removed at the upstream) |
+| FR-045 (config confinement, no host port) | `mcp/compose-gateway.test.ts`; IT (no published port, file owners and modes) |
+| FR-047 (stateless, era-aware) | `mcp/render.test.ts`; IT (both protocol eras, no session id) |
+| FR-059, FR-060, FR-061 (address-based rendering) | `mcp/render.test.ts`; IT (spoofed alias) |
+| SC-002 (naming half) | IT (two instances, colliding tool names, distinct prefixes) |
+| SC-003, SC-006, SC-007, SC-015, SC-017 | IT, rows named in the test titles |
+| DENY-METHODS, COND-EXTAUTHZ, CEL-TARGET | IT (real gateway; see contracts/gateway-config.md amendments) |
 
 ### Slices 03 and 04 planned coverage (added 2026-12-17, design)
 

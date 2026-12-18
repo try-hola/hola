@@ -23,6 +23,7 @@ import type {
 } from '@hola/shared';
 
 import type { HealthCheckable } from '../types';
+import type { McpTargetLedger } from './target-ledger';
 import type { DeploymentService } from '../deployment';
 import type { DockerService } from '../docker';
 
@@ -407,6 +408,8 @@ export interface McpRuntime {
   access?: McpAccessControl;
   /** Slice 04's upstream credential writer, which slice 03's apply calls. */
   credentials?: McpUpstreamCredentialWriter;
+  /** Slice 03's target-id ledger (`config/mcp/target-ledger.json`); absent when the gateway is not built. */
+  targetLedger?: McpTargetLedger;
   /**
    * The deployment service, bound after construction by the service that owns the
    * lifecycle (it is built from this runtime, so it cannot be a dependency of it).

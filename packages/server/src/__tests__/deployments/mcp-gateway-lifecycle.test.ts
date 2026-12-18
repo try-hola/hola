@@ -1,0 +1,248 @@
+/**
+ * The MCP gateway through the deployment lifecycle (spec 002, slice 03, T144, FR-012, FR-013, FR-037):
+ * a withdrawal comes first (before the detach, before `compose down`), is bounded and never fails
+ * the job; an attachment is followed by a request for a gateway pass; the runtime starts after the
+ * first chained pass. Docker and the gateway are Mocks: the real withdrawal is proven by `mcp-gateway.it.ts`.
+ */
+import { describe, test, expect, afterEach } from 'bun:test';
+
+import { MockMcpGatewayService } from '../../services/core/mcp/gateway';
+import { createMockMcpRuntime } from '../../services/core/mcp/runtime';
+import type { McpRuntime } from '../../services/core/mcp/types';
+import { makeMcpSystem, waitForJob, type McpSystem } from './mcp-fixture';
+
+let sys: McpSystem;
+afterEach(async () => {
+  sys?.deployments.stopPlatformAttachments();
+  await sys?.cleanup();
+});
+
+class OrderedGateway extends MockMcpGatewayService {
+  constructor(private readonly log: string[]) {
+    super();
+  }
+  override async withdrawDeployment(deploymentId: string): Promise<void> {
+    this.log.push('withdraw');
+    await super.withdrawDeployment(deploymentId);
+    this.log.push('withdrawn');
+  }
+}
+
+async function setup() {
+  const log: string[] = [];
+  const runtime: McpRuntime = createMockMcpRuntime();
+  const gateway = new OrderedGateway(log);
+  runtime.gateway = gateway;
+  sys = await makeMcpSystem({ provider: true, runtime });
+  sys.platformUp();
+  const docker = sys.docker;
+  const disconnect = docker.disconnectNetwork.bind(docker);
+  docker.disconnectNetwork = async (network, container) => {
+    log.push(`detach:${container}`);
+    return disconnect(network, container);
+  };
+  const down = docker.composeDown.bind(docker);
+  docker.composeDown = async (...args) => {
+    log.push('compose-down');
+    return down(...args);
+  };
+  const { deploymentId } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
+  sys.serviceRunning(deploymentId);
+  await sys.deployments.revokeGrant(deploymentId, 'mcp:notes');
+  await sys.deployments.addGrants(deploymentId, { mcpConsents: ['notes'] });
+  await sys.deployments.settleMcpReconciles();
+  log.length = 0;
+  gateway.calls.length = 0;
+  return { log, gateway, runtime, id: deploymentId };
+}
+
+describe('withdrawal comes first', () => {
+  test('stop: withdraw, then detach, then compose down', async () => {
+    const { log, gateway, id } = await setup();
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'stop' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    expect(gateway.calls).toContain(`withdraw:${id}`);
+    const withdrawn = log.indexOf('withdrawn');
+    expect(withdrawn).toBeGreaterThanOrEqual(0);
+    const firstDetach = log.findIndex((e) => e.startsWith('detach:'));
+    const down = log.indexOf('compose-down');
+    expect(firstDetach).toBeGreaterThan(withdrawn);
+    expect(down).toBeGreaterThan(firstDetach);
+  });
+
+  test('delete: the withdrawal precedes the detach and the teardown', async () => {
+    const { log, gateway, id } = await setup();
+    await sys.deployments.deleteDeployment(id, { force: true });
+    expect(gateway.calls).toContain(`withdraw:${id}`);
+    const withdrawn = log.indexOf('withdrawn');
+    const firstDetach = log.findIndex((e) => e.startsWith('detach:'));
+    expect(withdrawn).toBeGreaterThanOrEqual(0);
+    expect(firstDetach).toBeGreaterThan(withdrawn);
+  });
+
+  test('rollback: the withdrawal comes before the detach', async () => {
+    const { log, gateway, id } = await setup();
+    await sys.promote(id, 'mcp-app', '4.0.0').then((r) => waitForJob(sys.jobs, (r as { jobId?: string }).jobId));
+    sys.serviceRunning(id);
+    log.length = 0;
+    gateway.calls.length = 0;
+    // A rollback that restores data takes the containers down first (the detach site at that step).
+    const res = await sys.deployments.rollback(id, { restoreData: true } as never);
+    await waitForJob(sys.jobs, res.jobId);
+    expect(gateway.calls.some((c) => c.startsWith('withdraw:'))).toBe(true);
+    const withdrawn = log.indexOf('withdrawn');
+    const firstDetach = log.findIndex((e) => e.startsWith('detach:'));
+    expect(withdrawn).toBeGreaterThanOrEqual(0);
+    if (firstDetach >= 0) expect(firstDetach).toBeGreaterThan(withdrawn);
+  });
+
+  test('compose down failing afterwards does not undo or skip the withdrawal', async () => {
+    const { log, gateway, id } = await setup();
+    sys.docker.composeDown = async () => {
+      log.push('compose-down');
+      return { success: false, output: 'boom' };
+    };
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'stop' });
+    await waitForJob(sys.jobs, jobId);
+    expect(gateway.calls).toContain(`withdraw:${id}`);
+    expect(log.indexOf('withdrawn')).toBeLessThan(log.indexOf('compose-down'));
+  });
+
+  test('a withdrawal that is not confirmed in the bound neither blocks nor fails the job', async () => {
+    const { gateway, id } = await setup();
+    gateway.withdrawDelayMs = 60_000;
+    sys.deployments.mcpWithdrawBoundMs = 50;
+    const started = Date.now();
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'stop' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  test('a withdrawal that throws neither blocks nor fails the job', async () => {
+    const { gateway, id } = await setup();
+    gateway.withdrawDeployment = async () => {
+      throw new Error('gateway exploded');
+    };
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'stop' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+  });
+});
+
+describe('after the attachment', () => {
+  test('a deployment that is up is included and the gateway is asked for a pass', async () => {
+    const { gateway, id } = await setup();
+    await sys.deployments.revokeGrant(id, 'mcp:notes');
+    await sys.deployments.addGrants(id, { mcpConsents: ['notes'] });
+    await sys.deployments.settleMcpReconciles();
+    expect(gateway.calls).toContain(`include:${id}`);
+    expect(gateway.calls).toContain('requestApply:attachment');
+  });
+
+  test('a grant change reaches requestApply through the chained pass', async () => {
+    const { gateway, id } = await setup();
+    await sys.deployments.revokeGrant(id, 'mcp:*');
+    await sys.deployments.settleMcpReconciles();
+    expect(gateway.calls).toContain('requestApply:attachment');
+  });
+
+  test('a stopped deployment is not re-included by a later pass', async () => {
+    const { gateway, id } = await setup();
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'stop' });
+    await waitForJob(sys.jobs, jobId);
+    await sys.deployments.settleMcpReconciles();
+    gateway.calls.length = 0;
+    await sys.deployments.revokeGrant(id, 'mcp:notes');
+    await sys.deployments.settleMcpReconciles();
+    expect(gateway.calls.some((c) => c.startsWith('include:'))).toBe(false);
+  });
+
+  test('without a gateway slot nothing is called and nothing fails', async () => {
+    sys = await makeMcpSystem({ provider: true, runtime: createMockMcpRuntime() });
+    sys.platformUp();
+    const { deploymentId } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
+    sys.serviceRunning(deploymentId);
+    const { jobId } = await sys.deployments.executeAction(deploymentId, { action: 'stop' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+  });
+});
+
+describe('start-up', () => {
+  test('the runtime starts after the first chained pass, once per service start', async () => {
+    const { runtime, id } = await setup();
+    const order: string[] = [];
+    const inspect = sys.docker.containerNetworks.bind(sys.docker);
+    sys.docker.containerNetworks = async (c) => {
+      order.push('inspect');
+      return inspect(c);
+    };
+    const start = runtime.start.bind(runtime);
+    runtime.start = async () => {
+      order.push('runtime.start');
+      return start();
+    };
+    const next = await sys.restart();
+    next.stopPlatformAttachments();
+    expect(order.indexOf('inspect')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('runtime.start')).toBeGreaterThan(order.indexOf('inspect'));
+    expect(order.filter((o) => o === 'runtime.start')).toHaveLength(1);
+    void id;
+  });
+
+  test('a runtime that fails to start does not fail the start-up pass', async () => {
+    const { runtime } = await setup();
+    runtime.start = async () => {
+      throw new Error('boot failed');
+    };
+    const next = await sys.restart();
+    next.stopPlatformAttachments();
+    await next.networkIsolationStarted();
+  });
+});
+
+describe('the MCP core route follows the preconditions (D03-9)', () => {
+  const ROUTE_FILE = 'runtime/traefik/mcp.yml';
+  const saved: Record<string, string | undefined> = {};
+  const setEnv = (e: Record<string, string>) => {
+    for (const [k, v] of Object.entries(e)) {
+      saved[k] ??= process.env[k];
+      process.env[k] = v;
+    }
+  };
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  async function started(opts: { access: boolean; adapter: boolean }) {
+    const runtime = createMockMcpRuntime();
+    const gateway = new MockMcpGatewayService();
+    runtime.gateway = gateway;
+    if (opts.access) runtime.access = { renderProfiles: async () => [], status: () => ({ state: 'healthy' }), beginBoot: async () => undefined, start: async () => undefined, stop: async () => undefined } as never;
+    sys = await makeMcpSystem({ provider: true, runtime });
+    sys.platformUp();
+    if (opts.adapter) sys.docker.containerAttachments.set('hola-mcp-auth', new Set(['hola']));
+    const next = await sys.restart();
+    next.stopPlatformAttachments();
+    return { gateway };
+  }
+
+  test('everything in place: the route file is written and the gateway is told it is emitted', async () => {
+    setEnv({ HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' });
+    const { gateway } = await started({ access: true, adapter: true });
+    expect(await sys.storage.fileExists(ROUTE_FILE)).toBe(true);
+    expect(gateway.calls).toContain('route:emitted');
+  });
+
+  test.each([
+    ['the access slot is not built', { access: false, adapter: true }, { HOLA_MCP_DOMAIN: 'mcp.example.com' }],
+    ['the adapter container is absent', { access: true, adapter: false }, { HOLA_MCP_DOMAIN: 'mcp.example.com' }],
+    ['no domain is set', { access: true, adapter: true }, { HOLA_MCP_DOMAIN: '' }],
+  ])('withheld, no file: %s', async (_name, opts, env) => {
+    setEnv(env);
+    const { gateway } = await started(opts);
+    expect(await sys.storage.fileExists(ROUTE_FILE)).toBe(false);
+    expect(gateway.calls).toContain('route:withheld');
+  });
+});

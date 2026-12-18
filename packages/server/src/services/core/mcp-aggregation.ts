@@ -14,6 +14,7 @@ import type {
   McpDeniedReason,
   McpEndpointConsent,
   McpEndpointResolution,
+  McpGatewayStatus,
   McpParticipationState,
   McpProviderState,
 } from '@hola/shared';
@@ -21,6 +22,7 @@ import type {
 import { getLogger } from '../../lib/logger';
 import { mcpSnapshot, sameMcpSnapshot } from './manifest-mcp';
 import type { McpAddressFailure } from './mcp-identity';
+import type { McpSlotStatus } from './mcp/types';
 import { resolveIsolationMode, type IsolationMode } from './platform-attachments';
 
 /**
@@ -72,20 +74,38 @@ export interface McpAggregationService {
   observe(deploymentId: string, observation: McpAttachmentObservation): void;
   /** Forget a deployment's observation (uninstalled). */
   forget(deploymentId: string): void;
+  /** Where the gateway's status comes from (slice 03); read on every call. Optional: absent, only the slice 02 states exist. */
+  setGatewaySource(source: (() => McpGatewaySlot) | undefined): void;
 }
+
+/** What the runtime says about the gateway slot (`McpRuntime.status().gateway`). */
+export type McpGatewaySlot = McpSlotStatus<McpGatewayStatus>;
 
 interface Conditions {
   provider: boolean;
   isolation: IsolationMode;
   gatewayContainer: string;
+  /** Slice 03: the gateway's own status. Absent (no source wired): the slice 02 states only. */
+  gateway?: McpGatewaySlot | undefined;
 }
 
-export function computeProviderState(c: Pick<Conditions, 'provider' | 'isolation'>): McpProviderState {
+/** Whether a provider state means the operator switched MCP on (`enabled` and the two it grows into). */
+export function mcpProviderIsOn(state: McpProviderState['state']): boolean {
+  return state === 'enabled' || state === 'healthy' || state === 'degraded';
+}
+
+export function computeProviderState(c: Pick<Conditions, 'provider' | 'isolation' | 'gateway'>): McpProviderState {
   if (c.isolation === 'legacy') return { state: 'denied', reason: 'legacy-isolation' };
-  return { state: c.provider ? 'enabled' : 'available' };
+  if (!c.provider) return { state: 'available' };
+  const g = c.gateway;
+  if (!g) return { state: 'enabled' };
+  if (!g.built) return { state: 'degraded', reason: 'not-built' };
+  if (g.status.state === 'healthy') return { state: 'healthy' };
+  if (g.status.state === 'degraded') return { state: 'degraded', ...(g.status.reason ? { reason: g.status.reason } : {}) };
+  return { state: 'enabled' };
 }
 
-/** Pure participation rules (data-model.md §7). `active`/`degraded` are slice 03's and are never produced here. */
+/** Pure participation rules (data-model.md §7). `active`/`degraded` come from the gateway's per-target status, when it is given. */
 export function computeParticipation(
   input: McpParticipationInput,
   c: Conditions,
@@ -118,6 +138,9 @@ export function computeParticipation(
     if (seen === 'not-running') return denied('not-running');
     if (seen === 'multi-replica') return denied('multi-replica');
     if (seen === 'unreadable') return denied('attachment-refused', `the address of service '${endpoint.service}' could not be read`);
+    const served = c.gateway?.built ? c.gateway.status.targets.find((t) => t.deploymentId === input.deploymentId && t.endpointId === endpointId) : undefined;
+    if (served?.state === 'active') return { endpointId, state: 'active' };
+    if (served?.state === 'degraded') return { endpointId, state: 'degraded', ...(served.reason ? { detail: served.reason } : {}) };
     return { endpointId, state: 'consented' };
   });
 }
@@ -125,11 +148,17 @@ export function computeParticipation(
 /** Reads the provider switch and isolation mode from the environment on every call. */
 export class RealMcpAggregationService implements McpAggregationService {
   private readonly observations = new Map<string, McpAttachmentObservation>();
+  private gatewaySource: (() => McpGatewaySlot) | undefined;
 
   constructor(private readonly env: Record<string, string | undefined> = process.env) {}
 
+  setGatewaySource(source: (() => McpGatewaySlot) | undefined): void {
+    this.gatewaySource = source;
+  }
+
   private conditions(): Conditions {
     return {
+      gateway: this.gatewaySource?.(),
       provider: resolveMcpProvider(this.env.HOLA_MCP_ENABLED).enabled,
       isolation: resolveIsolationMode(this.env.HOLA_APP_NETWORK_ISOLATION).mode,
       gatewayContainer: resolveMcpGatewayContainer(this.env.HOLA_MCP_GATEWAY_CONTAINER),
@@ -168,13 +197,22 @@ export class MockMcpAggregationService implements McpAggregationService {
   isolation: IsolationMode = 'enforce';
   gatewayContainer = 'hola-mcp-gateway';
   readonly observations = new Map<string, McpAttachmentObservation>();
+  private gatewaySource: (() => McpGatewaySlot) | undefined;
+
+  setGatewaySource(source: (() => McpGatewaySlot) | undefined): void {
+    this.gatewaySource = source;
+  }
+
+  private current(): Conditions {
+    return { provider: this.provider, isolation: this.isolation, gatewayContainer: this.gatewayContainer, gateway: this.gatewaySource?.() };
+  }
 
   providerStatus(): McpProviderState {
-    return computeProviderState(this);
+    return computeProviderState(this.current());
   }
 
   participation(input: McpParticipationInput): McpParticipationState[] {
-    return computeParticipation(input, this, this.observations.get(input.deploymentId));
+    return computeParticipation(input, this.current(), this.observations.get(input.deploymentId));
   }
 
   observe(deploymentId: string, observation: McpAttachmentObservation): void {
