@@ -9,7 +9,7 @@
 # `bash packages/server/scripts/runtime-closure-check.sh`.
 
 # ---- deps: production install against the committed lockfile ----
-FROM oven/bun:1.3.14 AS deps
+FROM oven/bun:1.4.5 AS deps
 WORKDIR /app
 # bun resolves the whole workspace graph against the frozen lockfile, so every
 # workspace manifest is needed; no workspace SOURCE is.
@@ -24,7 +24,7 @@ COPY packages/web/package.json packages/web/
 RUN bun install --frozen-lockfile --production --filter @hola/server
 
 # ---- runtime ----
-FROM oven/bun:1.3.14-slim AS runtime
+FROM oven/bun:1.4.5-slim AS runtime
 WORKDIR /app
 
 # Runtime CLIs the server shells out to: the Docker CLI + compose plugin (deploy
