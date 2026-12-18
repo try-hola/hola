@@ -259,7 +259,10 @@ A contract test renders every target and asserts its list, and a second test com
 1. Render the candidate to a temp file in the config directory.
 2. Run the **same pinned image** with `--validate-only` against it, **as the gateway's own uid and
    groups**, with the real secret files and session environment mounted (CFG-VALIDATE: validation reads key files and fails on a
-   missing one). Non-zero exit → keep the current file, report, stop.
+   missing one). Non-zero exit → keep the current file, report, stop. When that candidate narrows
+   a profile (step 3's `narrowedProfiles`), the kept file is wider than what is wanted, so those
+   profiles are barred at the candidate's generation first (lowered by a later confirmed
+   generation); if the bar cannot be written either, the gateway is stopped as in step 8.
 3. Before a **narrowing** change (target removed, consent withdrawn, profile narrowed, token
    revoked in a way only config can express): raise the withdrawal barrier (adapter/route deny for
    the affected scope) first. *(AGREED: the barrier is `McpAdapterStoreWriter.raiseBarrier(affected,

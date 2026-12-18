@@ -3961,6 +3961,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * out of the render. The bearer value is handed to the credential writer and never kept.
    */
   async mcpDesiredTargets(options: import('./mcp/desired').McpDesiredOptions = {}): Promise<import('./mcp/desired').McpDesiredTargets> {
+    // The MCP runtime can start before anything asked for the deployments (server start-up runs both in
+    // the background). An unloaded map would read as "no deployment exists": the ledger sync below would
+    // retire every issued id for good, and the gateway would be handed an empty target set.
+    await this.ensureLoaded();
     const secrets: string[] = [];
     const out: import('./mcp/desired').McpDesiredTargets = {
       targets: [],
@@ -4109,7 +4113,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
       const r = await this.platformAttachments.reconcileDeployment(target);
       // The deployment is up and attached: it may be served again, and the gateway re-reads what to serve.
-      this.mcpRuntime?.gateway?.include(deploymentId);
+      // Only the deployment's own lifecycle job (it passes `jobLog`), or a pass while no job holds the
+      // deployment, may lift a withdrawal: a background pass landing while a job has withdrawn the app and
+      // is taking it down (a data-restoring rollback, an upgrade) would otherwise serve it again (FR-013).
+      if (jobLog !== undefined || !this.jobService.isDeploymentBusy(deploymentId)) this.mcpRuntime?.gateway?.include(deploymentId);
       this.mcpRuntime?.gateway?.requestApply('attachment');
       if (r.refused) {
         const message = `Refused to attach platform services to ${target.network}: ${r.refused}. The app is not routed until this is resolved.`;

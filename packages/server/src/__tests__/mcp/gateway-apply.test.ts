@@ -32,6 +32,74 @@ describe('apply: validate', () => {
     expect([...w.files.files.keys()].some((p) => p.includes('.candidate-'))).toBe(false);
   });
 
+  test('a narrowing candidate that fails validation still bars the narrowed profile: the wider live configuration never keeps serving it', async () => {
+    w.targets = [target(T1), target(T2)];
+    w.profiles = [
+      { id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] },
+      { id: 'p2', grants: [{ targetId: T1, tools: { kind: 'all' } }] },
+    ];
+    const gw = w.build();
+    await gw.beginBoot();
+    await gw.start();
+    const live = w.config!.content;
+    w.log.length = 0;
+    // p1's grant on T2 is withdrawn, and the candidate that would express it does not validate.
+    w.profiles = [
+      { id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }] },
+      { id: 'p2', grants: [{ targetId: T1, tools: { kind: 'all' } }] },
+    ];
+    w.docker.ephemeralResult = { exitCode: 1, lastLine: 'error: rejected' };
+    gw.requestApply('access');
+    await gw.whenSettled();
+    expect(w.config!.content).toBe(live);
+    expect(gw.status().reason).toBe('validate-failed');
+    expect(w.store.current().barred.map((b) => b.profile)).toEqual(['p1']);
+    expect(w.log.some((e) => e.startsWith('lowerBarrier'))).toBe(false);
+    // The bar lifts only once a later candidate is confirmed.
+    w.docker.ephemeralResult = { exitCode: 0, lastLine: 'Configuration is valid!' };
+    gw.requestApply('access');
+    await gw.whenSettled();
+    expect(w.config!.content).not.toBe(live);
+    expect(w.store.current().barred).toEqual([]);
+    expect(gw.status().state).toBe('healthy');
+  });
+
+  test('a narrowing candidate that fails validation, with a barrier that cannot be written, stops the gateway', async () => {
+    w.targets = [target(T1), target(T2)];
+    w.profiles = [{ id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] }];
+    const gw = w.build();
+    await gw.beginBoot();
+    await gw.start();
+    w.targets = [target(T1)];
+    w.docker.ephemeralResult = { exitCode: 1, lastLine: 'error: rejected' };
+    w.store.failNext = new Error('disk full');
+    gw.requestApply('attachment');
+    await gw.whenSettled();
+    expect(w.docker.containerOps.map((o) => `${o.op}:${o.container}`)).toEqual([`stop:${GATEWAY}`]);
+    expect(gw.status().reason).toBe('stopped-fail-closed');
+    // A later candidate that validates is written and the gateway started again.
+    w.docker.ephemeralResult = { exitCode: 0, lastLine: 'Configuration is valid!' };
+    gw.requestApply('attachment');
+    await gw.whenSettled();
+    expect(w.docker.containerOps.map((o) => `${o.op}:${o.container}`)).toEqual([`stop:${GATEWAY}`, `start:${GATEWAY}`]);
+    expect(gw.status().state).toBe('healthy');
+  });
+
+  test('a widening candidate that fails validation bars nothing and stops nothing', async () => {
+    const gw = w.build();
+    await gw.beginBoot();
+    await gw.start();
+    w.log.length = 0;
+    w.targets = [target(T1), target(T2)];
+    w.profiles = [{ id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] }];
+    w.docker.ephemeralResult = { exitCode: 1, lastLine: 'error: rejected' };
+    gw.requestApply('access');
+    await gw.whenSettled();
+    expect(w.log.some((e) => e.startsWith('raiseBarrier'))).toBe(false);
+    expect(w.store.current().barred).toEqual([]);
+    expect(w.docker.containerOps).toEqual([]);
+  });
+
   test('the validation run is the pinned image as the gateway uid and groups, with the config and secrets volumes read-only', async () => {
     const gw = w.build();
     await gw.beginBoot();

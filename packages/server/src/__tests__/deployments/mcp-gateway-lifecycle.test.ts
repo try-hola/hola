@@ -156,6 +156,50 @@ describe('after the attachment', () => {
     expect(gateway.calls.some((c) => c.startsWith('include:'))).toBe(false);
   });
 
+  test('a background pass that runs while a stop is taking the app down does not undo the withdrawal', async () => {
+    const { gateway, id } = await setup();
+    const background = sys.deployments as unknown as { reconcilePlatformAttachments(deploymentId: string): Promise<void> };
+    const down = sys.docker.composeDown.bind(sys.docker);
+    let includedDuringStop = false;
+    sys.docker.composeDown = async (...args) => {
+      // A periodic or grant-change pass lands between the withdrawal and the teardown.
+      await background.reconcilePlatformAttachments(id);
+      includedDuringStop = gateway.calls.includes(`include:${id}`);
+      return down(...args);
+    };
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'stop' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    expect(gateway.calls).toContain(`withdraw:${id}`);
+    expect(includedDuringStop).toBe(false);
+  });
+
+  test('a background pass that runs while a data-restoring rollback has the app down does not undo the withdrawal', async () => {
+    const { gateway, id } = await setup();
+    await sys.promote(id, 'mcp-app', '4.0.0').then((r) => waitForJob(sys.jobs, (r as { jobId?: string }).jobId));
+    sys.serviceRunning(id);
+    gateway.calls.length = 0;
+    const background = sys.deployments as unknown as { reconcilePlatformAttachments(deploymentId: string): Promise<void> };
+    const down = sys.docker.composeDown.bind(sys.docker);
+    let includedWhileDown: boolean | undefined;
+    sys.docker.composeDown = async (...args) => {
+      // A periodic or grant-change pass lands between the withdrawal and the teardown.
+      await background.reconcilePlatformAttachments(id);
+      includedWhileDown ??= gateway.calls.includes(`include:${id}`);
+      return down(...args);
+    };
+    const res = await sys.deployments.rollback(id, { restoreData: true } as never);
+    await waitForJob(sys.jobs, res.jobId);
+    expect(gateway.calls.some((c) => c.startsWith('withdraw:'))).toBe(true);
+    expect(includedWhileDown).toBe(false);
+  });
+
+  test('a background pass on an idle, running deployment still includes it', async () => {
+    const { gateway, id } = await setup();
+    const background = sys.deployments as unknown as { reconcilePlatformAttachments(deploymentId: string): Promise<void> };
+    await background.reconcilePlatformAttachments(id);
+    expect(gateway.calls).toContain(`include:${id}`);
+  });
+
   test('with the default (Mock) gateway slot a stop fails nothing', async () => {
     sys = await makeMcpSystem({ provider: true, runtime: createMockMcpRuntime() });
     sys.platformUp();

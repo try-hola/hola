@@ -127,6 +127,8 @@ export interface McpSystem {
   cleanup(): Promise<void>;
   /** A second service over the same storage, Docker and provider (a server restart): its start-up pass runs. */
   restart(): Promise<RealDeploymentService>;
+  /** A second service over the same storage, Docker and provider that has NOT loaded anything yet (a server that just started). */
+  unloaded(): RealDeploymentService;
   /** The platform containers exist on this host (Traefik and the MCP gateway). */
   platformUp(): void;
   /** One running container of `service` is on the deployment's default network. */
@@ -173,6 +175,9 @@ export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; pro
       await next.listDeployments({});
       await next.networkIsolationStarted();
       return next;
+    },
+    unloaded() {
+      return new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp, env.runtime);
     },
     platformUp() {
       for (const name of ['traefik', 'hola-mcp-gateway']) if (!docker.containerAttachments.has(name)) docker.containerAttachments.set(name, new Set());

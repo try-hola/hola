@@ -400,16 +400,19 @@ export class RealMcpGatewayService implements McpGatewayService {
     await files.ensureGroupDir(dirname(paths.gatewayConfig), 0, 0o755);
     await files.writeGroupFile(candidate, text, 0, 0o644);
     const verdict = await this.validate(generation);
-    if (verdict.exitCode !== 0) {
-      await files.remove(candidate).catch(() => undefined);
-      this.degraded = 'validate-failed';
-      this.lastError = sanitizeGatewayError(this.redact(verdict.lastLine));
-      this.attempt = undefined;
-      return 'failed';
-    }
-
     const reach = reachOf(full);
     const narrowed = narrowedProfiles(this.appliedReach, reach);
+    if (verdict.exitCode !== 0) {
+      await files.remove(candidate).catch(() => undefined);
+      this.lastError = sanitizeGatewayError(this.redact(verdict.lastLine));
+      this.attempt = undefined;
+      // The current file stays, and it is WIDER than what is wanted when this candidate narrows a
+      // profile: bar those profiles until a later candidate is confirmed (a later generation lowers
+      // the bar), and stop the gateway if not even that can be written.
+      if (narrowed.length > 0) await this.barOrStop(narrowed, generation);
+      this.degraded = this.stoppedFailClosed ? 'stopped-fail-closed' : 'validate-failed';
+      return 'failed';
+    }
     let barrierFailed = this.bootBarrierFailed && this.barrierRaisedGeneration === 0;
     if (narrowed.length > 0 && this.barrierRaisedGeneration !== generation) {
       try {
@@ -463,6 +466,20 @@ export class RealMcpGatewayService implements McpGatewayService {
     await this.rt.credentials?.retain([...this.appliedTargetIds].sort()).catch((error) => this.logger.warn('Could not clean up credential files', { error: error instanceof Error ? error.message : String(error) }));
     await this.persistState();
     return 'applied';
+  }
+
+  /** Raise the barrier for a narrowing that cannot be applied; when even that fails, stop the gateway (fail closed). */
+  private async barOrStop(narrowed: string[], generation: number): Promise<void> {
+    try {
+      await this.rt.adapterStore.raiseBarrier(narrowed, generation);
+      return;
+    } catch (error) {
+      this.logger.warn('Could not raise the MCP withdrawal barrier for a candidate that did not validate', { generation, error: error instanceof Error ? error.message : String(error) });
+    }
+    if (this.stoppedFailClosed) return;
+    const stopped = await this.rt.deps.docker.stopContainer(this.options.container);
+    if (stopped.success) this.stoppedFailClosed = true;
+    else this.logger.warn('Could not stop the MCP gateway while failing closed', { output: sanitizeGatewayError(stopped.output) });
   }
 
   private validate(generation: number): Promise<{ exitCode: number; lastLine: string }> {

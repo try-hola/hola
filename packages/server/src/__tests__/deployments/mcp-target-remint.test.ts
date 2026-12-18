@@ -124,6 +124,24 @@ describe('target ids with the ledger', () => {
     expect(files.files.get(LEDGER)!.content).toBe('{broken');
   });
 
+  test('a gateway pass that runs before the deployments are loaded retires no id and renders what is on disk', async () => {
+    const { ledger, files } = await withLedger();
+    const { deploymentId: id } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
+    const first = (await detail(id)).mcpConsents![0]!.targetId;
+    sys.serviceRunning(id);
+    await ledger.settled();
+    // A server that just started: the MCP runtime's first pass can reach the service before anything loaded it.
+    const fresh = sys.unloaded();
+    const d = await fresh.mcpDesiredTargets!();
+    await ledger.settled();
+    expect(ledger.retired().has(first)).toBe(false);
+    expect(doc(files).current[first]).toMatchObject({ deploymentId: id, endpointId: 'notes', state: 'consented' });
+    expect(d.deploymentIds).toContain(id);
+    expect(d.targets.map((t) => t.targetId)).toEqual([first]);
+    fresh.stopPlatformAttachments();
+    await fresh.networkIsolationStarted();
+  });
+
   test('without a ledger the slice 02 behavior is unchanged', async () => {
     sys = await makeMcpSystem({ provider: true });
     const { deploymentId: id } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
