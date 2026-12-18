@@ -25,10 +25,10 @@ class RecordingCredentials implements McpUpstreamCredentialWriter {
   async retain(): Promise<void> {}
 }
 
-async function system(opts: { credentials?: boolean } = { credentials: true }) {
+async function system() {
   const runtime = createMockMcpRuntime();
   const credentials = new RecordingCredentials();
-  if (opts.credentials !== false) runtime.credentials = credentials;
+  runtime.credentials = credentials;
   sys = await makeMcpSystem({ provider: true, runtime });
   sys.platformUp();
   return { credentials, runtime };
@@ -83,15 +83,6 @@ describe('mcpDesiredTargets', () => {
     expect((await desired()).targets[0]!.ip).toBe('172.30.0.99');
   });
 
-  test('a bearer endpoint with no credential writer is degraded credential-unavailable', async () => {
-    await system({ credentials: false });
-    const { deploymentId: id } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
-    sys.serviceRunning(id);
-    const d = await desired();
-    expect(d.targets).toEqual([]);
-    expect(d.statuses[0]).toMatchObject({ state: 'degraded', reason: 'credential-unavailable' });
-  });
-
   test('a writer that cannot prepare the file is degraded credential-unavailable', async () => {
     const { credentials } = await system();
     credentials.verdict = { ok: false, reason: 'credential-unavailable' };
@@ -101,7 +92,7 @@ describe('mcpDesiredTargets', () => {
   });
 
   test('an auth-none endpoint needs no credential', async () => {
-    const { credentials } = await system({ credentials: false });
+    const { credentials } = await system();
     const { deploymentId: id } = await sys.install('mcp-two', { mcpConsents: ['tools'] });
     sys.serviceRunning(id);
     const d = await desired();

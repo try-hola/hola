@@ -244,7 +244,6 @@ export interface McpRoute {
 export type McpRouteWithheldReason =
   | 'provider-disabled'
   | 'domain-unset'
-  | 'slots-not-built'
   | 'gateway-absent'
   | 'adapter-absent'
   | 'exposure-public-needs-auth'
@@ -255,8 +254,6 @@ export type McpRouteDecision = { state: 'emitted'; route: McpRoute } | { state: 
 /** What the caller knows that the environment does not. */
 export interface McpRouteContext {
   providerEnabled: boolean;
-  /** Both the gateway and the access runtime slots are built (D03-9). */
-  slotsBuilt: boolean;
   /** The gateway and adapter containers exist. */
   gatewayContainer: boolean;
   adapterContainer: boolean;
@@ -267,7 +264,7 @@ export interface McpRouteContext {
  * Whether the MCP route may be published, and as what. Every precondition is a named reason, in a
  * fixed order; a setting that is present but out of range withholds the route rather than being
  * replaced by a default. The route has no authentication of its own (the adapter behind it is the
- * only gate), so it is never emitted without the gateway, the adapter and both runtime slots.
+ * only gate), so it is never emitted without the gateway and the adapter containers.
  */
 export function mcpRouteDecision(env: NodeJS.ProcessEnv, ctx: McpRouteContext): McpRouteDecision {
   if (!ctx.providerEnabled) return { state: 'withheld', reason: 'provider-disabled' };
@@ -276,7 +273,6 @@ export function mcpRouteDecision(env: NodeJS.ProcessEnv, ctx: McpRouteContext): 
   if (problem) return { state: 'withheld', reason: problem.reason };
   if (!settings.domain) return { state: 'withheld', reason: 'domain-unset' };
   if (settings.exposure === 'public' && (env.HOLA_AUTH_MODE?.trim() || 'none') === 'none') return { state: 'withheld', reason: 'exposure-public-needs-auth' };
-  if (!ctx.slotsBuilt) return { state: 'withheld', reason: 'slots-not-built' };
   if (!ctx.gatewayContainer) return { state: 'withheld', reason: 'gateway-absent' };
   if (!ctx.adapterContainer) return { state: 'withheld', reason: 'adapter-absent' };
   return {

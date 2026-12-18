@@ -182,8 +182,8 @@ both pass (owner brief, MCP-04 row).
   pre-render ambiguity check, and FR-040.)*
 - *(2026-12-17, design pass.)* Detailed design: [§ Slice 03 detailed design](#slice-03-detailed-design-mcp-gateway-03);
   tasks: [tasks-slice03.md](./tasks-slice03.md). Exit gates there add FR-059/FR-060 (rendering by
-  address, the gateway-call half of SC-018) and SC-012 (c); SC-002's warning half is BLOCKED on
-  Owner Decisions Pending 10.
+  address, the gateway-call half of SC-018) and SC-012 (c); SC-002's warning half is
+  slice 05 (owner decision 2026-12-17): operator-requested listing with the operator's own profile.
 
 ### Slice 04 — Auth adapter, Authentik, profiles, tokens, upstream secrets
 
@@ -674,7 +674,7 @@ two **wiring hooks** (`wireGatewayParts`, `wireAccessParts`): until a slice repl
 slot in `McpRuntime` stays absent and `McpRuntime.status()` reports `not-built` for it (slice 03's
 provider rollup surfaces that as `degraded: not-built` when enabled) — nothing is served, no route
 is emitted (fail closed, reported, never silent). The slice that lands
-second makes both slots required and removes `not-built` (T246).
+second makes both slots required and removes `not-built` (T246). *(Done 2026-12-18 with the joint suite: both slots are always built, a disabled runtime starts nothing, and the route rule no longer has `slots-not-built`.)*
 
 ### Contents (anchors verified at `fa7edcd`)
 
@@ -873,8 +873,8 @@ the VM run and release verdict (07). Tailscale exposure of the MCP route: not su
 - **D03-14 Tailscale.** Not supported for the MCP route: no platform-service tailnet path is
   qualified (prompt 03). Status says so if `HOLA_MCP_EXPOSURE` names anything else.
 - **D03-15 Tool-name warning.** Pure `longToolNames(targetId, names)` and the status field ship;
-  the input needs a listing principal (spec Owner Decisions Pending 10, OPEN), so the field reads
-  `not-observed` and SC-002's warning half is BLOCKED, not passed.
+  the input is the operator-requested listing (Owner Decisions Pending 10, DECIDED 2026-12-17; built in slice 05),
+  so until then the field reads `not-observed` and SC-002's warning half is not passed (slice 05).
 - **D03-16 Protocol surface.** `statefulMode: stateless`, `prefixMode: always`, legacy `initialize`
   served; no notification; per-request authorization (FR-047). Method scope is slice 04's rule set,
   verified jointly (DENY-METHODS).
@@ -962,8 +962,8 @@ config bytes and ids (SC-007); no host ports.
 
 - **Owner Decisions Pending 8** (concurrency bound): slice 03 ships the MVP bound and reports the
   gap; launch acceptance stays with slice 07.
-- **Owner Decisions Pending 10** (tool inventory principal, new): blocks SC-002's warning half and
-  the new-tool review of all-tools grants; nothing in slice 03 waits on it.
+- **Owner Decisions Pending 10** (tool inventory principal, new): DECIDED 2026-12-17: an operator requests the listing with their own profile. SC-002's warning half and
+  the new-tool review of all-tools grants are built in slice 05; nothing in slice 03 or 04 waits on it.
 
 ---
 

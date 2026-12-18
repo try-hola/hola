@@ -429,3 +429,15 @@ instead of drifting silently.
 7. **Owner bits.** The file store passes the current uid to `chown` explicitly: Bun 1.3.14 turns a
    uid of `-1` ("leave unchanged") into `4294967294`, which made every written file and directory
    show a nonsense owner.
+
+## Amendments from the joint acceptance (2026-12-18)
+
+1. **PRM wiring.** The renderer's `prm` input is supplied by the access service
+   (`protectedResourceMetadata()`): present only under `HOLA_AUTH_MODE=authentik` once the MCP OAuth
+   resource is provisioned and its issuer is an `https` URL (the renderer refuses anything else, so
+   with an http issuer no `mcp-prm` route is rendered). Provisioning requests an apply so the route
+   appears without waiting for the next reconcile. The joint suite's Authentik issuer is http, so
+   the PRM route end to end over https is NOT RUN.
+2. **Upstream status and body.** Confirmed against the real gateway: an upstream's 401 status and
+   body, and a redirect's status, reach the client; only headers are stripped. Tracked as a failing
+   `test.failing` row in the joint suite (T307) until the gateway can replace a failed response.

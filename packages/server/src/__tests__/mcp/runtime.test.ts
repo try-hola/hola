@@ -1,7 +1,6 @@
 /**
  * `McpRuntime` (spec 002 foundation): the composition point and the boot order
- * both slices rely on. While a slice has not built its slot, the runtime reports
- * `not-built` and serves nothing.
+ * both slices rely on. Both slots are always built (T246); only an enabled runtime starts them.
  */
 import { describe, test, expect } from 'bun:test';
 
@@ -45,19 +44,23 @@ function recorder() {
 }
 
 describe('createMockMcpRuntime', () => {
-  test('both slots absent: status() reports not-built for each', () => {
+  test('both slots are always present: status() reports each slot itself', () => {
     const rt = createMockMcpRuntime();
-    expect(rt.gateway).toBeUndefined();
-    expect(rt.access).toBeUndefined();
-    expect(rt.status()).toEqual({ gateway: { built: false, reason: 'not-built' }, access: { built: false, reason: 'not-built' } });
+    expect(rt.gateway).toBeDefined();
+    expect(rt.access).toBeDefined();
+    expect(rt.credentials).toBeDefined();
+    expect(rt.status()).toEqual({ gateway: rt.gateway.status(), access: rt.access.status() });
   });
 
-  test('start() with both slots absent calls writer.load() and nothing else', async () => {
+  test('a disabled runtime (the default) calls writer.load() and starts neither slot', async () => {
+    const { log, gateway, access } = recorder();
     const writer = new MockMcpAdapterStoreWriter(loadedStore);
     const rt = createMockMcpRuntime({ adapterStore: writer });
+    rt.gateway = gateway;
+    rt.access = access;
     await rt.start();
     expect(writer.calls.map((c) => c.method)).toEqual(['load']);
-    expect(rt.status().gateway).toEqual({ built: false, reason: 'not-built' });
+    expect(log).toEqual([]);
   });
 
   test('boot order with Mock slots: load → gateway.beginBoot → access.start(loaded) → gateway.start', async () => {
@@ -68,35 +71,20 @@ describe('createMockMcpRuntime', () => {
       log.push('writer.load');
       return original();
     };
-    const rt = createMockMcpRuntime({ adapterStore: writer });
+    const rt = createMockMcpRuntime({ adapterStore: writer, enabled: true });
     rt.gateway = gateway;
     rt.access = access;
     await rt.start();
     expect(log).toEqual(['writer.load', 'gateway.beginBoot', 'access.start:3', 'gateway.start']);
   });
 
-  test('an access slot alone still boots: load → access.start; a gateway slot alone: load → beginBoot → start', async () => {
-    const a = recorder();
-    const rtA = createMockMcpRuntime({ adapterStore: new MockMcpAdapterStoreWriter() });
-    rtA.access = a.access;
-    await rtA.start();
-    expect(a.log).toEqual(['access.start:none']);
-
-    const g = recorder();
-    const rtG = createMockMcpRuntime();
-    rtG.gateway = g.gateway;
-    await rtG.start();
-    expect(g.log).toEqual(['gateway.beginBoot', 'gateway.start']);
-  });
-
-  test('status() reports each built slot from the slot itself', () => {
+  test('status() reports each slot from the slot itself', () => {
     const { gateway, access } = recorder();
     const rt = createMockMcpRuntime();
     rt.gateway = gateway;
-    expect(rt.status().gateway).toEqual({ built: true, status: HEALTHY });
-    expect(rt.status().access).toEqual({ built: false, reason: 'not-built' });
     rt.access = access;
-    expect(rt.status().access).toEqual({ built: true, status: { state: 'ready' } });
+    expect(rt.status().gateway).toEqual(HEALTHY);
+    expect(rt.status().access).toEqual({ state: 'ready' });
   });
 
   test('a failing step stops the boot: a failed beginBoot never reaches access.start or gateway.start', async () => {
@@ -104,7 +92,7 @@ describe('createMockMcpRuntime', () => {
     gateway.beginBoot = async () => {
       throw new Error('ledger unreadable');
     };
-    const rt = createMockMcpRuntime();
+    const rt = createMockMcpRuntime({ enabled: true });
     rt.gateway = gateway;
     rt.access = access;
     await expect(rt.start()).rejects.toThrow('ledger unreadable');
@@ -112,12 +100,13 @@ describe('createMockMcpRuntime', () => {
   });
 
   test('start() runs once: a second call does not boot again', async () => {
-    const { log, gateway } = recorder();
-    const rt = createMockMcpRuntime();
+    const { log, gateway, access } = recorder();
+    const rt = createMockMcpRuntime({ enabled: true });
     rt.gateway = gateway;
+    rt.access = access;
     await rt.start();
     await rt.start();
-    expect(log).toEqual(['gateway.beginBoot', 'gateway.start']);
+    expect(log).toEqual(['gateway.beginBoot', 'access.start:none', 'gateway.start']);
   });
 
   test('deployments are bound after construction', () => {
@@ -130,13 +119,15 @@ describe('createMockMcpRuntime', () => {
 });
 
 describe('createMcpRuntime', () => {
-  test('builds the real file store, adapter-store writer and paths from the data directory; slots stay absent', () => {
+  test('builds the real file store, adapter-store writer and paths from the data directory, and both slots', () => {
     const rt = createMcpRuntime({ dataDir: '/data', docker: new MockDockerService() });
     expect(rt.paths.adapterStore).toBe('/data/runtime/mcp/adapter/store.json');
     expect(rt.paths.targetLedger).toBe('/data/config/mcp/target-ledger.json');
     expect(rt.files).toBeDefined();
     expect(rt.adapterStore).toBeDefined();
-    expect(rt.status()).toEqual({ gateway: { built: false, reason: 'not-built' }, access: { built: false, reason: 'not-built' } });
+    expect(rt.gateway).toBeDefined();
+    expect(rt.access).toBeDefined();
+    expect(rt.credentials).toBeDefined();
   });
 });
 
@@ -144,26 +135,34 @@ describe('createMcpRuntime with the gateway wiring (slice 03)', () => {
   const dataDir = '/tmp/hola-mcp-runtime-wiring-unused';
   const build = (env: Record<string, string>) => createMcpRuntime({ dataDir, docker: new MockDockerService(), env: env as NodeJS.ProcessEnv });
 
-  test('provider off (the default): neither the gateway nor the ledger is built, and the runtime reports not-built', () => {
+  test('provider off (the default): the gateway is built but not started, and the ledger is not built', () => {
     const rt = build({});
-    expect(rt.gateway).toBeUndefined();
+    expect(rt.gateway).toBeDefined();
     expect(rt.targetLedger).toBeUndefined();
-    expect(rt.status().gateway).toEqual({ built: false, reason: 'not-built' });
+    expect(rt.status().gateway.state).toBe('starting');
   });
 
-  test('a value other than true leaves it off', () => {
-    expect(build({ HOLA_MCP_ENABLED: 'yes' }).gateway).toBeUndefined();
+  test('a value other than true leaves the ledger unbuilt', () => {
+    expect(build({ HOLA_MCP_ENABLED: 'yes' }).targetLedger).toBeUndefined();
+  });
+
+  test('provider off: start() reads the adapter store and starts nothing (no barrier, no file)', async () => {
+    const rt = createMcpRuntime({ dataDir: '/tmp/hola-mcp-runtime-off-unused', docker: new MockDockerService(), env: {} });
+    const calls: string[] = [];
+    rt.gateway = { ...rt.gateway, beginBoot: async () => void calls.push('beginBoot'), start: async () => void calls.push('start') } as McpGatewayControl;
+    await rt.start();
+    expect(calls).toEqual([]);
   });
 
   test('provider on: the gateway slot is built and reports starting; the ledger exists but refuses consents until it is read', () => {
     const rt = build({ HOLA_MCP_ENABLED: 'true' });
     expect(rt.gateway).toBeDefined();
-    expect(rt.status().gateway).toMatchObject({ built: true, status: { state: 'starting', appliedGeneration: 0, limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 } } });
+    expect(rt.status().gateway).toMatchObject({ state: 'starting', appliedGeneration: 0, limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 } });
     expect(rt.targetLedger?.available).toBe(false);
   });
 
   test('settings reach the gateway limits', () => {
     const rt = build({ HOLA_MCP_ENABLED: 'true', HOLA_MCP_RATE_LIMIT_PER_MINUTE: '60', HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS: '30' });
-    expect(rt.status().gateway).toMatchObject({ built: true, status: { limits: { rateLimitPerMinute: 60, responseIdleTimeoutSeconds: 30 } } });
+    expect(rt.status().gateway).toMatchObject({ limits: { rateLimitPerMinute: 60, responseIdleTimeoutSeconds: 30 } });
   });
 });

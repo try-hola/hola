@@ -202,15 +202,17 @@ describe('Contract (real services): MCP runtime (spec 002 foundation)', () => {
     dataRoot = undefined;
   });
 
-  /** Real and Mock honour one contract: an unbuilt slot is reported, never served, and the boot order holds. */
+  /** Real and Mock honour one contract: both slots exist and report, and a provider-off boot writes nothing. */
   for (const kind of ['real', 'mock'] as const) {
-    test(`${kind}: slots are absent until a slice builds them, start() boots, and nothing is written for the gateway`, async () => {
+    test(`${kind}: both slots are always built, a provider-off start() boots without starting them, and nothing is written for the gateway`, async () => {
       dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-runtime-'));
       const rt = kind === 'real' ? createMcpRuntime({ dataDir: dataRoot, docker: new MockDockerService() }) : createMockMcpRuntime({ dataDir: dataRoot });
-      expect(rt.status()).toEqual({ gateway: { built: false, reason: 'not-built' }, access: { built: false, reason: 'not-built' } });
+      expect(rt.gateway).toBeDefined();
+      expect(rt.access).toBeDefined();
+      expect(rt.credentials).toBeDefined();
+      expect(rt.status().gateway.state).toBeDefined();
+      expect(rt.status().access.state).toBeDefined();
       await rt.start();
-      expect(rt.gateway).toBeUndefined();
-      expect(rt.access).toBeUndefined();
       expect(rt.paths.gatewayConfig).toBe(join(dataRoot, 'runtime', 'mcp', 'gateway', 'config.yaml'));
       // No route, no gateway configuration, no adapter store is written by the foundation.
       expect(await rt.files.read(rt.paths.gatewayConfig)).toBeUndefined();

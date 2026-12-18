@@ -295,7 +295,7 @@ authentication claim is made from this suite** (joint acceptance T300–T312 mak
 
 ## Phase 12: Polish & cross-cutting concerns
 
-- [X] T166 [P] Update the slice 03 rows of `specs/002-mcp-aggregation/spec.md` § Requirement Traceability with the tests that now cover them (planned rows: [§ Requirement map](#requirement-map)); keep SC-002's warning half BLOCKED on Owner Decisions Pending 10
+- [X] T166 [P] Update the slice 03 rows of `specs/002-mcp-aggregation/spec.md` § Requirement Traceability with the tests that now cover them (planned rows: [§ Requirement map](#requirement-map)); keep SC-002's warning half open (slice 05, owner decision 2026-12-17)
 - [X] T167 [P] Add an Unreleased entry to `CHANGELOG.md` describing the gateway service, renderer and lifecycle, stating MCP aggregation is not shipped (passes the `mcp-shipped` docs rule)
 - [X] T168 [P] Document `HOLA_MCP_DOMAIN`, `HOLA_MCP_EXPOSURE`, `HOLA_MCP_PRIVATE_SOURCES`, `HOLA_MCP_RATE_LIMIT_PER_MINUTE` and `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS` in `docs/OPERATIONS.md` as not shipped, worded so `bun run --cwd packages/release docs check` and `launch claims check` pass
 - [X] T169 Run the slice 03 commands of `specs/002-mcp-aggregation/quickstart.md` § Slices 03 and 04 and record pass/fail/NOT RUN per command
@@ -307,9 +307,9 @@ authentication claim is made from this suite** (joint acceptance T300–T312 mak
 
 - [ ] T171 Foundation (T117) merged; full CI green on the slice 03 PR: `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`, `bun run --cwd packages/release docs check`, `launch claims check`, `ledger check`, `decision check`
 - [ ] T172 `mcp-gateway.it.ts` run on a Docker daemon with its output recorded in the PR (T165); every row not run is reported NOT RUN, never passed
-- [ ] T173 If slice 03 lands second: the joint suite [tasks-slice04.md T300–T312](./tasks-slice04.md#joint-acceptance-slices-03--04-t300t312) and T246 (runtime slots required, `not-built` removed) are done in this PR and pass
+- [ ] T173 (open only for T307's BLOCKER, see tasks-slice04.md; T246 and every other joint row done 2026-12-18) If slice 03 lands second: the joint suite [tasks-slice04.md T300–T312](./tasks-slice04.md#joint-acceptance-slices-03--04-t300t312) and T246 (runtime slots required, `not-built` removed) are done in this PR and pass
 - [X] T174 No external route: with the access slot not built, a full boot writes no `runtime/traefik/mcp.yml` (asserted by T150), and docs keep the "not shipped" claim (`mcp-shipped`)
-- [X] T175 File follow-up issues (not filed by the design pass) for: the tool inventory principal and SC-002's warning half (Owner Decisions Pending 10); the launch decision on the concurrency bound (Pending 8, slice 07); Tailscale exposure of the MCP route (not supported); addressing all core routes by IP (#734 item 1); apps joining `hola` through their own compose sitting inside the front CIDR (#667); a public client appearing private behind a userland proxy (PRIVATE-SOURCES, slice 07); the stack-volume list in `packages/release/src/docs/check.ts:80` if slice 05 documents the MCP volumes; any deferral found while implementing
+- [X] T175 File follow-up issues (not filed by the design pass) for: the tool inventory principal and SC-002's warning half (Owner Decisions Pending 10, decided 2026-12-17: slice 05); the launch decision on the concurrency bound (Pending 8, slice 07); Tailscale exposure of the MCP route (not supported); addressing all core routes by IP (#734 item 1); apps joining `hola` through their own compose sitting inside the front CIDR (#667); a public client appearing private behind a userland proxy (PRIVATE-SOURCES, slice 07); the stack-volume list in `packages/release/src/docs/check.ts:80` if slice 05 documents the MCP volumes; any deferral found while implementing
 
 ---
 
@@ -355,12 +355,12 @@ and passes. "F" = foundation task.
 | FR-047 stateless, era-aware | T122, T163 |
 | FR-051 configuration hardening | T122 |
 | FR-052 validate, confirm, barrier | T139, T140, T142, T163, T304 |
-| FR-055 short target id; re-mint; 64-char warning | T129, T130, T155 (warning BLOCKED: Pending 10) |
+| FR-055 short target id; re-mint; 64-char warning | T129, T130, T155 (warning: slice 05 (owner decision 2026-12-17)) |
 | FR-058 default disabled, private by default | T150, T151, F: T114 |
 | FR-059 address-based rendering, no bare names | T122, T131, T163 |
 | FR-060 DNSNames check, fail closed | T131, T163 |
 | FR-061 (gateway half) reserved names hold on the real gateway | T163 (spoofed alias row) |
-| SC-002 naming half (warning half BLOCKED) | T163 |
+| SC-002 naming half (warning half: slice 05 (owner decision 2026-12-17)) | T163 |
 | SC-003 change visible ≤ 10 s | T163 |
 | SC-006 one failing upstream | T163 |
 | SC-007 reproducible after deleting derived state | T160, T163, T311 |

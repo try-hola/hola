@@ -312,7 +312,7 @@ export class RealMcpGatewayService implements McpGatewayService {
     }
     this.disabled = undefined;
     const deployments = this.rt.deployments();
-    if (!deployments?.mcpDesiredTargets) return this.block('not-built', 'the deployment service is not available');
+    if (!deployments?.mcpDesiredTargets) return this.block('gateway-absent', 'the deployment service is not available');
 
     let desired: McpDesiredTargets;
     try {

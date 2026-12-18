@@ -1674,8 +1674,8 @@ behaviors. Exact route grouping may follow existing conventions.
   name longer than 64 characters.
   - **Amended 2026-12-17 (slice 03 design):** a new id is minted when the consented `service` changes, and retired ids are never
     reissued. The 64-character warning needs the upstream tool names, which Hola cannot observe
-    without a listing principal: Owner Decisions Pending 10. Until it is decided the warning half of
-    SC-002 is BLOCKED, never reported as passed.
+    without a listing principal; the decision (Pending 10, 2026-12-17) is an operator-requested listing with the operator's own profile,
+    built in slice 05. Until then the warning half of SC-002 is not passed, never reported as passed.
 - **FR-056**: Hola MUST provision, and drift-check, one public Authentik OAuth2 provider/application
   per instance for MCP: `per_provider` issuer; strict redirect URIs with a fixed callback port per
   documented client (no regex); 5-minute access tokens; a scope mapping on `hola:mcp` that sets
@@ -1958,8 +1958,8 @@ outage, negative reach on Hola's real reconciler) are owned by the slices in
   collisions across two installations of the same app and duplicate upstream tool names.
   - **Amended 2026-12-16:** name basis = deployment ID + endpoint `id` (two endpoints of one app also
     collide-free); 100% of public names ≤ 64 characters or flagged in status.
-  - **Amended 2026-12-17 (slice 03 design):** the naming half is slice 03's; the warning half needs Owner Decisions Pending 10
-    and is BLOCKED until it is decided.
+  - **Amended 2026-12-17 (slice 03 design):** the naming half is slice 03's; the warning half is slice 05 (owner decision 2026-12-17)
+    (operator-requested listing, operator's own profile).
 - **SC-003**: A successfully installed active MCP app appears in new-session `tools/list` within
   10 seconds of reconciliation; a removed app disappears and becomes non-callable within 10 seconds.
   - **Amended 2026-12-16:** "new-session `tools/list`" → "the next discovery request" (stateless); the
@@ -2061,8 +2061,9 @@ Tests live under `packages/server/src/__tests__/`; Docker-gated proof is
 
 Hermetic tests are under `packages/server/src/__tests__/`; Docker-gated proof is
 `integration/mcp-gateway.it.ts` against the real pinned agentgateway. Its ext_authz responder is a
-test-only STUB: nothing in it is an authentication claim (the real adapter is proven in the joint
-suite). SC-002's warning half stays BLOCKED on Owner Decisions Pending 10.
+test-only STUB: nothing in it is an authentication claim; the real adapter, the real gateway and a real
+Authentik together are proven by the joint suite `integration/mcp-gateway-auth.it.ts` (28 tests, run
+2026-12-18, pinned agentgateway v1.8.1, Docker 29.9.3). Real MCP clients and a public host are NOT RUN. SC-002's warning half is slice 05 (owner decision 2026-12-17).
 
 | Requirement | Covered by |
 |---|---|
@@ -2079,7 +2080,15 @@ suite). SC-002's warning half stays BLOCKED on Owner Decisions Pending 10.
 | FR-059, FR-060, FR-061 (address-based rendering) | `mcp/render.test.ts`; IT (spoofed alias) |
 | SC-002 (naming half) | IT (two instances, colliding tool names, distinct prefixes) |
 | SC-003, SC-006, SC-007, SC-015, SC-017 | IT, rows named in the test titles |
-| DENY-METHODS, COND-EXTAUTHZ, CEL-TARGET | IT (real gateway; see contracts/gateway-config.md amendments) |
+| DENY-METHODS, COND-EXTAUTHZ, CEL-TARGET | IT (real gateway; see contracts/gateway-config.md amendments); joint J2 (CEL-TARGET on a shared URL), J6 (13 methods, zero upstream requests) |
+| FR-006, FR-007, joint (route emitted when every precondition holds; both slots required, no `not-built`) | `routing/mcp-route.test.ts`, `mcp/runtime.test.ts`; joint IT (route emitted through `mcpRouteDecision` and served behind TLS; withheld in none mode with public exposure) |
+| FR-017, FR-018, joint (the real adapter's barrier during a real reload) | joint IT J4: a Hola token revoked (denied after ~6 ms), a profile narrowed (~330 ms), an enablement withdrawn (~610 ms), and a forced rejected reload where the barrier alone denies (~3 ms); zero upstream calls after each denial |
+| FR-027, joint (no client credential reaches an upstream; each secret reaches only its own target) | joint IT J5 (every name in the strip list sent as a hostile header), J7 (an upstream's redirect is not followed) |
+| FR-053, joint (credential rotation and rollback) | joint IT: rotated value visible after ~0.4 s with no restart, an unreadable value fails that target closed, the old value returns |
+| FR-014, joint (derived state deleted) | joint IT J11 (gateway state, ledger and config reset; Hola restarted; same configuration, ids and projection; tokens stay valid) |
+| FR-016, FR-037, joint (dependency failure fails closed) | joint IT J10 (adapter stopped → 503 for every request, zero upstream contact), Authentik stopped → JWT 503 |
+| SC-006, SC-007, SC-015, SC-017 and the injected-content rule (J8) | joint IT J8 (hostile descriptions and results are data; a snapshot of Hola state is unchanged by any MCP request) |
+| Upstream HTTP status and body relayed on a failed call | **BLOCKER, FAILS by design** (`test.failing` in joint IT J7): the pinned gateway relays an upstream's 401 status and body; only headers are stripped |
 
 ### Slices 03 and 04 planned coverage (added 2026-12-17, design)
 
@@ -2096,8 +2105,8 @@ NOT RUN until run on a daemon with the output recorded.
 Tests live under `packages/server/src/__tests__/`. Docker-gated proof is
 `integration/mcp-adapter.it.ts` (the real adapter process in a container, real files and owners) and
 `integration/mcp-oauth.it.ts` (a real Authentik, a real PKCE login, the real adapter). A claim is
-hermetic unless it names an IT. Rows that need the real gateway (SC-012 (c), DENY-METHODS,
-`extauthz.profile` conditions, the joint J1–J12) stay with slice 03 and the joint suite.
+hermetic unless it names an IT. The rows that need the real gateway are proven by the joint suite
+`integration/mcp-gateway-auth.it.ts` (real gateway, real adapter, real Authentik, run 2026-12-18).
 
 | Requirement | Covered by |
 |---|---|
@@ -2121,6 +2130,11 @@ hermetic unless it names an IT. Rows that need the real gateway (SC-012 (c), DEN
 | SC-004 (OAuth rows) | IT `mcp-oauth.it.ts` |
 | SC-010 | `auth/mcp-token-not-control-plane.test.ts`, `mcp/access-tokens.test.ts` |
 | SC-013 (OAuth half), SC-014 | IT `mcp-oauth.it.ts` (introspection revocation; Authentik stopped → 503, Hola token 200) |
+| FR-020 to FR-026, FR-050, joint (OAuth and Hola tokens through the real gateway) | joint IT: a real PKCE login then list and call through TLS; denied with zero upstream contact: no token, the ID token, another issuer's token, a tampered signature, an expired token (zero leeway); a revoked OAuth session denied within 10 s (measured 6 ms after the unbind completed, 1.7 s from before it); an unbound user is profile none; Authentik stopped → 503 |
+| FR-058, joint (`none` mode) | joint IT J9: a Hola token works, a JWT gets 401 `oauth-unavailable`, public exposure withheld |
+| FR-014, restore, joint | joint IT: an `access.json` restored from before a revocation quarantines every token; a lost `store.json` quarantines too |
+| FR-029, FR-040, joint (secrets absent) | joint IT J12 (logs of every container and of the suite, configuration, `/config_dump`, status, store files, listings, the route file) |
+| FR-056, protected-resource metadata | `mcp/access-prm.test.ts`, `mcp/gateway-apply.test.ts` (the route is rendered when the issuer is https); end to end over https **NOT RUN** (the joint Authentik issuer is http) |
 | SC-009 (harness) | **NOT RUN** with the TS SDK harness client; the PKCE login in `mcp-oauth.it.ts` is the suite's own authorization-code client |
 
 ### Fixed decisions
@@ -2312,7 +2326,7 @@ Recorded, not decided. None blocks slice 02 unless stated.
    data-plane credential held by the control plane (a), or three requirements left unmet (b), or
    coverage limited to what an operator's profile sees (c). Designed around: slice 03 ships the pure
    check and a status field reporting `toolNames: not-observed`; SC-002's warning half and the
-   new-tool review are BLOCKED until decided. Not a blocker for building slices 03 or 04.
+   new-tool review are slice 05 (owner decision 2026-12-17). Not a blocker for building slices 03 or 04.
 
 Follow-ups recorded (out of scope here): migrate other app secrets out of release manifests
 (owner decision 4); hola#730 fix in the provisioner; SBOM for the pinned gateway image

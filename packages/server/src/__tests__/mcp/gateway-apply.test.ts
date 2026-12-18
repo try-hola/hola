@@ -385,3 +385,25 @@ describe('status', () => {
     expect(w.docker.ephemeralRuns.length).toBe(runs);
   });
 });
+
+describe('apply: protected-resource metadata', () => {
+  const prm = { resource: 'https://mcp.example.test/mcp', authorizationServers: ['https://auth.example.test/application/o/hola-mcp/'], scopesSupported: ['hola:mcp'] as ['hola:mcp'] };
+  const applied = async (options: Parameters<World['build']>[0]): Promise<string> => {
+    const gw = w.build(options);
+    await gw.beginBoot();
+    await gw.start();
+    const path = w.files.renames.filter((p) => p.endsWith('/config.yaml')).at(-1)!;
+    return (await w.files.read(path)) ?? '';
+  };
+
+  test('when the access service supplies metadata the gateway renders the protected-resource route', async () => {
+    const config = await applied({ prm: () => prm });
+    expect(config).toContain('mcp-prm');
+    expect(config).toContain('https://auth.example.test/application/o/hola-mcp/');
+  });
+
+  test('without metadata no protected-resource route is rendered', async () => {
+    const config = await applied({ prm: () => undefined });
+    expect(config).not.toContain('mcp-prm');
+  });
+});

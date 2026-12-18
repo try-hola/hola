@@ -113,7 +113,6 @@ describe('participation precedence', () => {
 // ---------------------------------------------------------------------------
 import type { McpGatewayStatus, McpParticipationState } from '@hola/shared';
 
-import type { McpSlotStatus } from '../../services/core/mcp/types';
 
 const gatewayStatus = (over: Partial<McpGatewayStatus> = {}): McpGatewayStatus => ({
   state: 'healthy',
@@ -127,8 +126,7 @@ const gatewayStatus = (over: Partial<McpGatewayStatus> = {}): McpGatewayStatus =
   targets: [],
   ...over,
 });
-const built = (over: Partial<McpGatewayStatus> = {}): McpSlotStatus<McpGatewayStatus> => ({ built: true, status: gatewayStatus(over) });
-const NOT_BUILT: McpSlotStatus<McpGatewayStatus> = { built: false, reason: 'not-built' };
+const built = (over: Partial<McpGatewayStatus> = {}): McpGatewayStatus => gatewayStatus(over);
 
 describe('provider state from the gateway status (slice 03)', () => {
   test('a healthy gateway is healthy; a starting one is still enabled', () => {
@@ -138,10 +136,6 @@ describe('provider state from the gateway status (slice 03)', () => {
 
   test.each(['gateway-absent', 'adapter-absent', 'validate-failed', 'apply-unconfirmed', 'stopped-fail-closed', 'access-store-unavailable'] as const)('a degraded gateway with reason %s is degraded with that reason', (reason) => {
     expect(computeProviderState({ provider: true, isolation: 'enforce', gateway: built({ state: 'degraded', reason }) })).toEqual({ state: 'degraded', reason });
-  });
-
-  test('a provider that is on with no gateway slot built is degraded: not-built', () => {
-    expect(computeProviderState({ provider: true, isolation: 'enforce', gateway: NOT_BUILT })).toEqual({ state: 'degraded', reason: 'not-built' });
   });
 
   test('off and legacy win over whatever the gateway says', () => {
@@ -159,8 +153,8 @@ describe('provider state from the gateway status (slice 03)', () => {
     expect(real.providerStatus()).toEqual({ state: 'degraded', reason: 'validate-failed' });
     const mock = new MockMcpAggregationService();
     mock.provider = true;
-    mock.setGatewaySource(() => NOT_BUILT);
-    expect(mock.providerStatus()).toEqual({ state: 'degraded', reason: 'not-built' });
+    mock.setGatewaySource(() => built({ state: 'degraded', reason: 'apply-unconfirmed' }));
+    expect(mock.providerStatus()).toEqual({ state: 'degraded', reason: 'apply-unconfirmed' });
   });
 
   test('without a source the slice 02 states are unchanged', () => {
@@ -181,7 +175,7 @@ describe('participation from the gateway status (slice 03)', () => {
   };
   const c = { provider: true, isolation: 'enforce' as const, gatewayContainer: 'hola-mcp-gateway' };
   const target = (state: 'active' | 'pending' | 'degraded' | 'withdrawn', reason?: 'apply-unconfirmed') => ({ targetId: 'aaaaaaaaaa', deploymentId: 'd1', endpointId: 'notes', state, ...(reason ? { reason } : {}) });
-  const part = (gateway: McpSlotStatus<McpGatewayStatus> | undefined): McpParticipationState => computeParticipation(input as never, { ...c, gateway }, undefined)[0]!;
+  const part = (gateway: McpGatewayStatus | undefined): McpParticipationState => computeParticipation(input as never, { ...c, gateway }, undefined)[0]!;
 
   test('an active target is active', () => {
     expect(part(built({ targets: [target('active')] }))).toEqual({ endpointId: 'notes', state: 'active' });
@@ -195,7 +189,6 @@ describe('participation from the gateway status (slice 03)', () => {
     expect(part(built({ targets: [target('pending')] })).state).toBe('consented');
     expect(part(built({ targets: [target('withdrawn')] })).state).toBe('consented');
     expect(part(built()).state).toBe('consented');
-    expect(part(NOT_BUILT).state).toBe('consented');
     expect(part(undefined).state).toBe('consented');
   });
 

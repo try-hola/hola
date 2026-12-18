@@ -1,9 +1,10 @@
 /**
- * Wiring hook for slice 03 (the gateway): constructs the gateway service and the target-id ledger
- * from the runtime and sets the `gateway` and `targetLedger` slots. Slice 03 owns this file.
+ * Slice 03's part of the runtime: constructs the gateway service and sets the `gateway` slot, and,
+ * with the provider on, the target-id ledger. Slice 03 owns this file.
  *
- * With the MCP provider off (`HOLA_MCP_ENABLED` not `true`) nothing is built: the runtime reports
- * the slot `not-built`, no file is written and no barrier is raised.
+ * With the MCP provider off (`HOLA_MCP_ENABLED` not `true`) the gateway is still built (the slot is
+ * always present) but the runtime never starts it, and no ledger is built: no file is written and
+ * no barrier is raised.
  */
 
 import { DEFAULT_AGENTGATEWAY_IMAGE } from '../platform-images';
@@ -17,17 +18,17 @@ import { MCP_PLATFORM_NETWORK, MCP_VOLUMES, resolveMcpAuthContainer, type McpRun
 /** The adapter's Compose service name (`mcp-auth`, slice 04). */
 const ADAPTER_SERVICE = 'mcp-auth';
 
-export function wireGatewayParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
+export function buildGatewayParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
   const env = deps.env ?? process.env;
-  if (!resolveMcpProvider(env.HOLA_MCP_ENABLED).enabled) return;
   const settings = resolveMcpSettings(env);
-  rt.targetLedger = McpTargetLedger.unloaded(rt.files, rt.paths.targetLedger);
+  if (resolveMcpProvider(env.HOLA_MCP_ENABLED).enabled) rt.targetLedger = McpTargetLedger.unloaded(rt.files, rt.paths.targetLedger);
   rt.gateway = new RealMcpGatewayService(rt, new McpGatewayAdminClient(rt.paths.adminSocket), {
     image: env.HOLA_MCP_GATEWAY_IMAGE?.trim() || DEFAULT_AGENTGATEWAY_IMAGE,
     volumes: { gateway: MCP_VOLUMES.gateway, secrets: MCP_VOLUMES.secrets },
     container: env.HOLA_MCP_GATEWAY_CONTAINER?.trim() || 'hola-mcp-gateway',
     network: MCP_PLATFORM_NETWORK,
     adapter: { container: resolveMcpAuthContainer(env.HOLA_MCP_AUTH_CONTAINER), service: ADAPTER_SERVICE },
+    prm: () => rt.access.protectedResourceMetadata(),
     limits: { rateLimitPerMinute: settings.rateLimitPerMinute, responseIdleTimeoutSeconds: settings.responseIdleTimeoutSeconds },
   });
 }

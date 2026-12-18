@@ -9,7 +9,7 @@ import { parse as parseYAML } from 'yaml';
 import { mcpRouteDecision, RealRoutingService, reservedCoreHosts, MockRoutingService, type McpRouteContext } from '../../services/core/routing';
 import { MockStorageService } from '../../services/core/storage';
 
-const READY: McpRouteContext = { providerEnabled: true, slotsBuilt: true, gatewayContainer: true, adapterContainer: true, gatewayUrl: 'http://hola-mcp-gateway:3000' };
+const READY: McpRouteContext = { providerEnabled: true, gatewayContainer: true, adapterContainer: true, gatewayUrl: 'http://hola-mcp-gateway:3000' };
 const ENV = { HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' } as NodeJS.ProcessEnv;
 const decide = (env: Record<string, string> = {}, ctx: Partial<McpRouteContext> = {}) => mcpRouteDecision({ ...ENV, ...env } as NodeJS.ProcessEnv, { ...READY, ...ctx });
 
@@ -34,7 +34,6 @@ describe('mcpRouteDecision', () => {
     ['provider-disabled', {}, { providerEnabled: false }],
     ['domain-unset', { HOLA_MCP_DOMAIN: '' }, {}],
     ['domain-invalid', { HOLA_MCP_DOMAIN: 'https://x' }, {}],
-    ['slots-not-built', {}, { slotsBuilt: false }],
     ['gateway-absent', {}, { gatewayContainer: false }],
     ['adapter-absent', {}, { adapterContainer: false }],
     ['exposure-unsupported', { HOLA_MCP_EXPOSURE: 'tailscale' }, {}],

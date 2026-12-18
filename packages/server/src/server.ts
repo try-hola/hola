@@ -2735,7 +2735,7 @@ async function initializeMcpAccess(): Promise<void> {
     logger.error('MCP runtime failed to start; MCP access stays unavailable', error instanceof Error ? error : new Error(String(error)));
     return;
   }
-  if (authConfig.mode !== 'authentik' || !mcpRuntime.access) return;
+  if (authConfig.mode !== 'authentik') return;
   mcpRuntime.access.attachProvisioner(provisioner);
   await mcpRuntime.access.ensureOAuth();
 }

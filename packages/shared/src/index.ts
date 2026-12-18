@@ -488,7 +488,6 @@ export type McpProviderState = {
   state: 'available' | 'enabled' | 'healthy' | 'degraded' | 'denied';
   reason?:
     | 'legacy-isolation'
-    | 'not-built'
     | 'gateway-absent'
     | 'adapter-absent'
     | 'validate-failed'

@@ -22,7 +22,6 @@ import type {
 import { getLogger } from '../../lib/logger';
 import { mcpSnapshot, sameMcpSnapshot } from './manifest-mcp';
 import type { McpAddressFailure } from './mcp-identity';
-import type { McpSlotStatus } from './mcp/types';
 import { resolveIsolationMode, type IsolationMode } from './platform-attachments';
 
 /**
@@ -78,8 +77,8 @@ export interface McpAggregationService {
   setGatewaySource(source: (() => McpGatewaySlot) | undefined): void;
 }
 
-/** What the runtime says about the gateway slot (`McpRuntime.status().gateway`). */
-export type McpGatewaySlot = McpSlotStatus<McpGatewayStatus>;
+/** What the runtime says about the gateway (`McpRuntime.status().gateway`). */
+export type McpGatewaySlot = McpGatewayStatus;
 
 interface Conditions {
   provider: boolean;
@@ -99,9 +98,8 @@ export function computeProviderState(c: Pick<Conditions, 'provider' | 'isolation
   if (!c.provider) return { state: 'available' };
   const g = c.gateway;
   if (!g) return { state: 'enabled' };
-  if (!g.built) return { state: 'degraded', reason: 'not-built' };
-  if (g.status.state === 'healthy') return { state: 'healthy' };
-  if (g.status.state === 'degraded') return { state: 'degraded', ...(g.status.reason ? { reason: g.status.reason } : {}) };
+  if (g.state === 'healthy') return { state: 'healthy' };
+  if (g.state === 'degraded') return { state: 'degraded', ...(g.reason ? { reason: g.reason } : {}) };
   return { state: 'enabled' };
 }
 
@@ -138,7 +136,7 @@ export function computeParticipation(
     if (seen === 'not-running') return denied('not-running');
     if (seen === 'multi-replica') return denied('multi-replica');
     if (seen === 'unreadable') return denied('attachment-refused', `the address of service '${endpoint.service}' could not be read`);
-    const served = c.gateway?.built ? c.gateway.status.targets.find((t) => t.deploymentId === input.deploymentId && t.endpointId === endpointId) : undefined;
+    const served = c.gateway?.targets.find((t) => t.deploymentId === input.deploymentId && t.endpointId === endpointId);
     if (served?.state === 'active') return { endpointId, state: 'active' };
     if (served?.state === 'degraded') return { endpointId, state: 'degraded', ...(served.reason ? { detail: served.reason } : {}) };
     return { endpointId, state: 'consented' };

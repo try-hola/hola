@@ -737,4 +737,4 @@ and `bun test ./src/__tests__/integration/mcp-oauth.it.ts` (11 pass, 0 fail).
 | Server image build | **NOT RUN** | `packages/server/Dockerfile` needs `oven/bun:1.3.14` from Docker Hub (HTTP 429 here) plus apt and GitHub downloads; the adapter suite uses a small image over the pinned `oven/bun` slim base carrying only the adapter's files, started with the compose service's command, user, group, read-only root and capabilities |
 
 Carried over, unchanged: real clients, arm64, IPv6, Podman, a non-root Hola (ADMIN-SOCK-NONROOT),
-and the tool inventory (new Owner Decisions Pending 10).
+and the tool inventory (Owner Decisions Pending 10, DECIDED 2026-12-17: slice 05).

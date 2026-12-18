@@ -156,7 +156,7 @@ describe('after the attachment', () => {
     expect(gateway.calls.some((c) => c.startsWith('include:'))).toBe(false);
   });
 
-  test('without a gateway slot nothing is called and nothing fails', async () => {
+  test('with the default (Mock) gateway slot a stop fails nothing', async () => {
     sys = await makeMcpSystem({ provider: true, runtime: createMockMcpRuntime() });
     sys.platformUp();
     const { deploymentId } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
@@ -215,11 +215,10 @@ describe('the MCP core route follows the preconditions (D03-9)', () => {
     }
   });
 
-  async function started(opts: { access: boolean; adapter: boolean }) {
+  async function started(opts: { adapter: boolean }) {
     const runtime = createMockMcpRuntime();
     const gateway = new MockMcpGatewayService();
     runtime.gateway = gateway;
-    if (opts.access) runtime.access = { renderProfiles: async () => [], status: () => ({ state: 'healthy' }), beginBoot: async () => undefined, start: async () => undefined, stop: async () => undefined } as never;
     sys = await makeMcpSystem({ provider: true, runtime });
     sys.platformUp();
     if (opts.adapter) sys.docker.containerAttachments.set('hola-mcp-auth', new Set(['hola']));
@@ -230,15 +229,14 @@ describe('the MCP core route follows the preconditions (D03-9)', () => {
 
   test('everything in place: the route file is written and the gateway is told it is emitted', async () => {
     setEnv({ HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' });
-    const { gateway } = await started({ access: true, adapter: true });
+    const { gateway } = await started({ adapter: true });
     expect(await sys.storage.fileExists(ROUTE_FILE)).toBe(true);
     expect(gateway.calls).toContain('route:emitted');
   });
 
   test.each([
-    ['the access slot is not built', { access: false, adapter: true }, { HOLA_MCP_DOMAIN: 'mcp.example.com' }],
-    ['the adapter container is absent', { access: true, adapter: false }, { HOLA_MCP_DOMAIN: 'mcp.example.com' }],
-    ['no domain is set', { access: true, adapter: true }, { HOLA_MCP_DOMAIN: '' }],
+    ['the adapter container is absent', { adapter: false }, { HOLA_MCP_DOMAIN: 'mcp.example.com' }],
+    ['no domain is set', { adapter: true }, { HOLA_MCP_DOMAIN: '' }],
   ])('withheld, no file: %s', async (_name, opts, env) => {
     setEnv(env);
     const { gateway } = await started(opts);

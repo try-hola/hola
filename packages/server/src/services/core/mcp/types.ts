@@ -379,6 +379,8 @@ export interface McpAccessControl extends McpAccessService {
   attachProvisioner(provisioner: McpOAuthProvisioner): void;
   /** Slice 04: provision the MCP OAuth resource and write the adapter configuration. Never throws; failures leave OAuth unavailable (503). */
   ensureOAuth(): Promise<void>;
+  /** Slice 04 → 03: the protected-resource metadata the gateway serves, or `undefined` while OAuth is unavailable or the issuer is not https. */
+  protectedResourceMetadata(): { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined;
 }
 
 /** What the access service needs from the Authentik provisioner (slice 04, contracts/mcp-access-service.md § OAuth). */
@@ -390,12 +392,9 @@ export interface McpOAuthProvisioner {
   deleteMcpAccessTokens(userUuid: string): Promise<void>;
 }
 
-/** One slot's report: absent until its slice builds it. */
-export type McpSlotStatus<T> = { built: false; reason: 'not-built' } | { built: true; status: T };
-
 export interface McpRuntimeStatus {
-  gateway: McpSlotStatus<McpGatewayStatus>;
-  access: McpSlotStatus<McpAccessStatus>;
+  gateway: McpGatewayStatus;
+  access: McpAccessStatus;
 }
 
 /** What `createMcpRuntime` is built from. */
@@ -408,19 +407,19 @@ export interface McpRuntimeDeps {
 }
 
 /**
- * The composition point. `gateway`, `access` and `credentials` stay absent
- * until a slice's wiring hook sets them; an absent slot is reported as
- * `not-built` and nothing is served for it (fail closed, reported).
+ * The composition point. `gateway`, `access` and `credentials` are always present (slices 03 and 04
+ * are both built). With the MCP provider off the runtime builds them but never starts them: boot
+ * loads the adapter store and stops there, so no file is written and no barrier is raised.
  */
 export interface McpRuntime {
   readonly files: McpFileStore;
   readonly adapterStore: McpAdapterStoreWriter;
   readonly paths: McpPaths;
   readonly deps: McpRuntimeDeps;
-  gateway?: McpGatewayControl;
-  access?: McpAccessControl;
+  gateway: McpGatewayControl;
+  access: McpAccessControl;
   /** Slice 04's upstream credential writer, which slice 03's apply calls. */
-  credentials?: McpUpstreamCredentialWriter;
+  credentials: McpUpstreamCredentialWriter;
   /** Slice 03's target-id ledger (`config/mcp/target-ledger.json`); absent when the gateway is not built. */
   targetLedger?: McpTargetLedger;
   /**

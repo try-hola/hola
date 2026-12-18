@@ -1,4 +1,4 @@
-/** Slice 04's wiring hook: the access and credential slots exist only when MCP is enabled. */
+/** Slice 04's part of the runtime: the access and credential slots are always built; only an enabled platform starts them. */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,13 +15,16 @@ afterEach(async () => {
   dir = undefined;
 });
 
-describe('wireAccessParts', () => {
-  test('MCP disabled (the default): both slots stay absent and are reported not-built', async () => {
+describe('buildAccessParts', () => {
+  test('MCP disabled (the default): both slots are built, boot never starts them, and no access file is written', async () => {
     dir = await mkdtemp(join(tmpdir(), 'hola-mcp-wire-'));
     const rt = createMcpRuntime({ dataDir: dir, docker: new MockDockerService(), env: {} });
-    expect(rt.access).toBeUndefined();
-    expect(rt.credentials).toBeUndefined();
-    expect(rt.status().access).toEqual({ built: false, reason: 'not-built' });
+    expect(rt.access).toBeInstanceOf(RealMcpAccessService);
+    expect(rt.credentials).toBeInstanceOf(RealMcpUpstreamCredentials);
+    await rt.start();
+    expect(rt.status().access).toEqual({ state: 'starting' });
+    expect(await rt.files.read(rt.paths.access)).toBeUndefined();
+    expect(await rt.files.read(rt.paths.adapterStore)).toBeUndefined();
   });
 
   test('MCP enabled: the access service and the credential writer are built; status reports starting until start() runs', async () => {
@@ -29,6 +32,6 @@ describe('wireAccessParts', () => {
     const rt = createMcpRuntime({ dataDir: dir, docker: new MockDockerService(), env: { HOLA_MCP_ENABLED: 'true', HOLA_AUTH_MODE: 'none' } });
     expect(rt.access).toBeInstanceOf(RealMcpAccessService);
     expect(rt.credentials).toBeInstanceOf(RealMcpUpstreamCredentials);
-    expect(rt.status().access).toEqual({ built: true, status: { state: 'starting' } });
+    expect(rt.status().access).toEqual({ state: 'starting' });
   });
 });

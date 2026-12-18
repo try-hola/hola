@@ -123,7 +123,7 @@ cd packages/server
 bun test ./src/__tests__/integration/mcp-gateway.it.ts      # slice 03: real agentgateway, fixture ext_authz
 bun test ./src/__tests__/integration/mcp-adapter.it.ts      # slice 04: real adapter process and file owners
 bun test ./src/__tests__/integration/mcp-oauth.it.ts        # slice 04: Authentik-gated
-bun test ./src/__tests__/integration/mcp-gateway-auth.it.ts # joint: lands with the second slice
+bun test ./src/__tests__/integration/mcp-gateway-auth.it.ts # joint: real gateway + real adapter + real Authentik
 ```
 
 Each skips visibly without its dependency. A skipped or unrun suite is reported **NOT RUN** with
@@ -144,8 +144,36 @@ refused by the data plane with a valid credential; deleting `runtime/mcp/gateway
 | `bun run --cwd packages/server test` | PASS: 3346 pass, 0 fail (baseline before slice 04: 3087) |
 | `bun test ./src/__tests__/integration/mcp-adapter.it.ts` | PASS: 14 pass, 0 fail (Docker 29.9.3; Bun `mirror.gcr.io/oven/bun:1.3.14-slim@sha256:d56a2534ffd262e92c12fd3249d3924d296d97086da773f821d7d0477435ea04`) |
 | `bun test ./src/__tests__/integration/mcp-oauth.it.ts` | PASS: 11 pass, 0 fail (Authentik `2025.10@sha256:4b4f9ae1…2730b2`, `postgres:16-alpine@sha256:32d89e53…ae585`) |
-| `mcp-gateway.it.ts`, `mcp-gateway-auth.it.ts` | NOT RUN (slice 03 / joint suite) |
+| `mcp-gateway.it.ts`, `mcp-gateway-auth.it.ts` | NOT RUN at that time (slice 03 / joint suite); see the joint run record below |
 | Server image build | NOT RUN (Docker Hub rate limit, HTTP 429); the adapter suites use a small image over the pinned Bun slim base |
+
+### Joint run record (2026-12-18)
+
+Daemon: Docker 29.9.3. Gateway: the pinned `agentgateway` v1.8.1 index digest. Authentik
+`2025.10`, `postgres:16-alpine`, Traefik v3.5.6 (throwaway self-signed certificate), Bun 1.3.14 slim
+base for the adapter. Run in the background with output to a log (the tool's foreground limit is 10
+minutes); the same command in a foreground shell is `cd packages/server && bun test
+./src/__tests__/integration/mcp-gateway-auth.it.ts --timeout 1200000`.
+
+| Command | Result |
+|---|---|
+| `mcp-gateway-auth.it.ts` | PASS: 28 pass, 0 fail, 602 expects, 101 s (includes one `test.failing` row, the J7 BLOCKER) |
+| `mcp-gateway.it.ts` | PASS: 24 pass, 0 fail |
+| `mcp-adapter.it.ts` | PASS: 14 pass, 0 fail |
+| `mcp-oauth.it.ts` | PASS: 11 pass, 0 fail |
+| `mcp-channel-isolation.it.ts` | PASS: 13 pass, 0 fail |
+| `app-network-isolation.it.ts` | PASS: 9 pass, 0 fail |
+| `bun run --cwd packages/server test` | PASS: 3616 pass, 0 fail |
+
+Measured in the joint suite: rotated upstream secret visible after ~0.4 s; a revoked Hola token denied
+after ~6 ms; a narrowed profile denied after ~330 ms; a withdrawn enablement returned after ~610 ms;
+under a forced rejected reload the adapter's barrier alone denied after ~3 ms; a revoked OAuth session
+denied after 6 ms (1.7 s counted from before the unbind). NOT RUN: real MCP clients; the
+protected-resource metadata route end to end over https (the suite's Authentik issuer is http); the
+real `DeploymentService` and full compose stack (the joint suite uses a fake deployment source and
+the real access, gateway and routing services); the full server image build. BLOCKER: an upstream's
+HTTP status and body (and a redirect's status) reach the client on a failed call; only headers are
+stripped (T307).
 
 ### 3. Repository gates
 
@@ -160,5 +188,5 @@ bun run --cwd packages/release decision check
 ### What slices 03 and 04 do not prove
 
 Real MCP clients (owner tests, research.md §7), arm64, a real host and real exposure modes, public
-reachability (slice 07); SC-002's warning half and the all-tools new-tool review (Owner Decisions
-Pending 10); the launch acceptability of the concurrency bound (pending 8).
+reachability (slice 07); SC-002's warning half and the all-tools new-tool review (slice 05, owner decision
+2026-12-17); the launch acceptability of the concurrency bound (pending 8).

@@ -661,6 +661,14 @@ export class RealMcpAccessService implements McpAccessControl {
     }
   }
 
+  protectedResourceMetadata(): { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined {
+    const domain = this.domain;
+    if (this.authMode !== 'authentik' || !domain || !this.oauth) return undefined;
+    // The gateway renderer refuses non-https URLs; without https there is nothing to advertise.
+    if (!/^https:\/\//.test(this.oauth.issuer)) return undefined;
+    return { resource: `https://${domain}/mcp`, authorizationServers: [this.oauth.issuer], scopesSupported: ['hola:mcp'] };
+  }
+
   private async provisionOAuth(): Promise<void> {
     if (this.authMode !== 'authentik') return;
     const provisioner = this.provisioner;
@@ -674,6 +682,8 @@ export class RealMcpAccessService implements McpAccessControl {
     this.oauth = { issuer: result.issuer, clientId: result.clientId };
     const base = `http://${address.ip}:${AUTHENTIK_PORT}/application/o`;
     await this.writeAdapterConfig({ jwksUrl: `${base}/${result.applicationSlug}/jwks/`, introspectionUrl: `${base}/introspect/` });
+    // The gateway's protected-resource route depends on the issuer learned here.
+    this.deps.apply()?.requestApply('access');
     // Re-sync group membership of existing bindings and drain deferred cleanups.
     if (this.store.state().kind === 'ready') {
       for (const b of this.store.current().bindings) {
@@ -756,6 +766,9 @@ export class MockMcpAccessService implements McpAccessControl {
   }
   attachProvisioner(p: McpOAuthProvisioner): void {
     this.provisioner = p;
+  }
+  protectedResourceMetadata(): undefined {
+    return undefined;
   }
   async ensureOAuth(): Promise<void> {
     this.calls.push('ensureOAuth');

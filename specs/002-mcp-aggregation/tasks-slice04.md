@@ -239,7 +239,7 @@ PRM, no binding (FR-058 auth half, D04-11).
 - [X] T243 [P] Record in `specs/002-mcp-aggregation/research.md` § Slices 03 and 04 research the measured results of COND-EXTAUTHZ, CEL-TARGET, DENY-METHODS, AUTH-SUB-UUID, UPSTREAM-401 / NO-REDIRECT and SEC-ROOT-CHOWN-VOLUME from T165, T240 and the joint suite, each as PASS, FAIL or NOT RUN
 - [X] T244 Run the slice 04 commands of `specs/002-mcp-aggregation/quickstart.md` § Slices 03 and 04 and record pass/fail/NOT RUN per command
 - [X] T245 [P] Re-read [contracts/auth-adapter-extauthz.md](./contracts/auth-adapter-extauthz.md), [contracts/adapter-store.md](./contracts/adapter-store.md) and [contracts/mcp-access-service.md](./contracts/mcp-access-service.md) against the implementation and record any deviation as a contract amendment in the same PR
-- [ ] T246 (second-landing slice only) Make both `McpRuntime` slots required: remove the optional slots and the `not-built` reason from `packages/server/src/services/core/mcp/runtime.ts`, `packages/server/src/services/core/mcp/types.ts` and `packages/shared/src/index.ts` (the foundation's hunk), and remove the `not-built` withheld reason from the route rule (`routing.ts`, slice 03's hunk) and its tests; executed by whichever of slices 03 and 04 lands second, in the same PR as T300–T312
+- [X] T246 (second-landing slice only) Make both `McpRuntime` slots required: remove the optional slots and the `not-built` reason from `packages/server/src/services/core/mcp/runtime.ts`, `packages/server/src/services/core/mcp/types.ts` and `packages/shared/src/index.ts` (the foundation's hunk), and remove the `not-built` withheld reason from the route rule (`routing.ts`, slice 03's hunk) and its tests; executed by whichever of slices 03 and 04 lands second, in the same PR as T300–T312
 
 ---
 
@@ -247,7 +247,7 @@ PRM, no binding (FR-058 auth half, D04-11).
 
 - [X] T247 Foundation (tasks-slice03.md T117) merged; full CI green on the slice 04 PR: `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`, `bun run --cwd packages/release docs check`, `launch claims check`, `ledger check`, `decision check`
 - [X] T248 `mcp-adapter.it.ts` and `mcp-oauth.it.ts` run with output recorded in the PR (T240); every row not run is NOT RUN, never passed
-- [ ] T249 If slice 04 lands second: T300–T312 and T246 are done in this PR and pass
+- [ ] T249 (open only for T307's BLOCKER; every other row passed 2026-12-18) If slice 04 lands second: T300–T312 and T246 are done in this PR and pass
 - [X] T250 No route is emitted before both slots are built and the joint suite has passed (tasks-slice03.md T174); docs keep the "not shipped" claim
 - [X] T251 File follow-up issues (not filed by the design pass) for: a separate adapter image if the server image's surface is judged too wide (D04-1); group-level OAuth bindings (only per-user in this feature); real MCP clients and the SC-009 real-client rows (slice 07); the HTTP, SDK, CLI and web surfaces of the access service (slice 05, proposed route table); pilot least-privilege upstream identities (Owner Decisions Pending 4, slice 06); existing public `/mcp` routes (Pending 6) and the UI tool-surface default (Pending 7); encryption at rest of MCP secret files (FR-031, platform-wide); any deferral found while implementing
 
@@ -263,19 +263,19 @@ the gate before any external route; no doc or claim changes before slice 07's ve
 J1–J12 are [plan.md § Joint acceptance](./plan.md#joint-acceptance-slices-03--04). All tasks share
 one file, so none is [P]; write each failing first.
 
-- [ ] T300 Create the suite's harness in `packages/server/src/__tests__/integration/mcp-gateway-auth.it.ts` (skips visibly without a daemon; real `RealMcpGatewayService`, `RealMcpAccessService`, adapter container, Traefik with an `openssl` throwaway certificate, two fixture upstreams with request counters) and add it to `test:integration` in `packages/server/package.json`
-- [ ] T301 [US1] J1: one TLS URL lists and calls tools of both fixtures through a profile granting both (SC-001 harness, M04)
-- [ ] T302 [US3] J2: two profiles see and call disjoint targets; a guessed or stale tool name never reaches an upstream, by fixture counters (FR-049, SC-004, COND-EXTAUTHZ, CEL-TARGET)
-- [ ] T303 [US3] J3: no credential, an invalid, an ambiguous and a wrong-profile credential → zero tools and zero upstream requests (SC-004)
-- [ ] T304 [US3] J4: a Hola token revoked, a profile narrowed and an enablement withdrawn on a connected client holding a cached list → denied within 10 s with zero upstream calls after the denial; repeated with a forced rejected reload, where the barrier alone denies (SC-013, SC-015 second half, FR-026, FR-052)
-- [ ] T305 [US4] J5: the client's `Authorization`, `X-API-Key` and identity headers never reach an upstream; each upstream secret reaches only its own target (FR-027, SC-005)
-- [ ] T306 [US3] J6: resources, prompts, tasks, sampling, elicitation and an unknown method are refused with zero upstream contact (DENY-METHODS)
-- [ ] T307 [US4] J7: an upstream answering `401` with a challenge, and one answering a redirect, neither leaks to the client nor is followed (UPSTREAM-401 / NO-REDIRECT)
-- [ ] T308 [US3] J8: tool descriptions and results carrying instructions pass through as data, and no MCP request changes any Hola state (records, grants, profiles, tokens compared before and after)
-- [ ] T309 [US3] J9: under `HOLA_AUTH_MODE=none` a Hola token works, a JWT gets `401 oauth-unavailable` and public exposure is refused (FR-058)
-- [ ] T310 [US3] J10: adapter stopped → 503 for every request; restarted → served (FR-050, FL1 and OUT-C2 shape)
-- [ ] T311 [US6] J11: delete generated state and restart Hola → identical configuration, ids and projection; tokens still valid; the boot bars lifted after confirmation (SC-007)
-- [ ] T312 [US4] J12: synthetic secrets absent from logs, configuration, exports and status after the whole suite (SC-005, FR-029); then run the suite and record daemon version, image digests, command and pass/fail/skip per row; rows not run are NOT RUN with the cause
+- [X] T300 Create the suite's harness in `packages/server/src/__tests__/integration/mcp-gateway-auth.it.ts` (skips visibly without a daemon; real `RealMcpGatewayService`, `RealMcpAccessService`, adapter container, Traefik with an `openssl` throwaway certificate, two fixture upstreams with request counters) and add it to `test:integration` in `packages/server/package.json`
+- [X] T301 [US1] J1: one TLS URL lists and calls tools of both fixtures through a profile granting both (SC-001 harness, M04)
+- [X] T302 [US3] J2: two profiles see and call disjoint targets; a guessed or stale tool name never reaches an upstream, by fixture counters (FR-049, SC-004, COND-EXTAUTHZ, CEL-TARGET)
+- [X] T303 [US3] J3: no credential, an invalid, an ambiguous and a wrong-profile credential → zero tools and zero upstream requests (SC-004)
+- [X] T304 [US3] J4: a Hola token revoked, a profile narrowed and an enablement withdrawn on a connected client holding a cached list → denied within 10 s with zero upstream calls after the denial; repeated with a forced rejected reload, where the barrier alone denies (SC-013, SC-015 second half, FR-026, FR-052)
+- [X] T305 [US4] J5: the client's `Authorization`, `X-API-Key` and identity headers never reach an upstream; each upstream secret reaches only its own target (FR-027, SC-005)
+- [X] T306 [US3] J6: resources, prompts, tasks, sampling, elicitation and an unknown method are refused with zero upstream contact (DENY-METHODS)
+- [ ] T307 (PARTIAL, 2026-12-18: the challenge and location headers are stripped and the redirect is never followed, proven; the upstream's HTTP status and body still reach the client, a BLOCKER recorded as a `test.failing` row because the pinned gateway cannot replace a failed response) [US4] J7: an upstream answering `401` with a challenge, and one answering a redirect, neither leaks to the client nor is followed (UPSTREAM-401 / NO-REDIRECT)
+- [X] T308 [US3] J8: tool descriptions and results carrying instructions pass through as data, and no MCP request changes any Hola state (records, grants, profiles, tokens compared before and after)
+- [X] T309 [US3] J9: under `HOLA_AUTH_MODE=none` a Hola token works, a JWT gets `401 oauth-unavailable` and public exposure is refused (FR-058)
+- [X] T310 [US3] J10: adapter stopped → 503 for every request; restarted → served (FR-050, FL1 and OUT-C2 shape)
+- [X] T311 [US6] J11: delete generated state and restart Hola → identical configuration, ids and projection; tokens still valid; the boot bars lifted after confirmation (SC-007)
+- [X] T312 [US4] J12: synthetic secrets absent from logs, configuration, exports and status after the whole suite (SC-005, FR-029); then run the suite and record daemon version, image digests, command and pass/fail/skip per row; rows not run are NOT RUN with the cause
 
 ---
 

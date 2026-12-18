@@ -1,18 +1,15 @@
 /**
- * Wiring hook for slice 04 (the access service and the upstream credential
- * writer). It builds both from `rt` and `deps` and sets the `access` and
- * `credentials` slots, only when MCP is enabled: a disabled platform keeps
- * both absent and reports `not-built`, so nothing is served for them.
+ * Slice 04's part of the runtime (the access service and the upstream credential writer). It builds
+ * both from `rt` and `deps` and sets the `access` and `credentials` slots. Both are always built; a
+ * disabled platform never starts them (the runtime's boot stops before them).
  */
 
-import { resolveMcpProvider } from '../mcp-aggregation';
 import { RealMcpAccessService } from './access';
 import { RealMcpUpstreamCredentials } from './upstream-credentials';
 import type { McpRuntime, McpRuntimeDeps } from './types';
 
-export function wireAccessParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
+export function buildAccessParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
   const env = deps.env ?? process.env;
-  if (!resolveMcpProvider(env.HOLA_MCP_ENABLED).enabled) return;
   rt.access = new RealMcpAccessService({
     files: rt.files,
     paths: rt.paths,

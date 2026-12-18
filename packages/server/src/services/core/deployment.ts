@@ -4184,7 +4184,6 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const present = async (name: string) => (await this.dockerService.containerNetworks(name).catch(() => null)) !== null;
       const decision = mcpRouteDecision(process.env, {
         providerEnabled: providerOn,
-        slotsBuilt: Boolean(rt.gateway && rt.access),
         gatewayContainer: providerOn ? await present(gatewayName) : false,
         adapterContainer: providerOn ? await present(resolveMcpAuthContainer()) : false,
         gatewayUrl: `http://${gatewayName}:${MCP_GATEWAY_PORT}`,
@@ -4195,7 +4194,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         this.lastMcpRoute = key;
         if (decision.state === 'withheld' && providerOn) this.logger.warn('The MCP route is withheld', { reason: decision.reason });
       }
-      (rt.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void } | undefined)?.setRoute?.(
+      (rt.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void }).setRoute?.(
         decision.state === 'emitted' ? { state: 'emitted' } : { state: 'withheld', reason: decision.reason },
       );
     } catch (error) {
