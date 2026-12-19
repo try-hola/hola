@@ -30,6 +30,10 @@ export function buildGatewayParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
     adapter: { container: resolveMcpAuthContainer(env.HOLA_MCP_AUTH_CONTAINER), service: ADAPTER_SERVICE },
     prm: () => rt.access.protectedResourceMetadata(),
     limits: { rateLimitPerMinute: settings.rateLimitPerMinute, responseIdleTimeoutSeconds: settings.responseIdleTimeoutSeconds },
-    onChange: () => rt.notifyChange(),
+    onChange: () => {
+      // A target id the ledger no longer holds takes its tool observations with it.
+      if (rt.targetLedger) void rt.observations?.retire(new Set(rt.targetLedger.held().map((t) => t.targetId))).catch(() => undefined);
+      rt.notifyChange();
+    },
   });
 }

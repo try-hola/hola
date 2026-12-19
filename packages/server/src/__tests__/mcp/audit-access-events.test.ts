@@ -9,8 +9,8 @@ import type { McpAuditEvent } from '@hola/shared';
 import { controlWorld, type ControlWorld } from './control-harness';
 
 let world: ControlWorld | undefined;
-afterEach(() => {
-  world?.restore();
+afterEach(async () => {
+  await world?.restore();
   world = undefined;
 });
 

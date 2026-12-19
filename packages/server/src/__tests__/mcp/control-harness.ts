@@ -12,7 +12,7 @@ import { buildAccessParts } from '../../services/core/mcp/runtime-access';
 import { createMockMcpRuntime } from '../../services/core/mcp/runtime';
 import type { McpRuntime } from '../../services/core/mcp/types';
 import { getServices } from '../../services/simple-factory';
-import { setupTestServer, TEST_BASE_URL } from '../utils/server';
+import { setupTestServer, teardownTestServer, TEST_BASE_URL } from '../utils/server';
 import { FakeProvisioner } from './access-harness';
 
 export interface ControlWorld {
@@ -21,7 +21,8 @@ export interface ControlWorld {
   gateway: MockMcpGatewayService;
   provisioner: FakeProvisioner;
   /** Every request made through `call`, `{ method, path }`. */
-  restore(): void;
+  /** Put everything back, including the global `fetch` the in-process server replaces. */
+  restore(): Promise<void>;
   /** The audit events the Mock log has recorded. */
   audit(): McpAuditEvent[];
   call(method: string, path: string, body?: unknown, headers?: Record<string, string>): 
@@ -74,12 +75,13 @@ export async function controlWorld(options: ControlWorldOptions = {}): Promise<C
     gateway,
     provisioner,
     audit: () => (rt.audit as unknown as { events: McpAuditEvent[] }).events,
-    restore() {
+    async restore() {
       for (const k of KEYS) services[k] = saved[k];
       for (const [k, v] of Object.entries(savedEnv)) {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
+      await teardownTestServer();
     },
     async call(method, path, body, headers = {}) {
       const res = await fetch(`${TEST_BASE_URL}${path}`, {

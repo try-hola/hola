@@ -26,6 +26,9 @@ import { MockMcpProviderSwitch, RealMcpProviderSwitch } from './provider-switch'
 import { MockMcpGatewayService } from './gateway';
 import { buildAccessParts } from './runtime-access';
 import { buildGatewayParts } from './runtime-gateway';
+import { buildListingParts } from './runtime-listing';
+import { MockMcpToolListing, type McpToolListingService } from './tool-listing';
+import { MockMcpToolObservations } from './tool-observations';
 import { MockMcpUpstreamCredentials } from './upstream-credentials';
 import {
   mcpPaths,
@@ -35,6 +38,7 @@ import {
   type McpAuditLog,
   type McpFileStore,
   type McpGatewayControl,
+  type McpObservationStore,
   type McpPaths,
   type McpProviderSwitch,
   type McpRuntime,
@@ -47,6 +51,8 @@ class Runtime implements McpRuntime {
   gateway!: McpGatewayControl;
   access!: McpAccessControl;
   credentials!: McpUpstreamCredentialWriter;
+  observations?: McpObservationStore;
+  toolListing?: McpToolListingService;
   private boundDeployments?: DeploymentService;
   private booted?: Promise<void>;
   /** What `adapterStore.load()` returned at boot, kept for a start after an operator enable. */
@@ -110,6 +116,7 @@ class Runtime implements McpRuntime {
 
   private async boot(): Promise<void> {
     await this.providerSwitch.load();
+    await this.observations?.load();
     this.loadedStore = await this.adapterStore.load();
     if (!this.hostGate) return;
     // With the operator switch off the access service still starts (profiles and tokens stay
@@ -181,6 +188,7 @@ export function createMcpRuntime(deps: McpRuntimeDeps): McpRuntime {
   );
   buildGatewayParts(rt, deps);
   buildAccessParts(rt, deps);
+  buildListingParts(rt, deps);
   return rt;
 }
 
@@ -209,5 +217,8 @@ export function createMockMcpRuntime(
   rt.gateway = new MockMcpGatewayService();
   rt.access = new MockMcpAccessService();
   rt.credentials = new MockMcpUpstreamCredentials();
+  const observations = new MockMcpToolObservations();
+  rt.observations = observations;
+  rt.toolListing = new MockMcpToolListing(observations);
   return rt;
 }

@@ -13,8 +13,8 @@ import { MockMcpProviderSwitch } from '../../services/core/mcp/provider-switch';
 import { controlWorld, type ControlWorld } from './control-harness';
 
 let world: ControlWorld | undefined;
-afterEach(() => {
-  world?.restore();
+afterEach(async () => {
+  await world?.restore();
   world = undefined;
 });
 
@@ -113,7 +113,7 @@ describe('GET /api/mcp/status', () => {
     world.rt.access.status = () => ({ state: 'ready' });
     const none = (await world.call('GET', '/api/mcp/status')).body;
     expect(none.auth).toEqual({ holaTokens: true, oauth: { state: 'not-offered' } });
-    world.restore();
+    await world.restore();
     world = await controlWorld({ env: { HOLA_AUTH_MODE: 'authentik', HOLA_MCP_DOMAIN: 'mcp.example.test' } });
     world.rt.access.status = () => ({ state: 'ready' });
     world.rt.access.attachProvisioner(world.provisioner);

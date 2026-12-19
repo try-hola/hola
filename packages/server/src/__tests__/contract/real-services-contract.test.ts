@@ -36,6 +36,9 @@ import { MockMcpAccessService } from '../../services/core/mcp/access';
 import type { McpAccessService } from '../../services/core/mcp/types';
 import { started as accessStarted } from '../mcp/access-harness';
 import { MockMcpAuditLog, RealMcpAuditLog } from '../../services/core/mcp/audit-log';
+import { MockMcpToolListing, RealMcpToolListing, type McpToolListingService } from '../../services/core/mcp/tool-listing';
+import { MockMcpToolObservations, RealMcpToolObservations } from '../../services/core/mcp/tool-observations';
+import type { McpObservationStore } from '../../services/core/mcp/types';
 import { MockMcpProviderSwitch, RealMcpProviderSwitch } from '../../services/core/mcp/provider-switch';
 import { MockMcpFileStore } from '../../services/core/mcp/files';
 import type { McpAuditLog, McpProviderSwitch } from '../../services/core/mcp/types';
@@ -275,6 +278,26 @@ describe('Contract (real services): MCP runtime (spec 002 foundation)', () => {
       expect(page.events.map((e) => e.action)).toEqual(['profile.delete', 'profile.create']);
       expect(JSON.stringify(page)).not.toContain('dropped');
     });
+
+    test(`${kind} tool observations: latest per target, coverage, review`, async () => {
+      const files = new MockMcpFileStore();
+      const o: McpObservationStore = kind === 'real' ? new RealMcpToolObservations(files, mcpPaths('/data')) : new MockMcpToolObservations();
+      await o.load();
+      await o.record({ generation: 1, observedAt: '2026-12-19T10:00:00.000Z', targets: [{ targetId: 'abcdefghij', names: ['a'] }] });
+      await o.acknowledge('dev', [{ targetId: 'abcdefghij', acknowledgedAt: '2026-12-19T10:01:00.000Z' }]);
+      await o.record({ generation: 1, observedAt: '2026-12-19T10:02:00.000Z', targets: [{ targetId: 'abcdefghij', names: ['a', 'b'] }] });
+      expect(o.summary(['abcdefghij'], 1)).toMatchObject({ observed: 'complete', reviewsPending: 1 });
+      expect(o.observations().reviews[0]!.added).toEqual(['b']);
+    });
+
+    test(`${kind} tool listing: a credential that is not a token or a JWT is refused before any request`, async () => {
+      const observations = new MockMcpToolObservations();
+      const listing: McpToolListingService =
+        kind === 'real'
+          ? new RealMcpToolListing({ endpoint: async () => ({ ok: false, reason: 'not-found' }), observations, profileOf: async () => undefined, generation: () => 1 })
+          : new MockMcpToolListing(observations);
+      await expect(listing.list({ credential: 'not a credential', targets: [] })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
   }
 
   test('the runtime exposes the switch and the audit log in both flavours', () => {
@@ -283,6 +306,8 @@ describe('Contract (real services): MCP runtime (spec 002 foundation)', () => {
     for (const rt of [real, mock]) {
       expect(rt.providerSwitch).toBeDefined();
       expect(rt.audit).toBeDefined();
+      expect(rt.observations).toBeDefined();
+      expect(rt.toolListing).toBeDefined();
     }
   });
 

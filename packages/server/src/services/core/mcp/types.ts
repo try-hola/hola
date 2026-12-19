@@ -30,6 +30,7 @@ import type {
 
 import type { HealthCheckable } from '../types';
 import type { McpTargetLedger } from './target-ledger';
+import type { McpToolListingService } from './tool-listing';
 import type { DeploymentService } from '../deployment';
 import type { DockerService } from '../docker';
 
@@ -516,6 +517,8 @@ export interface McpRuntime {
   audit: McpAuditLog;
   /** Slice 05: the latest tool listings and all-tools reviews (D05-7). */
   observations?: McpObservationStore;
+  /** Slice 05: the operator's tool listing (D05-6); absent only where no gateway is built. */
+  toolListing?: McpToolListingService;
   /** Slice 03's target-id ledger (`config/mcp/target-ledger.json`); absent when the gateway is not built. */
   targetLedger?: McpTargetLedger;
   /**

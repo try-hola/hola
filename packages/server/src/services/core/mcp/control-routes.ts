@@ -131,7 +131,7 @@ export async function readMcpStatus(services: McpControlServices, env: NodeJS.Pr
     ...(oauth ? { oauth } : {}),
     ...(accessCounts ? { accessCounts } : {}),
     rows: await endpointRows(services.deployments),
-    tools: rt.observations?.summary(runtime?.gateway.targets.filter((t) => t.state === 'active').map((t) => t.targetId) ?? []) ?? EMPTY_TOOL_SUMMARY,
+    tools: rt.observations?.summary(runtime?.gateway.targets.filter((t) => t.state === 'active').map((t) => t.targetId) ?? [], runtime?.gateway.appliedGeneration || undefined) ?? EMPTY_TOOL_SUMMARY,
   });
 }
 
@@ -141,7 +141,7 @@ async function readMcpTargets(services: McpControlServices): Promise<McpTargetRo
   const gateway = hostOn ? rt.status().gateway : undefined;
   const rows = await endpointRows(services.deployments);
   const active = gateway?.targets.filter((t) => t.state === 'active').map((t) => t.targetId) ?? [];
-  const tools = rt.observations?.summary(active) ?? EMPTY_TOOL_SUMMARY;
+  const tools = rt.observations?.summary(active, gateway?.appliedGeneration || undefined) ?? EMPTY_TOOL_SUMMARY;
   const granted = new Map<string, number>();
   if (hostOn) {
     try {
@@ -222,6 +222,41 @@ async function postReconcile(ctx: McpControlContext): Promise<Response> {
   await rt.audit.append({ action: 'reconcile.request', ...(ctx.actor ? { by: ctx.actor } : {}), generation: desiredGeneration, outcome: 'ok' });
   const body: McpReconcileResponse = { requestedAt: (ctx.now ?? (() => new Date()))().toISOString(), desiredGeneration };
   return ctx.json(body, { status: 202 });
+}
+
+// ---------------------------------------------------------------------------
+// Tool listing
+// ---------------------------------------------------------------------------
+
+async function postToolListing(ctx: McpControlContext): Promise<Response> {
+  const rt = ctx.services.mcpRuntime;
+  requireEnabled(rt);
+  const body = await readObject(ctx.req);
+  for (const key of Object.keys(body)) if (key !== 'credential') throw bad('The request body may carry only a credential.');
+  if (typeof body.credential !== 'string') throw bad('credential must be a string.');
+  if (!rt.toolListing) throw new McpAccessError('MCP_NOT_INSTALLED', 'MCP aggregation is not installed on this host.', 409, undefined, { action: NOT_INSTALLED_ACTION });
+
+  const targets = rt.gateway
+    .status()
+    .targets.filter((t) => t.state === 'active')
+    .map((t) => ({ targetId: t.targetId, deploymentId: t.deploymentId, endpointId: t.endpointId }));
+  const audit = (outcome: 'ok' | 'refused' | 'failed', extra: { reason?: string; counts?: { targets: number; tools: number } } = {}) =>
+    rt.audit.append({ action: 'tools.list', ...(ctx.actor ? { by: ctx.actor } : {}), outcome, ...extra });
+  try {
+    const listing = await rt.toolListing.list({ credential: body.credential, targets });
+    await audit('ok', { counts: { targets: listing.targets.length, tools: listing.targets.reduce((n, t) => n + t.tools.length, 0) } });
+    return ctx.json(listing);
+  } catch (error) {
+    if (error instanceof McpAccessError) {
+      const reason = error.reason ?? reasonOf(error);
+      await audit(error.status >= 500 ? 'failed' : 'refused', reason ? { reason } : {});
+      throw error;
+    }
+    // Anything else could carry the credential in its text: it is replaced, not forwarded.
+    await audit('failed');
+    // eslint-disable-next-line preserve-caught-error -- the cause may carry the credential, so it is deliberately not attached
+    throw new Error('The tool listing failed.');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -385,6 +420,8 @@ export async function handleMcpControlRoute(ctx: McpControlContext): Promise<Res
   try {
     if (pathname === '/api/mcp/status' && method === 'GET') return ctx.json(await readMcpStatus(ctx.services, ctx.env, (ctx.now ?? (() => new Date()))()));
     if (pathname === '/api/mcp/targets' && method === 'GET') return ctx.json(await readMcpTargets(ctx.services));
+    if (pathname === '/api/mcp/tool-listings' && method === 'POST') return await postToolListing(ctx);
+    if (pathname === '/api/mcp/tool-listings' && method === 'GET') return ctx.json(ctx.services.mcpRuntime.observations?.observations() ?? { targets: [], reviews: [] });
     if (pathname === '/api/mcp/provider' && method === 'PUT') return await putProvider(ctx);
     if (pathname === '/api/mcp/reconcile' && method === 'POST') return await postReconcile(ctx);
     return await handleAccess(ctx, pathname);

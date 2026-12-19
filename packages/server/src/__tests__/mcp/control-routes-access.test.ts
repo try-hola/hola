@@ -7,8 +7,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { controlWorld, type ControlWorld } from './control-harness';
 
 let world: ControlWorld | undefined;
-afterEach(() => {
-  world?.restore();
+afterEach(async () => {
+  await world?.restore();
   world = undefined;
 });
 

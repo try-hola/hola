@@ -281,7 +281,7 @@ export class RealMcpGatewayService implements McpGatewayService {
       ...(this.route.reason ? { routeReason: this.route.reason } : {}),
       limits: { ...this.options.limits },
       concurrencyBound: 'none',
-      toolNames: 'not-observed',
+      toolNames: this.rt.observations?.summary(this.lastStatuses.filter((t) => t.state === 'active').map((t) => t.targetId), this.appliedGeneration || undefined).observed ?? 'not-observed',
       targets: this.lastStatuses.map((t) =>
         this.unconfirmed && t.state === 'active' && !this.appliedTargetIds.has(t.targetId) ? { ...t, state: 'degraded' as const, reason: 'apply-unconfirmed' as const } : t,
       ),
