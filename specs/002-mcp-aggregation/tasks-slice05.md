@@ -308,8 +308,8 @@ MCP client is exercised here.
 
 ## Phase 13: Gated suites — US3, US5
 
-- [ ] T587 [P] Write `packages/server/src/__tests__/integration/mcp-operator.it.ts` (skips visibly without a daemon; the slice 03/04 joint harness's gateway, adapter and fixtures): a token of a profile granted one exact tool of fixture A lists exactly that tool; an all-tools profile lists all of A and B, and a long fixture name is flagged; a revoked token's listing fails `MCP_LISTING_UNAUTHORIZED` with reason `token-revoked`; disabling through `PUT /api/mcp/provider` makes the next data-plane request `503` before the route is withheld (O11, O6 on a real gateway); add it to `test:integration` in `packages/server/package.json`
-- [ ] T588 [P] Extend `packages/server/src/__tests__/integration/mcp-oauth.it.ts`: bind through `PUT /api/mcp/bindings/:userUuid` → the user's OAuth access is allowed; unbind through the route → denied within 10 s (O12)
+- [X] T587 [P] Write `packages/server/src/__tests__/integration/mcp-operator.it.ts` (skips visibly without a daemon; the slice 03/04 joint harness's gateway, adapter and fixtures): a token of a profile granted one exact tool of fixture A lists exactly that tool; an all-tools profile lists all of A and B, and a long fixture name is flagged; a revoked token's listing fails `MCP_LISTING_UNAUTHORIZED` with reason `token-revoked`; disabling through `PUT /api/mcp/provider` makes the next data-plane request `503` before the route is withheld (O11, O6 on a real gateway); add it to `test:integration` in `packages/server/package.json`
+- [X] T588 [P] Extend `packages/server/src/__tests__/integration/mcp-oauth.it.ts`: bind through `PUT /api/mcp/bindings/:userUuid` → the user's OAuth access is allowed; unbind through the route → denied within 10 s (O12)
 - [ ] T589 Run T548, T587 and T588 (from `packages/server`) and record daemon version, image digests, command and pass/fail/skip per row in `specs/002-mcp-aggregation/quickstart.md` § Slice 05; rows not run are NOT RUN with the cause
 
 ---

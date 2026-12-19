@@ -206,6 +206,10 @@ export class RealMcpGatewayService implements McpGatewayService {
       // Same: only the persisted number is known.
     }
     this.desiredGeneration = generation;
+    // Every boot (the first, and an operator enable in the same process) confirms a configuration before
+    // it lowers the bars it raises, so the next pass applies even when the content is unchanged.
+    this.appliedHash = undefined;
+    this.attempt = undefined;
     try {
       await this.rt.adapterStore.barAll(generation + 1);
     } catch (error) {

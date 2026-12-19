@@ -167,3 +167,35 @@ describe('the real gateway resumes after stop()', () => {
     expect(gateway.status().state).toBe('healthy');
   });
 });
+
+describe('the real gateway re-enabled in one process (D05-2)', () => {
+  test('an enable whose configuration is unchanged still lowers the bars it raised, only after a confirmation', async () => {
+    const world = new World();
+    const gateway = world.build();
+    await gateway.beginBoot();
+    await gateway.start();
+    await gateway.stop();
+    world.log.length = 0;
+    // The enable path: the boot order again, over the same desired content.
+    await gateway.beginBoot();
+    await gateway.start();
+    const bar = world.log.findIndex((entry) => entry.startsWith('barAll('));
+    const lowered = world.log.findIndex((entry) => entry.startsWith('lowerBarrier('));
+    expect(bar).toBeGreaterThanOrEqual(0);
+    expect(lowered).toBeGreaterThan(bar);
+    expect(gateway.status().state).toBe('healthy');
+  });
+
+  test('and with no confirmation the bars stay up', async () => {
+    const world = new World();
+    const gateway = world.build();
+    await gateway.beginBoot();
+    await gateway.start();
+    await gateway.stop();
+    world.confirm = false;
+    world.onSleep = () => void gateway.stop();
+    await gateway.beginBoot();
+    await gateway.start();
+    expect(world.log.filter((entry) => entry.startsWith('lowerBarrier(')).length).toBe(1);
+  });
+});
