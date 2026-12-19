@@ -95,8 +95,9 @@ Hola streamlines self‑hosted app deployments for home lab hobbyists, tinkerers
 - Scheduled platform backups, and restoring the whole platform from the dashboard. Backing
   up the platform itself is a manual procedure today; see the
   [operator handbook](docs/operator-handbook.md#backup).
-- A platform-wide MCP endpoint that aggregates apps' tools (spec 002, a draft with no
-  implementation). Some catalog apps serve their own MCP endpoint.
+- A platform-wide MCP endpoint that aggregates apps' tools (spec 002, a draft: MCP
+  aggregation is not shipped; see [mcp-clients.md](docs/mcp-clients.md)). Some catalog
+  apps serve their own MCP endpoint.
 
 Non-goals (see full PRD for details):
 - Not a hosted SaaS; focuses on local/self-hosted environments

@@ -75,4 +75,5 @@ flowchart LR
 Not shown: the platform's Postgres for Authentik (only on the internal `hola-identity`
 network), the large-upload entrypoint, and private Tailscale ingress (**experimental**, an
 opt-in companion beside an app's normal address; see [TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md)).
-Hola does not ship a platform-wide MCP endpoint; some catalog apps serve their own.
+Hola does not ship a platform-wide MCP endpoint (MCP aggregation is not shipped; see
+[mcp-clients.md](mcp-clients.md)); some catalog apps serve their own.

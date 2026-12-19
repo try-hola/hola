@@ -524,30 +524,53 @@ OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
   `name:`, or a `network_mode` other than `none` or `service:<sibling>` (a bare
   network name — `hola`, `hola-identity`, another app's `app-<id>`, `bridge` —
   would join that network directly).
-- **MCP gateway settings (groundwork; MCP aggregation is not shipped).** Two server settings
-  exist for the unshipped MCP gateway (spec 002); no gateway is built, so neither changes what
-  an app can do today. `HOLA_MCP_ENABLED` (`true` to switch the provider on; unset, empty or
-  `false` is off; any other value is off, with a warning) and `HOLA_MCP_GATEWAY_CONTAINER`
-  (the gateway container's name; default `hola-mcp-gateway`). The names `hola-mcp-gateway`
-  and `hola-mcp-auth` are reserved: a compose that answers to either, in any case or with a
-  trailing dot, is refused like any other platform name. Under `HOLA_APP_NETWORK_ISOLATION=legacy`
-  MCP cannot be enabled. An operator can record consent per MCP endpoint on a deployment
-  (`mcp:<endpoint id>`, or `mcp:*` to switch it all off), but nothing is exposed: there is no
-  gateway, route or listener yet.
-- **MCP gateway tuning settings (the gateway service exists in the codebase; MCP aggregation is
-  not shipped).** These five settings are read when the MCP gateway is built, and the stock
-  stack does not build it, so none of them changes anything on an install today. A value that
-  is invalid is reported by name in the MCP status and never echoed back.
-  - `HOLA_MCP_DOMAIN`: the host name of the MCP route. Unset or empty: no route is written.
-    The name is reserved, so no deployed app can take it.
-  - `HOLA_MCP_EXPOSURE`: `private` (default) limits the route to `HOLA_MCP_PRIVATE_SOURCES`;
-    `public` removes that limit; any other value withholds the route. Tailscale exposure of
-    the MCP route is not supported.
-  - `HOLA_MCP_PRIVATE_SOURCES`: comma-separated CIDR ranges allowed to reach a `private`
-    route. Default: loopback, RFC 1918 and the IPv6 local ranges.
-  - `HOLA_MCP_RATE_LIMIT_PER_MINUTE`: requests per minute per route, 1 to 6000, default 600.
-  - `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS`: how long a silent upstream response is held,
-    10 to 3600, default 120.
+### MCP gateway settings (not shipped)
+
+MCP aggregation (spec 002) is **not shipped**. Every setting below is off or blank by default, and
+nothing is exposed on a stock install. Client setup is in [mcp-clients.md](mcp-clients.md).
+
+**Two switches, both needed.** The *host gate* is `HOLA_MCP_ENABLED` (read once at boot; `true`
+switches the provider on, unset, blank or `false` is off, and any other value is off with a
+warning). It also decides whether the gateway and adapter containers exist: they run only under
+the `mcp` Compose profile, so set `HOLA_MCP_ENABLED=true`, add `mcp` to `COMPOSE_PROFILES` and run
+`hola update`. The *operator switch* is `hola mcp enable` / `hola mcp disable` (or the web
+Settings → MCP page); it is stored in `config/mcp/provider.json`. MCP is effective only when both
+allow it, so the operator switch can turn MCP off on a host whose gate is on, and can never turn it
+on when the gate is off (that is refused with `MCP_NOT_INSTALLED`, which names these steps). The
+exposure the operator sets through the API, CLI or web page wins over `HOLA_MCP_EXPOSURE`, which is
+only a seed. A restore leaves the operator switch off, so a restored host starts with MCP off even
+when the host gate is on; enable it again deliberately.
+
+**Every key.** A blank value (the Compose file passes unset keys through as blank) means the
+default, the same as an unset key. An invalid value is reported by name in `hola mcp status` and
+never echoed back.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `HOLA_MCP_ENABLED` | `false` | The host gate. |
+| `HOLA_MCP_DOMAIN` | none | The host name of the MCP route. With none, no route is written. The name is reserved, so no deployed app can take it. |
+| `HOLA_MCP_EXPOSURE` | `private` | `private` limits the route to `HOLA_MCP_PRIVATE_SOURCES`; `public` removes that limit; any other value withholds the route. `public` is an explicit opt-in and is refused under `HOLA_AUTH_MODE=none`. Tailscale exposure of the route is not supported. |
+| `HOLA_MCP_PRIVATE_SOURCES` | loopback, RFC 1918 and the IPv6 local ranges | Comma-separated CIDR ranges allowed to reach a `private` route. |
+| `HOLA_MCP_RATE_LIMIT_PER_MINUTE` | `600` | Requests per minute per route, 1 to 6000. |
+| `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS` | `120` | How long a silent upstream response is held, 10 to 3600. |
+| `HOLA_MCP_GATEWAY_CONTAINER` | `hola-mcp-gateway` | The gateway container's name, for a stack that renames it. |
+| `HOLA_MCP_AUTH_CONTAINER` | `hola-mcp-auth` | The auth adapter container's name. |
+| `HOLA_MCP_GATEWAY_IMAGE` | the pinned gateway image | An override of the gateway image. Leave it blank unless you are testing a different build. |
+
+The names `hola-mcp-gateway` and `hola-mcp-auth` are reserved: a compose that answers to either, in
+any case or with a trailing dot, is refused like any other platform name. Under
+`HOLA_APP_NETWORK_ISOLATION=legacy` MCP cannot be enabled.
+
+**Volumes.** The runtime uses five named volumes, each mounted only by the containers that need
+it: `hola_hola-mcp-gateway`, `hola_hola-mcp-secrets`, `hola_hola-mcp-adapter`, `hola_hola-mcp-usage`
+and `hola_hola-mcp-sockets` (the Compose project is always `hola`). In any `docker run -v`
+command use the prefixed names, because a bare name makes Docker create a new, empty volume.
+
+**Operating it.** `hola mcp status` shows the effective state and why. `hola mcp reconcile` asks
+for a gateway pass. `hola mcp audit` shows the control events (and, with `--source decisions`, the
+adapter's allow and refuse decisions). `hola doctor` includes an `mcp` area, and a support bundle
+has an `mcp` section that holds states and counts only. There is no tool-call view: the gateway's
+own log carries no caller identity.
 
 ### The Traefik dashboard requires a credential
 

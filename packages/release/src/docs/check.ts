@@ -39,6 +39,7 @@ export const OWNED_DOCS: readonly string[] = Object.freeze([
   'docs/host-support.md',
   'docs/operator-handbook.md',
   'docs/extending.md',
+  'docs/mcp-clients.md',
   'docs/security/threat-model.md',
   'docs/security/september-findings.md',
   'docs/release/POLICY.md',

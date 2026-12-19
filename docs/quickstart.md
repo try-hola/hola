@@ -89,7 +89,8 @@ Every problem `hola doctor` reports comes with what to do about it.
   Hola itself is a manual procedure. See the [operator handbook](operator-handbook.md#backup).
 - **No notifications.**
 - **No platform-wide MCP endpoint.** Some catalog apps serve their own MCP endpoint, but
-  aggregating them is a draft design with no implementation.
+  aggregating them is a draft design that is not shipped
+  ([details](mcp-clients.md)).
 - **Private Tailscale access is experimental.** It has not been verified on a real tailnet.
 
 ## Next

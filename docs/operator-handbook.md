@@ -135,6 +135,43 @@ hola teardown --host user@host                # remove containers, volumes and d
 certificates; they are kept by default so a reinstall does not hit Let's Encrypt's issuance
 rate limits. Take a platform backup first.
 
+## MCP (not shipped)
+
+MCP aggregation is **not shipped**: it is off by default and no release supports it. This section
+is for a maintainer or early tester who switches it on deliberately. Client forms are in
+[mcp-clients.md](mcp-clients.md); settings are in
+[OPERATIONS.md](OPERATIONS.md#mcp-gateway-settings-not-shipped).
+
+- **Host gate and operator switch.** The host sets `HOLA_MCP_ENABLED=true` and the `mcp` Compose
+  profile. The operator then runs `hola mcp enable`. Both must allow it, and `hola mcp disable`
+  turns it off at once (the next request is refused) without editing `.env`.
+- **Private or public.** Exposure is private by default. `hola mcp exposure public
+  --accept-public-exposure` is an explicit opt-in, refused when the auth mode is `none`.
+- **Targets.** `hola mcp target list` shows each app endpoint, its state and the app's own state
+  separately. An app takes part only after `hola mcp target enable <deploymentId> <endpointId>`,
+  which is a consent and is separate from a profile grant. `hola mcp reconcile` asks for a gateway
+  pass.
+- **Profiles and exact tools.** A connection profile lists the tools each target allows. The default
+  is an exact list: `hola mcp profile grant <id> <deploymentId>/<endpointId> --tools a,b`.
+  `--all-tools --accept-all-tools-risk` is an explicit choice; it includes tools an app adds later
+  and a review lists them. `hola mcp profile` is a connection profile, not a Compose profile
+  (`hola profiles`).
+- **Tokens.** `hola mcp token create <name> --profile <id>` shows the token once. `--token-file`
+  writes it to a new owner-only file instead. `hola mcp token rotate <id>` stops the old token at
+  once. Tokens expire (90 days by default, 365 at most) and `hola mcp token revoke <id>` stops the
+  next request. "Last used" is updated about every two minutes, so it can lag.
+- **OAuth bindings.** Under `authentik` auth, `hola mcp binding add <userUuid> --profile <id>`
+  lets that user sign in with OAuth. Bindings are per user; there are no group bindings.
+- **Listing.** `hola mcp tools list --token-file <path>` lists what a credential can see through
+  the real gateway; it warns about tool names over 64 characters. `hola mcp tools show` shows the
+  stored observations and any all-tools review.
+- **Audit.** `hola mcp audit` shows the last 2,000 control events; `--source decisions` shows the
+  adapter's recent allow and refuse decisions. There is no tool-call view.
+- **Doctor.** `hola doctor` has an `mcp` area with an action for each failing check, and the
+  support bundle (`hola doctor --export`) has an `mcp` section of states and counts.
+- **Restore.** A restore leaves MCP off, even if the host gate is on, and keeps the audit log. Enable
+  it again deliberately and review profiles and tokens first.
+
 ## Troubleshoot
 
 ```bash
