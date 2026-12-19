@@ -100,3 +100,11 @@ export const BEARER_DISCLOSURE =
 
 /** `service:port/path` as the page names an endpoint's address inside the app. */
 export const endpointAddress = (e: { service: string; port: number }, path: string): string => `${e.service}:${e.port}${path}`;
+
+/** Add or remove one id, returning a new set. */
+export const toggled = (set: ReadonlySet<string>, id: string, on: boolean): Set<string> => {
+  const next = new Set(set);
+  if (on) next.add(id);
+  else next.delete(id);
+  return next;
+};

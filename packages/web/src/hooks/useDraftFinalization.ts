@@ -24,7 +24,7 @@ export function useDraftFinalization() {
   // Finalize the draft (stage immutable artifacts) and then create + start a
   // deployment from it. Finalize alone produces no running app — creating the
   // deployment is what enqueues the install job that runs `docker compose up`.
-  const finalizeDraft = React.useCallback(async (draftId: string, opts?: { name?: string; allowMultiple?: boolean; profiles?: string[]; grants?: string[]; elevatedConsents?: string[] }) => {
+  const finalizeDraft = React.useCallback(async (draftId: string, opts?: { name?: string; allowMultiple?: boolean; profiles?: string[]; grants?: string[]; elevatedConsents?: string[]; mcpConsents?: string[] }) => {
     setState(prev => ({ ...prev, loading: true, error: null, errorDetails: null }));
 
     try {
@@ -35,7 +35,7 @@ export function useDraftFinalization() {
       // ADR 0004: `grants` carries the operator's consent to the privileged
       // contract roles the app declares. The server refuses the install without
       // it, so this is the wizard's consent checkboxes made binding.
-      const deployment = await api.deployments.create({ draftId, name: opts?.name, allowMultiple: opts?.allowMultiple, profiles: opts?.profiles, grants: opts?.grants, elevatedConsents: opts?.elevatedConsents });
+      const deployment = await api.deployments.create({ draftId, name: opts?.name, allowMultiple: opts?.allowMultiple, profiles: opts?.profiles, grants: opts?.grants, elevatedConsents: opts?.elevatedConsents, ...(opts?.mcpConsents?.length ? { mcpConsents: opts.mcpConsents } : {}) });
 
       setState({
         data: deployment,

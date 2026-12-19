@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../utils/api-hybrid'; // Use hybrid API
 import { queryKeys } from '../state/queryKeys';
 import type {
+  AppMcpEndpoint,
+  GetCatalogAppVersionDetailResponse,
   GetDeploymentResponse,
   GetDeploymentHistoryResponse,
   GetDeploymentConfigResponse,
@@ -181,4 +183,21 @@ export function useDeploymentConfigApi(deploymentId: string | undefined) {
     // returned so `await refetchConfig(true)` waits for the fresh config.
     refetch: (force?: boolean) => { void force; return query.refetch(); },
   };
+}
+
+/**
+ * The MCP endpoints a version's manifest declares (spec 002, slice 05), read for the
+ * upgrade dialog. A failed read is reported as `failed` and never blocks an upgrade.
+ */
+export function useVersionMcpEndpoints(appId: string | undefined, version: string | undefined, enabled: boolean) {
+  const query = useQuery({
+    queryKey: ['catalog', 'version-mcp', appId ?? '', version ?? ''],
+    queryFn: async () => {
+      const detail = (await api.catalog.versionDetail(appId!, version!)) as GetCatalogAppVersionDetailResponse;
+      return detail.mcp ?? [];
+    },
+    enabled: !!appId && !!version && enabled,
+    retry: false,
+  });
+  return { endpoints: (query.data ?? null) as AppMcpEndpoint[] | null, failed: query.isError };
 }

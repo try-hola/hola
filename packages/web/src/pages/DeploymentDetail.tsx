@@ -36,6 +36,8 @@ import type { GrantRef } from '@hola/shared';
 import { validateParams, generateSecretValue, hasParamSpec } from '@hola/shared/param-validate';
 import { BACKUP_CONTRACT_REF, CONTRACTS, providerGrantsFor } from '@hola/shared/contracts';
 import type { ProviderGrantKind } from '@hola/shared/contracts';
+import { McpConsentBlock } from '../components/mcp/McpConsentBlock';
+import { toggled } from '../components/mcp/format';
 import { AppIcon } from '../components/ui/AppIcon';
 import { StatusDot, StatusBadge } from '../components/ui/StatusBadge';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -43,7 +45,7 @@ import { defaultRestoreData } from '../utils/rollback';
 import { ChannelPill, pillFor } from '../components/ui/ChannelPill';
 import { SignatureBadge } from '../components/ui/SignatureBadge';
 import { ParamField } from '../components/ui/fields/ParamField';
-import { useDeploymentDetailApi, useDeploymentHistoryApi, useDeploymentConfigApi, useDeploymentUpdateCheckApi } from '../hooks/useDeploymentDetailApi';
+import { useDeploymentDetailApi, useDeploymentHistoryApi, useDeploymentConfigApi, useDeploymentUpdateCheckApi, useVersionMcpEndpoints } from '../hooks/useDeploymentDetailApi';
 import { useCatalogAppApi } from '../hooks/useCatalogApi';
 import { usePrereleaseEnrolment } from '../hooks/usePrereleaseEnrolment';
 import { TransientNotice } from '../components/ui/TransientNotice';
@@ -159,6 +161,7 @@ export const DeploymentDetail: React.FC = () => {
   // to latest, so the dialog steers to the suggested version rather than offering
   // a promote that fails.
   const guidedPath = updateCheck?.path && updateCheck.path.ok === false ? updateCheck.path : null;
+  const upgradeTargetVersion = guidedPath ? guidedPath.suggestedVersion : deployment?.latestVersion;
 
   const navigate = useNavigate();
 
@@ -189,6 +192,15 @@ export const DeploymentDetail: React.FC = () => {
   // a GRANT_CONSENT_REQUIRED refusal, and the operator's answer to each.
   const [upgradeGrants, setUpgradeGrants] = useState<GrantRef[] | null>(null);
   const [upgradeAnswers, setUpgradeAnswers] = useState<Record<string, 'grant' | 'decline'>>({});
+  // Slice 05: MCP endpoints ticked in the upgrade dialog; none unless the operator ticks them.
+  const [upgradeMcpTicked, setUpgradeMcpTicked] = useState<Set<string>>(new Set());
+  const targetMcp = useVersionMcpEndpoints(deployment?.app, upgradeTargetVersion, showUpgradeConfirm && !!deployment?.updateAvailable);
+  // What the target version adds or changes, against what this release declares today.
+  const upgradeMcpOffer = (() => {
+    if (!targetMcp.endpoints) return [];
+    const held = new Map((deployment?.contracts?.mcp?.endpoints ?? []).map((e) => [e.id, JSON.stringify([e.service, e.port, e.path, e.auth, e.params ?? null])]));
+    return targetMcp.endpoints.filter((e) => held.get(e.id) !== JSON.stringify([e.service, e.port, e.path, e.auth, e.params ?? null]));
+  })();
   // Rollback dialog (#584). `restoreData` is seeded from the server's
   // assessment each time the dialog opens (see `defaultRestoreData`).
   const [showRollbackConfirm, setShowRollbackConfirm] = useState(false);
@@ -432,11 +444,14 @@ export const DeploymentDetail: React.FC = () => {
             declinedElevated: answered('elevated', 'decline'),
           }
         : {};
-      const body = { ...(version ? { version } : {}), ...answers };
+      // Slice 05: only endpoints the operator ticked; an unanswered MCP block never blocks an upgrade.
+      const mcpConsents = upgradeMcpOffer.filter((e) => upgradeMcpTicked.has(e.id)).map((e) => e.id);
+      const body = { ...(version ? { version } : {}), ...answers, ...(mcpConsents.length ? { mcpConsents } : {}) };
       await upgradeDeployment(Object.keys(body).length ? body : undefined);
       setShowUpgradeConfirm(false);
       setUpgradeGrants(null);
       setUpgradeAnswers({});
+      setUpgradeMcpTicked(new Set());
     } catch (error) {
       console.error('Error upgrading deployment:', error);
       const details = (error as { details?: { code?: string; unanswered?: GrantRef[] } }).details;
@@ -1378,7 +1393,7 @@ export const DeploymentDetail: React.FC = () => {
         busy={operationLoading.upgrade}
         error={upgradeError}
         onConfirm={() => confirmUpgrade(guidedPath ? guidedPath.suggestedVersion : undefined)}
-        onCancel={() => { setShowUpgradeConfirm(false); setUpgradeGrants(null); setUpgradeAnswers({}); }}
+        onCancel={() => { setShowUpgradeConfirm(false); setUpgradeGrants(null); setUpgradeAnswers({}); setUpgradeMcpTicked(new Set()); }}
       >
         {/* Spec 012: the privileges this upgrade adds, each answered explicitly. */}
         {upgradeGrants && (
@@ -1402,6 +1417,19 @@ export const DeploymentDetail: React.FC = () => {
                 </div>
               </fieldset>
             ))}
+          </div>
+        )}
+
+        {upgradeMcpOffer.length > 0 && (
+          <div className="mt-4">
+            <McpConsentBlock
+              legend="MCP endpoints added or changed (optional)"
+              intro="Optional. This version adds or changes these endpoints; none is consented to unless you tick it."
+              endpoints={upgradeMcpOffer}
+              ticked={upgradeMcpTicked}
+              onToggle={(id, on) => setUpgradeMcpTicked((prev) => toggled(prev, id, on))}
+              noteFor={(id) => ((deployment.contracts?.mcp?.endpoints ?? []).some((e) => e.id === id) ? 'changed' : 'new')}
+            />
           </div>
         )}
 
