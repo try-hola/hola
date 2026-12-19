@@ -751,7 +751,14 @@ export interface McpDecisionEntry {
 
 export type McpAuditPage =
   | { source: 'control'; events: McpAuditEvent[]; truncated: boolean }
-  | { source: 'decisions'; entries: McpDecisionEntry[]; truncated: boolean; adapter: 'read' | 'absent' | 'unreadable' };
+  | {
+      source: 'decisions';
+      entries: McpDecisionEntry[];
+      truncated: boolean;
+      adapter: 'read' | 'absent' | 'unreadable';
+      /** Lines of the adapter's log that were not a readable decision and were left out (a count, never their text). */
+      dropped: number;
+    };
 
 export interface McpClientSetup {
   /** `https://<HOLA_MCP_DOMAIN>/mcp` */

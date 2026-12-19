@@ -738,3 +738,26 @@ and `bun test ./src/__tests__/integration/mcp-oauth.it.ts` (11 pass, 0 fail).
 
 Carried over, unchanged: real clients, arm64, IPv6, Podman, a non-root Hola (ADMIN-SOCK-NONROOT),
 and the tool inventory (Owner Decisions Pending 10, DECIDED 2026-12-17: slice 05).
+
+### Measured result, slice 05 (2026-12-19): what the gateway logs for one `tools/call` (T548)
+
+Daemon Docker 29.9.3; the pinned agentgateway `1.8.1` (`DEFAULT_AGENTGATEWAY_IMAGE`), the slice 03 fixtures
+(two instances of one upstream behind the real `RealMcpGatewayService`, the test-only ext_authz stand-in).
+Method: one `tools/list` and one `tools/call` (`<targetId>_search`, with a marker string in `arguments`) as an
+allowed profile, then `docker logs` of the gateway container. A throwaway probe built on `mcp-gateway.it.ts`;
+nothing of it is kept.
+
+| Question | Result |
+|---|---|
+| Is a `tools/call` logged? | **Yes**, one `info request …` line per HTTP request, including `tools/list` |
+| Fields on the `tools/call` line | `gateway`, `listener`, `route` (`hola-mcp-g<generation>`), `src.addr`, `http.method`, `http.host`, `http.path`, `http.version`, `http.status`, `protocol=mcp`, `mcp.method.name=tools/call`, `mcp.target=<targetId>`, `mcp.resource.type=tool`, `gen_ai.tool.name=<upstream tool name>`, `duration` |
+| Arguments or results in the log | **No** (the marker placed in `arguments` appears nowhere in the gateway's output) |
+| Client credential in the log | **No** (neither the `x-api-key` value nor a header appears) |
+| Principal or profile on the line | **No**: the gateway does not know the caller after ext_authz; `src.addr` is the client's address, not an identity |
+| Other `warn` lines at start | `no session key configured; MCP session IDs are not encrypted`; three `mcpGuardrails` notices about request-phase methods the gateway does not run (`resources/subscribe`, `resources/unsubscribe`, `completion/complete`) |
+
+Reading: the log names the target and the tool without arguments, so a whitelisted reader (`time`, `status`,
+`target`, `tool`, `duration`) is possible. It cannot say WHO called, and joining it to the adapter's decision
+lines would need a correlation id the gateway does not carry. The control audit view therefore ships the
+adapter's decisions (who, allowed or refused, why) and NOT a tool-call view; the reader is recorded as a T602
+item (FR-038 tool-call half) for a contract amendment, with the missing correlation as its blocking question.

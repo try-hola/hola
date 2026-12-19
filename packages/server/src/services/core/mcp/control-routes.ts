@@ -22,7 +22,8 @@ import type { DeploymentService } from '../deployment';
 import type { McpAggregationService } from '../mcp-aggregation';
 import { McpAccessError } from './access-store';
 import { composeMcpStatus, composeMcpTargets, EMPTY_TOOL_SUMMARY, type McpEndpointRow } from './status';
-import { MCP_PROFILE_ID, MCP_TOKEN_ID, MCP_TOOL_NAME, type McpRuntime } from './types';
+import { readDecisionPage } from './audit-log';
+import { MCP_PROFILE_ID, MCP_TOKEN_ID, MCP_TOOL_NAME, resolveMcpAuthContainer, type McpRuntime } from './types';
 
 export interface McpControlServices {
   mcpRuntime: McpRuntime;
@@ -260,6 +261,32 @@ async function postToolListing(ctx: McpControlContext): Promise<Response> {
 }
 
 // ---------------------------------------------------------------------------
+// Audit
+// ---------------------------------------------------------------------------
+
+async function getAudit(ctx: McpControlContext): Promise<Response> {
+  const rt = ctx.services.mcpRuntime;
+  const params = ctx.url.searchParams;
+  for (const key of params.keys()) if (key !== 'source' && key !== 'limit' && key !== 'before') throw bad('The audit view takes source, limit and before only.');
+  const source = params.get('source') ?? 'control';
+  if (source !== 'control' && source !== 'decisions') throw bad("source must be 'control' or 'decisions'.");
+  const limitRaw = params.get('limit');
+  let limit = 100;
+  if (limitRaw !== null) {
+    if (!/^\d{1,3}$/.test(limitRaw) || Number(limitRaw) < 1 || Number(limitRaw) > 500) throw bad('limit must be a whole number from 1 to 500.');
+    limit = Number(limitRaw);
+  }
+  const before = params.get('before') ?? undefined;
+  if (before !== undefined && (before.length > 40 || Number.isNaN(Date.parse(before)))) throw bad('before must be an RFC 3339 time.');
+  const query = { limit, ...(before ? { before } : {}) };
+  if (source === 'control') {
+    const page = await rt.audit.page(query);
+    return ctx.json({ source: 'control', events: page.events, truncated: page.truncated });
+  }
+  return ctx.json(await readDecisionPage(rt.deps.docker, resolveMcpAuthContainer(), query));
+}
+
+// ---------------------------------------------------------------------------
 // Profiles, grants, bindings, tokens
 // ---------------------------------------------------------------------------
 
@@ -422,6 +449,7 @@ export async function handleMcpControlRoute(ctx: McpControlContext): Promise<Res
     if (pathname === '/api/mcp/targets' && method === 'GET') return ctx.json(await readMcpTargets(ctx.services));
     if (pathname === '/api/mcp/tool-listings' && method === 'POST') return await postToolListing(ctx);
     if (pathname === '/api/mcp/tool-listings' && method === 'GET') return ctx.json(ctx.services.mcpRuntime.observations?.observations() ?? { targets: [], reviews: [] });
+    if (pathname === '/api/mcp/audit' && method === 'GET') return await getAudit(ctx);
     if (pathname === '/api/mcp/provider' && method === 'PUT') return await putProvider(ctx);
     if (pathname === '/api/mcp/reconcile' && method === 'POST') return await postReconcile(ctx);
     return await handleAccess(ctx, pathname);

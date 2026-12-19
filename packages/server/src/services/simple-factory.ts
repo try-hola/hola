@@ -35,12 +35,15 @@ import { RealMcpAggregationService, MockMcpAggregationService, type McpAggregati
 import { publishMcpEvents } from './core/mcp/events';
 import { createMcpRuntime, createMockMcpRuntime } from './core/mcp/runtime';
 import type { McpRuntime } from './core/mcp/types';
+import { resolveMcpAuthContainer } from './core/mcp/types';
+import { readMcpStatus } from './core/mcp/control-routes';
+import { readDecisionPage } from './core/mcp/audit-log';
 import { RealAuthentikProvisionerService, MockProvisionerService, NoneProvisionerService, type ProvisionerService } from './core/provisioner';
 import { RealTailscaleIngressService, MockTailscaleIngressService, type TailscaleIngressService } from './core/tailscale-ingress';
 import { authConfig } from '../config/auth';
 import { getHolaDataDir } from '../config/paths';
 import { resolveOidcConfig } from '../config/oidc';
-import { createRealDiagnosticsService, MockDiagnosticsService, type DiagnosticsService } from './core/diagnostics';
+import { createRealDiagnosticsService, MockDiagnosticsService, type DiagnosticsService, type RealDiagnosticsSources } from './core/diagnostics';
 import { rootRedirectHost } from './core/routing';
 
 /**
@@ -212,7 +215,7 @@ export function createServices(env: ServiceEnvironment): Services {
       deployments,
       mcp,
       mcpRuntime,
-      diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }),
+      diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }, mcpDiagnosticsSource({ mcpRuntime, mcp, deployments })),
     };
   }
 
@@ -309,17 +312,27 @@ export function createServices(env: ServiceEnvironment): Services {
     deployments,
     mcp,
     mcpRuntime,
-    diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }),
+    diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }, mcpDiagnosticsSource({ mcpRuntime, mcp, deployments })),
   };
 }
 
-function realDiagnostics(s: Pick<Services, 'systemMonitoring' | 'catalog' | 'jobs' | 'deployments' | 'routing'>): DiagnosticsService {
+function mcpDiagnosticsSource(s: Pick<Services, 'mcpRuntime' | 'mcp' | 'deployments'>): NonNullable<RealDiagnosticsSources['mcp']> {
+  return async () => {
+    const status = await readMcpStatus(s, process.env, new Date());
+    if (!status.hostGate.enabled) return { status, adapter: 'read' as const };
+    const page = await readDecisionPage(s.mcpRuntime.deps.docker, resolveMcpAuthContainer(), { limit: 1 });
+    return { status, adapter: page.adapter === 'absent' ? 'absent' as const : page.adapter === 'unreadable' ? 'unreadable' as const : 'read' as const };
+  };
+}
+
+function realDiagnostics(s: Pick<Services, 'systemMonitoring' | 'catalog' | 'jobs' | 'deployments' | 'routing'>, mcp: RealDiagnosticsSources['mcp']): DiagnosticsService {
   return createRealDiagnosticsService(
     {
       systemMonitoring: s.systemMonitoring,
       catalog: s.catalog,
       jobs: s.jobs,
       deployments: s.deployments,
+      mcp,
       routedHosts: async () => Object.values(await s.routing.getRoutingMap()).map(r => ({ deploymentId: r.deploymentId, host: r.host })),
     },
     {
