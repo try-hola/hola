@@ -227,3 +227,45 @@ the Authentik group membership and the user's MCP access tokens (FR-057).
 
 **Barrier** (per profile): `clear → barred(g)` before a narrowing write of generation `g` →
 `clear` when a generation ≥ `g` is confirmed; boot bars every profile until the first confirmation.
+
+## Slice 05
+
+*(Added 2026-12-18, slice 05 design; PROPOSED, not implemented.)* Design:
+[plan.md § Slice 05 detailed design](./plan.md#slice-05-detailed-design-mcp-gateway-05). Wire types:
+[contracts/mcp-control-api.md](./contracts/mcp-control-api.md). Every file is `0600`, written through
+`McpFileStore.writePrivateFile` (temp + rename), parsed exhaustively (unknown keys refused), and
+travels in `hola-data` backups.
+
+### 16. Operator switch — `config/mcp/provider.json`
+
+`{ version: 1, enabled: boolean, exposure?: 'private' | 'public', publicAcknowledgedAt?,
+publicAcknowledgedBy?, changedAt, changedBy?, reason: 'operator' | 'restore' }`. Absent: the host
+gate decides alone. Unreadable: effective off (`operator-switch-unreadable`), never on. Effective
+on = `HOLA_MCP_ENABLED` is `true` (read at boot) AND `enabled !== false`. `exposure` absent: the
+environment seed `HOLA_MCP_EXPOSURE`, else `private`.
+
+### 17. Tool observations — `config/mcp/tool-observations.json`
+
+`{ version: 1, targets: { [targetId]: { names: string[] (upstream names, sorted, ≤ 2,000),
+observedAt, profile?, generation } }, reviews: { [profile]: { [targetId]: { names: string[],
+acknowledgedAt, acknowledgedBy? } } } }`. Written only by an operator listing and by the
+acknowledgement of an all-tools grant; never a credential. A retired target id's entry is dropped
+when the ledger retires it.
+
+### 18. Audit log — `config/mcp/audit.jsonl`
+
+One `McpAuditEvent` per line, newest last, at most 2,000 lines (the oldest dropped on rewrite);
+closed fields only. The adapter-decision view is not stored: it is read from the adapter container's
+log on request.
+
+### State transitions (slice 05)
+
+**Operator switch**: `absent → on | off` (operator) · `on ⇄ off` (operator) · `* → off (restore)`
+(the access quarantine). Disable: write → bar all → withhold route → stop the loop → reconcile
+detaches. Enable: write → boot order → bars lowered after a confirmed apply.
+
+**Exposure**: `private → public` only with an acknowledgement, Authentik mode and
+`HOLA_MCP_DOMAIN` set; `public → private` always.
+
+**Target observation**: `not-observed → listed (generation g)`; a later generation makes it
+`stale` until listed again (status reads `listed: false`).

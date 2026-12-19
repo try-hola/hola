@@ -360,6 +360,88 @@ Auto-accepted by the same design pass. Inputs: the MCP Gateway 04 brief, owner d
   suite must show each refused with zero upstream contact before anything claims it (DENY-METHODS,
   NOT RUN). Applied: FR-020, FR-049, FR-058.
 
+### Session 2026-12-18 (slice 05)
+
+Auto-accepted by the slice 05 design pass: the owner was unavailable, so each answer below is the
+recommended option, except the first, which the owner decided. Inputs: the MCP Gateway 05 brief,
+#749 (inputs from slices 03 and 04), #750 items 6 and 7, #751, #744. Design detail:
+[plan.md § Slice 05 detailed design](./plan.md#slice-05-detailed-design-mcp-gateway-05); contracts:
+[mcp-control-api.md](./contracts/mcp-control-api.md), [mcp-cli.md](./contracts/mcp-cli.md).
+
+- Q (Owner Decisions Pending 7, **decided by the owner 2026-12-18**, relayed by the coordinator):
+  when an operator grants a connection profile a target, what does the UI pre-select? → A: **An
+  exact tool list.** The UI pre-selects nothing and offers the tools an operator-requested listing
+  (next answers, Q3) returned, or names typed by hand and checked against the tool-name grammar;
+  the grant holds exactly the ticked names. All-tools is a separate, explicit choice behind a risk
+  notice that says the target's future tools become callable without another consent; the API
+  refuses it without `acknowledgedAt` (`MCP_ALL_TOOLS_UNACKNOWLEDGED`), the CLI without
+  `--all-tools --accept-all-tools-risk`. A tool an app adds never joins an exact grant, and no
+  surface turns an exact grant into all-tools or adds a target to a profile by itself. Applied:
+  FR-049, § Control-Plane API and Operator Visibility.
+- Q1: who switches the MCP provider on and off and chooses its exposure: the host's `.env`, or the
+  operator surfaces? → A: **Two keys. The host gate installs; the operator switch enables.**
+  `HOLA_MCP_ENABLED=true` with the Compose profile `mcp` stays the host-level install gate: it
+  decides whether the gateway and adapter containers exist, and only a host step changes it. A
+  persisted operator switch, `config/mcp/provider.json` (`enabled`, `exposure`, who and when), is
+  changed through the API, SDK, CLI and web with one meaning. MCP is on only when the host gate is
+  on and the operator switch is not off; with no file the host gate decides alone, so slices 03 and
+  04 behave as before. Enabling while the host gate is off is `409 MCP_NOT_INSTALLED`, naming the
+  host step. Disabling fails closed at once: the switch is written first, every profile is barred
+  (the adapter answers 503), the route is withheld (`provider-disabled`), the next reconcile
+  detaches every MCP attachment and the gateway loop idles; enabling runs the boot order again.
+  Exposure: the persisted value wins over `HOLA_MCP_EXPOSURE`, which only seeds it; `public` needs
+  an explicit acknowledgement on every surface and is refused under `HOLA_AUTH_MODE=none`; the host
+  name stays `HOLA_MCP_DOMAIN`, because DNS and TLS are host concerns. A restore sets the switch to
+  off (reason `restore`), in the same quarantine that revokes tokens and drops bindings. Applied:
+  FR-058, FR-034, FR-035, FR-014 (restore amendment), § Control-Plane API and Operator Visibility.
+- Q2: who may read and change what? → A: **Status is readable by any signed-in control-plane
+  principal; everything else is admin-only, reads included; no new capability.** `GET
+  /api/mcp/status` and `GET /api/mcp/targets` need only authentication (§ Authorization) and carry
+  states, counts and sanitized reasons, never a tool name, username or token name. Profiles,
+  grants, tokens, tool listings, the audit view and client setup need `manage:grants`; OAuth
+  bindings need `manage:users`; the provider switch, exposure and reconcile need `manage:system`;
+  per-deployment enablement and consent stay on the grant routes (`manage:grants`). An MCP
+  data-plane credential (a `hola_mcp_` token or an access token of the MCP provider) presented to
+  any control route is refused `401`. A cookie-authenticated mutation passes the existing origin
+  guard (spec 012 F04); no CSRF token is added. Every admin-only read is in the non-admin
+  authorization sweep. Applied: FR-025, FR-035, FR-036, § Authorization.
+- Q3: how does an operator-requested tool listing work (Pending 10, answer (c))? → A: **The
+  operator presents an MCP credential they hold, once; the server lists through the gateway with
+  it.** `POST /api/mcp/tool-listings` takes a Hola MCP token or an MCP-provider access token in the
+  request body (a password field in the web, `--token-file` or standard input in the CLI), never in
+  a URL or a flag value. The server holds it in memory for one bounded `initialize` and paginated
+  `tools/list` against the gateway on the platform network (10 s, at most 20 pages, 2,000 tools,
+  4 MiB), never stores or logs it, and answers `cache-control: no-store`. The result (tool names
+  per target, split on the target prefix, the profile that saw them, the gateway generation) is
+  kept in `config/mcp/tool-observations.json` and feeds the 64-character warning (FR-055, SC-002),
+  the all-tools new-tool review, per-target `listed`/`not-listed` health beyond "configured"
+  (FR-034) and the exact-tool picker. Coverage is what that credential's profile sees; status names
+  every active target no listing has covered. To see a target's tools before granting them, an
+  operator lists with a profile of their own that already holds the target (all-tools with its
+  notice, or names typed by hand). Applied: FR-055, SC-002, FR-034, FR-049.
+- Q4: are group-level OAuth bindings part of slice 05 (#749 item 5)? → A: **No. Per-user bindings
+  only; the gap is filed as an issue.** *(Confirmed by the owner 2026-12-18: per-user only for now.)* A group binding needs Hola to
+  follow Authentik group membership and project one entry per member, or the adapter to trust a
+  groups claim or introspection field; the second changes the AGREED adapter contract, where the
+  profile comes from the store and never from a token claim. Slice 05 ships the per-user binding
+  surfaces (`manage:users`). Applied: § Future Work.
+- Q5: which MCP client configurations do the surfaces offer to copy, and how are they labelled?
+  → A: **Only configurations a harness in this repository runs, labelled with what proved them; no
+  named client is labelled supported before slice 07.** Copy is offered for the generic
+  Streamable HTTP form with a Hola token (`Authorization: Bearer` or `X-API-Key`) and the
+  TypeScript SDK harness form, each with the placeholder `<HOLA_MCP_TOKEN>`, never a token. The
+  OAuth section shows the endpoint, the issuer, the public client id and the two exact callback
+  URIs, labelled harness-proven (PKCE with the TypeScript SDK harness). Named clients are listed
+  as NOT RUN until slice 07 qualifies each one. Hola never edits a client's configuration.
+  Applied: § Control-Plane API and Operator Visibility (UI/CLI scope), FR-042.
+- Q (owner, 2026-12-18): should an operator be able to bind a whole Authentik group to a
+  connection profile in slice 05? → A: **Per-user only for now.** Group bindings are a follow-up
+  issue. Confirms Q4.
+- Q (owner, 2026-12-18): when an operator picks all-tools for a target, do tools the app adds
+  later become callable? → A: **Yes, with review.** All-tools keeps FR-049's meaning (current and
+  future tools); the all-tools review lists new tools for the operator. "New tools never join a
+  grant automatically" governs the exact-list default. No render contract change.
+
 ## Fixed Decisions for Planning
 
 The implementation plan MUST treat these decisions as settled unless implementation research
@@ -1298,6 +1380,15 @@ behaviors. Exact route grouping may follow existing conventions.
   `/api/contracts` rollup, which enumerates `CONTRACTS` so `mcp@1` appears automatically.)*
 - Provide a manual reconcile/refresh action for administrators only. It recomputes desired state;
   it does not create arbitrary targets.
+- *(Added 2026-12-18, slice 05 Q1–Q3.)* Read and change the operator switch and exposure
+  (`manage:system`); the status names the host gate, the operator switch, the effective state, the
+  exposure and its source, the route state and reason, the desired and applied generations, the
+  auth modes on offer, pending consents and per-target tool counts with the 64-character warning
+  and the targets no listing has covered. Route table:
+  [contracts/mcp-control-api.md](./contracts/mcp-control-api.md).
+- *(Added 2026-12-18, slice 05.)* A change to a setting an endpoint's `params` binds re-resolves
+  that endpoint; an invalid value is refused before anything is written, and a changed path is a
+  widening that waits for re-consent (FR-048), named in the response.
 
 ### MCP access tokens
 
@@ -1309,6 +1400,11 @@ behaviors. Exact route grouping may follow existing conventions.
 - List redacted token metadata.
 - Revoke/delete a token idempotently.
 - Never provide a "show token again" endpoint.
+- *(Added 2026-12-18, slice 05.)* Rotate a token (a new one-time value; the old token is revoked in
+  the same write). Bind and unbind an OAuth user to a profile. Request a tool listing with an MCP
+  credential the operator holds (Q3). Read a bounded audit view of control-plane MCP changes and
+  of the adapter's recent decisions. Copy client setup for harness-tested configurations only
+  (Q5).
 
 ### Authorization
 
@@ -1316,6 +1412,9 @@ behaviors. Exact route grouping may follow existing conventions.
 - Reconcile and token mutations require administrator/manage capability.
 - MCP data-plane credentials do not grant control-plane API access.
 - Control-plane credentials do not automatically grant MCP data-plane access.
+- *(Added 2026-12-18, slice 05 Q2.)* Status reads: any signed-in principal. Profiles, grants,
+  tokens, listings, audit, client setup: `manage:grants`. OAuth bindings: `manage:users`. Provider
+  switch, exposure, reconcile: `manage:system`. A data-plane credential on a control route: `401`.
 
 ### UI/CLI scope
 
@@ -1324,6 +1423,11 @@ behaviors. Exact route grouping may follow existing conventions.
   aggregate URL.
 - Token management must be available through at least one supported operator surface (API plus
   web or CLI). The implementation plan must name that surface and include safe one-time display.
+  - **Amended 2026-12-18 (slice 05):** all four surfaces (API, SDK, CLI `hola mcp …`, and a web
+    Settings → MCP page with a deployment MCP section and an install/upgrade consent step) carry
+    the same operations with one persisted meaning; that page is not a dedicated console. The
+    one-time value is shown once with a copy control and is never retrievable again; the CLI
+    prints it once on standard output, or writes it to a new `0600` file with `--token-file`.
 
 ## Functional Requirements *(mandatory)*
 
@@ -1516,18 +1620,34 @@ behaviors. Exact route grouping may follow existing conventions.
 
 - **FR-034**: System and deployment status APIs MUST expose redacted gateway/target health and
   sanitized errors.
+  - **Amended 2026-12-18 (slice 05):** `GET /api/mcp/status` and `GET /api/mcp/targets`, the
+    deployment detail's `contracts.mcp`, and a `mcp` diagnostics area. A healthy app with a degraded
+    MCP target reads as such: app health and target state are separate fields. Target health
+    beyond "configured" is `listed`/`not-listed` from the last operator listing (Q3), never
+    inferred.
 - **FR-035**: The system MUST expose an administrator-only reconcile action that recomputes desired
   state from deployments.
+  - **Amended 2026-12-18 (slice 05):** `POST /api/mcp/reconcile` (`manage:system`) requests a pass
+    (`reason: 'operator'`) and returns the generation it will apply; it never adds a target.
 - **FR-036**: Operators MUST be able to create, list metadata for, and revoke MCP access tokens
   without ever retrieving a stored raw token.
   - **Amended 2026-12-16:** tokens are created against a profile; profiles themselves are
     created/updated/deleted by operators; surfaces are owned by slice 05.
+  - **Amended 2026-12-18 (slice 05):** the surfaces are the routes of
+    [contracts/mcp-control-api.md](./contracts/mcp-control-api.md), the SDK `mcp` group, `hola mcp
+    profile|token|binding` ([contracts/mcp-cli.md](./contracts/mcp-cli.md)) and Settings → MCP;
+    rotation and the 365-day expiry bound are on every surface.
 - **FR-037**: Gateway failure MUST degrade MCP system health without blocking normal Hola API,
   dashboard, Traefik app routes, or app lifecycle completion.
 - **FR-038**: Relevant gateway authentication, reconciliation, target state, and tool-call audit
   events MUST be logged without request arguments/results or secrets by default.
   - **Amended 2026-12-16:** events carry principal (hashed subject or token id), profile id, target
     id and generation id; the adapter logs decisions and reason codes, never a token.
+  - **Amended 2026-12-18 (slice 05):** control-plane MCP events (provider switch, exposure,
+    reconcile, profiles, grants, tokens, bindings, listings, restore quarantine) are appended to a
+    bounded, `0600` audit log (`config/mcp/audit.jsonl`, newest 2,000); the audit view also reads the
+    adapter's recent decision lines from its container log, re-redacted. Neither holds a token, a
+    verifier, a clear `sub`, a request argument or a result.
 
 ### Quality
 
@@ -1601,6 +1721,9 @@ behaviors. Exact route grouping may follow existing conventions.
   profile grants specific `(deploymentId, endpointId)` pairs, optionally narrowed to exact tool
   names; an all-tools grant is explicit and discloses that new tools appear automatically. Every
   credential resolves to exactly one profile; a principal with no profile sees nothing.
+  - **Amended 2026-12-18 (slice 05, owner decision on Pending 7):** the operator surfaces default
+    to an exact tool list and pre-select nothing; all-tools is a separate acknowledged choice; a
+    new tool never joins an exact grant, and no target is added to a profile by itself.
   Enforcement happens at discovery (filtered lists, target conditions evaluated before any
   upstream contact) and at invocation (guessed or stale names denied, upstream never contacted).
   - **Amended 2026-12-17 (slice 04 design):** a grant is pinned to the target id it was made for (a re-minted id leaves it
@@ -1676,6 +1799,9 @@ behaviors. Exact route grouping may follow existing conventions.
     reissued. The 64-character warning needs the upstream tool names, which Hola cannot observe
     without a listing principal; the decision (Pending 10, 2026-12-17) is an operator-requested listing with the operator's own profile,
     built in slice 05. Until then the warning half of SC-002 is not passed, never reported as passed.
+  - **Amended 2026-12-18 (slice 05 Q3):** the warning is computed from the last listing that
+    covered the target; a target no listing has covered reads `not-observed`, never "no long
+    names".
 - **FR-056**: Hola MUST provision, and drift-check, one public Authentik OAuth2 provider/application
   per instance for MCP: `per_provider` issuer; strict redirect URIs with a fixed callback port per
   documented client (no regex); 5-minute access tokens; a scope mapping on `hola:mcp` that sets
@@ -1692,6 +1818,10 @@ behaviors. Exact route grouping may follow existing conventions.
   - **Amended 2026-12-17 (slice 03 design):** private = a Traefik `ipAllowList` of loopback, RFC 1918 and IPv6 unique-local
     ranges (`HOLA_MCP_PRIVATE_SOURCES` overrides); public = `HOLA_MCP_EXPOSURE=public`; refused
     under `HOLA_AUTH_MODE=none`. Tailscale exposure is not supported in this feature.
+  - **Amended 2026-12-18 (slice 05 Q1):** "enabled" means the host gate (`HOLA_MCP_ENABLED=true`
+    and the `mcp` Compose profile) and the operator switch (`config/mcp/provider.json`) are both on;
+    the persisted exposure overrides the environment seed and `public` needs an explicit
+    acknowledgement on every surface. Every `HOLA_MCP_*` setting treats an empty value as unset.
 
 #### Added 2026-12-17 (owner decision: name-resolution hardening)
 
@@ -1960,6 +2090,9 @@ outage, negative reach on Hola's real reconciler) are owned by the slices in
     collide-free); 100% of public names ≤ 64 characters or flagged in status.
   - **Amended 2026-12-17 (slice 03 design):** the naming half is slice 03's; the warning half is slice 05 (owner decision 2026-12-17)
     (operator-requested listing, operator's own profile).
+  - **Amended 2026-12-18 (slice 05 Q3):** "flagged in status" is measured over the targets a
+    listing covered; uncovered targets are reported `not-observed`, so 100% is claimed only when
+    every active target has been listed.
 - **SC-003**: A successfully installed active MCP app appears in new-session `tools/list` within
   10 seconds of reconciliation; a removed app disappears and becomes non-callable within 10 seconds.
   - **Amended 2026-12-16:** "new-session `tools/list`" → "the next discovery request" (stateless); the
@@ -2099,6 +2232,14 @@ planned, not covered; a requirement moves into a coverage table like the one abo
 named test exists and passes. Real-gateway rows (SC-012 (c), the SC-018 gateway-call half,
 SC-013, SC-014, DENY-METHODS, the `extauthz.profile` target condition) are Docker-gated and stay
 NOT RUN until run on a daemon with the output recorded.
+
+### Slice 05 planned coverage (added 2026-12-18, design)
+
+Slice 05's requirement → task map is [tasks-slice05.md § Requirement map](./tasks-slice05.md#requirement-map),
+with acceptance rows O1–O14 in [plan.md § Slice 05 acceptance](./plan.md#slice-05-acceptance-o1o14).
+Rows there are planned, not covered. Rows that need a real gateway or a real Authentik
+(O11, O12) are Docker- or Authentik-gated and stay NOT RUN until run with the output recorded;
+named-client rows stay slice 07.
 
 ### Slice 04 coverage (added 2026-12-17)
 
@@ -2296,9 +2437,12 @@ Recorded, not decided. None blocks slice 02 unless stated.
    Whether Hindsight uses one placeholder or one endpoint per bank stays slice 06's call.)*
 6. **Existing public `/mcp` routes of catalog apps** (Hindsight, Omnigraph forward-auth bypasses):
    keep, restrict or remove once the aggregate exists (slice 06).
-7. **Tool-surface default for a target grant**: exact tool allowlist by default vs explicit
-   all-tools with disclosure (FR-049 allows both; the UI default is a slice 05 decision the owner
-   may want to make).
+7. ~~**Tool-surface default for a target grant**~~ *(Decided 2026-12-18 by the owner: an exact
+   tool list by default, pre-selecting only the tools the operator ticks from an operator-requested
+   listing; all-tools is an explicit choice with a risk notice; new tools never join a grant
+   automatically; see Clarifications, Session 2026-12-18 (slice 05).)* ~~exact tool allowlist by
+   default vs explicit all-tools with disclosure (FR-049 allows both; the UI default is a slice 05
+   decision the owner may want to make).~~
 8. **Concurrency bound**: accept `localRateLimit` + `responseIdleTimeout` as the MVP resource bound,
    or require a concurrency cap the gateway lacks (CONC-1) before launch (slice 03/07).
    *(2026-12-17, slice 03 design: slice 03 ships `localRateLimit` + `responseIdleTimeout` as the
@@ -2391,6 +2535,11 @@ Follow-ups recorded (out of scope here): migrate other app secrets out of releas
 - Upstream-originated dynamic list-change propagation without app lifecycle changes.
 - Operator UI for target inspection, client setup instructions, and token management.
   *(2026-12-16: the minimum operator surfaces are slice 05; a dedicated console stays future work.)*
+  *(2026-12-18: designed in slice 05 as Settings → MCP; see plan.md § Slice 05 detailed design.)*
+- *(Added 2026-12-18, slice 05 Q4)* Group-level OAuth bindings (an Authentik group → one profile);
+  per-user bindings only; the owner chose per-user for now on 2026-12-18 and a group design waits for a follow-up issue (plan.md § Slice 05, owner decision 1).
+- *(Added 2026-12-18, slice 05)* An MCP-support field in the catalog index, so the catalog list can
+  badge MCP apps without fetching each version (try-hola/apps; slice 06).
 - Tool search/semantic routing for large installations.
 - *(Added 2026-12-16)* Moving every app secret out of release manifests into owner-only files or an
   encrypted store (owner decision 4 follow-up).
@@ -2400,6 +2549,14 @@ Follow-ups recorded (out of scope here): migrate other app secrets out of releas
 
 ## Planning Handoff Notes
 
+> **Status 2026-12-18 (slice 05 design):** slice 05 is planned in
+> [plan.md § Slice 05 detailed design](./plan.md#slice-05-detailed-design-mcp-gateway-05),
+> [tasks-slice05.md](./tasks-slice05.md) (T500–T602),
+> [contracts/mcp-control-api.md](./contracts/mcp-control-api.md) and
+> [contracts/mcp-cli.md](./contracts/mcp-cli.md); answers in Clarifications, Session 2026-12-18
+> (slice 05). Owner Decisions Pending 7 is decided; 4, 6 and 8 stay open for slices 06 and 07.
+> MCP aggregation stays not shipped until slice 07's verdict.
+>
 > **Status 2026-12-16:** MCP Gateway 01 produced [research.md](./research.md) (PoC report and
 > decisions), [plan.md](./plan.md) (architecture and slices 02–07) and PROPOSED
 > [contracts/](./contracts/README.md). Each slice produces its own `data-model.md`, `quickstart.md`

@@ -190,3 +190,36 @@ bun run --cwd packages/release decision check
 Real MCP clients (owner tests, research.md §7), arm64, a real host and real exposure modes, public
 reachability (slice 07); SC-002's warning half and the all-tools new-tool review (slice 05, owner decision
 2026-12-17); the launch acceptability of the concurrency bound (pending 8).
+
+## Slice 05
+
+*(Added 2026-12-18, slice 05 design. Commands for the implementation PR; none has been run by the
+design pass.)*
+
+### 1. Hermetic (every PR)
+
+```bash
+(cd packages/server && bun test src/__tests__/mcp/ src/__tests__/auth/credential-boundaries.test.ts src/__tests__/auth/mcp-token-not-control-plane.test.ts src/__tests__/system/)
+(cd packages/cli && npx vitest run src/__tests__/mcp- src/__tests__/grants.test.ts src/__tests__/redact.test.ts src/__tests__/doctor.test.ts)
+(cd packages/web && npx vitest run src/__tests__/pages/McpSettings src/__tests__/pages/DeploymentDetail src/__tests__/pages/InstallWizard.mcp)
+```
+
+### 2. Gated
+
+```bash
+# Docker: the tool listing through the real gateway and adapter (O11)
+cd packages/server && bun test ./src/__tests__/integration/mcp-operator.it.ts
+# Authentik: binding through the API, then OAuth access and unbinding (O12), with the mcp-oauth.it.ts gate
+cd packages/server && bun test ./src/__tests__/integration/mcp-oauth.it.ts
+```
+
+Rows not run are recorded NOT RUN with the cause.
+
+### 3. Repository gates
+
+As slices 03 and 04, plus `bun run --cwd packages/release docs check` after the docs set lands.
+
+### What slice 05 does not prove
+
+Named MCP clients, a real host, public reachability and the launch verdict (slice 07); the
+pilot apps' identities (slice 06); group-level OAuth bindings (OPEN for the owner).

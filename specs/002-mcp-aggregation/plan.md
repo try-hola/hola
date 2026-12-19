@@ -220,6 +220,13 @@ both pass (owner brief, MCP-04 row).
   `docs/quickstart.md:91`, `docs/architecture-diagram.md:78`, `README.md:98-99`,
   `docs/launch/CLAIMS.md`, `packages/release/src/docs/check.ts:257-262,334-335`.
 - **Exit gates**: M08; FR-029, FR-034–036, FR-058 surfaces.
+- *(2026-12-18, design pass.)* Detailed design: [§ Slice 05 detailed design](#slice-05-detailed-design-mcp-gateway-05);
+  tasks: [tasks-slice05.md](./tasks-slice05.md); contracts: [mcp-control-api.md](./contracts/mcp-control-api.md),
+  [mcp-cli.md](./contracts/mcp-cli.md). Pending 7 decided by the owner (exact tool list by
+  default). Gates: M08 and M10's slice 05 half; FR-014 (restore surface), FR-025, FR-029,
+  FR-034–036, FR-038, FR-049 (surfaces), FR-055 and SC-002 (warning half), FR-058, SC-010
+  (surfaces). The file anchors above were re-verified at `3f7d982`; the slice section names the
+  current ones.
 
 ### Slice 06 — Catalog pilot (try-hola/apps)
 
@@ -344,9 +351,9 @@ first.)*
 | M05 OAuth real client PKCE + resource binding, named scoped token, revocation/expiry ≤ 10 s, deny guessed tool before upstream, no leaks | FR-020–027, FR-049, FR-050, FR-056, FR-057, SC-004, SC-009, SC-010, SC-013 | 04 | Harness PASS (E2E1/2, RV3/4, AUTHZ-1, GW6); real client NOT RUN. *(2026-12-17: plus combined PoC TOK-*, JWT-OK, OUT-* — `Bearer hola_mcp_…`, Authentik outage)* |
 | M06 Least-privilege upstream identities or disclosed exceptions; bank/graph isolation; rotation; no passthrough; redacted audit | FR-027–031, FR-038, FR-053 | 04 + 06 | PoC (UPAUTH-1/2b, SECRET-1); pilot identities open (pending 4) |
 | M07 Lifecycle incl. reload failure and stale clients; removal fail closed; healthy targets continue | FR-012–019, FR-047, FR-052, SC-003, SC-006, SC-007, SC-015, SC-017 | 03 | PoC (RELOAD-1/2, SESS-*, ERA-*, FAIL-1) |
-| M08 UI/CLI/SDK/API parity, safe defaults, catalog support/status, diagnostics, backup/restore/revocation semantics | FR-034–036, FR-058 | 05 | Not started |
+| M08 UI/CLI/SDK/API parity, safe defaults, catalog support/status, diagnostics, backup/restore/revocation semantics | FR-034–036, FR-058 | 05 | Not started. *(2026-12-18: designed, [§ Slice 05](#slice-05-detailed-design-mcp-gateway-05), rows O1–O13)* |
 | M09 VM qualification incl. client interoperability, malicious input/SSRF/headers/Origin, resource bounds, failure injection, exposure modes | FR-042, SC-011 | 07 | Not started |
-| M10 Docs, security model, launch claims accurate; owner decision; no publication until authorized | FR-043, docs claims | 05 + 07 | ADR amendments proposed in this change; claims unchanged ("not shipped") |
+| M10 Docs, security model, launch claims accurate; owner decision; no publication until authorized | FR-043, docs claims | 05 + 07 | ADR amendments proposed in this change; claims unchanged ("not shipped"). *(2026-12-18: slice 05 half designed, docs set and O14; the verdict stays 07)* |
 
 ## Planning-handoff checklist (spec § Planning Handoff Notes)
 
@@ -357,7 +364,7 @@ first.)*
 | Constitution Check | above |
 | Separate hola work from try-hola/apps work | slice 06 |
 | Exact agentgateway version/digest; Authentik compatibility | research.md §1, Decisions 5 and 9 |
-| Client compatibility matrix and pre-registration workflow | research.md §6–§7; operator workflow is slice 05 |
+| Client compatibility matrix and pre-registration workflow | research.md §6–§7; operator workflow is slice 05 (*2026-12-18:* `GET /api/mcp/client-setup`, `docs/mcp-clients.md`, plan.md § Slice 05 D05-15, Q5) |
 | MCP-token verifier integration without raw tokens in gateway config | Decision 1 (adapter); FR-050, FR-053 |
 | Map every requirement and SC to tasks and tests | spec § Requirement Traceability; each slice's tasks |
 | Call out spec amendments | spec § Clarifications |
@@ -379,11 +386,14 @@ specs/002-mcp-aggregation/
 │   ├── gateway-config.md         # AGREED 2026-12-17 (slices 03/04)
 │   ├── adapter-store.md          # new 2026-12-17, AGREED
 │   ├── mcp-access-service.md     # new 2026-12-17, AGREED
+│   ├── mcp-control-api.md        # new 2026-12-18, PROPOSED (slice 05)
+│   ├── mcp-cli.md                # new 2026-12-18, PROPOSED (slice 05)
 │   └── attachment-row.md
 ├── data-model.md, quickstart.md  # slice 02, extended 2026-12-17 for slices 03/04
 ├── tasks.md                      # slice 02
 ├── tasks-slice03.md              # 2026-12-17: shared foundation (T100–T117) + slice 03
 ├── tasks-slice04.md              # 2026-12-17: slice 04 + joint acceptance (T300–T312)
+├── tasks-slice05.md              # 2026-12-18: slice 05 (T500+), acceptance O1–O14
 ├── checklists/requirements.md
 └── poc/                          # PoC harnesses and evidence (gateway/, auth/)
 ```
@@ -759,7 +769,7 @@ the VM run and release verdict (07). Tailscale exposure of the MCP route: not su
 |---|---|
 | New dependencies | none (YAML via the existing `yaml` package; unix-socket HTTP via Bun `fetch({ unix })`) |
 | New image | `ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695`, pin file `packages/server/platform-images/agentgateway/Dockerfile` |
-| Storage | `config/mcp/gateway-state.json` (`0600`: desired/applied generation, applied hash, last error; 2026-12-18, #745: `stoppedForSafety` while the gateway is stopped for safety), `config/mcp/target-ledger.json` (`0600`: current and retired target ids); runtime files per contract |
+| Storage | `config/mcp/gateway-state.json` (`0600`: desired/applied generation, applied hash; 2026-12-18, #745: `stoppedForSafety` while the gateway is stopped for safety; *corrected 2026-12-18, #751: the last error is held in memory only, not in this file*), `config/mcp/target-ledger.json` (`0600`: current and retired target ids); runtime files per contract |
 | Settings | `HOLA_MCP_DOMAIN`, `HOLA_MCP_EXPOSURE` (`private` default \| `public`), `HOLA_MCP_PRIVATE_SOURCES`, `HOLA_MCP_RATE_LIMIT_PER_MINUTE` (600; 1–6000), `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS` (120; 10–3600); existing `HOLA_MCP_ENABLED`, `HOLA_MCP_GATEWAY_CONTAINER` |
 | Testing | hermetic under `packages/server/src/__tests__/mcp/`, `deployments/`, `routing/`; Docker-gated `integration/mcp-gateway.it.ts` (real agentgateway, fixture ext_authz and fixture upstreams from `__tests__/fixtures/mcp/`, real reconciler) |
 | Constraints | localized hunks per § File ownership; FR-037: no gateway state ever blocks `/readyz`, an app lifecycle job or an app route |
@@ -872,7 +882,9 @@ the VM run and release verdict (07). Tailscale exposure of the MCP route: not su
   `active`/`degraded` derive from it; nothing reads it on `/readyz`.
 - **D03-13 Failure isolation.** `failOpen` (FAILC-1); a missing gateway container is reported
   (`gateway-absent`) and the `mcp` row is skipped without an error line per pass; app attachments,
-  routes and jobs are unaffected (SC-012 f, FR-037).
+  routes and jobs are unaffected (SC-012 f, FR-037). *(2026-12-18, #751: as built, the unconfirmed
+  apply path reports a missing container as `apply-unconfirmed`; slice 05 (D05-18) makes it
+  `gateway-absent` as written here.)*
 - **D03-14 Tailscale.** Not supported for the MCP route: no platform-service tailnet path is
   qualified (prompt 03). Status says so if `HOLA_MCP_EXPOSURE` names anything else.
 - **D03-15 Tool-name warning.** Pure `longToolNames(targetId, names)` and the status field ship;
@@ -1166,3 +1178,405 @@ before slice 07's verdict.
 | J10 | adapter stopped → 503 for all; restarted → served (FL1, OUT-C2 shape) | FR-050 |
 | J11 | delete generated state and restart Hola → identical config, ids and projection; tokens still valid, bars lifted after confirm | SC-007 |
 | J12 | synthetic secrets absent from logs, config, exports, status | SC-005, FR-029 |
+
+---
+
+## Slice 05 detailed design (MCP Gateway 05)
+
+**Branch**: `002-mcp-slice05` (design); implementation branch cut from `main` | **Date**:
+2026-12-18 | **Gates**: M08, M10 (slice 05 half) | **Tasks**: [tasks-slice05.md](./tasks-slice05.md) |
+**Artifacts**: [contracts/mcp-control-api.md](./contracts/mcp-control-api.md),
+[contracts/mcp-cli.md](./contracts/mcp-cli.md) (both PROPOSED, slice 05 owns them),
+[contracts/mcp-access-service.md](./contracts/mcp-access-service.md) (AGREED; its proposed route
+table is replaced, not widened, by `mcp-control-api.md`), [data-model.md § Slice 05](./data-model.md#slice-05),
+[quickstart.md § Slice 05](./quickstart.md#slice-05). Anchors verified at `3f7d982`.
+
+Spec answers taken: spec § Clarifications, Session 2026-12-18 (slice 05), Q1–Q5 and the owner's
+decision on Pending 7. Inputs folded in: #749 items 1–6, #750 items 6 and 7 (documented, not
+fixed), #751 item 4 and its comment, #744 (documented as a known case).
+
+### Scope
+
+**In**: the HTTP control API for MCP (status, targets, provider switch and exposure, reconcile,
+profiles and grants, OAuth bindings, tokens with one-time reveal and rotation, tool listings, the
+audit view, client setup) with its capability rows, OpenAPI entries and the non-admin sweep; the SDK
+`mcp` group; the `hola mcp …` CLI tree and the `hola grants` fix for `mcp:` ids; the web Settings
+→ MCP page, the deployment MCP section, the install and upgrade consent step and the catalog's MCP
+support line; the operator switch; the operator-requested tool listing and what it feeds (the
+64-character warning, the all-tools new-tool review, `listed`/`not-listed` target health); the
+persisted audit log and the adapter-decision view; the `mcp` diagnostics area, the support bundle
+section and the `mcp-token` redaction rule; re-resolving `params` on a settings change; an
+`mcp_update` event; blank-means-unset tests for every `HOLA_MCP_*` reader; the docs set; the two
+#751 status fixes.
+
+**Out**: real MCP clients, a real host, public reachability and the launch verdict (07); bundle
+identities, the pilot apps and the catalog-index MCP field (06, try-hola/apps); group-level OAuth
+bindings (per-user only; owner decision 1, below); Tailscale exposure of the MCP route (not supported); a generalized MCP
+admin tool exposed through MCP itself (never: the control plane is not reachable through the data
+plane); changing any doc or claim to say MCP aggregation is shipped.
+
+### Technical context (slice 05 deltas)
+
+| Item | Value |
+|---|---|
+| New dependencies | none (the listing client is a bounded `fetch` with JSON-RPC by hand) |
+| Storage | `config/mcp/provider.json`, `config/mcp/tool-observations.json`, `config/mcp/audit.jsonl`, all `0600` through `McpFileStore.writePrivateFile` (temp + rename); restored with `hola-data`, see D05-3 |
+| Server | `/api/mcp/*` routes in `server.ts` beside the grant routes (`server.ts:1801-1831`); capability rows in `getRequiredCapability` (`middleware/auth.ts:215-315`); `McpAccessError` already carries `status`/`code` and is mapped by `mapErrorToResponse` (`middleware/error-mapping.ts:248`) |
+| New services | `McpProviderSwitch` (Real/Mock), `McpToolListing` (Real/Mock), `McpAuditLog` (Real/Mock), all built inside `McpRuntime` and registered through it (Principle IV) |
+| Shared | types in `packages/shared/src/index.ts` after the MCP block (`:414-580`); `API.mcp` constants (`:12`); `API_ENDPOINTS` (`docs/api-explorer.ts:156`); `DiagnosticArea` gains `mcp` (`diagnostics.ts:9`); `redact.ts` gains `mcp-token` (beside `vendor-token`, `:140`) |
+| SDK | `HolaSdk.mcp` (`packages/sdk/src/index.ts`) |
+| CLI | `hola mcp …` in `packages/cli/src/index.ts`, modules under `packages/cli/src/commands/mcp/` |
+| Web | `/settings/mcp` (route beside `/settings/sessions`, `App.tsx:48-49`), Settings card (`Settings.tsx:1094` pattern), `DeploymentDetail.tsx` MCP section (beside `GrantsPanel`, `:1217`), `InstallWizard.tsx` consent block (beside provider grants, `:1506-1546`) |
+| Testing | hermetic `bun test` (server, shared, sdk, cli), vitest (web); Docker-gated `mcp-operator.it.ts` for the listing through the real gateway (O11); the Authentik-gated binding row (O12) reuses the `mcp-oauth.it.ts` gate |
+
+### Constitution Check (slice 05, before and after design)
+
+| Principle | Before | After design | Notes |
+|---|---|---|---|
+| I. Traefik default ingress | Pass | Pass | No new route or port; the listing calls the gateway on the platform network, not through a new ingress; exposure stays the file-provider core route |
+| II. Remote catalog | Pass | Pass | MCP support is read from the bundle manifest (version detail), never from a local list; the catalog-index field is try-hola/apps work (06) |
+| III. Async lifecycle | Pass | Pass | Reconcile and the switch write state and request a gateway pass; detaching is the reconciler's; no Docker call in a request handler except the bounded listing and the bounded log read |
+| IV. Real/Mock | Pass | Pass | `McpProviderSwitch`, `McpToolListing`, `McpAuditLog` each Real/Mock; routes tested against Mocks |
+| V. Generic primitives | Pass | Pass | No per-app branch: targets are deployment + endpoint rows from the `mcp@1` declaration |
+| VI. Auth default-on, platform-agnostic | Pass | Pass | Every route authenticated; admin-only reads named; data-plane credentials refused; OAuth surfaces read `ProvisionerService` results only; `none` mode offers Hola tokens only |
+| VII. Quality gates | Pass | Pass | Gated suites separate; full CI before merge |
+
+### Decisions
+
+- **D05-1 Operator switch (Q1).** `McpProviderSwitch` reads `config/mcp/provider.json`
+  (`{ version: 1, enabled, exposure?, publicAcknowledgedAt?, publicAcknowledgedBy?, changedAt,
+  changedBy?, reason: 'operator' | 'restore' }`; unknown keys refused, unreadable → effective
+  off with `operator-switch-unreadable`, never on). `effective() = hostGate && file?.enabled !==
+  false`. Every reader of "is MCP on" goes through it: `RealMcpAggregationService.conditions()`
+  (`mcp-aggregation.ts:157-164`), `buildGatewayParts` (`mcp/runtime-gateway.ts:24`) and the runtime
+  boot (`mcp/runtime.ts:94`). The host gate stays `resolveMcpProvider(HOLA_MCP_ENABLED)` read at
+  boot, because the containers exist only under the `mcp` profile. · Keeps one meaning across
+  four surfaces without editing `.env` from the server. · Env only (rejected: the web and API could
+  not enable or disable, contrary to M08); a server-side `.env` writer (rejected: the server would
+  edit host files and restart itself).
+- **D05-2 Disable and enable order.** Disable: write the file → `adapterStore.barAll(next)` (503
+  for every credential, reload-independent) → `setRoute({ state: 'withheld', reason:
+  'provider-disabled' })` → `gateway.stop()` → request a reconcile, which detaches every `mcp`
+  row because participation is `denied: provider-disabled`. Enable: write the file → the boot
+  order (`load()` → `beginBoot()` → `access.start()` → `gateway.start()`), which lowers the bars
+  only after a confirmed apply. `RealMcpGatewayService.start()` after `stop()` must resume the
+  loop (a test, since today `stop()` is used only at shutdown). Enabling while the host gate is
+  off: `409 MCP_NOT_INSTALLED`, action "set `HOLA_MCP_ENABLED=true`, add `mcp` to
+  `COMPOSE_PROFILES` and run `hola update`".
+- **D05-3 Restore.** The access quarantine (`quarantineAfterRestore`) also writes the switch off
+  with `reason: 'restore'`, so a restored host starts with MCP off even when `HOLA_MCP_ENABLED` is
+  set (D02-15's intent). Tool observations are kept (names only; marked from before the restore);
+  the audit log is kept and gains a `restore.quarantine` event.
+- **D05-4 Exposure.** `exposure` in the switch wins over `HOLA_MCP_EXPOSURE` (seed); status
+  reports `source: operator | environment | default`. `public` needs
+  `acknowledgePublicExposure: true` (API), `--accept-public-exposure` (CLI), a typed confirmation
+  (web); refused `409 MCP_PUBLIC_REFUSED` under `HOLA_AUTH_MODE=none` and while
+  `HOLA_MCP_DOMAIN` is unset (`409 MCP_DOMAIN_UNSET`, action names the setting). Going back to
+  `private` needs no acknowledgement. The route rule (`routing.ts`, slice 03's hunk) reads the
+  effective exposure from the switch.
+- **D05-5 Routes (Q2).** [contracts/mcp-control-api.md](./contracts/mcp-control-api.md) is
+  authoritative; summary below. The access routes keep `mcp-access-service.md`'s paths and
+  capabilities ("may rename but not widen"). Admin-only GETs get explicit `getRequiredCapability`
+  rows, because reads default to no capability there.
+- **D05-6 Tool listing (Q3).** `RealMcpToolListing.list(credential)`: refuse a credential that is
+  neither the Hola token grammar nor a JWT shape (`400 VALIDATION_ERROR`, no echo); read the
+  gateway's IP on `hola` (`readPlatformAddress`); POST `initialize` (protocol `2025-11-25`, the
+  newest the stateless aggregate offers every client) then `tools/list` with cursors, the
+  credential as `Authorization: Bearer`; bounds 10 s overall, 20 pages, 2,000 tools, 4 MiB; split
+  each name on the first `_` into a known target id (`target-ledger`) and the upstream name; names
+  with no known prefix are counted, not stored. The profile is resolved for the record from the
+  token id (Hola token) or the bound subject (`sha256(sub)`, the claim read unverified only as a
+  label: the gateway verified the credential). A gateway `401`/`403`/`503` maps to
+  `MCP_LISTING_UNAUTHORIZED` (`422`), `MCP_LISTING_UNAVAILABLE` (`503`) with the adapter's reason code; the
+  credential never reaches a log, an error, an event or the audit log (the event records the
+  profile and counts). · No stored principal (owner decision (c)). · A browser-side listing
+  (rejected: the private route may not be reachable from the browser, and CORS on `/mcp` would be
+  a new surface).
+- **D05-7 Observations and review.** `config/mcp/tool-observations.json`: per target `{ names,
+  observedAt, profile, generation }` (latest listing wins per target); per (profile, target)
+  all-tools review `{ names, acknowledgedAt, acknowledgedBy }`, written when an all-tools grant is
+  (re)acknowledged through `PUT …/grants`. Status: `tools.observed` = `not-observed | partial |
+  complete` over active targets; per target `toolCount`, `longNames` (> 64 characters, FR-055),
+  `listed` (`true` when the last listing at or after the target's current generation saw it);
+  `reviews` = names an all-tools target gained since its acknowledgement. Nothing here changes
+  what is rendered: an exact grant is never widened, and an all-tools grant keeps FR-049's
+  meaning (new tools are callable; the review makes them visible). Owner decision 2 (2026-12-18).
+- **D05-8 Parameter edits.** `RealDeploymentService.updateDeployment` (`deployment.ts:5501`, the
+  config PATCH) re-runs the finalize resolver (`draft.ts:1202`'s `mcpResolution`) for endpoints
+  whose `params` bind a changed key; an invalid value is `400 MCP_PARAM_VALUE_INVALID` before any
+  write; a changed concrete path changes the snapshot, so `sameMcpSnapshot` fails and the endpoint
+  reads `pending-consent` (the gateway withdraws the target on the next pass); the response's
+  `warnings` names each endpoint that needs re-consent. Narrowing never needs consent; there is no
+  widening without it.
+- **D05-9 Consent surfaces.** Per-deployment enable, consent, revoke and disable stay on the grant
+  routes (`POST /api/deployments/:id/grants {mcpConsents}`, `DELETE …/grants/mcp:<id>`, `DELETE
+  …/grants/mcp:*`); the CLI's `grantRequestFor` (`commands/deployments/grants.ts:17`) sends `mcp:`
+  ids as `mcpConsents` (today they go out as `elevatedConsents`, which the server refuses). The
+  install wizard sends `mcpConsents` for the endpoints the operator ticks (none by default); the
+  upgrade dialog lists added or changed endpoints unticked. Consent, profile grants and enabling
+  the provider are three separate acts on every surface (brief: "consent stays separate").
+- **D05-10 Upstream risk disclosure.** A `bearer` endpoint's consent shows "every call through any
+  granted profile uses this app's credential, and Hola cannot narrow what that credential can do".
+  No manifest privilege field is added (pilot least privilege is Pending 4, slice 06).
+- **D05-11 Audit (FR-038).** `McpAuditLog.append(event)`: a bounded ring of the newest 2,000 JSON
+  lines in `config/mcp/audit.jsonl` (`0600`, rewritten through temp + rename under one in-process
+  lock); events from the access service's existing `deps.audit` hook (`mcp/runtime-access.ts`
+  wires it), the switch, exposure, reconcile, listings, gateway apply outcomes (state change only)
+  and MCP grant changes (`grantHistory` stays the record of truth; the audit line points to it).
+  Fields are a closed set (`at, action, by, target, outcome, reason, generation`); free text never
+  enters. The decisions view reads the adapter container's last 500 log lines
+  (`DockerService.getContainerLogs`), keeps only `event: 'decision'` lines and only the whitelisted
+  fields of `mcp-auth/log.ts`, then runs `redactDeep` again. A tool-call view from the gateway's own
+  log is measured, not assumed (T548).
+- **D05-12 Diagnostics and support bundle.** Area `mcp` in `RealDiagnosticsService.run()`
+  (`services/core/diagnostics.ts:177`): `mcp-provider`, `mcp-settings`, `mcp-gateway`, `mcp-adapter`,
+  `mcp-route`, `mcp-oauth`, `mcp-targets`, `mcp-tools`; each non-pass check has an `action`; a
+  degraded target is its own check and never changes an app's health check. With MCP off there is
+  one check, `mcp-provider: off`. The support bundle (`commands/doctor/export.ts`) gains an
+  optional `mcp` section: the authenticated status view (states, counts, reasons; no tool names,
+  token names, usernames or subject hashes), run through `redactDeep` with the new rule;
+  `schemaVersion` stays 1 (an optional field).
+- **D05-13 Redaction rule `mcp-token`.** `hola_mcp_[a-z2-7]{12}_[A-Za-z0-9_-]{43}` and any
+  `hola_mcp_` run → `[REDACTED:mcp-token]`, added to `@hola/shared` `FORMAT_RULES` and to spec 016's
+  rule table (`redaction.md`); it covers the `X-API-Key` header form the `authorization` rule does
+  not.
+- **D05-14 CLI (Q5, contract).** [contracts/mcp-cli.md](./contracts/mcp-cli.md). Spec 016's
+  conventions: exit 0 success, 1 any failure, refusal or decline; `--json` prints one JSON
+  document on stdout; errors and warnings on stderr; a stable `code` in every JSON error. The one
+  deliberate secret output: `token create|rotate` prints the token alone on stdout once (text
+  mode), inside the JSON document (`--json`), or writes it to a new `0600` file
+  (`--token-file <path>`, refused if the file exists) and prints none. Widening needs a named flag,
+  not `--yes`: `--accept-public-exposure`, `--all-tools --accept-all-tools-risk`. Destructive
+  actions (`disable`, `profile delete`, `token revoke`, `binding remove`) need `--yes` without a
+  terminal. A credential is read from `--token-file` or standard input, never from a flag value.
+  Names: `hola mcp profile` means a connection profile; `hola profiles` (Compose profiles) is
+  untouched, and the help text says which is which.
+- **D05-15 Web.** `/settings/mcp`: provider and exposure card, targets table (app, deployment,
+  endpoint, target id, participation, target state, app state shown separately, tools), profiles
+  (grant editor with the exact-tool picker; all-tools behind a risk dialog), tokens (create →
+  one-time reveal with copy, then gone; rotate; revoke; expiry; last used, "updated about every two
+  minutes", #751 item 4), OAuth bindings (`manage:users` only), tool listing (password field,
+  cleared after use), audit (two tabs), client setup. Settings gains a "Platform capabilities"
+  card linking to it; DeploymentDetail gains an MCP section; the install wizard and upgrade
+  dialog gain the consent step; the catalog detail shows "MCP: N endpoints (declared; off until
+  enabled)" from the version's manifest, independent of state. Controls the principal cannot use
+  are hidden; the server refuses them anyway. Status polls on the `mcp_update` event and shows
+  "last checked" time; nothing is shown healthy that status did not say.
+- **D05-16 Events.** SSE `mcp_update` `{ effective, gatewayState, reason?, desiredGeneration,
+  appliedGeneration, at }`, published on a state change only; no names, no counts beyond the
+  generation numbers.
+- **D05-17 Blank means unset (#749 item 3).** One test per reader asserts that `''` and `'  '` give
+  the default: `resolveMcpProvider`, `resolveMcpSettings` (five keys), `resolveMcpGatewayContainer`,
+  `resolveMcpAuthContainer`, `HOLA_MCP_GATEWAY_IMAGE` in `buildGatewayParts`, the access domain
+  (`mcp/access.ts:146`), `provisioner.ts:193`, `reservedCoreHosts` (`routing.ts:170`),
+  `platform-attachments.ts:72,117`. Docs list every key with its default.
+- **D05-18 #751 fixes.** `gateway.ts`'s unconfirmed path reports `gateway-absent` when
+  `containerRunState` is `absent` (today `apply-unconfirmed`); this plan's slice 03 Storage row is
+  corrected (the last error is in memory only).
+
+### API route table (summary; [mcp-control-api.md](./contracts/mcp-control-api.md) is authoritative)
+
+| Method | Path | Capability | Request → response | Errors |
+|---|---|---|---|---|
+| GET | `/api/mcp/status` | authenticated | → `McpStatusResponse` | — |
+| GET | `/api/mcp/targets` | authenticated | → `McpTargetRow[]` | — |
+| PUT | `/api/mcp/provider` | `manage:system` | `McpProviderUpdate` → `McpStatusResponse` | `MCP_NOT_INSTALLED` 409, `MCP_LEGACY_ISOLATION` 409, `MCP_PUBLIC_UNACKNOWLEDGED` 400, `MCP_PUBLIC_REFUSED` 409, `MCP_DOMAIN_UNSET` 409, `MCP_OPERATOR_SWITCH_UNAVAILABLE` 503, `VALIDATION_ERROR` 400 |
+| POST | `/api/mcp/reconcile` | `manage:system` | → 202 `{ requestedAt, desiredGeneration }` | `MCP_DISABLED` 409 |
+| GET | `/api/mcp/profiles` | `manage:grants` | → `McpProfile[]` | `MCP_ACCESS_STORE_UNAVAILABLE` 503 |
+| POST | `/api/mcp/profiles` | `manage:grants` | `{ id, name }` → 201 `McpProfile` | `MCP_PROFILE_EXISTS` 409, `MCP_PROFILE_RESERVED` 400, store/projection 503, `VALIDATION_ERROR` |
+| PATCH | `/api/mcp/profiles/:id` | `manage:grants` | `{ name }` → `McpProfile` | `MCP_PROFILE_NOT_FOUND` 404 |
+| PUT | `/api/mcp/profiles/:id/grants` | `manage:grants` | `{ grants: McpProfileGrant[] }` → `McpProfile` | `MCP_GRANT_TARGET_UNKNOWN` 400, `MCP_ALL_TOOLS_UNACKNOWLEDGED` 400, `MCP_PROFILE_NOT_FOUND` 404 |
+| DELETE | `/api/mcp/profiles/:id` | `manage:grants` | → 204 | `MCP_PROFILE_NOT_FOUND` 404 |
+| GET | `/api/mcp/bindings` | `manage:users` | → `McpSubjectBinding[]` | 503 |
+| PUT | `/api/mcp/bindings/:userUuid` | `manage:users` | `{ profile }` → `McpSubjectBinding` | `MCP_OAUTH_UNAVAILABLE` 409, `MCP_PROFILE_NOT_FOUND` 404 |
+| DELETE | `/api/mcp/bindings/:userUuid` | `manage:users` | → 204 | `MCP_BINDING_NOT_FOUND` 404 |
+| GET | `/api/mcp/tokens` | `manage:grants` | → `McpTokenMetadata[]` | 503 |
+| POST | `/api/mcp/tokens` | `manage:grants` | `{ name, profile, expiresInDays? }` → 201 `McpTokenCreated`, `no-store` | `MCP_TOKEN_LIMIT` 409, `MCP_PROFILE_NOT_FOUND` 404, `VALIDATION_ERROR` |
+| POST | `/api/mcp/tokens/:id/rotate` | `manage:grants` | → 201 `McpTokenCreated`, `no-store` | `MCP_TOKEN_NOT_FOUND` 404, `MCP_TOKEN_REVOKED` 409 |
+| DELETE | `/api/mcp/tokens/:id` | `manage:grants` | → 204 (idempotent) | `MCP_TOKEN_NOT_FOUND` 404 |
+| POST | `/api/mcp/tool-listings` | `manage:grants` | `{ credential }` → `McpToolListing`, `no-store` | `MCP_DISABLED` 409, `MCP_LISTING_UNAUTHORIZED` 422, `MCP_LISTING_UNAVAILABLE` 503, `MCP_LISTING_TOO_LARGE` 502, `VALIDATION_ERROR` |
+| GET | `/api/mcp/tool-listings` | `manage:grants` | → `McpToolObservations` | — |
+| GET | `/api/mcp/audit` | `manage:grants` | `?source=control\|decisions&limit=1..500` → `McpAuditPage` | `MCP_AUDIT_UNAVAILABLE` 503 |
+| GET | `/api/mcp/client-setup` | `manage:grants` | → `McpClientSetup` | `MCP_DISABLED` 409 |
+| POST/DELETE | `/api/deployments/:id/grants…` (existing) | `manage:grants` | `mcpConsents`, `mcp:<id>`, `mcp:*` | existing (`mcp-contract.md`) |
+| PATCH | `/api/deployments/:id/config` (existing) | `write:deployments` | `params`-bound keys re-resolved | `MCP_PARAM_VALUE_INVALID` 400 |
+
+Every `/api/mcp/*` route: a data-plane credential is `401` (no provider for `hola_mcp_` in
+`AuthService`; an MCP-provider JWT has its own issuer); cookie mutations pass the origin guard;
+error bodies carry `code`, a sanitized `message`, an `action` where the operator can act, and the
+request id; nothing secret is echoed.
+
+### SDK parity
+
+`sdk.mcp.{ status, targets, setProvider, reconcile, profiles.{ list, create, rename, setGrants,
+remove }, bindings.{ list, bind, unbind }, tokens.{ list, create, rotate, revoke }, tools.{ list,
+observations }, audit, clientSetup }`, one method per route, typed with the shared types;
+`HolaApiError` carries `code`. A parity test enumerates `API_ENDPOINTS` entries tagged MCP and
+asserts each has exactly one SDK method and one CLI command (or a named web-only exception: none
+planned).
+
+### CLI tree ([mcp-cli.md](./contracts/mcp-cli.md))
+
+```text
+hola mcp status [--json]
+hola mcp enable  [--json]                     hola mcp disable [--yes] [--json]
+hola mcp exposure private|public [--accept-public-exposure] [--json]
+hola mcp reconcile [--json]
+hola mcp target list [--json]
+hola mcp target enable  <deploymentId> (<endpointId>... | --all-declared) [--no-stream] [--json]
+hola mcp target disable <deploymentId> [<endpointId>...] [--yes] [--no-stream] [--json]
+hola mcp profile list|create <id> --name <n>|rename <id> --name <n>|delete <id> [--yes]
+hola mcp profile grant <id> <deploymentId>/<endpointId> (--tools a,b | --all-tools --accept-all-tools-risk)
+hola mcp profile revoke <id> <deploymentId>/<endpointId>
+hola mcp token list|create <name> --profile <id> [--expires-in-days N] [--token-file F]
+hola mcp token rotate <id> [--token-file F]   hola mcp token revoke <id> [--yes]
+hola mcp binding list|add <userUuid> --profile <id>|remove <userUuid> [--yes]
+hola mcp tools list --token-file F|-  [--json]   hola mcp tools show [--json]
+hola mcp audit [--source control|decisions] [--limit N] [--json]
+hola mcp client-setup [--json]
+```
+
+`target enable` maps to the grant route with `mcpConsents` (enable + consent in one explicit act,
+as the install wizard does); `target disable` with no endpoint is `mcp:*`.
+
+### Web placement
+
+Settings → "Platform capabilities" card → `/settings/mcp` (sections above, D05-15);
+DeploymentDetail → "MCP" section (participation per endpoint with reason, enable/consent,
+revoke, disable all, `params` values with the re-consent warning, a link to Settings → MCP);
+InstallWizard → an "MCP endpoints (optional)" block after the provider grants, unticked, with the
+bearer disclosure (D05-10); upgrade dialog → the same block for added or changed endpoints;
+Catalog app detail → MCP support line. Hidden for principals without the capability; status
+readable by all.
+
+### Tool-listing flow
+
+1. Operator (`manage:grants`) opens Settings → MCP → "List tools", pastes an MCP credential they
+   hold (or `hola mcp tools list --token-file -`).
+2. Server: effective on? else `409 MCP_DISABLED` → shape check → gateway IP → `initialize` →
+   `tools/list` pages within bounds → split by target id → resolve the profile label → write
+   observations → audit `tools.list` (profile, target count, tool count; never the credential) →
+   `200` with `no-store`.
+3. Status and the targets table now show counts, long names, `listed`, coverage
+   (`partial`/`complete`) and pending all-tools reviews; the grant editor offers the observed names.
+4. Failure: the adapter's reason (`token-revoked`, `token-expired`, `profile-none`, …) is the
+   error's `reason`, with an action ("create a token for a profile that holds the target").
+
+### Audit events
+
+| Action | Source | Fields (closed set) |
+|---|---|---|
+| `provider.enable`, `provider.disable`, `exposure.set` | switch | `by`, `outcome`, `reason` (`restore` for the quarantine) |
+| `reconcile.request` | route | `by`, `generation` |
+| `gateway.apply` | gateway, on state change | `generation`, `outcome` (`confirmed`, `validate-failed`, `apply-unconfirmed`, `stopped-fail-closed`) |
+| `profile.*`, `binding.*`, `token.*`, `restore.quarantine` | access service (existing hook) | `by`, `target` (profile id, token id, or `oauth:<12 hex>`) |
+| `grant.mcp-consent`, `grant.mcp-revoke`, `grant.mcp-disable` | deployment service | `by`, `target` (`<deploymentId>/<endpointId>`), pointer to `grantHistory` |
+| `params.reconsent` | config PATCH | `by`, `target` |
+| `tools.list` | listing | `by`, `profile`, `targets`, `tools`, `outcome`, `reason` |
+| decision lines | adapter log, read-only | `time, status, reason, profile, principal, tokenId, via, revision, correlationId` |
+
+### Doctor and support-bundle redaction
+
+Rules applied in order: closed-field construction (nothing free-form enters status, audit or
+checks) → `redactKnownSecrets` with the current upstream secrets for any gateway stderr (slice 03)
+→ `@hola/shared` `redactDeep` with `mcp-token`, `bearer`, `authorization`, `jwt`, `api-key-param`
+→ the support bundle keeps deployment, endpoint and target ids (they are not secrets). Forbidden in any of them:
+a token, a verifier, an upstream secret, the introspection secret, a clear `sub`, a username in the
+bundle, a tool name in the authenticated status, a request argument or result.
+
+### Docs set (M10, slice 05 half)
+
+Every sentence about the gateway keeps "not shipped" until slice 07 (`mcp-shipped` rule,
+`check.ts:261-262`); every Tailscale mention says "experimental" and that MCP exposure through it
+is not supported (`tailscale-experimental` rule).
+
+| Doc | Change |
+|---|---|
+| `docs/extending.md` § MCP (`:97-107`) | manifest authoring for `mcp@1` (block, `params`, `auth`), what the platform endpoint adds over an app's own endpoint, still "not shipped" |
+| `docs/operator-handbook.md` | new "MCP (not shipped)" section: host gate vs switch, exposure (private vs public reach), profiles and exact tools, tokens (one-time, rotation, expiry, last used lag), bindings, listing, audit, doctor, restore behaviour; `hola mcp …` lines only after the CLI registers `mcp` (the docs check's `command` rule) |
+| `docs/security/threat-model.md` | the MCP opt-in model and trust boundaries: adapter decides, data plane cannot reach the control plane, upstream credential limits (Hola cannot narrow an app's token), #744 (an upstream's 401 status and body reach the client), no generalized MCP admin tools |
+| `docs/OPERATIONS.md` (`:527-555`) | every `HOLA_MCP_*` key incl. `HOLA_MCP_AUTH_CONTAINER` and `HOLA_MCP_GATEWAY_IMAGE`, blank = default; the five MCP volumes; corrects "the stock stack does not build it" |
+| `docs/ARCHITECTURE.md` | the MCP control plane vs data plane paragraph |
+| `docs/mcp-clients.md` (new, added to `OWNED_DOCS`) | exact client setup per harness-tested form, NOT RUN named clients, the two callback URIs, protocol versions (`2025-11-25` legacy `initialize`; `2026-07-28` only end to end), list refresh (stateless: no `list_changed`; re-list after a change), handshake fan-out (#750 item 6), Tailscale not supported (#750 item 7), what a direct app endpoint is and how it differs |
+| `README.md:98-99`, `docs/quickstart.md:91`, `docs/architecture-diagram.md:78` | wording kept "not shipped"; link the new doc |
+| `docs/launch/claims.json` | HC-026, HC-027, HC-097 keep their meaning; HC-027's "a draft with no implementation" is reworded only if `launch claims check` or the owner requires it (no capability claim added) |
+| `CHANGELOG.md` | Unreleased entry, "not shipped" |
+| `packages/release/src/docs/check.ts:80` | `STACK_VOLUMES` gains the five `hola-mcp-*` volumes (#749 item 4) |
+
+### Ownership and dependency order
+
+1. **Shared and server foundations** (types, `API.mcp`, `DiagnosticArea`, redaction rule,
+   `McpProviderSwitch`, `McpAuditLog`, `McpToolListing`, capability rows) — one PR's first commits;
+   no surface depends on another surface.
+2. **Server routes and service changes** (routes, param re-resolution, the #751 fixes,
+   diagnostics, events). The `hola grants` fix for `mcp:` ids is CLI-only.
+3. **SDK** after 2; **CLI** and **web** after the SDK, in parallel.
+4. **Docs** after the CLI registers `mcp` (the docs check refuses unregistered commands).
+5. **Gated rows** (O11, O12) after 2.
+Hot files and their owners in this slice: `server.ts` (routes block after `:1831` and
+`initializeMcpAccess` `:2728-2740`), `middleware/auth.ts` (`:215-315`), `deployment.ts`
+(`updateDeployment` override only), `mcp-aggregation.ts` (`conditions()` only), `runtime.ts`,
+`runtime-gateway.ts`, `runtime-access.ts`, `gateway.ts` (`start` after `stop`, `gateway-absent`),
+`routing.ts` (effective exposure only).
+
+### Test strategy
+
+Hermetic: route tests against Mock services for every row of the table (status code, body
+shape, `no-store`, capability, redaction); a non-admin sweep extension; data-plane credential
+refusal on every `/api/mcp/*` path; SDK and CLI tests against an injected SDK and a fake fetch;
+web vitest for the reveal-once flow, the exact-tool picker default, the all-tools dialog, the
+public-exposure dialog and hidden controls; the parity test (D05 SDK parity). Docker-gated
+`mcp-operator.it.ts`: the listing through the real gateway and adapter (O11). Authentik-gated:
+binding through the API then OAuth access (O12). NOT RUN rows stay NOT RUN.
+
+### Merge gates (slice 05)
+
+1. Full CI green: `bun run typecheck`, `bun run lint`, `bun run test`, `bun run build`, and the
+   `docs check`, `launch claims check`, `ledger check`, `decision check` of `packages/release`.
+2. `mcp-operator.it.ts` run with output recorded, or NOT RUN with the cause; never passed from
+   a mock.
+3. No doc or claim says MCP aggregation is shipped.
+4. Every O-row maps to a passing test or an explicit NOT RUN.
+
+### Owner decisions (2026-12-18, formerly OPEN)
+
+1. ~~**Group-level OAuth bindings** (#749 item 5; Q4).~~ *(Decided by the owner 2026-12-18:
+   **(c) per-user only for now.** Slice 05 ships per-user bindings; group bindings are tracked in a
+   follow-up issue (T602 item 1) for a later decision between (a) Hola projecting group members and
+   (b) a groups claim in the adapter.)* Options considered: **(a)** Hola reads the members of a
+   named Authentik group on a timer and on demand and projects one per-subject entry each (no
+   adapter change; membership changes lag by the poll interval; removal must also run FR-057's
+   deletion per removed member); **(b)** the adapter maps a groups claim or an introspection field
+   to a profile (changes the AGREED adapter contract and trusts a token claim for authorization,
+   which slice 04 rejected); **(c)** stay per-user.
+2. ~~**"New tools never join a grant automatically" for all-tools grants.**~~ *(Decided by the
+   owner 2026-12-18: **(a).** The rule governs the exact-list default and the UI: no tool or target
+   joins a grant by itself. An acknowledged all-tools grant keeps FR-049's disclosed meaning — tools
+   an app adds later are callable — and the all-tools review lists them for the operator. No render
+   contract change.)* The alternative **(b)**, rendering all-tools as the names observed at
+   acknowledgement, was not chosen.
+
+---
+
+## Slice 05 acceptance (O1–O14)
+
+Each row is a test in [tasks-slice05.md](./tasks-slice05.md); "UI, CLI, API" means the same
+scenario through each surface against the same Mock-backed server, asserting identical persisted
+state (`access.json`, `provider.json`, deployment record) after each.
+
+| Row | Proves | Requirement |
+|---|---|---|
+| O1 | An operator enables the provider, enables and consents one target, creates two profiles with exact tools, two tokens, copies client setup, reads status, revokes a token and disables — through UI, CLI and API with identical persisted state | M08, FR-034–036, FR-058 |
+| O2 | A token's value is returned once; no route, SDK method, CLI command or page returns it again; list, audit, events, status, diagnostics and the bundle never contain it | FR-036, SC-010, FR-029 |
+| O3 | Every admin-only route refuses a read-only principal (403) and an unauthenticated one (401); status is readable by both signed-in roles | FR-035, § Authorization |
+| O4 | A `hola_mcp_` token and an MCP-provider JWT on every control route → 401 | FR-025 |
+| O5 | Broadening refused without explicit consent: all-tools without acknowledgement, public exposure without acknowledgement or under `none`, a widened `params` path, an install with MCP unticked — on API, CLI (no named flag → exit 1) and UI (no dialog confirmation → no request) | FR-049, FR-058, FR-048 |
+| O6 | Disable fails closed: barred before the route is withheld; adapter 503 for every credential; attachments detached on the next pass; enable re-runs boot order; enable with the host gate off → `MCP_NOT_INSTALLED` with the host step | FR-058, FR-037 |
+| O7 | A restore leaves the switch off (`restore`), tokens revoked, bindings dropped; status says why | FR-014, M08 |
+| O8 | Failed policy, reload, credential and network operations return a sanitized, actionable error with a code and an action; no secret in any of them | FR-034, FR-029 |
+| O9 | A healthy app with a degraded MCP target: app health `pass`, `mcp-targets` `warn`/`fail` with the target and reason; no "healthy" without a confirmed apply | FR-034, FR-037 |
+| O10 | Listing feeds the 64-character warning, `listed`, coverage and the all-tools review; uncovered targets read `not-observed`; the credential never persists | FR-055, SC-002, FR-034 |
+| O11 | *(Docker-gated)* the listing through the real gateway and adapter returns exactly the profile's tools; a revoked token's listing fails with the adapter's reason | FR-055, FR-049 |
+| O12 | *(Authentik-gated)* bind through the API → OAuth access works; unbind → denied ≤ 10 s | FR-057, SC-013 |
+| O13 | Every `HOLA_MCP_*` reader treats blank as unset | #749 item 3, FR-058 |
+| O14 | Docs and the client-setup output name exactly the harness-tested forms, the NOT RUN clients and the modes; docs check, claims check, ledger and decision checks pass; no "shipped" claim | M10, FR-042 |
