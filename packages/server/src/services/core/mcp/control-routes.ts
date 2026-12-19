@@ -23,6 +23,7 @@ import type { McpAggregationService } from '../mcp-aggregation';
 import { McpAccessError } from './access-store';
 import { composeMcpStatus, composeMcpTargets, EMPTY_TOOL_SUMMARY, type McpEndpointRow } from './status';
 import { readDecisionPage } from './audit-log';
+import { buildClientSetup } from './client-setup';
 import { MCP_PROFILE_ID, MCP_TOKEN_ID, MCP_TOOL_NAME, resolveMcpAuthContainer, type McpRuntime } from './types';
 
 export interface McpControlServices {
@@ -287,6 +288,17 @@ async function getAudit(ctx: McpControlContext): Promise<Response> {
 }
 
 // ---------------------------------------------------------------------------
+// Client setup
+// ---------------------------------------------------------------------------
+
+function getClientSetup(ctx: McpControlContext): Response {
+  const rt = ctx.services.mcpRuntime;
+  requireEnabled(rt);
+  const oauth = rt.access.oauthInfo();
+  return ctx.json(buildClientSetup({ env: ctx.env, exposure: rt.providerSwitch.exposure().mode, ...(oauth ? { oauth } : {}) }));
+}
+
+// ---------------------------------------------------------------------------
 // Profiles, grants, bindings, tokens
 // ---------------------------------------------------------------------------
 
@@ -450,6 +462,7 @@ export async function handleMcpControlRoute(ctx: McpControlContext): Promise<Res
     if (pathname === '/api/mcp/tool-listings' && method === 'POST') return await postToolListing(ctx);
     if (pathname === '/api/mcp/tool-listings' && method === 'GET') return ctx.json(ctx.services.mcpRuntime.observations?.observations() ?? { targets: [], reviews: [] });
     if (pathname === '/api/mcp/audit' && method === 'GET') return await getAudit(ctx);
+    if (pathname === '/api/mcp/client-setup' && method === 'GET') return getClientSetup(ctx);
     if (pathname === '/api/mcp/provider' && method === 'PUT') return await putProvider(ctx);
     if (pathname === '/api/mcp/reconcile' && method === 'POST') return await postReconcile(ctx);
     return await handleAccess(ctx, pathname);
