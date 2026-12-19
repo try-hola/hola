@@ -93,3 +93,10 @@ export function providerBadge(status: McpStatusResponse, stale: boolean): { labe
   else current = { label: 'On, not confirmed healthy', tone: 'warn' };
   return stale ? { label: 'Not confirmed', tone: 'warn', detail: `Last known state: ${current.label.toLowerCase()}` } : current;
 }
+
+/** Said wherever consent to a `bearer` endpoint is asked for (D05-10). */
+export const BEARER_DISCLOSURE =
+  'Every call through any granted profile uses this app’s credential, and Hola cannot narrow what that credential can do.';
+
+/** `service:port/path` as the page names an endpoint's address inside the app. */
+export const endpointAddress = (e: { service: string; port: number }, path: string): string => `${e.service}:${e.port}${path}`;

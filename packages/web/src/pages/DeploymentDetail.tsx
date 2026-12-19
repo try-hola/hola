@@ -52,6 +52,7 @@ import { AppBackupCoverage } from '../components/BackupCoverage';
 import { TailscaleIngressCard } from '../components/TailscaleIngressCard';
 import { ProfilesCard } from '../components/ProfilesCard';
 import { GrantsPanel } from '../components/GrantsPanel';
+import { DeploymentMcpSection } from '../components/mcp/DeploymentMcpSection';
 import { useTailscaleIngressApi } from '../hooks/useTailscaleIngressApi';
 import { subscribeDeploymentDeleted } from '../state/useGlobalQueryEvents';
 
@@ -246,6 +247,8 @@ export const DeploymentDetail: React.FC = () => {
   const [saveError, setSaveError] = useState<string | null>(null);
   // A saved change the server could not apply yet (e.g. the app is stopped).
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  // MCP endpoints a settings change moved out of consent (slice 05, D05-8), from the PATCH response.
+  const [mcpReconsent, setMcpReconsent] = useState<string[]>([]);
 
   useEffect(() => {
     if (!configData || isEditing) return;
@@ -557,6 +560,7 @@ export const DeploymentDetail: React.FC = () => {
         systemOverrides,
       });
       setSaveNotice(res?.warnings?.length ? res.warnings.join(' ') : null);
+      setMcpReconsent((res?.mcpWarnings ?? []).filter((w) => w.code === 'MCP_RECONSENT_REQUIRED').map((w) => w.endpointId));
       setIsEditing(false);
       // Force a fresh read: updateConfiguration only invalidates the
       // deployment-detail cache, so a plain refetch would serve the still-valid
@@ -1040,6 +1044,18 @@ export const DeploymentDetail: React.FC = () => {
               <TransientNotice message={saveNotice} onDismiss={() => setSaveNotice(null)} />
             )}
 
+            {mcpReconsent.length > 0 && (
+              <div data-testid="mcp-reconsent-warning" className="flex items-start gap-2 text-sm text-warning bg-warning/10 border border-warning/30 rounded-[9px] p-3">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <div className="min-w-0 text-text-muted">
+                  <span className="font-semibold text-text-strong">MCP needs your consent again.</span>{' '}
+                  This change moved the path of {mcpReconsent.length === 1 ? 'endpoint' : 'endpoints'}{' '}
+                  <span className="font-mono">{mcpReconsent.join(', ')}</span>, so {mcpReconsent.length === 1 ? 'it is' : 'they are'} withdrawn from the gateway until you consent again on the{' '}
+                  <button type="button" onClick={() => setActiveTab('permissions')} className="text-primary hover:underline">Permissions tab</button>.
+                </div>
+              </div>
+            )}
+
             {saveError && (
               <div className="flex items-start gap-2 text-sm text-danger bg-danger-weak rounded-[9px] p-3">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
@@ -1219,6 +1235,15 @@ export const DeploymentDetail: React.FC = () => {
               contracts={deployment.contracts}
               grantHistory={deployment.grantHistory}
             />
+            {deployment.contracts?.mcp && (
+              <DeploymentMcpSection
+                deploymentId={deployment.id}
+                mcp={deployment.contracts.mcp}
+                consents={deployment.mcpConsents}
+                mcpEnabled={deployment.mcpEnabled === true}
+                reconsent={mcpReconsent}
+              />
+            )}
           </div>
         );
 

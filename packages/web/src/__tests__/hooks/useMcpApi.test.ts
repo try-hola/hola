@@ -9,10 +9,11 @@ import { handleGlobalEvent } from '../../state/useGlobalQueryEvents';
 import { status, offStatus, profile, tokenMeta, clientSetup, TOKEN_VALUE } from '../helpers/mcp';
 
 // What useGlobalQueryEvents subscribes to; captured so the test can see the event list.
-let sseOptions = undefined as { eventTypes?: string[] } | undefined;
+const seen: { options?: { eventTypes?: string[] } } = {};
+const optionsSeen = () => seen.options;
 vi.mock('../../hooks/useSSE', () => ({
   useSSE: (_url: string, _onEvent: unknown, options?: { eventTypes?: string[] }) => {
-    sseOptions = options;
+    seen.options = options;
     return { connectionState: 'connected', lastEvent: null, error: null, reconnectAttempt: 0, events: [], connect: () => {}, disconnect: () => {}, isConnected: true };
   },
 }));
@@ -160,10 +161,10 @@ describe('MCP status freshness', () => {
   });
 
   it('the global subscription listens for mcp_update', () => {
-    sseOptions = undefined;
+    seen.options = undefined;
     const qc = newClient();
     renderHook(() => useGlobalQueryEvents(), { wrapper: wrapperFor(qc) });
-    expect(sseOptions?.eventTypes).toContain('mcp_update');
+    expect(optionsSeen()?.eventTypes).toContain('mcp_update');
   });
 
   it('a failed fetch keeps the last status, marked stale, and never reads as healthy', async () => {
