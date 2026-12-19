@@ -198,7 +198,8 @@ import {
 } from '@hola/shared/contracts';
 import type { ContractDefinition, ProviderGrantKind } from '@hola/shared/contracts';
 import { acceptorBlocksPresent, buildContractRollup } from './contracts';
-import { declaredMcpEndpoints, sameMcpSnapshot } from './manifest-mcp';
+import { McpAccessError } from './mcp/access-store';
+import { declaredMcpEndpoints, invalidMcpParamKeys, mcpBoundEnvKeys, mcpSnapshot, resolveSpecMcp, sameMcpResolution, sameMcpSnapshot } from './manifest-mcp';
 import { mcpAddressFromMembers, mcpTargetId, type TakenMcpTarget } from './mcp-identity';
 import { redactKnownSecrets } from './secret-redaction';
 import { mcpProviderIsOn, resolveMcpGatewayContainer, resolveMcpProvider, type McpAggregationService } from './mcp-aggregation';
@@ -1351,6 +1352,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   protected mcpService?: McpAggregationService;
   /** The MCP gateway/access composition point; slice 03 drives it from the lifecycle. */
   protected mcpRuntime?: McpRuntime;
+
+  /** One closed event into the MCP control audit log; never throws into the change that caused it. */
+  protected async auditMcp(event: import('./mcp/types').McpAuditInput): Promise<void> {
+    await this.mcpRuntime?.audit.append(event).catch(() => false);
+  }
 
   /**
    * Ask for one reconcile pass over a deployment after an MCP change. The
@@ -2536,6 +2542,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       await this.stageReleaseArtifacts(artifacts, deploymentId, release);
       await this.persistRelease(release);
       await this.persistDeployment(deployment);
+      for (const c of mcpConsents) await this.auditMcp({ action: 'grant.mcp-consent', ...(installer ? { by: installer } : {}), target: `${deploymentId}/${c.endpointId}`, outcome: 'ok' });
 
       // Atomically activate the first release.
       await this.promoteRelease(deploymentId, releaseId);
@@ -2901,6 +2908,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // MCP endpoints (spec 002, D02-3): an equal-snapshot consent already held is
     // a no-op; a changed one is a fresh consent that keeps its target id.
     let mcpChanged = false;
+    const mcpAudit: import('./mcp/types').McpAuditInput[] = [];
     if (mcpIds.length) {
       const heldMcp = deployment.mcpConsents ?? [];
       const fresh = this.buildMcpConsents(deploymentId, target, mcpIds, heldMcp, { at, by: principal, releaseId: releaseId ?? '' });
@@ -2911,6 +2919,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         if (i >= 0) next[i] = c;
         else next.push(c);
         history.push(entry('consented', mcpGrantId(c.endpointId), [c.snapshot.authMode]));
+        mcpAudit.push({ action: 'grant.mcp-consent', ...(principal ? { by: principal } : {}), target: `${deploymentId}/${c.endpointId}`, outcome: 'ok' });
         mcpChanged = true;
       }
       if (mcpChanged || !deployment.mcpEnabled) {
@@ -2922,8 +2931,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (history.length === 0) return { deploymentId };
     deployment.grantHistory = [...(deployment.grantHistory ?? []), ...history];
     // An MCP-only change re-attaches a channel, it never restarts the app.
-    if (history.every((h) => h.grant.startsWith('mcp:'))) return this.commitMcpGrantChange(deployment);
+    if (history.every((h) => h.grant.startsWith('mcp:'))) {
+      const committedMcp = await this.commitMcpGrantChange(deployment);
+      for (const event of mcpAudit) await this.auditMcp(event);
+      return committedMcp;
+    }
     const committed = await this.commitGrantChange(deployment);
+    for (const event of mcpAudit) await this.auditMcp(event);
     if (mcpChanged) this.scheduleMcpReconcile(deploymentId);
     return committed;
   }
@@ -3033,7 +3047,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       throw notHeld;
     }
     deployment.grantHistory = [...(deployment.grantHistory ?? []), entry, ...extraEntries];
-    return mcpOnly ? this.commitMcpGrantChange(deployment) : this.commitGrantChange(deployment);
+    const committed = await (mcpOnly ? this.commitMcpGrantChange(deployment) : this.commitGrantChange(deployment));
+    if (grantId === MCP_ALL_GRANTS) await this.auditMcp({ action: 'grant.mcp-disable', ...(principal ? { by: principal } : {}), target: deploymentId, outcome: 'ok' });
+    else if (grantId.startsWith('mcp:')) await this.auditMcp({ action: 'grant.mcp-revoke', ...(principal ? { by: principal } : {}), target: `${deploymentId}/${grantId.slice('mcp:'.length)}`, outcome: 'ok' });
+    return committed;
   }
 
   /** Persist a grant change and, for a running deployment, queue the restart that re-applies it. */
@@ -5564,6 +5581,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
     }
 
+    const reconsent: string[] = [];
     const hasEnvChange = request.env !== undefined || (request.removeEnvKeys?.length ?? 0) > 0;
     if (!hasEnvChange && !request.systemOverrides) {
       // Nothing else to do — mirror the base class's cheap no-op path (still
@@ -5590,6 +5608,36 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // e.g. removing a required var is rejected rather than silently breaking
       // the app.
       const merged = mergeAppEnv(manifest.appEnv ?? [], request.env ?? [], request.removeEnvKeys ?? []);
+      // A setting an MCP endpoint's `params` bind is part of a public path (spec 002, slice 05, D05-8):
+      // a value outside the placeholder grammar is refused before anything is written.
+      const declaredMcp = declaredMcpEndpoints({ accepts: manifest.accepts, mcp: manifest.mcp });
+      if (declaredMcp.length > 0) {
+        const touched = new Set([...(request.env ?? []).map((e) => e.key), ...(request.removeEnvKeys ?? [])]);
+        const bound = mcpBoundEnvKeys(declaredMcp);
+        const changedBound = new Set([...touched].filter((k) => bound.has(k)));
+        if (changedBound.size > 0) {
+          const invalid = invalidMcpParamKeys(declaredMcp, merged, changedBound);
+          if (invalid.length > 0) {
+            throw new McpAccessError(
+              'MCP_PARAM_VALUE_INVALID',
+              `The value of ${invalid.join(', ')} is not valid in an MCP path: it must start with a letter, digit, '_', '~' or '-', use only letters, digits, '.', '_', '~' and '-', and be at most 64 characters.`,
+              400,
+              undefined,
+              { action: 'Use a value matching ^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$' },
+            );
+          }
+          // Re-judged on the active manifest; a consent that no longer matches is a widening.
+          const next = resolveSpecMcp({ accepts: manifest.accepts, mcp: manifest.mcp, composeOverride: manifest.composeOverride, appEnv: merged }).resolution;
+          if (!sameMcpResolution(manifest.mcpResolution, next)) {
+            manifest.mcpResolution = next;
+            for (const consent of deployment.mcpConsents ?? []) {
+              const endpoint = declaredMcp.find((e) => e.id === consent.endpointId);
+              const snapshot = endpoint ? mcpSnapshot(endpoint, next?.[endpoint.id]) : undefined;
+              if (snapshot && !sameMcpSnapshot(snapshot, consent.snapshot)) reconsent.push(consent.endpointId);
+            }
+          }
+        }
+      }
       const issues = validateParams(merged);
       const errors = issues.filter((i) => i.severity === 'error');
       if (errors.length > 0) {
@@ -5613,12 +5661,21 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     this.deployments.set(deploymentId, deployment);
     await this.persistDeployment(deployment);
 
+    // A path that moved is a widening: the endpoint waits for consent again, and the gateway drops it at once.
+    const mcpWarnings = reconsent.map((endpointId) => ({ code: 'MCP_RECONSENT_REQUIRED' as const, endpointId }));
+    if (reconsent.length > 0) {
+      warnings = [...(warnings ?? []), ...reconsent.map((id) => `MCP endpoint '${id}' needs your consent again: this change moved its path, so it is withdrawn until you grant it.`)];
+      for (const endpointId of reconsent) await this.auditMcp({ action: 'params.reconsent', target: `${deploymentId}/${endpointId}`, outcome: 'ok' });
+      this.scheduleMcpReconcile(deploymentId);
+    }
+    const mcpExtra = mcpWarnings.length > 0 ? { mcpWarnings } : {};
+
     // A stopped app stays stopped: the rewrite is saved and the next start
     // materializes Compose from it, the same as a grant or profile change on a
     // stopped app. Restarting it here would undo the operator's stop.
     if (isStopped(deployment)) {
       await this.loggingService.logDeployment(deploymentId, 'info', 'The configuration change is saved. The app is stopped; the change applies the next time it starts.');
-      return { ok: true, warnings: [...(warnings ?? []), 'The app is stopped; the change takes effect the next time it starts.'] };
+      return { ok: true, warnings: [...(warnings ?? []), 'The app is stopped; the change takes effect the next time it starts.'], ...mcpExtra };
     }
 
     // Trigger a real redeploy: a `restart` runs the same lifecycle job as an
@@ -5628,7 +5685,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Tagged `env-change` so a stop accepted before the job runs is honoured
     // (#712): the job then keeps the saved change and starts nothing.
     const { jobId } = await this.queueAction(deployment, 'restart', 'env-change');
-    return { ok: true, jobId, ...(warnings ? { warnings } : {}) };
+    return { ok: true, jobId, ...(warnings ? { warnings } : {}), ...mcpExtra };
   }
 
   /**

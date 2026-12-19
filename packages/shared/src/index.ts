@@ -2761,6 +2761,12 @@ export type PatchDeploymentResponse = {
    * start. The change still applies; this is informational.
    */
   warnings?: string[];
+  /**
+   * MCP endpoints whose consent no longer matches what the app now declares (spec 002, slice 05, D05-8):
+   * a changed setting moved a concrete path, so the endpoint waits for the operator's consent again.
+   * `warnings` carries the same news as a sentence.
+   */
+  mcpWarnings?: { code: 'MCP_RECONSENT_REQUIRED'; endpointId: string }[];
 };
 
 /**

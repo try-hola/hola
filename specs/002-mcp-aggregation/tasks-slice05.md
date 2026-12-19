@@ -197,15 +197,15 @@ MCP client is exercised here.
 
 ### Tests for Outcome E (write first, see them fail)
 
-- [ ] T541 [P] [US2] Extend `packages/cli/src/__tests__/grants.test.ts`: `grantRequestFor('mcp:main')` → `{ mcpConsents: ['main'] }`; `mcp:*` is refused for `add` with a usage message and allowed for `revoke`; provider refs and elevated ids are unchanged
-- [ ] T542 [P] [US2] Write `packages/server/src/__tests__/deployments/mcp-params-edit.test.ts`: a config PATCH of a key an endpoint's `params` binds re-resolves `mcpResolution` on the active manifest; a value failing `^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$` → `MCP_PARAM_VALUE_INVALID` and no manifest, record or job change; a changed concrete path → the consent's snapshot no longer matches, participation `pending-consent`, `warnings` has `MCP_RECONSENT_REQUIRED` with the endpoint id, the gateway's desired set drops the target; an unrelated key → no MCP change (O5)
-- [ ] T543 [P] [US2] Write `packages/server/src/__tests__/mcp/audit-grant-events.test.ts`: MCP consent, revoke and disable through the grant routes, and a re-consent caused by `params`, append `grant.mcp-consent` / `grant.mcp-revoke` / `grant.mcp-disable` / `params.reconsent` with `<deploymentId>/<endpointId>`; `grantHistory` is unchanged in shape
+- [X] T541 [P] [US2] Extend `packages/cli/src/__tests__/grants.test.ts`: `grantRequestFor('mcp:main')` → `{ mcpConsents: ['main'] }`; `mcp:*` is refused for `add` with a usage message and allowed for `revoke`; provider refs and elevated ids are unchanged
+- [X] T542 [P] [US2] Write `packages/server/src/__tests__/deployments/mcp-params-edit.test.ts`: a config PATCH of a key an endpoint's `params` binds re-resolves `mcpResolution` on the active manifest; a value failing `^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$` → `MCP_PARAM_VALUE_INVALID` and no manifest, record or job change; a changed concrete path → the consent's snapshot no longer matches, participation `pending-consent`, `warnings` has `MCP_RECONSENT_REQUIRED` with the endpoint id, the gateway's desired set drops the target; an unrelated key → no MCP change (O5)
+- [X] T543 [P] [US2] Write `packages/server/src/__tests__/mcp/audit-grant-events.test.ts`: MCP consent, revoke and disable through the grant routes, and a re-consent caused by `params`, append `grant.mcp-consent` / `grant.mcp-revoke` / `grant.mcp-disable` / `params.reconsent` with `<deploymentId>/<endpointId>`; `grantHistory` is unchanged in shape
 
 ### Implementation for Outcome E
 
-- [ ] T544 [US2] Fix `grantRequestFor` in `packages/cli/src/commands/deployments/grants.ts:17`; make T541 pass
-- [ ] T545 [US2] Extract the finalize resolver behind `draft.ts:1202` into a pure function (`packages/server/src/services/core/manifest-mcp.ts`) and call it from the `updateDeployment` override (`packages/server/src/services/core/deployment.ts:5501`) before any write; make T542 pass
-- [ ] T546 [US2] Append the grant audit events from the deployment service's MCP grant paths (`addGrants` with `mcpConsents`, `revokeGrant` for `mcp:` ids, `disableMcp`) through an injected `McpAuditLog`; make T543 pass
+- [X] T544 [US2] Fix `grantRequestFor` in `packages/cli/src/commands/deployments/grants.ts:17`; make T541 pass
+- [X] T545 [US2] Extract the finalize resolver behind `draft.ts:1202` into a pure function (`packages/server/src/services/core/manifest-mcp.ts`) and call it from the `updateDeployment` override (`packages/server/src/services/core/deployment.ts:5501`) before any write; make T542 pass
+- [X] T546 [US2] Append the grant audit events from the deployment service's MCP grant paths (`addGrants` with `mcpConsents`, `revokeGrant` for `mcp:` ids, `disableMcp`) through an injected `McpAuditLog`; make T543 pass
 
 **Checkpoint**: consent, profile grants and the provider switch stay three separate acts, and no edit widens an endpoint silently.
 

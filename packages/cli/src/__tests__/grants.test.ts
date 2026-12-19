@@ -86,6 +86,53 @@ describe('grants on the CLI', () => {
     expect(grantRequestFor('privileged:runner')).toEqual({ elevatedConsents: ['privileged:runner'] });
   });
 
+  it('mcp:<endpoint> is an MCP consent, not an elevated id; provider refs and elevated ids are unchanged', () => {
+    expect(grantRequestFor('mcp:main')).toEqual({ mcpConsents: ['main'] });
+    expect(grantRequestFor('mcp:notes_2')).toEqual({ mcpConsents: ['notes_2'] });
+    expect(grantRequestFor('backup@1')).toEqual({ grants: ['backup@1'] });
+    expect(grantRequestFor('privileged:runner')).toEqual({ elevatedConsents: ['privileged:runner'] });
+    expect(grantRequestFor('mcp:')).toEqual({ elevatedConsents: ['mcp:'] });
+  });
+
+  it('grants add mcp:main sends mcpConsents, and revoke mcp:main revokes that grant id', async () => {
+    const sdk = makeSdk();
+    await runGrants('add', 'dep1', 'mcp:main', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(sdk.deployments.grants.add).toHaveBeenCalledWith('dep1', { mcpConsents: ['main'] });
+    await runGrants('revoke', 'dep1', 'mcp:main', { noStream: true, yes: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(sdk.deployments.grants.revoke).toHaveBeenCalledWith('dep1', 'mcp:main');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('mcp:* is refused for add with a usage message and no request; revoke allows it', async () => {
+    const sdk = makeSdk();
+    const errs: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((m?: unknown) => {
+      errs.push(String(m));
+    });
+    await runGrants('add', 'dep1', 'mcp:*', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(sdk.deployments.grants.add).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+    expect(errs.join('\n')).toContain('Name the endpoint');
+    process.exitCode = 0;
+    await runGrants('revoke', 'dep1', 'mcp:*', { noStream: true, yes: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(sdk.deployments.grants.revoke).toHaveBeenCalledWith('dep1', 'mcp:*');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('with --json, the refusal of mcp:* is one USAGE document', async () => {
+    const sdk = makeSdk();
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+      out.push(String(m));
+    });
+    vi.spyOn(console, 'error').mockImplementation((m?: unknown) => {
+      out.push(String(m));
+    });
+    await runGrants('add', 'dep1', 'mcp:*', { json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(out).toHaveLength(1);
+    expect(JSON.parse(out[0]!).error.code).toBe('USAGE');
+  });
+
   it('grants list shows held, declared-not-granted and the history', async () => {
     const lines = describeGrants(DETAIL);
     expect(lines).toContain('  backup@1');

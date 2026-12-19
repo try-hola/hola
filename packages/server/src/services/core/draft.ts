@@ -43,7 +43,7 @@ import { NotFoundError, ConflictError, ValidationError, DraftValidationError, Bu
 import { validateComposeDocument, BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
 import { assertPlatformCompat } from './platform-compat';
 import { mergeUpgradeAppEnv } from './upgrade-env';
-import { declaredMcpEndpoints, resolveMcpEndpoints } from './manifest-mcp';
+import { resolveSpecMcp } from './manifest-mcp';
 import { deriveEnvNotCarriedKeys, judgeRestoreChoice, judgeProviderRestoreChoice, parseCandidateId, type CandidateSource } from './restore-candidates';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
@@ -1198,10 +1198,7 @@ export class RealDraftService implements DraftService {
 
       // MCP endpoints are judged against the FINAL compose and env (the operator
       // may have edited both), once, here: consent later answers this verdict.
-      const mcpDeclared = declaredMcpEndpoints(draft);
-      const mcpResolution = mcpDeclared.length
-        ? resolveMcpEndpoints(mcpDeclared, draft.composeOverride, draft.appEnv)
-        : undefined;
+      const { declared: mcpDeclared, resolution: mcpResolution } = resolveSpecMcp(draft);
 
       const canonicalSpec = {
         draftId,
