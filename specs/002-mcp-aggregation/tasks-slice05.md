@@ -222,13 +222,13 @@ MCP client is exercised here.
 - [X] T547 [P] [US5] Write `packages/server/src/__tests__/mcp/control-routes-audit.test.ts`: `source=control` pages `McpAuditEvent`s newest first with `limit` and `before`; `source=decisions` keeps only `event: 'decision'` lines with the `McpDecisionEntry` fields, drops and counts lines that do not parse, re-runs `redactDeep` (a planted `hola_mcp_` value in a non-whitelisted field never appears), reports `adapter: 'absent'` without the container; `manage:grants` only
 - [X] T548 [P] [US5] (Docker-gated measurement) Run the pinned agentgateway with two fixture targets (the slice 03 fixtures) and record in `specs/002-mcp-aggregation/research.md` what it logs for one `tools/call` (fields present, whether arguments or results appear, whether the client credential appears); if it names the target and tool without arguments, design a whitelisted reader in a contract amendment; otherwise record the gap as an item of T602 (FR-038 tool-call half). NOT RUN without a daemon
 - [X] T549 [P] [US5] Write `packages/server/src/__tests__/system/diagnostics-mcp.test.ts`: with MCP off one `mcp-provider` check; with it on, `mcp-provider`, `mcp-settings`, `mcp-gateway`, `mcp-adapter`, `mcp-route`, `mcp-oauth`, `mcp-targets`, `mcp-tools` with the statuses of each runtime state; every non-pass check has an `action`; a degraded target leaves the app's own health check `pass` (O9); no check says `pass` for a part that was not read
-- [ ] T550 [P] [US5] Extend `packages/cli/src/__tests__/doctor.test.ts`: `buildSupportBundle` with an MCP status adds an `mcp` section of states, counts and reasons; planted token, tool-name, username and subject-hash values do not appear; `schemaVersion` stays 1
+- [X] T550 [P] [US5] Extend `packages/cli/src/__tests__/doctor.test.ts`: `buildSupportBundle` with an MCP status adds an `mcp` section of states, counts and reasons; planted token, tool-name, username and subject-hash values do not appear; `schemaVersion` stays 1
 
 ### Implementation for Outcome F
 
 - [X] T551 [US5] Add `GET /api/mcp/audit` to the MCP route block of `packages/server/src/server.ts`, with the decisions reader in `packages/server/src/services/core/mcp/audit-log.ts` (`DockerService.getContainerLogs(resolveMcpAuthContainer(), undefined, 500)`); make T547 pass
 - [X] T552 [US5] Add the `mcp` checks to `RealDiagnosticsService.run()` (`packages/server/src/services/core/diagnostics.ts:177`) and the Mock; make T549 pass
-- [ ] T553 [US5] Add the optional `mcp` section to `SupportBundle` (`packages/cli/src/commands/doctor/export.ts:23`), fetched with `sdk.mcp.status()` when signed in; make T550 pass
+- [X] T553 [US5] Add the optional `mcp` section to `SupportBundle` (`packages/cli/src/commands/doctor/export.ts:23`), fetched with `sdk.mcp.status()` when signed in; make T550 pass
 
 **Checkpoint**: an operator can tell a healthy app from a degraded MCP target and knows what to do next.
 
@@ -237,7 +237,7 @@ MCP client is exercised here.
 ## Phase 9: SDK parity — all stories
 
 - [ ] T554 [P] Write `packages/cli/src/__tests__/sdk-mcp.test.ts` (fake fetch): each `sdk.mcp.*` method calls exactly its route with its method and body; `HolaApiError` carries `code`, `status` and the request id; a parity check enumerates the MCP entries of `API_ENDPOINTS` and asserts one SDK method each, and one `hola mcp` command each (by a table in the test)
-- [ ] T555 Add the `mcp` group to `HolaSdk` (`packages/sdk/src/index.ts`) and document it in `packages/sdk/README.md`; make T554's SDK half pass
+- [X] T555 Add the `mcp` group to `HolaSdk` (`packages/sdk/src/index.ts`) and document it in `packages/sdk/README.md`; make T554's SDK half pass
 
 ---
 

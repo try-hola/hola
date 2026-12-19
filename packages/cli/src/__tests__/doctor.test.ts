@@ -7,7 +7,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 import { HolaApiError, type HolaSdk } from '@hola/sdk';
-import type { DiagnosticsReport } from '@hola/shared';
+import type { DiagnosticsReport, McpStatusResponse } from '@hola/shared';
 
 import { configCheck, dnsCheck, reachabilityCheck, serverReportFailure } from '../commands/doctor/client-checks';
 import { doctorHostProbe, parseDotenv, runDoctor, stackCheck } from '../commands/doctor/doctor';
@@ -31,13 +31,14 @@ function serverReport(over: Partial<DiagnosticsReport> = {}): DiagnosticsReport 
   };
 }
 
-function sdkWith(opts: { status?: () => Promise<unknown>; diagnostics?: () => Promise<unknown>; jobs?: unknown[] } = {}) {
+function sdkWith(opts: { status?: () => Promise<unknown>; diagnostics?: () => Promise<unknown>; jobs?: unknown[]; mcpStatus?: () => Promise<unknown> } = {}) {
   return {
     system: {
       status: vi.fn(opts.status ?? (async () => ({}))),
       diagnostics: vi.fn(opts.diagnostics ?? (async () => serverReport())),
     },
     jobs: { list: vi.fn(async () => ({ items: opts.jobs ?? [], page: 1, limit: 20, total: 0 })) },
+    mcp: { status: vi.fn(opts.mcpStatus ?? (async () => { throw new Error('mcp status not planted'); })) },
   } as unknown as HolaSdk;
 }
 
@@ -275,5 +276,69 @@ describe('doctor client checks', () => {
     for (const v of Object.values(PLANTED)) expect(text).not.toContain(v);
     expect(Object.values(b.redactions).reduce((a, n) => a + (n ?? 0), 0)).toBeGreaterThanOrEqual(10);
     expect(b.config?.keys).toContain('HOLA_API_KEY');
+  });
+
+  describe('MCP section of the support bundle', () => {
+    const TOKEN = 'hola_mcp_PlantedTokenValue0123456789ab';
+    const TOOL = 'planted_secret_tool_name';
+    const USER = 'planted.username';
+    const HASH = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    const mcpStatus = (): McpStatusResponse => ({
+      hostGate: { enabled: true },
+      operatorSwitch: { state: 'on', reason: 'operator', changedAt: '2026-12-19T00:00:00Z', changedBy: USER },
+      effective: 'on',
+      provider: { state: 'degraded', reason: 'apply-unconfirmed' },
+      exposure: { mode: 'private', source: 'default' },
+      endpoint: { url: `https://mcp.example.test/mcp?t=${TOKEN}`, route: 'withheld', routeReason: 'provider-degraded' },
+      settingsProblems: ['HOLA_MCP_RATE_LIMIT'],
+      auth: { holaTokens: true, oauth: { state: 'ready', issuer: 'https://id.example.test', clientId: HASH } },
+      gateway: {
+        state: 'degraded', reason: 'apply-unconfirmed', desiredGeneration: 4, appliedGeneration: 3, lastError: `failed with ${TOKEN}`,
+        barrier: { profiles: 0 }, route: 'withheld', limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 300 }, concurrencyBound: 'none', toolNames: 'partial',
+        targets: [{ targetId: 'abcdefghij', deploymentId: 'dep-1', endpointId: TOOL, state: 'degraded', reason: 'not-running' }],
+      },
+      counts: { targets: { active: 1, pending: 0, degraded: 1, withdrawn: 0 }, pendingConsent: 0, profiles: 2, activeTokens: 3, bindings: 1 },
+      tools: { observed: 'partial', longNames: 1, reviewsPending: 0 },
+      checkedAt: '2026-12-19T00:00:00Z',
+    }) as McpStatusResponse;
+
+    const io = () => ({ out: () => {}, err: () => {} });
+    afterEach(() => { process.exitCode = 0; });
+
+    it('adds states, counts and reasons, and none of the planted values', () => {
+      const b = buildSupportBundle({ cliVersion: '1', doctor: serverReport(), mcp: mcpStatus(), knownSecrets: [TOKEN] });
+      expect(b.schemaVersion).toBe(1);
+      expect(b.mcp).toMatchObject({
+        effective: 'on',
+        provider: { state: 'degraded', reason: 'apply-unconfirmed' },
+        gateway: { state: 'degraded', reason: 'apply-unconfirmed', desiredGeneration: 4, appliedGeneration: 3 },
+        counts: { targets: { degraded: 1 }, profiles: 2, activeTokens: 3, bindings: 1 },
+        tools: { observed: 'partial', longNames: 1 },
+      });
+      const text = JSON.stringify(b);
+      for (const v of [TOKEN, TOOL, USER, HASH]) expect(text).not.toContain(v);
+    });
+
+    it('omits the section when no MCP status was read', () => {
+      const b = buildSupportBundle({ cliVersion: '1', doctor: serverReport() });
+      expect('mcp' in b).toBe(false);
+    });
+
+    it('runDoctor --export fetches sdk.mcp.status() and keeps it in the file', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'hola-doctor-mcp-'));
+      const file = join(dir, 'bundle.json');
+      const sdk = sdkWith({ mcpStatus: async () => mcpStatus() });
+      await runDoctor({ export: file, yes: true }, { sdk, env: ENV, lookup: okLookup, ...io() });
+      const written = readFileSync(file, 'utf8');
+      expect(JSON.parse(written).mcp.provider.state).toBe('degraded');
+      for (const v of [TOKEN, TOOL, USER, HASH]) expect(written).not.toContain(v);
+    });
+
+    it('leaves the section out, and still writes, when the status cannot be read', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'hola-doctor-mcp-'));
+      const file = join(dir, 'bundle.json');
+      await runDoctor({ export: file, yes: true }, { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() });
+      expect('mcp' in JSON.parse(readFileSync(file, 'utf8'))).toBe(false);
+    });
   });
 });

@@ -47,7 +47,11 @@ import {
   // Restore-on-install (spec 007)
   ListRestoreCandidatesResponse,
   // Browser sessions (spec 012)
-  AUTH_API, ListSessionsResponse
+  AUTH_API, ListSessionsResponse,
+  // MCP control plane (spec 002, slice 05)
+  McpStatusResponse, McpTargetRow, McpProviderUpdate, McpReconcileResponse,
+  McpProfile, McpProfileGrant, McpSubjectBinding, McpTokenMetadata, McpTokenCreated, McpCreateTokenRequest,
+  McpToolListing, McpToolObservations, McpAuditPage, McpClientSetup
 } from '@hola/shared';
 
 export type SdkInitOptions = {
@@ -69,14 +73,20 @@ export class HolaApiError extends Error {
   code?: string;
   details?: unknown;
   requestId?: string;
+  /** What to do next, when the server says (MCP refusals). */
+  action?: string;
+  /** A short kebab-case cause, when the server says. */
+  reason?: string;
 
-  constructor(message: string, status: number, opts?: { code?: string; details?: unknown; requestId?: string }) {
+  constructor(message: string, status: number, opts?: { code?: string; details?: unknown; requestId?: string; action?: string; reason?: string }) {
     super(message);
     this.name = 'HolaApiError';
     this.status = status;
     this.code = opts?.code;
     this.details = opts?.details;
     this.requestId = opts?.requestId;
+    this.action = opts?.action;
+    this.reason = opts?.reason;
   }
 }
 
@@ -318,6 +328,41 @@ export class HolaSdk {
     diagnostics: () => this.get<GetDiagnosticsResponse>(API.system.diagnostics),
   };
 
+  // MCP control plane (admin and grant managers; see contracts/mcp-control-api.md).
+  // A token value comes back once, from `tokens.create` and `tokens.rotate`, and never again.
+  mcp = {
+    status: () => this.get<McpStatusResponse>(API.mcp.status),
+    targets: () => this.get<McpTargetRow[]>(API.mcp.targets),
+    setProvider: (update: McpProviderUpdate) => this.put<McpStatusResponse>(API.mcp.provider, update),
+    reconcile: () => this.post<McpReconcileResponse>(API.mcp.reconcile),
+    profiles: {
+      list: () => this.get<McpProfile[]>(API.mcp.profiles),
+      create: (data: { id: string; name: string }) => this.post<McpProfile>(API.mcp.profiles, data),
+      rename: (id: string, name: string) => this.patch<McpProfile>(API.mcp.profile(id), { name }),
+      setGrants: (id: string, grants: McpProfileGrant[]) => this.put<McpProfile>(API.mcp.profileGrants(id), { grants }),
+      remove: (id: string) => this.delete<void>(API.mcp.profile(id)),
+    },
+    bindings: {
+      list: () => this.get<McpSubjectBinding[]>(API.mcp.bindings),
+      bind: (userUuid: string, profile: string) => this.put<McpSubjectBinding>(API.mcp.binding(userUuid), { profile }),
+      unbind: (userUuid: string) => this.delete<void>(API.mcp.binding(userUuid)),
+    },
+    tokens: {
+      list: () => this.get<McpTokenMetadata[]>(API.mcp.tokens),
+      create: (data: McpCreateTokenRequest) => this.post<McpTokenCreated>(API.mcp.tokens, data),
+      rotate: (id: string) => this.post<McpTokenCreated>(API.mcp.tokenRotate(id)),
+      revoke: (id: string) => this.delete<void>(API.mcp.token(id)),
+    },
+    tools: {
+      /** Lists the tools through the gateway with the given client credential; the credential is never stored. */
+      list: (credential: string) => this.post<McpToolListing>(API.mcp.toolListings, { credential }),
+      observations: () => this.get<McpToolObservations>(API.mcp.toolListings),
+    },
+    audit: (qs?: { source?: 'control' | 'decisions'; limit?: number; before?: string }) =>
+      this.get<McpAuditPage>(`${API.mcp.audit}${buildQuery(qs)}`),
+    clientSetup: () => this.get<McpClientSetup>(API.mcp.clientSetup),
+  };
+
   // Dashboard-wide system settings (env vars, docker/tls/notifications config,
   // and the pre-release-channel discovery gate, spec 005).
   settings = {
@@ -363,6 +408,8 @@ async function parseJson<T>(res: Response): Promise<T> {
         code: structured.code,
         details: structured.details,
         requestId: structured.requestId,
+        action: structured.action,
+        reason: structured.reason,
       });
     }
     throw new HolaApiError(`HTTP ${res.status} ${res.statusText}${text ? `: ${text}` : ''}`, res.status);
@@ -377,7 +424,7 @@ async function parseJson<T>(res: Response): Promise<T> {
 // (`{ error: { code, message, details?, requestId? } }`, see
 // `middleware/error-mapping.ts`). Returns `undefined` for anything else
 // (plain text, unrelated JSON) so the caller falls back to the legacy message.
-function parseStructuredError(text: string): { code?: string; message: string; details?: unknown; requestId?: string } | undefined {
+function parseStructuredError(text: string): { code?: string; message: string; details?: unknown; requestId?: string; action?: string; reason?: string } | undefined {
   if (!text) return undefined;
   let parsed: unknown;
   try {
@@ -390,12 +437,14 @@ function parseStructuredError(text: string): { code?: string; message: string; d
   if (!err || typeof err !== 'object') return undefined;
   const { message } = err as { message?: unknown };
   if (typeof message !== 'string') return undefined;
-  const { code, details, requestId } = err as { code?: unknown; details?: unknown; requestId?: unknown };
+  const { code, details, requestId, action, reason } = err as { code?: unknown; details?: unknown; requestId?: unknown; action?: unknown; reason?: unknown };
   return {
     code: typeof code === 'string' ? code : undefined,
     message,
     details,
     requestId: typeof requestId === 'string' ? requestId : undefined,
+    action: typeof action === 'string' ? action : undefined,
+    reason: typeof reason === 'string' ? reason : undefined,
   };
 }
 

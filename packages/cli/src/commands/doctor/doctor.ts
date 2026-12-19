@@ -19,6 +19,7 @@ import {
   type DiagnosticCheck,
   type DiagnosticsReport,
   type Job,
+  type McpStatusResponse,
 } from '@hola/shared';
 
 import type { Prompter } from '../../install/prompter';
@@ -173,6 +174,7 @@ export async function runDoctor(opts: DoctorOptions, deps: DoctorDeps = {}): Pro
 
   let serverVersion: string | undefined;
   let failedJobs: Job[] = [];
+  let mcp: McpStatusResponse | undefined;
   const reachable = !client.some((c) => (c.id === 'cli-api' || c.id === 'cli-dns' || c.id === 'cli-config') && c.status === 'fail');
   if (reachable) {
     try {
@@ -188,6 +190,11 @@ export async function runDoctor(opts: DoctorOptions, deps: DoctorDeps = {}): Pro
         failedJobs = jobs.items ?? [];
       } catch {
         // The doctor report already says whether the API answered.
+      }
+      try {
+        mcp = await sdk.mcp.status();
+      } catch {
+        // Not signed in as a manager, or MCP not installed: the bundle simply has no MCP section.
       }
     }
   }
@@ -218,6 +225,7 @@ export async function runDoctor(opts: DoctorOptions, deps: DoctorDeps = {}): Pro
       serverVersion,
       doctor: report,
       config,
+      ...(mcp ? { mcp } : {}),
       failedJobs: failedJobs.map((j) => ({ id: j.id, type: j.type, deploymentId: j.deploymentId, error: j.error, at: j.finishedAt ?? j.startedAt })),
       knownSecrets: [env.HOLA_TOKEN ?? ''],
       now,
