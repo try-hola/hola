@@ -327,9 +327,12 @@ export interface McpObservationStore {
   /** Read `tool-observations.json` once at start-up; an unreadable file reads as no observations. Never throws. */
   load(): Promise<void>;
   /** The latest listing per target replaces what was there. */
-  record(listing: { generation: number; profile?: string; observedAt: string; targets: { targetId: string; names: string[] }[] }): Promise<void>;
+  /** A target's names are replaced only by a `complete` view (or when none is held); otherwise they are added to. */
+  record(listing: { generation: number; profile?: string; observedAt: string; targets: { targetId: string; names: string[]; complete?: boolean }[] }): Promise<void>;
   /** An all-tools grant was (re)acknowledged: snapshot the names observed now as the review baseline. */
   acknowledge(profile: string, entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[]): Promise<void>;
+  /** A profile's all-tools grants went away: drop its reviews, every one or those outside `keepTargetIds`. */
+  forget(profile: string, keepTargetIds?: ReadonlySet<string>): Promise<void>;
   /** Drop the entries of target ids the ledger no longer holds. */
   retire(liveTargetIds: ReadonlySet<string>): Promise<void>;
   /** Coverage, long names, `listed` and pending reviews over the active targets. */

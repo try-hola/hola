@@ -134,9 +134,11 @@ abstract class SwitchBase implements McpProviderSwitch {
 
       const previous = this.loaded.kind === 'file' ? this.loaded.file : undefined;
       const at = iso(this.now());
+      // An unreadable switch reads as off (fail closed): an exposure-only change must not turn it on.
+      const enabledNow = previous?.enabled ?? this.loaded.kind !== 'unreadable';
       const next: McpSwitchFile = {
         version: FILE_VERSION,
-        enabled: wantsEnabled ?? previous?.enabled ?? true,
+        enabled: wantsEnabled ?? enabledNow,
         ...(wantsExposure ? { exposure: wantsExposure } : previous?.exposure ? { exposure: previous.exposure } : {}),
         ...(wantsExposure === 'public'
           ? { publicAcknowledgedAt: at, ...(by ? { publicAcknowledgedBy: by } : {}) }

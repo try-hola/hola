@@ -128,13 +128,10 @@ describe('docs check: the committed documents', () => {
     expect(r.issues[0]?.message).toContain('hola_hola-data');
   });
 
-  test('the five MCP volumes are stack volumes: a bare name in a shell command is an issue, the prefixed name is not (spec 002 slice 05)', () => {
+  test('the five MCP volumes have fixed names: the bare name in a shell command is the volume, not an issue (spec 002 slice 05)', () => {
     const fence = (body: string) => '```bash\n' + body + '\n```\n';
     const names = ['hola-mcp-gateway', 'hola-mcp-secrets', 'hola-mcp-adapter', 'hola-mcp-usage', 'hola-mcp-sockets'];
-    const r = run({ 'doc.md': fence(names.map((n) => `docker run --rm -v ${n}:/v alpine true`).join('\n')) });
-    expect(r.issues.map((i) => [i.rule, i.line])).toEqual(names.map((_, i) => ['volume-name', i + 2]));
-    expect(r.issues[1]?.message).toContain('hola_hola-mcp-secrets');
-    expect(run({ 'doc.md': fence('docker run --rm -v hola_hola-mcp-secrets:/v alpine true') }).issues).toEqual([]);
+    expect(run({ 'doc.md': fence(names.map((n) => `docker run --rm -v ${n}:/v alpine true`).join('\n')) }).issues).toEqual([]);
   });
 
   test('prefixed volume names, comments, prose and non-shell fences are not volume issues', () => {

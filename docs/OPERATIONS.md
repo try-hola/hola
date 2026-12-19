@@ -562,9 +562,10 @@ any case or with a trailing dot, is refused like any other platform name. Under
 `HOLA_APP_NETWORK_ISOLATION=legacy` MCP cannot be enabled.
 
 **Volumes.** The runtime uses five named volumes, each mounted only by the containers that need
-it: `hola_hola-mcp-gateway`, `hola_hola-mcp-secrets`, `hola_hola-mcp-adapter`, `hola_hola-mcp-usage`
-and `hola_hola-mcp-sockets` (the Compose project is always `hola`). In any `docker run -v`
-command use the prefixed names, because a bare name makes Docker create a new, empty volume.
+it: `hola-mcp-gateway`, `hola-mcp-secrets`, `hola-mcp-adapter`, `hola-mcp-usage` and
+`hola-mcp-sockets`. Unlike the stack's other volumes they have fixed names, with no `hola_` project
+prefix, so in any `docker run -v` command use these names as written: a `hola_`-prefixed name makes
+Docker create a new, empty volume.
 
 **Operating it.** `hola mcp status` shows the effective state and why. `hola mcp reconcile` asks
 for a gateway pass. `hola mcp audit` shows the control events (and, with `--source decisions`, the

@@ -152,6 +152,33 @@ describe('the all-tools review', () => {
     expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews[0].added).toEqual([]);
     restoreRows();
   });
+
+  test('an all-tools grant sent back unchanged keeps its review and who acknowledged it; narrowing or deleting drops the review', async () => {
+    const { w, listing, restoreRows } = await setup();
+    world = w;
+    w.rt.bindDeployments({ getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: A }] }) } as never);
+    await w.call('POST', '/api/mcp/profiles', { id: 'dev', name: 'Dev' });
+    listing.names.set(A, ['search']);
+    await w.call('POST', '/api/mcp/tool-listings', { credential: TOKEN });
+    const grant = (tools: unknown) => ({ grants: [{ deploymentId: 'dep1', endpointId: 'notes', targetId: A, tools }] });
+    const first = await w.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'all', acknowledgedAt: '2026-12-19T10:00:00Z' }));
+    listing.names.set(A, ['search', 'delete']);
+    await w.call('POST', '/api/mcp/tool-listings', { credential: TOKEN });
+
+    // What an editor does when another grant changes: every held grant is sent back as it was.
+    const resent = await w.call('PUT', '/api/mcp/profiles/dev/grants', grant(first.body.grants[0].tools));
+    expect(resent.body.grants[0].tools).toEqual(first.body.grants[0].tools);
+    expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toEqual([expect.objectContaining({ profile: 'dev', targetId: A, added: ['delete'] })]);
+
+    await w.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'tools', names: ['search'] }));
+    expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toEqual([]);
+
+    await w.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'all', acknowledgedAt: '2026-12-19T12:00:00Z' }));
+    expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toHaveLength(1);
+    await w.call('DELETE', '/api/mcp/profiles/dev');
+    expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toEqual([]);
+    restoreRows();
+  });
 });
 
 describe('GET /api/mcp/tool-listings', () => {

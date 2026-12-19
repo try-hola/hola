@@ -145,8 +145,10 @@ const FORMAT_RULES: FormatRule[] = [
     // A Hola MCP token (`hola_mcp_<id>_<secret>`) and any `hola_mcp_` run, including a truncated one,
     // in a header, JSON, a URL, or with its underscores percent-encoded (spec 002, slice 05, D05-13).
     // Ahead of the generic `param` rule so `X-API-Key: <token>` is named for what it is.
+    // Not `\b`: after a percent-escape (`Bearer%20hola_mcp_…`, `%3Dhola_mcp_…`) or an underscore the
+    // preceding character is a word character, so a word boundary would let the token through.
     rule: 'mcp-token',
-    re: /\bhola(?:_|%5[Ff])mcp(?:_|%5[Ff])[A-Za-z0-9_%-]*/g,
+    re: /(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z]))hola(?:_|%5[Ff])mcp(?:_|%5[Ff])[A-Za-z0-9_%-]*/g,
     replace: () => '[REDACTED:mcp-token]',
   },
   { rule: 'flow-token', re: /\b(flow_token=)(?!\[REDACTED)[^&\s"']+/g, replace: (_m, head) => `${head}[REDACTED:flow-token]` },

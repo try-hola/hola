@@ -373,7 +373,9 @@ async function handleAccess(ctx: McpControlContext, pathname: string): Promise<R
     }
     if (method === 'DELETE') {
       requireInstalled(rt);
-      await access.deleteProfile(profileIdOf(profile[1]!), actor);
+      const id = profileIdOf(profile[1]!);
+      await access.deleteProfile(id, actor);
+      await rt.observations?.forget(id);
       return noContent();
     }
     return undefined;
@@ -383,12 +385,27 @@ async function handleAccess(ctx: McpControlContext, pathname: string): Promise<R
   if (grants && method === 'PUT') {
     requireInstalled(rt);
     const id = profileIdOf(grants[1]!);
-    const next = parseGrants(await readObject(req), actor);
+    const parsed = parseGrants(await readObject(req), actor);
+    // The editors send every grant of the profile back on each change. An all-tools grant sent back with the
+    // acknowledgement it already holds is unchanged: it keeps who acknowledged it and its review baseline, so
+    // editing another grant does not clear the names awaiting review. Only a new or re-acknowledged one does.
+    const before = (await access.listProfiles()).find((p) => p.id === id)?.grants ?? [];
+    const heldAll = (g: McpProfileGrant) =>
+      g.tools.kind === 'all'
+        ? before.find((b) => b.deploymentId === g.deploymentId && b.endpointId === g.endpointId && b.targetId === g.targetId && b.tools.kind === 'all' && b.tools.acknowledgedAt === (g.tools as { acknowledgedAt: string }).acknowledgedAt)
+        : undefined;
+    const next = parsed.map((g): McpProfileGrant => {
+      const held = heldAll(g);
+      return held ? { ...g, tools: held.tools } : g;
+    });
     const result = await access.setGrants(id, next, actor);
-    // An (re)acknowledged all-tools grant snapshots the names observed so far (D05-7).
+    const all = next.filter((g) => g.tools.kind === 'all');
+    // A review belongs to an all-tools grant: one removed or narrowed to an exact list takes its review with it.
+    await rt.observations?.forget(id, new Set(all.map((g) => g.targetId)));
+    // A new or re-acknowledged all-tools grant snapshots the names observed so far (D05-7).
     await rt.observations?.acknowledge(
       id,
-      next.filter((g) => g.tools.kind === 'all').map((g) => ({ targetId: g.targetId, acknowledgedAt: (g.tools as { acknowledgedAt: string }).acknowledgedAt, ...(actor ? { acknowledgedBy: actor } : {}) })),
+      all.filter((g) => !heldAll(g)).map((g) => ({ targetId: g.targetId, acknowledgedAt: (g.tools as { acknowledgedAt: string }).acknowledgedAt, ...(actor ? { acknowledgedBy: actor } : {}) })),
     );
     return ctx.json(result);
   }

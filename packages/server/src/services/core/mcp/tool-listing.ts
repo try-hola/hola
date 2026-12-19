@@ -73,6 +73,11 @@ export interface RealMcpToolListingOptions {
   observations: McpObservationStore;
   /** The profile a credential belongs to, when it can be told; never throws into the listing. */
   profileOf: (credential: string) => Promise<string | undefined>;
+  /**
+   * The target ids a profile holds all tools on: only there does its listing see every tool, so only there may
+   * it replace what an earlier listing saw. Absent, or failing, no view counts as complete.
+   */
+  allToolsTargetsOf?: (profile: string) => Promise<ReadonlySet<string>>;
   /** The desired generation the listing is taken at. */
   generation: () => number;
   now?: () => Date;
@@ -150,7 +155,13 @@ export class RealMcpToolListing implements McpToolListingService {
     const generation = this.options.generation();
     const listedAt = this.now().toISOString();
     const seen = input.targets.filter((t) => (byTarget.get(t.targetId) ?? []).length > 0);
-    await this.options.observations.record({ generation, ...(profile ? { profile } : {}), observedAt: listedAt, targets: seen.map((t) => ({ targetId: t.targetId, names: byTarget.get(t.targetId)! })) });
+    const allTools = profile && !truncated ? await (this.options.allToolsTargetsOf?.(profile) ?? Promise.resolve(new Set<string>())).catch(() => new Set<string>()) : new Set<string>();
+    await this.options.observations.record({
+      generation,
+      ...(profile ? { profile } : {}),
+      observedAt: listedAt,
+      targets: seen.map((t) => ({ targetId: t.targetId, names: byTarget.get(t.targetId)!, complete: allTools.has(t.targetId) })),
+    });
 
     return {
       listedAt,

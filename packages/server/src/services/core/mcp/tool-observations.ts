@@ -53,62 +53,98 @@ const cleanNames = (names: readonly unknown[]): string[] => {
 
 abstract class ObservationBase implements McpObservationStore {
   protected state: State = emptyState();
+  private serial: Promise<unknown> = Promise.resolve();
 
   abstract load(): Promise<void>;
   /** Persist `next`; throws when it cannot be written. The in-memory state is replaced only afterwards. */
   protected abstract persist(next: State): Promise<void>;
 
-  private async commit(next: State): Promise<void> {
-    await this.persist(next);
-    this.state = next;
+  /**
+   * One change at a time, each built from the state the previous one left: a retire from the gateway's
+   * change callback can overlap an operator's listing or acknowledgement, and a change built from a stale
+   * copy would drop the other's write. `build` answers `undefined` when there is nothing to write.
+   */
+  private change(build: (current: State) => State | undefined): Promise<void> {
+    const run = this.serial.then(async () => {
+      const next = build(this.state);
+      if (!next) return;
+      await this.persist(next);
+      this.state = next;
+    });
+    this.serial = run.catch(() => undefined);
+    return run;
   }
 
-  async record(listing: { generation: number; profile?: string; observedAt: string; targets: { targetId: string; names: string[] }[] }): Promise<void> {
-    const next = cloneState(this.state);
-    for (const t of listing.targets) {
-      if (!TARGET_ID.test(t.targetId)) continue;
-      next.targets.set(t.targetId, {
-        names: cleanNames(t.names),
-        observedAt: listing.observedAt,
-        ...(listing.profile && PROFILE_ID.test(listing.profile) ? { profile: listing.profile } : {}),
-        generation: listing.generation,
-      });
-    }
-    // Bounded: the oldest observations go first.
-    if (next.targets.size > MCP_OBSERVED_TARGETS) {
-      const oldest = [...next.targets].sort((a, b) => (a[1].observedAt < b[1].observedAt ? -1 : 1));
-      for (const [id] of oldest.slice(0, next.targets.size - MCP_OBSERVED_TARGETS)) next.targets.delete(id);
-    }
-    await this.commit(next);
+  record(listing: { generation: number; profile?: string; observedAt: string; targets: { targetId: string; names: string[]; complete?: boolean }[] }): Promise<void> {
+    return this.change((current) => {
+      const next = cloneState(current);
+      for (const t of listing.targets) {
+        if (!TARGET_ID.test(t.targetId)) continue;
+        const prior = next.targets.get(t.targetId);
+        // A listing sees what its credential's profile may call. Only a complete view (a profile holding all
+        // tools on the target, not truncated) replaces the names; a narrower one adds what it saw and never
+        // removes a name, so an exact-tools listing cannot hide a tool an all-tools review must show.
+        const replace = t.complete === true || !prior;
+        const profile = replace ? (listing.profile && PROFILE_ID.test(listing.profile) ? listing.profile : undefined) : prior.profile;
+        next.targets.set(t.targetId, {
+          names: cleanNames(replace ? t.names : [...prior.names, ...t.names]),
+          observedAt: listing.observedAt,
+          ...(profile ? { profile } : {}),
+          generation: listing.generation,
+        });
+      }
+      // Bounded: the oldest observations go first.
+      if (next.targets.size > MCP_OBSERVED_TARGETS) {
+        const oldest = [...next.targets].sort((a, b) => (a[1].observedAt < b[1].observedAt ? -1 : 1));
+        for (const [id] of oldest.slice(0, next.targets.size - MCP_OBSERVED_TARGETS)) next.targets.delete(id);
+      }
+      return next;
+    });
   }
 
-  async acknowledge(profile: string, entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[]): Promise<void> {
-    if (entries.length === 0 || !PROFILE_ID.test(profile)) return;
-    const next = cloneState(this.state);
-    const forProfile = next.reviews.get(profile) ?? new Map<string, ReviewRecord>();
-    for (const e of entries) {
-      if (!TARGET_ID.test(e.targetId)) continue;
-      forProfile.set(e.targetId, {
-        names: [...(next.targets.get(e.targetId)?.names ?? [])],
-        acknowledgedAt: e.acknowledgedAt,
-        ...(e.acknowledgedBy ? { acknowledgedBy: e.acknowledgedBy } : {}),
-      });
-    }
-    next.reviews.set(profile, forProfile);
-    await this.commit(next);
+  acknowledge(profile: string, entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[]): Promise<void> {
+    if (entries.length === 0 || !PROFILE_ID.test(profile)) return Promise.resolve();
+    return this.change((current) => {
+      const next = cloneState(current);
+      const forProfile = next.reviews.get(profile) ?? new Map<string, ReviewRecord>();
+      for (const e of entries) {
+        if (!TARGET_ID.test(e.targetId)) continue;
+        forProfile.set(e.targetId, {
+          names: [...(next.targets.get(e.targetId)?.names ?? [])],
+          acknowledgedAt: e.acknowledgedAt,
+          ...(e.acknowledgedBy ? { acknowledgedBy: e.acknowledgedBy } : {}),
+        });
+      }
+      next.reviews.set(profile, forProfile);
+      return next;
+    });
   }
 
-  async retire(liveTargetIds: ReadonlySet<string>): Promise<void> {
-    const staleTargets = [...this.state.targets.keys()].filter((id) => !liveTargetIds.has(id));
-    const staleReviews = [...this.state.reviews.values()].some((m) => [...m.keys()].some((id) => !liveTargetIds.has(id)));
-    if (staleTargets.length === 0 && !staleReviews) return;
-    const next = cloneState(this.state);
-    for (const id of staleTargets) next.targets.delete(id);
-    for (const [profile, m] of next.reviews) {
-      for (const id of [...m.keys()]) if (!liveTargetIds.has(id)) m.delete(id);
+  forget(profile: string, keepTargetIds?: ReadonlySet<string>): Promise<void> {
+    return this.change((current) => {
+      const reviews = current.reviews.get(profile);
+      if (!reviews || ![...reviews.keys()].some((id) => !keepTargetIds?.has(id))) return undefined;
+      const next = cloneState(current);
+      const m = next.reviews.get(profile)!;
+      for (const id of [...m.keys()]) if (!keepTargetIds?.has(id)) m.delete(id);
       if (m.size === 0) next.reviews.delete(profile);
-    }
-    await this.commit(next);
+      return next;
+    });
+  }
+
+  retire(liveTargetIds: ReadonlySet<string>): Promise<void> {
+    return this.change((current) => {
+      const staleTargets = [...current.targets.keys()].filter((id) => !liveTargetIds.has(id));
+      const staleReviews = [...current.reviews.values()].some((m) => [...m.keys()].some((id) => !liveTargetIds.has(id)));
+      if (staleTargets.length === 0 && !staleReviews) return undefined;
+      const next = cloneState(current);
+      for (const id of staleTargets) next.targets.delete(id);
+      for (const [profile, m] of next.reviews) {
+        for (const id of [...m.keys()]) if (!liveTargetIds.has(id)) m.delete(id);
+        if (m.size === 0) next.reviews.delete(profile);
+      }
+      return next;
+    });
   }
 
   observations(): McpToolObservations {

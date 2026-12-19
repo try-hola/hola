@@ -153,6 +153,20 @@ describe('mcp-token rule (spec 002 slice 05, D05-13)', () => {
     expect(encoded).toContain('[REDACTED:mcp-token]');
   });
 
+  it('redacts the token after a percent-escape or an underscore (no word boundary there)', () => {
+    for (const text of [
+      `GET /x?auth=Bearer%20${token}`,
+      `next=%2Fcb%3Fk%3D${token}`,
+      `body=%22${token}%22`,
+      `x_${token}`,
+      `1${token}`,
+    ]) {
+      const out = redacted(text).out;
+      expect(out).not.toContain(secret);
+      expect(out).toContain('[REDACTED:mcp-token]');
+    }
+  });
+
   it('is idempotent and leaves ordinary text alone', () => {
     const once = redacted(`a ${token} b`).out;
     expect(redacted(once).out).toBe(once);

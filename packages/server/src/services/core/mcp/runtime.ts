@@ -124,7 +124,11 @@ class Runtime implements McpRuntime {
     await this.gateway.beginBoot();
     await this.access.start(this.loadedStore);
     this.accessStarted = true;
+    // Off at boot (or quarantined by the restore check just above) is the state the disable sequence
+    // leaves: the gateway is stopped, so a periodic, attachment or access `requestApply` runs no pass
+    // that would apply a configuration and lower the bars while the operator has MCP off.
     if (this.providerSwitch.effective().on) await this.gateway.start();
+    else await this.gateway.stop();
     this.notifyChange();
   }
 

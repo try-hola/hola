@@ -140,7 +140,7 @@ describe('DeploymentDetail MCP section', () => {
   it('enables and consents with mcpConsents, after the operator confirms', async () => {
     renderDetail();
     const section = await sectionOf();
-    fireEvent.click(within(section).getByRole('button', { name: /enable and consent to main/i }));
+    fireEvent.click(await within(section).findByRole('button', { name: /enable and consent to main/i }, WAIT));
 
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('web:8080/mcp');
@@ -156,7 +156,7 @@ describe('DeploymentDetail MCP section', () => {
     renderDetail();
     const section = await sectionOf();
     // `docs` is held back (not running) but its consent is still the operator's to give.
-    fireEvent.click(within(section).getByRole('button', { name: /enable and consent to docs/i }));
+    fireEvent.click(await within(section).findByRole('button', { name: /enable and consent to docs/i }, WAIT));
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent(/every call through any granted profile uses this app’s credential/i);
     expect(dialog).toHaveTextContent(/cannot narrow what that credential can do/i);
@@ -166,7 +166,7 @@ describe('DeploymentDetail MCP section', () => {
   it('a plain endpoint carries no upstream-credential disclosure', async () => {
     renderDetail();
     const section = await sectionOf();
-    fireEvent.click(within(section).getByRole('button', { name: /enable and consent to main/i }));
+    fireEvent.click(await within(section).findByRole('button', { name: /enable and consent to main/i }, WAIT));
     expect(screen.getByRole('dialog')).not.toHaveTextContent(/uses this app’s credential/i);
   });
 
@@ -174,7 +174,7 @@ describe('DeploymentDetail MCP section', () => {
     failures.add = httpError(403, 'Forbidden');
     renderDetail();
     const section = await sectionOf();
-    fireEvent.click(within(section).getByRole('button', { name: /enable and consent to main/i }));
+    fireEvent.click(await within(section).findByRole('button', { name: /enable and consent to main/i }, WAIT));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^enable and consent$/i }));
     expect(await within(screen.getByRole('dialog')).findByText(/needs an administrator/i, undefined, WAIT)).toBeInTheDocument();
     expect(grantsAdd).not.toHaveBeenCalled();
@@ -189,14 +189,14 @@ describe('DeploymentDetail MCP section', () => {
     deployment.contracts!.mcp!.participation[0] = { endpointId: 'main', state: 'active' };
     renderDetail();
     const section = await sectionOf();
-    fireEvent.click(within(section).getByRole('button', { name: /revoke consent for main/i }));
+    fireEvent.click(await within(section).findByRole('button', { name: /revoke consent for main/i }, WAIT));
 
     const dialog = screen.getByRole('dialog');
     expect(grantsRevoke).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }));
     expect(grantsRevoke).not.toHaveBeenCalled();
 
-    fireEvent.click(within(section).getByRole('button', { name: /revoke consent for main/i }));
+    fireEvent.click(await within(section).findByRole('button', { name: /revoke consent for main/i }, WAIT));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^revoke consent$/i }));
     await waitFor(() => expect(grantsRevoke).toHaveBeenCalledWith(deploymentId, 'mcp:main'));
   });
@@ -209,7 +209,7 @@ describe('DeploymentDetail MCP section', () => {
     };
     renderDetail();
     const section = await sectionOf();
-    fireEvent.click(within(section).getByRole('button', { name: /disable mcp for this app/i }));
+    fireEvent.click(await within(section).findByRole('button', { name: /disable mcp for this app/i }, WAIT));
     expect(grantsRevoke).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^disable mcp$/i }));
     await waitFor(() => expect(grantsRevoke).toHaveBeenCalledWith(deploymentId, 'mcp:*'));

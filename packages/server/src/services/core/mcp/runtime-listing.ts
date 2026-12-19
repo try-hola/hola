@@ -17,6 +17,12 @@ async function profileOf(rt: McpRuntime, credential: string): Promise<string | u
   return (await rt.access.listBindings()).find((b) => b.userUuid === sub)?.profile;
 }
 
+/** The target ids a profile holds all tools on: where its listing is a full view (D05-7). */
+export async function allToolsTargetsOf(rt: Pick<McpRuntime, 'access'>, profile: string): Promise<ReadonlySet<string>> {
+  const grants = (await rt.access.listProfiles()).find((p) => p.id === profile)?.grants ?? [];
+  return new Set(grants.filter((g) => g.tools.kind === 'all').map((g) => g.targetId));
+}
+
 export function buildListingParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
   const env = deps.env ?? process.env;
   const observations = new RealMcpToolObservations(rt.files, rt.paths);
@@ -25,6 +31,7 @@ export function buildListingParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
     endpoint: gatewayEndpointResolver(deps.docker, env.HOLA_MCP_GATEWAY_CONTAINER?.trim() || 'hola-mcp-gateway'),
     observations,
     profileOf: (credential) => profileOf(rt, credential).catch(() => undefined),
+    allToolsTargetsOf: (profile) => allToolsTargetsOf(rt, profile),
     generation: () => rt.gateway.status().desiredGeneration,
   });
 }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { McpAccessError } from '../../services/core/mcp/access-store';
 import { MockMcpToolObservations } from '../../services/core/mcp/tool-observations';
+import { allToolsTargetsOf } from '../../services/core/mcp/runtime-listing';
 import { RealMcpToolListing, type McpListingBounds } from '../../services/core/mcp/tool-listing';
 
 const TOKEN = `hola_mcp_aaaaaaaaaaaa_${'B'.repeat(43)}`;
@@ -67,12 +68,17 @@ afterEach(() => {
   fake = undefined;
 });
 
-function listing(url: string, over: Partial<McpListingBounds> = {}, extra: { profileOf?: (credential: string) => Promise<string | undefined> } = {}) {
-  const observations = new MockMcpToolObservations();
+function listing(
+  url: string,
+  over: Partial<McpListingBounds> = {},
+  extra: { profileOf?: (credential: string) => Promise<string | undefined>; allToolsTargetsOf?: (profile: string) => Promise<ReadonlySet<string>>; observations?: MockMcpToolObservations } = {},
+) {
+  const observations = extra.observations ?? new MockMcpToolObservations();
   const client = new RealMcpToolListing({
     endpoint: async () => ({ ok: true, url }),
     observations,
     profileOf: extra.profileOf ?? (async () => undefined),
+    ...(extra.allToolsTargetsOf ? { allToolsTargetsOf: extra.allToolsTargetsOf } : {}),
     generation: () => 7,
     now: () => new Date('2026-12-19T10:00:00Z'),
     bounds: over,
@@ -125,6 +131,47 @@ describe('a complete listing', () => {
     expect(result.profile).toBe('dev');
     expect(observations.observations().targets[0]).toMatchObject({ targetId: A, names: ['search'], profile: 'dev', generation: 7 });
     expect(JSON.stringify(observations.observations())).not.toContain(TOKEN);
+  });
+
+  test('a listing by a profile with exact tools on a target adds what it saw; it never narrows a fuller view', async () => {
+    const observations = new MockMcpToolObservations();
+    const OPS = `hola_mcp_cccccccccccc_${'C'.repeat(43)}`;
+    const profileOf = async (c: string) => (c === OPS ? 'ops' : c === TOKEN ? 'dev' : undefined);
+    const allToolsTargetsOf = async (p: string) => new Set(p === 'ops' ? [A] : []);
+    // ops holds all tools on A: its listing is the full view and sets the baseline it acknowledges.
+    fake = fakeGateway([[`${A}_search`, `${A}_delete`]]);
+    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({ credential: OPS, targets: TARGETS });
+    fake.stop();
+    await observations.acknowledge('ops', [{ targetId: A, acknowledgedAt: '2026-12-19T10:00:00Z' }]);
+    // The app adds `purge`; dev, whose grant on A is ['search'], lists and sees only `search`.
+    fake = fakeGateway([[`${A}_search`]]);
+    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({ credential: TOKEN, targets: TARGETS });
+    expect(observations.observations().targets[0]).toMatchObject({ targetId: A, names: ['search', 'delete'], profile: 'ops' });
+    fake.stop();
+    // ops lists again and sees `purge`: the review shows it, and a full view drops what is gone.
+    fake = fakeGateway([[`${A}_search`, `${A}_purge`]]);
+    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({ credential: OPS, targets: TARGETS });
+    expect(observations.observations().targets[0]).toMatchObject({ targetId: A, names: ['search', 'purge'], profile: 'ops' });
+    expect(observations.observations().reviews).toEqual([expect.objectContaining({ profile: 'ops', targetId: A, added: ['purge'] })]);
+  });
+
+  test('the runtime counts a view as full only on the targets the listing profile holds all tools on', async () => {
+    const grants = [
+      { deploymentId: 'dep1', endpointId: 'notes', targetId: A, tools: { kind: 'all', acknowledgedAt: '2026-12-19T10:00:00Z' } },
+      { deploymentId: 'dep2', endpointId: 'files', targetId: B, tools: { kind: 'tools', names: ['list'] } },
+    ];
+    const rt = { access: { listProfiles: async () => [{ id: 'ops', name: 'Ops', grants }] } } as never;
+    expect([...(await allToolsTargetsOf(rt, 'ops'))]).toEqual([A]);
+    expect([...(await allToolsTargetsOf(rt, 'dev'))]).toEqual([]);
+  });
+
+  test('a truncated listing is never a full view, even for an all-tools profile', async () => {
+    const observations = new MockMcpToolObservations();
+    await observations.record({ generation: 1, observedAt: '2026-12-19T09:00:00Z', targets: [{ targetId: A, names: ['a', 'b', 'c'], complete: true }] });
+    fake = fakeGateway([[`${A}_a`], [`${A}_d`]]);
+    const { client } = listing(fake.url, { maxPages: 1 }, { profileOf: async () => 'ops', allToolsTargetsOf: async () => new Set([A]), observations });
+    expect((await client.list({ credential: TOKEN, targets: TARGETS })).truncated).toBe(true);
+    expect(observations.observations().targets[0]!.names).toEqual(['a', 'b', 'c']);
   });
 
   test('a JWT-shaped credential is accepted too', async () => {

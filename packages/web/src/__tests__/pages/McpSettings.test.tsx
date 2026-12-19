@@ -330,22 +330,24 @@ describe('Settings → MCP: profile grants', () => {
     expect(Number.isNaN(Date.parse(sent[0]!.tools.acknowledgedAt ?? ''))).toBe(false);
   });
 
-  it('keeps the profile’s other grants when one target is changed, and can remove one', async () => {
+  it('keeps the profile’s other current grants when one is removed, and drops a stale one the server would refuse', async () => {
     const existing: McpProfile = profile({
       grants: [
         { deploymentId: 'other-1', endpointId: 'x', targetId: 'ledgerzzzzzz', tools: { kind: 'tools', names: ['a'] }, state: 'current' },
+        { deploymentId: 'other-2', endpointId: 'y', targetId: 'ledgeryyyyyy', tools: { kind: 'tools', names: ['b'] }, state: 'current' },
         { deploymentId: 'notes-aaa111', endpointId: 'main', targetId: 'ledgeraaaaaa', tools: { kind: 'tools', names: ['search'] }, state: 'stale' },
       ],
     });
     fake.db.profiles = [existing];
     renderPage();
     const editor = await openEditor();
-    expect(within(editor).getByText(/stale/i)).toBeInTheDocument();
+    expect(within(editor).getAllByText(/stale/i).length).toBeGreaterThan(0);
 
     fireEvent.click(within(editor).getByRole('button', { name: /remove grant for other-1 \/ x/i }));
     await waitFor(() => expect(fake.callsOf('profiles.setGrants')).toHaveLength(1));
     const after = fake.callsOf('profiles.setGrants')[0]!.args[1] as { deploymentId: string }[];
-    expect(after.map((g) => g.deploymentId)).toEqual(['notes-aaa111']);
+    expect(after.map((g) => g.deploymentId)).toEqual(['other-2']);
+    expect(await within(editor).findByText(/1 stale grant whose target no longer exists was dropped/i, undefined, WAIT)).toBeInTheDocument();
   });
 
   it('shows names an all-tools target gained since it was acknowledged', async () => {

@@ -61,6 +61,16 @@ describe('effective state', () => {
     expect(sw.effective()).toEqual({ on: false, reason: 'operator-switch-unreadable' });
   });
 
+  test('an exposure-only change over an unreadable switch keeps it off (fail closed)', async () => {
+    const files = new MockMcpFileStore();
+    await files.writePrivateFile(paths.providerSwitch, '{nope');
+    const { sw } = build({ HOLA_MCP_ENABLED: 'true' }, files);
+    await sw.load();
+    await sw.set({ exposure: 'private' }, 'Administrator');
+    expect(stored(files)).toMatchObject({ enabled: false, exposure: 'private' });
+    expect(sw.effective()).toEqual({ on: false, reason: 'operator-disabled' });
+  });
+
   test('a file that cannot be read at all is unreadable too', async () => {
     const files = new MockMcpFileStore();
     files.read = async () => {

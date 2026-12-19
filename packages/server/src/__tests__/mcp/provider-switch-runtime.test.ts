@@ -105,8 +105,9 @@ describe('enable', () => {
   test('writes the switch, then the boot order; the bars lower only inside the confirmed apply', async () => {
     const { rt, log } = build({ file: OFF_FILE });
     await rt.start();
-    // Started with the switch off: access is up, the gateway is not, every profile stays barred.
-    expect(log).toEqual(['beginBoot', 'access.start']);
+    // Started with the switch off: access is up, the gateway loop is stopped (a periodic or access
+    // request runs no pass), and every profile stays barred.
+    expect(log).toEqual(['beginBoot', 'access.start', 'stop']);
     log.length = 0;
     await rt.setEnabled(true, 'Administrator');
     expect(log).toEqual(['switch:on', 'beginBoot', 'start', 'reconcile']);

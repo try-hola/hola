@@ -26,10 +26,10 @@ for (const [label, make] of [
   ['Mock', () => new MockMcpToolObservations()],
 ] as const) {
   describe(`${label} observation store`, () => {
-    test('the latest listing wins per target; another target is untouched', async () => {
+    test('the latest complete listing wins per target; another target is untouched', async () => {
       const o = make();
       await o.record({ generation: 1, observedAt: at(0), targets: [{ targetId: A, names: ['a', 'b'] }, { targetId: B, names: ['x'] }] });
-      await o.record({ generation: 2, observedAt: at(1), profile: 'dev', targets: [{ targetId: A, names: ['c'] }] });
+      await o.record({ generation: 2, observedAt: at(1), profile: 'dev', targets: [{ targetId: A, names: ['c'], complete: true }] });
       const targets = o.observations().targets;
       expect(targets.find((t) => t.targetId === A)).toMatchObject({ names: ['c'], generation: 2, profile: 'dev', observedAt: at(1) });
       expect(targets.find((t) => t.targetId === B)).toMatchObject({ names: ['x'], generation: 1 });
@@ -84,6 +84,36 @@ for (const [label, make] of [
       await o.acknowledge('dev', [{ targetId: A, acknowledgedAt: at(3) }]);
       expect(o.observations().reviews[0]).toMatchObject({ acknowledgedAt: at(3), added: [] });
       expect(o.observations().reviews[0]).not.toHaveProperty('acknowledgedBy');
+    });
+
+    test('overlapping changes are applied one after another, none lost', async () => {
+      const o = make();
+      await o.record({ generation: 1, observedAt: at(0), targets: [{ targetId: A, names: ['a'] }, { targetId: B, names: ['b'] }] });
+      await Promise.all([
+        o.acknowledge('dev', [{ targetId: A, acknowledgedAt: at(1) }]),
+        o.retire(new Set([A])),
+        o.record({ generation: 2, observedAt: at(2), targets: [{ targetId: A, names: ['a', 'c'] }] }),
+      ]);
+      expect(o.observations().targets.map((t) => t.targetId)).toEqual([A]);
+      expect(o.observations().reviews).toEqual([{ profile: 'dev', targetId: A, acknowledgedAt: at(1), added: ['c'] }]);
+    });
+
+    test('only a complete view replaces a target’s names; a narrower one adds to them', async () => {
+      const o = make();
+      await o.record({ generation: 1, profile: 'ops', observedAt: at(0), targets: [{ targetId: A, names: ['a', 'b'], complete: true }] });
+      await o.record({ generation: 2, profile: 'dev', observedAt: at(1), targets: [{ targetId: A, names: ['a', 'c'] }] });
+      expect(o.observations().targets[0]).toEqual({ targetId: A, names: ['a', 'b', 'c'], observedAt: at(1), profile: 'ops', generation: 2 });
+      await o.record({ generation: 3, profile: 'ops', observedAt: at(2), targets: [{ targetId: A, names: ['c'], complete: true }] });
+      expect(o.observations().targets[0]).toEqual({ targetId: A, names: ['c'], observedAt: at(2), profile: 'ops', generation: 3 });
+    });
+
+    test('forget drops the reviews of a profile, all of them or those outside the kept targets', async () => {
+      const o = make();
+      await o.acknowledge('dev', [{ targetId: A, acknowledgedAt: at(0) }, { targetId: B, acknowledgedAt: at(0) }]);
+      await o.forget('dev', new Set([A]));
+      expect(o.observations().reviews.map((r) => r.targetId)).toEqual([A]);
+      await o.forget('dev');
+      expect(o.observations().reviews).toEqual([]);
     });
 
     test('an acknowledgement before any listing has an empty baseline: everything listed later is added', async () => {

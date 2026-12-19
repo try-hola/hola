@@ -205,13 +205,16 @@ export class RealMcpGatewayService implements McpGatewayService {
     } catch {
       // Same: only the persisted number is known.
     }
-    this.desiredGeneration = generation;
+    // An enable in the same process keeps the numbers this process already spent: a candidate that never
+    // validated is neither persisted nor written, and handing its generation out again would leave the bars
+    // the disable raised above every generation the next confirmed apply lowers.
+    this.desiredGeneration = Math.max(this.desiredGeneration, generation);
     // Every boot (the first, and an operator enable in the same process) confirms a configuration before
     // it lowers the bars it raises, so the next pass applies even when the content is unchanged.
     this.appliedHash = undefined;
     this.attempt = undefined;
     try {
-      await this.rt.adapterStore.barAll(generation + 1);
+      await this.rt.adapterStore.barAll(this.desiredGeneration + 1);
     } catch (error) {
       this.bootBarrierFailed = true;
       this.logger.warn('Could not bar every MCP profile at start-up; the first apply raises the barrier again', { error: error instanceof Error ? error.message : String(error) });

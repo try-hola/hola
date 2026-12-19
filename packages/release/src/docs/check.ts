@@ -78,18 +78,10 @@ export const LINK_CHECKED_DOCS: readonly string[] = Object.freeze([
  * The stack's named volumes as the Compose file declares them. The stack always runs as
  * Compose project `hola` (`scripts/_common.sh`), so on the host each one is `hola_<name>`.
  */
-const STACK_VOLUMES = [
-  'hola-data',
-  'authentik-postgres',
-  'authentik-media',
-  'authentik-templates',
-  'authentik-certs',
-  'hola-mcp-gateway',
-  'hola-mcp-secrets',
-  'hola-mcp-adapter',
-  'hola-mcp-usage',
-  'hola-mcp-sockets',
-];
+const STACK_VOLUMES = ['hola-data', 'authentik-postgres', 'authentik-media', 'authentik-templates', 'authentik-certs'];
+// The five MCP volumes (`hola-mcp-gateway`, `-secrets`, `-adapter`, `-usage`, `-sockets`) are NOT
+// listed: the Compose file gives each a fixed `name:`, so on the host the bare name IS the volume
+// and `hola_<name>` would be the new, empty one (spec 002; the server mounts them by bare name).
 const BARE_VOLUME = new RegExp(
   `(?:\\s-v\\s+|--volume[\\s=]+|source=)(${STACK_VOLUMES.join('|')})(?=[:,\\s]|$)`,
 );

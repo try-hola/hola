@@ -126,7 +126,16 @@ export const ProfileGrantEditor: React.FC<{
     }
   };
 
-  const withoutPicked = () => profile.grants.filter((g) => !(row && g.deploymentId === row.deploymentId && g.endpointId === row.endpointId)).map(plain);
+  // The other grants go back as they are, except a stale one: the server refuses a grant whose target id
+  // changed, so resending it would refuse every save and remove on this profile (the CLI drops them too).
+  const others = (except: { deploymentId: string; endpointId: string } | undefined) =>
+    profile.grants.filter((g) => !(except && g.deploymentId === except.deploymentId && g.endpointId === except.endpointId));
+  const keptOf = (list: McpProfile['grants']) => list.filter((g) => g.state !== 'stale').map(plain);
+  const droppedNote = (list: McpProfile['grants']) => {
+    const n = list.filter((g) => g.state === 'stale').length;
+    return n ? ` ${n} stale grant${n > 1 ? 's' : ''} whose target no longer exists ${n > 1 ? 'were' : 'was'} dropped.` : '';
+  };
+  const withoutPicked = () => keptOf(others(row));
 
   const save = () => {
     if (!row?.targetId) return;
@@ -140,7 +149,7 @@ export const ProfileGrantEditor: React.FC<{
       targetId: row.targetId,
       tools: { kind: 'tools', names: [...ticked].sort() },
     };
-    void send([...withoutPicked(), grant], 'Grant saved.');
+    void send([...withoutPicked(), grant], `Grant saved.${droppedNote(others(row))}`);
   };
 
   const confirmAll = () => {
@@ -151,14 +160,10 @@ export const ProfileGrantEditor: React.FC<{
       targetId: row.targetId,
       tools: { kind: 'all', acknowledgedAt: new Date().toISOString() },
     };
-    void send([...withoutPicked(), grant], 'All-tools grant saved.');
+    void send([...withoutPicked(), grant], `All-tools grant saved.${droppedNote(others(row))}`);
   };
 
-  const remove = (g: McpProfile['grants'][number]) =>
-    void send(
-      profile.grants.filter((x) => !(x.deploymentId === g.deploymentId && x.endpointId === g.endpointId)).map(plain),
-      'Grant removed.',
-    );
+  const remove = (g: McpProfile['grants'][number]) => void send(keptOf(others(g)), `Grant removed.${droppedNote(others(g))}`);
 
   const canSave = !!row && !busy && (mode === 'all' || ticked.length > 0);
 

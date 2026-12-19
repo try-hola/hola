@@ -246,11 +246,16 @@ environment seed `HOLA_MCP_EXPOSURE`, else `private`.
 
 ### 17. Tool observations — `config/mcp/tool-observations.json`
 
-`{ version: 1, targets: { [targetId]: { names: string[] (upstream names, sorted, ≤ 2,000),
+`{ version: 1, targets: { [targetId]: { names: string[] (upstream names, in listing order, ≤ 2,000),
 observedAt, profile?, generation } }, reviews: { [profile]: { [targetId]: { names: string[],
 acknowledgedAt, acknowledgedBy? } } } }`. Written only by an operator listing and by the
-acknowledgement of an all-tools grant; never a credential. A retired target id's entry is dropped
-when the ledger retires it.
+acknowledgement of an all-tools grant; never a credential. A listing replaces a target's names only
+when it is a full view (the listing profile holds all tools on that target and the listing was not
+truncated); a narrower listing adds the names it saw and removes none, so an exact-tools listing
+never hides a tool from the all-tools review. A review is dropped when its all-tools grant is
+removed or narrowed, or its profile is deleted; an all-tools grant sent back unchanged keeps its
+review. A retired target id's entry is dropped when the ledger retires it, and only while the
+ledger is readable.
 
 ### 18. Audit log — `config/mcp/audit.jsonl`
 
