@@ -544,6 +544,27 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
   );
 };
 
+/**
+ * Platform capabilities (spec 002, slice 05): the way into the MCP gateway's
+ * operator page. The page itself decides what each principal may see.
+ */
+export const PlatformCapabilitiesCard: React.FC = () => (
+  <div className="bg-surface-1 border border-border rounded-card p-5 flex items-center gap-4">
+    <div className="flex-1">
+      <div className="font-semibold text-[15px] mb-1">Platform capabilities</div>
+      <p className="m-0 text-[13px] text-text-muted">
+        MCP: switch the aggregate endpoint on or off, choose who may reach it, and manage connection profiles, tokens and tool access.
+      </p>
+    </div>
+    <Link
+      to="/settings/mcp"
+      className="flex-none h-[34px] px-[13px] inline-flex items-center bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
+    >
+      Manage MCP
+    </Link>
+  </div>
+);
+
 export const Settings: React.FC = () => {
   // API hooks for data management
   const {
@@ -1097,6 +1118,8 @@ export const Settings: React.FC = () => {
             Manage sessions
           </Link>
         </div>
+
+        <PlatformCapabilitiesCard />
 
         {/* Registry credentials for private OCI pulls (multi-catalog) */}
         <RegistryCredentialsCard inputClass={inputClass} labelClass={labelClass} />

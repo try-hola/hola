@@ -36,6 +36,9 @@ export const api = {
   // Browser sessions (spec 012) — SDK-only, administrator only.
   sessions: sdkAdapter.sessions,
 
+  // MCP control plane (spec 002, slice 05) — SDK-only, never cached.
+  mcp: sdkAdapter.mcp,
+
   deployments: sdkAdapter.deployments,
   jobs: sdkAdapter.jobs,
   backups: sdkAdapter.backups,
