@@ -236,7 +236,7 @@ MCP client is exercised here.
 
 ## Phase 9: SDK parity — all stories
 
-- [ ] T554 [P] Write `packages/cli/src/__tests__/sdk-mcp.test.ts` (fake fetch): each `sdk.mcp.*` method calls exactly its route with its method and body; `HolaApiError` carries `code`, `status` and the request id; a parity check enumerates the MCP entries of `API_ENDPOINTS` and asserts one SDK method each, and one `hola mcp` command each (by a table in the test)
+- [X] T554 [P] Write `packages/cli/src/__tests__/sdk-mcp.test.ts` (fake fetch): each `sdk.mcp.*` method calls exactly its route with its method and body; `HolaApiError` carries `code`, `status` and the request id; a parity check enumerates the MCP entries of `API_ENDPOINTS` and asserts one SDK method each, and one `hola mcp` command each (by a table in the test)
 - [X] T555 Add the `mcp` group to `HolaSdk` (`packages/sdk/src/index.ts`) and document it in `packages/sdk/README.md`; make T554's SDK half pass
 
 ---
@@ -247,17 +247,17 @@ MCP client is exercised here.
 
 ### Tests (write first, see them fail)
 
-- [ ] T556 [P] Write `packages/cli/src/__tests__/mcp-status.test.ts`: `status`, `enable`, `disable`, `exposure`, `reconcile` in text and `--json` (one document on stdout, nothing else); `MCP_NOT_INSTALLED` prints the host step on stderr, exit 1; `disable` without a terminal and without `--yes` → `CONFIRMATION_REQUIRED`, no request; `exposure public` without `--accept-public-exposure` → exit 1, no request
-- [ ] T557 [P] Write `packages/cli/src/__tests__/mcp-access.test.ts`: `profile list|create|rename|delete|grant|revoke`; `grant` with neither `--tools` nor `--all-tools` → `USAGE`; `--all-tools` without `--accept-all-tools-risk` → exit 1, no request; `--yes` never satisfies a widening flag; `token create|rotate` one-time output in the three modes of the contract (token alone on stdout; inside the JSON document; `--token-file` opened `O_EXCL` `0600` before the request, existing path → `TOKEN_FILE_EXISTS` and no request); the token never on stderr; `token list` shows no token; `binding list|add|remove`
-- [ ] T558 [P] Write `packages/cli/src/__tests__/mcp-targets-tools.test.ts`: `target list` shows app state and target state separately; `target enable` → `POST …/grants { mcpConsents }` with the named endpoints or every consentable one for `--all-declared`; the bearer disclosure on stderr; `target disable` → `mcp:<id>` or `mcp:*` with confirmation; `tools list` reads the credential from `--token-file <f>` or `-` (stdin), refuses a group- or world-readable file, never prints it; `tools show`, `audit`, `client-setup` (placeholder only)
-- [ ] T559 [P] Write `packages/cli/src/__tests__/mcp-negative.test.ts`: every `manage:*` command against a `403` → exit 1 with the server code, nothing on stdout in text mode; every widening command's refusal sends no request
+- [X] T556 [P] Write `packages/cli/src/__tests__/mcp-status.test.ts`: `status`, `enable`, `disable`, `exposure`, `reconcile` in text and `--json` (one document on stdout, nothing else); `MCP_NOT_INSTALLED` prints the host step on stderr, exit 1; `disable` without a terminal and without `--yes` → `CONFIRMATION_REQUIRED`, no request; `exposure public` without `--accept-public-exposure` → exit 1, no request
+- [X] T557 [P] Write `packages/cli/src/__tests__/mcp-access.test.ts`: `profile list|create|rename|delete|grant|revoke`; `grant` with neither `--tools` nor `--all-tools` → `USAGE`; `--all-tools` without `--accept-all-tools-risk` → exit 1, no request; `--yes` never satisfies a widening flag; `token create|rotate` one-time output in the three modes of the contract (token alone on stdout; inside the JSON document; `--token-file` opened `O_EXCL` `0600` before the request, existing path → `TOKEN_FILE_EXISTS` and no request); the token never on stderr; `token list` shows no token; `binding list|add|remove`
+- [X] T558 [P] Write `packages/cli/src/__tests__/mcp-targets-tools.test.ts`: `target list` shows app state and target state separately; `target enable` → `POST …/grants { mcpConsents }` with the named endpoints or every consentable one for `--all-declared`; the bearer disclosure on stderr; `target disable` → `mcp:<id>` or `mcp:*` with confirmation; `tools list` reads the credential from `--token-file <f>` or `-` (stdin), refuses a group- or world-readable file, never prints it; `tools show`, `audit`, `client-setup` (placeholder only)
+- [X] T559 [P] Write `packages/cli/src/__tests__/mcp-negative.test.ts`: every `manage:*` command against a `403` → exit 1 with the server code, nothing on stdout in text mode; every widening command's refusal sends no request
 
 ### Implementation
 
-- [ ] T560 Create `packages/cli/src/commands/mcp/status.ts` and `provider.ts` (status, enable, disable, exposure, reconcile) and `targets.ts`; make T556 and the target half of T558 pass
-- [ ] T561 Create `packages/cli/src/commands/mcp/profiles.ts`, `tokens.ts` (one-time output, `--token-file`) and `bindings.ts`; make T557 pass
-- [ ] T562 Create `packages/cli/src/commands/mcp/tools.ts`, `audit.ts` and `client-setup.ts`; make the rest of T558 and T559 pass
-- [ ] T563 Register `mcp <group> [action] [args…]` in `packages/cli/src/index.ts` (lazy `load(import(…))`, `streamOpts`), with help text distinguishing connection profiles from `hola profiles`; finish T554's CLI half
+- [X] T560 Create `packages/cli/src/commands/mcp/status.ts` and `provider.ts` (status, enable, disable, exposure, reconcile) and `targets.ts`; make T556 and the target half of T558 pass
+- [X] T561 Create `packages/cli/src/commands/mcp/profiles.ts`, `tokens.ts` (one-time output, `--token-file`) and `bindings.ts`; make T557 pass
+- [X] T562 Create `packages/cli/src/commands/mcp/tools.ts`, `audit.ts` and `client-setup.ts`; make the rest of T558 and T559 pass
+- [X] T563 Register `mcp <group> [action] [args…]` in `packages/cli/src/index.ts` (lazy `load(import(…))`, `streamOpts`), with help text distinguishing connection profiles from `hola profiles`; finish T554's CLI half
 
 ---
 

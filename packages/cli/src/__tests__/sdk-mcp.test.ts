@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { API_ENDPOINTS } from '@hola/shared';
 import { HolaSdk, HolaApiError } from '@hola/sdk';
 
+import { MCP_COMMANDS } from '../commands/mcp';
+
 type Call = { url: string; method: string; body?: unknown; auth?: string | null };
 
 function world(respond: () => Response = () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })) {
@@ -87,5 +89,49 @@ describe('sdk.mcp', () => {
   it('a 204 answer resolves to undefined', async () => {
     const w = world(() => new Response(null, { status: 204 }));
     await expect(w.sdk.mcp.tokens.revoke('tok_abc')).resolves.toBeUndefined();
+  });
+});
+
+// One `hola mcp` command per control route (spec 002, slice 05, contracts/mcp-cli.md § Commands).
+const COMMAND_FOR_ROUTE: Record<string, string> = {
+  'GET /api/mcp/status': 'status',
+  'GET /api/mcp/targets': 'target list',
+  'PUT /api/mcp/provider': 'enable',
+  'POST /api/mcp/reconcile': 'reconcile',
+  'GET /api/mcp/profiles': 'profile list',
+  'POST /api/mcp/profiles': 'profile create',
+  'PATCH /api/mcp/profiles/{}': 'profile rename',
+  'PUT /api/mcp/profiles/{}/grants': 'profile grant',
+  'DELETE /api/mcp/profiles/{}': 'profile delete',
+  'GET /api/mcp/bindings': 'binding list',
+  'PUT /api/mcp/bindings/{}': 'binding add',
+  'DELETE /api/mcp/bindings/{}': 'binding remove',
+  'GET /api/mcp/tokens': 'token list',
+  'POST /api/mcp/tokens': 'token create',
+  'POST /api/mcp/tokens/{}/rotate': 'token rotate',
+  'DELETE /api/mcp/tokens/{}': 'token revoke',
+  'POST /api/mcp/tool-listings': 'tools list',
+  'GET /api/mcp/tool-listings': 'tools show',
+  'GET /api/mcp/audit': 'audit',
+  'GET /api/mcp/client-setup': 'client-setup',
+};
+
+describe('hola mcp command parity', () => {
+  const norm = (p: string) => p.replace(/\{[^}]+\}/g, '{}');
+  const routes = API_ENDPOINTS.filter(e => e.path.startsWith('/api/mcp/')).map(e => `${e.method} ${norm(e.path)}`);
+
+  it('every MCP route of API_ENDPOINTS has exactly one command in the table, and the table names no other route', () => {
+    expect(routes.length).toBeGreaterThan(0);
+    for (const route of routes) expect(COMMAND_FOR_ROUTE[route], route).toBeDefined();
+    expect(Object.keys(COMMAND_FOR_ROUTE).sort()).toEqual([...routes].sort());
+  });
+
+  it('every command of the table is registered by the CLI', () => {
+    for (const command of Object.values(COMMAND_FOR_ROUTE)) expect(MCP_COMMANDS, command).toContain(command);
+  });
+
+  it('the CLI registers no command the table does not account for (the provider switch has three faces)', () => {
+    const faces = new Set([...Object.values(COMMAND_FOR_ROUTE), 'disable', 'exposure', 'target enable', 'target disable', 'profile revoke']);
+    for (const command of MCP_COMMANDS) expect(faces.has(command), command).toBe(true);
   });
 });

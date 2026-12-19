@@ -33,7 +33,7 @@ describe('the configurations', () => {
     expect(Object.keys(HARNESS_ROWS).sort()).toEqual([...ids].sort());
     for (const c of res.body.configurations) {
       expect(c.proof).toBe('harness');
-      expect(c.label).toContain(HARNESS_ROWS[c.id as keyof typeof HARNESS_ROWS].row);
+      expect(c.label).toContain(HARNESS_ROWS[c.id as keyof typeof HARNESS_ROWS]!.row);
       expect(c.snippet).toContain('<HOLA_MCP_TOKEN>');
       expect(c.snippet).toContain('https://mcp.example.test/mcp');
     }
