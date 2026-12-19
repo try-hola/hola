@@ -215,6 +215,33 @@ cd packages/server && bun test ./src/__tests__/integration/mcp-oauth.it.ts
 
 Rows not run are recorded NOT RUN with the cause.
 
+#### Slice 05 gated run record (T589, 2026-12-19)
+
+Host: root, Docker daemon 29.9.3, Bun 1.3.14. Command, from `packages/server`, in the foreground
+under `timeout 580`: `bun run test:integration:root` (the five Docker-gated suites). Result:
+**93 pass, 0 fail, 0 skip, 5 files, 396 s, exit 0.**
+
+| Row | Suite or probe | Result |
+|---|---|---|
+| O11 | `mcp-operator.it.ts` (T587, T588: listing, disable/enable on a real gateway and adapter) | 8 pass, 0 fail, 0 skip |
+| O12 | `mcp-oauth.it.ts` (bind and unbind through the route, with Authentik) | 14 pass, 0 fail, 0 skip (153.6 s when run alone) |
+| — | `mcp-gateway.it.ts`, `mcp-adapter.it.ts`, `mcp-gateway-auth.it.ts` (earlier slices, re-run) | 71 pass together, 0 fail, 0 skip (the run does not print per-file totals for these three) |
+| T548 | gateway log content on a `tools/call` | Measured 2026-12-19, recorded in `research.md`; the throwaway probe was not kept and was not re-run in this pass |
+| — | Named clients (Claude Code, Claude Desktop, Cursor, VS Code) | NOT RUN: no client is available in this environment (slice 07) |
+| — | Hermetic CLI and web rows in § 1 | Web rows NOT RUN here: the web UI is built on another branch |
+
+Images (digest as pulled): `ghcr.io/agentgateway/agentgateway:v1.8.1`
+`sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695`;
+`ghcr.io/goauthentik/server:2025.10`
+`sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2`;
+`mirror.gcr.io/oven/bun:1.3.14-slim`
+`sha256:d56a2534ffd262e92c12fd3249d3924d296d97086da773f821d7d0477435ea04` (adapter image base);
+`mirror.gcr.io/library/node:22-alpine`
+`sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400` (fixtures);
+`postgres:16-alpine` `sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585`.
+Resources the suites create are removed by the suites; nothing was pruned, and anonymous volumes from
+images that declare `VOLUME` remain (#750 item 8).
+
 ### 3. Repository gates
 
 As slices 03 and 04, plus `bun run --cwd packages/release docs check` after the docs set lands.
