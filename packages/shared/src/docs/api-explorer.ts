@@ -74,6 +74,8 @@ export interface OpenAPIOperation {
   summary: string;
   description?: string;
   tags: string[];
+  /** Capability the server's guard requires (`authenticated` when any signed-in principal may call it). */
+  'x-hola-capability'?: string;
   parameters?: OpenAPIParameter[];
   requestBody?: OpenAPIRequestBody;
   responses: {
@@ -140,6 +142,8 @@ export interface EndpointMetadata {
   summary: string;
   description: string;
   tags: string[];
+  /** Capability the server's guard requires (`authenticated` when any signed-in principal may call it). */
+  capability?: string;
   parameters?: OpenAPIParameter[];
   requestBodyType?: string;
   responseType: string;
@@ -1007,6 +1011,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/status',
     method: 'GET',
+    capability: 'authenticated',
     operationId: 'getMcpStatus',
     summary: 'MCP status',
     description: 'Provider switch, gateway, access and target counts. Readable by every signed-in principal; never names tools, tokens or users.',
@@ -1016,6 +1021,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/targets',
     method: 'GET',
+    capability: 'authenticated',
     operationId: 'listMcpTargets',
     summary: 'MCP targets',
     description: 'Each deployment endpoint with the app state and the gateway target state shown separately.',
@@ -1025,6 +1031,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/provider',
     method: 'PUT',
+    capability: 'manage:system',
     operationId: 'setMcpProvider',
     summary: 'Set the MCP provider switch and exposure',
     description: 'Administrator. Enable or disable MCP aggregation and choose private or public exposure (public needs an explicit acknowledgement).',
@@ -1035,6 +1042,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/reconcile',
     method: 'POST',
+    capability: 'manage:system',
     operationId: 'reconcileMcp',
     summary: 'Request an MCP reconcile',
     description: 'Administrator. Asks the gateway for a pass; answers 202 with the desired generation.',
@@ -1044,6 +1052,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/profiles',
     method: 'GET',
+    capability: 'manage:grants',
     operationId: 'listMcpProfiles',
     summary: 'List MCP connection profiles',
     description: 'Administrator. Connection profiles with their grants and counts.',
@@ -1053,6 +1062,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/profiles',
     method: 'POST',
+    capability: 'manage:grants',
     operationId: 'createMcpProfile',
     summary: 'Create an MCP connection profile',
     description: 'Administrator. A profile has no grants until some are added.',
@@ -1063,6 +1073,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/profiles/{id}',
     method: 'PATCH',
+    capability: 'manage:grants',
     operationId: 'renameMcpProfile',
     summary: 'Rename an MCP connection profile',
     description: 'Administrator.',
@@ -1082,6 +1093,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/profiles/{id}/grants',
     method: 'PUT',
+    capability: 'manage:grants',
     operationId: 'setMcpProfileGrants',
     summary: 'Replace the grants of an MCP profile',
     description: 'Administrator. Exact tool lists by default; an all-tools grant needs an explicit acknowledgement.',
@@ -1101,6 +1113,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/profiles/{id}',
     method: 'DELETE',
+    capability: 'manage:grants',
     operationId: 'deleteMcpProfile',
     summary: 'Delete an MCP connection profile',
     description: 'Administrator. Revokes its tokens and drops its bindings.',
@@ -1119,6 +1132,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/bindings',
     method: 'GET',
+    capability: 'manage:users',
     operationId: 'listMcpBindings',
     summary: 'List MCP OAuth bindings',
     description: 'User administrator. Per-user bindings only.',
@@ -1128,6 +1142,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/bindings/{userUuid}',
     method: 'PUT',
+    capability: 'manage:users',
     operationId: 'bindMcpUser',
     summary: 'Bind a user to an MCP connection profile',
     description: 'User administrator.',
@@ -1147,6 +1162,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/bindings/{userUuid}',
     method: 'DELETE',
+    capability: 'manage:users',
     operationId: 'unbindMcpUser',
     summary: 'Remove an MCP OAuth binding',
     description: 'User administrator.',
@@ -1165,6 +1181,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/tokens',
     method: 'GET',
+    capability: 'manage:grants',
     operationId: 'listMcpTokens',
     summary: 'List MCP tokens',
     description: 'Administrator. Metadata only; the token value is never returned again.',
@@ -1174,6 +1191,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/tokens',
     method: 'POST',
+    capability: 'manage:grants',
     operationId: 'createMcpToken',
     summary: 'Create an MCP token',
     description: 'Administrator. The value is returned once, in this response, with cache-control: no-store.',
@@ -1184,6 +1202,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/tokens/{id}/rotate',
     method: 'POST',
+    capability: 'manage:grants',
     operationId: 'rotateMcpToken',
     summary: 'Rotate an MCP token',
     description: 'Administrator. Returns the new value once; the old token is revoked.',
@@ -1202,6 +1221,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/tokens/{id}',
     method: 'DELETE',
+    capability: 'manage:grants',
     operationId: 'revokeMcpToken',
     summary: 'Revoke an MCP token',
     description: 'Administrator. Idempotent for an already revoked token.',
@@ -1220,6 +1240,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/tool-listings',
     method: 'POST',
+    capability: 'manage:grants',
     operationId: 'listMcpTools',
     summary: 'List the tools one MCP credential can see',
     description: 'Administrator. The credential is used once in memory and never stored or echoed.',
@@ -1230,6 +1251,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/tool-listings',
     method: 'GET',
+    capability: 'manage:grants',
     operationId: 'getMcpToolObservations',
     summary: 'Read the latest tool observations',
     description: 'Administrator. Names observed by the last listings.',
@@ -1239,6 +1261,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/audit',
     method: 'GET',
+    capability: 'manage:grants',
     operationId: 'getMcpAudit',
     summary: 'Read the MCP audit view',
     description: 'Administrator. source=control (this platform\'s own events) or source=decisions (the adapter\'s whitelisted decision fields).',
@@ -1248,6 +1271,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
   {
     path: '/api/mcp/client-setup',
     method: 'GET',
+    capability: 'manage:grants',
     operationId: 'getMcpClientSetup',
     summary: 'Read client setup information',
     description: 'Administrator. Harness-tested forms with a placeholder token only.',
@@ -1914,6 +1938,9 @@ API requests are rate limited to ensure system stability. See response headers f
       },
       security: [{ ApiKeyAuth: [] }]
     };
+    if (endpoint.capability) {
+      operation['x-hola-capability'] = endpoint.capability;
+    }
 
     // Add request body if specified
     if (endpoint.requestBodyType) {

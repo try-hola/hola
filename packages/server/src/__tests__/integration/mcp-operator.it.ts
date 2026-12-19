@@ -272,13 +272,14 @@ async function dataPlane(token: string): Promise<{ status: number; names: string
   });
   const text = await res.text();
   const sse = /^data: (.*)$/m.exec(text);
-  let names: string[] = [];
-  try {
-    const parsed = JSON.parse(sse ? sse[1]! : text);
-    names = ((parsed?.result?.tools ?? []) as Array<{ name: string }>).map((t) => t.name).sort();
-  } catch {
-    names = [];
-  }
+  const names = ((): string[] => {
+    try {
+      const parsed = JSON.parse(sse ? sse[1]! : text);
+      return ((parsed?.result?.tools ?? []) as Array<{ name: string }>).map((t) => t.name).sort();
+    } catch {
+      return [];
+    }
+  })();
   return { status: res.status, names };
 }
 

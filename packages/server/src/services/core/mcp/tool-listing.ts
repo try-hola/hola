@@ -77,6 +77,8 @@ export interface RealMcpToolListingOptions {
   generation: () => number;
   now?: () => Date;
   bounds?: Partial<McpListingBounds>;
+  /** The HTTP client (default: the global `fetch`, read at call time); a test names the real network explicitly. */
+  fetchImpl?: typeof fetch;
 }
 
 export class RealMcpToolListing implements McpToolListingService {
@@ -172,7 +174,7 @@ export class RealMcpToolListing implements McpToolListingService {
   private async rpc(url: string, credential: string, signal: AbortSignal, budget: { bytes: number }, session: Record<string, string>, body: object): Promise<RpcResult> {
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await (this.options.fetchImpl ?? fetch)(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${credential}`, ...session },
         body: JSON.stringify(body),

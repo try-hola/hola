@@ -318,10 +318,10 @@ MCP client is exercised here.
 
 All four tasks share fixtures; run them after Phases 3–12.
 
-- [ ] T590 Write `packages/server/src/__tests__/mcp/operator-parity.test.ts` (O1): the acceptance scenario (enable the provider; enable and consent one target; create two profiles with exact tools; create two tokens; read client setup; read status; revoke a token; disable) once through raw HTTP to `route()`, once through `HolaSdk`, once through the CLI command modules with an injected SDK, each on a fresh Mock runtime; assert the persisted `access.json` (ignoring ids, times and verifiers), `provider.json` and deployment records are equal across the three, and that authorization outcomes are equal for an admin and a read-only principal
+- [X] T590 Write `packages/server/src/__tests__/mcp/operator-parity.test.ts` (O1): the acceptance scenario (enable the provider; enable and consent one target; create two profiles with exact tools; create two tokens; read client setup; read status; revoke a token; disable) once through raw HTTP to `route()`, once through `HolaSdk`, once through the CLI command modules with an injected SDK, each on a fresh Mock runtime; assert the persisted `access.json` (ignoring ids, times and verifiers), `provider.json` and deployment records are equal across the three, and that authorization outcomes are equal for an admin and a read-only principal
 - [ ] T591 Write `packages/web/src/__tests__/pages/McpSettings.flow.test.tsx` (O1, web): the same scenario through the page against a fake API recording requests; the request sequence equals the SDK path's
-- [ ] T592 Extend `packages/server/src/__tests__/auth/mcp-secret-sweep.test.ts` (O2): plant synthetic tokens and a listing credential; drive every slice 05 route, the audit view, diagnostics, `mcp_update` events and the support bundle; assert no planted value appears anywhere except the one create/rotate response
-- [ ] T593 Write `packages/server/src/__tests__/mcp/actionable-errors.test.ts` (O8): a failed grant policy, a failed gateway reload (`validate-failed`), a credential failure (listing `401`), a network failure (gateway unreachable) and a store failure each answer with a stable `code`, a fixed `message`, an `action` where the operator can act and no secret or upstream text
+- [X] T592 Extend `packages/server/src/__tests__/auth/mcp-secret-sweep.test.ts` (O2): plant synthetic tokens and a listing credential; drive every slice 05 route, the audit view, diagnostics, `mcp_update` events and the support bundle; assert no planted value appears anywhere except the one create/rotate response
+- [X] T593 Write `packages/server/src/__tests__/mcp/actionable-errors.test.ts` (O8): a failed grant policy, a failed gateway reload (`validate-failed`), a credential failure (listing `401`), a network failure (gateway unreachable) and a store failure each answer with a stable `code`, a fixed `message`, an `action` where the operator can act and no secret or upstream text
 
 ---
 
@@ -331,7 +331,7 @@ All four tasks share fixtures; run them after Phases 3–12.
 - [ ] T595 [P] Record in `specs/002-mcp-aggregation/research.md` a "Slice 05 results" section: T548's measurement, T587/T588 outcomes, each PASS, FAIL or NOT RUN
 - [ ] T596 Run the slice 05 commands of `specs/002-mcp-aggregation/quickstart.md` § Slice 05 and record pass/fail/NOT RUN per command
 - [ ] T597 [P] Re-read [contracts/mcp-control-api.md](./contracts/mcp-control-api.md) and [contracts/mcp-cli.md](./contracts/mcp-cli.md) against the implementation and record any deviation as a dated amendment in the same PR; mark both AGREED/implemented only for what passed
-- [ ] T598 [P] Confirm `/api/openapi.json` lists every MCP route with its capability (`packages/server/src/__tests__/` OpenAPI test, or extend the existing one)
+- [X] T598 [P] Confirm `/api/openapi.json` lists every MCP route with its capability (`packages/server/src/__tests__/` OpenAPI test, or extend the existing one)
 
 ---
 

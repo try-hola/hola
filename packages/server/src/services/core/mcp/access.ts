@@ -449,7 +449,9 @@ export class RealMcpAccessService implements McpAccessControl {
         if (!(error instanceof NotFoundError) && (error as { status?: number }).status !== 404) throw error;
       }
     }
-    if (!consented) throw new McpAccessError('MCP_GRANT_TARGET_UNKNOWN', 'The grant names an endpoint that is not currently consented, or whose target id changed.', 400);
+    if (!consented) throw new McpAccessError('MCP_GRANT_TARGET_UNKNOWN', 'The grant names an endpoint that is not currently consented, or whose target id changed.', 400, undefined, {
+      action: 'Consent to the endpoint first (`hola mcp target enable <deploymentId> <endpointId>`), then grant it',
+    });
     if (g.tools?.kind === 'all') {
       if (typeof g.tools.acknowledgedAt !== 'string' || Number.isNaN(Date.parse(g.tools.acknowledgedAt))) {
         throw new McpAccessError('MCP_ALL_TOOLS_UNACKNOWLEDGED', 'Granting all tools requires an acknowledgement.', 400);
