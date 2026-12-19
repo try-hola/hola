@@ -14,9 +14,13 @@
 import { join } from 'node:path';
 
 import type {
+  McpAuditEvent,
+  McpExposure,
   McpGatewayStatus,
   McpProfile,
   McpProfileGrant,
+  McpProviderUpdate,
+  McpStatusResponse,
   McpSubjectBinding,
   McpTokenCreated,
   McpTokenMetadata,
@@ -89,6 +93,12 @@ export interface McpPaths {
   access: string;
   targetLedger: string;
   gatewayState: string;
+  /** Slice 05: the operator switch (`provider.json`, D05-1). */
+  providerSwitch: string;
+  /** Slice 05: the control-plane audit ring (`audit.jsonl`, D05-11). */
+  audit: string;
+  /** Slice 05: the latest tool listings and all-tools reviews (D05-7). */
+  toolObservations: string;
 }
 
 export function mcpPaths(dataDir: string): McpPaths {
@@ -113,6 +123,9 @@ export function mcpPaths(dataDir: string): McpPaths {
     access: join(stateDir, 'access.json'),
     targetLedger: join(stateDir, 'target-ledger.json'),
     gatewayState: join(stateDir, 'gateway-state.json'),
+    providerSwitch: join(stateDir, 'provider.json'),
+    audit: join(stateDir, 'audit.jsonl'),
+    toolObservations: join(stateDir, 'tool-observations.json'),
   };
 }
 
@@ -251,6 +264,47 @@ export interface McpAdapterUsageV1 {
   lastUsed: Record<string, string>;
 }
 
+
+// ---------------------------------------------------------------------------
+// Slice 05: the operator switch and the audit log
+// ---------------------------------------------------------------------------
+
+/** Why MCP is not effectively on. */
+export type McpOffReason = 'not-installed' | 'operator-disabled' | 'operator-switch-unreadable';
+
+/**
+ * The operator's switch over the host gate (`config/mcp/provider.json`, D05-1). Reads are
+ * synchronous over what `load()` and the last `set()` established, so "is MCP on" is one cheap
+ * answer for every reader. Unreadable means off, never on.
+ */
+export interface McpProviderSwitch {
+  /** Read the file once at start-up (and again on demand); never throws. */
+  load(): Promise<void>;
+  hostGate(): McpStatusResponse['hostGate'];
+  operator(): McpStatusResponse['operatorSwitch'];
+  /** `hostGate && operator switch is not off or unreadable`. */
+  effective(): { on: boolean; reason?: McpOffReason };
+  /** Whether the OPERATOR half allows MCP (the host gate is read live by the aggregation service). */
+  operatorAllows(): { allows: boolean; reason?: Exclude<McpOffReason, 'not-installed'> };
+  exposure(): McpStatusResponse['exposure'];
+  /** `enabled` and `exposure` are validated here; throws coded errors (`MCP_NOT_INSTALLED`, `MCP_PUBLIC_*`, …). */
+  set(update: McpProviderUpdate, by?: string): Promise<void>;
+  /** Write the switch off with reason `restore`. Off in memory even if the write fails. */
+  quarantine(by?: string): Promise<void>;
+}
+
+/** What an audit caller supplies; the log adds `at` and keeps only the closed fields. */
+export type McpAuditInput = Omit<McpAuditEvent, 'at'>;
+
+export interface McpAuditLog {
+  /** Append one event. Resolves `true` when it was written; never throws (a failure is logged and reported as `false`). */
+  append(event: McpAuditInput): Promise<boolean>;
+  /** Newest first. Throws `MCP_AUDIT_UNAVAILABLE` (503) when the file cannot be read. */
+  page(query: { before?: string; limit: number }): Promise<{ events: McpAuditEvent[]; truncated: boolean }>;
+}
+
+export type { McpExposure };
+
 // ---------------------------------------------------------------------------
 // Foundation interfaces
 // ---------------------------------------------------------------------------
@@ -261,7 +315,7 @@ export interface McpProfileSource {
 }
 
 /** Why a gateway pass was requested; coalesced by the gateway, never a payload. */
-export type McpApplyReason = 'start' | 'attachment' | 'access' | 'periodic';
+export type McpApplyReason = 'start' | 'attachment' | 'access' | 'periodic' | 'operator';
 
 /** What slice 04 (and the lifecycle hooks) call to ask the gateway for a pass. Never throws, never waits. */
 export interface McpApplyTrigger {
@@ -420,6 +474,10 @@ export interface McpRuntime {
   access: McpAccessControl;
   /** Slice 04's upstream credential writer, which slice 03's apply calls. */
   credentials: McpUpstreamCredentialWriter;
+  /** Slice 05: the operator switch (D05-1). */
+  providerSwitch: McpProviderSwitch;
+  /** Slice 05: the control-plane audit log (D05-11). */
+  audit: McpAuditLog;
   /** Slice 03's target-id ledger (`config/mcp/target-ledger.json`); absent when the gateway is not built. */
   targetLedger?: McpTargetLedger;
   /**
@@ -431,4 +489,15 @@ export interface McpRuntime {
   /** Boot order: `load()` → `gateway.beginBoot()` → `access.start(loaded)` → `gateway.start()`. */
   start(): Promise<void>;
   status(): McpRuntimeStatus;
+  /**
+   * Slice 05 (D05-2): switch MCP on or off at run time. Off: write the file, bar every profile,
+   * withhold the route, stop the loop, request a reconcile. On: write the file, then the boot
+   * order, so the bars lower only after a confirmed apply. Refuses with `MCP_NOT_INSTALLED` while
+   * the host gate is off and `MCP_LEGACY_ISOLATION` under legacy isolation.
+   */
+  setEnabled(on: boolean, by?: string): Promise<void>;
+  /** Subscribe to state changes of the effective switch, the gateway state or its generations; returns the unsubscribe. */
+  onChange(listener: () => void): () => void;
+  /** Tell subscribers that something that feeds `mcp_update` may have changed; cheap and idempotent. */
+  notifyChange(): void;
 }

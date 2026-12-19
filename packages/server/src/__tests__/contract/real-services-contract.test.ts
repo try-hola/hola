@@ -35,6 +35,11 @@ import { createMcpRuntime, createMockMcpRuntime } from '../../services/core/mcp/
 import { MockMcpAccessService } from '../../services/core/mcp/access';
 import type { McpAccessService } from '../../services/core/mcp/types';
 import { started as accessStarted } from '../mcp/access-harness';
+import { MockMcpAuditLog, RealMcpAuditLog } from '../../services/core/mcp/audit-log';
+import { MockMcpProviderSwitch, RealMcpProviderSwitch } from '../../services/core/mcp/provider-switch';
+import { MockMcpFileStore } from '../../services/core/mcp/files';
+import type { McpAuditLog, McpProviderSwitch } from '../../services/core/mcp/types';
+import { mcpPaths } from '../../services/core/mcp/types';
 import { ValidationError } from '../../middleware/error-mapping';
 
 type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
@@ -243,6 +248,43 @@ describe('Contract (real services): MCP runtime (spec 002 foundation)', () => {
       await expect(svc.revokeToken('aaaaaaaaaaaa')).rejects.toMatchObject({ code: 'MCP_TOKEN_NOT_FOUND' });
     });
   }
+
+  /** Slice 05: the operator switch and the audit log, Real and Mock, honour one contract. */
+  for (const kind of ['real', 'mock'] as const) {
+    test(`${kind} provider switch: absent follows the host gate, off is off, restore quarantine writes off, a stray key is never accepted`, async () => {
+      const files = new MockMcpFileStore();
+      const paths = mcpPaths('/data');
+      const sw: McpProviderSwitch =
+        kind === 'real' ? new RealMcpProviderSwitch(files, paths, { env: { HOLA_MCP_ENABLED: 'true' } }) : new MockMcpProviderSwitch({ hostGate: true });
+      await sw.load();
+      expect(sw.effective()).toEqual({ on: true });
+      await sw.set({ enabled: false }, 'Administrator');
+      expect(sw.effective()).toEqual({ on: false, reason: 'operator-disabled' });
+      await sw.set({ enabled: true });
+      await sw.quarantine();
+      expect(sw.operator()).toMatchObject({ state: 'off', reason: 'restore' });
+      await expect(sw.set({})).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    test(`${kind} audit log: closed events only, newest first`, async () => {
+      const files = new MockMcpFileStore();
+      const log: McpAuditLog = kind === 'real' ? new RealMcpAuditLog(files, mcpPaths('/data')) : new MockMcpAuditLog();
+      expect(await log.append({ action: 'profile.create', by: 'Administrator', target: 'dev', extra: 'dropped' } as never)).toBe(true);
+      expect(await log.append({ action: 'profile.delete', target: 'dev' })).toBe(true);
+      const page = await log.page({ limit: 10 });
+      expect(page.events.map((e) => e.action)).toEqual(['profile.delete', 'profile.create']);
+      expect(JSON.stringify(page)).not.toContain('dropped');
+    });
+  }
+
+  test('the runtime exposes the switch and the audit log in both flavours', () => {
+    const real = createMcpRuntime({ dataDir: '/nonexistent-hola-test', docker: new MockDockerService() });
+    const mock = createMockMcpRuntime();
+    for (const rt of [real, mock]) {
+      expect(rt.providerSwitch).toBeDefined();
+      expect(rt.audit).toBeDefined();
+    }
+  });
 
   test('the Real runtime writes the adapter store as a group-readable 0440 file through the real file store', async () => {
     dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-runtime-'));

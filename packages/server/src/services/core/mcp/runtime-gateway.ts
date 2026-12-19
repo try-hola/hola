@@ -30,5 +30,6 @@ export function buildGatewayParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
     adapter: { container: resolveMcpAuthContainer(env.HOLA_MCP_AUTH_CONTAINER), service: ADAPTER_SERVICE },
     prm: () => rt.access.protectedResourceMetadata(),
     limits: { rateLimitPerMinute: settings.rateLimitPerMinute, responseIdleTimeoutSeconds: settings.responseIdleTimeoutSeconds },
+    onChange: () => rt.notifyChange(),
   });
 }

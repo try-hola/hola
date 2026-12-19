@@ -6,7 +6,7 @@
 // be read is `unknown` (with the reason), never `pass` — so an all-unknown report
 // is `unknown` overall, not healthy.
 
-export type DiagnosticArea = 'cli' | 'host' | 'disk' | 'docker' | 'dns' | 'tls' | 'auth' | 'catalog' | 'health';
+export type DiagnosticArea = 'cli' | 'host' | 'disk' | 'docker' | 'dns' | 'tls' | 'auth' | 'catalog' | 'health' | 'mcp';
 
 export type DiagnosticStatus = 'pass' | 'warn' | 'fail' | 'unknown';
 

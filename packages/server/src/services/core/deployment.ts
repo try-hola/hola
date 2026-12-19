@@ -805,6 +805,8 @@ export interface DeploymentService extends HealthCheckable {
    * deployment service has none.
    */
   mcpDesiredTargets?(options?: import('./mcp/desired').McpDesiredOptions): Promise<import('./mcp/desired').McpDesiredTargets>;
+  /** Slice 05: run one whole platform reconcile now (the operator switch changed, or an operator asked); never throws. */
+  requestMcpReconcile?(): Promise<void>;
   /** The active release's carry-forward config (app env incl. secrets + system overrides), for an upgrade. */
   getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
   /** The active release's full config (typed appEnv rows, spec intact, + system
@@ -3821,6 +3823,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     mcpRuntime?.bindDeployments(this);
     // The rollup's provider state and each endpoint's participation follow the gateway's own status.
     if (mcp && mcpRuntime) mcp.setGatewaySource(() => mcpRuntime.status().gateway);
+    if (mcp && mcpRuntime) mcp.setOperatorSource(() => mcpRuntime.providerSwitch);
     this.tailscale = tailscaleIngress ?? new RealTailscaleIngressService(dockerService);
     this.platformAttachments = new PlatformAttachmentReconciler(dockerService, platformContainers(), (id, observation) => {
       if (observation) this.mcpService?.observe(id, observation);
@@ -4194,6 +4197,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         gatewayContainer: providerOn ? await present(gatewayName) : false,
         adapterContainer: providerOn ? await present(resolveMcpAuthContainer()) : false,
         gatewayUrl: `http://${gatewayName}:${MCP_GATEWAY_PORT}`,
+        // The operator's choice wins over HOLA_MCP_EXPOSURE (slice 05, D05-4).
+        ...(rt.providerSwitch.exposure().source === 'operator' ? { exposure: rt.providerSwitch.exposure().mode } : {}),
       });
       const key = JSON.stringify(decision);
       if (key !== this.lastMcpRoute) {
@@ -4241,6 +4246,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return run().catch((error) => {
       this.logger.warn('Platform attachment reconcile failed', { error: error instanceof Error ? error.message : String(error) });
     });
+  }
+
+  /** One whole reconcile on request (spec 002 slice 05): attachments, the MCP route, then a gateway pass. Never throws. */
+  requestMcpReconcile(): Promise<void> {
+    return this.reconcileEveryDeployment();
   }
 
   /** Stop the periodic attachment reconcile (shutdown, tests). */

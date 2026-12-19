@@ -331,7 +331,16 @@ describe('non-admin authorization sweep', () => {
     ];
   }
   const PUBLIC = new Set(['POST /api/auth/login', 'POST /api/auth/logout', 'POST /api/echo']);
-  const ADMIN_READS = new Set(['GET /api/auth/sessions']);
+  const ADMIN_READS = new Set([
+    'GET /api/auth/sessions',
+    // MCP control plane (spec 002, slice 05): everything but status and targets is administrator-only.
+    'GET /api/mcp/profiles',
+    'GET /api/mcp/bindings',
+    'GET /api/mcp/tokens',
+    'GET /api/mcp/tool-listings',
+    'GET /api/mcp/audit',
+    'GET /api/mcp/client-setup',
+  ]);
   const decide = (p: Principal, method: string, path: string) =>
     authorizeRequest(p, getRequiredCapability(path, method), (pr, c) => principalHasCapability(pr, c));
 
@@ -360,6 +369,34 @@ describe('non-admin authorization sweep', () => {
     expect(decide(operator, 'POST', '/api/deployments/x1/grants')).toBe('missing-capability');
     expect(decide(operator, 'DELETE', '/api/deployments/x1/grants/privileged:runner')).toBe('missing-capability');
     expect(decide(operator, 'GET', '/api/auth/sessions')).toBe('missing-capability');
+  });
+
+  test('every MCP mutation and administrator read is refused to a read-only principal; status and targets are not', () => {
+    for (const [method, path] of [
+      ['PUT', '/api/mcp/provider'],
+      ['POST', '/api/mcp/reconcile'],
+      ['POST', '/api/mcp/profiles'],
+      ['PATCH', '/api/mcp/profiles/x1'],
+      ['PUT', '/api/mcp/profiles/x1/grants'],
+      ['DELETE', '/api/mcp/profiles/x1'],
+      ['GET', '/api/mcp/profiles'],
+      ['GET', '/api/mcp/bindings'],
+      ['PUT', '/api/mcp/bindings/8b0f7c9e-1d2a-4c3b-9e5f-0123456789ab'],
+      ['DELETE', '/api/mcp/bindings/8b0f7c9e-1d2a-4c3b-9e5f-0123456789ab'],
+      ['GET', '/api/mcp/tokens'],
+      ['POST', '/api/mcp/tokens'],
+      ['POST', '/api/mcp/tokens/abcdefghijkl/rotate'],
+      ['DELETE', '/api/mcp/tokens/abcdefghijkl'],
+      ['POST', '/api/mcp/tool-listings'],
+      ['GET', '/api/mcp/tool-listings'],
+      ['GET', '/api/mcp/audit'],
+      ['GET', '/api/mcp/client-setup'],
+    ] as const) {
+      expect(decide(READONLY, method, path)).toBe('missing-capability');
+      expect(decide(ADMIN, method, path)).toBe('allow');
+    }
+    expect(decide(READONLY, 'GET', '/api/mcp/status')).toBe('allow');
+    expect(decide(READONLY, 'GET', '/api/mcp/targets')).toBe('allow');
   });
 
   // Spec 002, slice 02: MCP consent rides the existing grant routes, so it needs the same

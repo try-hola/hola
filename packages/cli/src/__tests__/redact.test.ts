@@ -118,3 +118,44 @@ describe('redaction (spec 016, SC-004)', () => {
   });
 });
 
+
+describe('mcp-token rule (spec 002 slice 05, D05-13)', () => {
+  const secret = 'A'.repeat(43);
+  const token = `hola_mcp_abcdefghijkl_${secret}`;
+  const redacted = (text: string) => {
+    const ctx = newRedactionContext([]);
+    return { out: redactText(text, ctx), ctx };
+  };
+
+  it('redacts a well-formed token and counts it under mcp-token', () => {
+    const { out, ctx } = redacted(`the token is ${token} end`);
+    expect(out).toBe('the token is [REDACTED:mcp-token] end');
+    expect(ctx.counts['mcp-token']).toBe(1);
+  });
+
+  it('redacts a truncated hola_mcp_ run', () => {
+    const { out } = redacted('copied hola_mcp_abcdefghijkl_AAAA then stopped');
+    expect(out).not.toContain('AAAA');
+    expect(out).toContain('[REDACTED:mcp-token]');
+    expect(redacted('prefix hola_mcp_ only').out).toContain('[REDACTED:mcp-token]');
+  });
+
+  it('redacts the token inside an X-API-Key header', () => {
+    const { out, ctx } = redacted(`X-API-Key: ${token}`);
+    expect(out).toBe('X-API-Key: [REDACTED:mcp-token]');
+    expect(ctx.counts['mcp-token']).toBe(1);
+  });
+
+  it('redacts the token inside JSON and with percent-encoded underscores', () => {
+    expect(redacted(JSON.stringify({ header: { 'x-api-key': token } })).out).not.toContain(secret);
+    const encoded = redacted(`?k=hola%5Fmcp%5Fabcdefghijkl%5F${secret}`).out;
+    expect(encoded).not.toContain(secret);
+    expect(encoded).toContain('[REDACTED:mcp-token]');
+  });
+
+  it('is idempotent and leaves ordinary text alone', () => {
+    const once = redacted(`a ${token} b`).out;
+    expect(redacted(once).out).toBe(once);
+    expect(redacted('mcp is not a token; hola_mcp-gateway is a name').out).toContain('mcp is not a token');
+  });
+});

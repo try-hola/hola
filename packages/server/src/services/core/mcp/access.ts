@@ -92,6 +92,8 @@ export interface McpAccessDeps {
   /** Late-bound: slice 03's gateway control. Absent → nothing to ask. */
   apply: () => McpApplyTrigger | undefined;
   audit?: (event: McpAccessAuditEvent) => void;
+  /** Slice 05 (D05-3): turn the operator switch off after a restore quarantine. Must not throw. */
+  onQuarantine?: () => Promise<void>;
   now?: () => Date;
   /** Folding interval; tests pass 0 to disable the timer. */
   timerMs?: number;
@@ -314,6 +316,7 @@ export class RealMcpAccessService implements McpAccessControl {
     });
     for (const userUuid of dropped) this.cleanups.set(userUuid, { removeGroup: true });
     this.audit({ action: 'restore.quarantine', target: 'all' });
+    await this.deps.onQuarantine?.();
   }
 
   // -- usage ---------------------------------------------------------------------------------

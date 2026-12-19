@@ -258,6 +258,11 @@ export interface McpRouteContext {
   gatewayContainer: boolean;
   adapterContainer: boolean;
   gatewayUrl: string;
+  /**
+   * The operator's exposure choice (slice 05, D05-4). When given it wins over `HOLA_MCP_EXPOSURE`,
+   * including an environment value that would otherwise be a problem.
+   */
+  exposure?: 'private' | 'public';
 }
 
 /**
@@ -269,15 +274,16 @@ export interface McpRouteContext {
 export function mcpRouteDecision(env: NodeJS.ProcessEnv, ctx: McpRouteContext): McpRouteDecision {
   if (!ctx.providerEnabled) return { state: 'withheld', reason: 'provider-disabled' };
   const settings = resolveMcpSettings(env);
-  const problem = settings.problems[0];
+  const exposure = ctx.exposure ?? settings.exposure;
+  const problem = settings.problems.find((p) => !(ctx.exposure !== undefined && p.reason === 'exposure-unsupported'));
   if (problem) return { state: 'withheld', reason: problem.reason };
   if (!settings.domain) return { state: 'withheld', reason: 'domain-unset' };
-  if (settings.exposure === 'public' && (env.HOLA_AUTH_MODE?.trim() || 'none') === 'none') return { state: 'withheld', reason: 'exposure-public-needs-auth' };
+  if (exposure === 'public' && (env.HOLA_AUTH_MODE?.trim() || 'none') === 'none') return { state: 'withheld', reason: 'exposure-public-needs-auth' };
   if (!ctx.gatewayContainer) return { state: 'withheld', reason: 'gateway-absent' };
   if (!ctx.adapterContainer) return { state: 'withheld', reason: 'adapter-absent' };
   return {
     state: 'emitted',
-    route: { host: settings.domain, url: ctx.gatewayUrl, ...(settings.exposure === 'private' ? { sourceRange: settings.privateSources } : {}) },
+    route: { host: settings.domain, url: ctx.gatewayUrl, ...(exposure === 'private' ? { sourceRange: settings.privateSources } : {}) },
   };
 }
 

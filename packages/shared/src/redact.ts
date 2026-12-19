@@ -27,6 +27,7 @@ export type RedactionRule =
   | 'cookie'
   | 'aws-key-id'
   | 'vendor-token'
+  | 'mcp-token'
   | 'flow-token'
   | 'param';
 
@@ -139,6 +140,14 @@ const FORMAT_RULES: FormatRule[] = [
     rule: 'vendor-token',
     re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,}|tskey-[a-z]+-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/g,
     replace: () => '[REDACTED:vendor-token]',
+  },
+  {
+    // A Hola MCP token (`hola_mcp_<id>_<secret>`) and any `hola_mcp_` run, including a truncated one,
+    // in a header, JSON, a URL, or with its underscores percent-encoded (spec 002, slice 05, D05-13).
+    // Ahead of the generic `param` rule so `X-API-Key: <token>` is named for what it is.
+    rule: 'mcp-token',
+    re: /\bhola(?:_|%5[Ff])mcp(?:_|%5[Ff])[A-Za-z0-9_%-]*/g,
+    replace: () => '[REDACTED:mcp-token]',
   },
   { rule: 'flow-token', re: /\b(flow_token=)(?!\[REDACTED)[^&\s"']+/g, replace: (_m, head) => `${head}[REDACTED:flow-token]` },
   {

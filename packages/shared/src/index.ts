@@ -166,6 +166,26 @@ export const API = {
   // multiplexed so list views stay live from one connection.
   events: '/api/events',
 
+  // MCP aggregation control plane (spec 002, slice 05). Control-plane credentials only: a Hola MCP
+  // token or an MCP-provider access token is refused (401) on every route here.
+  mcp: {
+    status: '/api/mcp/status',
+    targets: '/api/mcp/targets',
+    provider: '/api/mcp/provider',
+    reconcile: '/api/mcp/reconcile',
+    profiles: '/api/mcp/profiles',
+    profile: (id: string) => `/api/mcp/profiles/${encodeURIComponent(id)}`,
+    profileGrants: (id: string) => `/api/mcp/profiles/${encodeURIComponent(id)}/grants`,
+    bindings: '/api/mcp/bindings',
+    binding: (userUuid: string) => `/api/mcp/bindings/${encodeURIComponent(userUuid)}`,
+    tokens: '/api/mcp/tokens',
+    token: (id: string) => `/api/mcp/tokens/${encodeURIComponent(id)}`,
+    tokenRotate: (id: string) => `/api/mcp/tokens/${encodeURIComponent(id)}/rotate`,
+    toolListings: '/api/mcp/tool-listings',
+    audit: '/api/mcp/audit',
+    clientSetup: '/api/mcp/client-setup',
+  },
+
   system: {
     status: '/api/system/status',
     health: '/api/system/health',
@@ -494,7 +514,11 @@ export type McpProviderState = {
     | 'apply-unconfirmed'
     | 'stopped-fail-closed'
     | 'gateway-stopped'
-    | 'access-store-unavailable';
+    | 'access-store-unavailable'
+    // Slice 05: the operator switch (D05-1). `not-installed` is reported by the status view only.
+    | 'not-installed'
+    | 'operator-disabled'
+    | 'operator-switch-unreadable';
 };
 
 /**
@@ -516,6 +540,9 @@ export type McpTargetStatus = {
     | 'excluded';
 };
 
+/** How much of the active target set a tool listing has covered. */
+export type McpToolCoverage = 'not-observed' | 'partial' | 'complete';
+
 /** The gateway's state as the operator sees it (data-model.md §13). `lastError` is sanitized. */
 export type McpGatewayStatus = {
   state: 'disabled' | 'starting' | 'healthy' | 'degraded';
@@ -530,7 +557,8 @@ export type McpGatewayStatus = {
   routeReason?: string;
   limits: { rateLimitPerMinute: number; responseIdleTimeoutSeconds: number };
   concurrencyBound: 'none';
-  toolNames: 'not-observed';
+  /** Coverage of the operator's tool listings over the active targets (slice 05, D05-7). */
+  toolNames: McpToolCoverage;
   targets: McpTargetStatus[];
 };
 
@@ -576,6 +604,202 @@ export interface McpSubjectBinding {
   username?: string;
   profile: string;
   boundAt: string;
+}
+
+// ------------------------------------------------------
+// MCP control plane (spec 002, slice 05; contracts/mcp-control-api.md)
+// ------------------------------------------------------
+
+export type McpExposure = 'private' | 'public';
+
+export interface McpProviderUpdate {
+  enabled?: boolean;
+  exposure?: McpExposure;
+  /** Required, and must be true, when `exposure` becomes 'public'. */
+  acknowledgePublicExposure?: boolean;
+}
+
+export interface McpStatusResponse {
+  hostGate: { enabled: boolean; warning?: string };
+  operatorSwitch:
+    | { state: 'absent' }
+    | { state: 'on' | 'off'; reason: 'operator' | 'restore'; changedAt: string; changedBy?: string }
+    | { state: 'unreadable' };
+  effective: 'on' | 'off';
+  provider: McpProviderState;
+  exposure: { mode: McpExposure; source: 'operator' | 'environment' | 'default'; publicAcknowledgedAt?: string };
+  endpoint: { url?: string; route: 'emitted' | 'withheld'; routeReason?: string };
+  /** Setting names from `resolveMcpSettings`, never values. */
+  settingsProblems: string[];
+  auth: {
+    holaTokens: boolean;
+    oauth: { state: 'ready' | 'unavailable' | 'not-offered'; issuer?: string; clientId?: string };
+  };
+  /** Absent while the host gate is off. */
+  gateway?: McpGatewayStatus;
+  access?: { state: 'starting' | 'ready' | 'unavailable'; reason?: string };
+  counts: {
+    targets: { active: number; pending: number; degraded: number; withdrawn: number };
+    /** Endpoints declared or changed and not consented. */
+    pendingConsent: number;
+    profiles: number;
+    activeTokens: number;
+    bindings: number;
+  };
+  tools: {
+    observed: McpToolCoverage;
+    lastListingAt?: string;
+    /** Names whose public form exceeds 64 characters (FR-055). */
+    longNames: number;
+    /** All-tools targets with names added since the acknowledgement. */
+    reviewsPending: number;
+  };
+  checkedAt: string;
+}
+
+export interface McpTargetRow {
+  deploymentId: string;
+  deploymentName?: string;
+  app: string;
+  endpointId: string;
+  /** Once consented. */
+  targetId?: string;
+  participation: McpParticipationState;
+  /** From the gateway, when built. */
+  target?: McpTargetStatus;
+  /** The app's own status, kept separate from the target's. */
+  appState: DeploymentStatus;
+  tools?: { count: number; longNames: number; listed: boolean; observedAt: string };
+  /** A count; profile ids are admin-only. */
+  grantedProfiles: number;
+}
+
+export interface McpToolListing {
+  listedAt: string;
+  /** Resolved label; absent when unknown. */
+  profile?: string;
+  generation: number;
+  protocolVersion: string;
+  targets: {
+    targetId: string;
+    deploymentId: string;
+    endpointId: string;
+    tools: { name: string; publicName: string; long: boolean }[];
+  }[];
+  /** Names with no known target prefix (counted only). */
+  unmatched: number;
+  /** Active target ids this listing did not see. */
+  notCovered: string[];
+  /** A bound was reached. */
+  truncated: boolean;
+  reviews: { profile: string; targetId: string; added: string[] }[];
+}
+
+export interface McpToolObservations {
+  targets: { targetId: string; names: string[]; observedAt: string; profile?: string; generation: number }[];
+  reviews: { profile: string; targetId: string; acknowledgedAt: string; acknowledgedBy?: string; added: string[] }[];
+}
+
+export type McpAuditAction =
+  | 'provider.enable'
+  | 'provider.disable'
+  | 'exposure.set'
+  | 'reconcile.request'
+  | 'gateway.apply'
+  | 'profile.create'
+  | 'profile.rename'
+  | 'profile.grants'
+  | 'profile.delete'
+  | 'binding.create'
+  | 'binding.delete'
+  | 'token.create'
+  | 'token.rotate'
+  | 'token.revoke'
+  | 'restore.quarantine'
+  | 'grant.mcp-consent'
+  | 'grant.mcp-revoke'
+  | 'grant.mcp-disable'
+  | 'params.reconsent'
+  | 'tools.list';
+
+export interface McpAuditEvent {
+  at: string;
+  action: McpAuditAction;
+  by?: string;
+  /** Profile id, token id, `oauth:<12 hex>`, or `<deploymentId>/<endpointId>`. */
+  target?: string;
+  outcome?: 'ok' | 'refused' | 'failed' | 'confirmed' | 'validate-failed' | 'apply-unconfirmed' | 'stopped-fail-closed';
+  /** A closed code. */
+  reason?: string;
+  generation?: number;
+  counts?: { targets?: number; tools?: number };
+}
+
+/** The adapter's whitelisted decision fields only (`mcp-auth/log.ts`). */
+export interface McpDecisionEntry {
+  time: string;
+  correlationId: string;
+  status: number;
+  reason?: string;
+  profile?: string;
+  principal?: string;
+  tokenId?: string;
+  via?: string;
+  revision?: number;
+  latencyMs: number;
+}
+
+export type McpAuditPage =
+  | { source: 'control'; events: McpAuditEvent[]; truncated: boolean }
+  | { source: 'decisions'; entries: McpDecisionEntry[]; truncated: boolean; adapter: 'read' | 'absent' | 'unreadable' };
+
+export interface McpClientSetup {
+  /** `https://<HOLA_MCP_DOMAIN>/mcp` */
+  endpoint: string;
+  exposure: McpExposure;
+  configurations: {
+    id: 'streamable-http-bearer' | 'streamable-http-x-api-key' | 'typescript-sdk-token';
+    label: string;
+    /** What proved it; named clients are never `harness`. */
+    proof: 'harness';
+    /** Contains the literal placeholder `<HOLA_MCP_TOKEN>`, never a token. */
+    snippet: string;
+  }[];
+  oauth?: { issuer: string; clientId: string; redirectUris: string[]; scope: 'hola:mcp'; proof: 'harness' };
+  /** Qualified in slice 07. */
+  namedClients: { name: string; status: 'NOT RUN'; note: string }[];
+  /** Fixed strings. */
+  notes: string[];
+}
+
+export type SSEMcpUpdateEvent = {
+  type: 'mcp_update';
+  data: {
+    effective: 'on' | 'off';
+    gatewayState?: McpGatewayStatus['state'];
+    reason?: string;
+    desiredGeneration?: number;
+    appliedGeneration?: number;
+    at: string;
+  };
+};
+
+/** `PUT /api/mcp/profiles/:id/grants` body. */
+export interface McpSetGrantsRequest {
+  grants: McpProfileGrant[];
+}
+
+/** `POST /api/mcp/tokens` body. */
+export interface McpCreateTokenRequest {
+  name: string;
+  profile: string;
+  expiresInDays?: number;
+}
+
+/** `POST /api/mcp/reconcile` answer (202). */
+export interface McpReconcileResponse {
+  requestedAt: string;
+  desiredGeneration: number;
 }
 
 /** The operator's restore decision at draft creation. Created once, consumed once. */
@@ -1053,6 +1277,11 @@ export type ErrorResponse = {
     code: string;
     message: string;
     details?: unknown;
+    /** What the operator can do next (MCP control plane and others that name one). */
+    action?: string;
+    /** A closed code qualifying `code`. */
+    reason?: string;
+    requestId?: string;
   };
 };
 
@@ -2703,7 +2932,7 @@ export type SSEDeploymentDeletedEvent = {
   data: { deploymentId: string };
 };
 
-export type SSEEvent = SSELogEvent | SSEJobUpdateEvent | SSESystemUpdateEvent | SSEDeploymentUpdateEvent | SSEDeploymentDeletedEvent;
+export type SSEEvent = SSELogEvent | SSEJobUpdateEvent | SSESystemUpdateEvent | SSEDeploymentUpdateEvent | SSEDeploymentDeletedEvent | SSEMcpUpdateEvent;
 
 // Connection status for SSE
 export type SSEConnectionState = 'connecting' | 'connected' | 'disconnected' | 'error';

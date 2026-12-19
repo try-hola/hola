@@ -1003,6 +1003,257 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     requestBodyType: 'PatchBackupSettingsRequest',
     responseType: 'PatchBackupSettingsResponse'
   },
+  // MCP control plane (spec 002, slice 05)
+  {
+    path: '/api/mcp/status',
+    method: 'GET',
+    operationId: 'getMcpStatus',
+    summary: 'MCP status',
+    description: 'Provider switch, gateway, access and target counts. Readable by every signed-in principal; never names tools, tokens or users.',
+    tags: ['mcp'],
+    responseType: 'McpStatusResponse'
+  },
+  {
+    path: '/api/mcp/targets',
+    method: 'GET',
+    operationId: 'listMcpTargets',
+    summary: 'MCP targets',
+    description: 'Each deployment endpoint with the app state and the gateway target state shown separately.',
+    tags: ['mcp'],
+    responseType: 'McpTargetRow[]'
+  },
+  {
+    path: '/api/mcp/provider',
+    method: 'PUT',
+    operationId: 'setMcpProvider',
+    summary: 'Set the MCP provider switch and exposure',
+    description: 'Administrator. Enable or disable MCP aggregation and choose private or public exposure (public needs an explicit acknowledgement).',
+    tags: ['mcp'],
+    requestBodyType: 'McpProviderUpdate',
+    responseType: 'McpStatusResponse'
+  },
+  {
+    path: '/api/mcp/reconcile',
+    method: 'POST',
+    operationId: 'reconcileMcp',
+    summary: 'Request an MCP reconcile',
+    description: 'Administrator. Asks the gateway for a pass; answers 202 with the desired generation.',
+    tags: ['mcp'],
+    responseType: 'McpReconcileResponse'
+  },
+  {
+    path: '/api/mcp/profiles',
+    method: 'GET',
+    operationId: 'listMcpProfiles',
+    summary: 'List MCP connection profiles',
+    description: 'Administrator. Connection profiles with their grants and counts.',
+    tags: ['mcp'],
+    responseType: 'McpProfile[]'
+  },
+  {
+    path: '/api/mcp/profiles',
+    method: 'POST',
+    operationId: 'createMcpProfile',
+    summary: 'Create an MCP connection profile',
+    description: 'Administrator. A profile has no grants until some are added.',
+    tags: ['mcp'],
+    requestBodyType: '{ id, name }',
+    responseType: 'McpProfile'
+  },
+  {
+    path: '/api/mcp/profiles/{id}',
+    method: 'PATCH',
+    operationId: 'renameMcpProfile',
+    summary: 'Rename an MCP connection profile',
+    description: 'Administrator.',
+    tags: ['mcp'],
+    parameters: [
+      {
+        name: 'id',
+        in: 'path',
+        description: 'Identifier',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    requestBodyType: '{ name }',
+    responseType: 'McpProfile'
+  },
+  {
+    path: '/api/mcp/profiles/{id}/grants',
+    method: 'PUT',
+    operationId: 'setMcpProfileGrants',
+    summary: 'Replace the grants of an MCP profile',
+    description: 'Administrator. Exact tool lists by default; an all-tools grant needs an explicit acknowledgement.',
+    tags: ['mcp'],
+    parameters: [
+      {
+        name: 'id',
+        in: 'path',
+        description: 'Identifier',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    requestBodyType: 'McpSetGrantsRequest',
+    responseType: 'McpProfile'
+  },
+  {
+    path: '/api/mcp/profiles/{id}',
+    method: 'DELETE',
+    operationId: 'deleteMcpProfile',
+    summary: 'Delete an MCP connection profile',
+    description: 'Administrator. Revokes its tokens and drops its bindings.',
+    tags: ['mcp'],
+    parameters: [
+      {
+        name: 'id',
+        in: 'path',
+        description: 'Identifier',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    responseType: 'void'
+  },
+  {
+    path: '/api/mcp/bindings',
+    method: 'GET',
+    operationId: 'listMcpBindings',
+    summary: 'List MCP OAuth bindings',
+    description: 'User administrator. Per-user bindings only.',
+    tags: ['mcp'],
+    responseType: 'McpSubjectBinding[]'
+  },
+  {
+    path: '/api/mcp/bindings/{userUuid}',
+    method: 'PUT',
+    operationId: 'bindMcpUser',
+    summary: 'Bind a user to an MCP connection profile',
+    description: 'User administrator.',
+    tags: ['mcp'],
+    parameters: [
+      {
+        name: 'userUuid',
+        in: 'path',
+        description: 'User UUID',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    requestBodyType: '{ profile }',
+    responseType: 'McpSubjectBinding'
+  },
+  {
+    path: '/api/mcp/bindings/{userUuid}',
+    method: 'DELETE',
+    operationId: 'unbindMcpUser',
+    summary: 'Remove an MCP OAuth binding',
+    description: 'User administrator.',
+    tags: ['mcp'],
+    parameters: [
+      {
+        name: 'userUuid',
+        in: 'path',
+        description: 'User UUID',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    responseType: 'void'
+  },
+  {
+    path: '/api/mcp/tokens',
+    method: 'GET',
+    operationId: 'listMcpTokens',
+    summary: 'List MCP tokens',
+    description: 'Administrator. Metadata only; the token value is never returned again.',
+    tags: ['mcp'],
+    responseType: 'McpTokenMetadata[]'
+  },
+  {
+    path: '/api/mcp/tokens',
+    method: 'POST',
+    operationId: 'createMcpToken',
+    summary: 'Create an MCP token',
+    description: 'Administrator. The value is returned once, in this response, with cache-control: no-store.',
+    tags: ['mcp'],
+    requestBodyType: 'McpCreateTokenRequest',
+    responseType: 'McpTokenCreated'
+  },
+  {
+    path: '/api/mcp/tokens/{id}/rotate',
+    method: 'POST',
+    operationId: 'rotateMcpToken',
+    summary: 'Rotate an MCP token',
+    description: 'Administrator. Returns the new value once; the old token is revoked.',
+    tags: ['mcp'],
+    parameters: [
+      {
+        name: 'id',
+        in: 'path',
+        description: 'Identifier',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    responseType: 'McpTokenCreated'
+  },
+  {
+    path: '/api/mcp/tokens/{id}',
+    method: 'DELETE',
+    operationId: 'revokeMcpToken',
+    summary: 'Revoke an MCP token',
+    description: 'Administrator. Idempotent for an already revoked token.',
+    tags: ['mcp'],
+    parameters: [
+      {
+        name: 'id',
+        in: 'path',
+        description: 'Identifier',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ],
+    responseType: 'void'
+  },
+  {
+    path: '/api/mcp/tool-listings',
+    method: 'POST',
+    operationId: 'listMcpTools',
+    summary: 'List the tools one MCP credential can see',
+    description: 'Administrator. The credential is used once in memory and never stored or echoed.',
+    tags: ['mcp'],
+    requestBodyType: '{ credential }',
+    responseType: 'McpToolListing'
+  },
+  {
+    path: '/api/mcp/tool-listings',
+    method: 'GET',
+    operationId: 'getMcpToolObservations',
+    summary: 'Read the latest tool observations',
+    description: 'Administrator. Names observed by the last listings.',
+    tags: ['mcp'],
+    responseType: 'McpToolObservations'
+  },
+  {
+    path: '/api/mcp/audit',
+    method: 'GET',
+    operationId: 'getMcpAudit',
+    summary: 'Read the MCP audit view',
+    description: 'Administrator. source=control (this platform\'s own events) or source=decisions (the adapter\'s whitelisted decision fields).',
+    tags: ['mcp'],
+    responseType: 'McpAuditPage'
+  },
+  {
+    path: '/api/mcp/client-setup',
+    method: 'GET',
+    operationId: 'getMcpClientSetup',
+    summary: 'Read client setup information',
+    description: 'Administrator. Harness-tested forms with a placeholder token only.',
+    tags: ['mcp'],
+    responseType: 'McpClientSetup'
+  },
 ];
 
 /**
@@ -1601,7 +1852,8 @@ API requests are rate limited to ensure system stability. See response headers f
       { name: 'logs', description: 'Real-time log streaming' },
       { name: 'backups', description: 'Backup creation, restoration, and management' },
       { name: 'notifications', description: 'Notification management and alerts' },
-      { name: 'settings', description: 'System configuration and settings' }
+      { name: 'settings', description: 'System configuration and settings' },
+      { name: 'mcp', description: 'MCP aggregation control plane (not shipped; off by default)' }
     ]
   };
 

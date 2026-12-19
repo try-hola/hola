@@ -70,6 +70,8 @@ export interface McpGatewayOptions {
   now?: () => Date;
   /** The RFC 9728 document, when OAuth is provisioned; absent → no metadata route. */
   prm?: () => McpRenderInput['prm'];
+  /** Called after a pass and on stop, so the runtime can tell subscribers the state may have changed (slice 05). Never throws. */
+  onChange?: () => void;
 }
 
 /** What the operator-facing parts call on top of the runtime's control surface. */
@@ -227,6 +229,7 @@ export class RealMcpGatewayService implements McpGatewayService {
     this.stopped = true;
     this.wanted = false;
     this.release(true);
+    this.options.onChange?.();
   }
 
   requestApply(reason: McpApplyReason): void {
@@ -319,6 +322,7 @@ export class RealMcpGatewayService implements McpGatewayService {
       this.redact = (t) => t;
       this.completedPasses += 1;
       this.release(false);
+      this.options.onChange?.();
       if (outcome === 'retry' && !this.stopped) {
         this.retryDelay = this.retryDelay === 0 ? this.timings.retryInitialMs : Math.min(this.retryDelay * 2, this.timings.retryMaxMs);
         await this.sleep(this.retryDelay);

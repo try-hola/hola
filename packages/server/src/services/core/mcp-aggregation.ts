@@ -75,13 +75,23 @@ export interface McpAggregationService {
   forget(deploymentId: string): void;
   /** Where the gateway's status comes from (slice 03); read on every call. Optional: absent, only the slice 02 states exist. */
   setGatewaySource(source: (() => McpGatewaySlot) | undefined): void;
+  /** Slice 05 (D05-1): the operator switch, read on every call so a change is seen at once. */
+  setOperatorSource(source: (() => OperatorSwitchView | undefined) | undefined): void;
+}
+
+/** What this service needs of the operator switch (a `McpProviderSwitch` satisfies it). */
+export interface OperatorSwitchView {
+  operatorAllows(): { allows: boolean; reason?: 'operator-disabled' | 'operator-switch-unreadable' };
 }
 
 /** What the runtime says about the gateway (`McpRuntime.status().gateway`). */
 export type McpGatewaySlot = McpGatewayStatus;
 
 interface Conditions {
+  /** Effective: the host gate AND the operator switch. */
   provider: boolean;
+  /** Why the operator half is what turned an otherwise-on provider off (slice 05). */
+  operatorReason?: 'operator-disabled' | 'operator-switch-unreadable' | undefined;
   isolation: IsolationMode;
   gatewayContainer: string;
   /** Slice 03: the gateway's own status. Absent (no source wired): the slice 02 states only. */
@@ -93,9 +103,9 @@ export function mcpProviderIsOn(state: McpProviderState['state']): boolean {
   return state === 'enabled' || state === 'healthy' || state === 'degraded';
 }
 
-export function computeProviderState(c: Pick<Conditions, 'provider' | 'isolation' | 'gateway'>): McpProviderState {
+export function computeProviderState(c: Pick<Conditions, 'provider' | 'isolation' | 'gateway' | 'operatorReason'>): McpProviderState {
   if (c.isolation === 'legacy') return { state: 'denied', reason: 'legacy-isolation' };
-  if (!c.provider) return { state: 'available' };
+  if (!c.provider) return c.operatorReason ? { state: 'available', reason: c.operatorReason } : { state: 'available' };
   const g = c.gateway;
   if (!g) return { state: 'enabled' };
   if (g.state === 'healthy') return { state: 'healthy' };
@@ -147,6 +157,7 @@ export function computeParticipation(
 export class RealMcpAggregationService implements McpAggregationService {
   private readonly observations = new Map<string, McpAttachmentObservation>();
   private gatewaySource: (() => McpGatewaySlot) | undefined;
+  private operatorSource: (() => OperatorSwitchView | undefined) | undefined;
 
   constructor(private readonly env: Record<string, string | undefined> = process.env) {}
 
@@ -154,10 +165,17 @@ export class RealMcpAggregationService implements McpAggregationService {
     this.gatewaySource = source;
   }
 
+  setOperatorSource(source: (() => OperatorSwitchView | undefined) | undefined): void {
+    this.operatorSource = source;
+  }
+
   private conditions(): Conditions {
+    const host = resolveMcpProvider(this.env.HOLA_MCP_ENABLED).enabled;
+    const operator = host ? this.operatorSource?.()?.operatorAllows() : undefined;
     return {
       gateway: this.gatewaySource?.(),
-      provider: resolveMcpProvider(this.env.HOLA_MCP_ENABLED).enabled,
+      provider: host && (operator?.allows ?? true),
+      operatorReason: operator && !operator.allows ? operator.reason : undefined,
       isolation: resolveIsolationMode(this.env.HOLA_APP_NETWORK_ISOLATION).mode,
       gatewayContainer: resolveMcpGatewayContainer(this.env.HOLA_MCP_GATEWAY_CONTAINER),
     };
@@ -196,13 +214,25 @@ export class MockMcpAggregationService implements McpAggregationService {
   gatewayContainer = 'hola-mcp-gateway';
   readonly observations = new Map<string, McpAttachmentObservation>();
   private gatewaySource: (() => McpGatewaySlot) | undefined;
+  private operatorSource: (() => OperatorSwitchView | undefined) | undefined;
 
   setGatewaySource(source: (() => McpGatewaySlot) | undefined): void {
     this.gatewaySource = source;
   }
 
+  setOperatorSource(source: (() => OperatorSwitchView | undefined) | undefined): void {
+    this.operatorSource = source;
+  }
+
   private current(): Conditions {
-    return { provider: this.provider, isolation: this.isolation, gatewayContainer: this.gatewayContainer, gateway: this.gatewaySource?.() };
+    const operator = this.provider ? this.operatorSource?.()?.operatorAllows() : undefined;
+    return {
+      provider: this.provider && (operator?.allows ?? true),
+      operatorReason: operator && !operator.allows ? operator.reason : undefined,
+      isolation: this.isolation,
+      gatewayContainer: this.gatewayContainer,
+      gateway: this.gatewaySource?.(),
+    };
   }
 
   providerStatus(): McpProviderState {

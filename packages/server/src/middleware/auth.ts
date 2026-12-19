@@ -236,6 +236,24 @@ export function getRequiredCapability(path: string, method: string): Capability 
     { pattern: /^\/api\/auth\/sessions/, method: 'GET', capability: 'manage:users' },
     { pattern: /^\/api\/auth\/sessions/, method: 'DELETE', capability: 'manage:users' },
 
+    // MCP aggregation control plane (spec 002, slice 05; contracts/mcp-control-api.md). Reads default
+    // to "no capability" here, so every administrator-only read is named. `GET /api/mcp/status` and
+    // `/targets` are the two routes any signed-in principal may read; they carry states, counts and
+    // closed reason codes only. Provider, exposure and reconcile are system acts; profiles, grants,
+    // tokens, listings, the audit view and client setup are grant acts; OAuth bindings choose which
+    // people can use MCP, so they need `manage:users`. A Hola MCP token or an MCP-provider access
+    // token is not a control-plane credential and never reaches this function (401 earlier).
+    { pattern: /^\/api\/mcp\/provider$/, method: 'PUT', capability: 'manage:system' },
+    { pattern: /^\/api\/mcp\/reconcile$/, method: 'POST', capability: 'manage:system' },
+    { pattern: /^\/api\/mcp\/bindings(?:\/[^/]+)?$/, method: 'GET', capability: 'manage:users' },
+    { pattern: /^\/api\/mcp\/bindings(?:\/[^/]+)?$/, method: 'PUT', capability: 'manage:users' },
+    { pattern: /^\/api\/mcp\/bindings(?:\/[^/]+)?$/, method: 'DELETE', capability: 'manage:users' },
+    { pattern: /^\/api\/mcp\/(?:profiles|tokens|tool-listings|audit|client-setup)(?:\/|$)/, method: 'GET', capability: 'manage:grants' },
+    { pattern: /^\/api\/mcp\/(?:profiles|tokens|tool-listings)(?:\/|$)/, method: 'POST', capability: 'manage:grants' },
+    { pattern: /^\/api\/mcp\/profiles(?:\/|$)/, method: 'PUT', capability: 'manage:grants' },
+    { pattern: /^\/api\/mcp\/profiles(?:\/|$)/, method: 'PATCH', capability: 'manage:grants' },
+    { pattern: /^\/api\/mcp\/(?:profiles|tokens)(?:\/|$)/, method: 'DELETE', capability: 'manage:grants' },
+
     // Deployment operations
     { pattern: /^\/api\/deployments\/[^/]+\/actions/, method: 'POST', capability: 'write:deployments' },
     // Changing an installed app's Compose profiles (#702) stops, removes and

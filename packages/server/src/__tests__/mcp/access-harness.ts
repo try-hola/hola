@@ -2,6 +2,7 @@
 import { RealMcpAdapterStoreWriter } from '../../services/core/mcp/adapter-store-writer';
 import { RealMcpAccessService, type McpAccessAuditEvent, type McpAccessDeps } from '../../services/core/mcp/access';
 import { MockMcpFileStore } from '../../services/core/mcp/files';
+import { MockMcpProviderSwitch } from '../../services/core/mcp/provider-switch';
 import { mcpPaths, type McpApplyReason, type McpOAuthProvisioner } from '../../services/core/mcp/types';
 import { MockDockerService } from '../../services/core/docker';
 import type { DeploymentService } from '../../services/core/deployment';
@@ -24,6 +25,8 @@ export interface Harness {
   consents: Map<string, { endpointId: string; targetId: string }[]>;
   clock: { now: Date };
   prov: FakeProvisioner;
+  /** Slice 05: the operator switch the access service's restore quarantine writes off. */
+  providerSwitch: MockMcpProviderSwitch;
   env: NodeJS.ProcessEnv;
   rebuild(): RealMcpAccessService;
 }
@@ -59,6 +62,7 @@ export function harness(env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'authentik', 
   const consents = new Map<string, { endpointId: string; targetId: string }[]>([['dep1', [{ endpointId: 'api', targetId: TARGET }]]]);
   const clock = { now: new Date('2026-06-01T12:00:00Z') };
   const prov = new FakeProvisioner();
+  const providerSwitch = new MockMcpProviderSwitch({ hostGate: true });
   const deployments = {
     async getDeployment(id: string) {
       const c = consents.get(id);
@@ -89,6 +93,7 @@ export function harness(env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'authentik', 
         events.push('audit');
         audits.push(e);
       },
+      onQuarantine: () => providerSwitch.quarantine(),
       now: () => clock.now,
       timerMs: 0,
     };
@@ -96,7 +101,7 @@ export function harness(env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'authentik', 
     s.attachProvisioner(prov);
     return s;
   };
-  const h: Harness = { files, paths, writer, svc: build(), docker, events, audits, applies, consents, clock, prov, env, rebuild: () => (h.svc = build()) };
+  const h: Harness = { files, paths, writer, svc: build(), docker, events, audits, applies, consents, clock, prov, providerSwitch, env, rebuild: () => (h.svc = build()) };
   return h;
 }
 

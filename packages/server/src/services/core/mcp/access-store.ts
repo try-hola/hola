@@ -85,14 +85,22 @@ export interface McpAccessFileV1 {
 
 /** A coded, HTTP-mappable failure of the access service. */
 export class McpAccessError extends Error implements ApiError {
+  /** What the operator can do next; a fixed string, never built from upstream text. */
+  readonly action?: string;
+  /** A closed code (an adapter reason, a provider reason, a settings problem). */
+  readonly reason?: string;
+
   constructor(
     readonly code: string,
     message: string,
     readonly status: number = 400,
     readonly details?: unknown,
+    extra?: { action?: string; reason?: string },
   ) {
     super(message);
     this.name = 'McpAccessError';
+    if (extra?.action) this.action = extra.action;
+    if (extra?.reason) this.reason = extra.reason;
   }
 }
 
