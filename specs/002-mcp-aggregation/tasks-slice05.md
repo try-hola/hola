@@ -105,17 +105,17 @@ MCP client is exercised here.
 
 ### Tests for Outcome A (write first, see them fail)
 
-- [ ] T513 [P] [US3] Write `packages/server/src/__tests__/mcp/provider-switch-runtime.test.ts` (Mock gateway, Mock adapter store, recorded call order): disable → `barAll` → `setRoute(withheld, provider-disabled)` → `stop` → reconcile requested; enable → `load` → `beginBoot` → `access.start` → `gateway.start`, bars lowered only after confirmation; `RealMcpGatewayService.start()` after `stop()` resumes the loop; host gate off → `MCP_NOT_INSTALLED` with the host step in `action`; `legacy` isolation → `MCP_LEGACY_ISOLATION`; `RealMcpAggregationService` participation reads `denied: provider-disabled` while the switch is off (O6)
-- [ ] T514 [P] [US3] Write `packages/server/src/__tests__/mcp/exposure.test.ts`: `public` without `acknowledgePublicExposure` → `MCP_PUBLIC_UNACKNOWLEDGED`; under `HOLA_AUTH_MODE=none` → `MCP_PUBLIC_REFUSED`; with `HOLA_MCP_DOMAIN` unset → `MCP_DOMAIN_UNSET`; the persisted value wins over `HOLA_MCP_EXPOSURE`; `public → private` needs no acknowledgement; the MCP core route rule renders the `ipAllowList` from the effective exposure (O5)
-- [ ] T515 [P] [US6] Extend `packages/server/src/__tests__/mcp/access-restore.test.ts`: a quarantine also writes the switch off with `reason: 'restore'`; status then reads `available` / `operator-disabled` with the restore reason; enabling afterwards is an explicit operator act (O7)
+- [X] T513 [P] [US3] Write `packages/server/src/__tests__/mcp/provider-switch-runtime.test.ts` (Mock gateway, Mock adapter store, recorded call order): disable → `barAll` → `setRoute(withheld, provider-disabled)` → `stop` → reconcile requested; enable → `load` → `beginBoot` → `access.start` → `gateway.start`, bars lowered only after confirmation; `RealMcpGatewayService.start()` after `stop()` resumes the loop; host gate off → `MCP_NOT_INSTALLED` with the host step in `action`; `legacy` isolation → `MCP_LEGACY_ISOLATION`; `RealMcpAggregationService` participation reads `denied: provider-disabled` while the switch is off (O6)
+- [X] T514 [P] [US3] Write `packages/server/src/__tests__/mcp/exposure.test.ts`: `public` without `acknowledgePublicExposure` → `MCP_PUBLIC_UNACKNOWLEDGED`; under `HOLA_AUTH_MODE=none` → `MCP_PUBLIC_REFUSED`; with `HOLA_MCP_DOMAIN` unset → `MCP_DOMAIN_UNSET`; the persisted value wins over `HOLA_MCP_EXPOSURE`; `public → private` needs no acknowledgement; the MCP core route rule renders the `ipAllowList` from the effective exposure (O5)
+- [X] T515 [P] [US6] Extend `packages/server/src/__tests__/mcp/access-restore.test.ts`: a quarantine also writes the switch off with `reason: 'restore'`; status then reads `available` / `operator-disabled` with the restore reason; enabling afterwards is an explicit operator act (O7)
 
 ### Implementation for Outcome A
 
-- [ ] T516 [US3] Route every "is MCP on" read through `McpProviderSwitch.effective()`: `RealMcpAggregationService.conditions()` (`packages/server/src/services/core/mcp-aggregation.ts:157-164`), `buildGatewayParts` (`services/core/mcp/runtime-gateway.ts:24`) and the boot in `services/core/mcp/runtime.ts:94` (the host gate stays the boot-time `resolveMcpProvider` read); add `operator-disabled`, `not-installed`, `operator-switch-unreadable` to `computeProviderState`
-- [ ] T517 [US3] Let `RealMcpGatewayService.start()` resume after `stop()` (`services/core/mcp/gateway.ts:216-230`) and add the disable and enable sequences to `services/core/mcp/runtime.ts` (`setEnabled(on, by)`); make T513 pass
-- [ ] T518 [US3] Read the effective exposure in the MCP core route rule (`packages/server/src/services/core/routing.ts`, slice 03's hunk) and add the `provider-disabled` withheld reason; make T514 pass
-- [ ] T519 [US6] Call `providerSwitch.quarantine()` from `quarantineAfterRestore` in `services/core/mcp/access.ts`; make T515 pass
-- [ ] T520 [US3] Add `PUT /api/mcp/provider` to the MCP route block of `packages/server/src/server.ts` (after `:1831`): validate the body, call `runtime.setEnabled` / `providerSwitch.set`, append `provider.enable` / `provider.disable` / `exposure.set`, answer `McpStatusResponse`
+- [X] T516 [US3] Route every "is MCP on" read through `McpProviderSwitch.effective()`: `RealMcpAggregationService.conditions()` (`packages/server/src/services/core/mcp-aggregation.ts:157-164`), `buildGatewayParts` (`services/core/mcp/runtime-gateway.ts:24`) and the boot in `services/core/mcp/runtime.ts:94` (the host gate stays the boot-time `resolveMcpProvider` read); add `operator-disabled`, `not-installed`, `operator-switch-unreadable` to `computeProviderState`
+- [X] T517 [US3] Let `RealMcpGatewayService.start()` resume after `stop()` (`services/core/mcp/gateway.ts:216-230`) and add the disable and enable sequences to `services/core/mcp/runtime.ts` (`setEnabled(on, by)`); make T513 pass
+- [X] T518 [US3] Read the effective exposure in the MCP core route rule (`packages/server/src/services/core/routing.ts`, slice 03's hunk) and add the `provider-disabled` withheld reason; make T514 pass
+- [X] T519 [US6] Call `providerSwitch.quarantine()` from `quarantineAfterRestore` in `services/core/mcp/access.ts`; make T515 pass
+- [X] T520 [US3] Add `PUT /api/mcp/provider` to the MCP route block of `packages/server/src/server.ts` (after `:1831`): validate the body, call `runtime.setEnabled` / `providerSwitch.set`, append `provider.enable` / `provider.disable` / `exposure.set`, answer `McpStatusResponse`
 
 **Checkpoint**: the switch works end to end through the API; off is fail closed.
 
@@ -129,16 +129,16 @@ MCP client is exercised here.
 
 ### Tests for Outcome B (write first, see them fail)
 
-- [ ] T521 [P] [US5] Write `packages/server/src/__tests__/mcp/control-routes-status.test.ts` (route-level, Mock runtime): `McpStatusResponse` for host gate off, switch off, starting, healthy, degraded (each provider reason), access unavailable, OAuth unavailable and `none` mode; an unreadable part is `unknown` with a reason, never healthy; no tool name, token name, username or subject hash anywhere in the body; `GET /api/mcp/targets` rows carry `appState` and `target.state` separately (O9); `POST /api/mcp/reconcile` → `202 { desiredGeneration }`, `MCP_DISABLED` when off, `403` for a read-only principal
-- [ ] T522 [P] [US5] Extend `packages/server/src/__tests__/mcp/gateway-status.test.ts`: an unconfirmed apply whose container `containerRunState` is `absent` reports `gateway-absent`, not `apply-unconfirmed` (#751 comment)
-- [ ] T523 [P] [US5] Write `packages/server/src/__tests__/mcp/mcp-events.test.ts`: `mcp_update` is published on a change of `effective`, gateway state, reason or applied generation only, with exactly the `SSEMcpUpdateEvent` fields
+- [X] T521 [P] [US5] Write `packages/server/src/__tests__/mcp/control-routes-status.test.ts` (route-level, Mock runtime): `McpStatusResponse` for host gate off, switch off, starting, healthy, degraded (each provider reason), access unavailable, OAuth unavailable and `none` mode; an unreadable part is `unknown` with a reason, never healthy; no tool name, token name, username or subject hash anywhere in the body; `GET /api/mcp/targets` rows carry `appState` and `target.state` separately (O9); `POST /api/mcp/reconcile` → `202 { desiredGeneration }`, `MCP_DISABLED` when off, `403` for a read-only principal
+- [X] T522 [P] [US5] Extend `packages/server/src/__tests__/mcp/gateway-status.test.ts`: an unconfirmed apply whose container `containerRunState` is `absent` reports `gateway-absent`, not `apply-unconfirmed` (#751 comment)
+- [X] T523 [P] [US5] Write `packages/server/src/__tests__/mcp/mcp-events.test.ts`: `mcp_update` is published on a change of `effective`, gateway state, reason or applied generation only, with exactly the `SSEMcpUpdateEvent` fields
 
 ### Implementation for Outcome B
 
-- [ ] T524 [US5] Create `packages/server/src/services/core/mcp/status.ts`: a pure `composeMcpStatus(...)` and `composeMcpTargets(...)` from the runtime status, the switch, `resolveMcpSettings` problems, the aggregation service and the deployment list (participation via the existing `contracts.mcp` reader); no names
-- [ ] T525 [US5] In `services/core/mcp/gateway.ts` (the unconfirmed path, `:486-493`) report `gateway-absent` when the container is `absent`; make T522 pass
-- [ ] T526 [US5] Add `GET /api/mcp/status`, `GET /api/mcp/targets` and `POST /api/mcp/reconcile` to the MCP route block of `packages/server/src/server.ts`; add `'operator'` to `McpApplyReason` (`services/core/mcp/types.ts`); append `reconcile.request`; make T521 pass
-- [ ] T527 [US5] Publish `mcp_update` through `services.eventBus` on the transitions of T523 (from the runtime's state change, not per request) and append `gateway.apply` audit events on apply-state changes; make T523 pass
+- [X] T524 [US5] Create `packages/server/src/services/core/mcp/status.ts`: a pure `composeMcpStatus(...)` and `composeMcpTargets(...)` from the runtime status, the switch, `resolveMcpSettings` problems, the aggregation service and the deployment list (participation via the existing `contracts.mcp` reader); no names
+- [X] T525 [US5] In `services/core/mcp/gateway.ts` (the unconfirmed path, `:486-493`) report `gateway-absent` when the container is `absent`; make T522 pass
+- [X] T526 [US5] Add `GET /api/mcp/status`, `GET /api/mcp/targets` and `POST /api/mcp/reconcile` to the MCP route block of `packages/server/src/server.ts`; add `'operator'` to `McpApplyReason` (`services/core/mcp/types.ts`); append `reconcile.request`; make T521 pass
+- [X] T527 [US5] Publish `mcp_update` through `services.eventBus` on the transitions of T523 (from the runtime's state change, not per request) and append `gateway.apply` audit events on apply-state changes; make T523 pass
 
 **Checkpoint**: status is readable by everyone signed in, honest when parts are unknown, and live.
 
@@ -152,14 +152,14 @@ MCP client is exercised here.
 
 ### Tests for Outcome C (write first, see them fail)
 
-- [ ] T528 [P] [US3] Write `packages/server/src/__tests__/mcp/control-routes-access.test.ts` (route-level, Mock access service): every access row of the route table with its status codes and error codes; `no-store` exactly on token create and rotate; `token` present only in those two bodies; `DELETE /api/mcp/tokens/:id` idempotent; a grant with `{ kind: 'all' }` and no `acknowledgedAt` → `MCP_ALL_TOOLS_UNACKNOWLEDGED`; a `tools` grant with a name outside the grammar → `VALIDATION_ERROR` naming the field, not echoing the value; path ids grammar-checked before any lookup; bindings need `manage:users` and `manage:grants` alone is refused; `MCP_OAUTH_UNAVAILABLE` in `none` mode (O2, O3, O5)
-- [ ] T529 [P] [US3] Write `packages/server/src/__tests__/mcp/audit-access-events.test.ts`: each access mutation through the routes appends exactly one closed `McpAuditEvent` (`profile.*`, `token.*`, `binding.*`) with `by` = the control-plane principal; no token, verifier or clear `sub`
+- [X] T528 [P] [US3] Write `packages/server/src/__tests__/mcp/control-routes-access.test.ts` (route-level, Mock access service): every access row of the route table with its status codes and error codes; `no-store` exactly on token create and rotate; `token` present only in those two bodies; `DELETE /api/mcp/tokens/:id` idempotent; a grant with `{ kind: 'all' }` and no `acknowledgedAt` → `MCP_ALL_TOOLS_UNACKNOWLEDGED`; a `tools` grant with a name outside the grammar → `VALIDATION_ERROR` naming the field, not echoing the value; path ids grammar-checked before any lookup; bindings need `manage:users` and `manage:grants` alone is refused; `MCP_OAUTH_UNAVAILABLE` in `none` mode (O2, O3, O5)
+- [X] T529 [P] [US3] Write `packages/server/src/__tests__/mcp/audit-access-events.test.ts`: each access mutation through the routes appends exactly one closed `McpAuditEvent` (`profile.*`, `token.*`, `binding.*`) with `by` = the control-plane principal; no token, verifier or clear `sub`
 
 ### Implementation for Outcome C
 
-- [ ] T530 [US3] Add the profile routes (`GET`/`POST /api/mcp/profiles`, `PATCH`/`DELETE /api/mcp/profiles/:id`, `PUT /api/mcp/profiles/:id/grants`) to the MCP route block of `packages/server/src/server.ts`, passing `grantActor(req)` as `by`
-- [ ] T531 [US3] Add the token routes (`GET`/`POST /api/mcp/tokens`, `POST /api/mcp/tokens/:id/rotate`, `DELETE /api/mcp/tokens/:id`) with `cache-control: no-store` on the two that return `token`
-- [ ] T532 [US3] Add the binding routes (`GET /api/mcp/bindings`, `PUT`/`DELETE /api/mcp/bindings/:userUuid`); make T528 and T529 pass
+- [X] T530 [US3] Add the profile routes (`GET`/`POST /api/mcp/profiles`, `PATCH`/`DELETE /api/mcp/profiles/:id`, `PUT /api/mcp/profiles/:id/grants`) to the MCP route block of `packages/server/src/server.ts`, passing `grantActor(req)` as `by`
+- [X] T531 [US3] Add the token routes (`GET`/`POST /api/mcp/tokens`, `POST /api/mcp/tokens/:id/rotate`, `DELETE /api/mcp/tokens/:id`) with `cache-control: no-store` on the two that return `token`
+- [X] T532 [US3] Add the binding routes (`GET /api/mcp/bindings`, `PUT`/`DELETE /api/mcp/bindings/:userUuid`); make T528 and T529 pass
 
 **Checkpoint**: the access service is fully reachable over HTTP with the AGREED semantics.
 

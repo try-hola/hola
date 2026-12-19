@@ -129,6 +129,8 @@ class Runtime implements McpRuntime {
   }
 
   private async disable(by?: string): Promise<void> {
+    // Already off (the host gate or the operator): nothing to bar, withhold or stop a second time.
+    if (!this.providerSwitch.effective().on) return;
     await this.providerSwitch.set({ enabled: false }, by);
     this.notifyChange();
     // Barred before the route is withheld: every credential gets 503 from the adapter whatever the gateway still serves.
@@ -144,6 +146,8 @@ class Runtime implements McpRuntime {
   }
 
   private async enable(by?: string): Promise<void> {
+    // Already on: re-running the boot order would bar every profile for nothing.
+    if (this.providerSwitch.effective().on) return;
     const deployments = this.boundDeployments as { networkIsolationMode?: () => string } | undefined;
     if (this.hostGate && deployments?.networkIsolationMode?.() === 'legacy') {
       throw new McpAccessError('MCP_LEGACY_ISOLATION', 'MCP aggregation cannot be enabled while app network isolation is legacy.', 409, undefined, { action: 'Set HOLA_APP_NETWORK_ISOLATION=enforce and run `hola update`' });

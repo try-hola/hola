@@ -458,7 +458,7 @@ export class RealMcpAccessService implements McpAccessControl {
     }
     if (g.tools?.kind === 'tools') {
       const names = g.tools.names ?? [];
-      for (const n of names) if (typeof n !== 'string' || !MCP_TOOL_NAME.test(n)) throw new McpAccessError('VALIDATION_ERROR', 'A tool name is not valid.', 400);
+      for (const n of names) if (typeof n !== 'string' || !MCP_TOOL_NAME.test(n)) throw new McpAccessError('VALIDATION_ERROR', 'A tool name in grants[].tools.names is not valid.', 400);
       if (new Set(names).size !== names.length) throw new McpAccessError('VALIDATION_ERROR', 'Tool names must be unique.', 400);
       return { kind: 'tools', names: [...names] };
     }
@@ -664,6 +664,10 @@ export class RealMcpAccessService implements McpAccessControl {
     }
   }
 
+  oauthInfo(): { issuer: string; clientId: string } | undefined {
+    return this.oauth ? { issuer: this.oauth.issuer, clientId: this.oauth.clientId } : undefined;
+  }
+
   protectedResourceMetadata(): { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined {
     const domain = this.domain;
     if (this.authMode !== 'authentik' || !domain || !this.oauth) return undefined;
@@ -769,6 +773,9 @@ export class MockMcpAccessService implements McpAccessControl {
   }
   attachProvisioner(p: McpOAuthProvisioner): void {
     this.provisioner = p;
+  }
+  oauthInfo(): { issuer: string; clientId: string } | undefined {
+    return this.provisioner ? { issuer: 'https://auth.example.test/application/o/hola-mcp/', clientId: 'hola-mcp-client' } : undefined;
   }
   protectedResourceMetadata(): undefined {
     return undefined;

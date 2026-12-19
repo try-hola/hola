@@ -493,7 +493,7 @@ export class RealMcpGatewayService implements McpGatewayService {
       this.lastError = sanitizeGatewayError(this.redact(confirmed.detail));
       // Without a barrier, or after a start that did not confirm, the gateway stays stopped and the record stays.
       if ((barrierFailed || restarting) && !this.stoppedFailClosed) await this.stopForSafety(generation);
-      this.degraded = this.stoppedFailClosed ? 'stopped-fail-closed' : (await this.stoppedByOthers()) ? 'gateway-stopped' : 'apply-unconfirmed';
+      this.degraded = this.stoppedFailClosed ? 'stopped-fail-closed' : await this.unconfirmedReason();
       return 'retry';
     }
 
@@ -565,6 +565,21 @@ export class RealMcpGatewayService implements McpGatewayService {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Why an apply that could not be confirmed did not confirm: the container is stopped by someone else, is
+   * gone, or is present and did not answer. Docker that cannot answer leaves the generic reason.
+   */
+  private async unconfirmedReason(): Promise<'gateway-stopped' | 'gateway-absent' | 'apply-unconfirmed'> {
+    try {
+      const state = await this.rt.deps.docker.containerRunState(this.options.container);
+      if (state === 'stopped') return 'gateway-stopped';
+      if (state === 'absent') return 'gateway-absent';
+    } catch {
+      // Docker cannot answer: the generic reason stands.
+    }
+    return 'apply-unconfirmed';
   }
 
   private recordInSync(): boolean {

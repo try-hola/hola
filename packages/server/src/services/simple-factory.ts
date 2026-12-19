@@ -32,6 +32,7 @@ import { RealValidationService, MockValidationService, type ValidationService } 
 import { RealRoutingService, MockRoutingService, type RoutingService } from './core/routing';
 import { RealDeploymentService, MockDeploymentService, type DeploymentService } from './core/deployment';
 import { RealMcpAggregationService, MockMcpAggregationService, type McpAggregationService } from './core/mcp-aggregation';
+import { publishMcpEvents } from './core/mcp/events';
 import { createMcpRuntime, createMockMcpRuntime } from './core/mcp/runtime';
 import type { McpRuntime } from './core/mcp/types';
 import { RealAuthentikProvisionerService, MockProvisionerService, NoneProvisionerService, type ProvisionerService } from './core/provisioner';
@@ -175,6 +176,7 @@ export function createServices(env: ServiceEnvironment): Services {
 
     const mcp = new RealMcpAggregationService();
     const mcpRuntime = createMcpRuntime({ dataDir: getHolaDataDir(), docker });
+    publishMcpEvents(mcpRuntime, eventBus);
     const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, undefined, tailscaleIngress, mcp, mcpRuntime);
     // Restore-on-install (spec 007): wire the back-reference draft-creation
     // needs to resolve/validate a restoreFrom choice. Set post-construction —
@@ -274,6 +276,7 @@ export function createServices(env: ServiceEnvironment): Services {
   const mcp = new RealMcpAggregationService();
   mcp.logStartup();
   const mcpRuntime = createMcpRuntime({ dataDir: getHolaDataDir(), docker });
+  publishMcpEvents(mcpRuntime, eventBus);
   const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, contractTokens, tailscaleIngress, mcp, mcpRuntime);
   // Restore-on-install (spec 007): see the development block above for why
   // this is a post-construction setter rather than a constructor argument.

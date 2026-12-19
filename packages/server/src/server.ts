@@ -83,6 +83,7 @@ import { initializeMetrics } from './lib/metrics';
 import { createRequestMiddleware, createHealthMiddleware, getRequestContext, type RequestContext } from './middleware/request';
 import { getServices, resetServices } from './services/simple-factory';
 import { resolveMcpProvider } from './services/core/mcp-aggregation';
+import { handleMcpControlRoute } from './services/core/mcp/control-routes';
 import { coreRoutesFromEnv, traefikDashboardStatus } from './services/core/routing';
 import { parsePreflightIntent } from './services/core/validation';
 import { mergeUpgradeAppEnv } from './services/core/upgrade-env';
@@ -1828,6 +1829,23 @@ export async function route(url: URL, req: Request): Promise<Response> {
     } catch (err) {
       return errorResponse(req, err);
     }
+  }
+
+  // MCP aggregation control plane (spec 002, slice 05; contracts/mcp-control-api.md). The capability
+  // each route needs is a `getRequiredCapability` row; a Hola MCP token or an MCP-provider token never
+  // gets this far (no auth provider accepts either).
+  if (pathname.startsWith('/api/mcp/')) {
+    const { mcpRuntime, mcp, deployments } = getServices();
+    const answer = await handleMcpControlRoute({
+      req,
+      url,
+      services: { mcpRuntime, mcp, deployments },
+      env: process.env,
+      actor: grantActor(req),
+      json,
+      fail: (err) => errorResponse(req, err),
+    });
+    if (answer) return answer;
   }
 
   const deploymentHistoryMatch = pathname.match(/^\/api\/deployments\/([^/]+)\/history$/);

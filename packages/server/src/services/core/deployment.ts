@@ -807,6 +807,8 @@ export interface DeploymentService extends HealthCheckable {
   mcpDesiredTargets?(options?: import('./mcp/desired').McpDesiredOptions): Promise<import('./mcp/desired').McpDesiredTargets>;
   /** Slice 05: run one whole platform reconcile now (the operator switch changed, or an operator asked); never throws. */
   requestMcpReconcile?(): Promise<void>;
+  /** Slice 05: every declared MCP endpoint of every deployment with its participation (names, ids and states only). Optional: the mock service has none. */
+  mcpEndpointRows?(): Promise<import('./mcp/status').McpEndpointRow[]>;
   /** The active release's carry-forward config (app env incl. secrets + system overrides), for an upgrade. */
   getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
   /** The active release's full config (typed appEnv rows, spec intact, + system
@@ -4246,6 +4248,28 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return run().catch((error) => {
       this.logger.warn('Platform attachment reconcile failed', { error: error instanceof Error ? error.message : String(error) });
     });
+  }
+
+  async mcpEndpointRows(): Promise<import('./mcp/status').McpEndpointRow[]> {
+    await this.ensureLoaded();
+    const rows: import('./mcp/status').McpEndpointRow[] = [];
+    for (const deployment of this.deployments.values()) {
+      const mcp = (await this.readDeploymentContracts(deployment)).mcp;
+      if (!mcp) continue;
+      for (const participation of mcp.participation) {
+        const consent = (deployment.mcpConsents ?? []).find((c) => c.endpointId === participation.endpointId);
+        rows.push({
+          deploymentId: deployment.id,
+          ...(deployment.name ? { deploymentName: deployment.name } : {}),
+          app: deployment.app,
+          appState: deployment.status,
+          endpointId: participation.endpointId,
+          ...(consent ? { targetId: consent.targetId } : {}),
+          participation,
+        });
+      }
+    }
+    return rows;
   }
 
   /** One whole reconcile on request (spec 002 slice 05): attachments, the MCP route, then a gateway pass. Never throws. */

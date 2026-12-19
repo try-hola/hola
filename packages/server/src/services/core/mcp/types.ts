@@ -24,6 +24,8 @@ import type {
   McpSubjectBinding,
   McpTokenCreated,
   McpTokenMetadata,
+  McpToolCoverage,
+  McpToolObservations,
 } from '@hola/shared';
 
 import type { HealthCheckable } from '../types';
@@ -303,6 +305,38 @@ export interface McpAuditLog {
   page(query: { before?: string; limit: number }): Promise<{ events: McpAuditEvent[]; truncated: boolean }>;
 }
 
+/** One target's names as the latest operator listing saw them (data-model.md § 17). */
+export interface McpObservedTarget {
+  names: string[];
+  observedAt: string;
+  profile?: string;
+  generation: number;
+}
+
+/** What the tool observations say about the active targets (slice 05, D05-7). */
+export interface McpToolSummary {
+  observed: McpToolCoverage;
+  lastListingAt?: string;
+  longNames: number;
+  reviewsPending: number;
+  perTarget: Record<string, { count: number; longNames: number; listed: boolean; observedAt: string }>;
+}
+
+export interface McpObservationStore {
+  /** Read `tool-observations.json` once at start-up; an unreadable file reads as no observations. Never throws. */
+  load(): Promise<void>;
+  /** The latest listing per target replaces what was there. */
+  record(listing: { generation: number; profile?: string; observedAt: string; targets: { targetId: string; names: string[] }[] }): Promise<void>;
+  /** An all-tools grant was (re)acknowledged: snapshot the names observed now as the review baseline. */
+  acknowledge(profile: string, entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[]): Promise<void>;
+  /** Drop the entries of target ids the ledger no longer holds. */
+  retire(liveTargetIds: ReadonlySet<string>): Promise<void>;
+  /** Coverage, long names, `listed` and pending reviews over the active targets. */
+  summary(activeTargetIds: string[], generation?: number): McpToolSummary;
+  /** The names and open reviews, for `GET /api/mcp/tool-listings`. */
+  observations(): McpToolObservations;
+}
+
 export type { McpExposure };
 
 // ---------------------------------------------------------------------------
@@ -433,6 +467,8 @@ export interface McpAccessControl extends McpAccessService {
   attachProvisioner(provisioner: McpOAuthProvisioner): void;
   /** Slice 04: provision the MCP OAuth resource and write the adapter configuration. Never throws; failures leave OAuth unavailable (503). */
   ensureOAuth(): Promise<void>;
+  /** Slice 05: the provisioned OAuth resource's issuer and client id, or `undefined` while OAuth is unavailable. */
+  oauthInfo(): { issuer: string; clientId: string } | undefined;
   /** Slice 04 → 03: the protected-resource metadata the gateway serves, or `undefined` while OAuth is unavailable or the issuer is not https. */
   protectedResourceMetadata(): { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined;
 }
@@ -478,6 +514,8 @@ export interface McpRuntime {
   providerSwitch: McpProviderSwitch;
   /** Slice 05: the control-plane audit log (D05-11). */
   audit: McpAuditLog;
+  /** Slice 05: the latest tool listings and all-tools reviews (D05-7). */
+  observations?: McpObservationStore;
   /** Slice 03's target-id ledger (`config/mcp/target-ledger.json`); absent when the gateway is not built. */
   targetLedger?: McpTargetLedger;
   /**
