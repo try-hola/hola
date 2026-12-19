@@ -7,9 +7,8 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Merged to `main` but **not in any release tag yet** (as of 2026-12-15). Every item is
-described in its spec under `specs/`. A feature listed here is not "released" until a tag
-contains it.
+Changes on `main` awaiting a release tag. Details are in the corresponding specs under
+`specs/`.
 
 ### Added
 

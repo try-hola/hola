@@ -15,6 +15,7 @@ packages/
 ├── shared/    # API route constants, shared types, Compose validator
 ├── cli/       # React + Ink CLI (over the SDK)
 ├── sdk/       # Typed API client
+├── release/   # Release evidence, governance and docs checks
 └── compose/   # Production single-host Docker Compose stack
 ```
 
@@ -44,9 +45,10 @@ bun run dev:web
 bun run dev:server
 
 # Quality gates (run all before opening a PR)
+bun run format:check  # Prettier on changed source files
 bun run typecheck     # tsc --noEmit across packages
 bun run lint          # eslint across packages
-bun run test          # server (bun test) + web (vitest)
+bun run test          # server, web, CLI and release tooling
 bun run build         # build all packages
 ```
 
@@ -60,6 +62,11 @@ bun --cwd packages/web run build
 > Note: run the test suites via `bun run test` (or the per-package scripts
 > below). A bare `bun test` from the repo root would try to collect the web
 > package's jsdom/Vitest tests under Bun's runner and fail.
+
+Run `bun run format` to apply Prettier to changed JavaScript, TypeScript and stylesheet
+files. It uses the merge base with `origin/main` locally, and CI checks the pull request
+against its base commit. To format a specific file, run `bunx prettier --write PATH`.
+For documentation changes, run `bun run --cwd packages/release docs check`.
 
 ### Testing
 
@@ -102,7 +109,7 @@ When writing real-service tests, reuse the helpers in
 2. Make focused changes; keep related functionality together and prefer the
    shared types in `@hola/shared` so the API contract stays consistent across
    server, web, SDK, and CLI.
-3. Run the full gate: `bun run typecheck && bun run lint && bun run test && bun run build`.
+3. Run `bun run format:check && bun run typecheck && bun run lint && bun run test && bun run build`.
    Linting and type errors must be clean before committing — zero tolerance.
 4. Commit with a descriptive, conventional-style message
    (`feat(server): …`, `fix(web): …`, `chore(tests): …`).
