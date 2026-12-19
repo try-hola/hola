@@ -11,6 +11,8 @@ export interface ConfirmDialogProps {
   confirmLabel: string;
   /** Disables both buttons and shows a spinner on the confirm button. */
   busy?: boolean;
+  /** Keeps the confirm button disabled until the dialog's own condition holds (a typed confirmation, an acknowledgement). */
+  confirmDisabled?: boolean;
   /** Rendered as an inline error box above the actions when set. */
   error?: string | null;
   /** Red/destructive confirm button style (e.g. Leave-channel flows). */
@@ -39,6 +41,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   body,
   confirmLabel,
   busy = false,
+  confirmDisabled = false,
   error,
   danger = false,
   icon,
@@ -109,7 +112,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             </button>
             <button
               onClick={onConfirm}
-              disabled={busy}
+              disabled={busy || confirmDisabled}
               className={`h-[38px] px-[14px] flex items-center gap-[7px] text-white border border-transparent rounded-[9px] text-[13.5px] font-semibold hover:brightness-110 transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                 danger ? 'bg-danger' : 'bg-primary'
               }`}

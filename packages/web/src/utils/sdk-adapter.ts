@@ -645,6 +645,13 @@ export class SdkAdapter {
     revoke: (sessionId: string): Promise<{ ok: true }> => this.sdk.sessions.revoke(sessionId),
   };
 
+  // MCP control plane (spec 002, slice 05). The SDK group is used as it is: nothing
+  // here is cached or deduplicated, because a status read that lags is a status
+  // that lies, and a token response must never be replayed from a cache.
+  get mcp() {
+    return this.sdk.mcp;
+  }
+
   // Jobs with frequent updates
   jobs = {
     list: (params?: { deploymentId?: string; status?: string; page?: number; limit?: number }): Promise<GetJobsResponse> => {

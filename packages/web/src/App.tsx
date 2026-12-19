@@ -13,6 +13,7 @@ import { Backups } from './pages/Backups';
 import { Notifications } from './pages/Notifications';
 import { Settings } from './pages/Settings';
 import { Sessions } from './pages/Sessions';
+import { McpSettings } from './pages/McpSettings';
 import { Login } from './pages/Login';
 import { AuthCallback } from './pages/AuthCallback';
 
@@ -47,6 +48,7 @@ function App() {
                         <Route path="/notifications" element={<Notifications />} />
                         <Route path="/settings" element={<Settings />} />
                         <Route path="/settings/sessions" element={<Sessions />} />
+                        <Route path="/settings/mcp" element={<McpSettings />} />
                       </Routes>
                     </AppShell>
                   </div>

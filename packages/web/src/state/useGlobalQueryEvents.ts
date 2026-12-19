@@ -85,6 +85,14 @@ export function handleGlobalEvent(
         break;
       }
 
+      case 'mcp_update': {
+        // State change only (no names, no counts): re-read the status and the
+        // target rows so the page shows what the gateway reports now.
+        qc.invalidateQueries({ queryKey: queryKeys.mcp.status });
+        qc.invalidateQueries({ queryKey: queryKeys.mcp.targets });
+        break;
+      }
+
       default:
         // `log` / `system_update` are out of scope for this handler — they
         // live on their own separate streams/consumers.
@@ -135,7 +143,7 @@ export function useGlobalQueryEvents(): void {
   );
 
   const sse = useSSE('/api/events', onEvent, {
-    eventTypes: ['job_update', 'deployment_update', 'deployment_deleted'],
+    eventTypes: ['job_update', 'deployment_update', 'deployment_deleted', 'mcp_update'],
     reconnect: true,
     reconnectDelay: 2000,
     maxReconnectDelay: 15000,
@@ -156,6 +164,8 @@ export function useGlobalQueryEvents(): void {
         qc.invalidateQueries({ queryKey: queryKeys.deployments.all });
         qc.invalidateQueries({ queryKey: queryKeys.jobs.all });
         qc.invalidateQueries({ queryKey: queryKeys.summary });
+        qc.invalidateQueries({ queryKey: queryKeys.mcp.status });
+        qc.invalidateQueries({ queryKey: queryKeys.mcp.targets });
       }
       hasConnectedOnceRef.current = true;
     }

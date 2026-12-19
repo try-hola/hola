@@ -10,6 +10,8 @@ import { queryKeys } from '../state/queryKeys';
  * (`<type>:<service>`). Same rule as the CLI's `hola grants add`.
  */
 export function grantRequestFor(grantId: string): AddDeploymentGrantsRequest {
+  // An MCP endpoint (`mcp:<endpointId>`, spec 002) is answered through `mcpConsents`, which also enables MCP for the app.
+  if (grantId.startsWith('mcp:')) return { mcpConsents: [grantId.slice('mcp:'.length)] };
   return grantId.includes('@') ? { grants: [grantId] } : { elevatedConsents: [grantId] };
 }
 

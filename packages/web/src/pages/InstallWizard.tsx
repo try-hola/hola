@@ -11,6 +11,7 @@ import type {
   DraftDefaults,
   PatchDraftRequest,
   ValidationIssue,
+  AppMcpEndpoint,
   AppSecurityConfig,
   AppProfileConfig,
   GetSubdomainAvailabilityResponse,
@@ -34,6 +35,8 @@ import { usePrereleaseEnrolment } from '../hooks/usePrereleaseEnrolment';
 import { api } from '../utils/api-hybrid';
 import { ELEVATED_LABEL } from '../components/ui/elevated-labels';
 import { ProfileOptions } from '../components/ProfileOptions';
+import { McpConsentBlock } from '../components/mcp/McpConsentBlock';
+import { toggled } from '../components/mcp/format';
 
 // Restore-on-install (spec 007, FR-038): forced to index 0 — Configuration
 // (env, below) renders `appEnv`, and `appEnv` is seeded by the restore choice
@@ -386,6 +389,10 @@ export const InstallWizard: React.FC = () => {
   // create and the server refuses the install without it.
   const [provides, setProvides] = useState<string[] | undefined>();
   const [ackedGrants, setAckedGrants] = useState<Set<string>>(new Set());
+  // Spec 002 slice 05: endpoint ids ticked in the optional MCP block; none by default.
+  const [mcpTicked, setMcpTicked] = useState<Set<string>>(new Set());
+  const [fetchedMcp, setFetchedMcp] = useState<AppMcpEndpoint[] | null>(null);
+  const [mcpLoadFailed, setMcpLoadFailed] = useState(false);
   // #162: optional Compose profiles the app declares. `selectedProfiles` is the
   // set of enabled keys, seeded from each profile's `default` and toggled by the
   // operator on the summary step. Sent as the deployment's active profile set.
@@ -473,6 +480,9 @@ export const InstallWizard: React.FC = () => {
   // Falls back to the route's appId for the brief window before the draft loads.
   const app = createDraftHook.data?.app ?? { id: appId ?? ociRef ?? '', name: appId ?? ociRef ?? 'app', icon: '📦' };
   // The catalog version this draft pins (defaults to 'latest' when unversioned).
+  // The create response carries no `mcp` block and `useDraftApi` serves that response from
+  // its cache, so the declaration is read from the stored draft once, per draft.
+  const mcpEndpoints = (draftApi.data as { mcp?: AppMcpEndpoint[] } | null)?.mcp ?? fetchedMcp ?? [];
   const version = draftApi.data?.version ?? 'latest';
   // The channel the resulting deployment will follow (#428): the draft already
   // resolved it (explicit ?? the pinned version's own channel ?? `stable`).
@@ -509,6 +519,16 @@ export const InstallWizard: React.FC = () => {
   const draftIdRef = React.useRef<string | null>(null);
   const installedRef = React.useRef(false);
   React.useEffect(() => { draftIdRef.current = draftId; }, [draftId]);
+  React.useEffect(() => {
+    if (!draftId) return;
+    let cancelled = false;
+    setMcpLoadFailed(false);
+    api.drafts.byId(draftId).then(
+      (d) => { if (!cancelled) setFetchedMcp((d as { mcp?: AppMcpEndpoint[] }).mcp ?? []); },
+      () => { if (!cancelled) setMcpLoadFailed(true); },
+    );
+    return () => { cancelled = true; };
+  }, [draftId]);
   React.useEffect(() => {
     return () => {
       const id = draftIdRef.current;
@@ -826,6 +846,8 @@ export const InstallWizard: React.FC = () => {
         // Spec 012: the per-service consent to each elevated permission. Like
         // `grants`, binding — the server refuses the install without it.
         elevatedConsents: elevatedGrants.filter((g) => ackedPermissions.has(g.id)).map((g) => g.id),
+        // Slice 05: only the MCP endpoints the operator ticked; nothing at all otherwise.
+        mcpConsents: mcpEndpoints.length > 0 ? mcpEndpoints.filter((e) => mcpTicked.has(e.id)).map((e) => e.id) : undefined,
       });
       return true;
     } catch (err) {
@@ -1540,6 +1562,20 @@ services:
                   ))}
                 </div>
               </div>
+            )}
+
+            {mcpLoadFailed && mcpEndpoints.length === 0 && (
+              <p role="status" className="mb-6 text-[12.5px] text-text-muted">
+                This app&apos;s MCP endpoints could not be read, so none are offered here. They can still be consented to on the deployment afterwards.
+              </p>
+            )}
+            {mcpEndpoints.length > 0 && (
+              <McpConsentBlock
+                legend="MCP endpoints (optional)"
+                endpoints={mcpEndpoints}
+                ticked={mcpTicked}
+                onToggle={(id, on) => setMcpTicked((prev) => toggled(prev, id, on))}
+              />
             )}
 
             {/* System Environment Variables — only shown when the operator has
@@ -2434,6 +2470,11 @@ services:
         <AppIcon name={app.name} emoji={app.icon} size={48} />
         <div>
           <div className="text-[21px] font-semibold tracking-[-0.02em]">Install {app.name}</div>
+          {mcpEndpoints.length > 0 && (
+            <div data-testid="mcp-support-line" className="text-[12.5px] text-text-muted mt-0.5">
+              MCP: {mcpEndpoints.length} {mcpEndpoints.length === 1 ? 'endpoint' : 'endpoints'} (off until enabled)
+            </div>
+          )}
           <div className="text-[13px] text-text-muted mt-0.5">
             Version <span className="font-mono">{version}</span> · Step {currentStep + 1} — {steps[currentStep].name}
           </div>

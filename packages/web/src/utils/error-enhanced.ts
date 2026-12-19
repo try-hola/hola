@@ -38,6 +38,10 @@ export interface EnhancedError extends Error {
    */
   code?: string;
   details?: unknown;
+  /** What the operator can do next, when the server says (MCP refusals). */
+  action?: string;
+  /** A short closed cause, when the server says. */
+  reason?: string;
 }
 
 // Retry configuration with exponential backoff
@@ -191,7 +195,7 @@ export function createEnhancedError(
  */
 export async function parseErrorBody(
   res: Response
-): Promise<{ message: string; code?: string; details?: unknown }> {
+): Promise<{ message: string; code?: string; details?: unknown; action?: string; reason?: string }> {
   try {
     const data = (await res.json()) as Partial<ErrorResponse> | unknown;
 
@@ -199,6 +203,8 @@ export async function parseErrorBody(
     let serverMessage = '';
     let code: string | undefined;
     let details: unknown;
+    let action: string | undefined;
+    let reason: string | undefined;
 
     if (typeof data === 'object' && data !== null) {
       // Check for nested error structure
@@ -210,6 +216,12 @@ export async function parseErrorBody(
           }
           if ('code' in errorObj && typeof (errorObj as { code?: unknown }).code === 'string') {
             code = (errorObj as { code: string }).code;
+          }
+          if ('action' in errorObj && typeof (errorObj as { action?: unknown }).action === 'string') {
+            action = (errorObj as { action: string }).action;
+          }
+          if ('reason' in errorObj && typeof (errorObj as { reason?: unknown }).reason === 'string') {
+            reason = (errorObj as { reason: string }).reason;
           }
           // Preserve `details` verbatim for callers that act on it (the
           // validation-issue flattening below only shapes the MESSAGE).
@@ -249,12 +261,12 @@ export async function parseErrorBody(
 
     // Return server message if available and meaningful
     if (serverMessage && serverMessage.trim().length > 0) {
-      return { message: serverMessage, code, details };
+      return { message: serverMessage, code, details, action, reason };
     }
 
     // Fallback to status-based message
     const errorType = classifyError(res);
-    return { message: ERROR_MESSAGES[errorType].message, code, details };
+    return { message: ERROR_MESSAGES[errorType].message, code, details, action, reason };
 
   } catch {
     // If JSON parsing fails, use status-based message
@@ -301,9 +313,9 @@ export async function enhancedFetch(
       if (!response.ok) {
         // Read the body once: the message for display, plus code/details so a
         // caller can act on the failure (see EnhancedError.code).
-        const { message, code, details } = await parseErrorBody(response);
+        const { message, code, details, action, reason } = await parseErrorBody(response);
         const error = new Error(message);
-        throw Object.assign(createEnhancedError(error, response), { code, details });
+        throw Object.assign(createEnhancedError(error, response), { code, details, action, reason });
       }
       
       return response;
