@@ -30,5 +30,12 @@ export function buildGatewayParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
     adapter: { container: resolveMcpAuthContainer(env.HOLA_MCP_AUTH_CONTAINER), service: ADAPTER_SERVICE },
     prm: () => rt.access.protectedResourceMetadata(),
     limits: { rateLimitPerMinute: settings.rateLimitPerMinute, responseIdleTimeoutSeconds: settings.responseIdleTimeoutSeconds },
+    onChange: () => {
+      // A target id the ledger no longer holds takes its tool observations with it. Only a ledger that was
+      // read says what is held: an unread or unreadable one holds nothing, and would retire every observation
+      // and every all-tools review baseline.
+      if (rt.targetLedger?.available) void rt.observations?.retire(new Set(rt.targetLedger.held().map((t) => t.targetId))).catch(() => undefined);
+      rt.notifyChange();
+    },
   });
 }

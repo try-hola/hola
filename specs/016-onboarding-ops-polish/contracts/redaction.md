@@ -14,7 +14,8 @@
 | `jwt` | `eyJ[\w-]+\.[\w-]+\.[\w-]+` | `[REDACTED:jwt]` |
 | `aws-key-id` | `AKIA[0-9A-Z]{16}` / `ASIA…` | `[REDACTED:aws-key-id]` |
 | `vendor-token` | GitHub tokens (`ghp_…`, `github_pat_…`) and Tailscale keys (`tskey-…`) | `[REDACTED:vendor-token]` |
+| `mcp-token` | a Hola MCP token `hola_mcp_<id>_<secret>` and any `hola_mcp_` run (truncated or percent-encoded), in headers, JSON or URLs (spec 002 slice 05) | `[REDACTED:mcp-token]` |
 | `flow-token` | `flow_token=<value>` | `flow_token=[REDACTED:flow-token]` |
 | `api-key-param` | `(api[_-]?key\|token\|secret\|password)=<value>` or `: <value>` in query strings / key=value text, and the JSON forms `"name":"value"` / `\"name\":\"value\"` (a quoted value is removed whole) | `<name>=[REDACTED:param]` |
 
-Rules apply in a fixed order (private-key, known-value, bearer, authorization, jwt, url-userinfo, cookie, aws, vendor-token, flow-token, param). Redaction is idempotent. Fixture: `packages/cli/src/__tests__/fixtures/redaction-fixture.ts` plants ≥ 10 forms; the test asserts none survive and that non-secret context (hostnames, versions, ids) does.
+Rules apply in a fixed order (private-key, known-value, bearer, authorization, jwt, url-userinfo, cookie, aws, vendor-token, mcp-token, flow-token, param). Redaction is idempotent. Fixture: `packages/cli/src/__tests__/fixtures/redaction-fixture.ts` plants ≥ 10 forms; the test asserts none survive and that non-secret context (hostnames, versions, ids) does.

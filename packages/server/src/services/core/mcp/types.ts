@@ -14,16 +14,23 @@
 import { join } from 'node:path';
 
 import type {
+  McpAuditEvent,
+  McpExposure,
   McpGatewayStatus,
   McpProfile,
   McpProfileGrant,
+  McpProviderUpdate,
+  McpStatusResponse,
   McpSubjectBinding,
   McpTokenCreated,
   McpTokenMetadata,
+  McpToolCoverage,
+  McpToolObservations,
 } from '@hola/shared';
 
 import type { HealthCheckable } from '../types';
 import type { McpTargetLedger } from './target-ledger';
+import type { McpToolListingService } from './tool-listing';
 import type { DeploymentService } from '../deployment';
 import type { DockerService } from '../docker';
 
@@ -89,6 +96,12 @@ export interface McpPaths {
   access: string;
   targetLedger: string;
   gatewayState: string;
+  /** Slice 05: the operator switch (`provider.json`, D05-1). */
+  providerSwitch: string;
+  /** Slice 05: the control-plane audit ring (`audit.jsonl`, D05-11). */
+  audit: string;
+  /** Slice 05: the latest tool listings and all-tools reviews (D05-7). */
+  toolObservations: string;
 }
 
 export function mcpPaths(dataDir: string): McpPaths {
@@ -113,6 +126,9 @@ export function mcpPaths(dataDir: string): McpPaths {
     access: join(stateDir, 'access.json'),
     targetLedger: join(stateDir, 'target-ledger.json'),
     gatewayState: join(stateDir, 'gateway-state.json'),
+    providerSwitch: join(stateDir, 'provider.json'),
+    audit: join(stateDir, 'audit.jsonl'),
+    toolObservations: join(stateDir, 'tool-observations.json'),
   };
 }
 
@@ -251,6 +267,82 @@ export interface McpAdapterUsageV1 {
   lastUsed: Record<string, string>;
 }
 
+
+// ---------------------------------------------------------------------------
+// Slice 05: the operator switch and the audit log
+// ---------------------------------------------------------------------------
+
+/** Why MCP is not effectively on. */
+export type McpOffReason = 'not-installed' | 'operator-disabled' | 'operator-switch-unreadable';
+
+/**
+ * The operator's switch over the host gate (`config/mcp/provider.json`, D05-1). Reads are
+ * synchronous over what `load()` and the last `set()` established, so "is MCP on" is one cheap
+ * answer for every reader. Unreadable means off, never on.
+ */
+export interface McpProviderSwitch {
+  /** Read the file once at start-up (and again on demand); never throws. */
+  load(): Promise<void>;
+  hostGate(): McpStatusResponse['hostGate'];
+  operator(): McpStatusResponse['operatorSwitch'];
+  /** `hostGate && operator switch is not off or unreadable`. */
+  effective(): { on: boolean; reason?: McpOffReason };
+  /** Whether the OPERATOR half allows MCP (the host gate is read live by the aggregation service). */
+  operatorAllows(): { allows: boolean; reason?: Exclude<McpOffReason, 'not-installed'> };
+  exposure(): McpStatusResponse['exposure'];
+  /** `enabled` and `exposure` are validated here; throws coded errors (`MCP_NOT_INSTALLED`, `MCP_PUBLIC_*`, …). */
+  set(update: McpProviderUpdate, by?: string): Promise<void>;
+  /** Write the switch off with reason `restore`. Off in memory even if the write fails. */
+  quarantine(by?: string): Promise<void>;
+}
+
+/** What an audit caller supplies; the log adds `at` and keeps only the closed fields. */
+export type McpAuditInput = Omit<McpAuditEvent, 'at'>;
+
+export interface McpAuditLog {
+  /** Append one event. Resolves `true` when it was written; never throws (a failure is logged and reported as `false`). */
+  append(event: McpAuditInput): Promise<boolean>;
+  /** Newest first. Throws `MCP_AUDIT_UNAVAILABLE` (503) when the file cannot be read. */
+  page(query: { before?: string; limit: number }): Promise<{ events: McpAuditEvent[]; truncated: boolean }>;
+}
+
+/** One target's names as the latest operator listing saw them (data-model.md § 17). */
+export interface McpObservedTarget {
+  names: string[];
+  observedAt: string;
+  profile?: string;
+  generation: number;
+}
+
+/** What the tool observations say about the active targets (slice 05, D05-7). */
+export interface McpToolSummary {
+  observed: McpToolCoverage;
+  lastListingAt?: string;
+  longNames: number;
+  reviewsPending: number;
+  perTarget: Record<string, { count: number; longNames: number; listed: boolean; observedAt: string }>;
+}
+
+export interface McpObservationStore {
+  /** Read `tool-observations.json` once at start-up; an unreadable file reads as no observations. Never throws. */
+  load(): Promise<void>;
+  /** The latest listing per target replaces what was there. */
+  /** A target's names are replaced only by a `complete` view (or when none is held); otherwise they are added to. */
+  record(listing: { generation: number; profile?: string; observedAt: string; targets: { targetId: string; names: string[]; complete?: boolean }[] }): Promise<void>;
+  /** An all-tools grant was (re)acknowledged: snapshot the names observed now as the review baseline. */
+  acknowledge(profile: string, entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[]): Promise<void>;
+  /** A profile's all-tools grants went away: drop its reviews, every one or those outside `keepTargetIds`. */
+  forget(profile: string, keepTargetIds?: ReadonlySet<string>): Promise<void>;
+  /** Drop the entries of target ids the ledger no longer holds. */
+  retire(liveTargetIds: ReadonlySet<string>): Promise<void>;
+  /** Coverage, long names, `listed` and pending reviews over the active targets. */
+  summary(activeTargetIds: string[], generation?: number): McpToolSummary;
+  /** The names and open reviews, for `GET /api/mcp/tool-listings`. */
+  observations(): McpToolObservations;
+}
+
+export type { McpExposure };
+
 // ---------------------------------------------------------------------------
 // Foundation interfaces
 // ---------------------------------------------------------------------------
@@ -261,7 +353,7 @@ export interface McpProfileSource {
 }
 
 /** Why a gateway pass was requested; coalesced by the gateway, never a payload. */
-export type McpApplyReason = 'start' | 'attachment' | 'access' | 'periodic';
+export type McpApplyReason = 'start' | 'attachment' | 'access' | 'periodic' | 'operator';
 
 /** What slice 04 (and the lifecycle hooks) call to ask the gateway for a pass. Never throws, never waits. */
 export interface McpApplyTrigger {
@@ -379,6 +471,8 @@ export interface McpAccessControl extends McpAccessService {
   attachProvisioner(provisioner: McpOAuthProvisioner): void;
   /** Slice 04: provision the MCP OAuth resource and write the adapter configuration. Never throws; failures leave OAuth unavailable (503). */
   ensureOAuth(): Promise<void>;
+  /** Slice 05: the provisioned OAuth resource's issuer and client id, or `undefined` while OAuth is unavailable. */
+  oauthInfo(): { issuer: string; clientId: string } | undefined;
   /** Slice 04 → 03: the protected-resource metadata the gateway serves, or `undefined` while OAuth is unavailable or the issuer is not https. */
   protectedResourceMetadata(): { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined;
 }
@@ -420,6 +514,14 @@ export interface McpRuntime {
   access: McpAccessControl;
   /** Slice 04's upstream credential writer, which slice 03's apply calls. */
   credentials: McpUpstreamCredentialWriter;
+  /** Slice 05: the operator switch (D05-1). */
+  providerSwitch: McpProviderSwitch;
+  /** Slice 05: the control-plane audit log (D05-11). */
+  audit: McpAuditLog;
+  /** Slice 05: the latest tool listings and all-tools reviews (D05-7). */
+  observations?: McpObservationStore;
+  /** Slice 05: the operator's tool listing (D05-6); absent only where no gateway is built. */
+  toolListing?: McpToolListingService;
   /** Slice 03's target-id ledger (`config/mcp/target-ledger.json`); absent when the gateway is not built. */
   targetLedger?: McpTargetLedger;
   /**
@@ -431,4 +533,15 @@ export interface McpRuntime {
   /** Boot order: `load()` → `gateway.beginBoot()` → `access.start(loaded)` → `gateway.start()`. */
   start(): Promise<void>;
   status(): McpRuntimeStatus;
+  /**
+   * Slice 05 (D05-2): switch MCP on or off at run time. Off: write the file, bar every profile,
+   * withhold the route, stop the loop, request a reconcile. On: write the file, then the boot
+   * order, so the bars lower only after a confirmed apply. Refuses with `MCP_NOT_INSTALLED` while
+   * the host gate is off and `MCP_LEGACY_ISOLATION` under legacy isolation.
+   */
+  setEnabled(on: boolean, by?: string): Promise<void>;
+  /** Subscribe to state changes of the effective switch, the gateway state or its generations; returns the unsubscribe. */
+  onChange(listener: () => void): () => void;
+  /** Tell subscribers that something that feeds `mcp_update` may have changed; cheap and idempotent. */
+  notifyChange(): void;
 }

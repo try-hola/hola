@@ -425,7 +425,7 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
  * are dropped by `JSON.stringify`.
  */
 export function printJsonError(
-  error: { status?: number; code?: string; message: string; details?: unknown; requestId?: string },
+  error: { status?: number; code?: string; message: string; details?: unknown; requestId?: string; action?: string; reason?: string },
   hints: string[] = [],
 ): void {
   console.log(JSON.stringify({ error, ...(hints.length ? { hints } : {}) }, null, 2));

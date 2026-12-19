@@ -102,3 +102,32 @@ describe('restore detection at start', () => {
     expect(h.svc.status()).toEqual({ state: 'ready' });
   });
 });
+
+// Slice 05 (O7, D05-3): a restored host starts with MCP off, whatever HOLA_MCP_ENABLED says.
+describe('the operator switch after a restore', () => {
+  test('a quarantine at start writes the switch off with reason restore; enabling is an explicit act', async () => {
+    const { h } = await populated();
+    expect(h.providerSwitch.effective()).toEqual({ on: true });
+    await restart(h, () => undefined);
+    expect(h.providerSwitch.operator()).toMatchObject({ state: 'off', reason: 'restore' });
+    expect(h.providerSwitch.effective()).toEqual({ on: false, reason: 'operator-disabled' });
+    await h.providerSwitch.set({ enabled: true }, 'Administrator');
+    expect(h.providerSwitch.effective()).toEqual({ on: true });
+    expect(h.providerSwitch.operator()).toMatchObject({ state: 'on', reason: 'operator' });
+  });
+
+  test('the explicit quarantine hook does the same, and a consistent restart leaves the switch alone', async () => {
+    const { h } = await populated();
+    await restart(h);
+    expect(h.providerSwitch.operator()).toEqual({ state: 'absent' });
+    await h.svc.quarantineAfterRestore();
+    expect(h.providerSwitch.operator()).toMatchObject({ state: 'off', reason: 'restore' });
+  });
+
+  test('a restore that cannot write the switch file still leaves it off in memory', async () => {
+    const { h } = await populated();
+    h.providerSwitch.failWrites = true;
+    await h.svc.quarantineAfterRestore();
+    expect(h.providerSwitch.effective().on).toBe(false);
+  });
+});

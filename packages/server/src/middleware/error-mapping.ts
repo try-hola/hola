@@ -16,6 +16,8 @@ export interface ErrorResponse {
     code: string;
     message: string;
     details?: unknown;
+    action?: string;
+    reason?: string;
     requestId?: string;
   };
 }
@@ -24,6 +26,10 @@ export interface ApiError extends Error {
   code?: string;
   status?: number;
   details?: unknown;
+  /** What the operator can do next (a fixed string); surfaced as `error.action`. */
+  action?: string;
+  /** A closed machine code qualifying `code`; surfaced as `error.reason`. */
+  reason?: string;
 }
 
 /**
@@ -255,6 +261,8 @@ export function mapErrorToResponse(error: unknown, requestId?: string): { status
           code: apiError.code || 'UNKNOWN_ERROR',
           message: apiError.message,
           details: apiError.details,
+          ...(typeof apiError.action === 'string' ? { action: apiError.action } : {}),
+          ...(typeof apiError.reason === 'string' ? { reason: apiError.reason } : {}),
           requestId,
         },
       },

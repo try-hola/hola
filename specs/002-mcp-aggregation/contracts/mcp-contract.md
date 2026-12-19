@@ -53,6 +53,13 @@
 | `healthy` / `degraded` | gateway observed | slice 03 |
 | `denied` | host refuses MCP; reason `legacy-isolation` | slice 02 |
 
+*(Added 2026-12-18, slice 05 design, PROPOSED; plan.md D05-1.)* "Provider switched on" becomes
+two keys: the host gate (`HOLA_MCP_ENABLED=true`, the `mcp` Compose profile) and the operator
+switch (`config/mcp/provider.json`, changed through `PUT /api/mcp/provider`). `available` gains
+reasons: `not-installed` (host gate off), `operator-disabled` (host gate on, switch off; also after a
+restore) and `operator-switch-unreadable` (fails closed: treated as off). Participation's `denied:
+provider-disabled` covers all three. The rest of this table is unchanged.
+
 ## Participation states (per deployment, per endpoint)
 
 | State | Meaning | Reachable? |
@@ -97,6 +104,7 @@ interface McpEndpointConsent {
 | Enable / consent later | `AddDeploymentGrantsRequest.mcpConsents` (`POST /api/deployments/:id/grants`) | as install; re-applied by a reconciler pass scheduled after the record is written (not awaited by the request), **no app restart** | as above |
 | Revoke one | `DELETE /api/deployments/:id/grants/mcp:<endpointId>` | consent removed, history `revoked` | not held (`GRANT_NOT_HELD`) |
 | Disable | `DELETE …/grants/mcp:*` (service method `disableMcp`) | every consent revoked, `mcpEnabled` cleared | — |
+| *(2026-12-18, slice 05, PROPOSED)* Change a `params`-bound setting | `PATCH /api/deployments/:id/config` | the endpoint is re-resolved; a changed concrete path is a widening: `pending-consent`, target withdrawn, response warning `MCP_RECONSENT_REQUIRED` | value fails the placeholder grammar (`MCP_PARAM_VALUE_INVALID`) — before anything is written |
 
 All are admin-only (`requireGrantCapability`, spec 012 FR-038) and run under the deployment's
 grant lock. Existing installs start disabled; a server upgrade never enables anything. The

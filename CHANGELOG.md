@@ -13,6 +13,17 @@ contains it.
 
 ### Added
 
+- **MCP operator surfaces** (spec 002, slice 05; MCP aggregation is **not shipped** and
+  `HOLA_MCP_ENABLED` still defaults to off): an HTTP control API under `/api/mcp`, an SDK `mcp`
+  group, `hola mcp …` commands and a client-setup endpoint, for the operator switch and exposure
+  (private by default; public is an explicit opt-in refused in `none` auth mode), targets and
+  reconcile, connection profiles with an exact tool list by default (all-tools is an acknowledged
+  choice that includes tools an app adds later), named tokens shown once, per-user OAuth
+  bindings, an operator-requested tool listing, an audit view, an `mcp` doctor area and support
+  bundle section, and the `mcp-token` redaction rule. `HOLA_MCP_GATEWAY_IMAGE` is now passed
+  through the Compose file (blank means the pinned image). New docs: `docs/mcp-clients.md`.
+  Known limits: Tailscale (experimental) exposure of the MCP route is not supported, there is no tool-call
+  audit view, and no named client has been qualified.
 - **MCP gateway and access control** (spec 002, slices 03 and 04; MCP aggregation is **not
   shipped**, the public rollout is slice 07): a renderer for the pinned agentgateway
   configuration, a gateway service that validates a candidate, applies it atomically, confirms it

@@ -9,6 +9,7 @@ import type { McpGatewayStatus } from '@hola/shared';
 import { MockDockerService } from '../../services/core/docker';
 import { MockMcpAdapterStoreWriter } from '../../services/core/mcp/adapter-store-writer';
 import { createMcpRuntime, createMockMcpRuntime } from '../../services/core/mcp/runtime';
+import { MockMcpToolObservations } from '../../services/core/mcp/tool-observations';
 import type { McpAccessControl, McpAdapterStoreV1, McpGatewayControl } from '../../services/core/mcp/types';
 
 const loadedStore: McpAdapterStoreV1 = { version: 1, revision: 3, source: { epoch: 'e'.repeat(32), revision: 2 }, tokens: [], subjects: [], profiles: [], barred: [] };
@@ -159,6 +160,20 @@ describe('createMcpRuntime with the gateway wiring (slice 03)', () => {
     expect(rt.gateway).toBeDefined();
     expect(rt.status().gateway).toMatchObject({ state: 'starting', appliedGeneration: 0, limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 } });
     expect(rt.targetLedger?.available).toBe(false);
+  });
+
+  test('a gateway change while the ledger is unread or unreadable retires no tool observation or review', async () => {
+    const rt = build({ HOLA_MCP_ENABLED: 'true' });
+    const observations = new MockMcpToolObservations();
+    rt.observations = observations;
+    const A = 'abcdefghij';
+    await observations.record({ generation: 1, observedAt: '2026-12-19T10:00:00.000Z', targets: [{ targetId: A, names: ['search'] }] });
+    await observations.acknowledge('dev', [{ targetId: A, acknowledgedAt: '2026-12-19T10:01:00.000Z' }]);
+    expect(rt.targetLedger?.available).toBe(false);
+    await rt.gateway.stop(); // the gateway's change signal
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(observations.observations().targets.map((t) => t.targetId)).toEqual([A]);
+    expect(observations.observations().reviews).toHaveLength(1);
   });
 
   test('settings reach the gateway limits', () => {

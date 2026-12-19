@@ -153,6 +153,11 @@ target-id ledger are kept.
 
 ## Proposed HTTP surface (slice 05 implements; admin-only)
 
+> *(2026-12-18, slice 05 design.)* Superseded by [mcp-control-api.md](./mcp-control-api.md), which
+> keeps every path and capability below (nothing renamed, nothing widened) and adds the status,
+> provider, reconcile, listing, audit and client-setup routes. `DELETE /api/mcp/tokens/:id` is
+> idempotent for a revoked token (204), matching `revokeToken`.
+
 | Method | Path | Service call | Capability (proposed) |
 |---|---|---|---|
 | GET | `/api/mcp/profiles` | `listProfiles` | `manage:grants` |

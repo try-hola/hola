@@ -13,8 +13,12 @@ export interface GrantsOptions {
   yes?: boolean;
 }
 
-/** A provider role is a contract ref (`backup@1`); an elevated permission is `<type>:<service>`. */
-export function grantRequestFor(grantId: string): { grants?: string[]; elevatedConsents?: string[] } {
+/**
+ * A provider role is a contract ref (`backup@1`); an MCP endpoint is `mcp:<endpointId>` (spec 002,
+ * slice 05); an elevated permission is `<type>:<service>`.
+ */
+export function grantRequestFor(grantId: string): { grants?: string[]; elevatedConsents?: string[]; mcpConsents?: string[] } {
+  if (grantId.startsWith('mcp:') && grantId.length > 4) return { mcpConsents: [grantId.slice(4)] };
   return grantId.includes('@') ? { grants: [grantId] } : { elevatedConsents: [grantId] };
 }
 
@@ -75,6 +79,14 @@ export async function runGrants(
     }
     if ((action !== 'add' && action !== 'revoke') || !grantId) {
       const message = `Usage: hola grants list <deploymentId> | hola grants add|revoke <deploymentId> <grantId>`;
+      if (opts.json) printJsonError({ code: 'USAGE', message });
+      else console.error(message);
+      process.exitCode = 1;
+      return undefined;
+    }
+    // `mcp:*` is the revoke-everything id; consenting names the endpoints one by one (FR-048).
+    if (action === 'add' && grantId === 'mcp:*') {
+      const message = 'Name the endpoint to consent to: hola grants add <deploymentId> mcp:<endpointId>. `mcp:*` only revokes.';
       if (opts.json) printJsonError({ code: 'USAGE', message });
       else console.error(message);
       process.exitCode = 1;

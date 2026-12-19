@@ -307,6 +307,7 @@ services:
       - HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS=${HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS:-}
       - HOLA_MCP_GATEWAY_CONTAINER=${HOLA_MCP_GATEWAY_CONTAINER:-}
       - HOLA_MCP_AUTH_CONTAINER=${HOLA_MCP_AUTH_CONTAINER:-}
+      - HOLA_MCP_GATEWAY_IMAGE=${HOLA_MCP_GATEWAY_IMAGE:-}
     volumes:
       # Orchestrate deployments by talking to the host Docker engine.
       # SECURITY: this grants control of the host's Docker - see README.

@@ -116,6 +116,35 @@ describe('apply: validate', () => {
   });
 });
 
+describe('re-enable in the same process (slice 05)', () => {
+  test('a generation spent by a candidate that never validated is not handed out again, so the disable bars lower on the confirmed apply', async () => {
+    await w.store.setAccess({ tokens: [], subjects: [], profiles: ['p1'], source: { epoch: 'e'.repeat(32), revision: 1 } });
+    const gw = w.build();
+    await gw.beginBoot();
+    await gw.start();
+    expect(gw.status().state).toBe('healthy');
+    expect(w.store.current().barred).toEqual([]);
+    // A widening candidate fails validation: generation 2 is spent in memory, never persisted or written.
+    w.targets = [target(T1), target(T2)];
+    w.docker.ephemeralResult = { exitCode: 1, lastLine: 'error: rejected' };
+    gw.requestApply('attachment');
+    await gw.whenSettled();
+    expect(gw.status().reason).toBe('validate-failed');
+    // Disable, as the runtime does: bar every profile past the current generation, then stop.
+    await w.store.barAll(gw.status().desiredGeneration + 1);
+    await gw.stop();
+    expect(w.store.current().barred.map((b) => b.profile)).toEqual(['p1']);
+    // The change is reverted and the operator enables MCP again: the boot order runs in this process.
+    w.targets = [target(T1)];
+    w.docker.ephemeralResult = { exitCode: 0, lastLine: 'Configuration is valid!' };
+    await gw.beginBoot();
+    await gw.start();
+    await gw.whenSettled();
+    expect(gw.status().state).toBe('healthy');
+    expect(w.store.current().barred).toEqual([]);
+  });
+});
+
 describe('apply: barrier', () => {
   test('the first apply bars every profile before the rename (unknown applied state)', async () => {
     const gw = w.build();

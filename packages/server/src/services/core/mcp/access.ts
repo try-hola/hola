@@ -92,6 +92,8 @@ export interface McpAccessDeps {
   /** Late-bound: slice 03's gateway control. Absent → nothing to ask. */
   apply: () => McpApplyTrigger | undefined;
   audit?: (event: McpAccessAuditEvent) => void;
+  /** Slice 05 (D05-3): turn the operator switch off after a restore quarantine. Must not throw. */
+  onQuarantine?: () => Promise<void>;
   now?: () => Date;
   /** Folding interval; tests pass 0 to disable the timer. */
   timerMs?: number;
@@ -314,6 +316,7 @@ export class RealMcpAccessService implements McpAccessControl {
     });
     for (const userUuid of dropped) this.cleanups.set(userUuid, { removeGroup: true });
     this.audit({ action: 'restore.quarantine', target: 'all' });
+    await this.deps.onQuarantine?.();
   }
 
   // -- usage ---------------------------------------------------------------------------------
@@ -446,7 +449,9 @@ export class RealMcpAccessService implements McpAccessControl {
         if (!(error instanceof NotFoundError) && (error as { status?: number }).status !== 404) throw error;
       }
     }
-    if (!consented) throw new McpAccessError('MCP_GRANT_TARGET_UNKNOWN', 'The grant names an endpoint that is not currently consented, or whose target id changed.', 400);
+    if (!consented) throw new McpAccessError('MCP_GRANT_TARGET_UNKNOWN', 'The grant names an endpoint that is not currently consented, or whose target id changed.', 400, undefined, {
+      action: 'Consent to the endpoint first (`hola mcp target enable <deploymentId> <endpointId>`), then grant it',
+    });
     if (g.tools?.kind === 'all') {
       if (typeof g.tools.acknowledgedAt !== 'string' || Number.isNaN(Date.parse(g.tools.acknowledgedAt))) {
         throw new McpAccessError('MCP_ALL_TOOLS_UNACKNOWLEDGED', 'Granting all tools requires an acknowledgement.', 400);
@@ -455,7 +460,7 @@ export class RealMcpAccessService implements McpAccessControl {
     }
     if (g.tools?.kind === 'tools') {
       const names = g.tools.names ?? [];
-      for (const n of names) if (typeof n !== 'string' || !MCP_TOOL_NAME.test(n)) throw new McpAccessError('VALIDATION_ERROR', 'A tool name is not valid.', 400);
+      for (const n of names) if (typeof n !== 'string' || !MCP_TOOL_NAME.test(n)) throw new McpAccessError('VALIDATION_ERROR', 'A tool name in grants[].tools.names is not valid.', 400);
       if (new Set(names).size !== names.length) throw new McpAccessError('VALIDATION_ERROR', 'Tool names must be unique.', 400);
       return { kind: 'tools', names: [...names] };
     }
@@ -661,6 +666,10 @@ export class RealMcpAccessService implements McpAccessControl {
     }
   }
 
+  oauthInfo(): { issuer: string; clientId: string } | undefined {
+    return this.oauth ? { issuer: this.oauth.issuer, clientId: this.oauth.clientId } : undefined;
+  }
+
   protectedResourceMetadata(): { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined {
     const domain = this.domain;
     if (this.authMode !== 'authentik' || !domain || !this.oauth) return undefined;
@@ -766,6 +775,9 @@ export class MockMcpAccessService implements McpAccessControl {
   }
   attachProvisioner(p: McpOAuthProvisioner): void {
     this.provisioner = p;
+  }
+  oauthInfo(): { issuer: string; clientId: string } | undefined {
+    return this.provisioner ? { issuer: 'https://auth.example.test/application/o/hola-mcp/', clientId: 'hola-mcp-client' } : undefined;
   }
   protectedResourceMetadata(): undefined {
     return undefined;

@@ -32,6 +32,7 @@ const ENV_KEYS = [
   'HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS',
   'HOLA_MCP_GATEWAY_CONTAINER',
   'HOLA_MCP_AUTH_CONTAINER',
+  'HOLA_MCP_GATEWAY_IMAGE',
 ];
 
 describe('compose: MCP volumes', () => {
@@ -62,7 +63,7 @@ describe('compose: server mounts and environment', () => {
     expect(mounts).toContain('hola-data:/data');
   });
 
-  test('the server passes through the eight HOLA_MCP_* keys, defaulting the switch off', () => {
+  test('the server passes through the nine HOLA_MCP_* keys, defaulting the switch off', () => {
     const env = composeDoc().services.server!.environment as string[];
     for (const key of ENV_KEYS) expect(env.some((e) => e.startsWith(`${key}=`)), `${key} is not passed through`).toBe(true);
     expect(env).toContain('HOLA_MCP_ENABLED=${HOLA_MCP_ENABLED:-false}');

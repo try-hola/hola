@@ -70,6 +70,8 @@ export interface McpGatewayOptions {
   now?: () => Date;
   /** The RFC 9728 document, when OAuth is provisioned; absent → no metadata route. */
   prm?: () => McpRenderInput['prm'];
+  /** Called after a pass and on stop, so the runtime can tell subscribers the state may have changed (slice 05). Never throws. */
+  onChange?: () => void;
 }
 
 /** What the operator-facing parts call on top of the runtime's control surface. */
@@ -203,9 +205,16 @@ export class RealMcpGatewayService implements McpGatewayService {
     } catch {
       // Same: only the persisted number is known.
     }
-    this.desiredGeneration = generation;
+    // An enable in the same process keeps the numbers this process already spent: a candidate that never
+    // validated is neither persisted nor written, and handing its generation out again would leave the bars
+    // the disable raised above every generation the next confirmed apply lowers.
+    this.desiredGeneration = Math.max(this.desiredGeneration, generation);
+    // Every boot (the first, and an operator enable in the same process) confirms a configuration before
+    // it lowers the bars it raises, so the next pass applies even when the content is unchanged.
+    this.appliedHash = undefined;
+    this.attempt = undefined;
     try {
-      await this.rt.adapterStore.barAll(generation + 1);
+      await this.rt.adapterStore.barAll(this.desiredGeneration + 1);
     } catch (error) {
       this.bootBarrierFailed = true;
       this.logger.warn('Could not bar every MCP profile at start-up; the first apply raises the barrier again', { error: error instanceof Error ? error.message : String(error) });
@@ -227,6 +236,7 @@ export class RealMcpGatewayService implements McpGatewayService {
     this.stopped = true;
     this.wanted = false;
     this.release(true);
+    this.options.onChange?.();
   }
 
   requestApply(reason: McpApplyReason): void {
@@ -278,7 +288,7 @@ export class RealMcpGatewayService implements McpGatewayService {
       ...(this.route.reason ? { routeReason: this.route.reason } : {}),
       limits: { ...this.options.limits },
       concurrencyBound: 'none',
-      toolNames: 'not-observed',
+      toolNames: this.rt.observations?.summary(this.lastStatuses.filter((t) => t.state === 'active').map((t) => t.targetId), this.appliedGeneration || undefined).observed ?? 'not-observed',
       targets: this.lastStatuses.map((t) =>
         this.unconfirmed && t.state === 'active' && !this.appliedTargetIds.has(t.targetId) ? { ...t, state: 'degraded' as const, reason: 'apply-unconfirmed' as const } : t,
       ),
@@ -319,6 +329,7 @@ export class RealMcpGatewayService implements McpGatewayService {
       this.redact = (t) => t;
       this.completedPasses += 1;
       this.release(false);
+      this.options.onChange?.();
       if (outcome === 'retry' && !this.stopped) {
         this.retryDelay = this.retryDelay === 0 ? this.timings.retryInitialMs : Math.min(this.retryDelay * 2, this.timings.retryMaxMs);
         await this.sleep(this.retryDelay);
@@ -489,7 +500,7 @@ export class RealMcpGatewayService implements McpGatewayService {
       this.lastError = sanitizeGatewayError(this.redact(confirmed.detail));
       // Without a barrier, or after a start that did not confirm, the gateway stays stopped and the record stays.
       if ((barrierFailed || restarting) && !this.stoppedFailClosed) await this.stopForSafety(generation);
-      this.degraded = this.stoppedFailClosed ? 'stopped-fail-closed' : (await this.stoppedByOthers()) ? 'gateway-stopped' : 'apply-unconfirmed';
+      this.degraded = this.stoppedFailClosed ? 'stopped-fail-closed' : await this.unconfirmedReason();
       return 'retry';
     }
 
@@ -561,6 +572,21 @@ export class RealMcpGatewayService implements McpGatewayService {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Why an apply that could not be confirmed did not confirm: the container is stopped by someone else, is
+   * gone, or is present and did not answer. Docker that cannot answer leaves the generic reason.
+   */
+  private async unconfirmedReason(): Promise<'gateway-stopped' | 'gateway-absent' | 'apply-unconfirmed'> {
+    try {
+      const state = await this.rt.deps.docker.containerRunState(this.options.container);
+      if (state === 'stopped') return 'gateway-stopped';
+      if (state === 'absent') return 'gateway-absent';
+    } catch {
+      // Docker cannot answer: the generic reason stands.
+    }
+    return 'apply-unconfirmed';
   }
 
   private recordInSync(): boolean {

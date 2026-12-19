@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 
 import type { McpProfileGrant, McpToolScope } from '@hola/shared';
 
+import { getLogger } from '../../../lib/logger';
 import type { ApiError } from '../../../middleware/error-mapping';
 import {
   MCP_PROFILE_ID,
@@ -85,19 +86,33 @@ export interface McpAccessFileV1 {
 
 /** A coded, HTTP-mappable failure of the access service. */
 export class McpAccessError extends Error implements ApiError {
+  /** What the operator can do next; a fixed string, never built from upstream text. */
+  readonly action?: string;
+  /** A closed code (an adapter reason, a provider reason, a settings problem). */
+  readonly reason?: string;
+
   constructor(
     readonly code: string,
     message: string,
     readonly status: number = 400,
     readonly details?: unknown,
+    extra?: { action?: string; reason?: string },
   ) {
     super(message);
     this.name = 'McpAccessError';
+    if (extra?.action) this.action = extra.action;
+    if (extra?.reason) this.reason = extra.reason;
   }
 }
 
+const STORE_ACTION = 'Check that the MCP data directory is readable and writable by the server (see `hola doctor`), then retry';
+
 export const accessUnavailable = (): McpAccessError =>
-  new McpAccessError('MCP_ACCESS_STORE_UNAVAILABLE', 'The MCP access store cannot be read; no access change is possible until it is repaired.', 503);
+  new McpAccessError('MCP_ACCESS_STORE_UNAVAILABLE', 'The MCP access store cannot be read; no access change is possible until it is repaired.', 503, undefined, { action: STORE_ACTION });
+
+/** A write that failed: the change was not made, and the file system's own error text stays in the server log. */
+const writeFailed = (): McpAccessError =>
+  new McpAccessError('MCP_ACCESS_STORE_UNAVAILABLE', 'The MCP access store could not be written; the change was not made.', 503, undefined, { action: STORE_ACTION, reason: 'access-store-write-failed' });
 
 class McpAccessParseError extends Error {
   constructor(message: string) {
@@ -393,7 +408,12 @@ export class McpAccessStore {
       const draft = structuredClone(this.current_.file);
       const result = fn(draft);
       draft.revision += 1;
-      await this.files.writePrivateFile(this.path, serializeAccessFile(draft));
+      try {
+        await this.files.writePrivateFile(this.path, serializeAccessFile(draft));
+      } catch (error) {
+        getLogger().child({ service: 'mcp-access-store' }).warn('The MCP access store could not be written', { error: error instanceof Error ? error.message : String(error) });
+        throw writeFailed();
+      }
       this.current_ = { kind: 'ready', file: draft };
       return result;
     };

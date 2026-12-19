@@ -27,6 +27,7 @@ import { MockDockerService } from '../../services/core/docker';
 import type { DeploymentService } from '../../services/core/deployment';
 import { MCP_OAUTH_REDIRECT_URIS, RealMcpAccessService } from '../../services/core/mcp/access';
 import { RealMcpAdapterStoreWriter } from '../../services/core/mcp/adapter-store-writer';
+import { handleMcpControlRoute } from '../../services/core/mcp/control-routes';
 import { RealMcpFileStore } from '../../services/core/mcp/files';
 import { MCP_ADAPTER_GROUP_GID, MCP_ADAPTER_UID, mcpPaths, type McpPaths } from '../../services/core/mcp/types';
 import { RealAuthentikProvisionerService } from '../../services/core/provisioner';
@@ -270,6 +271,31 @@ function buildService(): RealMcpAccessService {
   });
   s.attachProvisioner(provisioner);
   return s;
+}
+
+/** One request to the control plane as `server.ts` makes it: a real `Request` into `handleMcpControlRoute`, over the suite's own access service. */
+async function controlRoute(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+  const url = new URL(`http://hola.test${path}`);
+  const req = new Request(url, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const answer = await handleMcpControlRoute({
+    req,
+    url,
+    services: {
+      mcpRuntime: { access: svc, providerSwitch: { hostGate: () => ({ enabled: true }) } } as never,
+      mcp: {} as never,
+      deployments: {} as never,
+    },
+    env: { HOLA_AUTH_MODE: 'authentik', HOLA_MCP_DOMAIN: 'mcp.example.test' } as NodeJS.ProcessEnv,
+    actor: 'oauth-suite',
+    json: (data, init) => Response.json(data, init),
+    fail: (error) => {
+      const e = error as { code?: string; status?: number };
+      return Response.json({ code: e.code ?? 'INTERNAL' }, { status: e.status ?? 500 });
+    },
+  });
+  if (!answer) throw new Error(`no route for ${method} ${path}`);
+  const text = await answer.text();
+  return { status: answer.status, body: text ? JSON.parse(text) : undefined };
 }
 
 requireRoot('mcp-oauth.it.ts');
@@ -529,6 +555,45 @@ describe.skipIf(!dockerOk || !isRoot)('MCP OAuth (real Authentik, real adapter)'
     console.info(`[mcp-oauth.it] Authentik-side deletion denied after ${Date.now() - before} ms (status ${status})`);
     expect(status).toBe(401);
     expect(Date.now() - before).toBeLessThanOrEqual(10_000);
+  }, 240_000);
+
+  test('O12 bind: PUT /api/mcp/bindings/:userUuid makes the user\'s own OAuth access allowed, with the bound profile', async () => {
+    // Start from a clean slate through the same route the operator uses.
+    const cleared = await controlRoute('DELETE', `/api/mcp/bindings/${alice.uuid}`);
+    expect([204, 404]).toContain(cleared.status);
+    const denied = await tokensFor('s04-alice');
+    expect('denied' in denied).toBe(true);
+
+    const put = await controlRoute('PUT', `/api/mcp/bindings/${alice.uuid}`, { profile: 'dev' });
+    expect(put.status).toBe(200);
+    expect(put.body).toMatchObject({ userUuid: alice.uuid.toLowerCase(), profile: 'dev' });
+    expect((await controlRoute('GET', '/api/mcp/bindings')).body.map((b: any) => b.profile)).toContain('dev');
+
+    const t = await tokensFor('s04-alice');
+    if ('denied' in t) throw new Error(`login failed after the binding: ${t.denied}`);
+    expect(await check(t.access)).toMatchObject({ status: 200, body: { profile: 'dev' } });
+  }, 240_000);
+
+  test('O12 unbind: DELETE /api/mcp/bindings/:userUuid denies the same unexpired access token within 10 s, and she cannot sign in again', async () => {
+    const t = await tokensFor('s04-alice');
+    if ('denied' in t) throw new Error(t.denied);
+    expect((await check(t.access)).status).toBe(200);
+    const before = Date.now();
+    const del = await controlRoute('DELETE', `/api/mcp/bindings/${alice.uuid}`);
+    expect(del.status).toBe(204);
+    let status = 200;
+    while (status === 200 && Date.now() - before < 10_000) {
+      status = (await check(t.access)).status;
+      if (status === 200) await new Promise((r) => setTimeout(r, 250));
+    }
+    const elapsed = Date.now() - before;
+    console.info(`[mcp-oauth.it] route unbind observed after ${elapsed} ms (status ${status})`);
+    expect(status).toBe(401);
+    expect(elapsed).toBeLessThanOrEqual(10_000);
+    expect((await authorize('s04-alice')).code).toBeUndefined();
+    expect((await controlRoute('GET', '/api/mcp/bindings')).body.map((b: any) => b.userUuid)).not.toContain(alice.uuid.toLowerCase());
+    // A second unbind is a stable, coded refusal rather than a silent success.
+    expect((await controlRoute('DELETE', `/api/mcp/bindings/${alice.uuid}`)).body).toMatchObject({ code: 'MCP_BINDING_NOT_FOUND' });
   }, 240_000);
 
   test('fail closed while Authentik is down: a JWT is 503 (never allowed, never silently denied as valid-then-cached), Hola tokens still work', async () => {

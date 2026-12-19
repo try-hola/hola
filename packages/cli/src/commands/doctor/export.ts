@@ -15,10 +15,53 @@ import {
   redactConfig,
   redactDeep,
   type DiagnosticsReport,
+  type McpStatusResponse,
   type RedactionCounts,
 } from '@hola/shared';
 import type { Prompter } from '../../install/prompter';
 import { requireConfirmation } from '../../lib/confirm';
+
+/**
+ * What a support file says about MCP: states, counts and reasons only. No URL, issuer, client id, user,
+ * actor, target, endpoint or tool name, and no free text from the gateway.
+ */
+export interface McpBundleSection {
+  hostGate: boolean;
+  effective: 'on' | 'off';
+  operatorSwitch: { state: 'absent' | 'on' | 'off' | 'unreadable'; reason?: 'operator' | 'restore' };
+  provider: { state: string; reason?: string };
+  exposure: 'private' | 'public';
+  route: 'emitted' | 'withheld';
+  routeReason?: string;
+  settingsProblems: number;
+  oauth: 'ready' | 'unavailable' | 'not-offered';
+  access?: { state: string; reason?: string };
+  gateway?: { state: string; reason?: string; desiredGeneration: number; appliedGeneration: number; route: 'emitted' | 'withheld' };
+  counts: McpStatusResponse['counts'];
+  tools: { observed: string; longNames: number; reviewsPending: number };
+}
+
+/** Pure: copies the whitelisted fields of a status view. */
+export function mcpBundleSection(s: McpStatusResponse): McpBundleSection {
+  const sw = s.operatorSwitch;
+  return {
+    hostGate: s.hostGate.enabled,
+    effective: s.effective,
+    operatorSwitch: sw.state === 'on' || sw.state === 'off' ? { state: sw.state, reason: sw.reason } : { state: sw.state },
+    provider: { state: s.provider.state, ...(s.provider.reason ? { reason: s.provider.reason } : {}) },
+    exposure: s.exposure.mode,
+    route: s.endpoint.route,
+    ...(s.endpoint.routeReason ? { routeReason: s.endpoint.routeReason } : {}),
+    settingsProblems: s.settingsProblems.length,
+    oauth: s.auth.oauth.state,
+    ...(s.access ? { access: { state: s.access.state, ...(s.access.reason ? { reason: s.access.reason } : {}) } } : {}),
+    ...(s.gateway
+      ? { gateway: { state: s.gateway.state, ...(s.gateway.reason ? { reason: s.gateway.reason } : {}), desiredGeneration: s.gateway.desiredGeneration, appliedGeneration: s.gateway.appliedGeneration, route: s.gateway.route } }
+      : {}),
+    counts: s.counts,
+    tools: { observed: s.tools.observed, longNames: s.tools.longNames, reviewsPending: s.tools.reviewsPending },
+  };
+}
 
 export interface SupportBundle {
   kind: 'hola-support-bundle';
@@ -29,6 +72,8 @@ export interface SupportBundle {
   doctor: DiagnosticsReport;
   config: { keys: string[]; values: Record<string, string> } | null;
   failedJobs: Array<{ id: string; type: string; deploymentId?: string; error?: string; at: string }>;
+  /** Present only when the server answered `GET /api/mcp/status`. */
+  mcp?: McpBundleSection;
   redactions: RedactionCounts;
 }
 
@@ -39,6 +84,7 @@ export interface BundleInput {
   /** Parsed host `.env`, when read. */
   config?: Record<string, string>;
   failedJobs?: SupportBundle['failedJobs'];
+  mcp?: McpStatusResponse;
   /** Secret values known to this process (e.g. HOLA_TOKEN) to remove everywhere. */
   knownSecrets?: string[];
   now?: Date;
@@ -58,6 +104,7 @@ export function buildSupportBundle(input: BundleInput): SupportBundle {
       doctor: input.doctor,
       failedJobs: input.failedJobs ?? [],
       server: input.serverVersion ? { version: input.serverVersion } : undefined,
+      mcp: input.mcp ? mcpBundleSection(input.mcp) : undefined,
     },
     ctx,
   );
@@ -70,6 +117,7 @@ export function buildSupportBundle(input: BundleInput): SupportBundle {
     doctor: rest.doctor,
     config,
     failedJobs: rest.failedJobs,
+    ...(rest.mcp ? { mcp: rest.mcp } : {}),
     redactions: { ...ctx.counts },
   };
 }

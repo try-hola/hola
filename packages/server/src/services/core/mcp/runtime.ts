@@ -13,23 +13,34 @@
  *   writer.load() → gateway.beginBoot() → access.start(loaded) → gateway.start()
  */
 
+import { getLogger } from '../../../lib/logger';
 import type { DeploymentService } from '../deployment';
 import { resolveMcpProvider } from '../mcp-aggregation';
 import { MockDockerService } from '../docker';
+import { McpAccessError } from './access-store';
 import { RealMcpAdapterStoreWriter } from './adapter-store-writer';
+import { MockMcpAuditLog, RealMcpAuditLog } from './audit-log';
 import { MockMcpFileStore, RealMcpFileStore } from './files';
 import { MockMcpAccessService } from './access';
+import { MockMcpProviderSwitch, RealMcpProviderSwitch } from './provider-switch';
 import { MockMcpGatewayService } from './gateway';
 import { buildAccessParts } from './runtime-access';
 import { buildGatewayParts } from './runtime-gateway';
+import { buildListingParts } from './runtime-listing';
+import { MockMcpToolListing, type McpToolListingService } from './tool-listing';
+import { MockMcpToolObservations } from './tool-observations';
 import { MockMcpUpstreamCredentials } from './upstream-credentials';
 import {
   mcpPaths,
   type McpAccessControl,
   type McpAdapterStoreWriter,
+  type McpAdapterStoreV1,
+  type McpAuditLog,
   type McpFileStore,
   type McpGatewayControl,
+  type McpObservationStore,
   type McpPaths,
+  type McpProviderSwitch,
   type McpRuntime,
   type McpRuntimeDeps,
   type McpRuntimeStatus,
@@ -40,16 +51,26 @@ class Runtime implements McpRuntime {
   gateway!: McpGatewayControl;
   access!: McpAccessControl;
   credentials!: McpUpstreamCredentialWriter;
+  observations?: McpObservationStore;
+  toolListing?: McpToolListingService;
   private boundDeployments?: DeploymentService;
   private booted?: Promise<void>;
+  /** What `adapterStore.load()` returned at boot, kept for a start after an operator enable. */
+  private loadedStore: McpAdapterStoreV1 | undefined;
+  private accessStarted = false;
+  private readonly listeners = new Set<() => void>();
+  private serial: Promise<unknown> = Promise.resolve();
+  private readonly log = getLogger().child({ service: 'McpRuntime' });
 
   constructor(
     readonly files: McpFileStore,
     readonly adapterStore: McpAdapterStoreWriter,
     readonly paths: McpPaths,
     readonly deps: McpRuntimeDeps,
-    /** Whether boot starts the slots (the provider switch; the Mock runtime says it itself). */
-    private readonly enabled: boolean,
+    /** The host gate: whether the slots exist to start at all (the Mock runtime says it itself). */
+    private readonly hostGate: boolean,
+    readonly providerSwitch: McpProviderSwitch,
+    readonly audit: McpAuditLog,
   ) {}
 
   bindDeployments(deployments: DeploymentService): void {
@@ -78,12 +99,80 @@ class Runtime implements McpRuntime {
     };
   }
 
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  notifyChange(): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        this.log.warn('An MCP change listener failed', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+
   private async boot(): Promise<void> {
-    const loaded = await this.adapterStore.load();
-    if (!this.enabled) return;
+    await this.providerSwitch.load();
+    await this.observations?.load();
+    this.loadedStore = await this.adapterStore.load();
+    if (!this.hostGate) return;
+    // With the operator switch off the access service still starts (profiles and tokens stay
+    // manageable) and every profile stays barred; only the gateway is not started.
     await this.gateway.beginBoot();
-    await this.access.start(loaded);
+    await this.access.start(this.loadedStore);
+    this.accessStarted = true;
+    // Off at boot (or quarantined by the restore check just above) is the state the disable sequence
+    // leaves: the gateway is stopped, so a periodic, attachment or access `requestApply` runs no pass
+    // that would apply a configuration and lower the bars while the operator has MCP off.
+    if (this.providerSwitch.effective().on) await this.gateway.start();
+    else await this.gateway.stop();
+    this.notifyChange();
+  }
+
+  /** Disable and enable sequences (D05-2); one at a time. */
+  setEnabled(on: boolean, by?: string): Promise<void> {
+    const run = this.serial.then(() => (on ? this.enable(by) : this.disable(by)));
+    this.serial = run.catch(() => undefined);
+    return run;
+  }
+
+  private async disable(by?: string): Promise<void> {
+    // Already off (the host gate or the operator): nothing to bar, withhold or stop a second time.
+    if (!this.providerSwitch.effective().on) return;
+    await this.providerSwitch.set({ enabled: false }, by);
+    this.notifyChange();
+    // Barred before the route is withheld: every credential gets 503 from the adapter whatever the gateway still serves.
+    try {
+      await this.adapterStore.barAll(this.gateway.status().desiredGeneration + 1);
+    } catch (error) {
+      this.log.warn('Could not bar every MCP profile while disabling; the gateway is stopped regardless', { error: error instanceof Error ? error.message : String(error) });
+    }
+    (this.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void }).setRoute?.({ state: 'withheld', reason: 'provider-disabled' });
+    await this.gateway.stop();
+    await this.boundDeployments?.requestMcpReconcile?.();
+    this.notifyChange();
+  }
+
+  private async enable(by?: string): Promise<void> {
+    // Already on: re-running the boot order would bar every profile for nothing.
+    if (this.providerSwitch.effective().on) return;
+    const deployments = this.boundDeployments as { networkIsolationMode?: () => string } | undefined;
+    if (this.hostGate && deployments?.networkIsolationMode?.() === 'legacy') {
+      throw new McpAccessError('MCP_LEGACY_ISOLATION', 'MCP aggregation cannot be enabled while app network isolation is legacy.', 409, undefined, { action: 'Set HOLA_APP_NETWORK_ISOLATION=enforce and run `hola update`' });
+    }
+    await this.providerSwitch.set({ enabled: true }, by);
+    // The boot order again; the bars lower only after a confirmed apply.
+    await this.gateway.beginBoot();
+    if (!this.accessStarted) {
+      await this.access.start(this.loadedStore);
+      this.accessStarted = true;
+    }
     await this.gateway.start();
+    await this.boundDeployments?.requestMcpReconcile?.();
+    this.notifyChange();
   }
 }
 
@@ -91,9 +180,19 @@ class Runtime implements McpRuntime {
 export function createMcpRuntime(deps: McpRuntimeDeps): McpRuntime {
   const paths = mcpPaths(deps.dataDir);
   const files = new RealMcpFileStore();
-  const rt = new Runtime(files, new RealMcpAdapterStoreWriter(files, paths), paths, deps, resolveMcpProvider((deps.env ?? process.env).HOLA_MCP_ENABLED).enabled);
+  const env = deps.env ?? process.env;
+  const rt = new Runtime(
+    files,
+    new RealMcpAdapterStoreWriter(files, paths),
+    paths,
+    deps,
+    resolveMcpProvider(env.HOLA_MCP_ENABLED).enabled,
+    new RealMcpProviderSwitch(files, paths, { env }),
+    new RealMcpAuditLog(files, paths),
+  );
   buildGatewayParts(rt, deps);
   buildAccessParts(rt, deps);
+  buildListingParts(rt, deps);
   return rt;
 }
 
@@ -102,14 +201,28 @@ export function createMcpRuntime(deps: McpRuntimeDeps): McpRuntime {
  * slots (recording gateway, in-memory access, no-op credentials) that a test replaces when it
  * needs the real ones. Boot starts the slots only with `enabled: true`.
  */
-export function createMockMcpRuntime(overrides: { files?: McpFileStore; adapterStore?: McpAdapterStoreWriter; dataDir?: string; enabled?: boolean } = {}): McpRuntime {
+export function createMockMcpRuntime(
+  overrides: { files?: McpFileStore; adapterStore?: McpAdapterStoreWriter; dataDir?: string; enabled?: boolean; providerSwitch?: McpProviderSwitch; audit?: McpAuditLog } = {},
+): McpRuntime {
   const dataDir = overrides.dataDir ?? '/data';
   const paths = mcpPaths(dataDir);
   const files = overrides.files ?? new MockMcpFileStore();
   const adapterStore = overrides.adapterStore ?? new RealMcpAdapterStoreWriter(files, paths);
-  const rt = new Runtime(files, adapterStore, paths, { dataDir, docker: new MockDockerService() }, overrides.enabled ?? false);
+  const enabled = overrides.enabled ?? false;
+  const rt = new Runtime(
+    files,
+    adapterStore,
+    paths,
+    { dataDir, docker: new MockDockerService() },
+    enabled,
+    overrides.providerSwitch ?? new MockMcpProviderSwitch({ hostGate: enabled }),
+    overrides.audit ?? new MockMcpAuditLog(),
+  );
   rt.gateway = new MockMcpGatewayService();
   rt.access = new MockMcpAccessService();
   rt.credentials = new MockMcpUpstreamCredentials();
+  const observations = new MockMcpToolObservations();
+  rt.observations = observations;
+  rt.toolListing = new MockMcpToolListing(observations);
   return rt;
 }

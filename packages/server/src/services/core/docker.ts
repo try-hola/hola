@@ -1708,12 +1708,26 @@ export class MockDockerService implements DockerService {
     return { success: true, output: `[mock] started ${container}` };
   }
 
+  /** Containers that do not exist (`containerRunState` answers `absent`). */
+  readonly absentContainers = new Set<string>();
+  /** Log lines a test wants a container to have; a container absent from the map gets one fixed line. */
+  readonly containerLogMessages = new Map<string, string[]>();
+
   /** A container is running unless `stopContainer` stopped it (or a test added it to `stoppedContainers`). */
   async containerRunState(container: string): Promise<'running' | 'stopped' | 'absent'> {
+    if (this.absentContainers.has(container)) return 'absent';
     return this.stoppedContainers.has(container) ? 'stopped' : 'running';
   }
 
-  async getContainerLogs(containerName: string): Promise<DockerLogs> {
+  async getContainerLogs(containerName: string, _since?: string, tail?: number): Promise<DockerLogs> {
+    const planted = this.containerLogMessages.get(containerName);
+    if (planted) {
+      const kept = tail ? planted.slice(-tail) : planted;
+      return {
+        entries: kept.map((message, i) => ({ timestamp: new Date(Date.UTC(2026, 0, 1) + i).toISOString(), service: containerName, level: 'info' as const, message })),
+        hasMore: tail ? planted.length >= tail : false,
+      };
+    }
     return {
       entries: [
         { timestamp: new Date().toISOString(), service: containerName, level: 'info', message: '[mock] container log line' },

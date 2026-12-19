@@ -738,3 +738,39 @@ and `bun test ./src/__tests__/integration/mcp-oauth.it.ts` (11 pass, 0 fail).
 
 Carried over, unchanged: real clients, arm64, IPv6, Podman, a non-root Hola (ADMIN-SOCK-NONROOT),
 and the tool inventory (Owner Decisions Pending 10, DECIDED 2026-12-17: slice 05).
+
+### Measured result, slice 05 (2026-12-19): what the gateway logs for one `tools/call` (T548)
+
+Daemon Docker 29.9.3; the pinned agentgateway `1.8.1` (`DEFAULT_AGENTGATEWAY_IMAGE`), the slice 03 fixtures
+(two instances of one upstream behind the real `RealMcpGatewayService`, the test-only ext_authz stand-in).
+Method: one `tools/list` and one `tools/call` (`<targetId>_search`, with a marker string in `arguments`) as an
+allowed profile, then `docker logs` of the gateway container. A throwaway probe built on `mcp-gateway.it.ts`;
+nothing of it is kept.
+
+| Question | Result |
+|---|---|
+| Is a `tools/call` logged? | **Yes**, one `info request …` line per HTTP request, including `tools/list` |
+| Fields on the `tools/call` line | `gateway`, `listener`, `route` (`hola-mcp-g<generation>`), `src.addr`, `http.method`, `http.host`, `http.path`, `http.version`, `http.status`, `protocol=mcp`, `mcp.method.name=tools/call`, `mcp.target=<targetId>`, `mcp.resource.type=tool`, `gen_ai.tool.name=<upstream tool name>`, `duration` |
+| Arguments or results in the log | **No** (the marker placed in `arguments` appears nowhere in the gateway's output) |
+| Client credential in the log | **No** (neither the `x-api-key` value nor a header appears) |
+| Principal or profile on the line | **No**: the gateway does not know the caller after ext_authz; `src.addr` is the client's address, not an identity |
+| Other `warn` lines at start | `no session key configured; MCP session IDs are not encrypted`; three `mcpGuardrails` notices about request-phase methods the gateway does not run (`resources/subscribe`, `resources/unsubscribe`, `completion/complete`) |
+
+Reading: the log names the target and the tool without arguments, so a whitelisted reader (`time`, `status`,
+`target`, `tool`, `duration`) is possible. It cannot say WHO called, and joining it to the adapter's decision
+lines would need a correlation id the gateway does not carry. The control audit view therefore ships the
+adapter's decisions (who, allowed or refused, why) and NOT a tool-call view; the reader is recorded as a T602
+item (FR-038 tool-call half) for a contract amendment, with the missing correlation as its blocking question.
+
+### Slice 05 results (2026-12-19)
+
+| Item | Result | Detail |
+|---|---|---|
+| T548: what the gateway logs for one `tools/call` | **PASS** (measured; outcome recorded above) | The gateway logs the target and the tool name, no arguments, results or client credential, and no caller identity. The audit view therefore ships the adapter's decisions and no tool-call view. The throwaway probe was not kept and was not re-run on 2026-12-19. The FR-038 tool-call half is not built; it is an item of T602 with the missing correlation id as its blocking question |
+| T587: `mcp-operator.it.ts` (listing through the real gateway and adapter; disable and enable on a real gateway, O11, O6 gated half) | **PASS** | 8 pass, 0 fail, 0 skip; Docker 29.9.3, Bun 1.3.14, 2026-12-19, inside `bun run test:integration:root` (93 pass, 0 fail, 5 files). Not re-run when this section was written |
+| T588: `mcp-oauth.it.ts` (bind and unbind through the API with a real Authentik, O12) | **PASS** | 14 pass, 0 fail, 0 skip (153.6 s alone), same run. Not re-run when this section was written |
+| Earlier gated suites re-run in the same invocation (`mcp-gateway.it.ts`, `mcp-adapter.it.ts`, `mcp-gateway-auth.it.ts`) | **PASS** | 71 pass together, 0 fail; the run does not print per-file totals for these three |
+| Hermetic suites (`bun run test`, 2026-12-19) | **PASS** | server 3950 pass, 0 fail; web 564 pass; cli 793 pass, 6 skipped (not MCP tests); release 453 pass, 0 fail |
+| Named MCP clients (Claude Code, Claude Desktop, Cursor, VS Code) | **NOT RUN** | No client is available here; slice 07 |
+| Public reachability and a real host | **NOT RUN** | Slice 07 |
+| Group-level OAuth bindings | **NOT BUILT** | The owner chose per-user bindings only (2026-12-18); a follow-up issue records the options (T602) |

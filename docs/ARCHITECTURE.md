@@ -380,6 +380,20 @@ are the only `HOLA_*` names an app's compose process receives: they are derived
 from the manifest and the selection, never read from the server's environment
 (F01).
 
+### MCP: control plane and data plane (not shipped)
+
+MCP aggregation (spec 002) is **not shipped**; this describes the design that exists in the
+codebase behind an off-by-default switch. It has two planes that do not touch. The *control plane*
+is the Hola server: `/api/mcp/*`, the SDK's `mcp` group, `hola mcp …` and the web Settings → MCP
+page. It authenticates operators, holds the operator switch, profiles, grants, tokens and bindings
+(`config/mcp/`), writes the gateway's configuration and reads the adapter's decision log. The
+*data plane* is the gateway container (`hola-mcp-gateway`) and the auth adapter
+(`hola-mcp-auth`): a client's request reaches the gateway, the gateway asks the adapter, and the
+adapter answers from files the control plane wrote. The data plane has no route to the control
+plane, accepts no operator credential, and offers no MCP tool that changes Hola's configuration.
+The five `hola-mcp-*` volumes carry the files between them, each owned and mounted so that a
+container sees only its own, with ownership set once per boot by `mcp-init`. See [OPERATIONS.md](OPERATIONS.md#mcp-gateway-settings-not-shipped).
+
 ### Large uploads
 
 Traefik's `readTimeout` covers a whole request body and exists per entrypoint

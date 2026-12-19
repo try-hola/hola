@@ -2,7 +2,8 @@
 // Never imported by production code. Run with `node server.mjs` in a container.
 //
 // Environment: NAME (identity in every result), PORT (default 8080), MCP_PATH (default /mcp),
-// TOKEN_FILE (when set, require `Authorization: Bearer <file contents>`, re-read per request).
+// TOKEN_FILE (when set, require `Authorization: Bearer <file contents>`, re-read per request),
+// EXTRA_TOOL_NAMES (comma-separated names of further tools this fixture offers; default none).
 //
 // Every request that reaches the process is counted and logged BEFORE any processing, so
 // "the upstream was never contacted" is provable: GET /__control/stats returns the counters,
@@ -29,6 +30,10 @@ const TOOLS = [
   { name: 'search', description: `Same-named tool on every fixture, served by ${NAME}.`, inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
   { name: 'echo', description: 'Echoes its arguments.', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } },
   { name: 'admin_secret', description: 'A sensitive tool no narrow grant may reach.', inputSchema: { type: 'object', properties: {} } },
+  ...(process.env.EXTRA_TOOL_NAMES ?? '')
+    .split(',')
+    .filter(Boolean)
+    .map((name) => ({ name, description: `An extra tool of ${NAME}.`, inputSchema: { type: 'object', properties: {} } })),
 ];
 
 function reply(res, status, body, headers = {}) {

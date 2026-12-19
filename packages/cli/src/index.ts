@@ -392,7 +392,7 @@ prog
 // new set and watch the job that applies it.
 prog
   .command('profiles <deploymentId>')
-  .describe('Show or change the optional Compose profiles (services) an installed app runs')
+  .describe('Show or change the optional Compose profiles (services) an installed app runs (MCP connection profiles are `hola mcp profile`)')
   .example('profiles open-webui-ab12cd34                    # show')
   .example('profiles open-webui-ab12cd34 --enable ollama    # turn the bundled Ollama on')
   .example('profiles open-webui-ab12cd34 --disable ollama --yes')
@@ -404,6 +404,39 @@ prog
   .action(async (deploymentId, opts) => {
     const { runProfiles } = await load(import('./commands/deployments/profiles'));
     await runProfiles(deploymentId, streamOpts(opts));
+  });
+
+// mcp — the operator surface of MCP aggregation (spec 002, slice 05): status and switch, exposure, targets,
+// connection profiles (an MCP client's access; NOT the Compose profiles `hola profiles` manages), tokens, audit.
+prog
+  .command('mcp <group> [action] [arg1] [arg2]')
+  .describe('MCP aggregation: status, enable, disable, exposure, reconcile, target, profile, token, binding, tools, audit, client-setup')
+  .example('mcp status')
+  .example('mcp target enable gitea-ab12cd34 api')
+  .example('mcp profile create dev --name Developers      # a connection profile, not `hola profiles`')
+  .example('mcp profile grant dev gitea-ab12cd34/api --tools search,read')
+  .example('mcp token create laptop --profile dev --token-file ./mcp.token')
+  .example('mcp tools list --token-file ./mcp.token')
+  .option('--yes, -y', 'Skip the confirmation a destructive command asks for (required without a terminal)', false)
+  .option('--name', 'Profile name (profile create | rename)')
+  .option('--profile', 'Connection profile id (token create | binding add)')
+  .option('--tools', 'Exact tool names to grant, comma-separated (profile grant)')
+  .option('--all-tools', 'Grant every tool of the target (profile grant); needs --accept-all-tools-risk', false)
+  .option('--accept-all-tools-risk', 'Acknowledge the all-tools risk; --yes does not', false)
+  .option('--accept-public-exposure', 'Acknowledge public exposure (exposure public); --yes does not', false)
+  .option('--all-declared', 'Consent to every declared endpoint waiting for consent (target enable)', false)
+  .option('--token-file', 'Write a new token to this new file (token create | rotate), or read a credential from it or - (tools list)')
+  .option('--expires-in-days', 'Token lifetime in days (token create)')
+  .option('--source', 'Audit source: control | decisions (audit)')
+  .option('--limit', 'Audit page size, 1 to 500 (audit)')
+  .option('--before', 'Audit: only entries before this RFC 3339 time')
+  .option('--no-stream', 'Do not watch the restart job (target enable | disable)', false)
+  .option('--json', 'Print the result as JSON', false)
+  .action(async (group, action, arg1, arg2, opts) => {
+    const { runMcp } = await load(import('./commands/mcp'));
+    const { _, ...flags } = streamOpts(opts) as Record<string, unknown> & { _?: unknown[] };
+    const words = [group, action, arg1, arg2, ...(Array.isArray(_) ? _ : [])].filter((w): w is string => typeof w === 'string' && w !== '');
+    await runMcp(words, flags);
   });
 
 // tailscale — opt-in private Tailscale ingress (spec 010), EXPERIMENTAL until

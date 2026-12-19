@@ -28,5 +28,9 @@ console.log(deployments.items.map(d => d.name));
 - Jobs: get and stream logs, list by deployment/status
 - Validation: compose validation
 - Bundles: import/register
+- MCP (`sdk.mcp`): `status`, `targets`, `setProvider`, `reconcile`, `profiles.{list,create,rename,setGrants,remove}`,
+  `bindings.{list,bind,unbind}`, `tokens.{list,create,rotate,revoke}`, `tools.{list,observations}`, `audit`, `clientSetup`.
+  A token value is returned once, by `tokens.create` and `tokens.rotate`, and never again. A refused call throws
+  `HolaApiError` with `code`, `status`, `requestId` and, for MCP, `action` and `reason`.
 
 All responses and inputs are fully typed using `@hola/shared` models.

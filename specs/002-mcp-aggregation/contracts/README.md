@@ -12,6 +12,10 @@
 > slices will build to it; it is still **not implemented and not supported**. The paragraph below
 > now applies to nothing in this directory except as history.)*
 >
+> *(2026-12-18, slice 05 design pass:* two new PROPOSED contracts, `mcp-control-api.md` and
+> `mcp-cli.md`, owned by slice 05 *(2026-12-19: both implemented and AGREED, with dated amendments)*; `mcp-contract.md` and `mcp-access-service.md` gain dated slice 05
+> notes. MCP aggregation is still **not shipped**.)*
+>
 > **PROPOSED, NOT YET SUPPORTED.** Nothing in this directory is implemented, accepted by the Hola
 > server, accepted by try-hola/apps CI, or part of any released contract. These are the interface
 > sketches MCP Gateway 01 hands to slices 02–04 so they can agree before merging. Field names,
@@ -27,6 +31,8 @@
 | [gateway-config.md](./gateway-config.md) | Generated agentgateway config template; apply protocol; secret-file layout | 03, 04 | `poc/gateway/configs/hardened.yaml`, `poc/auth/config/agentgateway/config.tmpl.yaml`; *(2026-12-17)* validated whole: `poc/combined/evidence/gateway.config.validated.yaml`, SEC-* |
 | [adapter-store.md](./adapter-store.md) | *(AGREED 2026-12-17)* Adapter `store.json` / `config.json` / `introspection.secret` / `usage.json`: paths, TypeScript types, writer protocol, barrier, re-read rules | 03 (barrier), 04 (owner) | `poc/combined/adapter/adapter.mjs`; TOK-REVOKE, TOK-STORE-DOWN |
 | [mcp-access-service.md](./mcp-access-service.md) | *(AGREED 2026-12-17)* `McpAccessService`: profiles, grants, OAuth subject bindings, MCP tokens; canonical store; proposed HTTP routes | 04 (owner), 03 (`renderProfiles`), 05 (HTTP/SDK/CLI/web) | spec FR-024, FR-036, FR-049, FR-057 |
+| [mcp-control-api.md](./mcp-control-api.md) | *(PROPOSED 2026-12-18, slice 05)* MCP control-plane HTTP routes, shared types, error codes, redaction; supersedes the proposed route table of `mcp-access-service.md` without widening it | 05 (owner), 04 (service), 03 (status, reconcile) | spec § Control-Plane API and Operator Visibility; Clarifications, Session 2026-12-18 (slice 05) |
+| [mcp-cli.md](./mcp-cli.md) | *(PROPOSED 2026-12-18, slice 05)* `hola mcp …` commands, one-time token output, non-interactive consent flags | 05 | spec 016 `cli-commands.md`; plan.md D05-14 |
 | [attachment-row.md](./attachment-row.md) | `mcp` row in `desiredAttachments`; upstream host naming | 02, 03 | ADR 0008 (`mcp` row, ratified 2026-12-17); ISO-1..6; *(2026-12-17)* `poc/combined` HOST-* |
 
 Spec requirements referenced: FR-044–FR-061 ([spec.md](../spec.md#added-2026-12-16-mcp-gateway-01)).

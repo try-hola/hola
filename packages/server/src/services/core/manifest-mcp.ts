@@ -204,3 +204,47 @@ export function sameMcpSnapshot(a: McpSnapshot | undefined, b: McpSnapshot | und
   if (!a || !b) return false;
   return a.service === b.service && a.port === b.port && a.path === b.path && a.authMode === b.authMode && (a.secretEnv ?? null) === (b.secretEnv ?? null);
 }
+
+/**
+ * The endpoints a spec declares and how each is judged against its compose and env: the one rule behind
+ * finalize and behind a later edit of a bound setting, so the two cannot drift. `resolution` is absent
+ * when nothing is declared.
+ */
+export function resolveSpecMcp(spec: {
+  accepts?: readonly string[];
+  mcp?: unknown;
+  composeOverride?: string;
+  appEnv: readonly AppEnvVar[];
+}): { declared: AppMcpEndpoint[]; resolution?: Record<string, McpEndpointResolution> } {
+  const declared = declaredMcpEndpoints(spec);
+  return declared.length ? { declared, resolution: resolveMcpEndpoints(declared, spec.composeOverride, spec.appEnv) } : { declared };
+}
+
+/** The env keys an endpoint's judgement reads: each param's env and a bearer endpoint's secret. */
+export function mcpBoundEnvKeys(endpoints: readonly AppMcpEndpoint[]): Set<string> {
+  const keys = new Set<string>();
+  for (const endpoint of endpoints) {
+    for (const param of Object.values(endpoint.params ?? {})) keys.add(param.env);
+    if (endpoint.auth.mode === 'bearer') keys.add(endpoint.auth.secretEnv);
+  }
+  return keys;
+}
+
+/** The param-bound env keys among `keys` whose value in `env` is outside the placeholder grammar. Keys only, never values. */
+export function invalidMcpParamKeys(endpoints: readonly AppMcpEndpoint[], env: readonly AppEnvVar[], keys: ReadonlySet<string>): string[] {
+  const byKey = new Map(env.map((e) => [e.key, e]));
+  const bad = new Set<string>();
+  for (const endpoint of endpoints) {
+    for (const param of Object.values(endpoint.params ?? {})) {
+      if (!keys.has(param.env)) continue;
+      const row = byKey.get(param.env);
+      if (row && !row.isSecret && !MCP_PARAM_VALUE_PATTERN.test(row.value)) bad.add(param.env);
+    }
+  }
+  return [...bad].sort();
+}
+
+/** Two resolutions are the same judgement when every endpoint resolves to the same status, path and reason. */
+export function sameMcpResolution(a: Record<string, McpEndpointResolution> | undefined, b: Record<string, McpEndpointResolution> | undefined): boolean {
+  return JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
+}

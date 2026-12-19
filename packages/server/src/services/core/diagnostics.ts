@@ -22,9 +22,11 @@ import {
   type DiagnosticCheck,
   type DiagnosticsReport,
   type Job,
+  type McpStatusResponse,
   type SystemStatus,
 } from '@hola/shared';
 import type { CertProbeResult } from './cert-probe';
+import { mcpChecks, type McpAdapterRead } from './mcp/diagnostics';
 
 const GIB = 1024 ** 3;
 /** Disk passes at or above both of these; see contracts/api-system-diagnostics.md. */
@@ -62,6 +64,8 @@ export interface DiagnosticsDeps {
   baseDomain?: string;
   /** Hosts deployments are routed at, for the root-redirect conflict check. */
   routedHosts?(): Promise<Array<{ deploymentId: string; host: string }>>;
+  /** The MCP status and what the adapter probe saw (slice 05); absent where MCP is not wired. */
+  mcp?(): Promise<{ status: McpStatusResponse; adapter: McpAdapterRead }>;
   now?(): Date;
   /** Secret values (from the server's env) to remove wherever a probe echoed them. */
   knownSecrets?: string[];
@@ -174,6 +178,14 @@ export function tlsCheck(name: string, host: string, r: CertProbeResult): Diagno
 export class RealDiagnosticsService implements DiagnosticsService {
   constructor(private readonly deps: DiagnosticsDeps) {}
 
+  private async mcpChecks(read: NonNullable<DiagnosticsDeps['mcp']>) {
+    try {
+      return mcpChecks(await read());
+    } catch (e) {
+      return mcpChecks({ statusError: message(e) });
+    }
+  }
+
   async run(): Promise<DiagnosticsReport> {
     const d = this.deps;
     const now = d.now ? d.now() : new Date();
@@ -214,6 +226,7 @@ export class RealDiagnosticsService implements DiagnosticsService {
     ]);
     checks.push(...authChecks, ...tls, ...catalog, ...health);
     if (redirect) checks.push(redirect);
+    if (d.mcp) checks.push(...(await this.mcpChecks(d.mcp)));
 
     const version = status?.version?.hola ?? 'unknown';
     checks.push({ id: 'version', area: 'health', status: 'pass', summary: `Hola ${version}`, evidence: status?.version?.compose ? `compose ${status.version.compose}` : undefined });
@@ -364,6 +377,8 @@ export interface RealDiagnosticsSources {
   deployments: { listDeployments(req: { page?: number; limit?: number; status?: 'all' }): Promise<{ items: DeploymentListItem[] }> };
   branding?: () => BrandingStatusLike | undefined;
   routedHosts?: () => Promise<Array<{ deploymentId: string; host: string }>>;
+  /** MCP status and adapter probe (slice 05). */
+  mcp?: DiagnosticsDeps['mcp'];
 }
 
 /** Wire the production probes. Hostnames come from the same env the stack routes by. */
@@ -428,6 +443,7 @@ export function createRealDiagnosticsService(
     listDeployments: async () => (await src.deployments.listDeployments({ page: 1, limit: 1000, status: 'all' })).items,
     baseDomain: redirectBase,
     routedHosts: redirectBase ? src.routedHosts : undefined,
+    mcp: src.mcp,
     knownSecrets: Object.entries(env).filter(([k, v]) => isSecretKey(k) && typeof v === 'string' && v.length > 0).map(([, v]) => v as string),
   });
 }

@@ -1,0 +1,20 @@
+{
+  "comment": "The O1 operator scenario as the routes it calls, ids replaced by :deployment and :id. operator-parity.test.ts asserts the SDK and raw HTTP paths match it; McpSettings.flow.test.tsx asserts the web page's requests match it.",
+  "mutations": [
+    "PUT /api/mcp/provider",
+    "POST /api/deployments/:deployment/grants",
+    "POST /api/mcp/profiles",
+    "POST /api/mcp/profiles",
+    "PUT /api/mcp/profiles/:id/grants",
+    "PUT /api/mcp/profiles/:id/grants",
+    "POST /api/mcp/tokens",
+    "POST /api/mcp/tokens",
+    "DELETE /api/mcp/tokens/:id",
+    "PUT /api/mcp/provider"
+  ],
+  "reads": [
+    "GET /api/mcp/client-setup",
+    "GET /api/mcp/status",
+    "GET /api/mcp/targets"
+  ]
+}

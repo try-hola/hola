@@ -49,6 +49,9 @@ findings, and whether they still hold, are in [september-findings.md](september-
 | Catalog → server | Tampered or substituted bundle (F05) | Registry allowlist per source. Signature verdict `verified`, `unsigned` or `unverifiable`. `HOLA_SIGNATURE_POLICY=required` blocks anything not verified. The default `optional` only warns | `packages/server/src/__tests__/bundles/signature-verification.test.ts`; [OPERATIONS.md](../OPERATIONS.md#bundle-signature-verification) |
 | Release → operator | Tampered CLI binary or compose bundle | `cli-install.sh` and `hola bootstrap` check `SHA256SUMS`, which has a keyless Sigstore signature. **No published release carries `SHA256SUMS` yet** ([#652](https://github.com/try-hola/hola/issues/652)): until one does, the installer refuses unless `HOLA_ALLOW_UNSIGNED=1`, and an install made that way is unverified. The from-source `install.sh` uses no signed artifact | [ARTIFACT_TRUST.md](../release/ARTIFACT_TRUST.md); `cli-install.sh` header; `install.sh` header |
 | Laptop → host (SSH) | Secrets on the command line | `hola bootstrap` writes `.env` over stdin | [GETTING_STARTED.md](../GETTING_STARTED.md#2-install-the-cli-and-bootstrap-the-host) |
+| MCP client → platform MCP endpoint (MCP aggregation is **not shipped**; off by default) | A client reaching tools it was not granted | Opt-in at three separate levels: the host gate and operator switch, a per-deployment consent, and a connection profile with an exact tool list. A hermetic adapter decides every request; the gateway only enforces its answer. Private exposure by default; public is an explicit, acknowledged opt-in that is refused in `none` auth mode | `packages/server/src/__tests__/mcp/`; [mcp-clients.md](../mcp-clients.md) |
+| MCP data plane → control plane (not shipped) | A client using an MCP credential to change Hola's settings | The control plane (`/api/mcp/*`, `hola mcp …`, the web page) refuses data-plane credentials, and no MCP tool administers Hola, so the data plane cannot reach the control plane | `packages/server/src/__tests__/auth/mcp-token-not-control-plane.test.ts` (a `hola_mcp_` token as Bearer and as `X-API-Key`, and an MCP-provider JWT, are `401` on every `/api/mcp/*` route) |
+| MCP token → logs and support bundles (not shipped) | Disclosure of an MCP token | A token is shown once, stored only as a verifier, and redacted by the `mcp-token` rule; the audit log and the support bundle's `mcp` section use closed field sets | `packages/server/src/__tests__/auth/mcp-secret-sweep.test.ts` |
 | Server → data | Lying about backups and snapshots (F12, F15) | Unimplemented backup mutations are deleted. Snapshots prove their archive exists | `packages/server/src/__tests__/system/backup-mutation-routes.test.ts`; `packages/server/src/__tests__/deployments/snapshot-capture.test.ts` |
 
 ## Known residual risks
@@ -76,6 +79,25 @@ findings, and whether they still hold, are in [september-findings.md](september-
 10. **No private disclosure channel is enabled.** GitHub private vulnerability reporting is
    off for this repository (see [GOVERNANCE.md](../release/GOVERNANCE.md)), so the channel
    [SECURITY.md](../../SECURITY.md) names does not work until the owner enables it.
+
+11. **MCP aggregation is not shipped, and its model has limits.** The following describe the
+   unshipped design so an early tester knows what they would be accepting.
+   - *Consent, grant and switch are three different acts.* The operator switch turns the endpoint
+     on; a per-deployment consent lets an app's endpoint take part; a profile grant decides which
+     tools a credential may call. Each is needed and none implies another.
+   - *Hola cannot narrow an app's own credential.* For an endpoint that authenticates with a
+     bearer secret, every call through any granted profile uses that app's credential, so what the
+     app lets that credential do is outside Hola's control. The consent dialog says so.
+   - *Tool-name narrowing is Hola's; the app's behaviour is not.* A profile's exact tool list is
+     enforced by Hola, but a tool an app offers is as safe as the app makes it.
+   - *An upstream's `401` status and body can reach the client* ([#744](https://github.com/try-hola/hola/issues/744)).
+     The route strips the `www-authenticate` and `location` headers and does not follow redirects,
+     but the pinned gateway relays the status and body of a failed upstream response.
+   - *The handshake reaches every target a profile may see*, including targets whose tools a
+     later rule denies ([mcp-clients.md](../mcp-clients.md#what-a-client-may-see-handshake-fan-out)).
+   - *Tailscale exposure of the MCP route is not supported.* Tailscale ingress is experimental.
+   - *An all-tools grant includes tools an app adds later.* It is an explicit, acknowledged choice
+     with a risk notice, and a review lists the added tools.
 
 ## Out of scope
 

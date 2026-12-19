@@ -40,6 +40,23 @@ export const queryKeys = {
   // Browser sessions (spec 012): administrator-only, never derived from SSE.
   sessions: ['sessions'] as const,
 
+  // MCP control plane (spec 002, slice 05). Status is refreshed by the `mcp_update`
+  // event; everything else is read on demand and after the operator's own changes.
+  mcp: {
+    all: ['mcp'] as const,
+    status: ['mcp', 'status'] as const,
+    targets: ['mcp', 'targets'] as const,
+    profiles: ['mcp', 'profiles'] as const,
+    tokens: ['mcp', 'tokens'] as const,
+    bindings: ['mcp', 'bindings'] as const,
+    observations: ['mcp', 'observations'] as const,
+    audit: (source: 'control' | 'decisions') => ['mcp', 'audit', source] as const,
+    clientSetup: ['mcp', 'client-setup'] as const,
+  },
+
+  // Who the signed-in principal is, and what it may do (`GET /api/me`).
+  me: ['me'] as const,
+
   jobs: {
     all: ['jobs'] as const,
     list: (params: JobsListKeyParams) => ['jobs', 'list', normalizeParams(params)] as const,

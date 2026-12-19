@@ -52,7 +52,7 @@ function build(opts: { lastLine?: string; admin?: { synchronized: boolean; lastE
       },
     },
   );
-  return { gateway, store, files };
+  return { gateway, store, files, docker };
 }
 
 let lines: string[];
@@ -100,6 +100,33 @@ describe('lastError', () => {
     expect(out).not.toContain(TOKEN);
     expect(out).not.toContain('10.1.2.3');
     expect(out.length).toBe(500);
+  });
+});
+
+describe('an unconfirmed apply whose container is absent', () => {
+  test('reports gateway-absent, not apply-unconfirmed', async () => {
+    const { gateway, docker } = build({ admin: { synchronized: false } });
+    docker.containerRunState = async () => 'absent';
+    await gateway.beginBoot();
+    await gateway.start();
+    await gateway.whenSettled();
+    expect(gateway.status()).toMatchObject({ state: 'degraded', reason: 'gateway-absent' });
+  });
+
+  test('a container that is present but unconfirmed stays apply-unconfirmed, and an unanswerable Docker does too', async () => {
+    const present = build({ admin: { synchronized: false } });
+    await present.gateway.beginBoot();
+    await present.gateway.start();
+    await present.gateway.whenSettled();
+    expect(present.gateway.status()).toMatchObject({ state: 'degraded', reason: 'apply-unconfirmed' });
+    const silent = build({ admin: { synchronized: false } });
+    silent.docker.containerRunState = async () => {
+      throw new Error('Cannot connect to the Docker daemon');
+    };
+    await silent.gateway.beginBoot();
+    await silent.gateway.start();
+    await silent.gateway.whenSettled();
+    expect(silent.gateway.status()).toMatchObject({ state: 'degraded', reason: 'apply-unconfirmed' });
   });
 });
 
