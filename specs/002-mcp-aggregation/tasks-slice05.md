@@ -319,7 +319,7 @@ MCP client is exercised here.
 All four tasks share fixtures; run them after Phases 3–12.
 
 - [X] T590 Write `packages/server/src/__tests__/mcp/operator-parity.test.ts` (O1): the acceptance scenario (enable the provider; enable and consent one target; create two profiles with exact tools; create two tokens; read client setup; read status; revoke a token; disable) once through raw HTTP to `route()`, once through `HolaSdk`, once through the CLI command modules with an injected SDK, each on a fresh Mock runtime; assert the persisted `access.json` (ignoring ids, times and verifiers), `provider.json` and deployment records are equal across the three, and that authorization outcomes are equal for an admin and a read-only principal
-- [ ] T591 Write `packages/web/src/__tests__/pages/McpSettings.flow.test.tsx` (O1, web): the same scenario through the page against a fake API recording requests; the request sequence equals the SDK path's
+- [X] T591 Write `packages/web/src/__tests__/pages/McpSettings.flow.test.tsx` (O1, web): the same scenario through the page against a fake API recording requests; the request sequence equals the SDK path's
 - [X] T592 Extend `packages/server/src/__tests__/auth/mcp-secret-sweep.test.ts` (O2): plant synthetic tokens and a listing credential; drive every slice 05 route, the audit view, diagnostics, `mcp_update` events and the support bundle; assert no planted value appears anywhere except the one create/rotate response
 - [X] T593 Write `packages/server/src/__tests__/mcp/actionable-errors.test.ts` (O8): a failed grant policy, a failed gateway reload (`validate-failed`), a credential failure (listing `401`), a network failure (gateway unreachable) and a store failure each answer with a stable `code`, a fixed `message`, an `action` where the operator can act and no secret or upstream text
 
@@ -327,10 +327,10 @@ All four tasks share fixtures; run them after Phases 3–12.
 
 ## Phase 15: Polish & cross-cutting concerns
 
-- [ ] T594 [P] Add a "Slice 05 coverage" table to `specs/002-mcp-aggregation/spec.md` § Requirement Traceability with the tests that now pass (planned rows: [§ Requirement map](#requirement-map))
-- [ ] T595 [P] Record in `specs/002-mcp-aggregation/research.md` a "Slice 05 results" section: T548's measurement, T587/T588 outcomes, each PASS, FAIL or NOT RUN
-- [ ] T596 Run the slice 05 commands of `specs/002-mcp-aggregation/quickstart.md` § Slice 05 and record pass/fail/NOT RUN per command
-- [ ] T597 [P] Re-read [contracts/mcp-control-api.md](./contracts/mcp-control-api.md) and [contracts/mcp-cli.md](./contracts/mcp-cli.md) against the implementation and record any deviation as a dated amendment in the same PR; mark both AGREED/implemented only for what passed
+- [X] T594 [P] Add a "Slice 05 coverage" table to `specs/002-mcp-aggregation/spec.md` § Requirement Traceability with the tests that now pass (planned rows: [§ Requirement map](#requirement-map))
+- [X] T595 [P] Record in `specs/002-mcp-aggregation/research.md` a "Slice 05 results" section: T548's measurement, T587/T588 outcomes, each PASS, FAIL or NOT RUN
+- [X] T596 Run the slice 05 commands of `specs/002-mcp-aggregation/quickstart.md` § Slice 05 and record pass/fail/NOT RUN per command
+- [X] T597 [P] Re-read [contracts/mcp-control-api.md](./contracts/mcp-control-api.md) and [contracts/mcp-cli.md](./contracts/mcp-cli.md) against the implementation and record any deviation as a dated amendment in the same PR; mark both AGREED/implemented only for what passed
 - [X] T598 [P] Confirm `/api/openapi.json` lists every MCP route with its capability (`packages/server/src/__tests__/` OpenAPI test, or extend the existing one)
 
 ---
@@ -338,8 +338,8 @@ All four tasks share fixtures; run them after Phases 3–12.
 ## Merge gates (slice 05) — all must hold before the slice 05 PR merges
 
 - [ ] T599 Full CI green on the slice 05 PR: `bun run typecheck` (re-run after lint fixes), `bun run lint`, `bun run test`, `bun run build`, `bun run --cwd packages/release docs check`, `launch claims check`, `ledger check`, `decision check`
-- [ ] T600 `mcp-operator.it.ts` and the O12 rows run with output recorded in the PR (T589); every row not run is NOT RUN, never passed
-- [ ] T601 No doc, claim, changelog entry or UI string says MCP aggregation is shipped; `HOLA_MCP_ENABLED` still defaults off; every O-row maps to a passing test or an explicit NOT RUN
+- [X] T600 `mcp-operator.it.ts` and the O12 rows run with output recorded in the PR (T589); every row not run is NOT RUN, never passed
+- [X] T601 No doc, claim, changelog entry or UI string says MCP aggregation is shipped; `HOLA_MCP_ENABLED` still defaults off; every O-row maps to a passing test or an explicit NOT RUN
 
 ---
 

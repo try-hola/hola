@@ -1580,3 +1580,28 @@ state (`access.json`, `provider.json`, deployment record) after each.
 | O12 | *(Authentik-gated)* bind through the API → OAuth access works; unbind → denied ≤ 10 s | FR-057, SC-013 |
 | O13 | Every `HOLA_MCP_*` reader treats blank as unset | #749 item 3, FR-058 |
 | O14 | Docs and the client-setup output name exactly the harness-tested forms, the NOT RUN clients and the modes; docs check, claims check, ledger and decision checks pass; no "shipped" claim | M10, FR-042 |
+
+### O-row → test map (2026-12-19, T601)
+
+Paths are under `packages/<package>/src/__tests__/`. "Passes" means it passed in the full
+`bun run test` of 2026-12-19 on this branch (server 3950, web 564, cli 793, release 453); the two
+Docker-gated rows are the recorded run in [quickstart.md § Slice 05](./quickstart.md#2-gated), not re-run.
+
+| Row | Passing test(s) | Status |
+|---|---|---|
+| O1 | server `mcp/operator-parity.test.ts` (raw HTTP, SDK and CLI: same persisted state, same capabilities, shared request sequence `mcp/fixtures/o1-request-sequence.json`); web `pages/McpSettings.flow.test.tsx` (the page makes that sequence) | PASS |
+| O2 | server `auth/mcp-secret-sweep.test.ts`, `mcp/control-routes-access.test.ts`; cli `redact.test.ts`, `mcp-access.test.ts`; web `pages/McpSettings.test.tsx` | PASS |
+| O3 | server `auth/mcp-control-capabilities.test.ts`, `auth/credential-boundaries.test.ts`, `mcp/control-routes-access.test.ts`; web `pages/McpSettings.test.tsx` (read-only principal) | PASS |
+| O4 | server `auth/mcp-token-not-control-plane.test.ts` (every `/api/mcp/*` route) | PASS |
+| O5 | server `mcp/exposure.test.ts`, `mcp/control-routes-access.test.ts`, `deployments/mcp-params-edit.test.ts`; cli `grants.test.ts`, `mcp-negative.test.ts`; web `pages/McpSettings.test.tsx`, `pages/DeploymentDetail.mcp.test.tsx`, `pages/InstallWizard.mcp.test.tsx` | PASS |
+| O6 | server `mcp/provider-switch.test.ts`, `mcp/provider-switch-runtime.test.ts`; real gateway half: `integration/mcp-operator.it.ts` | PASS (hermetic); gated half PASS in the recorded run, not re-run |
+| O7 | server `mcp/access-restore.test.ts` | PASS |
+| O8 | server `mcp/actionable-errors.test.ts` | PASS |
+| O9 | server `system/diagnostics-mcp.test.ts`, `mcp/control-routes-status.test.ts`; cli `doctor.test.ts` | PASS |
+| O10 | server `mcp/tool-listing.test.ts`, `mcp/tool-observations.test.ts`, `mcp/control-routes-listing.test.ts` | PASS |
+| O11 | server `integration/mcp-operator.it.ts` (Docker) | 8 pass in the recorded run (2026-12-19); NOT RUN in the full hermetic suite, not re-run in this pass |
+| O12 | server `integration/mcp-oauth.it.ts` (Docker, Authentik) | 14 pass in the recorded run (2026-12-19); NOT RUN in the full hermetic suite, not re-run in this pass |
+| O13 | server `mcp/settings-blank.test.ts` | PASS |
+| O14 | server `mcp/client-setup.test.ts`; release `docs-check.test.ts`; `docs check`, `launch claims check`, `ledger check`, `decision check` (all exit 0, 2026-12-19) | PASS |
+
+Not covered by any row: named MCP clients (NOT RUN, slice 07).

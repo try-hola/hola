@@ -200,8 +200,8 @@ design pass.)*
 
 ```bash
 (cd packages/server && bun test src/__tests__/mcp/ src/__tests__/auth/credential-boundaries.test.ts src/__tests__/auth/mcp-token-not-control-plane.test.ts src/__tests__/system/)
-(cd packages/cli && npx vitest run src/__tests__/mcp- src/__tests__/grants.test.ts src/__tests__/redact.test.ts src/__tests__/doctor.test.ts)
-(cd packages/web && npx vitest run src/__tests__/pages/McpSettings src/__tests__/pages/DeploymentDetail src/__tests__/pages/InstallWizard.mcp)
+(cd packages/cli && bun x vitest run src/__tests__/mcp- src/__tests__/grants.test.ts src/__tests__/redact.test.ts src/__tests__/doctor.test.ts)
+(cd packages/web && bun x vitest run src/__tests__/pages/McpSettings src/__tests__/pages/DeploymentDetail src/__tests__/pages/InstallWizard.mcp)
 ```
 
 ### 2. Gated
@@ -228,7 +228,7 @@ under `timeout 580`: `bun run test:integration:root` (the five Docker-gated suit
 | — | `mcp-gateway.it.ts`, `mcp-adapter.it.ts`, `mcp-gateway-auth.it.ts` (earlier slices, re-run) | 71 pass together, 0 fail, 0 skip (the run does not print per-file totals for these three) |
 | T548 | gateway log content on a `tools/call` | Measured 2026-12-19, recorded in `research.md`; the throwaway probe was not kept and was not re-run in this pass |
 | — | Named clients (Claude Code, Claude Desktop, Cursor, VS Code) | NOT RUN: no client is available in this environment (slice 07) |
-| — | Hermetic CLI and web rows in § 1 | Web rows NOT RUN here: the web UI is built on another branch |
+| — | Hermetic CLI and web rows in § 1 | Run on the merged branch; see the hermetic run record below |
 
 Images (digest as pulled): `ghcr.io/agentgateway/agentgateway:v1.8.1`
 `sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695`;
@@ -241,6 +241,29 @@ Images (digest as pulled): `ghcr.io/agentgateway/agentgateway:v1.8.1`
 `postgres:16-alpine` `sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585`.
 Resources the suites create are removed by the suites; nothing was pruned, and anonymous volumes from
 images that declare `VOLUME` remain (#750 item 8).
+
+#### Slice 05 hermetic run record (T596, 2026-12-19)
+
+Host: root, Bun 1.3.14, no daemon needed. Each command ran in the foreground from the repository root (the
+vitest commands via `bun x vitest run`, as the package scripts do).
+
+| § | Command | Result |
+|---|---|---|
+| 1 | server: `bun test src/__tests__/mcp/ src/__tests__/auth/credential-boundaries.test.ts src/__tests__/auth/mcp-token-not-control-plane.test.ts src/__tests__/system/` | **PASS**: 717 pass, 0 fail, 55 files |
+| 1 | cli: `bun x vitest run src/__tests__/mcp- src/__tests__/grants.test.ts src/__tests__/redact.test.ts src/__tests__/doctor.test.ts` | **PASS**: 189 pass, 7 files |
+| 1 | web: `bun x vitest run src/__tests__/pages/McpSettings src/__tests__/pages/DeploymentDetail src/__tests__/pages/InstallWizard.mcp` | **PASS**: 150 pass, 7 files (includes `McpSettings.flow.test.tsx`, O1 through the page) |
+| 2 | `bun test ./src/__tests__/integration/mcp-operator.it.ts` (O11) | **NOT RUN** in this pass (needs Docker); the recorded run above stands: 8 pass |
+| 2 | `bun test ./src/__tests__/integration/mcp-oauth.it.ts` (O12) | **NOT RUN** in this pass (needs Docker and Authentik); the recorded run above stands: 14 pass |
+| 3 | `bun run lint` | **PASS**: 0 errors; 1 warning in `ChannelPill.tsx`, not touched by this slice |
+| 3 | `bun run typecheck` | **PASS** |
+| 3 | `bun run test` | **PASS**: server 3950 pass; web 564 pass; cli 793 pass, 6 skipped (in `credentials.test.ts` and `update-install-access.test.ts`, not MCP); release 453 pass |
+| 3 | `bun run build` | **PASS** |
+| 3 | `bun run --cwd packages/release docs check` | **PASS**: 38 documents, 0 issues |
+| 3 | `… launch claims check` | **PASS**: 58 claims, 0 issues |
+| 3 | `… ledger check` | **PASS** |
+| 3 | `… decision check` | **PASS**: NO-GO verdict unchanged, outputs current |
+| 3 | every `*.selftest.sh` under `bin` and `packages` | **PASS**: none failed |
+| — | named clients, public reachability, real host | **NOT RUN** (slice 07) |
 
 ### 3. Repository gates
 

@@ -1,6 +1,7 @@
 # Contract: `hola mcp` CLI (slice 05)
 
-> **PROPOSED 2026-12-18 (slice 05 design), NOT IMPLEMENTED.** The commands below call the routes
+> **AGREED and implemented in slice 05 (2026-12-19), with the amendments at the end of this file.**
+> Proposed 2026-12-18. The commands below call the routes
 > of [mcp-control-api.md](./mcp-control-api.md) through `@hola/sdk`, one command per operation.
 > They follow spec 016's CLI contract
 > ([cli-commands.md](../../016-onboarding-ops-polish/contracts/cli-commands.md)) and add only what
@@ -81,3 +82,26 @@ error) also revokes it and exits 1. No other command, flag or log level prints a
   `token revoke`, `binding remove` → exit 1 `CONFIRMATION_REQUIRED`, no request.
 - A token never appears on stderr, in `--json` output of any command but create/rotate, or in the
   text of any error.
+
+## Amendments from the slice 05 implementation (2026-12-19)
+
+Slice 05 built to this file. The commands, flags, exit codes and one-time output above were checked
+against `packages/cli/src/commands/mcp/` and the CLI tests (`mcp-status`, `mcp-access`,
+`mcp-targets-tools`, `mcp-negative`, `grants`, `redact`, `doctor`, `sdk-mcp`) and the O1 parity test,
+and passed (2026-12-19). MCP aggregation stays **not shipped**.
+
+1. **`--token-file -` is for `tools list` only.** `hola mcp tools list --token-file -` reads the
+   credential from standard input. `token create` and `token rotate` refuse `-` (usage error, no request):
+   their `--token-file` names a file the CLI creates, and standard input cannot be one.
+2. **`profile grant` and `profile revoke` send only current grants.** The read-modify-write drops
+   grants whose target no longer exists (state `stale`), says so on stderr, and sends the rest
+   (`PUT …/grants`); a stale grant is not carried forward silently.
+3. **`target disable --json` prints `{ deploymentId, results[] }`.** Each result is
+   `{ grant, jobId?, status?, error? }`, one per revoked id (`mcp:<endpointId>` or `mcp:*`).
+4. **The tool-name grammar is duplicated.** The CLI checks `--tools` names with its own copy of
+   `MCP_TOOL_NAME` (`/^[A-Za-z0-9_.-]{1,128}$/`) so a bad name never leaves the machine; the server's
+   check is unchanged and remains the authority. The two must be changed together.
+5. **Server codes seen by the CLI.** `MCP_ACCESS_STORE_UNAVAILABLE` is `503`; `MCP_NOT_INSTALLED` is
+   `409` ([mcp-control-api.md § Amendments](./mcp-control-api.md#amendments-from-the-slice-05-implementation-2026-12-19)).
+   Neither changes a command's exit status (1).
+6. **Enable is idempotent** (control-API amendment 4): `hola mcp enable` on an enabled platform exits 0.

@@ -761,3 +761,16 @@ Reading: the log names the target and the tool without arguments, so a whitelist
 lines would need a correlation id the gateway does not carry. The control audit view therefore ships the
 adapter's decisions (who, allowed or refused, why) and NOT a tool-call view; the reader is recorded as a T602
 item (FR-038 tool-call half) for a contract amendment, with the missing correlation as its blocking question.
+
+### Slice 05 results (2026-12-19)
+
+| Item | Result | Detail |
+|---|---|---|
+| T548: what the gateway logs for one `tools/call` | **PASS** (measured; outcome recorded above) | The gateway logs the target and the tool name, no arguments, results or client credential, and no caller identity. The audit view therefore ships the adapter's decisions and no tool-call view. The throwaway probe was not kept and was not re-run on 2026-12-19. The FR-038 tool-call half is not built; it is an item of T602 with the missing correlation id as its blocking question |
+| T587: `mcp-operator.it.ts` (listing through the real gateway and adapter; disable and enable on a real gateway, O11, O6 gated half) | **PASS** | 8 pass, 0 fail, 0 skip; Docker 29.9.3, Bun 1.3.14, 2026-12-19, inside `bun run test:integration:root` (93 pass, 0 fail, 5 files). Not re-run when this section was written |
+| T588: `mcp-oauth.it.ts` (bind and unbind through the API with a real Authentik, O12) | **PASS** | 14 pass, 0 fail, 0 skip (153.6 s alone), same run. Not re-run when this section was written |
+| Earlier gated suites re-run in the same invocation (`mcp-gateway.it.ts`, `mcp-adapter.it.ts`, `mcp-gateway-auth.it.ts`) | **PASS** | 71 pass together, 0 fail; the run does not print per-file totals for these three |
+| Hermetic suites (`bun run test`, 2026-12-19) | **PASS** | server 3950 pass, 0 fail; web 564 pass; cli 793 pass, 6 skipped (not MCP tests); release 453 pass, 0 fail |
+| Named MCP clients (Claude Code, Claude Desktop, Cursor, VS Code) | **NOT RUN** | No client is available here; slice 07 |
+| Public reachability and a real host | **NOT RUN** | Slice 07 |
+| Group-level OAuth bindings | **NOT BUILT** | The owner chose per-user bindings only (2026-12-18); a follow-up issue records the options (T602) |

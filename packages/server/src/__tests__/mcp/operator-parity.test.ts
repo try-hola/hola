@@ -16,6 +16,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { HolaSdk } from '@hola/sdk';
 
+import sequence from './fixtures/o1-request-sequence.json';
+
 import { runMcp, type McpInjected, type McpOptions } from '../../../../cli/src/commands/mcp';
 import { authorizeRequest, getRequiredCapability, principalHasCapability } from '../../middleware/auth';
 import { READONLY_CAPABILITIES } from '../../services/auth/oidc-provider';
@@ -239,6 +241,8 @@ interface Outcome {
   /** Per mutating route: what an administrator and a read-only principal are told. */
   authorization: Record<string, [string, string]>;
   tokens: string[];
+  /** Every request the channel made, as `METHOD /route/:with/:ids`, in order. */
+  requests: string[];
 }
 
 /** The same view of `access.json` on every channel: no ids, times, verifiers or secrets. */
@@ -301,6 +305,7 @@ async function scenario(make: (world: World) => Channel): Promise<Outcome> {
       reads: { setup, statusBeforeRevoke, statusAfterRevoke, statusAfterDisable },
       authorization,
       tokens: [dev.token, ops.token],
+      requests: world.requests.map((r) => `${r.method} ${templateOf(r.path, world.deploymentId)}`),
     };
   } finally {
     await world.restore();
@@ -347,6 +352,14 @@ describe('one scenario, three channels (O1)', () => {
     for (const [route, [admin, readonly]] of Object.entries(http.authorization)) {
       expect(admin, `${route} for an administrator`).toBe('allow');
       expect(readonly, `${route} for a read-only principal`).toBe('missing-capability');
+    }
+  });
+
+  test('the requests of the raw HTTP and SDK paths are the shared O1 sequence the web page is held to', () => {
+    for (const channel of ['http', 'sdk'] as const) {
+      const made = outcomes![channel].requests;
+      expect(made.filter((r) => !r.startsWith('GET ')), `${channel} mutations`).toEqual(sequence.mutations);
+      expect([...new Set(made.filter((r) => r.startsWith('GET ')))].sort(), `${channel} reads`).toEqual(sequence.reads);
     }
   });
 

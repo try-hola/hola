@@ -1,7 +1,8 @@
 # Contract: MCP control-plane API (slice 05)
 
-> **PROPOSED 2026-12-18 (slice 05 design), NOT IMPLEMENTED.** Slice 05 builds to this file and
-> amends it in the same change when building finds a reason. It replaces, without widening, the
+> **AGREED and implemented in slice 05 (2026-12-19), with the amendments at the end of this file.**
+> Proposed 2026-12-18; slice 05 built to it and amends it in the same change where building found a
+> reason. It replaces, without widening, the
 > "Proposed HTTP surface" table of [mcp-access-service.md](./mcp-access-service.md): every access
 > route keeps its path and capability. MCP aggregation stays **not shipped** until slice 07.
 > Decisions: [plan.md § Slice 05 detailed design](../plan.md#slice-05-detailed-design-mcp-gateway-05)
@@ -235,3 +236,41 @@ keep their statuses. The grant codes of [mcp-contract.md](./mcp-contract.md) are
 | CLI | the token is printed once (see [mcp-cli.md](./mcp-cli.md)); everything else goes through the same types |
 | support bundle | the `mcp` section is `McpStatusResponse` run through `redactDeep`; no listing names, token names, usernames or subject hashes |
 | shared rule | `mcp-token`: `hola_mcp_[A-Za-z0-9_-]+` → `[REDACTED:mcp-token]` (`@hola/shared` `redact.ts`, spec 016 `redaction.md`) |
+
+## Amendments from the slice 05 implementation (2026-12-19)
+
+Slice 05 built to this file. Each item below is where the implementation differs from, or settles
+something the text above left open; the implementation is the reference for them. Routes 1–20, their
+capabilities and error codes were checked against `control-routes.ts`, the route tests
+(`mcp/control-routes-*.test.ts`), `auth/mcp-control-capabilities.test.ts` and
+`auth/mcp-openapi.test.ts`, and passed (2026-12-19). MCP aggregation stays **not shipped**.
+
+1. **Client setup: the row citation lives in `label`.** `McpClientSetup.configurations[]` has no
+   per-configuration proof-row field. `proof` stays `'harness'`, and the label carries the citation, as
+   `<form> (harness row <n>)`. A configuration appears only when its row passed.
+2. **`mcpWarnings` sits beside `warnings`.** The `PATCH /api/deployments/:id/config` response gains
+   `mcpWarnings?: { code: 'MCP_RECONSENT_REQUIRED'; endpointId: string }[]` (`packages/shared/src/index.ts`);
+   the existing `warnings[]` is unchanged.
+3. **`not-installed` is a status reason only; the routes answer `MCP_NOT_INSTALLED`.** While the host gate
+   is off, status reports the provider as `available` with reason `not-installed`; it is never an operator
+   switch state. Enabling, and the routes that cannot work without the gateway or the access store,
+   answer `MCP_NOT_INSTALLED` `409` with the host step in `action`.
+4. **`setEnabled` is idempotent.** Enabling when MCP is already effectively on, or disabling when it is
+   already off, returns without error and without re-running the boot order or the stop sequence
+   (`runtime.ts`); the route answers with the current status.
+5. **Decision audit pages carry `dropped`.** `McpAuditPage` for `source: 'decisions'` gains
+   `dropped: number`: the count of lines that did not parse and were left out (rule in § Redaction).
+6. **Install consent is audited as `grant.mcp-consent`.** A consent given with the install request is
+   recorded with the same action as one given on `POST /api/deployments/:id/grants`, with `by` the
+   installing principal.
+7. **`MCP_ACCESS_STORE_UNAVAILABLE` is `503`.** The "503s" in routes 5–16 are this one code, on every
+   access route that reads or writes the store.
+8. **`x-hola-capability` in OpenAPI.** Every MCP operation in `/api/openapi.json` carries the extension
+   `x-hola-capability`: the capability the guard requires, or `authenticated` where it requires none
+   (status and targets). `auth/mcp-openapi.test.ts` asserts it equals `getRequiredCapability`.
+9. **UI placement.** The MCP support line appears in the install wizard header, not on catalog cards,
+   because the catalog index has no `mcp` field yet (a try-hola/apps follow-up, T602 item 3). The wizard
+   reads `mcp` from the stored draft, because the create response carries no `mcp` block.
+
+Not proven by this amendment: any named client, a real host, public reachability (slice 07); the
+tool-call half of FR-038 (no usable gateway log, research.md § Slice 05 results).

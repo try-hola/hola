@@ -2237,9 +2237,39 @@ NOT RUN until run on a daemon with the output recorded.
 
 Slice 05's requirement → task map is [tasks-slice05.md § Requirement map](./tasks-slice05.md#requirement-map),
 with acceptance rows O1–O14 in [plan.md § Slice 05 acceptance](./plan.md#slice-05-acceptance-o1o14).
-Rows there are planned, not covered. Rows that need a real gateway or a real Authentik
+Rows there are planned; the coverage table below records what passed. Rows that need a real gateway or a real Authentik
 (O11, O12) are Docker- or Authentik-gated and stay NOT RUN until run with the output recorded;
 named-client rows stay slice 07.
+
+### Slice 05 coverage (added 2026-12-19)
+
+Tests are under `packages/<package>/src/__tests__/`; every hermetic row passed in the full `bun run test` of
+2026-12-19 on the slice 05 branch. The two gated rows are the recorded run in
+[quickstart.md § Slice 05](./quickstart.md#2-gated) (not re-run when this table was written). The O-row map is
+[plan.md § O-row → test map](./plan.md#o-row--test-map-2026-12-19-t601).
+
+| Requirement | Covered by |
+|---|---|
+| M08 parity (O1) | server `mcp/operator-parity.test.ts` (raw HTTP, SDK, CLI: same persisted state and capabilities); web `pages/McpSettings.flow.test.tsx` (the page makes the SDK path's mutating requests, from the shared `mcp/fixtures/o1-request-sequence.json`) |
+| M08 safe defaults (O5) | server `mcp/exposure.test.ts`, `mcp/control-routes-access.test.ts`, `deployments/mcp-params-edit.test.ts`; cli `grants.test.ts`, `mcp-negative.test.ts`; web `pages/McpSettings.test.tsx`, `pages/DeploymentDetail.mcp.test.tsx`, `pages/InstallWizard.mcp.test.tsx` |
+| M08 diagnostics (O9) | server `system/diagnostics-mcp.test.ts`, `mcp/control-routes-status.test.ts`; cli `doctor.test.ts` |
+| M08 backup/restore/revocation (O7) | server `mcp/access-restore.test.ts`; Authentik half (O12) is gated, below |
+| M10, slice 05 half (O14) | server `mcp/client-setup.test.ts`; release `docs-check.test.ts`; `docs check`, `launch claims check`, `ledger check`, `decision check` exit 0 (2026-12-19) |
+| FR-025 (data-plane credential on a control route, O4) | server `auth/mcp-token-not-control-plane.test.ts` (a `hola_mcp_` token as Bearer and as `X-API-Key`, and an MCP-provider JWT, on every `/api/mcp/*` route) |
+| FR-029 (no secret on any surface, O2), SC-010 | server `auth/mcp-secret-sweep.test.ts`, `mcp/control-routes-access.test.ts`; cli `redact.test.ts`, `mcp-access.test.ts`; web `pages/McpSettings.test.tsx` (shown once) |
+| FR-034 status and target health (O8, O9) | server `mcp/control-routes-status.test.ts`, `mcp/gateway-status.test.ts`, `mcp/actionable-errors.test.ts`; cli `mcp-status.test.ts` |
+| FR-035 admin-only reconcile (O3) | server `auth/mcp-control-capabilities.test.ts`, `auth/credential-boundaries.test.ts` |
+| FR-036 tokens and profiles surfaces | server `mcp/control-routes-access.test.ts`; cli `mcp-access.test.ts`; web `pages/McpSettings.test.tsx`, `hooks/useMcpApi.test.ts` |
+| FR-037 MCP failure does not degrade apps (O9) | server `system/diagnostics-mcp.test.ts` |
+| FR-038 audit, control half | server `mcp/audit-log.test.ts`, `mcp/audit-access-events.test.ts`, `mcp/audit-grant-events.test.ts`, `mcp/control-routes-audit.test.ts`. The tool-call half has no usable gateway log (research.md, T548); NOT covered |
+| FR-048 consent surfaces | cli `grants.test.ts`; web `pages/DeploymentDetail.mcp.test.tsx`, `pages/InstallWizard.mcp.test.tsx` |
+| FR-049 exact tools by default | server `mcp/control-routes-access.test.ts`; web `pages/McpSettings.test.tsx` |
+| FR-055 / SC-002, warning half (O10) | server `mcp/tool-listing.test.ts`, `mcp/tool-observations.test.ts`, `mcp/control-routes-listing.test.ts` |
+| FR-058 switch, exposure, blank means unset (O6, O13) | server `mcp/provider-switch.test.ts`, `mcp/provider-switch-runtime.test.ts`, `mcp/exposure.test.ts`, `mcp/settings-blank.test.ts` |
+| OpenAPI lists every MCP route with its capability | server `auth/mcp-openapi.test.ts` |
+| O11 (tool listing through the real gateway and adapter) | Docker-gated `integration/mcp-operator.it.ts`: 8 pass in the recorded run (2026-12-19); **NOT RUN** in the hermetic suite |
+| O12, FR-057 (bind through the API, OAuth access, unbind) | Authentik-gated `integration/mcp-oauth.it.ts`: 14 pass in the recorded run (2026-12-19); **NOT RUN** in the hermetic suite |
+| Named clients (Claude Code, Claude Desktop, Cursor, VS Code) | **NOT RUN** (slice 07) |
 
 ### Slice 04 coverage (added 2026-12-17)
 

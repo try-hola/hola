@@ -13,7 +13,7 @@
 > now applies to nothing in this directory except as history.)*
 >
 > *(2026-12-18, slice 05 design pass:* two new PROPOSED contracts, `mcp-control-api.md` and
-> `mcp-cli.md`, owned by slice 05; `mcp-contract.md` and `mcp-access-service.md` gain dated slice 05
+> `mcp-cli.md`, owned by slice 05 *(2026-12-19: both implemented and AGREED, with dated amendments)*; `mcp-contract.md` and `mcp-access-service.md` gain dated slice 05
 > notes. MCP aggregation is still **not shipped**.)*
 >
 > **PROPOSED, NOT YET SUPPORTED.** Nothing in this directory is implemented, accepted by the Hola
