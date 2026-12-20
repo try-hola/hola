@@ -15,18 +15,29 @@ const COMPOSE = `services:
   worker: { image: a:1, profiles: [extras] }
 `;
 const c = (service: string, over: Partial<NetworkContainer> = {}): NetworkContainer => ({
-  id: service, name: `${PROJECT}-${service}-1`, project: PROJECT, service, state: 'exited', ...over,
+  id: service,
+  name: `${PROJECT}-${service}-1`,
+  project: PROJECT,
+  service,
+  state: 'exited',
+  ...over,
 });
 const fake = (holders: NetworkContainer[]) => ({
   removed: [] as string[],
   networkExists: async () => true,
   containersOnNetwork: async () => holders,
-  removeNetwork: async function (this: { removed: string[] }, n: string) { this.removed.push(n); return { success: true, output: '' }; },
+  removeNetwork: async function (this: { removed: string[] }, n: string) {
+    this.removed.push(n);
+    return { success: true, output: '' };
+  },
 });
 
 describe('planLegacyNetworks', () => {
   test('an active service on the old network forces the move', async () => {
-    expect(await planLegacyNetworks(fake([c('web')]), COMPOSE, ID, PROJECT, [])).toMatchObject({ migrating: true, unknown: false });
+    expect(await planLegacyNetworks(fake([c('web')]), COMPOSE, ID, PROJECT, [])).toMatchObject({
+      migrating: true,
+      unknown: false,
+    });
   });
 
   test('a service whose profile is not selected never forces it; once the profile is selected it does', async () => {
@@ -37,7 +48,9 @@ describe('planLegacyNetworks', () => {
   });
 
   test('a dropped service or a foreign container never forces it', async () => {
-    expect((await planLegacyNetworks(fake([c('gone'), c('x', { project: '' })]), COMPOSE, ID, PROJECT, [])).migrating).toBe(false);
+    expect(
+      (await planLegacyNetworks(fake([c('gone'), c('x', { project: '' })]), COMPOSE, ID, PROJECT, [])).migrating,
+    ).toBe(false);
   });
 });
 

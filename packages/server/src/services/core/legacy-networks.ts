@@ -44,7 +44,9 @@ function composeServices(composeYaml: string, selectedProfiles: readonly string[
   const selected = new Set(selectedProfiles);
   for (const [name, svc] of Object.entries(doc.services && typeof doc.services === 'object' ? doc.services : {})) {
     all.add(name);
-    const profiles = Array.isArray(svc?.profiles) ? (svc.profiles as unknown[]).filter((p): p is string => typeof p === 'string') : [];
+    const profiles = Array.isArray(svc?.profiles)
+      ? (svc.profiles as unknown[]).filter((p): p is string => typeof p === 'string')
+      : [];
     // `up` never starts, and so never moves, a service whose profile is not selected.
     if (profiles.length === 0 || profiles.some((p) => selected.has(p))) active.add(name);
   }
@@ -133,8 +135,12 @@ export async function cleanupLegacyNetworks(
 export function describeKeptNetwork(k: KeptNetwork): string {
   const names = (cs: NetworkContainer[]) => cs.map((c) => `${c.name} (${c.state})`).join(', ');
   const parts: string[] = [];
-  if (k.orphans.length > 0) parts.push(`leftover containers of this app (a service the current release no longer has): ${names(k.orphans)}`);
-  if (k.inactive.length > 0) parts.push(`containers of this app's services whose profile is not enabled (a plain up never touches them): ${names(k.inactive)}`);
+  if (k.orphans.length > 0)
+    parts.push(`leftover containers of this app (a service the current release no longer has): ${names(k.orphans)}`);
+  if (k.inactive.length > 0)
+    parts.push(
+      `containers of this app's services whose profile is not enabled (a plain up never touches them): ${names(k.inactive)}`,
+    );
   if (k.foreign.length > 0) parts.push(`containers that are not part of this app: ${names(k.foreign)}`);
   const all = [...k.orphans, ...k.inactive, ...k.foreign].map((c) => c.name).join(' ');
   return (

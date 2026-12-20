@@ -133,14 +133,25 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
     tag: string,
     dockerLike: Pick<DockerService, 'networkExists' | 'containersOnNetwork' | 'removeNetwork'> = docker,
     profiles?: string[],
-  ): Promise<{ ok: boolean; forced: boolean; unknown: boolean; removed: string[]; kept: string[]; notes: string[]; output: string }> {
+  ): Promise<{
+    ok: boolean;
+    forced: boolean;
+    unknown: boolean;
+    removed: string[];
+    kept: string[];
+    notes: string[];
+    output: string;
+  }> {
     const appDir = join(dir!, `${a.id}-${tag}`);
     await mkdir(appDir, { recursive: true });
     await writeFile(join(appDir, 'docker-compose.yml'), a.yaml);
     files.set(a.project, join(appDir, 'docker-compose.yml'));
     if (!projects.includes(a.project)) projects.push(a.project);
     const plan = await planLegacyNetworks(dockerLike, a.yaml, a.id, a.project, profiles);
-    const res = await docker.composeUp(appDir, a.project, undefined, profiles, { timeoutMs: 120_000, forceRecreate: plan.migrating });
+    const res = await docker.composeUp(appDir, a.project, undefined, profiles, {
+      timeoutMs: 120_000,
+      forceRecreate: plan.migrating,
+    });
     let removed: string[] = [];
     let kept: string[] = [];
     let notes: string[] = [];
@@ -154,11 +165,24 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
   }
   const states = async (a: App) =>
     Object.fromEntries(
-      (await sh(`docker ps -a --filter label=com.docker.compose.project=${a.project} --format '{{.Label "com.docker.compose.service"}}={{.State}}:{{.Status}}'`)).stdout
-        .trim().split('\n').filter(Boolean).map((l) => l.split('=') as [string, string]),
+      (
+        await sh(
+          `docker ps -a --filter label=com.docker.compose.project=${a.project} --format '{{.Label "com.docker.compose.service"}}={{.State}}:{{.Status}}'`,
+        )
+      ).stdout
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => l.split('=') as [string, string]),
     ) as Record<string, string>;
   const netsOf = async (a: App, service: string) =>
-    (await sh(`docker inspect ${ctr(a, service)} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`)).stdout.trim().split(/\s+/);
+    (
+      await sh(
+        `docker inspect ${ctr(a, service)} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`,
+      )
+    ).stdout
+      .trim()
+      .split(/\s+/);
   const up = async (a: App, tag = 'compose', extra = '') => {
     const file = await write(a, tag);
     return sh(`docker compose -p ${a.project} -f ${file} up -d ${extra}`);
@@ -167,13 +191,18 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
   const resolve = async (a: App, from: string, name: string) =>
     (await sh(`docker exec ${ctr(a, from)} getent hosts ${name}`)).stdout.trim().split(/\s+/)[0];
   const ip = async (a: App, service: string, net: string) =>
-    (await sh(`docker inspect ${ctr(a, service)} --format '{{(index .NetworkSettings.Networks "${net}").IPAddress}}'`)).stdout.trim();
+    (
+      await sh(`docker inspect ${ctr(a, service)} --format '{{(index .NetworkSettings.Networks "${net}").IPAddress}}'`)
+    ).stdout.trim();
   const aliasesOnShared = async (a: App, service: string): Promise<string[]> =>
     (
       await sh(
         `docker inspect ${ctr(a, service)} --format '{{range $k,$v := .NetworkSettings.Networks}}{{if eq $k "${SHARED}"}}{{range $v.Aliases}}{{.}} {{end}}{{end}}{{end}}'`,
       )
-    ).stdout.trim().split(/\s+/).filter(Boolean);
+    ).stdout
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
 
   beforeAll(async () => {
     sharedCreated = (await sh(`docker network create ${SHARED}`)).ok;
@@ -212,11 +241,24 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
     });
 
     test('holaNetworkNames reports the names Docker holds, and the guard flags the pair', async () => {
-      const a = holaNetworkNames(COMPOSE_A, { ingressService: 'web', ingressAttached: true, providerAttached: false, routingAlias: A.id });
-      const b = holaNetworkNames(COMPOSE_B, { ingressService: 'omnigraph', ingressAttached: true, providerAttached: false, routingAlias: B.id });
+      const a = holaNetworkNames(COMPOSE_A, {
+        ingressService: 'web',
+        ingressAttached: true,
+        providerAttached: false,
+        routingAlias: A.id,
+      });
+      const b = holaNetworkNames(COMPOSE_B, {
+        ingressService: 'omnigraph',
+        ingressAttached: true,
+        providerAttached: false,
+        routingAlias: B.id,
+      });
       expect(a.attached).toEqual(['web']);
       expect(b.attached).toEqual(['omnigraph']);
-      for (const [x, svcName, names] of [[A, 'web', a], [B, 'omnigraph', b]] as const) {
+      for (const [x, svcName, names] of [
+        [A, 'web', a],
+        [B, 'omnigraph', b],
+      ] as const) {
         const held = await aliasesOnShared(x, svcName);
         for (const n of [...names.attached, names.routingAlias!]) expect(held).toContain(n);
       }
@@ -224,7 +266,12 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
       expect(findHolaAliasCollisions(b, [{ id: A.id, name: 'a', names: a }])).toEqual([
         expect.objectContaining({ name: 'omnigraph', kind: 'shadows-internal', severity: 'warn' }),
       ]);
-      const aLegacy = holaNetworkNames(COMPOSE_A, { ingressService: 'web', ingressAttached: true, providerAttached: false, onLegacyNetwork: true });
+      const aLegacy = holaNetworkNames(COMPOSE_A, {
+        ingressService: 'web',
+        ingressAttached: true,
+        providerAttached: false,
+        onLegacyNetwork: true,
+      });
       expect(findHolaAliasCollisions(b, [{ id: A.id, name: 'a', names: aLegacy }])).toEqual([
         expect.objectContaining({ name: 'omnigraph', kind: 'shadows-internal', severity: 'refuse' }),
       ]);
@@ -293,7 +340,12 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
       // The second layer: a warning once both apps are on renamed networks, a refusal while one is exposed.
       const e = holaNetworkNames(COMPOSE_E, { ingressService: 'api', ingressAttached: true, providerAttached: false });
       const c = (onLegacyNetwork: boolean) =>
-        holaNetworkNames(COMPOSE_C, { ingressService: 'console', ingressAttached: true, providerAttached: true, onLegacyNetwork });
+        holaNetworkNames(COMPOSE_C, {
+          ingressService: 'console',
+          ingressAttached: true,
+          providerAttached: true,
+          onLegacyNetwork,
+        });
       expect(findHolaAliasCollisions(c(false), [{ id: E.id, name: 'e', names: e }])).toEqual([
         expect.objectContaining({ name: 'api', kind: 'both-attached', severity: 'warn' }),
       ]);
@@ -424,7 +476,9 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
         expect((await up(legacy, 'old')).ok).toBe(true);
         // A foreign container (not part of the project) holds the old network.
         const holder = `${RUN}-holder`;
-        expect((await sh(`docker run -d --name ${holder} --network ${legacy.project}_default ${IMG} sleep 600`)).ok).toBe(true);
+        expect(
+          (await sh(`docker run -d --name ${holder} --network ${legacy.project}_default ${IMG} sleep 600`)).ok,
+        ).toBe(true);
         try {
           const r = await holaUp(renamed, 'new');
           expect(r).toMatchObject({ ok: true, removed: [], kept: [`${renamed.project}_default`] });
@@ -459,7 +513,11 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
         }
         // The operator removes the orphan; the next up removes the network, still without forcing.
         expect((await sh(`docker rm -f ${ctr(renamed, 'gone')}`)).ok).toBe(true);
-        expect(await holaUp(renamed, 'fourth')).toMatchObject({ ok: true, forced: false, removed: [`${renamed.project}_default`] });
+        expect(await holaUp(renamed, 'fourth')).toMatchObject({
+          ok: true,
+          forced: false,
+          removed: [`${renamed.project}_default`],
+        });
       } finally {
         await teardown(renamed);
       }
@@ -471,7 +529,9 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
       try {
         // Started once with the profile on, as an app that had it enabled would have been.
         const file = await write(legacy, 'old');
-        expect((await sh(`COMPOSE_PROFILES=extras docker compose -p ${legacy.project} -f ${file} up -d`)).ok).toBe(true);
+        expect((await sh(`COMPOSE_PROFILES=extras docker compose -p ${legacy.project} -f ${file} up -d`)).ok).toBe(
+          true,
+        );
         expect((await states(legacy)).extra).toContain('running');
 
         const first = await holaUp(renamed, 'first', docker, []);
@@ -487,7 +547,11 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
           expect(await holaUp(renamed, tag, docker, [])).toMatchObject({ ok: true, forced: false, removed: [] });
         }
         // Once the operator enables the profile the next up moves it, and the old network goes.
-        expect(await holaUp(renamed, 'enabled', docker, ['extras'])).toMatchObject({ ok: true, forced: true, removed: [`${renamed.project}_default`] });
+        expect(await holaUp(renamed, 'enabled', docker, ['extras'])).toMatchObject({
+          ok: true,
+          forced: true,
+          removed: [`${renamed.project}_default`],
+        });
         expect(await netsOf(renamed, 'extra')).toContain(`app-${renamed.id}`);
       } finally {
         await teardown(renamed);
@@ -499,7 +563,9 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
       const holder = `${RUN}-foreign`;
       try {
         expect((await up(legacy, 'old')).ok).toBe(true);
-        expect((await sh(`docker run -d --name ${holder} --network ${legacy.project}_default ${IMG} sleep 600`)).ok).toBe(true);
+        expect(
+          (await sh(`docker run -d --name ${holder} --network ${legacy.project}_default ${IMG} sleep 600`)).ok,
+        ).toBe(true);
         const first = await holaUp(renamed, 'first');
         expect(first).toMatchObject({ ok: true, forced: true, kept: [`${renamed.project}_default`] });
         expect(first.notes[0]).toContain(holder);
@@ -515,8 +581,12 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
       await mkdir(bind, { recursive: true });
       const { legacy, renamed } = pair('u1', migrateCompose(bind), 'web');
       const broken = {
-        networkExists: async () => { throw new Error('docker unavailable'); },
-        containersOnNetwork: async () => { throw new Error('docker unavailable'); },
+        networkExists: async () => {
+          throw new Error('docker unavailable');
+        },
+        containersOnNetwork: async () => {
+          throw new Error('docker unavailable');
+        },
         removeNetwork: async (n: string) => docker.removeNetwork(n),
       };
       try {
@@ -526,7 +596,11 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
         expect((await states(renamed)).web).toContain('running'); // the migrate one-shot found `db` on the new network
         expect(await docker.networkExists(`${renamed.project}_default`)).toBe(true); // nothing removed on an unknown state
         // Docker answers again: the move is already done, the network is removed.
-        expect(await holaUp(renamed, 'later')).toMatchObject({ ok: true, forced: false, removed: [`${renamed.project}_default`] });
+        expect(await holaUp(renamed, 'later')).toMatchObject({
+          ok: true,
+          forced: false,
+          removed: [`${renamed.project}_default`],
+        });
       } finally {
         await teardown(renamed);
       }
@@ -560,7 +634,13 @@ volumes:
         expect((await up(legacy, 'old')).ok).toBe(true);
         // Data written by the OLD containers, and a marker only they could have left.
         expect((await sh(`docker exec ${ctr(legacy, 'db')} sh -c 'echo before-rename > /named/before'`)).ok).toBe(true);
-        expect((await sh(`docker run --rm --volumes-from ${ctr(legacy, 'job')} ${IMG} sh -c 'echo anon-before > /anon/before'`)).ok).toBe(true);
+        expect(
+          (
+            await sh(
+              `docker run --rm --volumes-from ${ctr(legacy, 'job')} ${IMG} sh -c 'echo anon-before > /anon/before'`,
+            )
+          ).ok,
+        ).toBe(true);
         await writeFile(join(bind, 'before'), 'bind-before');
 
         const r = await holaUp(renamed, 'new');
@@ -572,13 +652,21 @@ volumes:
         const read = async (cmd: string) => (await sh(cmd)).stdout.trim();
         expect(await read(`docker exec ${ctr(renamed, 'db')} cat /named/before`)).toBe('before-rename');
         expect(await read(`docker exec ${ctr(renamed, 'db')} cat /named/marker`)).toBe('named-marker');
-        expect(await read(`docker run --rm --volumes-from ${ctr(renamed, 'job')} ${IMG} cat /anon/before`)).toBe('anon-before');
-        expect(await read(`docker run --rm --volumes-from ${ctr(renamed, 'job')} ${IMG} cat /anon/marker`)).toBe('anon-marker');
+        expect(await read(`docker run --rm --volumes-from ${ctr(renamed, 'job')} ${IMG} cat /anon/before`)).toBe(
+          'anon-before',
+        );
+        expect(await read(`docker run --rm --volumes-from ${ctr(renamed, 'job')} ${IMG} cat /anon/marker`)).toBe(
+          'anon-marker',
+        );
         expect((await readFile(join(bind, 'before'), 'utf8')).trim()).toBe('bind-before');
         expect((await readFile(join(bind, 'marker'), 'utf8')).trim()).toBe('bind-marker');
       } finally {
         // `down -v` leaves the job's anonymous volume behind once the job has exited.
-        const anon = (await sh(`docker inspect ${ctr(renamed, 'job')} --format '{{range .Mounts}}{{if eq .Destination "/anon"}}{{.Name}}{{end}}{{end}}'`)).stdout.trim();
+        const anon = (
+          await sh(
+            `docker inspect ${ctr(renamed, 'job')} --format '{{range .Mounts}}{{if eq .Destination "/anon"}}{{.Name}}{{end}}{{end}}'`,
+          )
+        ).stdout.trim();
         await teardown(renamed);
         if (anon) await sh(`docker volume rm ${anon}`);
       }
@@ -597,7 +685,7 @@ ${svc('console')}${svc('api')}  setup:
       try {
         expect((await up(foreign)).ok).toBe(true);
         expect((await up(legacy, 'old')).ok).toBe(true);
-        expect((await holaUp(renamed, 'new'))).toMatchObject({ ok: true, forced: true, kept: [] });
+        expect(await holaUp(renamed, 'new')).toMatchObject({ ok: true, forced: true, kept: [] });
         expect(await aliasesOnShared(renamed, 'api')).toContain('api'); // really attached to the shared network
         expect(await netsOf(renamed, 'setup')).toContain(`app-${renamed.id}`);
         expect(await resolve(renamed, 'console', 'api')).toBe(await ip(renamed, 'api', `app-${renamed.id}`));
