@@ -97,7 +97,19 @@ import {
   type TailscaleSetting,
   type TailscaleTarget,
 } from './tailscale-ingress';
-import { checkUpgradePath, compareVersions, isNewerVersion, slugifySubdomain, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, elevatedGrantId, GRANT_HISTORY_ALL_GRANTS, type InstanceReason, type InstanceCheckVerdict } from '@hola/shared';
+import {
+  checkUpgradePath,
+  compareVersions,
+  isNewerVersion,
+  slugifySubdomain,
+  isEligibleOnChannel,
+  newestEligibleVersion,
+  STABLE_CHANNEL,
+  elevatedGrantId,
+  GRANT_HISTORY_ALL_GRANTS,
+  type InstanceReason,
+  type InstanceCheckVerdict,
+} from '@hola/shared';
 import {
   isEligibleCandidate,
   checkCandidateStillEligible,
@@ -130,20 +142,64 @@ import {
   type PromoteGrantRevert,
   type TargetDeclaration,
 } from './grant-lifecycle';
-import { declaredElevatedGrants, elevatedGrantRecords, heldElevated, missingElevatedConsents, unknownElevatedConsents, assertElevatedGranted, privilegedServices, ElevatedGrantMissingError } from './elevated-grants';
+import {
+  declaredElevatedGrants,
+  elevatedGrantRecords,
+  heldElevated,
+  missingElevatedConsents,
+  unknownElevatedConsents,
+  assertElevatedGranted,
+  privilegedServices,
+  ElevatedGrantMissingError,
+} from './elevated-grants';
 import { resolveContainedDir, isStrictlyInside } from './path-containment';
 import { getHolaVersion } from './system-monitoring';
 import { assertReleaseComplete } from './release-guards';
 import { checkFreeSpace, type DiskCheck, type StatfsFn } from './disk-preflight';
-import { composeImageRefs, imageKeepReleases, planImageRetention, releaseImagesOf, type ReleaseImages } from './image-retention';
-import { TRANSIENT_STATUSES, decideReconciledStatus, selectBootHealTargets, bootHealEnabled, bootHealDelayMs, type ObservedProject, type BootHealCandidate, type ReconciledStatus } from './startup-reconcile';
+import {
+  composeImageRefs,
+  imageKeepReleases,
+  planImageRetention,
+  releaseImagesOf,
+  type ReleaseImages,
+} from './image-retention';
+import {
+  TRANSIENT_STATUSES,
+  decideReconciledStatus,
+  selectBootHealTargets,
+  bootHealEnabled,
+  bootHealDelayMs,
+  type ObservedProject,
+  type BootHealCandidate,
+  type ReconciledStatus,
+} from './startup-reconcile';
 import { assertPlatformCompat } from './platform-compat';
 import { validateParams } from '@hola/shared/param-validate';
 
 import { getLogger } from '../../lib/logger';
-import { NotFoundError, ConflictError, ForbiddenError, ValidationError, DraftValidationError, ServiceError, assertValidChannelName } from '../../middleware/error-mapping';
-import { isOrderedVersion, oneWayBoundaries, pickDefaultRollbackTarget, type VersionedUpgrade } from './rollback-boundary';
-import { dirHasContents, fileSize, tarGzipDir, restoreTarGzInto, locateAppRootInTree, landDirInto } from './snapshot-fs';
+import {
+  NotFoundError,
+  ConflictError,
+  ForbiddenError,
+  ValidationError,
+  DraftValidationError,
+  ServiceError,
+  assertValidChannelName,
+} from '../../middleware/error-mapping';
+import {
+  isOrderedVersion,
+  oneWayBoundaries,
+  pickDefaultRollbackTarget,
+  type VersionedUpgrade,
+} from './rollback-boundary';
+import {
+  dirHasContents,
+  fileSize,
+  tarGzipDir,
+  restoreTarGzInto,
+  locateAppRootInTree,
+  landDirInto,
+} from './snapshot-fs';
 import { rm, chmod } from 'node:fs/promises';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
@@ -168,15 +224,56 @@ import type { EventBus } from './event-bus';
 import { mcpRouteDecision, type RoutingService } from './routing';
 import type { LoggingService } from './logging';
 import type { ProvisionerService, ProvisionResult } from './provisioner';
-import { APP_DATA_TOKEN, APP_HOST_TOKEN, BASE_DOMAIN_TOKEN, USER_EMAIL_TOKEN, USER_USERNAME_TOKEN, validateComposeDocument } from '@hola/shared/compose-validate';
+import {
+  APP_DATA_TOKEN,
+  APP_HOST_TOKEN,
+  BASE_DOMAIN_TOKEN,
+  USER_EMAIL_TOKEN,
+  USER_USERNAME_TOKEN,
+  validateComposeDocument,
+} from '@hola/shared/compose-validate';
 import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
-import { attachToHolaNetwork, attachContractServicesToHolaNetwork, attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, injectEnvironment, isolateProjectNetworks, projectNetworkName, servicesOnHolaByOwnDeclaration } from './compose-network';
-import { DEFAULT_INTERNAL_API_URL, PlatformAttachmentReconciler, attachIntervalMs, desiredAttachments, platformContainers, resolveIsolationMode, type ReconcileTarget } from './platform-attachments';
-import { holaNetworkNames, findHolaAliasCollisions, describeAliasCollision, releaseRefusals, type AliasCollision, type HolaNetworkNameOptions, type HolaNetworkNames, type OtherDeploymentNames } from './hola-network-names';
+import {
+  attachToHolaNetwork,
+  attachContractServicesToHolaNetwork,
+  attachRoutingAlias,
+  defaultNetworkName,
+  ensureServicesOnDefault,
+  injectEnvironment,
+  isolateProjectNetworks,
+  projectNetworkName,
+  servicesOnHolaByOwnDeclaration,
+} from './compose-network';
+import {
+  DEFAULT_INTERNAL_API_URL,
+  PlatformAttachmentReconciler,
+  attachIntervalMs,
+  desiredAttachments,
+  platformContainers,
+  resolveIsolationMode,
+  type ReconcileTarget,
+} from './platform-attachments';
+import {
+  holaNetworkNames,
+  findHolaAliasCollisions,
+  describeAliasCollision,
+  releaseRefusals,
+  type AliasCollision,
+  type HolaNetworkNameOptions,
+  type HolaNetworkNames,
+  type OtherDeploymentNames,
+} from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
 import { APP_REGISTRY_CAPABILITY, REGISTRY_FILENAME, buildRegistry, type RegistryApp } from './app-registry';
-import { APPS_DATA_CAPABILITY, injectReadonlyMount, injectContainerLogsSource, injectWritableMount, injectContractEnvironment, CONTAINER_LOGS_PROXY_SERVICE } from './compose-mounts';
+import {
+  APPS_DATA_CAPABILITY,
+  injectReadonlyMount,
+  injectContainerLogsSource,
+  injectWritableMount,
+  injectContractEnvironment,
+  CONTAINER_LOGS_PROXY_SERVICE,
+} from './compose-mounts';
 import { uncontainedBindMounts, describeUncontained } from './compose-resolved-guard';
 import {
   BACKUP_CONTRACT_REF,
@@ -199,13 +296,32 @@ import {
 import type { ContractDefinition, ProviderGrantKind } from '@hola/shared/contracts';
 import { acceptorBlocksPresent, buildContractRollup } from './contracts';
 import { McpAccessError } from './mcp/access-store';
-import { declaredMcpEndpoints, invalidMcpParamKeys, mcpBoundEnvKeys, mcpSnapshot, resolveSpecMcp, sameMcpResolution, sameMcpSnapshot } from './manifest-mcp';
+import {
+  declaredMcpEndpoints,
+  invalidMcpParamKeys,
+  mcpBoundEnvKeys,
+  mcpSnapshot,
+  resolveSpecMcp,
+  sameMcpResolution,
+  sameMcpSnapshot,
+} from './manifest-mcp';
 import { mcpAddressFromMembers, mcpTargetId, type TakenMcpTarget } from './mcp-identity';
 import { redactKnownSecrets } from './secret-redaction';
-import { mcpProviderIsOn, resolveMcpGatewayContainer, resolveMcpProvider, type McpAggregationService } from './mcp-aggregation';
+import {
+  mcpProviderIsOn,
+  resolveMcpGatewayContainer,
+  resolveMcpProvider,
+  type McpAggregationService,
+} from './mcp-aggregation';
 import { MCP_GATEWAY_PORT, resolveMcpAuthContainer } from './mcp/types';
 import type { McpRuntime } from './mcp/types';
-import { BackupBrokerStateStore, isPrepareExpired, prepareTimeoutMs, hookLockWaitMs, type BrokerParticipationRef } from './backup-broker-state';
+import {
+  BackupBrokerStateStore,
+  isPrepareExpired,
+  prepareTimeoutMs,
+  hookLockWaitMs,
+  type BrokerParticipationRef,
+} from './backup-broker-state';
 import { logsLastJobError } from './logs-job-error';
 import { parse as parseYaml } from 'yaml';
 import type { ContractTokenService } from '../auth/contract-tokens';
@@ -241,18 +357,30 @@ const PROFILES_ACTION = 'profiles';
  * run `up`: that would undo the operator's stop. A `restart` job carries the
  * reason as `payload.restartFor`; the profile job is told apart by its action.
  */
-type DeferrableReason = 'profiles' | 'tailscale-ingress' | 'grants' | 'env-change' | 'isolation-migration' | 'boot-heal';
+type DeferrableReason =
+  'profiles' | 'tailscale-ingress' | 'grants' | 'env-change' | 'isolation-migration' | 'boot-heal';
 type RestartReason = Exclude<DeferrableReason, 'profiles'>;
 
-const RESTART_REASONS: readonly RestartReason[] = ['tailscale-ingress', 'grants', 'env-change', 'isolation-migration', 'boot-heal'];
+const RESTART_REASONS: readonly RestartReason[] = [
+  'tailscale-ingress',
+  'grants',
+  'env-change',
+  'isolation-migration',
+  'boot-heal',
+];
 
 /** The deployment-log line of a job that found its app stopped and did not start it. */
 const DEFERRED_ON_STOP_MESSAGES: Record<DeferrableReason, string> = {
-  profiles: 'The Compose profile change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
-  'tailscale-ingress': 'The private ingress change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
-  grants: 'The grant change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
-  'env-change': 'The configuration change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
-  'isolation-migration': 'The network isolation move was not run: the app was stopped after it was queued. It applies the next time the app starts.',
+  profiles:
+    'The Compose profile change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  'tailscale-ingress':
+    'The private ingress change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  grants:
+    'The grant change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  'env-change':
+    'The configuration change is saved; the app was stopped after it was queued, so it applies the next time the app starts.',
+  'isolation-migration':
+    'The network isolation move was not run: the app was stopped after it was queued. It applies the next time the app starts.',
   'boot-heal': 'The boot health restart was not run: the app was stopped after it was queued.',
 };
 
@@ -506,7 +634,13 @@ function appEnvOf(manifest: FinalizedManifest | undefined): Record<string, strin
  * Validator codes for a DNS name an app may not hold (see `appDnsNameProblem`),
  * and for a top-level `include`, whose services' names are never seen.
  */
-const DNS_NAME_ISSUE_CODES: ReadonlySet<string> = new Set(['RESERVED_SERVICE_NAME', 'DNS_NAME_NOT_ALLOWED', 'HOSTNAME_NOT_ALLOWED', 'DOMAINNAME_NOT_ALLOWED', 'INCLUDE_NOT_ALLOWED']);
+const DNS_NAME_ISSUE_CODES: ReadonlySet<string> = new Set([
+  'RESERVED_SERVICE_NAME',
+  'DNS_NAME_NOT_ALLOWED',
+  'HOSTNAME_NOT_ALLOWED',
+  'DOMAINNAME_NOT_ALLOWED',
+  'INCLUDE_NOT_ALLOWED',
+]);
 
 /** 409 `HOLA_NETWORK_NAME_COLLISION` for refused name collisions, naming the first. */
 function nameCollisionError(lead: string, subject: string, refused: AliasCollision[]): ConflictError {
@@ -521,7 +655,8 @@ function nameCollisionError(lead: string, subject: string, refused: AliasCollisi
     collisions: refused.map((c) => ({
       name: c.name,
       kind: c.kind,
-      with: c.with.type === 'platform' ? { type: 'platform' } : { type: 'deployment', id: c.with.id, name: c.with.name },
+      with:
+        c.with.type === 'platform' ? { type: 'platform' } : { type: 'deployment', id: c.with.id, name: c.with.name },
     })),
   });
 }
@@ -533,7 +668,9 @@ function nameCollisionError(lead: string, subject: string, refused: AliasCollisi
  * collision. Other validator findings are not this check's to judge.
  */
 function assertComposeDnsNames(compose: string, lead: string): void {
-  const issues = validateComposeDocument(compose).filter((i) => i.severity === 'error' && DNS_NAME_ISSUE_CODES.has(i.code));
+  const issues = validateComposeDocument(compose).filter(
+    (i) => i.severity === 'error' && DNS_NAME_ISSUE_CODES.has(i.code),
+  );
   if (issues.length === 0) return;
   throw new ConflictError(`${lead}: ${issues[0].message}`, {
     code: 'HOLA_NETWORK_NAME_COLLISION',
@@ -554,7 +691,11 @@ type ReleaseNamesSource =
  * distinct.
  */
 function makeDeploymentId(appId: string): string {
-  const slug = appId.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
+  const slug =
+    appId
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'app';
   const suffix = crypto.randomUUID().replace(/-/g, '').slice(0, 8);
   return `${slug}-${suffix}`;
 }
@@ -602,16 +743,13 @@ function deriveSubdomain(name: string | undefined, appId: string): string {
  * the profiles the manifest marks `default`. Declared order is preserved so
  * `COMPOSE_PROFILES` is deterministic.
  */
-function resolveSelectedProfiles(
-  declared: AppProfileConfig[] | undefined,
-  requested: string[] | undefined,
-): string[] {
+function resolveSelectedProfiles(declared: AppProfileConfig[] | undefined, requested: string[] | undefined): string[] {
   if (!declared || declared.length === 0) return [];
   if (requested !== undefined) {
     const want = new Set(requested);
-    return declared.filter(p => want.has(p.key)).map(p => p.key);
+    return declared.filter((p) => want.has(p.key)).map((p) => p.key);
   }
-  return declared.filter(p => p.default === true).map(p => p.key);
+  return declared.filter((p) => p.default === true).map((p) => p.key);
 }
 
 /**
@@ -624,7 +762,7 @@ function resolveSelectedProfiles(
 function resolveGrantedContracts(provides: string[] | undefined, consented: string[] | undefined): string[] {
   if (!provides || provides.length === 0) return [];
   const ok = new Set(consented ?? []);
-  return provides.filter(ref => ok.has(ref));
+  return provides.filter((ref) => ok.has(ref));
 }
 
 type ProvisionCredentials = NonNullable<ProvisionResult['credentials']>;
@@ -673,7 +811,11 @@ function releaseProfileSwitchOf(payload: Record<string, unknown>): ReleaseProfil
  * pointer goes back to the release it left (`restoredReleaseId`). Returns
  * whether it did; the caller persists.
  */
-function restoreSwitchedProfiles(deployment: EnhancedDeploymentDetail, payload: Record<string, unknown>, restoredReleaseId: string): boolean {
+function restoreSwitchedProfiles(
+  deployment: EnhancedDeploymentDetail,
+  payload: Record<string, unknown>,
+  restoredReleaseId: string,
+): boolean {
   const sw = releaseProfileSwitchOf(payload);
   if (!sw || sw.fromReleaseId !== restoredReleaseId) return false;
   if (sw.previousProfiles.length) deployment.selectedProfiles = sw.previousProfiles;
@@ -791,7 +933,11 @@ export interface DeploymentService extends HealthCheckable {
   /** Stage a new release from a finalized draft onto an existing deployment and activate it. */
   promote(deploymentId: string, request: PromoteRequest): Promise<CreateDeploymentFromDraftResponse>;
   /** Grant declared-but-not-held provider roles / elevated permissions (spec 012, FR-034); re-applies a running deployment. */
-  addGrants(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse>;
+  addGrants(
+    deploymentId: string,
+    request: AddDeploymentGrantsRequest,
+    principal?: string,
+  ): Promise<DeploymentGrantChangeResponse>;
   /** Revoke one held grant (spec 012, FR-034); re-applies a running deployment. */
   revokeGrant(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse>;
   /**
@@ -805,13 +951,17 @@ export interface DeploymentService extends HealthCheckable {
    * with its address read fresh and, for bearer, its credential prepared. Optional: the mock
    * deployment service has none.
    */
-  mcpDesiredTargets?(options?: import('./mcp/desired').McpDesiredOptions): Promise<import('./mcp/desired').McpDesiredTargets>;
+  mcpDesiredTargets?(
+    options?: import('./mcp/desired').McpDesiredOptions,
+  ): Promise<import('./mcp/desired').McpDesiredTargets>;
   /** Slice 05: run one whole platform reconcile now (the operator switch changed, or an operator asked); never throws. */
   requestMcpReconcile?(): Promise<void>;
   /** Slice 05: every declared MCP endpoint of every deployment with its participation (names, ids and states only). Optional: the mock service has none. */
   mcpEndpointRows?(): Promise<import('./mcp/status').McpEndpointRow[]>;
   /** The active release's carry-forward config (app env incl. secrets + system overrides), for an upgrade. */
-  getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
+  getActiveConfig(
+    deploymentId: string,
+  ): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
   /** The active release's full config (typed appEnv rows, spec intact, + system
    *  overrides), for the DeploymentDetail Configuration tab. */
   getConfig(deploymentId: string): Promise<GetDeploymentConfigResponse>;
@@ -956,7 +1106,10 @@ export interface DeploymentService extends HealthCheckable {
   rollback(deploymentId: string, request: RollbackRequest): Promise<RollbackResponse>;
 
   // History and releases
-  getDeploymentHistory(deploymentId: string, options?: { page?: number; limit?: number }): Promise<GetDeploymentHistoryResponse>;
+  getDeploymentHistory(
+    deploymentId: string,
+    options?: { page?: number; limit?: number },
+  ): Promise<GetDeploymentHistoryResponse>;
   getReleases(deploymentId: string): Promise<Release[]>;
   getRelease(deploymentId: string, releaseId: string): Promise<Release>;
 
@@ -1110,30 +1263,24 @@ function toDetailResponse(d: EnhancedDeploymentDetail): GetDeploymentResponse {
  */
 function filterDeployments(
   all: EnhancedDeploymentDetail[],
-  request: GetDeploymentsRequest
+  request: GetDeploymentsRequest,
 ): EnhancedDeploymentDetail[] {
   let filtered = all;
 
   if (request.status && request.status !== 'all') {
-    filtered = filtered.filter(d => d.status === request.status);
+    filtered = filtered.filter((d) => d.status === request.status);
   }
 
   if (request.q) {
     const query = request.q.toLowerCase();
-    filtered = filtered.filter(d =>
-      d.name.toLowerCase().includes(query) ||
-      d.app.toLowerCase().includes(query)
-    );
+    filtered = filtered.filter((d) => d.name.toLowerCase().includes(query) || d.app.toLowerCase().includes(query));
   }
 
   return filtered;
 }
 
 /** Paginate already-projected list items into a page response. */
-function paginateListItems(
-  items: DeploymentListItem[],
-  request: GetDeploymentsRequest
-): GetDeploymentsResponse {
+function paginateListItems(items: DeploymentListItem[], request: GetDeploymentsRequest): GetDeploymentsResponse {
   const page = request.page || 1;
   const limit = request.limit || 12;
   const startIndex = (page - 1) * limit;
@@ -1147,7 +1294,7 @@ function paginateListItems(
  */
 function filterAndPaginateDeployments(
   all: EnhancedDeploymentDetail[],
-  request: GetDeploymentsRequest
+  request: GetDeploymentsRequest,
 ): GetDeploymentsResponse {
   const filtered = filterDeployments(all, request);
   const page = request.page || 1;
@@ -1170,14 +1317,11 @@ function isPrereleaseItem(item: DeploymentListItem): boolean {
 }
 
 /** Paginate deployment jobs into a history response. */
-function paginateHistory(
-  jobs: Job[],
-  options?: { page?: number; limit?: number }
-): GetDeploymentHistoryResponse {
+function paginateHistory(jobs: Job[], options?: { page?: number; limit?: number }): GetDeploymentHistoryResponse {
   const page = options?.page || 1;
   const limit = options?.limit || 10;
   const startIndex = (page - 1) * limit;
-  const items = jobs.slice(startIndex, startIndex + limit).map(job => ({
+  const items = jobs.slice(startIndex, startIndex + limit).map((job) => ({
     id: job.id,
     type: job.type,
     status: job.status,
@@ -1292,18 +1436,30 @@ function mapActionToJobType(action: DeploymentAction): Job['type'] {
  */
 /** Answering an MCP endpoint on a promote enables MCP for the deployment, so the delta is computed as if it were. */
 function heldForPromote(deployment: EnhancedDeploymentDetail, request: PromoteRequest): EnhancedDeploymentDetail {
-  return (request.mcpConsents?.length ?? 0) > 0 && !deployment.mcpEnabled ? { ...deployment, mcpEnabled: true } : deployment;
+  return (request.mcpConsents?.length ?? 0) > 0 && !deployment.mcpEnabled
+    ? { ...deployment, mcpEnabled: true }
+    : deployment;
 }
 
-function assertUpgradeAnswered(deploymentId: string, delta: GrantDelta, request: PromoteRequest, opts: { changedSinceRequest?: boolean } = {}): void {
-  const changed = opts.changedSinceRequest ? ` The deployment's grants changed while this upgrade was being prepared; review them and answer again.` : '';
+function assertUpgradeAnswered(
+  deploymentId: string,
+  delta: GrantDelta,
+  request: PromoteRequest,
+  opts: { changedSinceRequest?: boolean } = {},
+): void {
+  const changed = opts.changedSinceRequest
+    ? ` The deployment's grants changed while this upgrade was being prepared; review them and answer again.`
+    : '';
   const unknown = unknownAnswers(delta, request);
   if (unknown.length > 0) {
-    throw new ValidationError(`This upgrade does not add ${unknown.join(', ')}; an answer can only address a grant the upgrade adds.${changed}`, {
-      code: 'GRANT_ANSWER_UNKNOWN',
-      grants: unknown,
-      delta,
-    });
+    throw new ValidationError(
+      `This upgrade does not add ${unknown.join(', ')}; an answer can only address a grant the upgrade adds.${changed}`,
+      {
+        code: 'GRANT_ANSWER_UNKNOWN',
+        grants: unknown,
+        delta,
+      },
+    );
   }
   const unanswered = unansweredAdded(delta, request);
   if (unanswered.length > 0) {
@@ -1371,7 +1527,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   private takenMcpTargets(): TakenMcpTarget[] {
     const out: TakenMcpTarget[] = [];
     for (const d of this.deployments.values()) {
-      for (const c of d.mcpConsents ?? []) out.push({ targetId: c.targetId, deploymentId: d.id, endpointId: c.endpointId });
+      for (const c of d.mcpConsents ?? [])
+        out.push({ targetId: c.targetId, deploymentId: d.id, endpointId: c.endpointId });
     }
     return out;
   }
@@ -1390,9 +1547,12 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     extraTaken: readonly TakenMcpTarget[] = [],
   ): string {
     const ledger = this.mcpRuntime?.targetLedger;
-    if (!ledger) return priorTargetId ?? mcpTargetId(deploymentId, endpointId, [...this.takenMcpTargets(), ...extraTaken]);
+    if (!ledger)
+      return priorTargetId ?? mcpTargetId(deploymentId, endpointId, [...this.takenMcpTargets(), ...extraTaken]);
     if (!ledger.available) {
-      throw new ValidationError('The MCP target ledger cannot be read, so new MCP consents are refused until it can.', { code: 'MCP_TARGET_LEDGER_UNAVAILABLE' });
+      throw new ValidationError('The MCP target ledger cannot be read, so new MCP consents are refused until it can.', {
+        code: 'MCP_TARGET_LEDGER_UNAVAILABLE',
+      });
     }
     ledger.seed(this.ledgerConsents());
     return ledger.mint(deploymentId, endpointId, service, [...this.takenMcpTargets(), ...extraTaken]);
@@ -1402,7 +1562,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   protected ledgerConsents(): { targetId: string; deploymentId: string; endpointId: string; service: string }[] {
     const out: { targetId: string; deploymentId: string; endpointId: string; service: string }[] = [];
     for (const d of this.deployments.values()) {
-      for (const c of d.mcpConsents ?? []) out.push({ targetId: c.targetId, deploymentId: d.id, endpointId: c.endpointId, service: c.snapshot.service });
+      for (const c of d.mcpConsents ?? [])
+        out.push({ targetId: c.targetId, deploymentId: d.id, endpointId: c.endpointId, service: c.snapshot.service });
     }
     return out;
   }
@@ -1416,7 +1577,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    */
   private assertMcpConsentable(
     app: string,
-    declaration: { accepts?: string[]; mcp?: unknown; mcpResolution?: Record<string, import('@hola/shared').McpEndpointResolution> },
+    declaration: {
+      accepts?: string[];
+      mcp?: unknown;
+      mcpResolution?: Record<string, import('@hola/shared').McpEndpointResolution>;
+    },
     ids: readonly string[],
   ): void {
     if (ids.length === 0) return;
@@ -1426,7 +1591,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         { code: 'MCP_LEGACY_ISOLATION' },
       );
     }
-    const declared = new Set(declaredMcpEndpoints({ accepts: declaration.accepts, mcp: declaration.mcp }).map((e) => e.id));
+    const declared = new Set(
+      declaredMcpEndpoints({ accepts: declaration.accepts, mcp: declaration.mcp }).map((e) => e.id),
+    );
     const undeclared = ids.filter((id) => !declared.has(id));
     if (undeclared.length > 0) {
       throw new ValidationError(
@@ -1438,9 +1605,15 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   /** `MCP_ENDPOINT_INVALID` for an answered id the declaration declares but does not resolve `ok`. */
-  private assertMcpAnswersValid(app: string, declaration: Pick<TargetDeclaration, 'accepts' | 'mcp' | 'mcpResolution'>, ids: readonly string[]): void {
+  private assertMcpAnswersValid(
+    app: string,
+    declaration: Pick<TargetDeclaration, 'accepts' | 'mcp' | 'mcpResolution'>,
+    ids: readonly string[],
+  ): void {
     if (ids.length === 0) return;
-    const declared = new Set(declaredMcpEndpoints({ accepts: declaration.accepts, mcp: declaration.mcp }).map((e) => e.id));
+    const declared = new Set(
+      declaredMcpEndpoints({ accepts: declaration.accepts, mcp: declaration.mcp }).map((e) => e.id),
+    );
     const consentable = new Set(consentableMcpEndpoints(declaration).map((c) => c.endpoint.id));
     const invalid = [...new Set(ids)].filter((id) => declared.has(id) && !consentable.has(id));
     if (invalid.length > 0) {
@@ -1454,7 +1627,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   /** The consent records for `ids` against one declaration: new consents get a host-unique, persisted target id. */
   private buildMcpConsents(
     deploymentId: string,
-    declaration: { accepts?: string[]; mcp?: unknown; mcpResolution?: Record<string, import('@hola/shared').McpEndpointResolution> },
+    declaration: {
+      accepts?: string[];
+      mcp?: unknown;
+      mcpResolution?: Record<string, import('@hola/shared').McpEndpointResolution>;
+    },
     ids: readonly string[],
     prior: readonly import('@hola/shared').McpEndpointConsent[],
     meta: { at: string; by?: string; releaseId: string },
@@ -1465,14 +1642,29 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       const c = consentable.get(id);
       if (!c) continue;
       const before = prior.find((p) => p.endpointId === id);
-      const targetId = this.allocateMcpTarget(deploymentId, id, c.snapshot.service, before?.targetId, out.map((o) => ({ targetId: o.targetId, deploymentId, endpointId: o.endpointId })));
-      out.push({ endpointId: id, releaseId: meta.releaseId, targetId, snapshot: c.snapshot, consentedAt: meta.at, ...(meta.by ? { consentedBy: meta.by } : {}) });
+      const targetId = this.allocateMcpTarget(
+        deploymentId,
+        id,
+        c.snapshot.service,
+        before?.targetId,
+        out.map((o) => ({ targetId: o.targetId, deploymentId, endpointId: o.endpointId })),
+      );
+      out.push({
+        endpointId: id,
+        releaseId: meta.releaseId,
+        targetId,
+        snapshot: c.snapshot,
+        consentedAt: meta.at,
+        ...(meta.by ? { consentedBy: meta.by } : {}),
+      });
     }
     return out;
   }
 
   abstract healthCheck(): Promise<ServiceHealth>;
-  abstract getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
+  abstract getActiveConfig(
+    deploymentId: string,
+  ): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
   abstract getConfig(deploymentId: string): Promise<GetDeploymentConfigResponse>;
 
   // --- persistence hooks (no-ops here; overridden by the real service) ---
@@ -1538,12 +1730,17 @@ abstract class InMemoryDeploymentService implements DeploymentService {
 
   // Private Tailscale ingress (spec 010). The in-memory/mock service has no
   // companion to drive: the real service overrides all of these.
-  async getTailscaleIngress(deploymentId: string, options?: { refresh?: boolean }): Promise<GetTailscaleIngressResponse> {
-    void deploymentId; void options;
+  async getTailscaleIngress(
+    deploymentId: string,
+    options?: { refresh?: boolean },
+  ): Promise<GetTailscaleIngressResponse> {
+    void deploymentId;
+    void options;
     throw new ServiceError('Private Tailscale ingress is not available in this mode.');
   }
   async setTailscaleIngress(deploymentId: string, body: unknown): Promise<SetTailscaleIngressResponse> {
-    void deploymentId; void body;
+    void deploymentId;
+    void body;
     throw new ServiceError('Private Tailscale ingress is not available in this mode.');
   }
   async disableTailscaleIngress(deploymentId: string): Promise<DisableTailscaleIngressResponse> {
@@ -1552,7 +1749,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
   /** Sign the device out and withdraw its Service before uninstall. Base: nothing to do. */
   protected async tsOffboard(deploymentId: string, setting: TailscaleIngressSetting): Promise<boolean> {
-    void deploymentId; void setting;
+    void deploymentId;
+    void setting;
     return false;
   }
   /** Remove the state volume, networks and any credential. Base: nothing to remove. */
@@ -1591,7 +1789,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     artifacts: FinalizedArtifacts | null,
     request: { draftId?: string },
     deploymentId: string,
-    releaseId: string
+    releaseId: string,
   ): Promise<{ app: string; version?: string; release: Release }> {
     void artifacts;
     const now = new Date().toISOString();
@@ -1615,7 +1813,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   protected async stageReleaseArtifacts(
     artifacts: FinalizedArtifacts | null,
     deploymentId: string,
-    release: Release
+    release: Release,
   ): Promise<void> {
     void artifacts;
     void deploymentId;
@@ -1691,9 +1889,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   /** @inheritdoc */
   async listRestoreSources(appId: string, excludeDeploymentId?: string): Promise<CandidateSource[]> {
     await this.ensureLoaded();
-    const all = Array.from(this.deployments.values()).filter(
-      (d) => d.app === appId && d.id !== excludeDeploymentId,
-    );
+    const all = Array.from(this.deployments.values()).filter((d) => d.app === appId && d.id !== excludeDeploymentId);
     const sources = await Promise.all(all.map((d) => this.loadCandidateSource(d)));
     return sources.filter((source) => isEligibleCandidate(source, appId, excludeDeploymentId));
   }
@@ -1749,7 +1945,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   ): Promise<InstanceCheckVerdict> {
     await this.ensureLoaded();
     try {
-      return { ok: true, reason: this.assertInstanceAllowed(appId, multiInstance, allowMultiple, channel, channelPublished) };
+      return {
+        ok: true,
+        reason: this.assertInstanceAllowed(appId, multiInstance, allowMultiple, channel, channelPublished),
+      };
     } catch (error) {
       if (error instanceof ConflictError) return { ok: false, message: error.message, details: error.details };
       throw error;
@@ -1762,7 +1961,14 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * the mock stays permissive: it resolves every draft to one placeholder app, so
    * enforcing here would spuriously collide unrelated mock-based tests.)
    */
-  protected assertInstanceAllowed(appId: string, multiInstance?: boolean, allowMultiple?: boolean, channel: string = STABLE_CHANNEL, channelPublished?: boolean, restoreCandidateId?: string): InstanceReason | undefined {
+  protected assertInstanceAllowed(
+    appId: string,
+    multiInstance?: boolean,
+    allowMultiple?: boolean,
+    channel: string = STABLE_CHANNEL,
+    channelPublished?: boolean,
+    restoreCandidateId?: string,
+  ): InstanceReason | undefined {
     void appId;
     void multiInstance;
     void allowMultiple;
@@ -2022,7 +2228,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * after `promoteRelease`, under the same lock, by both callers. Base: the
    * in-memory service keeps no manifests, so the selection is left as it is.
    */
-  protected async applyReleaseProfiles(deploymentId: string, fromReleaseId: string | undefined, toReleaseId: string): Promise<string[]> {
+  protected async applyReleaseProfiles(
+    deploymentId: string,
+    fromReleaseId: string | undefined,
+    toReleaseId: string,
+  ): Promise<string[]> {
     void fromReleaseId;
     void toReleaseId;
     return [...(this.requireDeployment(deploymentId).selectedProfiles ?? [])];
@@ -2061,12 +2271,17 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * `pickDefaultRollbackTarget` for why "newest other release" alone is wrong
    * after an upgrade → rollback → upgrade-again cycle.
    */
-  protected async defaultRollbackTargetId(deploymentId: string, currentReleaseId: string | undefined): Promise<string | undefined> {
+  protected async defaultRollbackTargetId(
+    deploymentId: string,
+    currentReleaseId: string | undefined,
+  ): Promise<string | undefined> {
     // A `failed` release never ran (spec 014: a promote reverted before `up`),
     // so it is no place to roll back to. An explicit target is still honoured.
     const own = [...this.releases.values()].filter((r) => r.deploymentId === deploymentId && r.status !== 'failed');
     if (!own.some((r) => r.id !== currentReleaseId)) return undefined;
-    const activeVersion = currentReleaseId ? (await this.readReleaseFacts(deploymentId, currentReleaseId))?.version : undefined;
+    const activeVersion = currentReleaseId
+      ? (await this.readReleaseFacts(deploymentId, currentReleaseId))?.version
+      : undefined;
     const candidates = await Promise.all(
       own
         .filter((r) => r.id !== currentReleaseId)
@@ -2100,7 +2315,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * Versions that are not numeric (`latest`) have no order to judge, so they
    * read as `unknown` too.
    */
-  protected async assessRollback(deployment: EnhancedDeploymentDetail, targetReleaseId: string): Promise<RollbackTarget> {
+  protected async assessRollback(
+    deployment: EnhancedDeploymentDetail,
+    targetReleaseId: string,
+  ): Promise<RollbackTarget> {
     const deploymentId = deployment.id;
     const currentReleaseId = deployment.currentReleaseId;
     const [from, to, snapshotAvailable] = await Promise.all([
@@ -2212,7 +2430,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
           restoreCandidateSubdomain = judged.candidate.subdomain;
           restoreCandidateLiveSubdomain = source?.deployment.subdomain ?? null;
         } else {
-          const { entry, providerStillConsented } = await this.getProviderRestoreSource(parsed.providerDeploymentId, parsed.captureId, app);
+          const { entry, providerStillConsented } = await this.getProviderRestoreSource(
+            parsed.providerDeploymentId,
+            parsed.captureId,
+            app,
+          );
           const judged = judgeProviderRestoreChoice({
             entry,
             providerDeploymentId: parsed.providerDeploymentId,
@@ -2266,7 +2488,14 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // copy of the same app (resuming with live credentials, per spec 007's
       // own summary acknowledgement) is precisely what an operator should
       // confirm rather than inherit from a different choice.
-      const instanceReason = this.assertInstanceAllowed(app, artifacts?.manifest.multiInstance, request.allowMultiple, channel, artifacts?.manifest.channelPublished, restoreFrom?.candidateId);
+      const instanceReason = this.assertInstanceAllowed(
+        app,
+        artifacts?.manifest.multiInstance,
+        request.allowMultiple,
+        channel,
+        artifacts?.manifest.channelPublished,
+        restoreFrom?.candidateId,
+      );
 
       // One provider per contract per host (spec 004, ADR 0004 §10), checked
       // before consent so an operator is never asked to consent to an install
@@ -2328,7 +2557,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // needs its own recorded consent, exactly like a provider grant — the
       // wizard's escalation checkbox used to be the only consent, and it was
       // never sent. Refused up front, before any state exists.
-      const declaredElevated = declaredElevatedGrants(artifacts?.manifest.security, artifacts?.manifest.ingressService ?? app);
+      const declaredElevated = declaredElevatedGrants(
+        artifacts?.manifest.security,
+        artifacts?.manifest.ingressService ?? app,
+      );
       const elevatedConsents = request.elevatedConsents ?? [];
       const unknownElevated = unknownElevatedConsents(declaredElevated, elevatedConsents);
       if (unknownElevated.length > 0) {
@@ -2359,8 +2591,26 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // grants above, so a refusal leaves nothing staged. Consenting to any
       // endpoint is also what enables MCP aggregation for this install.
       const mcpIds = [...new Set(request.mcpConsents ?? [])];
-      this.assertMcpConsentable(app, { accepts: artifacts?.manifest.accepts, mcp: artifacts?.manifest.mcp, mcpResolution: artifacts?.manifest.mcpResolution }, mcpIds);
-      const mcpConsents = this.buildMcpConsents(deploymentId, { accepts: artifacts?.manifest.accepts, mcp: artifacts?.manifest.mcp, mcpResolution: artifacts?.manifest.mcpResolution }, mcpIds, [], { at: now, by: installer, releaseId });
+      this.assertMcpConsentable(
+        app,
+        {
+          accepts: artifacts?.manifest.accepts,
+          mcp: artifacts?.manifest.mcp,
+          mcpResolution: artifacts?.manifest.mcpResolution,
+        },
+        mcpIds,
+      );
+      const mcpConsents = this.buildMcpConsents(
+        deploymentId,
+        {
+          accepts: artifacts?.manifest.accepts,
+          mcp: artifacts?.manifest.mcp,
+          mcpResolution: artifacts?.manifest.mcpResolution,
+        },
+        mcpIds,
+        [],
+        { at: now, by: installer, releaseId },
+      );
 
       // What this install actually holds: declared ∩ consented. Consent answers a
       // declaration, so it can never widen what the manifest asked for.
@@ -2542,7 +2792,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       await this.stageReleaseArtifacts(artifacts, deploymentId, release);
       await this.persistRelease(release);
       await this.persistDeployment(deployment);
-      for (const c of mcpConsents) await this.auditMcp({ action: 'grant.mcp-consent', ...(installer ? { by: installer } : {}), target: `${deploymentId}/${c.endpointId}`, outcome: 'ok' });
+      for (const c of mcpConsents)
+        await this.auditMcp({
+          action: 'grant.mcp-consent',
+          ...(installer ? { by: installer } : {}),
+          target: `${deploymentId}/${c.endpointId}`,
+          outcome: 'ok',
+        });
 
       // Atomically activate the first release.
       await this.promoteRelease(deploymentId, releaseId);
@@ -2552,7 +2808,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // `channel` (#428) so the CLI can print "Following channel: <c>" without a
       // further lookup — covers both an explicit --channel and one implied by a
       // pinned pre-release version.
-      return { deploymentId, releaseId, jobId, channel, ...(restoreWarnings.length ? { warnings: restoreWarnings } : {}) };
+      return {
+        deploymentId,
+        releaseId,
+        jobId,
+        channel,
+        ...(restoreWarnings.length ? { warnings: restoreWarnings } : {}),
+      };
     } catch (error) {
       this.logger.error('Failed to create deployment from draft', error as Error, {
         deploymentId,
@@ -2586,9 +2848,18 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     const guard = checkUpgradePath(fromVersion, toVersion, artifacts?.manifest.upgrade);
     if (!guard.ok) {
       this.logger.warn('Blocked unsafe promote (upgrade skip-guard)', {
-        deploymentId, fromVersion, toVersion, code: guard.code, suggestedVersion: guard.suggestedVersion,
+        deploymentId,
+        fromVersion,
+        toVersion,
+        code: guard.code,
+        suggestedVersion: guard.suggestedVersion,
       });
-      throw new ValidationError(guard.message, { code: guard.code, fromVersion, toVersion, suggestedVersion: guard.suggestedVersion });
+      throw new ValidationError(guard.message, {
+        code: guard.code,
+        fromVersion,
+        toVersion,
+        suggestedVersion: guard.suggestedVersion,
+      });
     }
 
     const { app, version, release } = await this.buildReleaseFromDraft(artifacts, request, deploymentId, releaseId);
@@ -2601,7 +2872,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     assertPlatformCompat(artifacts?.manifest.minHolaVersion, { appId: app, version });
     // A DNS name a platform container would resolve to this app: refused
     // before anything is staged, in both isolation modes.
-    await this.assertReleaseDnsNamesAllowed(deploymentId, { kind: 'artifacts', compose: artifacts?.composeOverride, manifest: artifacts?.manifest });
+    await this.assertReleaseDnsNamesAllowed(deploymentId, {
+      kind: 'artifacts',
+      compose: artifacts?.composeOverride,
+      manifest: artifacts?.manifest,
+    });
 
     // Grant delta (spec 012, US3, #531): what this upgrade carries, adds and
     // drops. An added grant must be answered — consented or declined — before
@@ -2666,7 +2941,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (wantsSnapshot) {
       const space = await this.checkDiskSpace();
       if (!space.ok) {
-        throw new ValidationError(`${space.message} The upgrade was not started; nothing changed.`, { code: 'INSUFFICIENT_DISK', path: space.path });
+        throw new ValidationError(`${space.message} The upgrade was not started; nothing changed.`, {
+          code: 'INSUFFICIENT_DISK',
+          path: space.path,
+        });
       }
     }
 
@@ -2737,7 +3015,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         // release (see `syncReleaseDisplayFields`).
         await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
 
-        return this.maybeStartJob(deploymentId, releaseId, request.options?.autoStart, revert, fromReleaseId ? { fromReleaseId, previousProfiles } : undefined);
+        return this.maybeStartJob(
+          deploymentId,
+          releaseId,
+          request.options?.autoStart,
+          revert,
+          fromReleaseId ? { fromReleaseId, previousProfiles } : undefined,
+        );
       });
     });
 
@@ -2765,7 +3049,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // as added (answered) or removed (dropped and recorded).
     const hadLegacyElevated = deployment.legacyElevated !== undefined;
     delete deployment.legacyElevated;
-    if (!delta.carried.length && !delta.added.length && !delta.removed.length && !(answers.mcpConsents?.length)) {
+    if (!delta.carried.length && !delta.added.length && !delta.removed.length && !answers.mcpConsents?.length) {
       const mark = deployment.grantHistory?.length ?? 0;
       if (hadLegacyElevated) {
         this.deployments.set(deploymentId, deployment);
@@ -2777,7 +3061,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       at: new Date().toISOString(),
       principal: answers.principal,
       releaseId,
-      allocateMcpTargetId: (endpointId, service, priorTargetId) => this.allocateMcpTarget(deploymentId, endpointId, service, priorTargetId),
+      allocateMcpTargetId: (endpointId, service, priorTargetId) =>
+        this.allocateMcpTarget(deploymentId, endpointId, service, priorTargetId),
     });
     // An endpoint a release dropped and did not ask for again keeps no id: it is retired for good.
     const ledger = this.mcpRuntime?.targetLedger;
@@ -2833,23 +3118,36 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * Refuses (400 `GRANT_NOT_DECLARED`) anything the release does not declare —
    * consent answers a declaration, it never creates one.
    */
-  async addGrants(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse> {
+  async addGrants(
+    deploymentId: string,
+    request: AddDeploymentGrantsRequest,
+    principal?: string,
+  ): Promise<DeploymentGrantChangeResponse> {
     await this.ensureLoaded();
     this.requireDeployment(deploymentId);
     return this.grantLocks.runExclusive(deploymentId, () => this.addGrantsLocked(deploymentId, request, principal));
   }
 
-  private async addGrantsLocked(deploymentId: string, request: AddDeploymentGrantsRequest, principal?: string): Promise<DeploymentGrantChangeResponse> {
+  private async addGrantsLocked(
+    deploymentId: string,
+    request: AddDeploymentGrantsRequest,
+    principal?: string,
+  ): Promise<DeploymentGrantChangeResponse> {
     const deployment = this.requireDeployment(deploymentId);
     const target = await this.readActiveDeclaration(deployment);
     const grants = [...new Set(request.grants ?? [])];
     const elevated = [...new Set(request.elevatedConsents ?? [])];
     const mcpIds = [...new Set(request.mcpConsents ?? [])];
     if (grants.length === 0 && elevated.length === 0 && mcpIds.length === 0) {
-      throw new ValidationError('Name at least one grant (grants), elevated permission (elevatedConsents) or MCP endpoint (mcpConsents) to grant.', { code: 'GRANT_NOT_DECLARED' });
+      throw new ValidationError(
+        'Name at least one grant (grants), elevated permission (elevatedConsents) or MCP endpoint (mcpConsents) to grant.',
+        { code: 'GRANT_NOT_DECLARED' },
+      );
     }
     if (!target) {
-      throw new ValidationError(`Deployment ${deploymentId} has no readable active release; nothing can be granted.`, { code: 'GRANT_NOT_DECLARED' });
+      throw new ValidationError(`Deployment ${deploymentId} has no readable active release; nothing can be granted.`, {
+        code: 'GRANT_NOT_DECLARED',
+      });
     }
     const declaredRefs = new Set(providerGrantsFor(target.provides).map((g) => g.ref));
     const declaredElevated = declaredElevatedGrants(target.security, target.ingressService);
@@ -2899,7 +3197,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       for (const r of records) history.push(entry('consented', r.id, [r.type]));
       // A consent supersedes the matching legacy record for this release.
       if (deployment.legacyElevated) {
-        const remaining = deployment.legacyElevated.grants.filter((g) => !newElevated.includes(elevatedGrantId(g.type, g.service)));
+        const remaining = deployment.legacyElevated.grants.filter(
+          (g) => !newElevated.includes(elevatedGrantId(g.type, g.service)),
+        );
         if (remaining.length) deployment.legacyElevated = { ...deployment.legacyElevated, grants: remaining };
         else delete deployment.legacyElevated;
       }
@@ -2911,7 +3211,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     const mcpAudit: import('./mcp/types').McpAuditInput[] = [];
     if (mcpIds.length) {
       const heldMcp = deployment.mcpConsents ?? [];
-      const fresh = this.buildMcpConsents(deploymentId, target, mcpIds, heldMcp, { at, by: principal, releaseId: releaseId ?? '' });
+      const fresh = this.buildMcpConsents(deploymentId, target, mcpIds, heldMcp, {
+        at,
+        by: principal,
+        releaseId: releaseId ?? '',
+      });
       const next = [...heldMcp];
       for (const c of fresh) {
         const i = next.findIndex((h) => h.endpointId === c.endpointId);
@@ -2919,7 +3223,12 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         if (i >= 0) next[i] = c;
         else next.push(c);
         history.push(entry('consented', mcpGrantId(c.endpointId), [c.snapshot.authMode]));
-        mcpAudit.push({ action: 'grant.mcp-consent', ...(principal ? { by: principal } : {}), target: `${deploymentId}/${c.endpointId}`, outcome: 'ok' });
+        mcpAudit.push({
+          action: 'grant.mcp-consent',
+          ...(principal ? { by: principal } : {}),
+          target: `${deploymentId}/${c.endpointId}`,
+          outcome: 'ok',
+        });
         mcpChanged = true;
       }
       if (mcpChanged || !deployment.mcpEnabled) {
@@ -2972,7 +3281,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     return this.revokeGrant(deploymentId, MCP_ALL_GRANTS, principal);
   }
 
-  private async revokeGrantLocked(deploymentId: string, grantId: string, principal?: string): Promise<DeploymentGrantChangeResponse> {
+  private async revokeGrantLocked(
+    deploymentId: string,
+    grantId: string,
+    principal?: string,
+  ): Promise<DeploymentGrantChangeResponse> {
     const deployment = this.requireDeployment(deploymentId);
     const at = new Date().toISOString();
     const releaseId = deployment.currentReleaseId;
@@ -2992,7 +3305,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // Disable MCP aggregation: one `mcp:*` entry, then one `revoked` per consent.
       if (deployment.mcpEnabled) {
         entry = record();
-        for (const c of deployment.mcpConsents ?? []) extraEntries.push({ ...record([c.snapshot.authMode]), grant: mcpGrantId(c.endpointId) });
+        for (const c of deployment.mcpConsents ?? [])
+          extraEntries.push({ ...record([c.snapshot.authMode]), grant: mcpGrantId(c.endpointId) });
         delete deployment.mcpEnabled;
         delete deployment.mcpConsents;
         mcpOnly = true;
@@ -3048,8 +3362,20 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     }
     deployment.grantHistory = [...(deployment.grantHistory ?? []), entry, ...extraEntries];
     const committed = await (mcpOnly ? this.commitMcpGrantChange(deployment) : this.commitGrantChange(deployment));
-    if (grantId === MCP_ALL_GRANTS) await this.auditMcp({ action: 'grant.mcp-disable', ...(principal ? { by: principal } : {}), target: deploymentId, outcome: 'ok' });
-    else if (grantId.startsWith('mcp:')) await this.auditMcp({ action: 'grant.mcp-revoke', ...(principal ? { by: principal } : {}), target: `${deploymentId}/${grantId.slice('mcp:'.length)}`, outcome: 'ok' });
+    if (grantId === MCP_ALL_GRANTS)
+      await this.auditMcp({
+        action: 'grant.mcp-disable',
+        ...(principal ? { by: principal } : {}),
+        target: deploymentId,
+        outcome: 'ok',
+      });
+    else if (grantId.startsWith('mcp:'))
+      await this.auditMcp({
+        action: 'grant.mcp-revoke',
+        ...(principal ? { by: principal } : {}),
+        target: `${deploymentId}/${grantId.slice('mcp:'.length)}`,
+        outcome: 'ok',
+      });
     return committed;
   }
 
@@ -3166,9 +3492,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * copy installed second), which mislabels the pair when the channel copy went
    * in first. The siblings are live, so both copies read correctly either way.
    */
-  protected deploymentSiblings(
-    deployment: EnhancedDeploymentDetail,
-  ): GetDeploymentResponse['siblings'] {
+  protected deploymentSiblings(deployment: EnhancedDeploymentDetail): GetDeploymentResponse['siblings'] {
     void deployment;
     return undefined;
   }
@@ -3180,9 +3504,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * overrides it. Kept as a seam (rather than reading the manifest inline) so the
    * rollup below is one implementation both services share.
    */
-  protected async readDeploymentContracts(
-    deployment: EnhancedDeploymentDetail,
-  ): Promise<DeploymentContracts> {
+  protected async readDeploymentContracts(deployment: EnhancedDeploymentDetail): Promise<DeploymentContracts> {
     void deployment;
     return {};
   }
@@ -3231,9 +3553,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * the mock/in-memory service has no catalog). RealDeploymentService overrides
    * it to pull the target bundle's `upgrade` metadata.
    */
-  protected async buildUpdateCheck(
-    detail: GetDeploymentResponse,
-  ): Promise<GetDeploymentUpdateCheckResponse> {
+  protected async buildUpdateCheck(detail: GetDeploymentResponse): Promise<GetDeploymentUpdateCheckResponse> {
     return {
       installedVersion: detail.version,
       latestVersion: detail.latestVersion,
@@ -3307,12 +3627,17 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   /** Base: no restore broker exists (mock/in-memory). Real overrides. */
-  async publishRestoreIndex(callerDeploymentId: string, entries: RestoreIndexEntry[]): Promise<{ ok: true; count: number }> {
+  async publishRestoreIndex(
+    callerDeploymentId: string,
+    entries: RestoreIndexEntry[],
+  ): Promise<{ ok: true; count: number }> {
     void callerDeploymentId;
     return { ok: true, count: entries.length };
   }
 
-  async pollRestoreRequests(callerDeploymentId: string): Promise<{ requests: RestoreRequestForProvider[]; reindex: boolean }> {
+  async pollRestoreRequests(
+    callerDeploymentId: string,
+  ): Promise<{ requests: RestoreRequestForProvider[]; reindex: boolean }> {
     void callerDeploymentId;
     return { requests: [], reindex: false };
   }
@@ -3340,7 +3665,17 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * in-memory/mock service has no catalog); RealDeploymentService overrides it.
    */
   protected async enrichUpdateInfo(
-    items: Array<{ id?: string; app: string; version?: string; latestVersion?: string; updateAvailable?: boolean; channel?: string; latestVersionChannel?: string; versionChannel?: string; multiInstance?: boolean }>,
+    items: Array<{
+      id?: string;
+      app: string;
+      version?: string;
+      latestVersion?: string;
+      updateAvailable?: boolean;
+      channel?: string;
+      latestVersionChannel?: string;
+      versionChannel?: string;
+      multiInstance?: boolean;
+    }>,
   ): Promise<void> {
     void items;
   }
@@ -3373,7 +3708,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         (d) => d.id !== deploymentId && d.app === deployment.app && (d.channel ?? STABLE_CHANNEL) === request.channel,
       );
       if (already) {
-        warnings = [`Another single-instance copy of '${deployment.app}' already follows channel '${request.channel}'.`];
+        warnings = [
+          `Another single-instance copy of '${deployment.app}' already follows channel '${request.channel}'.`,
+        ];
       }
       deployment.channel = request.channel;
     }
@@ -3451,10 +3788,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         // companion still runs, so it precedes the stop that just failed. The
         // refusal must say so — the deployment is kept, but its tailnet identity
         // is not, and status alone would not explain why.
-        const tsNote = tsSetting && tsSignedOut
-          ? ` Its private Tailscale ingress device '${tsSetting.nodeName}' was already signed out before the stop ` +
-            `failed; if you keep this app, supply a new credential (hola tailscale login) to restore private access.`
-          : '';
+        const tsNote =
+          tsSetting && tsSignedOut
+            ? ` Its private Tailscale ingress device '${tsSetting.nodeName}' was already signed out before the stop ` +
+              `failed; if you keep this app, supply a new credential (hola tailscale login) to restore private access.`
+            : '';
         this.tsInvalidate(deploymentId);
         throw new ConflictError(
           `Refusing to uninstall '${deployment.name}': its containers could not be stopped, and removing its data ` +
@@ -3519,7 +3857,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (warnings.length) return { warnings };
   }
 
-  async executeAction(deploymentId: string, request: PostDeploymentActionRequest): Promise<PostDeploymentActionResponse> {
+  async executeAction(
+    deploymentId: string,
+    request: PostDeploymentActionRequest,
+  ): Promise<PostDeploymentActionResponse> {
     await this.ensureLoaded();
     const deployment = this.requireDeployment(deploymentId);
 
@@ -3583,7 +3924,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       const dropped = deployment.mcpConsents.filter((c) => !kept.includes(c));
       deployment.grantHistory = [
         ...(deployment.grantHistory ?? []),
-        ...dropped.map((c): GrantHistoryEntry => ({ at, action: 'dropped', grant: mcpGrantId(c.endpointId), kinds: [c.snapshot.authMode], releaseId: targetReleaseId })),
+        ...dropped.map((c): GrantHistoryEntry => ({
+          at,
+          action: 'dropped',
+          grant: mcpGrantId(c.endpointId),
+          kinds: [c.snapshot.authMode],
+          releaseId: targetReleaseId,
+        })),
       ];
       if (kept.length) deployment.mcpConsents = kept;
       else delete deployment.mcpConsents;
@@ -3732,7 +4079,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
 
   async getDeploymentHistory(
     deploymentId: string,
-    options?: { page?: number; limit?: number }
+    options?: { page?: number; limit?: number },
   ): Promise<GetDeploymentHistoryResponse> {
     await this.ensureLoaded();
     this.logger.info('Getting deployment history', { deploymentId, options });
@@ -3744,7 +4091,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   async getReleases(deploymentId: string): Promise<Release[]> {
     await this.ensureLoaded();
     return Array.from(this.releases.values())
-      .filter(r => r.deploymentId === deploymentId)
+      .filter((r) => r.deploymentId === deploymentId)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
@@ -3769,10 +4116,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   /** No-op container stream for the base store; RealDeploymentService overrides. */
-  async streamDeploymentLogs(
-    deploymentId: string,
-    callback: (entry: LogEntry) => void
-  ): Promise<{ stop: () => void }> {
+  async streamDeploymentLogs(deploymentId: string, callback: (entry: LogEntry) => void): Promise<{ stop: () => void }> {
     void deploymentId;
     void callback;
     return { stop: () => {} };
@@ -3844,12 +4188,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (mcp && mcpRuntime) mcp.setGatewaySource(() => mcpRuntime.status().gateway);
     if (mcp && mcpRuntime) mcp.setOperatorSource(() => mcpRuntime.providerSwitch);
     this.tailscale = tailscaleIngress ?? new RealTailscaleIngressService(dockerService);
-    this.platformAttachments = new PlatformAttachmentReconciler(dockerService, platformContainers(), (id, observation) => {
-      if (observation) this.mcpService?.observe(id, observation);
-      else this.mcpService?.forget(id);
-    });
+    this.platformAttachments = new PlatformAttachmentReconciler(
+      dockerService,
+      platformContainers(),
+      (id, observation) => {
+        if (observation) this.mcpService?.observe(id, observation);
+        else this.mcpService?.forget(id);
+      },
+    );
     // Perform real Compose lifecycle work when a deployment job runs.
-    this.jobService.setExecutor(ctx => this.runLifecycleJob(ctx));
+    this.jobService.setExecutor((ctx) => this.runLifecycleJob(ctx));
     this.brokerState = new BackupBrokerStateStore(storageService);
     this.restoreBroker = new RestoreBrokerStateStore(storageService);
     this.restoreIndex = new RestoreIndexStore(storageService);
@@ -3964,9 +4312,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /** The consents that stand (see `consentedMcpServices`), whole. */
-  private async admittedMcpConsents(deployment: EnhancedDeploymentDetail): Promise<import('@hola/shared').McpEndpointConsent[]> {
+  private async admittedMcpConsents(
+    deployment: EnhancedDeploymentDetail,
+  ): Promise<import('@hola/shared').McpEndpointConsent[]> {
     if (this.isolation.mode !== 'enforce' || !deployment.mcpEnabled || !deployment.mcpConsents?.length) return [];
-    const provider = this.mcpService ? mcpProviderIsOn(this.mcpService.providerStatus().state) : resolveMcpProvider().enabled;
+    const provider = this.mcpService
+      ? mcpProviderIsOn(this.mcpService.providerStatus().state)
+      : resolveMcpProvider().enabled;
     if (!provider) return [];
     const manifest = await this.readActiveManifest(deployment).catch(() => undefined);
     if (!manifest) return [];
@@ -3978,11 +4330,32 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
+   * The ledger's deployments with positive evidence of deletion (#746): not loaded, and the deployments
+   * directory was listed without an entry for them. An unreadable listing is no evidence, and a deployment
+   * whose record failed to load still has its directory, so neither retires an id. The delete path retires
+   * a deployment's ids itself; this covers a delete that ran while the ledger was unavailable.
+   */
+  private async deletedLedgerDeployments(ledger: import('./mcp/target-ledger').McpTargetLedger): Promise<Set<string>> {
+    const absent = [...ledger.heldDeploymentIds()].filter((id) => !this.deployments.has(id));
+    if (absent.length === 0) return new Set();
+    let listed: string[];
+    try {
+      listed = await this.storageService.listDir('deployments');
+    } catch {
+      return new Set();
+    }
+    const present = new Set(listed);
+    return new Set(absent.filter((id) => !present.has(id) && !this.deployments.has(id)));
+  }
+
+  /**
    * What the gateway should serve (spec 002, slice 03, D03-1). Every address is read fresh from the
    * deployment's own network (FR-059); a refusal (FR-060) or an unreadable credential keeps a target
    * out of the render. The bearer value is handed to the credential writer and never kept.
    */
-  async mcpDesiredTargets(options: import('./mcp/desired').McpDesiredOptions = {}): Promise<import('./mcp/desired').McpDesiredTargets> {
+  async mcpDesiredTargets(
+    options: import('./mcp/desired').McpDesiredOptions = {},
+  ): Promise<import('./mcp/desired').McpDesiredTargets> {
     // The MCP runtime can start before anything asked for the deployments (server start-up runs both in
     // the background). An unloaded map would read as "no deployment exists": the ledger sync below would
     // retire every issued id for good, and the gateway would be handed an empty target set.
@@ -3996,22 +4369,38 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     };
     const ledger = this.mcpRuntime?.targetLedger;
     if (ledger?.available) {
-      const all = this.ledgerConsents();
-      ledger.seed(all);
-      ledger.sync(all, new Set(out.deploymentIds));
+      const deleted = await this.deletedLedgerDeployments(ledger);
+      // No await between reading the deployments and the consents and reconciling: a consent minted
+      // meanwhile must not be read as unbacked.
+      if (ledger.available) {
+        const all = this.ledgerConsents();
+        ledger.seed(all);
+        ledger.sync(all, new Set(this.deployments.keys()), deleted);
+      }
     }
     const credentials = this.mcpRuntime?.credentials;
     for (const deployment of this.deployments.values()) {
       const id = deployment.id;
       const consents = await this.admittedMcpConsents(deployment);
       if (consents.length === 0) continue;
-      const row = (c: { targetId: string; endpointId: string }, state: import('@hola/shared').McpTargetStatus['state'], reason?: import('@hola/shared').McpTargetStatus['reason']) =>
-        out.statuses.push({ targetId: c.targetId, deploymentId: id, endpointId: c.endpointId, state, ...(reason ? { reason } : {}) });
+      const row = (
+        c: { targetId: string; endpointId: string },
+        state: import('@hola/shared').McpTargetStatus['state'],
+        reason?: import('@hola/shared').McpTargetStatus['reason'],
+      ) =>
+        out.statuses.push({
+          targetId: c.targetId,
+          deploymentId: id,
+          endpointId: c.endpointId,
+          state,
+          ...(reason ? { reason } : {}),
+        });
       if (options.excluded?.has(id)) {
         for (const c of consents) row(c, 'withdrawn', 'excluded');
         continue;
       }
-      const compose = deployment.status === 'stopped' ? undefined : await this.readRuntimeCompose(id).catch(() => undefined);
+      const compose =
+        deployment.status === 'stopped' ? undefined : await this.readRuntimeCompose(id).catch(() => undefined);
       if (!compose) {
         for (const c of consents) row(c, 'pending', 'not-running');
         continue;
@@ -4023,7 +4412,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       try {
         members = await this.dockerService.networkEndpoints(network);
         refused = await this.platformAttachments.refusalFor(
-          { deploymentId: id, projectName, network, attachments: [], foreignRoutingNames: [...this.deployments.keys()].filter((o) => o !== id) },
+          {
+            deploymentId: id,
+            projectName,
+            network,
+            attachments: [],
+            foreignRoutingNames: [...this.deployments.keys()].filter((o) => o !== id),
+          },
           members,
         );
       } catch {
@@ -4036,7 +4431,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
       let appEnv: Record<string, string> | undefined;
       for (const c of consents) {
-        const at = mcpAddressFromMembers(members, { project: projectName, deploymentId: id, service: c.snapshot.service });
+        const at = mcpAddressFromMembers(members, {
+          project: projectName,
+          deploymentId: id,
+          service: c.snapshot.service,
+        });
         if (!at.ok) {
           row(c, at.reason === 'not-running' ? 'pending' : 'degraded', at.reason);
           continue;
@@ -4045,13 +4444,23 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           appEnv ??= await this.readActiveAppEnv(deployment).catch(() => ({}) as Record<string, string>);
           const value = c.snapshot.secretEnv ? appEnv[c.snapshot.secretEnv] : undefined;
           if (value) secrets.push(value);
-          const verdict = credentials ? await credentials.prepare(c.targetId, value) : ({ ok: false, reason: 'credential-unavailable' } as const);
+          const verdict = credentials
+            ? await credentials.prepare(c.targetId, value)
+            : ({ ok: false, reason: 'credential-unavailable' } as const);
           if (!verdict.ok) {
             row(c, 'degraded', 'credential-unavailable');
             continue;
           }
         }
-        out.targets.push({ targetId: c.targetId, ip: at.ip, port: c.snapshot.port, path: c.snapshot.path, auth: c.snapshot.authMode, deploymentId: id, endpointId: c.endpointId });
+        out.targets.push({
+          targetId: c.targetId,
+          ip: at.ip,
+          port: c.snapshot.port,
+          path: c.snapshot.path,
+          auth: c.snapshot.authMode,
+          deploymentId: id,
+          endpointId: c.endpointId,
+        });
         row(c, 'active');
       }
     }
@@ -4128,7 +4537,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // A stopped app has no network: its consented endpoints are not running.
         const stopped = this.deployments.get(deploymentId);
         if (stopped?.status === 'stopped' && stopped.mcpConsents?.length) {
-          this.mcpService?.observe(deploymentId, { services: Object.fromEntries(stopped.mcpConsents.map((c) => [c.snapshot.service, 'not-running' as const])) });
+          this.mcpService?.observe(deploymentId, {
+            services: Object.fromEntries(stopped.mcpConsents.map((c) => [c.snapshot.service, 'not-running' as const])),
+          });
         } else this.mcpService?.forget(deploymentId);
         this.mcpRuntime?.gateway?.requestApply('attachment');
         return;
@@ -4138,7 +4549,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // Only the deployment's own lifecycle job (it passes `jobLog`), or a pass while no job holds the
       // deployment, may lift a withdrawal: a background pass landing while a job has withdrawn the app and
       // is taking it down (a data-restoring rollback, an upgrade) would otherwise serve it again (FR-013).
-      if (jobLog !== undefined || !this.jobService.isDeploymentBusy(deploymentId)) this.mcpRuntime?.gateway?.include(deploymentId);
+      if (jobLog !== undefined || !this.jobService.isDeploymentBusy(deploymentId))
+        this.mcpRuntime?.gateway?.include(deploymentId);
       this.mcpRuntime?.gateway?.requestApply('attachment');
       if (r.refused) {
         const message = `Refused to attach platform services to ${target.network}: ${r.refused}. The app is not routed until this is resolved.`;
@@ -4150,7 +4562,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await jobLog?.('warn', e).catch(() => undefined);
       }
     } catch (error) {
-      this.logger.warn('Could not reconcile platform attachments', { deploymentId, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Could not reconcile platform attachments', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -4170,9 +4585,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const networks = new Set([projectNetworkName(deploymentId, 'default')]);
       if (compose) networks.add(defaultNetworkName(compose, this.projectName(deploymentId)));
       const errors = await this.platformAttachments.detachAll([...networks]);
-      for (const e of errors) this.logger.warn('Could not detach a platform service before compose down', { deploymentId, error: e });
+      for (const e of errors)
+        this.logger.warn('Could not detach a platform service before compose down', { deploymentId, error: e });
     } catch (error) {
-      this.logger.warn('Could not detach platform services', { deploymentId, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Could not detach platform services', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -4191,7 +4610,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         }),
       ]);
     } catch (error) {
-      this.logger.warn('The MCP gateway could not confirm a withdrawal', { deploymentId, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('The MCP gateway could not confirm a withdrawal', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -4208,9 +4630,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const rt = this.mcpRuntime;
     if (!rt) return;
     try {
-      const providerOn = this.isolation.mode === 'enforce' && (this.mcpService ? mcpProviderIsOn(this.mcpService.providerStatus().state) : resolveMcpProvider().enabled);
+      const providerOn =
+        this.isolation.mode === 'enforce' &&
+        (this.mcpService ? mcpProviderIsOn(this.mcpService.providerStatus().state) : resolveMcpProvider().enabled);
       const gatewayName = resolveMcpGatewayContainer();
-      const present = async (name: string) => (await this.dockerService.containerNetworks(name).catch(() => null)) !== null;
+      const present = async (name: string) =>
+        (await this.dockerService.containerNetworks(name).catch(() => null)) !== null;
       const decision = mcpRouteDecision(process.env, {
         providerEnabled: providerOn,
         gatewayContainer: providerOn ? await present(gatewayName) : false,
@@ -4223,13 +4648,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       if (key !== this.lastMcpRoute) {
         await this.routingService.emitMcpRoute?.(decision.state === 'emitted' ? decision.route : undefined);
         this.lastMcpRoute = key;
-        if (decision.state === 'withheld' && providerOn) this.logger.warn('The MCP route is withheld', { reason: decision.reason });
+        if (decision.state === 'withheld' && providerOn)
+          this.logger.warn('The MCP route is withheld', { reason: decision.reason });
       }
       (rt.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void }).setRoute?.(
         decision.state === 'emitted' ? { state: 'emitted' } : { state: 'withheld', reason: decision.reason },
       );
     } catch (error) {
-      this.logger.warn('Could not reconcile the MCP route', { error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Could not reconcile the MCP route', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -4263,7 +4691,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await pass;
     };
     return run().catch((error) => {
-      this.logger.warn('Platform attachment reconcile failed', { error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Platform attachment reconcile failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     });
   }
 
@@ -4320,16 +4750,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * deployment (never throws/fabricates); docker errors are absorbed by the
    * docker service.
    */
-  override async getDeploymentLogs(
-    deploymentId: string,
-    options?: { tail?: number }
-  ): Promise<GetLogsResponse> {
+  override async getDeploymentLogs(deploymentId: string, options?: { tail?: number }): Promise<GetLogsResponse> {
     await this.ensureLoaded();
     if (!this.deployments.has(deploymentId)) return { items: [] };
     const { entries } = await this.dockerService.composeLogs(
       this.runtimeDir(deploymentId),
       this.projectName(deploymentId),
-      options
+      options,
     );
     if (entries.length > 0) return { items: entries, containers: 'present' };
 
@@ -4359,14 +4786,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /** Live stream of the deployment's compose-project container stdout. */
   override async streamDeploymentLogs(
     deploymentId: string,
-    callback: (entry: LogEntry) => void
+    callback: (entry: LogEntry) => void,
   ): Promise<{ stop: () => void }> {
     await this.ensureLoaded();
     if (!this.deployments.has(deploymentId)) return { stop: () => {} };
     return this.dockerService.streamComposeLogs(
       this.runtimeDir(deploymentId),
       this.projectName(deploymentId),
-      callback
+      callback,
     );
   }
 
@@ -4441,12 +4868,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   ): Promise<void> {
     if (!(err instanceof ElevatedGrantMissingError)) return;
     if (!stop) {
-      await logBoth('error', `${err.message} The upgrade did not start; the running release's containers were not touched.`);
+      await logBoth(
+        'error',
+        `${err.message} The upgrade did not start; the running release's containers were not touched.`,
+      );
       return;
     }
     await logBoth('error', `${err.message} Stopping the app's containers so nothing runs with an ungranted privilege.`);
     await this.detachPlatformAttachments(deployment.id);
-    await this.dockerService.composeDown(this.runtimeDir(deployment.id), projectName, await this.composeProfiles(deployment.id));
+    await this.dockerService.composeDown(
+      this.runtimeDir(deployment.id),
+      projectName,
+      await this.composeProfiles(deployment.id),
+    );
   }
 
   /** Write the active release's compose file into the deployment runtime dir. */
@@ -4468,7 +4902,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // The routing rule gives us the install-specific values apps reference as
     // tokens (public host, base domain) plus the network alias. generateRule is
     // pure, so compute it once up front and reuse it below.
-    const rule = this.routingService.generateRule({ deploymentId: deployment.id, appName: deployment.app, subdomain: deployment.subdomain });
+    const rule = this.routingService.generateRule({
+      deploymentId: deployment.id,
+      appName: deployment.app,
+      subdomain: deployment.subdomain,
+    });
 
     // The compose service Traefik routes to and that receives injected auth env.
     // Prefer the manifest-declared ingress service (multi-service apps whose web
@@ -4542,11 +4980,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // services must also be able to resolve `hola-server` (#509).
       // Under `enforce` (spec 012) the API is attached to the app's default
       // network instead, so the same services must be on that network.
-      content = this.isolation.mode === 'enforce'
-        ? ensureServicesOnDefault(content, { skipServices: [CONTAINER_LOGS_PROXY_SERVICE] })
-        : attachContractServicesToHolaNetwork(content, {
-            skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
-          });
+      content =
+        this.isolation.mode === 'enforce'
+          ? ensureServicesOnDefault(content, { skipServices: [CONTAINER_LOGS_PROXY_SERVICE] })
+          : attachContractServicesToHolaNetwork(content, {
+              skipServices: [CONTAINER_LOGS_PROXY_SERVICE],
+            });
     }
 
     // Names this deployment now answers to on `hola` against everyone else's
@@ -4557,7 +4996,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Under `enforce` (spec 012) the app is not on `hola` at all, so only those
     // two kinds still matter: the platform containers attached to its own
     // network resolve them there.
-    await this.warnHolaNameCollisions(deployment, raw, ingressService, Object.keys(contractEnv).length > 0, jobLog, this.isolation.mode === 'enforce');
+    await this.warnHolaNameCollisions(
+      deployment,
+      raw,
+      ingressService,
+      Object.keys(contractEnv).length > 0,
+      jobLog,
+      this.isolation.mode === 'enforce',
+    );
 
     // Resolve the per-app data root: apps declare persistent storage under the
     // `${HOLA_APP_DATA}` token (enforced by the compose validator), which we
@@ -4718,11 +5164,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const socketPath = process.env.HOLA_DOCKER_SOCKET?.trim() || '/var/run/docker.sock';
       platformMounts.push(socketPath);
       content = injectContainerLogsSource(content, {
-        image: process.env.HOLA_SERVER_IMAGE?.trim() || `ghcr.io/try-hola/server:${process.env.HOLA_VERSION?.trim() || 'latest'}`,
+        image:
+          process.env.HOLA_SERVER_IMAGE?.trim() ||
+          `ghcr.io/try-hola/server:${process.env.HOLA_VERSION?.trim() || 'latest'}`,
         socketPath,
         labels,
         logging: composeDefaultsConfig.logMaxSize
-          ? { driver: 'json-file', options: { 'max-size': composeDefaultsConfig.logMaxSize, 'max-file': composeDefaultsConfig.logMaxFile } }
+          ? {
+              driver: 'json-file',
+              options: { 'max-size': composeDefaultsConfig.logMaxSize, 'max-file': composeDefaultsConfig.logMaxFile },
+            }
           : undefined,
       });
     }
@@ -4752,7 +5203,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           nodeName: ts.nodeName,
           labels,
           logging: composeDefaultsConfig.logMaxSize
-            ? { driver: 'json-file', options: { 'max-size': composeDefaultsConfig.logMaxSize, 'max-file': composeDefaultsConfig.logMaxFile } }
+            ? {
+                driver: 'json-file',
+                options: { 'max-size': composeDefaultsConfig.logMaxSize, 'max-file': composeDefaultsConfig.logMaxFile },
+              }
             : undefined,
         });
       } catch (error) {
@@ -4782,7 +5236,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     await this.storageService.writeFile(
       `deployments/${deployment.id}/runtime/docker-compose.yml`,
       content,
-      hasSecret ? 0o600 : undefined
+      hasSecret ? 0o600 : undefined,
     );
 
     // Materialize interpolation variables into a sibling `.env` so Compose can
@@ -4803,7 +5257,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // additionally text-substituted in the compose/env above.) The `.env` is
     // interpolation-only — Compose won't inject it into a container that doesn't
     // reference it — so this doesn't leak the operator's email into every app.
-    const interp: Record<string, string> = { HOLA_USER_EMAIL: userEmail, HOLA_USER_USERNAME: userUsername, ...appEnv, ...injectedEnv, ...contractEnv };
+    const interp: Record<string, string> = {
+      HOLA_USER_EMAIL: userEmail,
+      HOLA_USER_USERNAME: userUsername,
+      ...appEnv,
+      ...injectedEnv,
+      ...contractEnv,
+    };
     const interpKeys = Object.keys(interp);
     if (interpKeys.length > 0) {
       // Also resolve `${HOLA_USER_EMAIL}` inside env VALUES, so an app can set it as a
@@ -4814,19 +5274,23 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // keep `${HOLA_APP_HOST}` literal on purpose (spec 015: the host is only known
       // now), and a promote's carried-forward value may still carry either token;
       // this is the last chance to resolve it before it leaks into the container's env.
-      const dotenv = interpKeys
-        // #506: drop a key whose value is only a Compose interpolation of
-        // itself — see `isSelfReferentialInterpolation`. Writing it would hand
-        // the container the literal `${KEY:-default}` instead of `default`.
-        .filter(k => !isSelfReferentialInterpolation(k, interp[k]))
-        .map(k => `${k}=${dotenvValue(
-          interp[k]
-            .replaceAll(USER_EMAIL_TOKEN, userEmail)
-            .replaceAll(USER_USERNAME_TOKEN, userUsername)
-            .replaceAll(APP_HOST_TOKEN, rule.host)
-            .replaceAll(BASE_DOMAIN_TOKEN, rule.domain)
-        )}`)
-        .join('\n') + '\n';
+      const dotenv =
+        interpKeys
+          // #506: drop a key whose value is only a Compose interpolation of
+          // itself — see `isSelfReferentialInterpolation`. Writing it would hand
+          // the container the literal `${KEY:-default}` instead of `default`.
+          .filter((k) => !isSelfReferentialInterpolation(k, interp[k]))
+          .map(
+            (k) =>
+              `${k}=${dotenvValue(
+                interp[k]
+                  .replaceAll(USER_EMAIL_TOKEN, userEmail)
+                  .replaceAll(USER_USERNAME_TOKEN, userUsername)
+                  .replaceAll(APP_HOST_TOKEN, rule.host)
+                  .replaceAll(BASE_DOMAIN_TOKEN, rule.domain),
+              )}`,
+          )
+          .join('\n') + '\n';
       await this.storageService.writeFile(`deployments/${deployment.id}/runtime/.env`, dotenv, 0o600);
     }
 
@@ -4865,7 +5329,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   ): Promise<void> {
     const runtimeDir = this.runtimeDir(deployment.id);
     const projectName = this.projectName(deployment.id);
-    const resolved = await this.dockerService.composeConfig(runtimeDir, projectName, await this.composeProfiles(deployment.id));
+    const resolved = await this.dockerService.composeConfig(
+      runtimeDir,
+      projectName,
+      await this.composeProfiles(deployment.id),
+    );
     if (!resolved.success) {
       throw new ServiceError(
         `Could not resolve the Compose configuration for ${deployment.id}: ${resolved.output}. ` +
@@ -4907,7 +5375,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * absence of a problem. Corruption must stop the operation, not quietly change
    * what it does.
    */
-  private async readReleaseManifest(deploymentId: string, releaseId: string | undefined): Promise<FinalizedManifest | undefined> {
+  private async readReleaseManifest(
+    deploymentId: string,
+    releaseId: string | undefined,
+  ): Promise<FinalizedManifest | undefined> {
     if (!releaseId) return undefined;
     const manifestPath = `deployments/${deploymentId}/releases/${releaseId}/manifest.json`;
     if (!(await this.storageService.fileExists(manifestPath))) return undefined;
@@ -4915,7 +5386,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       return JSON.parse(await this.storageService.readFileAsString(manifestPath)) as FinalizedManifest;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      this.logger.error('Release manifest is unreadable or corrupt', error as Error, { deploymentId, releaseId, manifestPath });
+      this.logger.error('Release manifest is unreadable or corrupt', error as Error, {
+        deploymentId,
+        releaseId,
+        manifestPath,
+      });
       throw new ServiceError(
         `Release manifest for ${deploymentId} (release ${releaseId}) is unreadable or corrupt: ${detail}. ` +
           `Refusing to operate on this deployment with unknown auth/config — roll back to a good release or repair the file.`,
@@ -4935,7 +5410,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * these facts only label the record and inform the rollback boundary check,
    * and the deploy job, which does act on the manifest, still refuses it.
    */
-  protected override async readReleaseFacts(deploymentId: string, releaseId: string): Promise<ReleaseFacts | undefined> {
+  protected override async readReleaseFacts(
+    deploymentId: string,
+    releaseId: string,
+  ): Promise<ReleaseFacts | undefined> {
     let manifest: FinalizedManifest | undefined;
     try {
       manifest = await this.readReleaseManifest(deploymentId, releaseId);
@@ -4988,9 +5466,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * A record with no consented refs is left alone: the intersection is empty
    * either way, so there is nothing to freeze and no write worth making.
    */
-  private async readRecordedGrantPrivileges(
-    deployment: EnhancedDeploymentDetail,
-  ): Promise<ProviderGrantKind[]> {
+  private async readRecordedGrantPrivileges(deployment: EnhancedDeploymentDetail): Promise<ProviderGrantKind[]> {
     if (deployment.grantedPrivileges) return deployment.grantedPrivileges;
     if (!deployment.grantedContracts?.length) return [];
 
@@ -5020,9 +5496,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * backup tool have no data mount?" and the signal that someone changed a
    * shipped contract's `providerGrant`.
    */
-  private async readActiveGrantKinds(
-    deployment: EnhancedDeploymentDetail,
-  ): Promise<ProviderGrantKind[]> {
+  private async readActiveGrantKinds(deployment: EnhancedDeploymentDetail): Promise<ProviderGrantKind[]> {
     const granted = await this.readActiveGrantedContracts(deployment);
     const recorded = await this.readRecordedGrantPrivileges(deployment);
     const { kinds, widened } = resolveGrantKinds(granted, recorded, this.contractTable);
@@ -5072,15 +5546,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * decay is nonetheless right — an inert stamp is recoverable, a permanent one
    * is not.
    */
-  private async activeLegacyPrivileges(
-    deployment: EnhancedDeploymentDetail,
-  ): Promise<ProviderGrantKind[]> {
+  private async activeLegacyPrivileges(deployment: EnhancedDeploymentDetail): Promise<ProviderGrantKind[]> {
     const stamped = deployment.legacyGrantedPrivileges;
     if (!stamped?.length) return [];
     const consumes = await this.readActiveConsumes(deployment);
-    return stamped.filter(
-      (kind) => kind === 'apps-data' && consumes.includes(APPS_DATA_CAPABILITY),
-    );
+    return stamped.filter((kind) => kind === 'apps-data' && consumes.includes(APPS_DATA_CAPABILITY));
   }
 
   /**
@@ -5122,9 +5592,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * the operator something is wrong is just a broken dashboard. The failure is
    * logged, and the acting paths still fail loudly.
    */
-  protected override async readDeploymentContracts(
-    deployment: EnhancedDeploymentDetail,
-  ): Promise<DeploymentContracts> {
+  protected override async readDeploymentContracts(deployment: EnhancedDeploymentDetail): Promise<DeploymentContracts> {
     let manifest: FinalizedManifest | undefined;
     try {
       manifest = await this.readActiveManifest(deployment);
@@ -5229,7 +5697,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     };
   }
 
-  protected override async readActiveDeclaration(deployment: EnhancedDeploymentDetail): Promise<TargetDeclaration | undefined> {
+  protected override async readActiveDeclaration(
+    deployment: EnhancedDeploymentDetail,
+  ): Promise<TargetDeclaration | undefined> {
     const manifest = await this.readActiveManifest(deployment);
     if (!manifest) return undefined;
     return {
@@ -5298,7 +5768,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         if (!raw || typeof raw !== 'object') continue;
         const svc = raw as { image?: unknown; profiles?: unknown };
         if (typeof svc.image !== 'string' || !isDatabaseImage(svc.image)) continue;
-        const declaredProfiles = Array.isArray(svc.profiles) ? svc.profiles.filter((p): p is string => typeof p === 'string') : [];
+        const declaredProfiles = Array.isArray(svc.profiles)
+          ? svc.profiles.filter((p): p is string => typeof p === 'string')
+          : [];
         if (declaredProfiles.length > 0 && !declaredProfiles.some((p) => selected.has(p))) continue;
         out.push(name);
       }
@@ -5320,9 +5792,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * (Constitution III). Absent rather than empty when this is the only copy, so
    * the dashboard can key the whole instance label off its presence.
    */
-  protected override deploymentSiblings(
-    deployment: EnhancedDeploymentDetail,
-  ): GetDeploymentResponse['siblings'] {
+  protected override deploymentSiblings(deployment: EnhancedDeploymentDetail): GetDeploymentResponse['siblings'] {
     const siblings = Array.from(this.deployments.values())
       .filter((d) => d.app === deployment.app && d.id !== deployment.id)
       .map((d) => ({ id: d.id, name: d.name, channel: d.channel ?? STABLE_CHANNEL }));
@@ -5506,7 +5976,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    *  (incl. secret values) and system overrides — used by the upgrade flow to carry
    *  the operator's existing config forward onto the new release. (Ports are NOT
    *  carried: the new version's compose defines its own container ports.) */
-  async getActiveConfig(deploymentId: string): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }> {
+  async getActiveConfig(
+    deploymentId: string,
+  ): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }> {
     const deployment = this.requireDeployment(deploymentId);
     const releaseId = deployment.currentReleaseId;
     const empty = { appEnv: {} as Record<string, string>, systemOverrides: {} as Record<string, string> };
@@ -5549,7 +6021,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * app is not restarted: the change is saved, the response carries a warning
    * and no `jobId`, and the next start applies it. Previously a logged no-op.
    */
-  override async updateDeployment(deploymentId: string, request: PatchDeploymentRequest): Promise<PatchDeploymentResponse> {
+  override async updateDeployment(
+    deploymentId: string,
+    request: PatchDeploymentRequest,
+  ): Promise<PatchDeploymentResponse> {
     await this.ensureLoaded();
     const deployment = this.requireDeployment(deploymentId);
 
@@ -5576,7 +6051,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           (d) => d.id !== deploymentId && d.app === deployment.app && (d.channel ?? STABLE_CHANNEL) === request.channel,
         );
         if (already) {
-          warnings = [`Another single-instance copy of '${deployment.app}' already follows channel '${request.channel}'.`];
+          warnings = [
+            `Another single-instance copy of '${deployment.app}' already follows channel '${request.channel}'.`,
+          ];
         }
       }
     }
@@ -5627,7 +6104,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
             );
           }
           // Re-judged on the active manifest; a consent that no longer matches is a widening.
-          const next = resolveSpecMcp({ accepts: manifest.accepts, mcp: manifest.mcp, composeOverride: manifest.composeOverride, appEnv: merged }).resolution;
+          const next = resolveSpecMcp({
+            accepts: manifest.accepts,
+            mcp: manifest.mcp,
+            composeOverride: manifest.composeOverride,
+            appEnv: merged,
+          }).resolution;
           if (!sameMcpResolution(manifest.mcpResolution, next)) {
             manifest.mcpResolution = next;
             for (const consent of deployment.mcpConsents ?? []) {
@@ -5664,8 +6146,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // A path that moved is a widening: the endpoint waits for consent again, and the gateway drops it at once.
     const mcpWarnings = reconsent.map((endpointId) => ({ code: 'MCP_RECONSENT_REQUIRED' as const, endpointId }));
     if (reconsent.length > 0) {
-      warnings = [...(warnings ?? []), ...reconsent.map((id) => `MCP endpoint '${id}' needs your consent again: this change moved its path, so it is withdrawn until you grant it.`)];
-      for (const endpointId of reconsent) await this.auditMcp({ action: 'params.reconsent', target: `${deploymentId}/${endpointId}`, outcome: 'ok' });
+      warnings = [
+        ...(warnings ?? []),
+        ...reconsent.map(
+          (id) =>
+            `MCP endpoint '${id}' needs your consent again: this change moved its path, so it is withdrawn until you grant it.`,
+        ),
+      ];
+      for (const endpointId of reconsent)
+        await this.auditMcp({ action: 'params.reconsent', target: `${deploymentId}/${endpointId}`, outcome: 'ok' });
       this.scheduleMcpReconcile(deploymentId);
     }
     const mcpExtra = mcpWarnings.length > 0 ? { mcpWarnings } : {};
@@ -5674,8 +6163,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // materializes Compose from it, the same as a grant or profile change on a
     // stopped app. Restarting it here would undo the operator's stop.
     if (isStopped(deployment)) {
-      await this.loggingService.logDeployment(deploymentId, 'info', 'The configuration change is saved. The app is stopped; the change applies the next time it starts.');
-      return { ok: true, warnings: [...(warnings ?? []), 'The app is stopped; the change takes effect the next time it starts.'], ...mcpExtra };
+      await this.loggingService.logDeployment(
+        deploymentId,
+        'info',
+        'The configuration change is saved. The app is stopped; the change applies the next time it starts.',
+      );
+      return {
+        ok: true,
+        warnings: [...(warnings ?? []), 'The app is stopped; the change takes effect the next time it starts.'],
+        ...mcpExtra,
+      };
     }
 
     // Trigger a real redeploy: a `restart` runs the same lifecycle job as an
@@ -5740,7 +6237,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * refuses a corrupt manifest on its own, and this runs after the pointer has
    * moved, where a throw would leave a switched release with no job.
    */
-  protected override async applyReleaseProfiles(deploymentId: string, fromReleaseId: string | undefined, toReleaseId: string): Promise<string[]> {
+  protected override async applyReleaseProfiles(
+    deploymentId: string,
+    fromReleaseId: string | undefined,
+    toReleaseId: string,
+  ): Promise<string[]> {
     const deployment = this.requireDeployment(deploymentId);
     const previous = [...(deployment.selectedProfiles ?? [])];
     const readManifest = async (releaseId: string | undefined) => {
@@ -5762,7 +6263,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       nextCompose: composeServiceProfiles(await this.readReleaseCompose(deploymentId, toReleaseId)),
     });
 
-    const changed = resolution.selected.length !== previous.length || resolution.selected.some((k, i) => k !== previous[i]);
+    const changed =
+      resolution.selected.length !== previous.length || resolution.selected.some((k, i) => k !== previous[i]);
     if (changed) {
       if (resolution.selected.length) deployment.selectedProfiles = resolution.selected;
       else delete deployment.selectedProfiles;
@@ -5774,10 +6276,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const version = next.version ? `version ${next.version}` : 'this release';
     const log = (message: string) => this.loggingService.logDeployment(deploymentId, 'info', message);
     for (const key of resolution.dropped) {
-      await log(`Compose profile '${key}' is not declared by ${version}; it was turned off. Its containers are removed when the release is deployed; its data is kept.`);
+      await log(
+        `Compose profile '${key}' is not declared by ${version}; it was turned off. Its containers are removed when the release is deployed; its data is kept.`,
+      );
     }
     for (const key of resolution.carried) {
-      await log(`Compose profile '${key}' is new in ${version} and was turned on: it runs a service the previous release ran, which would otherwise stop.`);
+      await log(
+        `Compose profile '${key}' is new in ${version} and was turned on: it runs a service the previous release ran, which would otherwise stop.`,
+      );
     }
     if (resolution.offered.length) {
       const named = resolution.offered.map((key) => {
@@ -5790,7 +6296,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       );
     }
     if (resolution.dropped.length || resolution.carried.length || resolution.offered.length) {
-      this.logger.info('Compose profiles re-resolved for a release switch', { deploymentId, toReleaseId, ...resolution });
+      this.logger.info('Compose profiles re-resolved for a release switch', {
+        deploymentId,
+        toReleaseId,
+        ...resolution,
+      });
     }
     return previous;
   }
@@ -5846,7 +6356,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (deployment.status === 'stopped') {
       // `stop` already ran `down` with the previous set, so nothing of a disabled
       // profile is left running; the next start brings up the new set.
-      await this.loggingService.logDeployment(deploymentId, 'info', `${summary} The app is stopped; the change applies the next time it starts.`);
+      await this.loggingService.logDeployment(
+        deploymentId,
+        'info',
+        `${summary} The app is stopped; the change applies the next time it starts.`,
+      );
       warnings.push('The app is stopped; the new profiles take effect the next time it starts.');
     } else {
       await this.loggingService.logDeployment(deploymentId, 'info', summary);
@@ -5923,16 +6437,22 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
     releaseSwitch?.beforeRemoval();
     for (const service of leaving) {
-      await log('info', releaseSwitch
-        ? `Stopping and removing ${service} (no selected profile runs it in this release). Its data is kept.`
-        : `Stopping and removing ${service} (profile turned off). Its data is kept.`);
+      await log(
+        'info',
+        releaseSwitch
+          ? `Stopping and removing ${service} (no selected profile runs it in this release). Its data is kept.`
+          : `Stopping and removing ${service} (profile turned off). Its data is kept.`,
+      );
       const rm = await this.dockerService.composeRemoveService(composeDir, projectName, service, widest);
       if (!rm.success) {
         throw new Error(`Could not stop and remove ${service} for the disabled profile: ${rm.output}`);
       }
     }
     for (const service of departed) {
-      await log('info', `Stopping and removing ${service} (the previous release ran it for a selected profile; this release no longer has it). Its data is kept.`);
+      await log(
+        'info',
+        `Stopping and removing ${service} (the previous release ran it for a selected profile; this release no longer has it). Its data is kept.`,
+      );
       const rm = await this.dockerService.removeServiceContainers(projectName, service);
       if (!rm.success) {
         throw new Error(`Could not stop and remove ${service}, which this release no longer has: ${rm.output}`);
@@ -5985,7 +6505,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   private async tsDeleteCredential(deploymentId: string): Promise<void> {
     try {
-      if (await this.tsCredentialHeld(deploymentId)) await this.storageService.deleteFile(this.tsCredentialPath(deploymentId));
+      if (await this.tsCredentialHeld(deploymentId))
+        await this.storageService.deleteFile(this.tsCredentialPath(deploymentId));
     } catch (error) {
       this.logger.warn('Could not delete the private-ingress credential file', {
         deploymentId,
@@ -5995,13 +6516,20 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /** Services declared by the active release's compose, for backend choice and validation. */
-  private async tsDeclaredServices(deployment: EnhancedDeploymentDetail): Promise<Array<{ name: string; hasNetworkMode: boolean }>> {
+  private async tsDeclaredServices(
+    deployment: EnhancedDeploymentDetail,
+  ): Promise<Array<{ name: string; hasNetworkMode: boolean }>> {
     if (!deployment.currentReleaseId) return [];
     const src = `deployments/${deployment.id}/releases/${deployment.currentReleaseId}/compose-override.yml`;
     try {
       if (!(await this.storageService.fileExists(src))) return [];
-      const doc = parseYaml(await this.storageService.readFileAsString(src)) as { services?: Record<string, Record<string, unknown> | null> } | null;
-      return Object.entries(doc?.services ?? {}).map(([name, svc]) => ({ name, hasNetworkMode: svc?.network_mode !== undefined }));
+      const doc = parseYaml(await this.storageService.readFileAsString(src)) as {
+        services?: Record<string, Record<string, unknown> | null>;
+      } | null;
+      return Object.entries(doc?.services ?? {}).map(([name, svc]) => ({
+        name,
+        hasNetworkMode: svc?.network_mode !== undefined,
+      }));
     } catch {
       return [];
     }
@@ -6026,8 +6554,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       tailscaleOnlySupported: !blockedBy,
       ...(blockedBy
         ? {
-            tailscaleOnlyUnsupportedReason:
-              `This app signs in with ${blockedBy}, which is tied to its public hostname; Tailscale-only removes that hostname.`,
+            tailscaleOnlyUnsupportedReason: `This app signs in with ${blockedBy}, which is tied to its public hostname; Tailscale-only removes that hostname.`,
           }
         : {}),
     };
@@ -6079,7 +6606,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   protected override tsRemovalMessage(nodeName: string, signedOut: boolean | null): string {
     const base = `Delete the device record '${nodeName}' in the Tailscale admin console (Machines) so it does not linger.`;
-    if (signedOut === true) return `The device '${nodeName}' was signed out of the tailnet and no longer serves. ${base}`;
+    if (signedOut === true)
+      return `The device '${nodeName}' was signed out of the tailnet and no longer serves. ${base}`;
     if (signedOut === false) {
       return `The device '${nodeName}' could NOT be signed out and may still be signed in to your tailnet. Remove it in the Tailscale admin console (Machines > ${nodeName} > Delete) to revoke it. ${base}`;
     }
@@ -6101,7 +6629,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
   }
 
-  override async getTailscaleIngress(deploymentId: string, options?: { refresh?: boolean }): Promise<GetTailscaleIngressResponse> {
+  override async getTailscaleIngress(
+    deploymentId: string,
+    options?: { refresh?: boolean },
+  ): Promise<GetTailscaleIngressResponse> {
     await this.ensureLoaded();
     const deployment = this.requireDeployment(deploymentId);
     const setting = deployment.tailscaleIngress ?? null;
@@ -6130,7 +6661,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * deployment has no Traefik route (#596). Decided at READ time from the
    * active release, so it survives a server restart and an upgrade/rollback.
    */
-  private async tsComputeStatus(deployment: EnhancedDeploymentDetail, refresh: boolean): Promise<TailscaleIngressStatus> {
+  private async tsComputeStatus(
+    deployment: EnhancedDeploymentDetail,
+    refresh: boolean,
+  ): Promise<TailscaleIngressStatus> {
     const status = await this.tsComputeStatusCore(deployment, refresh);
     const setting = deployment.tailscaleIngress;
     if (!setting?.enabled || hasTraefikRoute(setting)) return status;
@@ -6153,7 +6687,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     return status;
   }
 
-  private async tsComputeStatusCore(deployment: EnhancedDeploymentDetail, refresh: boolean): Promise<TailscaleIngressStatus> {
+  private async tsComputeStatusCore(
+    deployment: EnhancedDeploymentDetail,
+    refresh: boolean,
+  ): Promise<TailscaleIngressStatus> {
     const observedAt = new Date().toISOString();
     const setting = deployment.tailscaleIngress;
     if (!setting || !setting.enabled) {
@@ -6162,7 +6699,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         state: 'off',
         message: setting?.removalPending
           ? this.tsRemovalMessage(setting.nodeName, null)
-          : report?.message ?? 'Private Tailscale ingress is off.',
+          : (report?.message ?? 'Private Tailscale ingress is off.'),
         observedAt,
       };
     }
@@ -6183,7 +6720,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
 
     if (deployment.status !== 'running') {
-      return { ...base, state: 'disconnected', message: 'The app is not running, so the private address is not serving.' };
+      return {
+        ...base,
+        state: 'disconnected',
+        message: 'The app is not running, so the private address is not serving.',
+      };
     }
 
     const cached = this.tsStatusCache.get(deployment.id);
@@ -6194,18 +6735,25 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const hookError = this.tsHookErrors.get(deployment.id);
     if (obs.probeFailed) {
       const sinceUp = Date.now() - (this.tsLastUp.get(deployment.id) ?? 0);
-      status = sinceUp < TS_STARTING_WINDOW_MS
-        ? { ...base, state: 'starting', message: 'The companion is starting.' }
-        : {
-            ...base,
-            state: 'error',
-            message: 'The companion is not responding.',
-            action: 'Restart the app. If this persists, check the app logs for the hola-tailscale container.',
-          };
+      status =
+        sinceUp < TS_STARTING_WINDOW_MS
+          ? { ...base, state: 'starting', message: 'The companion is starting.' }
+          : {
+              ...base,
+              state: 'error',
+              message: 'The companion is not responding.',
+              action: 'Restart the app. If this persists, check the app logs for the hola-tailscale container.',
+            };
     } else if (hookError && obs.state !== 'connected' && obs.state !== 'needs-sign-in') {
       status = { ...base, state: 'error', message: hookError, action: 'Fix the cause, then restart the app to retry.' };
     } else {
-      status = { ...base, state: obs.state, message: obs.message, ...(obs.dnsName ? { dnsName: obs.dnsName } : {}), ...(obs.addresses ? { addresses: obs.addresses } : {}) };
+      status = {
+        ...base,
+        state: obs.state,
+        message: obs.message,
+        ...(obs.dnsName ? { dnsName: obs.dnsName } : {}),
+        ...(obs.addresses ? { addresses: obs.addresses } : {}),
+      };
       if (obs.state === 'needs-sign-in') {
         status.action = (await this.tsCredentialHeld(deployment.id))
           ? 'A credential is held but sign-in has not completed. Check it is valid and unexpired, supply a new one if not, then restart the app.'
@@ -6214,7 +6762,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       } else if (obs.state === 'waiting-for-approval') {
         status.action = `In the Tailscale admin console: define the Service ${setting.serviceName} if you have not, then approve this host (${setting.nodeName}) for it, or add an auto-approver.`;
       } else if (obs.state === 'disconnected') {
-        status.action = 'Check the host can reach the internet and that the device was not expired or removed in the Tailscale admin console.';
+        status.action =
+          'Check the host can reach the internet and that the device was not expired or removed in the Tailscale admin console.';
       } else if (obs.state === 'error') {
         status.action = 'Restart the app; if it persists, check the hola-tailscale container logs.';
       }
@@ -6283,10 +6832,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const o = other.tailscaleIngress;
       if (!o || !(o.enabled || o.removalPending)) continue;
       if (o.serviceName === v.serviceName) {
-        throw new ConflictError(`The Service name ${v.serviceName} is already used by another deployment on this host.`, {
-          code: 'TAILSCALE_SERVICE_NAME_TAKEN',
-          deploymentId: other.id,
-        });
+        throw new ConflictError(
+          `The Service name ${v.serviceName} is already used by another deployment on this host.`,
+          {
+            code: 'TAILSCALE_SERVICE_NAME_TAKEN',
+            deploymentId: other.id,
+          },
+        );
       }
       if (o.nodeName === nodeName) {
         throw new ConflictError(
@@ -6312,7 +6864,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     const warnings: string[] = [];
     if (existing?.enrolledAt && existing.tag !== v.tag) {
-      warnings.push('The device is already signed in; a changed tag takes effect only after disabling and re-enabling private ingress.');
+      warnings.push(
+        'The device is already signed in; a changed tag takes effect only after disabling and re-enabling private ingress.',
+      );
     }
     const setting: TailscaleIngressSetting = {
       enabled: true,
@@ -6371,14 +6925,25 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private async tsAssertCanGoTailscaleOnly(
     deployment: EnhancedDeploymentDetail,
     existing: TailscaleIngressSetting | undefined,
-    v: { serviceName: string; tag: string; mode: string; listenPort: number; backend: { service: string; port: number }; exposure: string },
+    v: {
+      serviceName: string;
+      tag: string;
+      mode: string;
+      listenPort: number;
+      backend: { service: string; port: number };
+      exposure: string;
+    },
   ): Promise<void> {
     if (v.exposure !== 'tailscale-only') return;
     const wasOnly = Boolean(existing?.enabled) && tailscaleExposureOf(existing) === 'tailscale-only';
-    const changed = !existing
-      || existing.serviceName !== v.serviceName || existing.tag !== v.tag || existing.mode !== v.mode
-      || existing.listenPort !== v.listenPort
-      || existing.backend.service !== v.backend.service || existing.backend.port !== v.backend.port;
+    const changed =
+      !existing ||
+      existing.serviceName !== v.serviceName ||
+      existing.tag !== v.tag ||
+      existing.mode !== v.mode ||
+      existing.listenPort !== v.listenPort ||
+      existing.backend.service !== v.backend.service ||
+      existing.backend.port !== v.backend.port;
     if (wasOnly && !changed) return;
 
     let state: TailscaleIngressStatus['state'] = 'off';
@@ -6387,14 +6952,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (wasOnly && changed) {
       reason = 'connection-settings-changed';
       state = 'connected';
-      message = 'The Service settings cannot change while exposure is Tailscale-only: the new Service would be untested and the app has no other way in. Switch exposure to "both", change it, get it connected, then switch back.';
+      message =
+        'The Service settings cannot change while exposure is Tailscale-only: the new Service would be untested and the app has no other way in. Switch exposure to "both", change it, get it connected, then switch back.';
     } else if (existing?.enabled && !existing.removalPending) {
       const status = await this.tsComputeStatus(deployment, true);
       if (status.state === 'connected' && !changed) return;
       state = status.state;
-      message = status.state === 'connected'
-        ? 'The Service settings changed in this request; connect with the new settings under exposure "both" first.'
-        : `The private address is not connected (${status.state}), so removing the normal address would leave the app unreachable. ${status.message}`;
+      message =
+        status.state === 'connected'
+          ? 'The Service settings changed in this request; connect with the new settings under exposure "both" first.'
+          : `The private address is not connected (${status.state}), so removing the normal address would leave the app unreachable. ${status.message}`;
     }
     throw new ConflictError(message, {
       code: 'TAILSCALE_ONLY_NOT_CONNECTED',
@@ -6413,13 +6980,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     if (deployment.status === 'running') {
       if (!setting.removalPending) {
-        deployment.tailscaleIngress = { ...setting, enabled: false, removalPending: true, updatedAt: new Date().toISOString() };
+        deployment.tailscaleIngress = {
+          ...setting,
+          enabled: false,
+          removalPending: true,
+          updatedAt: new Date().toISOString(),
+        };
         this.deployments.set(deploymentId, deployment);
         await this.persistDeployment(deployment);
         this.tsInvalidate(deploymentId);
       }
       const { jobId } = await this.queueAction(deployment, 'restart', 'tailscale-ingress');
-      return { ok: true, jobId, removal: { nodeName: setting.nodeName, signedOut: null, message: this.tsRemovalMessage(setting.nodeName, null) } };
+      return {
+        ok: true,
+        jobId,
+        removal: {
+          nodeName: setting.nodeName,
+          signedOut: null,
+          message: this.tsRemovalMessage(setting.nodeName, null),
+        },
+      };
     }
 
     // Not `running` per the record — but the record can say so while the
@@ -6452,7 +7032,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (await this.tsCompanionRunning(deploymentId)) {
       signedOut = await this.tsOffboard(deploymentId, setting);
       const rm = await this.dockerService.composeRemoveService(
-        this.runtimeDir(deploymentId), this.projectName(deploymentId), TAILSCALE_SERVICE, await this.composeProfiles(deploymentId),
+        this.runtimeDir(deploymentId),
+        this.projectName(deploymentId),
+        TAILSCALE_SERVICE,
+        await this.composeProfiles(deploymentId),
       );
       if (!rm.success) {
         this.tsInvalidate(deploymentId);
@@ -6473,7 +7056,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.routingService.activateRoute(this.routingRuleFor(deployment));
     }
     this.tsInvalidate(deploymentId);
-    const removal: TailscaleRemovalReport = { nodeName: setting.nodeName, signedOut, message: this.tsRemovalMessage(setting.nodeName, signedOut) };
+    const removal: TailscaleRemovalReport = {
+      nodeName: setting.nodeName,
+      signedOut,
+      message: this.tsRemovalMessage(setting.nodeName, signedOut),
+    };
     this.tsRemovalReports.set(deploymentId, removal);
     return removal;
   }
@@ -6516,16 +7103,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * `compose rm` needs the service to still be in the file, and `up -d` has no
    * `--remove-orphans` (research R7). The only hook failure that fails a job.
    */
-  private async tsBeforeUp(deployment: EnhancedDeploymentDetail, log: (l: 'info' | 'warn', m: string) => Promise<void>): Promise<void> {
+  private async tsBeforeUp(
+    deployment: EnhancedDeploymentDetail,
+    log: (l: 'info' | 'warn', m: string) => Promise<void>,
+  ): Promise<void> {
     const setting = deployment.tailscaleIngress;
     if (!setting?.removalPending) return;
     const id = deployment.id;
     if (await this.tsCompanionRunning(id)) {
       const signedOut = await this.tsOffboard(id, setting);
       this.tsPendingSignedOut.set(id, signedOut);
-      const rm = await this.dockerService.composeRemoveService(this.runtimeDir(id), this.projectName(id), TAILSCALE_SERVICE, await this.composeProfiles(id));
+      const rm = await this.dockerService.composeRemoveService(
+        this.runtimeDir(id),
+        this.projectName(id),
+        TAILSCALE_SERVICE,
+        await this.composeProfiles(id),
+      );
       if (!rm.success) {
-        throw new Error('Could not remove the private-ingress companion container; the deployment was left unchanged so it is not left half-removed.');
+        throw new Error(
+          'Could not remove the private-ingress companion container; the deployment was left unchanged so it is not left half-removed.',
+        );
       }
       await log('info', 'Private ingress: companion removed');
     } else if (!this.tsPendingSignedOut.has(id)) {
@@ -6537,7 +7134,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /** After `up` in a job, for private ingress. Never throws (FR-027). */
-  private async tsAfterUp(deployment: EnhancedDeploymentDetail, log: (l: 'info' | 'warn', m: string) => Promise<void>): Promise<void> {
+  private async tsAfterUp(
+    deployment: EnhancedDeploymentDetail,
+    log: (l: 'info' | 'warn', m: string) => Promise<void>,
+  ): Promise<void> {
     const setting = deployment.tailscaleIngress;
     const id = deployment.id;
     this.tsLastUp.set(id, Date.now());
@@ -6547,7 +7147,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await this.tsRemoveLocalState(id);
         const signedOut = this.tsPendingSignedOut.get(id) ?? false;
         this.tsPendingSignedOut.delete(id);
-        this.tsRemovalReports.set(id, { nodeName: setting.nodeName, signedOut, message: this.tsRemovalMessage(setting.nodeName, signedOut) });
+        this.tsRemovalReports.set(id, {
+          nodeName: setting.nodeName,
+          signedOut,
+          message: this.tsRemovalMessage(setting.nodeName, signedOut),
+        });
         delete deployment.tailscaleIngress;
         this.deployments.set(id, deployment);
         await this.persistDeployment(deployment);
@@ -6557,14 +7161,21 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
     } catch (error) {
       this.tsHookErrors.set(id, 'Private ingress setup did not complete.');
-      this.logger.warn('Private ingress after-up hook failed', { deploymentId: id, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Private ingress after-up hook failed', {
+        deploymentId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
       await log('warn', 'Private ingress setup did not complete; the app itself is unaffected.');
     } finally {
       this.tsInvalidate(id);
     }
   }
 
-  private async tsPoll(budgetEndsAt: number, probe: () => Promise<TailscaleObservation>, done: (o: TailscaleObservation) => boolean): Promise<TailscaleObservation> {
+  private async tsPoll(
+    budgetEndsAt: number,
+    probe: () => Promise<TailscaleObservation>,
+    done: (o: TailscaleObservation) => boolean,
+  ): Promise<TailscaleObservation> {
     let obs = await probe();
     while (!done(obs) && Date.now() + this.tsPollIntervalMs < budgetEndsAt) {
       await new Promise((r) => setTimeout(r, this.tsPollIntervalMs));
@@ -6598,7 +7209,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       return;
     }
     if (obs.state === 'starting' || obs.state === 'error') {
-      this.tsHookErrors.set(id, 'The private-ingress companion did not report whether it is signed in; any credential was kept for a retry.');
+      this.tsHookErrors.set(
+        id,
+        'The private-ingress companion did not report whether it is signed in; any credential was kept for a retry.',
+      );
       await log('warn', 'Private ingress: the companion did not report a sign-in state; nothing was changed.');
       return;
     }
@@ -6622,9 +7236,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await log('info', 'Private ingress: device already signed in; the supplied credential was discarded unused');
     }
 
-    const desired = { serviceName: setting.serviceName, mode: setting.mode, listenPort: setting.listenPort, backendPort: setting.backend.port };
+    const desired = {
+      serviceName: setting.serviceName,
+      mode: setting.mode,
+      listenPort: setting.listenPort,
+      backendPort: setting.backend.port,
+    };
     const a = setting.applied;
-    const same = !!a && a.serviceName === desired.serviceName && a.mode === desired.mode && a.listenPort === desired.listenPort && a.backendPort === desired.backendPort;
+    const same =
+      !!a &&
+      a.serviceName === desired.serviceName &&
+      a.mode === desired.mode &&
+      a.listenPort === desired.listenPort &&
+      a.backendPort === desired.backendPort;
     // Re-apply on EVERY after-up, even when `applied` matches (`serve` is
     // idempotent). `applied` records what Hola last wrote, not what the device
     // holds: a sign-in in this hook is a new login whose profile carries no
@@ -6636,7 +7260,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // changed name, mode or listen port must clear what was applied first, or
     // the old listener keeps forwarding (and https<->tcp on one port conflicts).
     // Only a changed backend port replaces in place.
-    if (a && (a.serviceName !== desired.serviceName || a.mode !== desired.mode || a.listenPort !== desired.listenPort)) {
+    if (
+      a &&
+      (a.serviceName !== desired.serviceName || a.mode !== desired.mode || a.listenPort !== desired.listenPort)
+    ) {
       await this.tailscale.withdraw(target, a.serviceName);
     }
     const applyRes = await this.tailscale.applyServe(target, this.tsSettingForDriver(setting));
@@ -6691,7 +7318,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const otherPatterns: RegExp[] = [];
       for (const release of this.releases.values()) {
         const { images, patterns } = await imagesOf(release.deploymentId, release.id);
-        if (release.deploymentId === deployment.id) own.push({ releaseId: release.id, createdAt: release.createdAt, images, patterns });
+        if (release.deploymentId === deployment.id)
+          own.push({ releaseId: release.id, createdAt: release.createdAt, images, patterns });
         else {
           images.forEach((i) => others.add(i));
           otherPatterns.push(...patterns);
@@ -6711,7 +7339,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       });
       for (const image of plan) {
         const res = await this.dockerService.removeImage(image);
-        await logBoth(res.success ? 'info' : 'warn', res.success ? `Image retention: removed ${image}` : `Image retention: kept ${image} (${res.output.split('\n')[0]})`);
+        await logBoth(
+          res.success ? 'info' : 'warn',
+          res.success
+            ? `Image retention: removed ${image}`
+            : `Image retention: kept ${image} (${res.output.split('\n')[0]})`,
+        );
       }
     } catch (err) {
       await logBoth('warn', `Image retention skipped: ${err instanceof Error ? err.message : String(err)}`);
@@ -6722,7 +7355,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   diskStatfs?: StatfsFn;
 
   protected override async checkDiskSpace(): Promise<DiskCheck> {
-    const result = await checkFreeSpace([this.storageService.resolveHolaPath(), this.appsBindRoot()], { statfs: this.diskStatfs });
+    const result = await checkFreeSpace([this.storageService.resolveHolaPath(), this.appsBindRoot()], {
+      statfs: this.diskStatfs,
+    });
     if (result.ok) {
       for (const u of result.unverifiable) {
         this.logger.warn('Free disk space could not be measured; continuing', { path: u.path, error: u.error });
@@ -6755,7 +7390,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const failed = deployment.currentReleaseId;
     if (!previous || !failed || previous === failed || !this.releases.has(previous)) return;
     if (!this.deployments.has(deployment.id)) return; // removed (forced delete) meanwhile
-    const priorPrevious = typeof payload.revertPreviousReleaseId === 'string' ? payload.revertPreviousReleaseId : undefined;
+    const priorPrevious =
+      typeof payload.revertPreviousReleaseId === 'string' ? payload.revertPreviousReleaseId : undefined;
     const failedVersion = deployment.version;
     try {
       await this.promoteRelease(deployment.id, previous);
@@ -6790,7 +7426,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.materializeCompose(restored, provisioned?.env ?? {}, logBoth);
       let observed: ObservedProject;
       try {
-        observed = { kind: 'containers', containers: await this.dockerService.composeHealth(this.projectName(deployment.id)) };
+        observed = {
+          kind: 'containers',
+          containers: await this.dockerService.composeHealth(this.projectName(deployment.id)),
+        };
       } catch (err) {
         observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
       }
@@ -6800,9 +7439,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       deployment.lastUpdated = new Date().toISOString();
       this.deployments.set(deployment.id, deployment);
       await this.persistDeployment(deployment);
-      await logBoth('warn', `The upgrade did not start any container; release ${previous}${facts?.version ? ` (${facts.version})` : ''} is active again${running ? ' and still running' : ''}.`);
+      await logBoth(
+        'warn',
+        `The upgrade did not start any container; release ${previous}${facts?.version ? ` (${facts.version})` : ''} is active again${running ? ' and still running' : ''}.`,
+      );
     } catch (err) {
-      await logBoth('error', `Could not restore the previous release as active: ${err instanceof Error ? err.message : String(err)}`);
+      await logBoth(
+        'error',
+        `Could not restore the previous release as active: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -6828,8 +7473,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const upgrade = failedVersion ? `the upgrade to ${failedVersion}` : `the upgrade (release ${failedReleaseId})`;
     const leftAsIs = `The grants were left as ${upgrade} recorded them; review them with \`hola grants list ${deployment.id}\`.`;
     if (raw === undefined) {
-      this.logger.warn('Reverted promote carries no grant snapshot; grants not restored', { deploymentId: deployment.id, releaseId: failedReleaseId });
-      return { level: 'warn', message: `No record of the grants held before ${upgrade} was kept with this job. ${leftAsIs}` };
+      this.logger.warn('Reverted promote carries no grant snapshot; grants not restored', {
+        deploymentId: deployment.id,
+        releaseId: failedReleaseId,
+      });
+      return {
+        level: 'warn',
+        message: `No record of the grants held before ${upgrade} was kept with this job. ${leftAsIs}`,
+      };
     }
     const parsed = parsePromoteGrantRevert(raw);
     const plan = parsed.ok
@@ -6840,7 +7491,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         deploymentId: deployment.id,
         releaseId: failedReleaseId,
       });
-      return { level: 'error', message: `Could not restore the grants held before ${upgrade}: ${plan.reason}. ${leftAsIs}` };
+      return {
+        level: 'error',
+        message: `Could not restore the grants held before ${upgrade}: ${plan.reason}. ${leftAsIs}`,
+      };
     }
 
     const { restored, withheld } = plan.value;
@@ -6850,11 +7504,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     for (const field of GRANT_STATE_FIELDS) delete deployment[field];
     Object.assign(deployment, restored);
 
-    const kept = withheld.length ? ` Not restored, because they were revoked after the upgrade was recorded: ${withheld.join(', ')}.` : '';
+    const kept = withheld.length
+      ? ` Not restored, because they were revoked after the upgrade was recorded: ${withheld.join(', ')}.`
+      : '';
     const note = `${upgrade[0].toUpperCase()}${upgrade.slice(1)} never started; its grant changes no longer apply and the grants held before it are restored.${kept}`;
     deployment.grantHistory = [
       ...(deployment.grantHistory ?? []),
-      { at: new Date().toISOString(), action: 'reverted', grant: GRANT_HISTORY_ALL_GRANTS, releaseId: failedReleaseId, note },
+      {
+        at: new Date().toISOString(),
+        action: 'reverted',
+        grant: GRANT_HISTORY_ALL_GRANTS,
+        releaseId: failedReleaseId,
+        note,
+      },
     ];
     return { level: 'warn', message: note };
   }
@@ -6948,7 +7610,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const identityPath = `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`;
     if (await this.storageService.fileExists(identityPath)) {
       try {
-        const raw = JSON.parse(await this.storageService.readFileAsString(identityPath)) as Partial<InstallIdentityRecord>;
+        const raw = JSON.parse(
+          await this.storageService.readFileAsString(identityPath),
+        ) as Partial<InstallIdentityRecord>;
         identity = {
           lineageId: raw.lineageId,
           app: raw.app,
@@ -7021,7 +7685,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * restored has no deployment id yet at draft time — and a second copy of
    * the provider app is circular for exactly the same reason.
    */
-  private isProviderSelfRestore(provider: EnhancedDeploymentDetail | undefined, queriedAppId: string | undefined): boolean {
+  private isProviderSelfRestore(
+    provider: EnhancedDeploymentDetail | undefined,
+    queriedAppId: string | undefined,
+  ): boolean {
     return provider !== undefined && queriedAppId !== undefined && provider.app === queriedAppId;
   }
 
@@ -7102,7 +7769,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     let sizeBytes = 0;
     if (opts.appRoot) {
-      const tarPath = this.storageService.resolveHolaPath('deployments', deploymentId, 'snapshots', snapshotId, 'data.tar.gz');
+      const tarPath = this.storageService.resolveHolaPath(
+        'deployments',
+        deploymentId,
+        'snapshots',
+        snapshotId,
+        'data.tar.gz',
+      );
       try {
         await tarGzipDir(opts.appRoot, tarPath);
       } catch (err) {
@@ -7122,7 +7795,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       ...(opts.empty ? { empty: true } : {}),
     };
     await this.storageService.writeFile(`${relDir}/meta.json`, JSON.stringify(meta, null, 2));
-    this.logger.info('Captured pre-upgrade snapshot', { deploymentId, snapshotId, sizeBytes, empty: opts.empty === true });
+    this.logger.info('Captured pre-upgrade snapshot', {
+      deploymentId,
+      snapshotId,
+      sizeBytes,
+      empty: opts.empty === true,
+    });
   }
 
   /**
@@ -7329,17 +8007,34 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     parts: BackupParticipant[],
     vocabulary: HookVocabulary,
     log: (level: 'info' | 'error', message: string) => void | Promise<void>,
-  ): Promise<{ ok: boolean; started: BackupParticipant[]; failed?: { deploymentId: string; participationId: string; output?: string } }> {
+  ): Promise<{
+    ok: boolean;
+    started: BackupParticipant[];
+    failed?: { deploymentId: string; participationId: string; output?: string };
+  }> {
     const started: BackupParticipant[] = [];
     for (const part of parts) {
       if (!part.preHook) continue;
-      const res = await this.runParticipationHook(part.deploymentId, part.preHook, 'preHook', vocabulary, part.participationId);
+      const res = await this.runParticipationHook(
+        part.deploymentId,
+        part.preHook,
+        'preHook',
+        vocabulary,
+        part.participationId,
+      );
       started.push(part);
       if (res.ok) {
         await log('info', `${vocabulary} preHook ok: ${part.deploymentId}/${part.participationId}`);
       } else {
-        await log('error', `${vocabulary} preHook failed: ${part.deploymentId}/${part.participationId}: ${res.output ?? 'no output'}`);
-        return { ok: false, started, failed: { deploymentId: part.deploymentId, participationId: part.participationId, output: res.output } };
+        await log(
+          'error',
+          `${vocabulary} preHook failed: ${part.deploymentId}/${part.participationId}: ${res.output ?? 'no output'}`,
+        );
+        return {
+          ok: false,
+          started,
+          failed: { deploymentId: part.deploymentId, participationId: part.participationId, output: res.output },
+        };
       }
     }
     return { ok: true, started };
@@ -7354,11 +8049,20 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * `vocabulary` names the subsystem this run belongs to (#494), as in
    * {@link runPreHooksFailClosed}.
    */
-  private async runPostHooks(parts: BackupParticipant[], vocabulary: HookVocabulary): Promise<ContractBackupFinalizeResponse['results']> {
+  private async runPostHooks(
+    parts: BackupParticipant[],
+    vocabulary: HookVocabulary,
+  ): Promise<ContractBackupFinalizeResponse['results']> {
     const results: ContractBackupFinalizeResponse['results'] = [];
     for (const part of parts) {
       if (!part.postHook) continue;
-      const res = await this.runParticipationHook(part.deploymentId, part.postHook, 'postHook', vocabulary, part.participationId);
+      const res = await this.runParticipationHook(
+        part.deploymentId,
+        part.postHook,
+        'postHook',
+        vocabulary,
+        part.participationId,
+      );
       if (!res.ok) {
         this.logger.warn(`${vocabulary} postHook failed`, {
           deploymentId: part.deploymentId,
@@ -7366,7 +8070,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           output: res.output,
         });
       }
-      results.push({ deploymentId: part.deploymentId, participationId: part.participationId, ok: res.ok, output: res.output });
+      results.push({
+        deploymentId: part.deploymentId,
+        participationId: part.participationId,
+        ok: res.ok,
+        output: res.output,
+      });
     }
     return results;
   }
@@ -7414,9 +8123,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // already checked it carries this contract's capability. What fails here is
       // narrower — it is not the provider of this contract on this host. Nothing
       // about the contract's own state is disclosed either way.
-      const err = new ForbiddenError(
-        `This credential is not a consented '${contractRef}' provider on this host.`,
-      );
+      const err = new ForbiddenError(`This credential is not a consented '${contractRef}' provider on this host.`);
       err.code = 'NOT_CONTRACT_PROVIDER';
       throw err;
     }
@@ -7491,7 +8198,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
 
     const apps = Array.from(new Set(participants.map((p) => p.deploymentId)));
-    const participations = participants.map((p) => ({ deploymentId: p.deploymentId, participationId: p.participationId }));
+    const participations = participants.map((p) => ({
+      deploymentId: p.deploymentId,
+      participationId: p.participationId,
+    }));
     const job = await this.jobService.createJob({
       type: 'backup',
       payload: { action: CONTRACT_BACKUP_PREPARE_ACTION, apps },
@@ -7552,7 +8262,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await ctx.log('info', `backup preHook ok: ${part.deploymentId}/${part.participationId}`);
       } else {
         failure = { deploymentId: part.deploymentId, participationId: part.participationId, output: res.output };
-        await ctx.log('error', `backup preHook failed: ${part.deploymentId}/${part.participationId}: ${res.output ?? 'no output'}`);
+        await ctx.log(
+          'error',
+          `backup preHook failed: ${part.deploymentId}/${part.participationId}: ${res.output ?? 'no output'}`,
+        );
       }
       await ctx.setProgress(Math.round(((index + 1) / total) * 100));
       // Fail-closed (FR-006): stop at the first failure. No participation after
@@ -7567,7 +8280,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const cleanup = await this.runPostHooksLocked(started, 'backup');
       const unclean = cleanup.filter((r) => !r.ok);
       if (unclean.length > 0) {
-        await ctx.log('error', `backup cleanup incomplete for ${unclean.map((r) => `${r.deploymentId}/${r.participationId} (${r.reason})`).join(', ')}`);
+        await ctx.log(
+          'error',
+          `backup cleanup incomplete for ${unclean.map((r) => `${r.deploymentId}/${r.participationId} (${r.reason})`).join(', ')}`,
+        );
       }
       throw new Error(
         `backup preHook failed for 1 of ${total} participation(s): ${failure.deploymentId}/${failure.participationId}`,
@@ -7575,7 +8291,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
 
     if (skipped.length > 0) {
-      await ctx.log('warn', `${skipped.length} participation(s) skipped; this backup will be reported incomplete at finalize`);
+      await ctx.log(
+        'warn',
+        `${skipped.length} participation(s) skipped; this backup will be reported incomplete at finalize`,
+      );
     }
     await ctx.log('info', `All ${ran.length} preHook(s) completed; safe to capture`);
 
@@ -7601,19 +8320,31 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     for (const part of parts) {
       if (!part.postHook) continue;
       const base = { deploymentId: part.deploymentId, participationId: part.participationId };
-      let attempt: Awaited<ReturnType<JobService['tryRunExclusive']>> & { value?: ContractBackupFinalizeResponse['results'] };
+      let attempt: Awaited<ReturnType<JobService['tryRunExclusive']>> & {
+        value?: ContractBackupFinalizeResponse['results'];
+      };
       try {
         attempt = await this.jobService.tryRunExclusive(part.deploymentId, waitMs, async () => {
           if (!this.deployments.has(part.deploymentId)) return undefined;
           return this.runPostHooks([part], vocabulary);
         });
       } catch (err) {
-        results.push({ ...base, ok: false, reason: 'hook-failed', output: err instanceof Error ? err.message : String(err) });
+        results.push({
+          ...base,
+          ok: false,
+          reason: 'hook-failed',
+          output: err instanceof Error ? err.message : String(err),
+        });
         continue;
       }
       if (!attempt.ran) {
         this.logger.warn(`${vocabulary} postHook not run: the app stayed busy`, { ...base, waitMs });
-        results.push({ ...base, ok: false, reason: 'busy', output: `the app was busy for ${Math.round(waitMs / 1000)} s; its postHook did not run` });
+        results.push({
+          ...base,
+          ok: false,
+          reason: 'busy',
+          output: `the app was busy for ${Math.round(waitMs / 1000)} s; its postHook did not run`,
+        });
       } else if (attempt.value === undefined) {
         results.push({ ...base, ok: false, reason: 'removed', output: 'the app was removed since the prepare' });
       } else {
@@ -7703,14 +8434,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /** (Re)arm the expiry timer for an open prepare to fire in `ms`. */
   private armPrepareExpiry(ms: number): void {
     clearTimeout(this.prepareExpiryTimer);
-    this.prepareExpiryTimer = this.prepareExpiryScheduler(() => {
-      void this.expireOpenPrepareIfStale('the provider never finalized').catch((err) => {
-        this.logger.error(
-          'Backup prepare expiry failed',
-          err instanceof Error ? err : new Error(String(err)),
-        );
-      });
-    }, Math.max(0, ms));
+    this.prepareExpiryTimer = this.prepareExpiryScheduler(
+      () => {
+        void this.expireOpenPrepareIfStale('the provider never finalized').catch((err) => {
+          this.logger.error('Backup prepare expiry failed', err instanceof Error ? err : new Error(String(err)));
+        });
+      },
+      Math.max(0, ms),
+    );
     // A backup is not a reason to hold the process open at shutdown.
     this.prepareExpiryTimer.unref?.();
   }
@@ -7735,14 +8466,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const interrupted = await this.jobService.interruptedAtStartup();
     for (const deployment of this.deployments.values()) {
       const transient = TRANSIENT_STATUSES.has(deployment.status);
-      const pointerJob = interrupted.find((j) => j.deploymentId === deployment.id && movedPointerTo(j.payload, deployment.currentReleaseId));
+      const pointerJob = interrupted.find(
+        (j) => j.deploymentId === deployment.id && movedPointerTo(j.payload, deployment.currentReleaseId),
+      );
       if (!transient && !pointerJob) continue;
       const jobs = await this.jobService.listJobs({ deploymentId: deployment.id });
       if (jobs.some((j) => j.status === 'queued' || j.status === 'running')) continue; // the job settles it (FR-032)
 
       let observed: ObservedProject;
       try {
-        observed = { kind: 'containers', containers: await this.dockerService.composeHealth(this.projectName(deployment.id)) };
+        observed = {
+          kind: 'containers',
+          containers: await this.dockerService.composeHealth(this.projectName(deployment.id)),
+        };
       } catch (err) {
         observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
       }
@@ -7815,7 +8551,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         const provisioned = await this.provisionAuth(restored);
         await this.materializeCompose(restored, provisioned?.env ?? {}, logBoth);
       } catch (err) {
-        await logBoth('error', `Could not restore release ${target} as active: ${err instanceof Error ? err.message : String(err)}`);
+        await logBoth(
+          'error',
+          `Could not restore release ${target} as active: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
     if (deployment.currentReleaseId === target) {
@@ -7862,7 +8601,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const targets = selectBootHealTargets(candidates);
     for (const id of targets) {
       await this.loggingService
-        .logDeployment(id, 'warn', 'Boot health check: a service is unhealthy or crashed after startup; restarting the app once.')
+        .logDeployment(
+          id,
+          'warn',
+          'Boot health check: a service is unhealthy or crashed after startup; restarting the app once.',
+        )
         .catch(() => undefined);
       await this.queueAction(this.requireDeployment(id), 'restart', 'boot-heal');
     }
@@ -7993,7 +8736,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const present = new Set(current.map(key));
       for (const r of state.ran) {
         if (!present.has(key(r))) {
-          results.push({ ...r, ok: false, reason: 'removed', output: 'the app was removed or stopped since the prepare; its dump may remain in its data root' });
+          results.push({
+            ...r,
+            ok: false,
+            reason: 'removed',
+            output: 'the app was removed or stopped since the prepare; its dump may remain in its data root',
+          });
         }
       }
     } else {
@@ -8006,12 +8754,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // A lifecycle job that ran on a participant after its dump was taken means
     // the dump no longer matches the app's data (FR-014).
     if (state.openSince) {
-      const disturbed = await this.disturbedSince(state.openSince, [...new Set((state.ran ?? toRelease).map((r) => r.deploymentId))]);
+      const disturbed = await this.disturbedSince(state.openSince, [
+        ...new Set((state.ran ?? toRelease).map((r) => r.deploymentId)),
+      ]);
       for (const entry of results) {
         if (entry.ok && disturbed.has(entry.deploymentId)) {
           entry.ok = false;
           entry.reason = 'disturbed';
-          entry.output = 'a lifecycle operation ran on this app while the backup was open; the captured dump may not match its data';
+          entry.output =
+            'a lifecycle operation ran on this app while the backup was open; the captured dump may not match its data';
         }
       }
     }
@@ -8021,7 +8772,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         participationId: s.participationId,
         ok: false,
         reason: 'skipped-at-prepare',
-        output: s.reason === 'busy' ? 'the app was busy at prepare; it was not quiesced and its data may be inconsistent in this backup' : 'the app was removed at prepare',
+        output:
+          s.reason === 'busy'
+            ? 'the app was busy at prepare; it was not quiesced and its data may be inconsistent in this backup'
+            : 'the app was removed at prepare',
       });
     }
 
@@ -8053,7 +8807,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         const jobs = await this.jobService.listJobs({ deploymentId: id });
         if (jobs.some((j) => Date.parse(j.startedAt) >= since)) out.add(id);
       } catch (err) {
-        this.logger.warn('Could not read jobs to judge whether a backup was disturbed', { deploymentId: id, error: String(err) });
+        this.logger.warn('Could not read jobs to judge whether a backup was disturbed', {
+          deploymentId: id,
+          error: String(err),
+        });
       }
     }
     return out;
@@ -8096,7 +8853,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const pending = await this.restoreBroker.pendingFor(provider.id);
     const reindex = !(await this.restoreIndex.hasPublished(provider.id));
     return {
-      requests: pending.map((r) => ({ id: r.id, captureId: r.captureId, destination: r.destination, deadlineAt: r.deadlineAt })),
+      requests: pending.map((r) => ({
+        id: r.id,
+        captureId: r.captureId,
+        destination: r.destination,
+        deadlineAt: r.deadlineAt,
+      })),
       reindex,
     };
   }
@@ -8121,7 +8883,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       throw new ConflictError(`Restore request '${requestId}' has expired.`, { code: 'RESTORE_REQUEST_EXPIRED' });
     }
     if (record.status !== 'pending') {
-      throw new ConflictError(`Restore request '${requestId}' is already claimed.`, { code: 'RESTORE_REQUEST_ALREADY_CLAIMED' });
+      throw new ConflictError(`Restore request '${requestId}' is already claimed.`, {
+        code: 'RESTORE_REQUEST_ALREADY_CLAIMED',
+      });
     }
     // The checks above are the FRIENDLY answers; this is the decision. The
     // compare-and-set re-reads under the store's own lock and reports whether
@@ -8133,7 +8897,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       (current) => ({ ...current, status: 'claimed', claimedAt: new Date().toISOString() }),
     );
     if (!claimed.applied) {
-      throw new ConflictError(`Restore request '${requestId}' is already claimed.`, { code: 'RESTORE_REQUEST_ALREADY_CLAIMED' });
+      throw new ConflictError(`Restore request '${requestId}' is already claimed.`, {
+        code: 'RESTORE_REQUEST_ALREADY_CLAIMED',
+      });
     }
     return { ok: true };
   }
@@ -8159,7 +8925,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       throw new ConflictError(`Restore request '${requestId}' has expired.`, { code: 'RESTORE_REQUEST_EXPIRED' });
     }
     if (record.status === 'pending') {
-      throw new ConflictError(`Restore request '${requestId}' has not been claimed yet.`, { code: 'RESTORE_REQUEST_NOT_CLAIMED' });
+      throw new ConflictError(`Restore request '${requestId}' has not been claimed yet.`, {
+        code: 'RESTORE_REQUEST_NOT_CLAIMED',
+      });
     }
     await this.restoreBroker.transition(
       requestId,
@@ -8201,12 +8969,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     for (const target of declared) {
       const destPath = resolveContainedDir(appRoot, target.path);
       if (!destPath) {
-        this.logger.error('Push target escapes the app data root — dropping', new Error('push target containment violation'), {
-          deploymentId,
-          app: deployment.app,
-          targetId: target.id,
-          path: target.path,
-        });
+        this.logger.error(
+          'Push target escapes the app data root — dropping',
+          new Error('push target containment violation'),
+          {
+            deploymentId,
+            app: deployment.app,
+            targetId: target.id,
+            path: target.path,
+          },
+        );
         continue;
       }
       targets.push({
@@ -8233,7 +9005,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * operator needs to know the reindex/reconnect didn't happen — there is
    * nothing to roll back.
    */
-  protected override async executePushHook(deploymentId: string, targetId: string): Promise<PostDeploymentPushHookResponse> {
+  protected override async executePushHook(
+    deploymentId: string,
+    targetId: string,
+  ): Promise<PostDeploymentPushHookResponse> {
     const deployment = this.requireDeployment(deploymentId);
     const hook = (await this.readActiveManifest(deployment))?.push?.find((t) => t.id === targetId)?.postHook;
     if (!hook) return { ok: true };
@@ -8286,7 +9061,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await chmod(dir, 0o700).catch(() => undefined);
       await chmod(`${dir}/data.tar.gz`, 0o600).catch(() => undefined);
     }
-    await chmod(this.storageService.resolveHolaPath('deployments', deploymentId, 'snapshots'), 0o700).catch(() => undefined);
+    await chmod(this.storageService.resolveHolaPath('deployments', deploymentId, 'snapshots'), 0o700).catch(
+      () => undefined,
+    );
   }
 
   /**
@@ -8322,10 +9099,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       );
     }
     if (snap.empty) {
-      await log('info', `Pre-upgrade snapshot ${snap.snapshotId} recorded no app data for this release — nothing to restore.`);
+      await log(
+        'info',
+        `Pre-upgrade snapshot ${snap.snapshotId} recorded no app data for this release — nothing to restore.`,
+      );
       return false;
     }
-    const tarPath = this.storageService.resolveHolaPath('deployments', deploymentId, 'snapshots', snap.snapshotId, 'data.tar.gz');
+    const tarPath = this.storageService.resolveHolaPath(
+      'deployments',
+      deploymentId,
+      'snapshots',
+      snap.snapshotId,
+      'data.tar.gz',
+    );
     await log('info', `Restoring app data from pre-upgrade snapshot ${snap.snapshotId}…`);
     await restoreTarGzInto(tarPath, this.appRootFor(deploymentId), this.restoreStagingDir());
     return true;
@@ -8366,13 +9152,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       deployment.multiInstance = manifest.multiInstance === true;
       if (deployment.multiInstance) item.multiInstance = true;
       await this.persistDeployment(deployment).catch((err) => {
-        this.logger.warn('Failed to persist multiInstance backfill', { deploymentId: deployment.id, error: String(err) });
+        this.logger.warn('Failed to persist multiInstance backfill', {
+          deploymentId: deployment.id,
+          error: String(err),
+        });
       });
     }
   }
 
   protected override async enrichUpdateInfo(
-    items: Array<{ id?: string; app: string; version?: string; latestVersion?: string; updateAvailable?: boolean; channel?: string; latestVersionChannel?: string; versionChannel?: string; multiInstance?: boolean }>,
+    items: Array<{
+      id?: string;
+      app: string;
+      version?: string;
+      latestVersion?: string;
+      updateAvailable?: boolean;
+      channel?: string;
+      latestVersionChannel?: string;
+      versionChannel?: string;
+      multiInstance?: boolean;
+    }>,
   ): Promise<void> {
     await this.backfillMultiInstance(items);
     if (!this.catalogService || items.length === 0) return;
@@ -8386,7 +9185,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const source = sourceOf(item);
       const key = `${source}::${item.app}`;
       if (entriesByKey.has(key)) continue;
-      if (source === '(ref)') { entriesByKey.set(key, undefined); continue; }
+      if (source === '(ref)') {
+        entriesByKey.set(key, undefined);
+        continue;
+      }
       try {
         const { items: versions } = await this.catalogService.getVersions(item.app, source);
         entriesByKey.set(key, versions);
@@ -8412,7 +9214,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // `stable` — #428), by version precedence, never by list position.
       // A version this host cannot run (spec 015: floor above the running
       // Hola) is never offered as an update.
-      const newest = newestEligibleVersion(entries.filter((v) => v.compatible !== false), channel);
+      const newest = newestEligibleVersion(
+        entries.filter((v) => v.compatible !== false),
+        channel,
+      );
       if (!newest) continue;
       item.latestVersion = newest.version;
       item.latestVersionChannel = newest.channel ?? STABLE_CHANNEL;
@@ -8434,9 +9239,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * Fail-safe: any catalog/bundle error falls back to the cheap signal so the
    * detail page still renders a plain "update available".
    */
-  protected override async buildUpdateCheck(
-    detail: GetDeploymentResponse,
-  ): Promise<GetDeploymentUpdateCheckResponse> {
+  protected override async buildUpdateCheck(detail: GetDeploymentResponse): Promise<GetDeploymentUpdateCheckResponse> {
     const base: GetDeploymentUpdateCheckResponse = {
       installedVersion: detail.version,
       latestVersion: detail.latestVersion,
@@ -8452,7 +9255,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // rc-channel version for an rc deployment, and getVersionDetail's default
       // channel is `stable`; without this a pinned rc target would spuriously
       // 400 VERSION_NOT_ON_CHANNEL instead of returning its upgrade metadata.
-      const target = await this.catalogService.getVersionDetail(detail.app, detail.latestVersion, source, detail.channel);
+      const target = await this.catalogService.getVersionDetail(
+        detail.app,
+        detail.latestVersion,
+        source,
+        detail.channel,
+      );
       const upgrade = target.upgrade;
       return {
         ...base,
@@ -8578,7 +9386,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * deployment; only a successful attempt-phase write leaves an entry, so a
    * fault that already warned once is not reported again on confirmation.
    */
-  private readonly pendingIdentityConfirm = new Map<string, { appRoot: string; host: string; releaseId: string | null }>();
+  private readonly pendingIdentityConfirm = new Map<
+    string,
+    { appRoot: string; host: string; releaseId: string | null }
+  >();
 
   /**
    * Write this feature's two platform-authored JSON records for an install
@@ -8636,9 +9447,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const facts = this.identityFacts(deployment, host, manifest);
       const now = new Date().toISOString();
       const prior = await this.readIdentityRecord(appRoot);
-      const confirmed = prior && prior.deploymentId === deployment.id && typeof prior.startedAt === 'string'
-        ? (prior as InstallIdentityRecord)
-        : undefined;
+      const confirmed =
+        prior && prior.deploymentId === deployment.id && typeof prior.startedAt === 'string'
+          ? (prior as InstallIdentityRecord)
+          : undefined;
       let identity: InstallIdentityRecord;
       if (confirmed && confirmed.releaseId === facts.releaseId) {
         // The confirmed release is the one being brought up (a restart, or a
@@ -8656,7 +9468,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         };
         identity = confirmed
           ? { ...confirmed, schema: INSTANCE_RECORD_SCHEMA, writtenBy: getHolaVersion(), writtenAt: now, attempt }
-          : { schema: INSTANCE_RECORD_SCHEMA, writtenBy: getHolaVersion(), writtenAt: now, ...facts, startedAt: null, attempt };
+          : {
+              schema: INSTANCE_RECORD_SCHEMA,
+              writtenBy: getHolaVersion(),
+              writtenAt: now,
+              ...facts,
+              startedAt: null,
+              attempt,
+            };
       }
       await this.storageService.writeFile(
         `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
@@ -8778,10 +9597,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // recursive `mkdir` would otherwise create the PARENT under the umask
       // and only mode the leaf, leaving `<appsBindRoot>/.hola/` traversable
       // and every install's existence enumerable.
-      await this.storageService.ensureDir(
-        `${this.appsBindRoot()}/${INSTALL_ENV_ROOT_DIR}`,
-        INSTALL_ENV_DIR_MODE,
-      );
+      await this.storageService.ensureDir(`${this.appsBindRoot()}/${INSTALL_ENV_ROOT_DIR}`, INSTALL_ENV_DIR_MODE);
       await this.storageService.ensureDir(envDir, INSTALL_ENV_DIR_MODE);
       const env = appEnvOf(manifest);
       const envRecord: InstallEnvRecord = {
@@ -8790,11 +9606,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         deploymentId: deployment.id,
         env,
       };
-      await this.storageService.writeFile(
-        `${envDir}/${ENV_RECORD_FILE}`,
-        JSON.stringify(envRecord, null, 2),
-        0o600,
-      );
+      await this.storageService.writeFile(`${envDir}/${ENV_RECORD_FILE}`, JSON.stringify(envRecord, null, 2), 0o600);
     } catch (error) {
       this.logger.warn('Failed to write install identity/environment records', {
         deploymentId: deployment.id,
@@ -8910,7 +9722,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     try {
       if (!(await this.storageService.fileExists(path))) return undefined;
       const raw: unknown = JSON.parse(await this.storageService.readFileAsString(path));
-      return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Partial<InstallIdentityRecord>) : undefined;
+      return raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Partial<InstallIdentityRecord>)
+        : undefined;
     } catch {
       return undefined;
     }
@@ -8945,8 +9759,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * job fails before any container starts.
    */
   private async provisionAuth(
-    deployment: EnhancedDeploymentDetail
-  ): Promise<{ env: Record<string, string>; credentials?: ProvisionCredentials; auth: NonNullable<FinalizedManifest['auth']> } | null> {
+    deployment: EnhancedDeploymentDetail,
+  ): Promise<{
+    env: Record<string, string>;
+    credentials?: ProvisionCredentials;
+    auth: NonNullable<FinalizedManifest['auth']>;
+  } | null> {
     const auth = await this.readActiveAuth(deployment);
     // Nothing to do for `none` unless it's explicitly gated by a forward-auth fallback.
     const wantsFallback = auth?.fallback === 'forward-auth' && auth.mode !== 'forward-auth';
@@ -9017,7 +9835,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     deployment: EnhancedDeploymentDetail,
     provisioned: { credentials?: ProvisionCredentials; auth: NonNullable<FinalizedManifest['auth']> },
     projectName: string,
-    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<void> {
     const setup = provisioned.auth.oidc?.setup;
     const creds = provisioned.credentials;
@@ -9032,14 +9850,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       redirectUri: creds.redirectUri,
       host: this.routingRuleFor(deployment).host,
     };
-    const apply = (args: string[]) =>
-      args.map(a => a.replace(/\{\{(\w+)\}\}/g, (_, k) => subs[k] ?? `{{${k}}}`));
+    const apply = (args: string[]) => args.map((a) => a.replace(/\{\{(\w+)\}\}/g, (_, k) => subs[k] ?? `{{${k}}}`));
 
     for (let attempt = 1; attempt <= this.authSetupMaxAttempts; attempt++) {
-      if (attempt > 1) await new Promise(r => setTimeout(r, this.authSetupIntervalMs));
+      if (attempt > 1) await new Promise((r) => setTimeout(r, this.authSetupIntervalMs));
 
       if (setup.check) {
-        const chk = await this.dockerService.composeExec(dir, projectName, service, apply(setup.check), { user: setup.user, profiles: await this.composeProfiles(deployment.id) });
+        const chk = await this.dockerService.composeExec(dir, projectName, service, apply(setup.check), {
+          user: setup.user,
+          profiles: await this.composeProfiles(deployment.id),
+        });
         if (!chk.success) {
           await logBoth('info', `Auth setup: app not ready yet (attempt ${attempt}/${this.authSetupMaxAttempts})`);
           continue; // app likely still starting; retry
@@ -9050,7 +9870,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         }
       }
 
-      const cmd = await this.dockerService.composeExec(dir, projectName, service, apply(setup.command), { user: setup.user, profiles: await this.composeProfiles(deployment.id) });
+      const cmd = await this.dockerService.composeExec(dir, projectName, service, apply(setup.command), {
+        user: setup.user,
+        profiles: await this.composeProfiles(deployment.id),
+      });
       if (cmd.success) {
         await logBoth('info', 'Auth setup: OIDC source configured');
         return;
@@ -9067,7 +9890,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     deployment: EnhancedDeploymentDetail,
     provisioned: { credentials?: ProvisionCredentials; auth: NonNullable<FinalizedManifest['auth']> },
     projectName: string,
-    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<void> {
     await this.runPostDeploySetup(deployment, provisioned, projectName, logBoth);
     // Re-emit the route with the gate whenever a forward-auth middleware was
@@ -9093,16 +9916,21 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private async writeOidcCredentialsFile(
     deployment: EnhancedDeploymentDetail,
     provisioned: { credentials?: ProvisionCredentials; auth: NonNullable<FinalizedManifest['auth']> },
-    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<void> {
     const cf = provisioned.auth.oidc?.credentialsFile;
     const creds = provisioned.credentials;
     if (!cf || !creds) return;
 
     const content = JSON.stringify(
-      { issuer: creds.issuer, clientId: creds.clientId, clientSecret: creds.clientSecret, redirectUri: creds.redirectUri },
+      {
+        issuer: creds.issuer,
+        clientId: creds.clientId,
+        clientSecret: creds.clientSecret,
+        redirectUri: creds.redirectUri,
+      },
       null,
-      2
+      2,
     );
 
     // Resolve under the app's data root; reject path traversal out of it.
@@ -9193,7 +10021,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Steps 5-10 (APPLICATION, spec 008 R8): origin-AGNOSTIC, unchanged from
     // spec 007, run identically regardless of which acquisition branch above
     // landed the payload.
-    await this.applyRestoredPayload(deployment, composeDir, projectName, registryAuth, provisioned, targetAppRoot, logBoth);
+    await this.applyRestoredPayload(
+      deployment,
+      composeDir,
+      projectName,
+      registryAuth,
+      provisioned,
+      targetAppRoot,
+      logBoth,
+    );
   }
 
   /** Persist `restoreStartedAt` and flush it before any write to the target root (#489). Shared by both acquisition origins. */
@@ -9220,10 +10056,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const source = await this.getRestoreSource(choice.candidateId);
     const eligibility = checkCandidateStillEligible(source, deployment.app, deployment.id);
     if (!eligibility.ok) {
-      throw new ConflictError(
-        `Restore source '${choice.candidateId}' is no longer available (${eligibility.code}).`,
-        { code: eligibility.code, candidateId: choice.candidateId },
-      );
+      throw new ConflictError(`Restore source '${choice.candidateId}' is no longer available (${eligibility.code}).`, {
+        code: eligibility.code,
+        candidateId: choice.candidateId,
+      });
     }
     const sourceDeployment = source!.deployment;
     await logBoth('info', `Restoring app data from '${sourceDeployment.name}' (${sourceDeployment.id})…`);
@@ -9232,7 +10068,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // fail-closed pre/post-hook policy `capturePreUpgradeSnapshot` applies —
     // read from the SOURCE's own currently-active release.
     const sourceReleaseId = sourceDeployment.currentReleaseId;
-    const sourceManifest = sourceReleaseId ? await this.readReleaseManifest(sourceDeployment.id, sourceReleaseId) : undefined;
+    const sourceManifest = sourceReleaseId
+      ? await this.readReleaseManifest(sourceDeployment.id, sourceReleaseId)
+      : undefined;
     // A STOPPED source is an eligible candidate (`SETTLED_STATUSES`), and it
     // has no containers to `compose exec` into — every hook would fail and,
     // being fail-closed, would fail the whole install for an app that needs no
@@ -9242,7 +10080,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // silent so "no hook ran" is never something the operator has to infer.
     const sourceIsRunning = sourceDeployment.status === 'running';
     if (!sourceIsRunning && backupParticipations(sourceManifest?.backup).length > 0) {
-      await logBoth('info', `Restore source '${sourceDeployment.name}' is stopped; skipping its quiesce hooks (its files are static).`);
+      await logBoth(
+        'info',
+        `Restore source '${sourceDeployment.name}' is stopped; skipping its quiesce hooks (its files are static).`,
+      );
     }
     const participants: BackupParticipant[] = sourceIsRunning
       ? backupParticipations(sourceManifest?.backup).map((p) => ({
@@ -9274,7 +10115,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // different, host-bind-mounted directory a foreign container writes into.
     // Deleted in a `finally` on success and failure alike.
     const captureStagingRelDir = `deployments/${deployment.id}/capture-staging`;
-    const captureStagingPath = this.storageService.resolveHolaPath('deployments', deployment.id, 'capture-staging', 'data.tar.gz');
+    const captureStagingPath = this.storageService.resolveHolaPath(
+      'deployments',
+      deployment.id,
+      'capture-staging',
+      'data.tar.gz',
+    );
 
     try {
       try {
@@ -9329,14 +10175,21 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Step 2 (FR-013a's precedent applied to this origin): the index may
     // have changed, or the provider's consent may have been revoked, since
     // `createFromDraft` last checked.
-    const { entry, providerStillConsented } = await this.getProviderRestoreSource(parsed.providerDeploymentId, parsed.captureId, deployment.app);
+    const { entry, providerStillConsented } = await this.getProviderRestoreSource(
+      parsed.providerDeploymentId,
+      parsed.captureId,
+      deployment.app,
+    );
     if (!entry || !providerStillConsented) {
       throw new ConflictError(
         `Restore source '${choice.candidateId}' is no longer available (RESTORE_CANDIDATE_GONE).`,
         { code: 'RESTORE_CANDIDATE_GONE', candidateId: choice.candidateId },
       );
     }
-    await logBoth('info', `Restoring app data from provider '${parsed.providerDeploymentId}', capture '${parsed.captureId}'…`);
+    await logBoth(
+      'info',
+      `Restoring app data from provider '${parsed.providerDeploymentId}', capture '${parsed.captureId}'…`,
+    );
 
     // Step 3: create the request (server-mints id + destination — never the
     // provider, FR-027) and poll the PERSISTED record in-process until a
@@ -9365,7 +10218,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const releaseWait = this.restoreBroker.retainWhileWaiting(requestId);
     try {
       await this.restoreBroker.update((store) => ({ ...store, [requestId]: record }));
-      await logBoth('info', `Restore: waiting for the provider to deliver capture '${parsed.captureId}' into ${destination}…`);
+      await logBoth(
+        'info',
+        `Restore: waiting for the provider to deliver capture '${parsed.captureId}' into ${destination}…`,
+      );
 
       let final: RestoreRequestRecord | undefined;
       let providerGone = false;
@@ -9404,10 +10260,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         );
       }
       if (final.status === 'failed') {
-        throw new ConflictError(
-          `Restore provider reported failure: ${final.failureReason ?? 'no reason given'}`,
-          { code: 'RESTORE_HOOK_FAILED', reason: final.failureReason },
-        );
+        throw new ConflictError(`Restore provider reported failure: ${final.failureReason ?? 'no reason given'}`, {
+          code: 'RESTORE_HOOK_FAILED',
+          reason: final.failureReason,
+        });
       }
 
       // Step 4 (FR-041, closes #486): a repository restore tool reproduces
@@ -9484,10 +10340,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // landed the payload (a root-relative extraction, or a located-and-moved
     // subtree), the assertion is the same: the payload must actually be there.
     if (!(await dirHasContents(targetAppRoot, [INSTALL_MARKERS_DIR]))) {
-      throw new ConflictError(
-        `Restore produced no data: the source was empty.`,
-        { code: 'RESTORE_PAYLOAD_EMPTY', deploymentId: deployment.id },
-      );
+      throw new ConflictError(`Restore produced no data: the source was empty.`, {
+        code: 'RESTORE_PAYLOAD_EMPTY',
+        deploymentId: deployment.id,
+      });
     }
 
     // Step 6 (FR-017, R13): the app's OWN declaration for the release being
@@ -9550,16 +10406,22 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     );
     if (hookServices.length > 0) {
       await logBoth('info', `Restore: starting ${hookServices.join(', ')}…`);
-      const up = await this.dockerService.composeUp(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id), {
-        services: hookServices,
-        wait: true,
-        timeoutMs: RESTORE_HOOK_WAIT_TIMEOUT_MS,
-      });
+      const up = await this.dockerService.composeUp(
+        composeDir,
+        projectName,
+        registryAuth,
+        await this.composeProfiles(deployment.id),
+        {
+          services: hookServices,
+          wait: true,
+          timeoutMs: RESTORE_HOOK_WAIT_TIMEOUT_MS,
+        },
+      );
       if (!up.success) {
-        throw new ConflictError(
-          `A restore hook service never became healthy: ${up.output}`,
-          { code: 'RESTORE_HOOK_FAILED', service: hookServices.join(',') },
-        );
+        throw new ConflictError(`A restore hook service never became healthy: ${up.output}`, {
+          code: 'RESTORE_HOOK_FAILED',
+          service: hookServices.join(','),
+        });
       }
 
       const restoreParticipants: BackupParticipant[] = restoreDeclarations
@@ -9636,7 +10498,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           deploymentId: deployment.id,
           error: error instanceof Error ? error.message : String(error),
         });
-        await log('warn', 'Could not remove the private-ingress companion now; the removal finishes the next time the app starts.');
+        await log(
+          'warn',
+          'Could not remove the private-ingress companion now; the removal finishes the next time the app starts.',
+        );
       }
       return;
     }
@@ -9646,9 +10511,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   private jobTypeToAction(type: Job['type']): string {
     switch (type) {
-      case 'stop': return 'stop';
-      case 'backup': return 'delete';
-      default: return 'start';
+      case 'stop':
+        return 'stop';
+      case 'backup':
+        return 'delete';
+      default:
+        return 'start';
     }
   }
 
@@ -9689,8 +10557,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // job that would materialize a release other than the one it was created
     // for has no correct behaviour available to it, and reporting `completed`
     // after doing the wrong thing is the outcome being removed.
-    const targetReleaseId = (ctx.payload.targetReleaseId as string | undefined)
-      ?? (ctx.payload.releaseId as string | undefined);
+    const targetReleaseId =
+      (ctx.payload.targetReleaseId as string | undefined) ?? (ctx.payload.releaseId as string | undefined);
     if (targetReleaseId && deployment.currentReleaseId && deployment.currentReleaseId !== targetReleaseId) {
       const refusal =
         `Refusing ${action}: this job targets release ${targetReleaseId} but ${deployment.currentReleaseId} is now ` +
@@ -9717,7 +10585,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
       if (action === 'stop' || action === 'delete') {
         await this.detachPlatformAttachments(deploymentId);
-        const res = await this.dockerService.composeDown(this.runtimeDir(deploymentId), projectName, await this.composeProfiles(deployment.id));
+        const res = await this.dockerService.composeDown(
+          this.runtimeDir(deploymentId),
+          projectName,
+          await this.composeProfiles(deployment.id),
+        );
         output = res.output;
         if (!res.success && action !== 'delete') throw new Error(res.output);
         nextStatus = 'stopped';
@@ -9727,10 +10599,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
         if (profileChange) {
-          await logBoth('info', `Applying Compose profiles: ${(deployment.selectedProfiles ?? []).join(', ') || 'none'}.`);
+          await logBoth(
+            'info',
+            `Applying Compose profiles: ${(deployment.selectedProfiles ?? []).join(', ') || 'none'}.`,
+          );
         }
         const provisioned = await this.provisionAuth(deployment);
-        const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName);
+        const composeDir = await this.materializeComposeOrStop(
+          deployment,
+          provisioned?.env ?? {},
+          logBoth,
+          projectName,
+        );
         if (provisioned) await this.writeOidcCredentialsFile(deployment, provisioned, logBoth);
         // Use `up -d` (recreate) rather than `docker compose restart`: restart
         // restarts the existing containers in place and would NOT re-read the
@@ -9747,7 +10627,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // services that were RUNNING and still carry the same id afterwards —
         // anything `up -d` recreated has already cycled, and an exited one-shot
         // init container is deliberately left exited rather than re-run.
-        const before = profileChange ? new Map<string, { id?: string; running: boolean }>() : await this.composeStateById(composeDir, projectName);
+        const before = profileChange
+          ? new Map<string, { id?: string; running: boolean }>()
+          : await this.composeStateById(composeDir, projectName);
         const registryAuth = await this.resolveRegistryAuth(deployment);
         // Timeout stated, not inherited (#487). A restart recreates whatever
         // the freshly materialized compose changed and clears the same
@@ -9764,9 +10646,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Idempotent: while the old network exists, so does the need.
         const migrating = await this.planLegacyMove(deploymentId);
         if (migrating.migrating) {
-          await logBoth('info', migrating.unknown
-            ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
-            : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
+          await logBoth(
+            'info',
+            migrating.unknown
+              ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
+              : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`,
+          );
         }
         // A newly enabled profile can bring images this host has never pulled
         // (a model server is gigabytes), so a profile change pulls first, under
@@ -9775,7 +10660,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           const space = await this.checkDiskSpace();
           if (!space.ok) throw new Error(`INSUFFICIENT_DISK: ${space.message}`);
           await logBoth('info', 'Pulling images for the selected profiles…');
-          const pull = await this.dockerService.composePull(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id));
+          const pull = await this.dockerService.composePull(
+            composeDir,
+            projectName,
+            registryAuth,
+            await this.composeProfiles(deployment.id),
+          );
           if (!pull.success) throw new Error(`Image pull failed: ${pull.output}`);
           // Only now, with the new set's images present, take out what the
           // disabled profiles ran: a refused pull leaves the app as it was.
@@ -9784,17 +10674,29 @@ export class RealDeploymentService extends InMemoryDeploymentService {
             : [];
           await this.removeDeselectedProfileServices(deployment, previous, composeDir, logBoth);
         }
-        const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id), {
-          timeoutMs: COMPOSE_UP_TIMEOUT_MS,
-          forceRecreate: migrating.migrating,
-        });
+        const res = await this.dockerService.composeUp(
+          composeDir,
+          projectName,
+          registryAuth,
+          await this.composeProfiles(deployment.id),
+          {
+            timeoutMs: COMPOSE_UP_TIMEOUT_MS,
+            forceRecreate: migrating.migrating,
+          },
+        );
         output = res.output;
         if (!res.success) throw new Error(res.output);
         // Spec 012: Traefik and the channel services join this app's own
         // network now that it exists. Before auth wiring, which probes the app.
         await this.reconcilePlatformAttachments(deploymentId, logBoth);
         await this.removeLegacyProjectNetworks(deploymentId, logBoth);
-        const restarted = await this.restartUntouchedServices(composeDir, projectName, before, await this.composeProfiles(deployment.id), logBoth);
+        const restarted = await this.restartUntouchedServices(
+          composeDir,
+          projectName,
+          before,
+          await this.composeProfiles(deployment.id),
+          logBoth,
+        );
         if (restarted.length > 0) output = `${output}\nRestarted: ${restarted.join(', ')}`;
         await this.tsSyncRoute(deployment);
         if (provisioned) await this.completeAuthWiring(deployment, provisioned, projectName, logBoth);
@@ -9833,7 +10735,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           const restoreTarget = targetReleaseId ?? deployment.currentReleaseId ?? '';
           await logBoth('info', 'Data-aware rollback: stopping containers before restoring app data…');
           await this.detachPlatformAttachments(deploymentId);
-          const down = await this.dockerService.composeDown(this.runtimeDir(deploymentId), projectName, await this.composeProfiles(deployment.id));
+          const down = await this.dockerService.composeDown(
+            this.runtimeDir(deploymentId),
+            projectName,
+            await this.composeProfiles(deployment.id),
+          );
           if (!down.success) {
             throw new Error(
               `Refusing to restore app data: the containers could not be stopped, and replacing the data root under ` +
@@ -9854,7 +10760,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // Private ingress removal must run while the companion is still in the compose file (spec 010).
         await this.tsBeforeUp(deployment, logBoth);
         const provisioned = await this.provisionAuth(deployment);
-        const composeDir = await this.materializeComposeOrStop(deployment, provisioned?.env ?? {}, logBoth, projectName, elevatedRefusal);
+        const composeDir = await this.materializeComposeOrStop(
+          deployment,
+          provisioned?.env ?? {},
+          logBoth,
+          projectName,
+          elevatedRefusal,
+        );
         // Drop the provisioned OIDC creds file into the data root before `up` so a
         // bundle sidecar can render the app's SSO config for first boot (e.g. Immich).
         // Restore-on-install (FR-019, research R10): a restore's OWN extraction
@@ -9871,16 +10783,21 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         const space = await this.checkDiskSpace();
         if (!space.ok) throw new Error(`INSUFFICIENT_DISK: ${space.message}`);
         await logBoth('info', 'Pulling images (first install can take several minutes)…');
-        const pull = await this.dockerService.composePull(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id));
+        const pull = await this.dockerService.composePull(
+          composeDir,
+          projectName,
+          registryAuth,
+          await this.composeProfiles(deployment.id),
+        );
         if (!pull.success) {
           // A companion image that cannot be pulled fails the deploy like any other image (spec 010):
           // name it, so the operator is not left guessing which of the stack's images it was.
-          const companion = deployment.tailscaleIngress?.enabled === true && !this.tsBackendProblems.has(deploymentId)
-            ? tailscaleImage()
-            : undefined;
-          const hint = companion && !pull.output.includes(companion)
-            ? ` (private ingress companion image: ${companion})`
-            : '';
+          const companion =
+            deployment.tailscaleIngress?.enabled === true && !this.tsBackendProblems.has(deploymentId)
+              ? tailscaleImage()
+              : undefined;
+          const hint =
+            companion && !pull.output.includes(companion) ? ` (private ingress companion image: ${companion})` : '';
           throw new Error(`Image pull failed${hint}: ${pull.output}`);
         }
         await ctx.setProgress(60);
@@ -9896,8 +10813,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         const profileSwitch = releaseProfileSwitchOf(ctx.payload);
         if (profileSwitch && (action === 'deploy' || action === 'rollback')) {
           await this.removeDeselectedProfileServices(deployment, profileSwitch.previousProfiles, composeDir, logBoth, {
-            previousCompose: composeServiceProfiles(await this.readReleaseCompose(deploymentId, profileSwitch.fromReleaseId)),
-            beforeRemoval: () => { reachedUp = true; },
+            previousCompose: composeServiceProfiles(
+              await this.readReleaseCompose(deploymentId, profileSwitch.fromReleaseId),
+            ),
+            beforeRemoval: () => {
+              reachedUp = true;
+            },
           });
         }
 
@@ -9918,15 +10839,24 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // just extracted one, reach this line equally cold.
         const migrating = await this.planLegacyMove(deploymentId);
         if (migrating.migrating) {
-          await logBoth('info', migrating.unknown
-            ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
-            : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`);
+          await logBoth(
+            'info',
+            migrating.unknown
+              ? 'Could not tell whether this app is still on its old networks; recreating all of its containers to be safe.'
+              : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`,
+          );
         }
         reachedUp = true;
-        const res = await this.dockerService.composeUp(composeDir, projectName, registryAuth, await this.composeProfiles(deployment.id), {
-          timeoutMs: COMPOSE_UP_TIMEOUT_MS,
-          forceRecreate: migrating.migrating,
-        });
+        const res = await this.dockerService.composeUp(
+          composeDir,
+          projectName,
+          registryAuth,
+          await this.composeProfiles(deployment.id),
+          {
+            timeoutMs: COMPOSE_UP_TIMEOUT_MS,
+            forceRecreate: migrating.migrating,
+          },
+        );
         output = res.output;
         if (!res.success) throw new Error(res.output);
         // Spec 012: Traefik and the channel services join this app's own
@@ -9970,7 +10900,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       deployment.lastUpdated = new Date().toISOString();
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
-      await logBoth('error', `Deployment action '${action}' failed: ${error instanceof Error ? error.message : String(error)}`);
+      await logBoth(
+        'error',
+        `Deployment action '${action}' failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
       if (action === 'deploy' && !reachedUp) await this.revertUnstartedPromote(deployment, ctx.payload, logBoth);
       throw error;
     }
@@ -9981,7 +10914,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private routingRuleFor(deployment: EnhancedDeploymentDetail): ReturnType<RoutingService['generateRule']> {
     const release = deployment.currentReleaseId ? this.releases.get(deployment.currentReleaseId) : undefined;
     const port = release?.ports?.[0]?.container;
-    const rule = this.routingService.generateRule({ deploymentId: deployment.id, appName: deployment.app, subdomain: deployment.subdomain, port });
+    const rule = this.routingService.generateRule({
+      deploymentId: deployment.id,
+      appName: deployment.app,
+      subdomain: deployment.subdomain,
+      port,
+    });
     // Every route-producing path (activate, reconcile at startup, the
     // forward-auth re-emit, a restart) comes through here, so this is where a
     // `tailscale-only` deployment's route is decided ONCE (#596). The host is
@@ -10081,14 +11019,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       this.logger.warn('Startup reconciliation failed', { error: err instanceof Error ? err.message : String(err) });
     });
     await this.rearmOpenPrepare().catch((err) => {
-      this.logger.warn('Could not re-arm an open backup prepare', { error: err instanceof Error ? err.message : String(err) });
+      this.logger.warn('Could not re-arm an open backup prepare', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     });
     this.scheduleBootHealthPass();
 
     // Rebuild Traefik routing from the persisted active deployments.
     const rules = Array.from(this.deployments.values())
-      .filter(d => d.currentReleaseId)
-      .map(d => this.routingRuleFor(d));
+      .filter((d) => d.currentReleaseId)
+      .map((d) => this.routingRuleFor(d));
     await this.routingService.reconcile(rules);
 
     this.logger.info('Rehydrated deployments from storage', { count: this.deployments.size });
@@ -10131,7 +11071,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     try {
       await this.mcpRuntime?.start();
     } catch (error) {
-      this.logger.warn('The MCP runtime did not start', { error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('The MCP runtime did not start', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
     await this.reconcileMcpRoute();
   }
@@ -10158,7 +11100,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         onHola.set(c.project, services);
       }
     } catch (error) {
-      this.logger.warn('Could not list containers on the hola network; no isolation migration queued', { error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Could not list containers on the hola network; no isolation migration queued', {
+        error: error instanceof Error ? error.message : String(error),
+      });
       return;
     }
     for (const deployment of this.deployments.values()) {
@@ -10166,16 +11110,23 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const servicesOnHola = onHola.get(this.projectName(deployment.id));
       let needsMove: boolean;
       if (this.isolation.mode === 'enforce') {
-        needsMove = servicesOnHola !== undefined && (await this.holaServicesARestartMoves(deployment, servicesOnHola)).length > 0;
+        needsMove =
+          servicesOnHola !== undefined && (await this.holaServicesARestartMoves(deployment, servicesOnHola)).length > 0;
       } else {
         needsMove = !servicesOnHola && hasTraefikRoute(deployment.tailscaleIngress);
       }
       if (!needsMove) continue;
       try {
         await this.queueAction(deployment, 'restart', 'isolation-migration');
-        this.logger.info('Queued a restart to apply the network isolation mode', { deploymentId: deployment.id, mode: this.isolation.mode });
+        this.logger.info('Queued a restart to apply the network isolation mode', {
+          deploymentId: deployment.id,
+          mode: this.isolation.mode,
+        });
       } catch (error) {
-        this.logger.warn('Could not queue the isolation migration restart', { deploymentId: deployment.id, error: error instanceof Error ? error.message : String(error) });
+        this.logger.warn('Could not queue the isolation migration restart', {
+          deploymentId: deployment.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }
@@ -10187,7 +11138,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * restart is what the operator would otherwise have to ask for). The ones the
    * package keeps there itself are logged: isolation is not in force for them.
    */
-  private async holaServicesARestartMoves(deployment: EnhancedDeploymentDetail, onHola: ReadonlySet<string>): Promise<string[]> {
+  private async holaServicesARestartMoves(
+    deployment: EnhancedDeploymentDetail,
+    onHola: ReadonlySet<string>,
+  ): Promise<string[]> {
     let own = new Set<string>();
     try {
       const src = `deployments/${deployment.id}/releases/${deployment.currentReleaseId}/compose-override.yml`;
@@ -10200,10 +11154,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
     const kept = [...onHola].filter((s) => own.has(s));
     if (kept.length) {
-      this.logger.warn('App joins the shared hola network through its own compose; a restart cannot isolate it. It is isolated once an upgrade drops that network.', {
-        deploymentId: deployment.id,
-        services: kept,
-      });
+      this.logger.warn(
+        'App joins the shared hola network through its own compose; a restart cannot isolate it. It is isolated once an upgrade drops that network.',
+        {
+          deploymentId: deployment.id,
+          services: kept,
+        },
+      );
     }
     return [...onHola].filter((s) => !own.has(s));
   }
@@ -10240,7 +11197,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           grants.set(`privileged:${service}`, { type: 'privileged', service });
         }
         if (grants.size) {
-          stamps.push({ deployment, legacy: { releaseId: deployment.currentReleaseId, grants: [...grants.values()], migratedAt: new Date().toISOString() } });
+          stamps.push({
+            deployment,
+            legacy: {
+              releaseId: deployment.currentReleaseId,
+              grants: [...grants.values()],
+              migratedAt: new Date().toISOString(),
+            },
+          });
         }
       } catch {
         // Unknown is not "grant it": an unreadable manifest migrates nothing.
@@ -10284,10 +11248,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       ];
       try {
         await this.persistDeployment(deployment);
-        this.logger.warn('Recorded pre-existing elevated permissions as a legacy grant (spec 012); the next upgrade will ask for consent', {
-          deploymentId: deployment.id,
-          grants: legacy.grants,
-        });
+        this.logger.warn(
+          'Recorded pre-existing elevated permissions as a legacy grant (spec 012); the next upgrade will ask for consent',
+          {
+            deploymentId: deployment.id,
+            grants: legacy.grants,
+          },
+        );
       } catch (error) {
         delete deployment.legacyElevated;
         this.logger.error('Failed to persist a legacy elevated grant', error as Error, { deploymentId: deployment.id });
@@ -10378,9 +11345,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await this.persistDeployment(deployment);
         this.logger.warn(
           'Migrated a pre-existing `consumes: apps-data` install into an explicit legacy grant (F06). ' +
-            'It keeps its read-only view of every app\'s data, which nobody was ever asked to consent to — ' +
+            "It keeps its read-only view of every app's data, which nobody was ever asked to consent to — " +
             're-install it under `provides: backup@1` to put that under consent, or uninstall it to withdraw the access.',
-          { deploymentId: deployment.id, app: deployment.app, legacyGrantedPrivileges: deployment.legacyGrantedPrivileges },
+          {
+            deploymentId: deployment.id,
+            app: deployment.app,
+            legacyGrantedPrivileges: deployment.legacyGrantedPrivileges,
+          },
         );
       } catch (error) {
         // The stamp lives on the persisted record; an in-memory-only stamp would
@@ -10418,11 +11389,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * fires for every single-instance app, so a refusal that mentioned only
    * "already installed" answered a question the operator did not ask.
    */
-  protected override assertInstanceAllowed(appId: string, multiInstance?: boolean, allowMultiple?: boolean, channel: string = STABLE_CHANNEL, channelPublished?: boolean, restoreCandidateId?: string): InstanceReason | undefined {
+  protected override assertInstanceAllowed(
+    appId: string,
+    multiInstance?: boolean,
+    allowMultiple?: boolean,
+    channel: string = STABLE_CHANNEL,
+    channelPublished?: boolean,
+    restoreCandidateId?: string,
+  ): InstanceReason | undefined {
     if (multiInstance) return undefined;
-    const existing = [...this.deployments.values()].filter(d => d.app === appId);
+    const existing = [...this.deployments.values()].filter((d) => d.app === appId);
     if (existing.length === 0) return undefined;
-    const sameChannelCopy = existing.find(d => (d.channel ?? STABLE_CHANNEL) === channel);
+    const sameChannelCopy = existing.find((d) => (d.channel ?? STABLE_CHANNEL) === channel);
     // A channel differentiates a second copy only when the catalog actually
     // PUBLISHES this app on it (#431). Otherwise any invented name
     // (`--channel banana`) would resolve the newest stable version through the
@@ -10448,8 +11426,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
     };
     const namedCopy =
-      sameChannelCopy ??
-      existing.reduce((oldest, d) => (createdAtOf(d) < createdAtOf(oldest) ? d : oldest));
+      sameChannelCopy ?? existing.reduce((oldest, d) => (createdAtOf(d) < createdAtOf(oldest) ? d : oldest));
     const details = {
       code: 'ALREADY_INSTALLED',
       existing: { id: namedCopy.id, name: namedCopy.name, channel: namedCopy.channel ?? STABLE_CHANNEL },
@@ -10534,11 +11511,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * Docker cannot be asked); leftovers of removed services and foreign containers
    * never force a recreate (see `legacy-networks.ts`).
    */
-  private async planLegacyMove(deploymentId: string): Promise<{ migrating: boolean; unknown: boolean; networks: string[] }> {
+  private async planLegacyMove(
+    deploymentId: string,
+  ): Promise<{ migrating: boolean; unknown: boolean; networks: string[] }> {
     try {
       const compose = await this.readRuntimeCompose(deploymentId);
       if (!compose) return { migrating: false, unknown: false, networks: [] };
-      return await planLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId), this.deployments.get(deploymentId)?.selectedProfiles);
+      return await planLegacyNetworks(
+        this.dockerService,
+        compose,
+        deploymentId,
+        this.projectName(deploymentId),
+        this.deployments.get(deploymentId)?.selectedProfiles,
+      );
     } catch (error) {
       this.logger.warn('Could not plan the move to renamed networks; assuming it is needed', {
         deploymentId,
@@ -10566,7 +11551,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     try {
       const compose = await this.readRuntimeCompose(deploymentId);
       if (!compose) return;
-      const r = await cleanupLegacyNetworks(this.dockerService, compose, deploymentId, this.projectName(deploymentId), this.deployments.get(deploymentId)?.selectedProfiles);
+      const r = await cleanupLegacyNetworks(
+        this.dockerService,
+        compose,
+        deploymentId,
+        this.projectName(deploymentId),
+        this.deployments.get(deploymentId)?.selectedProfiles,
+      );
       if (r.unknown) this.logger.warn('Could not check the old project networks; removed none', { deploymentId });
       for (const k of r.kept) {
         const message = describeKeptNetwork(k);
@@ -10598,7 +11589,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         routingAlias: deployment.id,
         onLegacyNetwork: platformAndRoutingOnly ? false : (await this.planLegacyMove(deployment.id)).migrating,
       });
-      const collisions = findHolaAliasCollisions(names, await this.otherHolaNames(deployment.id, !platformAndRoutingOnly));
+      const collisions = findHolaAliasCollisions(
+        names,
+        await this.otherHolaNames(deployment.id, !platformAndRoutingOnly),
+      );
       for (const c of platformAndRoutingOnly ? releaseRefusals(collisions) : collisions) {
         const message = describeAliasCollision(c, `'${deployment.name}' (deployment ${deployment.id})`);
         this.logger.warn(message, { deploymentId: deployment.id, name: c.name, kind: c.kind, severity: c.severity });
@@ -10620,7 +11614,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * record that predates staging): an unreadable neighbour is never grounds to
    * refuse an install.
    */
-  private async holaNamesOf(deployment: EnhancedDeploymentDetail, withExposure = true): Promise<HolaNetworkNames | undefined> {
+  private async holaNamesOf(
+    deployment: EnhancedDeploymentDetail,
+    withExposure = true,
+  ): Promise<HolaNetworkNames | undefined> {
     const releaseId = deployment.currentReleaseId;
     if (!releaseId) return undefined;
     const path = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
@@ -10670,7 +11667,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * so a collision that predates this check cannot start failing a running app.
    * Same-name front doors on both sides are not a refusal.
    */
-  protected override async assertHolaNetworkNamesAvailable(artifacts: FinalizedArtifacts | null, appId: string): Promise<void> {
+  protected override async assertHolaNetworkNamesAvailable(
+    artifacts: FinalizedArtifacts | null,
+    appId: string,
+  ): Promise<void> {
     const compose = artifacts?.composeOverride;
     if (!compose) return;
     const manifest = artifacts?.manifest;
@@ -10705,7 +11705,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * is staged or moved. A staged release that has no compose file is left to
    * the deploy job, which refuses it; an unreadable one throws.
    */
-  protected override async assertReleaseDnsNamesAllowed(deploymentId: string, release: ReleaseNamesSource): Promise<void> {
+  protected override async assertReleaseDnsNamesAllowed(
+    deploymentId: string,
+    release: ReleaseNamesSource,
+  ): Promise<void> {
     const deployment = this.requireDeployment(deploymentId);
     let compose: string | undefined;
     let manifest: FinalizedManifest | undefined;
@@ -10755,7 +11758,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const rule = this.routingService.generateRule({ deploymentId, appName: app, subdomain });
     const conflicts = await this.routingService.validateRule(rule);
     if (conflicts.length > 0) {
-      throw new ConflictError(conflicts.map(c => c.message).join('; '));
+      throw new ConflictError(conflicts.map((c) => c.message).join('; '));
     }
   }
 
@@ -10857,7 +11860,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       if (declared.fallback === 'forward-auth' && declared.mode !== 'forward-auth') modes.push('forward-auth');
       if (modes.length === 0) return;
       const results = await Promise.allSettled(
-        modes.map(mode => this.provisioner.deprovision({ deploymentId: deployment.id, appName: deployment.app, mode }))
+        modes.map((mode) =>
+          this.provisioner.deprovision({ deploymentId: deployment.id, appName: deployment.app, mode }),
+        ),
       );
       const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
       if (failed) throw failed.reason;
@@ -10886,7 +11891,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     artifacts: FinalizedArtifacts | null,
     request: { draftId?: string },
     deploymentId: string,
-    releaseId: string
+    releaseId: string,
   ): Promise<{ app: string; version?: string; release: Release }> {
     const now = new Date().toISOString();
     const manifest = artifacts?.manifest;
@@ -10903,13 +11908,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       status: 'creating',
       createdAt: now,
       images: [],
-      ports: (manifest?.ports ?? []).map(p => ({ host: p.host, container: p.container, protocol: p.protocol })),
+      ports: (manifest?.ports ?? []).map((p) => ({ host: p.host, container: p.container, protocol: p.protocol })),
       filesChecksums,
       // Spec 013: the bundle signature verdict this release was created from.
       signature: manifest?.bundleSignature,
       // `largeUploads` (spec 015, hola#623) rides the release so routing can
       // scope the upload lane to the release that declared it.
-      metadata: manifest ? { checksum: manifest.checksum, ...(manifest.largeUploads === true ? { largeUploads: true } : {}) } : undefined,
+      metadata: manifest
+        ? { checksum: manifest.checksum, ...(manifest.largeUploads === true ? { largeUploads: true } : {}) }
+        : undefined,
     };
 
     return {
@@ -10931,7 +11938,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   protected override async stageReleaseArtifacts(
     artifacts: FinalizedArtifacts | null,
     deploymentId: string,
-    release: Release
+    release: Release,
   ): Promise<void> {
     if (!artifacts) {
       return;
@@ -10944,10 +11951,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.storageService.writeFile(`${releaseDir}/files/${file.uploadId}-${file.name}`, file.content);
     }
     // Persist the source manifest alongside the release for traceability.
-    await this.storageService.writeFile(
-      `${releaseDir}/manifest.json`,
-      JSON.stringify(artifacts.manifest, null, 2)
-    );
+    await this.storageService.writeFile(`${releaseDir}/manifest.json`, JSON.stringify(artifacts.manifest, null, 2));
   }
 
   /** Atomically switch the active-release pointer (storage writes are temp+rename). */
@@ -10958,21 +11962,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   protected override async persistDeployment(deployment: EnhancedDeploymentDetail): Promise<void> {
     await this.storageService.writeFile(
       `deployments/${deployment.id}/metadata.json`,
-      JSON.stringify(deployment, null, 2)
+      JSON.stringify(deployment, null, 2),
     );
     // Every durable status change lands here, so this is the single chokepoint to
     // emit a `deployment_update` onto the global event bus (#291) — driving the
     // dashboard's live list/detail without polling.
     this.eventBus?.emit({
       type: 'deployment_update',
-      data: { deploymentId: deployment.id, status: deployment.status, uptime: deployment.uptime, lastUpdated: deployment.lastUpdated },
+      data: {
+        deploymentId: deployment.id,
+        status: deployment.status,
+        uptime: deployment.uptime,
+        lastUpdated: deployment.lastUpdated,
+      },
     });
   }
 
   protected override async persistRelease(release: Release): Promise<void> {
     await this.storageService.writeFile(
       `deployments/${release.deploymentId}/releases/${release.id}/metadata.json`,
-      JSON.stringify(release, null, 2)
+      JSON.stringify(release, null, 2),
     );
   }
 
@@ -11037,7 +12046,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // already removed by hand must still lose its environment record.
     const envDir = this.envRecordDirFor(deploymentId);
     if (!insideBase(envDir)) {
-      this.logger.warn('Refusing to remove the install environment record outside the apps bind root', { deploymentId, envDir, base });
+      this.logger.warn('Refusing to remove the install environment record outside the apps bind root', {
+        deploymentId,
+        envDir,
+        base,
+      });
       return;
     }
     // Existence, not `dirHasContents`: an EMPTY env-record directory (the write
