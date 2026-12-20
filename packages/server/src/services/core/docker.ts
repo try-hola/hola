@@ -257,6 +257,12 @@ export interface DockerService {
   removeVolume(name: string): Promise<{ success: boolean; output: string }>;
   /** Remove a network. Succeeds when it is already absent. */
   removeNetwork(name: string): Promise<{ success: boolean; output: string }>;
+  /**
+   * Create a network with exactly these settings (`networkCreateArgs`). When a
+   * network of that name already exists nothing is changed and `existed` is set;
+   * that is a success.
+   */
+  createNetwork(name: string, spec: NetworkCreateSpec): Promise<{ success: boolean; output: string; existed: boolean }>;
   /** Whether a network with exactly this name exists. THROWS when Docker cannot be asked: "unknown" is not "absent". */
   networkExists(name: string): Promise<boolean>;
   /**
@@ -464,6 +470,35 @@ export function appComposeEnv(
  * Real Docker service implementation
  */
 /** A container that references a network, with the Compose labels that say whose it is. */
+/** The settings of a network to create, as `docker network create` takes them. */
+export interface NetworkCreateSpec {
+  driver?: string;
+  options?: Record<string, string>;
+  internal?: boolean;
+  attachable?: boolean;
+  ipv6?: boolean;
+  ipv4?: boolean;
+  labels?: Record<string, string>;
+  ipamDriver?: string;
+  ipamOptions?: Record<string, string>;
+}
+
+/** The `docker network create` argument list for `spec`. An unset setting is left to Docker's default. */
+export function networkCreateArgs(name: string, spec: NetworkCreateSpec): string[] {
+  const args = ['network', 'create'];
+  if (spec.driver) args.push('--driver', spec.driver);
+  for (const [k, v] of Object.entries(spec.options ?? {})) args.push('--opt', `${k}=${v}`);
+  if (spec.internal) args.push('--internal');
+  if (spec.attachable) args.push('--attachable');
+  if (spec.ipv6 !== undefined) args.push(`--ipv6=${spec.ipv6}`);
+  if (spec.ipv4 !== undefined) args.push(`--ipv4=${spec.ipv4}`);
+  for (const [k, v] of Object.entries(spec.labels ?? {})) args.push('--label', `${k}=${v}`);
+  if (spec.ipamDriver) args.push('--ipam-driver', spec.ipamDriver);
+  for (const [k, v] of Object.entries(spec.ipamOptions ?? {})) args.push('--ipam-opt', `${k}=${v}`);
+  args.push(name);
+  return args;
+}
+
 export interface NetworkContainer {
   id: string;
   name: string;
@@ -1046,6 +1081,25 @@ export class RealDockerService implements DockerService, HealthCheckable {
 
   async removeNetwork(name: string): Promise<{ success: boolean; output: string }> {
     return this.removeDockerObject('network', name);
+  }
+
+  async createNetwork(
+    name: string,
+    spec: NetworkCreateSpec,
+  ): Promise<{ success: boolean; output: string; existed: boolean }> {
+    try {
+      const { stdout, stderr } = await execFileAsync('docker', networkCreateArgs(name, spec), {
+        timeout: 30000,
+        env: appComposeEnv({}),
+      });
+      return { success: true, output: [stdout, stderr].filter(Boolean).join('\n'), existed: false };
+    } catch (error) {
+      const e = error as { stderr?: string; message?: string };
+      const output = e.stderr || e.message || String(error);
+      if (/already exists/i.test(output)) return { success: true, output, existed: true };
+      this.logger.warn('Failed to create a network', { network: name, output: output.substring(0, 1000) });
+      return { success: false, output, existed: false };
+    }
   }
 
   async networkExists(name: string): Promise<boolean> {
@@ -1632,7 +1686,9 @@ export class MockDockerService implements DockerService {
         >
     >
   >();
-  /** Make `networkExists` / `containersOnNetwork` fail, as when the daemon cannot be asked. */
+  /** Every network `createNetwork` created, in order. */
+  readonly createdNetworks: Array<{ name: string; spec: NetworkCreateSpec }> = [];
+  /** Make `networkExists` / `containersOnNetwork` / `createNetwork` fail, as when the daemon cannot be asked. */
   failNetworkChecks = false;
   /** Make only `networkEndpoints` fail (the listing still answers). */
   failEndpointInspect = false;
@@ -1876,6 +1932,18 @@ export class MockDockerService implements DockerService {
     if (this.failRemoval?.('network', name)) return { success: false, output: '[mock] network rm failed' };
     this.existingNetworks.delete(name);
     return { success: true, output: `[mock] removed network ${name}` };
+  }
+
+  async createNetwork(
+    name: string,
+    spec: NetworkCreateSpec,
+  ): Promise<{ success: boolean; output: string; existed: boolean }> {
+    if (this.failNetworkChecks) return { success: false, output: '[mock] docker unavailable', existed: false };
+    if (this.existingNetworks.has(name))
+      return { success: true, output: `[mock] network ${name} already exists`, existed: true };
+    this.createdNetworks.push({ name, spec });
+    this.existingNetworks.set(name, []);
+    return { success: true, output: `[mock] created network ${name}`, existed: false };
   }
 
   async networkExists(name: string): Promise<boolean> {
