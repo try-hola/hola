@@ -13,7 +13,7 @@ export interface RequestContext {
   logger: ReturnType<typeof createLogger>;
   userId?: string;
   principal?: Principal; // Auth principal from Phase 3
-  auth?: AuthContext;    // Auth context from Phase 3
+  auth?: AuthContext; // Auth context from Phase 3
 }
 
 // Extend Request interface to include our context
@@ -46,19 +46,16 @@ function extractUserContext(req: Request): { userId?: string } {
 
 /**
  * Request context middleware
- * 
+ *
  * Adds request ID, logging context, and sets up metrics collection
  */
 export function createRequestMiddleware() {
-  return async function requestMiddleware(
-    req: Request,
-    next: () => Promise<Response>
-  ): Promise<Response> {
+  return async function requestMiddleware(req: Request, next: () => Promise<Response>): Promise<Response> {
     const requestId = getRequestId(req);
     const startTime = Date.now();
     const url = new URL(req.url);
     const userContext = extractUserContext(req);
-    
+
     // Auth runs INSIDE next() (authMiddleware is nested below this middleware), so
     // the principal isn't known yet at request start — it's backfilled after
     // next() returns, below. This read is null on the first pass.
@@ -75,9 +72,9 @@ export function createRequestMiddleware() {
       principalType: principal?.type,
       ...userContext,
     };
-    
+
     const logger = createLogger(logContext);
-    
+
     // Log request start
     logger.info('Request started', {
       method: req.method,
@@ -86,7 +83,7 @@ export function createRequestMiddleware() {
       authenticated: authContext?.isAuthenticated || false,
       principalId: principal?.id,
     });
-    
+
     // Store context for request handlers
     const context: RequestContext = {
       requestId,
@@ -96,19 +93,19 @@ export function createRequestMiddleware() {
       auth: authContext || undefined,
       ...userContext,
     };
-    
+
     // Add context to request
     (req as RequestWithContext).__context = context;
-    
+
     let response: Response;
     let error: Error | undefined;
-    
+
     try {
       response = await next();
     } catch (err) {
       error = err instanceof Error ? err : new Error(String(err));
       logger.error('Request failed', error);
-      
+
       // Return generic error response
       response = new Response(
         JSON.stringify({
@@ -124,10 +121,10 @@ export function createRequestMiddleware() {
             'content-type': 'application/json',
             'x-request-id': requestId,
           },
-        }
+        },
       );
     }
-    
+
     // authMiddleware ran inside next(), so the principal is known now — backfill
     // it onto the stored context (for anything that reads it post-hoc) and the
     // completion log, restoring per-principal audit visibility.
@@ -161,7 +158,7 @@ export function createRequestMiddleware() {
       principalId: resolvedAuth?.principal?.id,
       principalType: resolvedAuth?.principal?.type,
     });
-    
+
     return finalResponse;
   };
 }
@@ -179,33 +176,33 @@ export function getRequestContext(req: Request): RequestContext | undefined {
 export function createHealthMiddleware() {
   const logger = getLogger();
   const metrics = getMetrics();
-  
+
   // Track server health state
   let serverHealthy = true;
   let shutdownRequested = false;
-  
+
   // Graceful shutdown handler
   process.on('SIGTERM', () => {
     logger.info('Shutdown requested (SIGTERM)');
     shutdownRequested = true;
-    
+
     // Give time for in-flight requests to complete
     setTimeout(() => {
       logger.info('Shutdown timeout reached, forcing exit');
       process.exit(0);
     }, 30000); // 30 second timeout
   });
-  
+
   process.on('SIGINT', () => {
     logger.info('Shutdown requested (SIGINT)');
     shutdownRequested = true;
-    
+
     setTimeout(() => {
       logger.info('Shutdown timeout reached, forcing exit');
       process.exit(0);
     }, 30000);
   });
-  
+
   return {
     // Health check endpoint handler
     healthCheck: () => {
@@ -216,13 +213,13 @@ export function createHealthMiddleware() {
         memory: process.memoryUsage(),
         version: process.env.npm_package_version || 'unknown',
       };
-      
+
       return new Response(JSON.stringify(health), {
         status: health.status === 'healthy' ? 200 : 503,
         headers: { 'content-type': 'application/json' },
       });
     },
-    
+
     // Readiness check endpoint handler
     readinessCheck: () => {
       const ready = {
@@ -233,29 +230,29 @@ export function createHealthMiddleware() {
           // TODO: Add service-specific readiness checks in later phases
         },
       };
-      
+
       return new Response(JSON.stringify(ready), {
         status: ready.status === 'ready' ? 200 : 503,
         headers: { 'content-type': 'application/json' },
       });
     },
-    
+
     // Metrics endpoint handler
     metricsEndpoint: () => {
       const allMetrics = metrics.getAll();
-      
+
       return new Response(JSON.stringify(allMetrics, null, 2), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
     },
-    
+
     // Update server health status
     setHealthy: (healthy: boolean) => {
       serverHealthy = healthy;
       logger.info('Server health status changed', { healthy });
     },
-    
+
     // Check if shutdown was requested
     isShuttingDown: () => shutdownRequested,
   };

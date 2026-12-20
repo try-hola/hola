@@ -40,13 +40,7 @@ import type { AuthProvider, AuthResult, Principal } from './auth-service';
  * so treat this list as a security boundary rather than a convenience. Exported
  * so a test can assert that boundary directly rather than by inference.
  */
-export const READONLY_CAPABILITIES = [
-  'read:system',
-  'read:deployments',
-  'read:logs',
-  'read:backups',
-  'read:catalog',
-];
+export const READONLY_CAPABILITIES = ['read:system', 'read:deployments', 'read:logs', 'read:backups', 'read:catalog'];
 
 /**
  * Sentinel for `HOLA_OIDC_ADMIN_GROUP` that opts every authenticated dashboard
@@ -121,7 +115,9 @@ export class OidcAuthProvider implements AuthProvider {
       // so loudly (at most once a minute) instead of at debug (#452).
       if (/OIDC discovery|jwks/i.test(message) && Date.now() - this.lastDiscoveryWarnAt > 60_000) {
         this.lastDiscoveryWarnAt = Date.now();
-        this.logger.warn('Cannot fetch the identity provider keys; every dashboard sign-in will be rejected', { error: message });
+        this.logger.warn('Cannot fetch the identity provider keys; every dashboard sign-in will be rejected', {
+          error: message,
+        });
       }
       // Expired/invalid/wrong-issuer tokens land here; not an error worth raising.
       this.logger.debug('OIDC token verification failed', { error: message });
@@ -196,8 +192,7 @@ export class OidcAuthProvider implements AuthProvider {
   private toPrincipal(claims: OidcClaims, cfg: OidcConfig): Principal {
     const groups = Array.isArray(claims.groups) ? claims.groups : [];
     const isAdmin = this.resolveIsAdmin(groups, cfg);
-    const name =
-      claims.name || claims.preferred_username || claims.given_name || claims.email || 'OIDC User';
+    const name = claims.name || claims.preferred_username || claims.given_name || claims.email || 'OIDC User';
 
     return {
       id: String(claims.sub ?? name),

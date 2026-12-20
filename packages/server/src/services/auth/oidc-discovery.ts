@@ -80,7 +80,9 @@ export async function fetchJwksUri(
       ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
     });
   } catch (e) {
-    throw new Error(`OIDC discovery failed: ${e instanceof Error ? e.message : String(e)} (${target.discoveryUrl})`, { cause: e });
+    throw new Error(`OIDC discovery failed: ${e instanceof Error ? e.message : String(e)} (${target.discoveryUrl})`, {
+      cause: e,
+    });
   }
   if (!res.ok) throw new Error(`OIDC discovery failed: ${res.status} ${target.discoveryUrl}`);
   const doc = (await res.json()) as { jwks_uri?: string };
