@@ -438,3 +438,88 @@ describe('the evaluator keywords the mcp block relies on', () => {
     expect(accepts({ $ref: '#/$defs/n' }, 'x', root)).toBe(false);
   });
 });
+
+// ---- hola#703: the `profiles` block ----
+
+describe('the profiles block agrees with the apps schema (fixture)', () => {
+  const profileRules = (s: unknown): string[] => [
+    ...new Set(
+      checkManifestAgreement(s)
+        .filter((f) => f.path.startsWith('profiles'))
+        .map((f) => `${f.path} ${f.rule}`),
+    ),
+  ];
+
+  test('the contract covers profiles and the fixture agrees', () => {
+    expect(MANIFEST_FIELD_CONTRACT.map((c) => c.path)).toContain('profiles');
+    expect(profileRules(mutable())).toEqual([]);
+  });
+
+  // Each case perturbs ONE thing in the apps schema and expects the check to say so.
+  const perturbations: Array<[string, (s: Mutable) => void, string[]]> = [
+    ['the profiles property is missing', (s) => delete s.properties.profiles, ['profiles missing-in-schema']],
+    [
+      'profiles re-typed as an object',
+      (s) => (s.properties.profiles = { type: 'object' }),
+      [
+        'profiles type-mismatch',
+        'profiles.items.properties.key missing-in-schema',
+        'profiles schema-accepts-server-drops',
+        'profiles schema-rejects-server-honours',
+      ],
+    ],
+    [
+      'a loosened key pattern',
+      (s) => (s.properties.profiles.items.properties.key.pattern = '^[a-zA-Z0-9_.-]+$'),
+      ['profiles.items.properties.key pattern-mismatch', 'profiles schema-accepts-server-drops'],
+    ],
+    [
+      'the key pattern removed',
+      (s) => delete s.properties.profiles.items.properties.key.pattern,
+      ['profiles.items.properties.key pattern-mismatch', 'profiles schema-accepts-server-drops'],
+    ],
+    [
+      'key no longer required',
+      (s) => (s.properties.profiles.items.required = []),
+      ['profiles schema-accepts-server-drops'],
+    ],
+    [
+      'unknown entry fields allowed',
+      (s) => delete s.properties.profiles.items.additionalProperties,
+      ['profiles schema-accepts-server-drops'],
+    ],
+    [
+      'a blank label allowed',
+      (s) => delete s.properties.profiles.items.properties.label.pattern,
+      ['profiles schema-accepts-server-drops'],
+    ],
+    [
+      'default widened to a string',
+      (s) => (s.properties.profiles.items.properties.default = { type: ['boolean', 'string'] }),
+      ['profiles schema-accepts-server-drops'],
+    ],
+    ['an empty list allowed', (s) => delete s.properties.profiles.minItems, ['profiles schema-accepts-server-drops']],
+  ];
+  for (const [name, perturb, expected] of perturbations) {
+    test(name, () => {
+      const s = mutable();
+      perturb(s);
+      expect(profileRules(s)).toEqual(expected);
+    });
+  }
+
+  test('a coercer that keeps an entry whose label the schema rejects is server-side drift', () => {
+    const contract = MANIFEST_FIELD_CONTRACT.map((c) =>
+      c.path === 'profiles'
+        ? {
+            ...c,
+            effective: (v: unknown) =>
+              Array.isArray(v) && v.length === 1 && v[0]?.label === '' ? [{ key: 'a', label: 'a' }] : c.effective(v),
+          }
+        : c,
+    );
+    expect(checkManifestAgreement(mutable(), contract).map((f) => `${f.path} ${f.rule}`)).toEqual([
+      'profiles schema-rejects-server-honours',
+    ]);
+  });
+});

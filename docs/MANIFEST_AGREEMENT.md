@@ -17,8 +17,9 @@ honours something apps can never publish. `manifest-agreement` (hola#642) makes 
 
 `packages/server/src/services/core/manifest-contract.ts` lists, per field, what the server
 reads (`MANIFEST_FIELD_CONTRACT`): today `minHolaVersion`, `multiInstance`,
-`ingress.service` and `ingress.largeUploads`, plus the plural `mcp` block (spec 002, slice 02),
-an array of objects. Against the apps schema it checks:
+`ingress.service` and `ingress.largeUploads`, plus the plural `mcp` block (spec 002, slice 02)
+and the `profiles` block (hola#162, checked since hola#703), both arrays of objects. Against the
+apps schema it checks:
 
 1. **Keywords.** The field exists at the same path with the same JSON type; a
    pattern-validated string (`minHolaVersion`) carries exactly the server's pattern
@@ -46,6 +47,22 @@ non-required); the apps change is held until the hola release that honours `mcp@
 Probes are canonical values: the server trims surrounding whitespace, which the schema does
 not model, so padded values are not probed. A schema keyword the check cannot evaluate
 (`format`, `anyOf`, ...) is reported as `unsupported-schema`, never skipped.
+
+## `profiles` (hola#703)
+
+The contract carries the profile `key` pattern verbatim (`PROFILE_KEY_RE` in
+`manifest-profiles.ts`, at `items.properties.key`) and probes the key grammar, blank and
+mistyped `label`/`description`, non-boolean `default` and unknown entry fields.
+`coerceManifestProfiles` keeps an entry only when the schema would: an entry with a field the
+schema rejects is dropped whole, never kept with that field discarded. The label falls back to the
+key and `default` is kept only when `true`, which is what a schema-valid entry means.
+
+Two rules sit outside the schema and are not probed. A duplicate `key` is rejected by the apps
+validator and collapsed to its first occurrence by the server, the outcome the validator's message
+describes. Two different keys naming the same `HOLA_PROFILE_<KEY>` variable (`gpu.cuda` and
+`gpu-cuda`) make the server refuse the manifest (hola#702); the apps validator does not reject that
+yet, so such a bundle passes apps CI and is refused on the host. The apps-side twin of that rule
+is a follow-up in try-hola/apps.
 
 ## `defaultEnv[].upgradeValue` (slice 06)
 
