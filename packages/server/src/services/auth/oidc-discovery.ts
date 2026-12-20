@@ -63,9 +63,24 @@ export function resolveJwksUri(jwksUri: string, target: DiscoveryTarget): string
 }
 
 /**
+ * Bound on each outbound request to the identity provider (discovery document
+ * and keys). Matches `jose`'s own JWKS default and the other outbound probes,
+ * so an endpoint that accepts the connection and never answers fails the
+ * request instead of holding every token verification open (#688).
+ */
+export const OIDC_FETCH_TIMEOUT_MS = 5000;
+
+/** An abort raised by `AbortSignal.timeout` (a DOMException named `TimeoutError`). */
+export function isAbortTimeout(e: unknown): boolean {
+  const name = typeof e === 'object' && e !== null ? (e as { name?: unknown }).name : undefined;
+  return name === 'TimeoutError' || name === 'AbortError';
+}
+
+/**
  * Fetch the discovery document for `issuer` and return the usable `jwks_uri`.
  * Throws with the URL that failed, so the cause is visible in the log and in
- * `hola doctor`.
+ * `hola doctor`. The request, body included, is bounded by `timeoutMs`
+ * (default {@link OIDC_FETCH_TIMEOUT_MS}).
  */
 export async function fetchJwksUri(
   issuer: string,
@@ -73,19 +88,30 @@ export async function fetchJwksUri(
 ): Promise<{ jwksUri: string; target: DiscoveryTarget }> {
   const target = oidcDiscoveryTarget(issuer, opts);
   const doFetch = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? OIDC_FETCH_TIMEOUT_MS;
+  const failed = (e: unknown): Error =>
+    isAbortTimeout(e)
+      ? new Error(`OIDC discovery timed out after ${timeoutMs}ms (${target.discoveryUrl})`, { cause: e })
+      : new Error(`OIDC discovery failed: ${e instanceof Error ? e.message : String(e)} (${target.discoveryUrl})`, {
+          cause: e,
+        });
   let res: Response;
   try {
     res = await doFetch(target.discoveryUrl, {
       headers: { Accept: 'application/json' },
-      ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
-    throw new Error(`OIDC discovery failed: ${e instanceof Error ? e.message : String(e)} (${target.discoveryUrl})`, {
-      cause: e,
-    });
+    throw failed(e);
   }
   if (!res.ok) throw new Error(`OIDC discovery failed: ${res.status} ${target.discoveryUrl}`);
-  const doc = (await res.json()) as { jwks_uri?: string };
+  let doc: { jwks_uri?: string };
+  try {
+    // The signal also bounds the body: headers then silence is a timeout too.
+    doc = (await res.json()) as { jwks_uri?: string };
+  } catch (e) {
+    throw failed(e);
+  }
   if (!doc.jwks_uri) throw new Error(`OIDC discovery document has no jwks_uri (${target.discoveryUrl})`);
   return { jwksUri: resolveJwksUri(doc.jwks_uri, target), target };
 }

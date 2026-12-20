@@ -20,7 +20,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } 
 import { getLogger } from '../../lib/logger';
 import { authConfig } from '../../config/auth';
 import { resolveOidcConfig, type OidcConfig } from '../../config/oidc';
-import { fetchJwksUri } from './oidc-discovery';
+import { fetchJwksUri, isAbortTimeout, OIDC_FETCH_TIMEOUT_MS } from './oidc-discovery';
 import type { AuthProvider, AuthResult, Principal } from './auth-service';
 
 /**
@@ -60,6 +60,16 @@ interface OidcClaims extends JWTPayload {
   client_id?: string;
 }
 
+/**
+ * A discovery or key request that hit its timeout: `fetchJwksUri` wraps the
+ * abort with a cause, and `jose` raises `ERR_JWKS_TIMEOUT` for the key set.
+ */
+function isProviderTimeout(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if ((error as { code?: unknown }).code === 'ERR_JWKS_TIMEOUT') return true;
+  return isAbortTimeout((error as { cause?: unknown }).cause);
+}
+
 export class OidcAuthProvider implements AuthProvider {
   readonly name = 'oidc';
   private logger = getLogger().child({ service: 'OidcAuthProvider' });
@@ -77,8 +87,16 @@ export class OidcAuthProvider implements AuthProvider {
   /**
    * `internalUrl`: Authentik's in-stack address, used for discovery and keys
    * when the issuer is self-provisioned (#452). Defaults to HOLA_AUTHENTIK_URL.
+   * `fetchTimeoutMs`: bound on each discovery and key request (#688); defaults
+   * to {@link OIDC_FETCH_TIMEOUT_MS}.
    */
-  constructor(private readonly opts: { internalUrl?: string } = { internalUrl: authConfig.authentikUrl }) {}
+  constructor(
+    private readonly opts: { internalUrl?: string; fetchTimeoutMs?: number } = { internalUrl: authConfig.authentikUrl },
+  ) {}
+
+  private get fetchTimeoutMs(): number {
+    return this.opts.fetchTimeoutMs ?? OIDC_FETCH_TIMEOUT_MS;
+  }
 
   /** Allow tests/config changes to drop cached discovery + key sets. */
   resetCache(): void {
@@ -111,6 +129,21 @@ export class OidcAuthProvider implements AuthProvider {
       return { success: true, principal: this.toPrincipal(claims, cfg) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // The identity provider accepted the connection but did not answer in
+      // time (#688): say that, rather than calling the token invalid.
+      if (isProviderTimeout(error)) {
+        if (Date.now() - this.lastDiscoveryWarnAt > 60_000) {
+          this.lastDiscoveryWarnAt = Date.now();
+          this.logger.warn(
+            'The identity provider did not answer in time; dashboard sign-ins are rejected until it does',
+            {
+              error: message,
+              timeoutMs: this.fetchTimeoutMs,
+            },
+          );
+        }
+        return { success: false, error: `identity provider did not respond within ${this.fetchTimeoutMs}ms` };
+      }
       // The server cannot reach the provider's keys: EVERY token fails, so say
       // so loudly (at most once a minute) instead of at debug (#452).
       if (/OIDC discovery|jwks/i.test(message) && Date.now() - this.lastDiscoveryWarnAt > 60_000) {
@@ -137,7 +170,7 @@ export class OidcAuthProvider implements AuthProvider {
     const jwksUri = await this.discoverJwksUri(issuer);
     let set = this.jwksByUri.get(jwksUri);
     if (!set) {
-      set = createRemoteJWKSet(new URL(jwksUri));
+      set = createRemoteJWKSet(new URL(jwksUri), { timeoutDuration: this.fetchTimeoutMs });
       this.jwksByUri.set(jwksUri, set);
     }
     return set;
@@ -154,6 +187,7 @@ export class OidcAuthProvider implements AuthProvider {
     const { jwksUri } = await fetchJwksUri(issuer, {
       internalUrl: this.opts.internalUrl,
       selfProvisioned: !process.env.HOLA_OIDC_ISSUER,
+      timeoutMs: this.fetchTimeoutMs,
     });
 
     this.jwksUriByIssuer.set(issuer, jwksUri);
