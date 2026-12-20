@@ -104,11 +104,13 @@ export async function runAppDataPush(
   target: string | undefined,
   localPath: string | undefined,
   opts: DataPushOptions,
-  injected?: { sdk?: HolaSdk; runner?: Runner; prompter?: Prompter }
+  injected?: { sdk?: HolaSdk; runner?: Runner; prompter?: Prompter },
 ): Promise<DataPushResult | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   const prompter = injected?.prompter ?? clackPrompter();
-  const out = (msg: string) => { if (!opts.json) console.log(msg); };
+  const out = (msg: string) => {
+    if (!opts.json) console.log(msg);
+  };
 
   const controlPath = sshControlPath();
   const runner = injected?.runner ?? systemRunner(sshMultiplexArgs(controlPath));
@@ -173,7 +175,9 @@ export async function runAppDataPush(
 
     out(`Push ${src} → ${host}:${chosen.destPath}`);
     out(`  target: ${chosen.id} (${chosen.label})`);
-    out(`  mode:   ${chosen.mode}${chosen.mode === 'mirror' ? ' — files on the server that are not in your local copy will be DELETED' : ''}`);
+    out(
+      `  mode:   ${chosen.mode}${chosen.mode === 'mirror' ? ' — files on the server that are not in your local copy will be DELETED' : ''}`,
+    );
     if (chosen.quiesce === 'stop') out('  the app will be stopped for the duration and started again afterwards');
     if (chosen.hasPostHook) out('  a post-push hook declared by the app will run on the server');
 
@@ -182,11 +186,20 @@ export async function runAppDataPush(
       out(`  # read the target directory's ownership\n  ssh ${muxArgs.join(' ')} ${host} ${statCmd}`);
       if (chosen.quiesce === 'stop') out(`  # stop ${deploymentId} (via the Hola API)`);
       out(`  # transfer\n  rsync ${rsyncArgs.join(' ')}`);
-      out(`  # restore ownership\n  ssh ${muxArgs.join(' ')} ${host} sudo -n chown -R <uid>:<gid> ${shellQuote(chosen.destPath)}`);
+      out(
+        `  # restore ownership\n  ssh ${muxArgs.join(' ')} ${host} sudo -n chown -R <uid>:<gid> ${shellQuote(chosen.destPath)}`,
+      );
       if (chosen.hasPostHook) out(`  # run the app's post-push hook (via the Hola API)`);
       if (chosen.quiesce === 'stop') out(`  # start ${deploymentId} (via the Hola API)`);
       out('\nNo connection was made. Re-run without --dry-run to execute.');
-      return { deploymentId, targetId: chosen.id, destPath: chosen.destPath, mode: chosen.mode, quiesced: false, hookRan: false };
+      return {
+        deploymentId,
+        targetId: chosen.id,
+        destPath: chosen.destPath,
+        mode: chosen.mode,
+        quiesced: false,
+        hookRan: false,
+      };
     }
 
     // A mirror push deletes; make the operator say so, as `teardown` does.
@@ -211,7 +224,7 @@ export async function runAppDataPush(
     if (probe.code !== 0 || !/^\d+:\d+$/.test(ownership)) {
       throw new PushAbort(
         `Could not read ${chosen.destPath} on ${host}: ${failureDetail(probe)}\n` +
-          'The directory must exist (install the app first), and the SSH user needs passwordless sudo (`sudo -n`).'
+          'The directory must exist (install the app first), and the SSH user needs passwordless sudo (`sudo -n`).',
       );
     }
 
@@ -246,7 +259,9 @@ export async function runAppDataPush(
     if (chown.code !== 0) {
       const after = await runner.ssh(host, statCmd);
       if (after.code === 0 && after.stdout.trim() === ownership) {
-        out(`  note: the ownership command failed (${failureDetail(chown)}), but ${chosen.destPath} is still ${ownership}`);
+        out(
+          `  note: the ownership command failed (${failureDetail(chown)}), but ${chosen.destPath} is still ${ownership}`,
+        );
       } else {
         console.error(
           `Could not restore ownership to ${ownership}: ${failureDetail(chown)}\n` +
@@ -263,8 +278,10 @@ export async function runAppDataPush(
     // is nothing to roll back — and the app still has to be started again.
     let hookRan = false;
     if (chosen.hasPostHook) {
-      out('Running the app\'s post-push hook…');
-      const hook = (await sdk.deployments.pushHook(deploymentId, { targetId: chosen.id })) as PostDeploymentPushHookResponse;
+      out("Running the app's post-push hook…");
+      const hook = (await sdk.deployments.pushHook(deploymentId, {
+        targetId: chosen.id,
+      })) as PostDeploymentPushHookResponse;
       hookRan = true;
       if (!hook.ok) {
         console.error(`Post-push hook failed${hook.output ? `: ${hook.output}` : '.'}`);
@@ -304,7 +321,7 @@ export async function runAppDataPush(
       } catch (startErr) {
         const msg = startErr instanceof Error ? startErr.message : String(startErr);
         console.error(`Could not start ${deploymentId} again: ${msg}`);
-        console.error(`Start it manually with: hola restart ${deploymentId}`);
+        console.error(`Start it manually with: hola start ${deploymentId}`);
         process.exitCode = 1;
       }
     }
