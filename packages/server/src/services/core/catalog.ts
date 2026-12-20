@@ -37,9 +37,22 @@ import { coerceManifestRestore } from './manifest-restore';
 import { coerceManifestPush } from './manifest-push';
 import { coerceManifestMcp } from './manifest-mcp';
 import { coerceManifestPlatformFields } from './manifest-platform-fields';
-import { validateParamSpec, PARAM_TYPES, GENERATE_KINDS } from '@hola/shared/param-validate';
-import { BundleError, BundleUnavailableError, ValidationError, assertValidChannelName } from '../../middleware/error-mapping';
-import { isValidChannelName, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, checkPlatformCompat, compareVersions, isValidHolaVersion } from '@hola/shared';
+import { validateParamSpec, validateParamValue, PARAM_TYPES, GENERATE_KINDS } from '@hola/shared/param-validate';
+import {
+  BundleError,
+  BundleUnavailableError,
+  ValidationError,
+  assertValidChannelName,
+} from '../../middleware/error-mapping';
+import {
+  isValidChannelName,
+  isEligibleOnChannel,
+  newestEligibleVersion,
+  STABLE_CHANNEL,
+  checkPlatformCompat,
+  compareVersions,
+  isValidHolaVersion,
+} from '@hola/shared';
 import { assertPlatformCompat, platformCompatFor, runningHolaVersion } from './platform-compat';
 import { coerceCatalogQualification, displayedQualification } from '@hola/shared';
 import type { CatalogQualification } from '@hola/shared';
@@ -73,7 +86,10 @@ export function coerceManifestEnvVar(e: unknown, logger: Logger, ctx: { appId?: 
       row.type = rec.type as ParamType;
     } else {
       logger.warn('Unknown env param type; degrading to untyped', {
-        appId: ctx.appId, version: ctx.version, key: row.key, type: rec.type,
+        appId: ctx.appId,
+        version: ctx.version,
+        key: row.key,
+        type: rec.type,
       });
     }
   }
@@ -124,13 +140,32 @@ export function coerceManifestEnvVar(e: unknown, logger: Logger, ctx: { appId?: 
     }
   }
 
+  // --- upgrade (slice 06) ---
+  // Kept only when it is a string that is a valid value of this very key; anything else is dropped, so an
+  // upgrade can never assign a value finalize would refuse (fail-open coercion, like every other field here).
+  if (typeof rec.upgradeValue === 'string' && !row.isSecret) {
+    const upgradeIssues = validateParamValue(row, rec.upgradeValue);
+    if (upgradeIssues.length === 0) {
+      row.upgradeValue = rec.upgradeValue;
+    } else {
+      logger.warn('Manifest env param upgradeValue is not a valid value of its key; ignoring it', {
+        appId: ctx.appId,
+        version: ctx.version,
+        key: row.key,
+        issues: upgradeIssues.map((i) => i.message),
+      });
+    }
+  }
+
   // Spec lint: never fails the bundle, just logs so an authoring mistake in the
   // apps repo is visible in server logs (the apps repo's manifest CI treats the
   // same check as build-failing).
   const specIssues = validateParamSpec(row);
   if (specIssues.length > 0) {
     logger.warn('Manifest env param spec has issues', {
-      appId: ctx.appId, version: ctx.version, key: row.key,
+      appId: ctx.appId,
+      version: ctx.version,
+      key: row.key,
       issues: specIssues.map((i) => i.message),
     });
   }
@@ -214,14 +249,14 @@ function coerceChannel(value: unknown): string | undefined {
 
 /** Spec 015: drop entries the running host cannot install (index floor above it). */
 function compatibleOnly<T extends { compatible?: boolean }>(versions: T[]): T[] {
-  return versions.filter(v => v.compatible !== false);
+  return versions.filter((v) => v.compatible !== false);
 }
 
 /** The lowest index floor among entries eligible on `channel` (for the refusal message). */
 function lowestFloor(versions: CatalogVersionEntry[], channel: string): string | undefined {
   const floors = versions
-    .filter(v => isEligibleOnChannel(v.channel, channel) && v.minHolaVersion !== undefined)
-    .map(v => v.minHolaVersion as string)
+    .filter((v) => isEligibleOnChannel(v.channel, channel) && v.minHolaVersion !== undefined)
+    .map((v) => v.minHolaVersion as string)
     .sort(compareVersions);
   return floors[0];
 }
@@ -238,7 +273,7 @@ function lowestFloor(versions: CatalogVersionEntry[], channel: string): string |
  * draft can record whether the channel it resolved is published).
  */
 function distinctChannels(versions: CatalogVersionEntry[]): string[] {
-  return [...new Set(versions.map(v => v.channel))].sort((a, b) => {
+  return [...new Set(versions.map((v) => v.channel))].sort((a, b) => {
     if (a === STABLE_CHANNEL) return -1;
     if (b === STABLE_CHANNEL) return 1;
     return a.localeCompare(b);
@@ -282,14 +317,22 @@ export interface CatalogService {
    * can record whether the channel it resolved is published without a second
    * catalog call at deployment-create time.
    */
-  getVersionDetail(appId: string, version: string, source?: string, channel?: string): Promise<GetCatalogAppVersionDetailResponse>;
+  getVersionDetail(
+    appId: string,
+    version: string,
+    source?: string,
+    channel?: string,
+  ): Promise<GetCatalogAppVersionDetailResponse>;
   /**
    * Resolve a version detail directly from an OCI package reference, bypassing
    * the catalog index (Slice 1 install-by-ref). Pulls + validates + coerces the
    * bundle exactly like a catalog install so the strict rules apply to one-offs
    * too. `credentials` authenticate a private-registry pull.
    */
-  getVersionDetailByRef(ociRef: string, credentials?: PullCredentials): Promise<GetCatalogAppVersionDetailResponse & { appId: string }>;
+  getVersionDetailByRef(
+    ociRef: string,
+    credentials?: PullCredentials,
+  ): Promise<GetCatalogAppVersionDetailResponse & { appId: string }>;
   /** Per-source outcome, so one bad source doesn't silently mask the others. */
   refresh(force?: boolean): Promise<Array<{ id: string; name: string; ok: boolean; error?: string }>>;
   /**
@@ -308,7 +351,10 @@ export interface CatalogService {
  */
 export class SourceCatalog {
   private logger = getLogger().child({ service: 'SourceCatalog' });
-  private cache: { data: RemoteCatalog | null; ts: number; etag?: string; lastModified?: string } = { data: null, ts: 0 };
+  private cache: { data: RemoteCatalog | null; ts: number; etag?: string; lastModified?: string } = {
+    data: null,
+    ts: 0,
+  };
   private inflight?: Promise<void>;
 
   constructor(readonly url: string) {}
@@ -328,7 +374,10 @@ export class SourceCatalog {
   }
 
   private async load(): Promise<void> {
-    if (this.inflight) { await this.inflight; return; }
+    if (this.inflight) {
+      await this.inflight;
+      return;
+    }
 
     if (!this.url) {
       this.cache = { data: { apps: [] }, ts: Date.now() };
@@ -359,11 +408,20 @@ export class SourceCatalog {
         };
       } catch (error) {
         if (error instanceof Error && (error.name === 'AbortError' || error.message.includes('aborted'))) {
-          this.logger.warn('Catalog fetch aborted (timeout)', { url: this.url, timeoutMs: catalogConfig.fetchTimeoutMs });
-          if (this.cache.data) { this.cache.ts = Date.now(); return; }
+          this.logger.warn('Catalog fetch aborted (timeout)', {
+            url: this.url,
+            timeoutMs: catalogConfig.fetchTimeoutMs,
+          });
+          if (this.cache.data) {
+            this.cache.ts = Date.now();
+            return;
+          }
         }
         if (!this.cache.data) throw error instanceof Error ? error : new Error(String(error));
-        this.logger.warn('Catalog fetch failed; retaining prior cache', { url: this.url, error: error instanceof Error ? error.message : String(error) });
+        this.logger.warn('Catalog fetch failed; retaining prior cache', {
+          url: this.url,
+          error: error instanceof Error ? error.message : String(error),
+        });
         this.cache.ts = Date.now();
       } finally {
         clearTimeout(tid);
@@ -452,8 +510,8 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     const results = await Promise.allSettled(
       sources.map(async (s) => {
         const data = await this.catalogFor(s).ensureLoaded();
-        return data.apps.map(a => this.mapApp(a, s));
-      })
+        return data.apps.map((a) => this.mapApp(a, s));
+      }),
     );
 
     // Merge + dedupe by the source-qualified id (an app can appear once per source).
@@ -461,7 +519,9 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     let items: CatalogApp[] = [];
     for (const r of results) {
       if (r.status !== 'fulfilled') {
-        this.logger.warn('A catalog source failed to load; skipping', { error: r.reason instanceof Error ? r.reason.message : String(r.reason) });
+        this.logger.warn('A catalog source failed to load; skipping', {
+          error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+        });
         continue;
       }
       for (const app of r.value) {
@@ -473,19 +533,20 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     }
 
     if (q) {
-      items = items.filter(a =>
-        a.name.toLowerCase().includes(q) ||
-        a.description.toLowerCase().includes(q) ||
-        a.tags.some(t => t.toLowerCase().includes(q))
+      items = items.filter(
+        (a) =>
+          a.name.toLowerCase().includes(q) ||
+          a.description.toLowerCase().includes(q) ||
+          a.tags.some((t) => t.toLowerCase().includes(q)),
       );
     }
     if (category) {
-      items = items.filter(a => a.category.toLowerCase() === category);
+      items = items.filter((a) => a.category.toLowerCase() === category);
     }
     // `version` is the newest stable version (mapApp), so its absence is exactly
     // "this app publishes only pre-release channels".
     if (req.hidePrereleaseOnly) {
-      items = items.filter(a => a.version !== undefined);
+      items = items.filter((a) => a.version !== undefined);
     }
 
     const total = items.length;
@@ -497,12 +558,12 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     const { app, record } = await this.locateApp(appId, source);
     const versions = this.wellFormedVersions(app, record.id);
     const mapped = this.mapAppFromVersions(app, record, versions);
-    return { ...mapped, versions: versions.map(v => v.version) };
+    return { ...mapped, versions: versions.map((v) => v.version) };
   }
 
   async getVersions(appId: string, source = 'hola'): Promise<GetCatalogAppVersionsResponse> {
     const { app, record } = await this.locateApp(appId, source);
-    const items: CatalogAppVersion[] = this.wellFormedVersions(app, record.id).map(v => ({
+    const items: CatalogAppVersion[] = this.wellFormedVersions(app, record.id).map((v) => ({
       version: v.version,
       createdAt: v.createdAt || new Date().toISOString(),
       channel: v.channel,
@@ -520,7 +581,12 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
    * channel gets that version, its channel simply becomes the implied channel
    * (US2 acceptance scenario 5 / clarification Q4), not a validation failure.
    */
-  async getVersionDetail(appId: string, version: string, source = 'hola', channel?: string): Promise<GetCatalogAppVersionDetailResponse> {
+  async getVersionDetail(
+    appId: string,
+    version: string,
+    source = 'hola',
+    channel?: string,
+  ): Promise<GetCatalogAppVersionDetailResponse> {
     assertValidChannelName(channel);
     const { app, record } = await this.locateApp(appId, source);
     const versions = this.wellFormedVersions(app, record.id);
@@ -541,8 +607,9 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       const newest = newestEligibleVersion(compatibleOnly(versions), effectiveChannel);
       if (!newest) {
         const blocked = newestEligibleVersion(versions, effectiveChannel);
-        if (blocked?.minHolaVersion !== undefined) assertPlatformCompat(lowestFloor(versions, effectiveChannel), { appId });
-        const channelsWithVersions = [...new Set(versions.map(v => v.channel))].sort();
+        if (blocked?.minHolaVersion !== undefined)
+          assertPlatformCompat(lowestFloor(versions, effectiveChannel), { appId });
+        const channelsWithVersions = [...new Set(versions.map((v) => v.channel))].sort();
         throw new BundleUnavailableError(
           `No version of '${appId}' is available on channel '${effectiveChannel}'. Channels with versions: ${channelsWithVersions.length ? channelsWithVersions.join(', ') : 'none'}.`,
           'NO_VERSION_ON_CHANNEL',
@@ -551,7 +618,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       return { ...(await this.resolveVersionEntry(appId, newest, record)), channels: distinctChannels(versions) };
     }
 
-    const v = versions.find(x => x.version === version);
+    const v = versions.find((x) => x.version === version);
     // A version the catalog does not list: a request error the draft service
     // refuses (spec 014 FR-001). Only NO_OCI_REF below is the soft fallback.
     if (!v) throw new BundleUnavailableError(`VERSION_NOT_FOUND: ${appId}@${version}`, 'VERSION_NOT_FOUND');
@@ -571,7 +638,11 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
   }
 
   /** Pull/validate/build the bundle for a resolved catalog version entry and stamp its channel onto the response. */
-  private async resolveVersionEntry(appId: string, v: CatalogVersionEntry, record: CatalogSourceRecord): Promise<GetCatalogAppVersionDetailResponse> {
+  private async resolveVersionEntry(
+    appId: string,
+    v: CatalogVersionEntry,
+    record: CatalogSourceRecord,
+  ): Promise<GetCatalogAppVersionDetailResponse> {
     const ref = v.refs?.oci;
     if (!ref) throw new BundleUnavailableError(`NO_OCI_REF: ${appId}@${v.version}`, 'NO_OCI_REF');
 
@@ -594,7 +665,14 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     // Thread the source's `allowRegistries` (operator consent declared at source-add
     // time) through to the bundle pull so a first-party registry namespace is
     // unlocked without registering a credential.
-    const detail = await this.pullValidateBuild({ appId, source: record.id, version: v.version, ociRef: ref, credentials, extraAllowlist: record.allowRegistries });
+    const detail = await this.pullValidateBuild({
+      appId,
+      source: record.id,
+      version: v.version,
+      ociRef: ref,
+      credentials,
+      extraAllowlist: record.allowRegistries,
+    });
     return { ...detail, channel: v.channel };
   }
 
@@ -615,27 +693,40 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     // judged and is dropped, never offered as if it had none.
     const running = runningHolaVersion();
     const tagged = [
-      ...(app.versions ?? []).map(raw => ({ raw, gated: false })),
-      ...(app.gatedVersions ?? []).map(raw => ({ raw, gated: true })),
+      ...(app.versions ?? []).map((raw) => ({ raw, gated: false })),
+      ...(app.gatedVersions ?? []).map((raw) => ({ raw, gated: true })),
     ];
     for (const { raw, gated } of tagged) {
-      const floor = typeof raw.minHolaVersion === 'string' && raw.minHolaVersion.trim() ? raw.minHolaVersion.trim() : undefined;
+      const floor =
+        typeof raw.minHolaVersion === 'string' && raw.minHolaVersion.trim() ? raw.minHolaVersion.trim() : undefined;
       if (gated && (!floor || !isValidHolaVersion(floor))) {
         this.logger.warn('Catalog version entry ignored', {
-          source, appId: app.id, version: raw.version, minHolaVersion: raw.minHolaVersion, reason: 'gated entry without a readable minHolaVersion',
+          source,
+          appId: app.id,
+          version: raw.version,
+          minHolaVersion: raw.minHolaVersion,
+          reason: 'gated entry without a readable minHolaVersion',
         });
         continue;
       }
       if (seen.has(raw.version)) {
         this.logger.warn('Catalog version entry ignored', {
-          source, appId: app.id, version: raw.version, channel: raw.channel, reason: 'duplicate version',
+          source,
+          appId: app.id,
+          version: raw.version,
+          channel: raw.channel,
+          reason: 'duplicate version',
         });
         continue;
       }
       const channel = coerceChannel(raw.channel);
       if (channel === undefined) {
         this.logger.warn('Catalog version entry ignored', {
-          source, appId: app.id, version: raw.version, channel: raw.channel, reason: 'malformed channel',
+          source,
+          appId: app.id,
+          version: raw.version,
+          channel: raw.channel,
+          reason: 'malformed channel',
         });
         continue;
       }
@@ -654,16 +745,22 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
   }
 
   /** Find an app within a specific source's catalog (default the built-in `hola`). */
-  private async locateApp(appId: string, source: string): Promise<{ app: RemoteCatalog['apps'][number]; record: CatalogSourceRecord }> {
+  private async locateApp(
+    appId: string,
+    source: string,
+  ): Promise<{ app: RemoteCatalog['apps'][number]; record: CatalogSourceRecord }> {
     const record = await (await this.sourcesService()).get(source);
     if (!record) throw new Error('APP_NOT_FOUND');
     const data = await this.catalogFor(record).ensureLoaded();
-    const app = data.apps.find(a => a.id === appId);
+    const app = data.apps.find((a) => a.id === appId);
     if (!app) throw new Error('APP_NOT_FOUND');
     return { app, record };
   }
 
-  async getVersionDetailByRef(ociRef: string, credentials?: PullCredentials): Promise<GetCatalogAppVersionDetailResponse & { appId: string }> {
+  async getVersionDetailByRef(
+    ociRef: string,
+    credentials?: PullCredentials,
+  ): Promise<GetCatalogAppVersionDetailResponse & { appId: string }> {
     const { appId, version } = parseOciRef(ociRef);
     // A dedicated `(ref)` source namespaces the by-ref bundle cache away from any
     // catalog source and never collides with the reserved `hola` id.
@@ -678,14 +775,32 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
    * paths. Reuses the bundle service (oras pull + allowlist + optional creds) and
    * the strict layout check, so every source is held to the same rules.
    */
-  private async pullValidateBuild(opts: { appId: string; source?: string; version: string; ociRef: string; credentials?: PullCredentials; extraAllowlist?: string[] }): Promise<GetCatalogAppVersionDetailResponse> {
+  private async pullValidateBuild(opts: {
+    appId: string;
+    source?: string;
+    version: string;
+    ociRef: string;
+    credentials?: PullCredentials;
+    extraAllowlist?: string[];
+  }): Promise<GetCatalogAppVersionDetailResponse> {
     // Injected in tests; otherwise lazy-imported to avoid a circular dep at load.
     const bundles = this.bundlesOverride ?? (await import('../simple-factory')).getServices().bundles;
 
-    const info = await bundles.ensurePulled({ appId: opts.appId, version: opts.version, ociRef: opts.ociRef, source: opts.source, credentials: opts.credentials, extraAllowlist: opts.extraAllowlist });
+    const info = await bundles.ensurePulled({
+      appId: opts.appId,
+      version: opts.version,
+      ociRef: opts.ociRef,
+      source: opts.source,
+      credentials: opts.credentials,
+      extraAllowlist: opts.extraAllowlist,
+    });
     const validation = await bundles.validateLayout(info.localPath);
     if (!validation.ok) {
-      this.logger.warn('Bundle layout invalid', { appId: opts.appId, version: opts.version, errors: validation.errors });
+      this.logger.warn('Bundle layout invalid', {
+        appId: opts.appId,
+        version: opts.version,
+        errors: validation.errors,
+      });
       throw new BundleError(
         'INVALID_BUNDLE_LAYOUT',
         `INVALID_BUNDLE_LAYOUT: ${opts.ociRef}: ${validation.errors.join('; ')}`,
@@ -702,7 +817,11 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
    * Read + coerce a pulled bundle's manifest.json/compose.yaml into a version
    * detail. Throws MANIFEST_UNAVAILABLE if the bundle can't be parsed.
    */
-  private buildDetailFromBundle(localPath: string, version: string, appId?: string): GetCatalogAppVersionDetailResponse {
+  private buildDetailFromBundle(
+    localPath: string,
+    version: string,
+    appId?: string,
+  ): GetCatalogAppVersionDetailResponse {
     try {
       const manifestPath = join(localPath, 'manifest.json');
       const raw = readFileSync(manifestPath, 'utf8');
@@ -753,18 +872,22 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       }
 
       // Coerce manifest shapes
-      const manifestEnv = (manifest.defaultEnv ?? []).map((e) => coerceManifestEnvVar(e, this.logger, { appId, version }));
+      const manifestEnv = (manifest.defaultEnv ?? []).map((e) =>
+        coerceManifestEnvVar(e, this.logger, { appId, version }),
+      );
       const manifestDefaults = {
         ports: Array.isArray(manifest.defaults?.ports)
           ? manifest.defaults!.ports!.map((p) => ({
               host: typeof (p as { host?: unknown }).host === 'number' ? (p as { host: number }).host : undefined,
               container: Number((p as { container?: unknown }).container ?? 0),
-              protocol: (p as { protocol?: unknown }).protocol === 'udp' ? 'udp' as const : 'tcp' as const,
+              protocol: (p as { protocol?: unknown }).protocol === 'udp' ? ('udp' as const) : ('tcp' as const),
             }))
           : [],
         volumes: Array.isArray(manifest.defaults?.volumes)
           ? manifest.defaults!.volumes!.map((v) => ({
-              hostPath: (v as { hostPath?: unknown }).hostPath ? String((v as { hostPath?: unknown }).hostPath) : undefined,
+              hostPath: (v as { hostPath?: unknown }).hostPath
+                ? String((v as { hostPath?: unknown }).hostPath)
+                : undefined,
               containerPath: String((v as { containerPath?: unknown }).containerPath ?? ''),
               readOnly: Boolean((v as { readOnly?: unknown }).readOnly),
             }))
@@ -857,12 +980,30 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       const platformCompat = minHolaVersion !== undefined ? platformCompatFor(minHolaVersion) : undefined;
 
       return {
-        ...merged, version, composeOverride, auth, consumes, provides, accepts, multiInstance, security, upgrade, backup, restore, push, mcp, profiles, ingressService,
+        ...merged,
+        version,
+        composeOverride,
+        auth,
+        consumes,
+        provides,
+        accepts,
+        multiInstance,
+        security,
+        upgrade,
+        backup,
+        restore,
+        push,
+        mcp,
+        profiles,
+        ingressService,
         ...(minHolaVersion !== undefined ? { minHolaVersion, platformCompat } : {}),
         ...(largeUploads ? { largeUploads } : {}),
       } satisfies GetCatalogAppVersionDetailResponse;
     } catch (error) {
-      this.logger.warn('Failed to read or parse bundle manifest', { version, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Failed to read or parse bundle manifest', {
+        version,
+        error: error instanceof Error ? error.message : String(error),
+      });
       // Keep the underlying reason in the message, not just the cause: a missing
       // compose.yaml, malformed manifest.json and a bad env spec are all distinct
       // operator problems that used to collapse into one opaque string.
@@ -873,7 +1014,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
 
   async refresh(force = false): Promise<Array<{ id: string; name: string; ok: boolean; error?: string }>> {
     const sources = await this.resolveSources();
-    const results = await Promise.allSettled(sources.map(s => this.catalogFor(s).refresh(force)));
+    const results = await Promise.allSettled(sources.map((s) => this.catalogFor(s).refresh(force)));
     return sources.map((s, i) => {
       const r = results[i];
       if (r.status === 'fulfilled') return { id: s.id, name: s.name, ok: true };
@@ -912,8 +1053,11 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     const appsByGlob = new Map<string, Set<string>>();
     let appsWithoutRefs = 0;
     for (const app of data.apps) {
-      const refs = (app.versions ?? []).map(v => v.refs?.oci).filter((r): r is string => Boolean(r));
-      if (refs.length === 0) { appsWithoutRefs++; continue; }
+      const refs = (app.versions ?? []).map((v) => v.refs?.oci).filter((r): r is string => Boolean(r));
+      if (refs.length === 0) {
+        appsWithoutRefs++;
+        continue;
+      }
       for (const ref of refs) {
         const glob = suggestRegistryGlob(ref);
         const seen = appsByGlob.get(glob) ?? new Set<string>();
@@ -929,11 +1073,15 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         // Report coverage with the same matcher that gates the pull, against a
         // representative ref for the glob — never a second opinion about what the
         // allowlist permits.
-        covered: catalogConfig.registryAllowlist.some(p => matchesAllowlist(p, glob.replace(/\*$/, 'probe'))),
+        covered: catalogConfig.registryAllowlist.some((p) => matchesAllowlist(p, glob.replace(/\*$/, 'probe'))),
       }))
       .sort((a, b) => b.appCount - a.appCount || a.glob.localeCompare(b.glob));
 
-    this.logger.info('Catalog source previewed', { url, appCount: data.apps.length, registries: registries.map(r => r.glob) });
+    this.logger.info('Catalog source previewed', {
+      url,
+      appCount: data.apps.length,
+      registries: registries.map((r) => r.glob),
+    });
     return { appCount: data.apps.length, registries, appsWithoutRefs };
   }
 
@@ -947,7 +1095,11 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
    * purpose too, so `wellFormedVersions` (and its warn logging) runs exactly
    * once per request rather than once per caller.
    */
-  private mapAppFromVersions(app: RemoteCatalog['apps'][number], source: CatalogSourceRecord, versions: CatalogVersionEntry[]): CatalogApp {
+  private mapAppFromVersions(
+    app: RemoteCatalog['apps'][number],
+    source: CatalogSourceRecord,
+    versions: CatalogVersionEntry[],
+  ): CatalogApp {
     const channels = distinctChannels(versions);
     // Newest STABLE version (#428): a pre-release entry must never become the
     // default anywhere. Absent when the app has no stable version at all — it
@@ -980,7 +1132,11 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
  * for the Hola release this host runs and the bundle version it offers. Display-only: nothing that installs,
  * upgrades or decides policy reads it (FR-012).
  */
-function officialQualification(app: RemoteCatalog['apps'][number], source: CatalogSourceRecord, offeredVersion: string | undefined): { qualification?: CatalogQualification } {
+function officialQualification(
+  app: RemoteCatalog['apps'][number],
+  source: CatalogSourceRecord,
+  offeredVersion: string | undefined,
+): { qualification?: CatalogQualification } {
   if (source.id !== 'hola') return {};
   const q = coerceCatalogQualification(app.qualification);
   return q ? { qualification: displayedQualification(q, runningHolaVersion(), offeredVersion ?? null) } : {};
@@ -1012,7 +1168,9 @@ export class MockCatalogService implements CatalogService {
   async getVersionDetailByRef(): Promise<GetCatalogAppVersionDetailResponse & { appId: string }> {
     throw new BundleUnavailableError('NO_OCI_REF', 'NO_OCI_REF');
   }
-  async refresh(): Promise<Array<{ id: string; name: string; ok: boolean; error?: string }>> { return []; }
+  async refresh(): Promise<Array<{ id: string; name: string; ok: boolean; error?: string }>> {
+    return [];
+  }
   async previewSource(): Promise<PreviewCatalogSourceResponse> {
     return { appCount: 0, registries: [], appsWithoutRefs: 0 };
   }

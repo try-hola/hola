@@ -273,3 +273,53 @@ As slices 03 and 04, plus `bun run --cwd packages/release docs check` after the 
 
 Named MCP clients, a real host, public reachability and the launch verdict (slice 07); the
 pilot apps' identities (slice 06); group-level OAuth bindings (OPEN for the owner).
+
+## Slice 06
+
+*(Added 2026-12-20, design; nothing below has run as a slice 06 check yet.)* The pilot's checks, in
+the order the tasks run them:
+
+1. **apps (every pull request)**, in the try-hola/apps worktree:
+   `node bin/validate-manifest.mjs src/omnigraph/src/manifest.json`, the same for Hindsight,
+   `bash bin/validators.selftest.sh`, `bash bin/build-catalog.selftest.sh`,
+   `node bin/validate-qualification.mjs`.
+2. **hola hermetic**: `bun run test` (includes the pilot fixture-sync check and, once decided, the
+   OPEN-1/OPEN-2 unit tests).
+3. **hola Docker-gated pilot suite**: `bun test packages/server/src/__tests__/integration/mcp-pilot.it.ts`.
+   It pulls the pinned images named in [research.md § Slice 06 research](./research.md#slice-06-research-mcp-gateway-06-catalog-pilot-2026-12-20),
+   runs them on a private network, and removes what it created. Without Docker it reports skipped,
+   which is NOT RUN, never a pass.
+4. **Disposable Hola host** (P11, P13): install the published bundles, upgrade to the locally built
+   pilot bundles, roll back, back up and restore; record the run in both qualification records as
+   non-qualifying.
+5. **Repository gates**: `bun run --cwd packages/release docs check`, `launch claims check`,
+   `ledger check`, `decision check`.
+
+### Slice 06 run (2026-12-20, local Docker, root)
+
+Run on the slice branch with Docker 29.9.3, as root, in the foreground. Tokens are generated per run and
+never recorded.
+
+| Check | Result |
+|---|---|
+| `bun test ./src/__tests__/integration/mcp-pilot.it.ts` | 12 pass, 0 fail (about 85 s): Omnigraph P3, P8, P9, P10, P12; Hindsight HS-KEY, P4 (x2), P10. Review pass: 15 pass, 0 fail (about 147 s), adding Hindsight P12 and P6 (x2) |
+| `bun test ./src/__tests__/integration/mcp-gateway.it.ts` | 28 pass, 0 fail (includes the per-target Host row) |
+| `bun test src/__tests__/catalog` | 131 pass (pilot fixture sync, manifest agreement with the `upgradeValue` schema) |
+| apps validators and selftests (`validate-manifest`, `validate-catalog`, `validate-qualification` + selftest, `check-docs`, validators, build-catalog, pilot-bundles, push-oci-package selftests) | all OK |
+
+Measured on the real images, not a mock: the gateway's credential file for Omnigraph is the MCP token and never the
+admin token; `graph_list` and a graph whose policy omits `hola-mcp` answer `forbidden`; Omnigraph answers 403 for a foreign
+Host and for a browser Origin; Hindsight's MCP token opens `/mcp` and not REST, and its REST key the reverse; in `direct`
+mode Hindsight's gateway target is refused (401). A rotated token reaches the gateway without a restart: after Hola rewrites
+the credential file, both apps were served with the new token in about 0.3 s, with an unchanged configuration and the same
+app address (review pass; an earlier note that a new configuration generation was needed came from calling once,
+immediately).
+
+Review pass (same day): P6 (a second Compose project of each app behind the same gateway) and Hindsight rotation (P12)
+added to `mcp-pilot.it.ts`.
+
+NOT RUN: install, upgrade, rollback, backup and restore on a disposable Hola host (P11, P13); the Traefik route and the UI
+gate; retention with a real LLM provider.
+
+Hindsight ran with `LLM_PROVIDER=none` and a test-only `HF_HUB_OFFLINE=1` override (the models ship in the image).
+

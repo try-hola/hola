@@ -1,0 +1,18 @@
+version: 1
+metadata:
+  name: hola
+graphs:
+  pilot-rw:
+    schema: notes.pg
+  pilot-private:
+    schema: notes.pg
+policies:
+  cluster-access:
+    file: cluster.policy.yaml
+    applies_to: [cluster]
+  rw-access:
+    file: rw.policy.yaml
+    applies_to: [pilot-rw]
+  private-access:
+    file: private.policy.yaml
+    applies_to: [pilot-private]

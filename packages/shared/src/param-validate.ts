@@ -34,14 +34,19 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_PATTERN_VALUE_LENGTH = 10_000;
 
 export const PARAM_TYPES: ReadonlySet<string> = new Set<ParamType>([
-  'string', 'integer', 'port', 'boolean', 'enum', 'url', 'email', 'timezone',
+  'string',
+  'integer',
+  'port',
+  'boolean',
+  'enum',
+  'url',
+  'email',
+  'timezone',
 ]);
 
 /** The `generate.kind` vocabulary understood by `generateSecretValue`. Exported
  *  so the server's catalog coercion narrows against one source of truth. */
-export const GENERATE_KINDS: ReadonlySet<string> = new Set<ParamGenerate['kind']>([
-  'hex', 'base64', 'fernet',
-]);
+export const GENERATE_KINDS: ReadonlySet<string> = new Set<ParamGenerate['kind']>(['hex', 'base64', 'fernet']);
 
 // Compile author-supplied `pattern`s once and reuse — `validateParams` runs on
 // every keystroke in the wizard, so recompiling the same manifest regex per
@@ -57,11 +62,21 @@ function compilePattern(pattern: string): RegExp {
 }
 
 function issue(
-  code: 'PARAM_REQUIRED_MISSING' | 'PARAM_INVALID_INTEGER' | 'PARAM_INTEGER_OUT_OF_RANGE'
-    | 'PARAM_INVALID_PORT' | 'PARAM_INVALID_BOOLEAN' | 'PARAM_INVALID_ENUM_VALUE'
-    | 'PARAM_INVALID_URL' | 'PARAM_URL_NOT_HTTPS' | 'PARAM_INVALID_EMAIL'
-    | 'PARAM_INVALID_TIMEZONE' | 'PARAM_PATTERN_MISMATCH' | 'PARAM_TOO_SHORT'
-    | 'PARAM_TOO_LONG' | 'PARAM_INVALID_SPEC',
+  code:
+    | 'PARAM_REQUIRED_MISSING'
+    | 'PARAM_INVALID_INTEGER'
+    | 'PARAM_INTEGER_OUT_OF_RANGE'
+    | 'PARAM_INVALID_PORT'
+    | 'PARAM_INVALID_BOOLEAN'
+    | 'PARAM_INVALID_ENUM_VALUE'
+    | 'PARAM_INVALID_URL'
+    | 'PARAM_URL_NOT_HTTPS'
+    | 'PARAM_INVALID_EMAIL'
+    | 'PARAM_INVALID_TIMEZONE'
+    | 'PARAM_PATTERN_MISMATCH'
+    | 'PARAM_TOO_SHORT'
+    | 'PARAM_TOO_LONG'
+    | 'PARAM_INVALID_SPEC',
   severity: ValidationSeverity,
   message: string,
   path?: string,
@@ -81,9 +96,8 @@ function isValidTimezone(value: string): boolean {
     // Not present in all runtimes (older browsers); cache the outcome (Set or
     // "unsupported") once at first use rather than probing every call.
     const supportedValuesOf = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
-    cachedTimezones = typeof supportedValuesOf === 'function'
-      ? new Set(supportedValuesOf('timeZone'))
-      : TIMEZONE_LOOKUP_UNSUPPORTED;
+    cachedTimezones =
+      typeof supportedValuesOf === 'function' ? new Set(supportedValuesOf('timeZone')) : TIMEZONE_LOOKUP_UNSUPPORTED;
   }
   // Fast path: the canonical zone list. It omits valid IANA *aliases* (e.g.
   // 'Etc/UTC', 'US/Eastern'), so a miss here is NOT a rejection — fall through
@@ -155,8 +169,14 @@ export function validateParamValue(spec: AppEnvVar, value: string, path?: string
       }
       const n = Number(value);
       if ((spec.min !== undefined && n < spec.min) || (spec.max !== undefined && n > spec.max)) {
-        issues.push(issue('PARAM_INTEGER_OUT_OF_RANGE', 'error',
-          `${label} must be between ${spec.min ?? '-∞'} and ${spec.max ?? '∞'}`, at));
+        issues.push(
+          issue(
+            'PARAM_INTEGER_OUT_OF_RANGE',
+            'error',
+            `${label} must be between ${spec.min ?? '-∞'} and ${spec.max ?? '∞'}`,
+            at,
+          ),
+        );
       }
       break;
     }
@@ -171,7 +191,14 @@ export function validateParamValue(spec: AppEnvVar, value: string, path?: string
       const effectiveMin = Math.max(1, spec.min ?? 1);
       const effectiveMax = Math.min(65535, spec.max ?? 65535);
       if (n < effectiveMin || n > effectiveMax) {
-        issues.push(issue('PARAM_INVALID_PORT', 'error', `${label} must be a port between ${effectiveMin} and ${effectiveMax}`, at));
+        issues.push(
+          issue(
+            'PARAM_INVALID_PORT',
+            'error',
+            `${label} must be a port between ${effectiveMin} and ${effectiveMax}`,
+            at,
+          ),
+        );
       }
       break;
     }
@@ -186,8 +213,14 @@ export function validateParamValue(spec: AppEnvVar, value: string, path?: string
     case 'enum': {
       // No options is a spec problem (validateParamSpec), not a value problem.
       if (spec.options && spec.options.length > 0 && !spec.options.some((o) => o.value === value)) {
-        issues.push(issue('PARAM_INVALID_ENUM_VALUE', 'error',
-          `${label} must be one of: ${spec.options.map((o) => o.value).join(', ')}`, at));
+        issues.push(
+          issue(
+            'PARAM_INVALID_ENUM_VALUE',
+            'error',
+            `${label} must be one of: ${spec.options.map((o) => o.value).join(', ')}`,
+            at,
+          ),
+        );
       }
       break;
     }
@@ -287,30 +320,66 @@ export function validateParamSpec(spec: AppEnvVar): ValidationIssue[] {
     try {
       new RegExp(spec.pattern);
     } catch {
-      issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'pattern' does not compile as a regular expression`, at));
+      issues.push(
+        issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'pattern' does not compile as a regular expression`, at),
+      );
     }
   }
 
   if (spec.min !== undefined && spec.max !== undefined && spec.min > spec.max) {
-    issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'min' (${spec.min}) is greater than 'max' (${spec.max})`, at));
+    issues.push(
+      issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'min' (${spec.min}) is greater than 'max' (${spec.max})`, at),
+    );
   }
 
   if (spec.minLength !== undefined && spec.maxLength !== undefined && spec.minLength > spec.maxLength) {
-    issues.push(issue('PARAM_INVALID_SPEC', 'error',
-      `${spec.key}: 'minLength' (${spec.minLength}) is greater than 'maxLength' (${spec.maxLength})`, at));
+    issues.push(
+      issue(
+        'PARAM_INVALID_SPEC',
+        'error',
+        `${spec.key}: 'minLength' (${spec.minLength}) is greater than 'maxLength' (${spec.maxLength})`,
+        at,
+      ),
+    );
   }
 
   if (spec.type === 'enum') {
     if (!spec.options || spec.options.length === 0) {
       issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: type 'enum' requires at least one option`, at));
     } else if (spec.value !== '' && !spec.options.some((o) => o.value === spec.value)) {
-      issues.push(issue('PARAM_INVALID_SPEC', 'error',
-        `${spec.key}: default value '${spec.value}' is not one of the declared options`, at));
+      issues.push(
+        issue(
+          'PARAM_INVALID_SPEC',
+          'error',
+          `${spec.key}: default value '${spec.value}' is not one of the declared options`,
+          at,
+        ),
+      );
     }
   }
 
   if (spec.generate !== undefined && spec.isSecret !== true) {
-    issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'generate' is only meaningful when isSecret is true`, at));
+    issues.push(
+      issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'generate' is only meaningful when isSecret is true`, at),
+    );
+  }
+
+  if (spec.upgradeValue !== undefined) {
+    if (spec.isSecret) {
+      issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'upgradeValue' is not allowed on a secret`, at));
+    } else {
+      // The same checks the value would meet at finalize (enum membership, pattern, length, required).
+      for (const found of validateParamValue(spec, spec.upgradeValue)) {
+        issues.push(
+          issue(
+            'PARAM_INVALID_SPEC',
+            'error',
+            `${spec.key}: 'upgradeValue' is not a valid value of the key (${found.message})`,
+            at,
+          ),
+        );
+      }
+    }
   }
 
   if (spec.type === 'boolean') {
@@ -321,8 +390,14 @@ export function validateParamSpec(spec: AppEnvVar): ValidationIssue[] {
       const trueValue = spec.trueValue ?? 'true';
       const falseValue = spec.falseValue ?? 'false';
       if (spec.value !== trueValue && spec.value !== falseValue) {
-        issues.push(issue('PARAM_INVALID_SPEC', 'error',
-          `${spec.key}: default value '${spec.value}' is neither trueValue nor falseValue`, at));
+        issues.push(
+          issue(
+            'PARAM_INVALID_SPEC',
+            'error',
+            `${spec.key}: default value '${spec.value}' is neither trueValue nor falseValue`,
+            at,
+          ),
+        );
       }
     }
   }

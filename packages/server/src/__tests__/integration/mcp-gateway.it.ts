@@ -96,7 +96,10 @@ const world = {
 };
 
 async function ipOf(container: string, network: string): Promise<string> {
-  const r = await docker(['inspect', '-f', `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, container], 20_000);
+  const r = await docker(
+    ['inspect', '-f', `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, container],
+    20_000,
+  );
   return r.stdout.trim();
 }
 
@@ -107,15 +110,34 @@ const fakeDeployments = {
     const statuses: McpTargetStatus[] = [];
     for (const s of world.specs) {
       if (options?.excluded?.has(s.deploymentId)) {
-        statuses.push({ targetId: s.targetId, deploymentId: s.deploymentId, endpointId: 'notes', state: 'withdrawn' } as McpTargetStatus);
+        statuses.push({
+          targetId: s.targetId,
+          deploymentId: s.deploymentId,
+          endpointId: 'notes',
+          state: 'withdrawn',
+        } as McpTargetStatus);
         continue;
       }
       const ip = await ipOf(s.container, s.network);
       if (!ip) {
-        statuses.push({ targetId: s.targetId, deploymentId: s.deploymentId, endpointId: 'notes', state: 'pending', reason: 'not-running' } as McpTargetStatus);
+        statuses.push({
+          targetId: s.targetId,
+          deploymentId: s.deploymentId,
+          endpointId: 'notes',
+          state: 'pending',
+          reason: 'not-running',
+        } as McpTargetStatus);
         continue;
       }
-      targets.push({ targetId: s.targetId, ip, port: 8080, path: '/mcp', auth: 'none', deploymentId: s.deploymentId, endpointId: 'notes' });
+      targets.push({
+        targetId: s.targetId,
+        ip,
+        port: 8080,
+        path: '/mcp',
+        auth: 'none',
+        deploymentId: s.deploymentId,
+        endpointId: 'notes',
+      });
       statuses.push({ targetId: s.targetId, deploymentId: s.deploymentId, endpointId: 'notes', state: 'active' });
     }
     return { targets, statuses, deploymentIds: world.specs.map((s) => s.deploymentId) };
@@ -140,32 +162,108 @@ async function ensureStack(): Promise<void> {
   await mkdir(dirs.sockets, { recursive: true });
   await chown(dirs.sockets, 65532, 65532);
   await chmod(dirs.sockets, 0o755);
-  for (const [name, dir] of [[VOL.gateway, dirs.gateway], [VOL.secrets, dirs.secrets], [VOL.sockets, dirs.sockets]] as const) {
+  for (const [name, dir] of [
+    [VOL.gateway, dirs.gateway],
+    [VOL.secrets, dirs.secrets],
+    [VOL.sockets, dirs.sockets],
+  ] as const) {
     if (name === VOL.gateway) await rt.files.ensureGroupDir(dir, 0, 0o755);
     else if (name === VOL.secrets) await rt.files.ensureGroupDir(dir, 64990);
-    const r = await docker(['volume', 'create', '--driver', 'local', '--opt', 'type=none', '--opt', 'o=bind', '--opt', `device=${dir}`, '--label', `${RUN}=1`, name]);
+    const r = await docker([
+      'volume',
+      'create',
+      '--driver',
+      'local',
+      '--opt',
+      'type=none',
+      '--opt',
+      'o=bind',
+      '--opt',
+      `device=${dir}`,
+      '--label',
+      `${RUN}=1`,
+      name,
+    ]);
     if (!r.ok) throw new Error(`volume ${name}: ${r.stderr}`);
   }
   await rt.files.writeGroupFile(rt.paths.gatewayConfig, renderBootstrapConfig(), 0, 0o644);
 
   // Fixtures: two instances of ONE upstream (colliding tool names), a stub ext_authz responder.
-  for (const [name, network, tag] of [[UP1, APP1, 'one'], [UP2, APP2, 'two']] as const) {
-    const r = await docker(['run', '-d', '--name', name, '--network', network, '--label', `${RUN}=1`, '-e', `NAME=${tag}`, '-v', `${join(FIXTURES, 'upstream')}:/app:ro`, NODE, 'node', '/app/server.mjs']);
+  for (const [name, network, tag] of [
+    [UP1, APP1, 'one'],
+    [UP2, APP2, 'two'],
+  ] as const) {
+    const r = await docker([
+      'run',
+      '-d',
+      '--name',
+      name,
+      '--network',
+      network,
+      '--label',
+      `${RUN}=1`,
+      '-e',
+      `NAME=${tag}`,
+      '-v',
+      `${join(FIXTURES, 'upstream')}:/app:ro`,
+      NODE,
+      'node',
+      '/app/server.mjs',
+    ]);
     if (!r.ok) throw new Error(`fixture ${name}: ${r.stderr}`);
   }
   const a = await docker([
-    'run', '-d', '--name', AUTH, '--network', HOLA, '--label', `${RUN}=1`,
-    '--label', 'com.docker.compose.project=hola', '--label', 'com.docker.compose.service=mcp-auth',
-    '-v', `${join(FIXTURES, 'extauthz')}:/app:ro`, NODE, 'node', '/app/server.mjs',
+    'run',
+    '-d',
+    '--name',
+    AUTH,
+    '--network',
+    HOLA,
+    '--label',
+    `${RUN}=1`,
+    '--label',
+    'com.docker.compose.project=hola',
+    '--label',
+    'com.docker.compose.service=mcp-auth',
+    '-v',
+    `${join(FIXTURES, 'extauthz')}:/app:ro`,
+    NODE,
+    'node',
+    '/app/server.mjs',
   ]);
   if (!a.ok) throw new Error(`stub ext_authz: ${a.stderr}`);
 
   const g = await docker([
-    'run', '-d', '--name', GW, '--network', HOLA, '--label', `${RUN}=1`,
-    '--user', '65532:65532', '--group-add', '64990', '--read-only', '--cap-drop', 'ALL',
-    '--security-opt', 'no-new-privileges', '--pids-limit', '512', '--memory', '512m',
-    '-v', `${VOL.gateway}:/etc/agentgateway:ro`, '-v', `${VOL.secrets}:/run/secrets/hola-mcp:ro`, '-v', `${VOL.sockets}:/run/agentgateway`,
-    IMAGE, '-f', '/etc/agentgateway/config.yaml',
+    'run',
+    '-d',
+    '--name',
+    GW,
+    '--network',
+    HOLA,
+    '--label',
+    `${RUN}=1`,
+    '--user',
+    '65532:65532',
+    '--group-add',
+    '64990',
+    '--read-only',
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges',
+    '--pids-limit',
+    '512',
+    '--memory',
+    '512m',
+    '-v',
+    `${VOL.gateway}:/etc/agentgateway:ro`,
+    '-v',
+    `${VOL.secrets}:/run/secrets/hola-mcp:ro`,
+    '-v',
+    `${VOL.sockets}:/run/agentgateway`,
+    IMAGE,
+    '-f',
+    '/etc/agentgateway/config.yaml',
   ]);
   if (!g.ok) throw new Error(`gateway: ${g.stderr}`);
   for (const n of [APP1, APP2]) await docker(['network', 'connect', n, GW]);
@@ -188,7 +286,12 @@ interface RpcResult {
   text: string;
 }
 
-async function rpc(key: string, method: string, params?: Record<string, unknown>, extra: { era?: string; headers?: Record<string, string> } = {}): Promise<RpcResult> {
+async function rpc(
+  key: string,
+  method: string,
+  params?: Record<string, unknown>,
+  extra: { era?: string; headers?: Record<string, string> } = {},
+): Promise<RpcResult> {
   const res = await fetch(`http://${gwHolaIp}:3000/mcp`, {
     method: 'POST',
     headers: {
@@ -213,13 +316,14 @@ async function rpc(key: string, method: string, params?: Record<string, unknown>
   return { status: res.status, headers: res.headers, body, text };
 }
 
-const toolNames = (r: RpcResult): string[] => (((r.body?.result?.tools as Array<{ name: string }> | undefined) ?? []).map((t) => t.name)).sort();
+const toolNames = (r: RpcResult): string[] =>
+  ((r.body?.result?.tools as Array<{ name: string }> | undefined) ?? []).map((t) => t.name).sort();
 
 interface Stats {
   requests: number;
   byMethod: Record<string, number>;
   toolCalls: Record<string, number>;
-  seenHeaders: Array<{ method: string; names: string[]; authorization: string }>;
+  seenHeaders: Array<{ method: string; names: string[]; authorization: string; host?: string }>;
 }
 
 async function stats(container: string, network: string): Promise<Stats> {
@@ -237,12 +341,21 @@ async function resetStats(): Promise<void> {
 
 /** Run a TCP / HTTP probe from a fresh container on `network` (an "app container"). */
 async function fromApp(network: string, script: string): Promise<string> {
-  const r = await docker(['run', '--rm', '--network', network, '--label', `${RUN}=1`, NODE, 'node', '-e', script], 60_000);
+  const r = await docker(
+    ['run', '--rm', '--network', network, '--label', `${RUN}=1`, NODE, 'node', '-e', script],
+    60_000,
+  );
   return r.stdout.trim();
 }
 
 const profilesAlphaBeta = (): McpRenderProfile[] => [
-  { id: 'alpha', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'tools', names: ['search'] } }] },
+  {
+    id: 'alpha',
+    grants: [
+      { targetId: T1, tools: { kind: 'all' } },
+      { targetId: T2, tools: { kind: 'tools', names: ['search'] } },
+    ],
+  },
   { id: 'beta', grants: [{ targetId: T2, tools: { kind: 'all' } }] },
 ];
 
@@ -279,7 +392,9 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     const realDocker = new RealDockerService();
     rt = createMcpRuntime({ dataDir, docker: realDocker, env: {} });
     // Order evidence: every config write and every barrier call, in the order they happen.
-    const files = rt.files as { writeGroupFile: (p: string, b: Uint8Array | string, g: number, m?: number) => Promise<void> };
+    const files = rt.files as {
+      writeGroupFile: (p: string, b: Uint8Array | string, g: number, m?: number) => Promise<void>;
+    };
     const writeGroupFile = files.writeGroupFile.bind(files);
     files.writeGroupFile = async (path, bytes, gid, mode) => {
       let out = bytes;
@@ -430,7 +545,9 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     expect(names.filter((n) => n.startsWith(T2))).toHaveLength(1);
     expect(names.some((n) => n.startsWith(T2) && /admin_secret|echo/.test(n))).toBe(false);
     const denied = await rpc('key-alpha', 'tools/call', { name: `${T2}_admin_secret`, arguments: {} });
-    expect(denied.body?.result?.isError === true || denied.body?.error !== undefined || denied.status !== 200).toBe(true);
+    expect(denied.body?.result?.isError === true || denied.body?.error !== undefined || denied.status !== 200).toBe(
+      true,
+    );
     expect((await stats(UP2, APP2)).toolCalls.admin_secret ?? 0).toBe(0);
     const allowed = await rpc('key-alpha', 'tools/call', { name: `${T2}_search`, arguments: { query: 'x' } });
     expect(JSON.stringify(allowed.body)).toContain('upstream=two');
@@ -469,15 +586,45 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
 
   test('the exact header names are stripped before an upstream sees them; others pass', async () => {
     await resetStats();
-    const r = await rpc('key-alpha', 'tools/call', { name: `${T1}_echo`, arguments: { text: 'hi' } }, {
-      headers: { authorization: 'Bearer fixture-not-a-real-token', cookie: 'a=b', 'proxy-authorization': 'Basic Zml4dHVyZQ==', 'x-custom-passthrough': 'kept' },
-    });
+    const r = await rpc(
+      'key-alpha',
+      'tools/call',
+      { name: `${T1}_echo`, arguments: { text: 'hi' } },
+      {
+        headers: {
+          authorization: 'Bearer fixture-not-a-real-token',
+          cookie: 'a=b',
+          'proxy-authorization': 'Basic Zml4dHVyZQ==',
+          'x-custom-passthrough': 'kept',
+        },
+      },
+    );
     expect(r.status).toBe(200);
     const seen = (await stats(UP1, APP1)).seenHeaders.filter((h) => h.method === 'POST tools/call');
     expect(seen.length).toBeGreaterThan(0);
     for (const h of seen) {
-      for (const stripped of ['authorization', 'cookie', 'proxy-authorization', 'x-api-key']) expect(h.names).not.toContain(stripped);
+      for (const stripped of ['authorization', 'cookie', 'proxy-authorization', 'x-api-key'])
+        expect(h.names).not.toContain(stripped);
       expect(h.authorization).toBe('absent');
+    }
+  });
+
+  test("slice 06 (Pending 11 (a)): the Host an upstream sees is the target's own <ip>:<port>, whatever Host the client sent", async () => {
+    await resetStats();
+    const r = await rpc(
+      'key-alpha',
+      'tools/call',
+      { name: `${T1}_echo`, arguments: { text: 'hi' } },
+      { headers: { host: 'client-controlled.example.test:4443' } },
+    );
+    expect(r.status).toBe(200);
+    const seen = (await stats(UP1, APP1)).seenHeaders.filter((h) => h.method === 'POST tools/call');
+    expect(seen.length).toBeGreaterThan(0);
+    const ip1 = await ipOf(UP1, APP1);
+    expect(ip1).not.toBe('');
+    for (const h of seen) {
+      expect(h.host).toBe(`${ip1}:8080`);
+      expect(h.host).not.toContain('client-controlled');
     }
   });
 
@@ -495,7 +642,10 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
   test('the admin and stats listeners are not reachable from an app network (SC-012 (b))', async () => {
     const gwOnApp = await ipOf(GW, APP1);
     const probe = (port: number) =>
-      fromApp(APP1, `const s=require("net").connect(${port},"${gwOnApp}");s.setTimeout(3000);s.on("connect",()=>{console.log("open");process.exit(0)});s.on("error",()=>{console.log("closed");process.exit(0)});s.on("timeout",()=>{console.log("closed");process.exit(0)})`);
+      fromApp(
+        APP1,
+        `const s=require("net").connect(${port},"${gwOnApp}");s.setTimeout(3000);s.on("connect",()=>{console.log("open");process.exit(0)});s.on("error",()=>{console.log("closed");process.exit(0)});s.on("timeout",()=>{console.log("closed");process.exit(0)})`,
+      );
     for (const port of [15000, 15020, 15021, 9901]) expect(await probe(port)).toBe('closed');
   });
 
@@ -538,14 +688,20 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     const t0 = Date.now();
     world.specs = full;
     gateway.requestApply('attachment');
-    const added = await waitFor(async () => toolNames(await rpc('key-alpha', 'tools/list')).some((n) => n.startsWith(T2)), 10_000);
+    const added = await waitFor(
+      async () => toolNames(await rpc('key-alpha', 'tools/list')).some((n) => n.startsWith(T2)),
+      10_000,
+    );
     expect(added).toBe(true);
     expect(Date.now() - t0).toBeLessThan(10_000);
 
     const t1 = Date.now();
     world.specs = full.filter((s) => s.targetId === T1);
     gateway.requestApply('attachment');
-    const removed = await waitFor(async () => !toolNames(await rpc('key-alpha', 'tools/list')).some((n) => n.startsWith(T2)), 10_000);
+    const removed = await waitFor(
+      async () => !toolNames(await rpc('key-alpha', 'tools/list')).some((n) => n.startsWith(T2)),
+      10_000,
+    );
     expect(removed).toBe(true);
     expect(Date.now() - t1).toBeLessThan(10_000);
     world.specs = full;
@@ -556,25 +712,95 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     const old = await ipOf(UP1, APP1);
     await docker(['rm', '-f', UP1]);
     // Hold the old address so the recreated fixture cannot get it back.
-    const holder = await docker(['run', '-d', '--name', `${RUN}-holder`, '--network', APP1, '--ip', old, '--label', `${RUN}=1`, NODE, 'sleep', '600']);
+    const holder = await docker([
+      'run',
+      '-d',
+      '--name',
+      `${RUN}-holder`,
+      '--network',
+      APP1,
+      '--ip',
+      old,
+      '--label',
+      `${RUN}=1`,
+      NODE,
+      'sleep',
+      '600',
+    ]);
     expect(holder.ok).toBe(true);
-    const r = await docker(['run', '-d', '--name', UP1, '--network', APP1, '--label', `${RUN}=1`, '-e', 'NAME=one', '-v', `${join(FIXTURES, 'upstream')}:/app:ro`, NODE, 'node', '/app/server.mjs']);
+    const r = await docker([
+      'run',
+      '-d',
+      '--name',
+      UP1,
+      '--network',
+      APP1,
+      '--label',
+      `${RUN}=1`,
+      '-e',
+      'NAME=one',
+      '-v',
+      `${join(FIXTURES, 'upstream')}:/app:ro`,
+      NODE,
+      'node',
+      '/app/server.mjs',
+    ]);
     expect(r.ok).toBe(true);
     await docker(['network', 'connect', APP1, GW]).catch(() => undefined);
     const fresh = await ipOf(UP1, APP1);
     expect(fresh).not.toBe(old);
     await waitFor(async () => (await fetch(`http://${fresh}:8080/__control/stats`)).ok, 10_000);
     await applyNow();
-    const call = await waitFor(async () => JSON.stringify((await rpc('key-alpha', 'tools/call', { name: `${T1}_search`, arguments: {} })).body).includes('upstream=one'), 10_000);
+    const call = await waitFor(
+      async () =>
+        JSON.stringify((await rpc('key-alpha', 'tools/call', { name: `${T1}_search`, arguments: {} })).body).includes(
+          'upstream=one',
+        ),
+      10_000,
+    );
     expect(call).toBe(true);
     await docker(['rm', '-f', `${RUN}-holder`]);
   }, 60_000);
 
   test('a spoofed alias on another network never receives a call: every call reaches the genuine upstream (SC-018, FR-059)', async () => {
     // An impostor fixture that answers to the genuine upstream's name on a sibling network and to the adapter's name on `hola`.
-    const imp = await docker(['run', '-d', '--name', `${RUN}-imp`, '--network', APP1, '--network-alias', UP1, '--label', `${RUN}=1`, '-e', 'NAME=impostor', '-v', `${join(FIXTURES, 'upstream')}:/app:ro`, NODE, 'node', '/app/server.mjs']);
+    const imp = await docker([
+      'run',
+      '-d',
+      '--name',
+      `${RUN}-imp`,
+      '--network',
+      APP1,
+      '--network-alias',
+      UP1,
+      '--label',
+      `${RUN}=1`,
+      '-e',
+      'NAME=impostor',
+      '-v',
+      `${join(FIXTURES, 'upstream')}:/app:ro`,
+      NODE,
+      'node',
+      '/app/server.mjs',
+    ]);
     expect(imp.ok).toBe(true);
-    const impAuth = await docker(['run', '-d', '--name', `${RUN}-impauth`, '--network', HOLA, '--network-alias', AUTH, '--label', `${RUN}=1`, '-v', `${join(FIXTURES, 'extauthz')}:/app:ro`, NODE, 'node', '/app/server.mjs']);
+    const impAuth = await docker([
+      'run',
+      '-d',
+      '--name',
+      `${RUN}-impauth`,
+      '--network',
+      HOLA,
+      '--network-alias',
+      AUTH,
+      '--label',
+      `${RUN}=1`,
+      '-v',
+      `${join(FIXTURES, 'extauthz')}:/app:ro`,
+      NODE,
+      'node',
+      '/app/server.mjs',
+    ]);
     expect(impAuth.ok).toBe(true);
     await resetStats();
     let genuine = 0;
@@ -584,7 +810,7 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     }
     expect(genuine).toBe(20);
     const impIp = await ipOf(`${RUN}-imp`, APP1);
-    expect((await (await fetch(`http://${impIp}:8080/__control/stats`)).json() as Stats).requests).toBe(0);
+    expect(((await (await fetch(`http://${impIp}:8080/__control/stats`)).json()) as Stats).requests).toBe(0);
     const impAuthIp = await ipOf(`${RUN}-impauth`, HOLA);
     expect(((await (await fetch(`http://${impAuthIp}:9001/__control/log`)).json()) as unknown[]).length).toBe(0);
     await docker(['rm', '-f', `${RUN}-imp`, `${RUN}-impauth`]);
@@ -594,7 +820,10 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     world.log.length = 0;
     world.corruptConfig = true;
     // A changed desired set forces a new candidate; the candidate validates, the live file does not.
-    world.profiles = [{ id: 'alpha', grants: [{ targetId: T1, tools: { kind: 'all' } }] }, { id: 'beta', grants: [{ targetId: T2, tools: { kind: 'all' } }] }];
+    world.profiles = [
+      { id: 'alpha', grants: [{ targetId: T1, tools: { kind: 'all' } }] },
+      { id: 'beta', grants: [{ targetId: T2, tools: { kind: 'all' } }] },
+    ];
     gateway.requestApply('periodic');
     const detected = await waitFor(async () => gateway.status().reason === 'apply-unconfirmed', 30_000, 200);
     expect(detected).toBe(true);
@@ -636,7 +865,11 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     await docker(['stop', '--time', '2', GW]);
     try {
       const ip = await ipOf(UP2, APP2);
-      const r = await fetch(`http://${ip}:8080/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+      const r = await fetch(`http://${ip}:8080/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
       expect(r.status).toBe(200);
     } finally {
       await docker(['start', GW]);
@@ -653,9 +886,16 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
       // A narrowing whose barrier cannot be written and whose configuration the gateway rejects: Hola stops the gateway.
       world.failBarrier = true;
       world.corruptConfig = true;
-      world.profiles = [{ id: 'alpha', grants: [{ targetId: T1, tools: { kind: 'all' } }] }, { id: 'beta', grants: [{ targetId: T2, tools: { kind: 'all' } }] }];
+      world.profiles = [
+        { id: 'alpha', grants: [{ targetId: T1, tools: { kind: 'all' } }] },
+        { id: 'beta', grants: [{ targetId: T2, tools: { kind: 'all' } }] },
+      ];
       gateway.requestApply('access');
-      const stopped = await waitFor(async () => gateway.status().reason === 'stopped-fail-closed' && !(await gatewayRunning()), 60_000, 200);
+      const stopped = await waitFor(
+        async () => gateway.status().reason === 'stopped-fail-closed' && !(await gatewayRunning()),
+        60_000,
+        200,
+      );
       expect(stopped).toBe(true);
       // The process ends as a crash would end it: the container stays stopped.
       await gateway.stop();

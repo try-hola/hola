@@ -60,6 +60,7 @@ routes:
         mcp: { host: "http://10.8.0.2:3000/v1/mcp" }
         policies:
           requestHeaderModifier:
+            set: { host: "10.8.0.2:3000" }
             remove: [authorization, proxy-authorization, cookie, x-api-key, x-hola-identity-secret, x-authentik-username, x-authentik-groups, x-authentik-entitlements, x-authentik-email, x-authentik-name, x-authentik-uid, x-authentik-jwt, x-authentik-meta-jwks, x-authentik-meta-outpost, x-authentik-meta-provider, x-authentik-meta-app, x-authentik-meta-version, x-forwarded-for, x-forwarded-host, x-forwarded-port, x-forwarded-proto, x-forwarded-server, x-forwarded-prefix, x-forwarded-uri, x-forwarded-method, x-real-ip, forwarded]
       - name: bbbbbbbbbb
         condition: 'extauthz.profile in ["admin", "reader"]'
@@ -67,4 +68,5 @@ routes:
         policies:
           backendAuth: { key: { file: /run/secrets/hola-mcp/bbbbbbbbbb.token } }
           requestHeaderModifier:
+            set: { host: "10.9.0.3:8080" }
             remove: [proxy-authorization, cookie, x-api-key, x-hola-identity-secret, x-authentik-username, x-authentik-groups, x-authentik-entitlements, x-authentik-email, x-authentik-name, x-authentik-uid, x-authentik-jwt, x-authentik-meta-jwks, x-authentik-meta-outpost, x-authentik-meta-provider, x-authentik-meta-app, x-authentik-meta-version, x-forwarded-for, x-forwarded-host, x-forwarded-port, x-forwarded-proto, x-forwarded-server, x-forwarded-prefix, x-forwarded-uri, x-forwarded-method, x-real-ip, forwarded]

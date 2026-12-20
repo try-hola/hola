@@ -1,0 +1,12 @@
+version: 1
+groups:
+  admins: [hola-admin]
+rules:
+  - id: admins-manage-config
+    allow:
+      actors: { group: admins }
+      actions: [config_manage]
+  - id: admins-list-graphs
+    allow:
+      actors: { group: admins }
+      actions: [graph_list]

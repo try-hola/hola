@@ -274,3 +274,26 @@ detaches. Enable: write → boot order → bars lowered after a confirmed apply.
 
 **Target observation**: `not-observed → listed (generation g)`; a later generation makes it
 `stale` until listed again (status reads `listed: false`).
+
+## Slice 06
+
+*(Added 2026-12-20, design.)* No new Hola entity. The pilot adds bundle settings (release env rows,
+like any `defaultEnv` key) defined in [contracts/pilot-bundles.md](./contracts/pilot-bundles.md):
+
+| Bundle | Key | Kind | Default | Read by |
+|---|---|---|---|---|
+| omnigraph | `OMNIGRAPH_MCP_TOKEN` | secret, generated, required | 32-byte hex | the endpoint's `secretEnv` (gateway credential file); the server's actor map as `hola-mcp` |
+| omnigraph | `OMNIGRAPH_MCP_DIRECT_ROUTE` | enum `gateway-only` \| `direct`, advanced | `gateway-only` for a fresh install; `upgradeValue: "direct"` on upgrade (OPEN-2 (A), decided 2026-12-20) | the start-up wrapper (Host allow-list) |
+| hindsight | `HINDSIGHT_MCP_TOKEN` | secret, generated, required | 32-byte hex | the endpoints' `secretEnv`; `HINDSIGHT_API_MCP_AUTH_TOKEN` in `gateway-only` |
+| hindsight | `HINDSIGHT_MCP_DIRECT_ROUTE` | enum as above | as above | the API wrapper and nginx `location /mcp` |
+| hindsight | `HINDSIGHT_MCP_BANK_1` | string, required, parameter grammar | `default` | endpoint `bank1` `params.bank` |
+| hindsight | `HINDSIGHT_MCP_BANK_2`, `_3` | string, optional, advanced | empty (endpoint `invalid` until set) | endpoints `bank2`, `bank3` |
+
+**Mode transitions**: `gateway-only ↔ direct` by an operator settings change and redeploy. A value
+other than exactly `direct` reads as `gateway-only` (fail closed).
+
+**App-held state the pilot relies on, never written by Hola**: Omnigraph graph policies naming
+`hola-mcp` (operator-applied, part of graph data); Hindsight banks (created on first write).
+
+OPEN-2 (A) was chosen (owner, 2026-12-20): `AppEnvVar` gains one optional field, `upgradeValue` (final name): the value
+an upgrade assigns a key the running release did not declare, validated as a value of that key.

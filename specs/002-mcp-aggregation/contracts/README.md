@@ -33,6 +33,7 @@
 | [mcp-access-service.md](./mcp-access-service.md) | *(AGREED 2026-12-17)* `McpAccessService`: profiles, grants, OAuth subject bindings, MCP tokens; canonical store; proposed HTTP routes | 04 (owner), 03 (`renderProfiles`), 05 (HTTP/SDK/CLI/web) | spec FR-024, FR-036, FR-049, FR-057 |
 | [mcp-control-api.md](./mcp-control-api.md) | *(PROPOSED 2026-12-18, slice 05)* MCP control-plane HTTP routes, shared types, error codes, redaction; supersedes the proposed route table of `mcp-access-service.md` without widening it | 05 (owner), 04 (service), 03 (status, reconcile) | spec § Control-Plane API and Operator Visibility; Clarifications, Session 2026-12-18 (slice 05) |
 | [mcp-cli.md](./mcp-cli.md) | *(PROPOSED 2026-12-18, slice 05)* `hola mcp …` commands, one-time token output, non-interactive consent flags | 05 | spec 016 `cli-commands.md`; plan.md D05-14 |
+| [pilot-bundles.md](./pilot-bundles.md) | *(PROPOSED 2026-12-20, slice 06)* The Omnigraph and Hindsight catalog bundles' MCP settings, `mcp` blocks, compose changes, direct-route modes, versions and floors; OPEN-1/OPEN-2 marked | 06 (apps) | research.md § Slice 06 research; plan.md D06-1…D06-16 |
 | [attachment-row.md](./attachment-row.md) | `mcp` row in `desiredAttachments`; upstream host naming | 02, 03 | ADR 0008 (`mcp` row, ratified 2026-12-17); ISO-1..6; *(2026-12-17)* `poc/combined` HOST-* |
 
 Spec requirements referenced: FR-044–FR-061 ([spec.md](../spec.md#added-2026-12-16-mcp-gateway-01)).

@@ -45,7 +45,7 @@ export const API = {
     appById: (appId: string) => `/api/catalog/apps/${appId}`,
     versions: (appId: string) => `/api/catalog/apps/${appId}/versions`,
     versionDetail: (appId: string, version: string) =>
-      `/api/catalog/apps/${appId}/versions/${encodeURIComponent(version)}`
+      `/api/catalog/apps/${appId}/versions/${encodeURIComponent(version)}`,
   },
 
   // Registry credentials for private OCI pulls (GHCR PAT etc.). Instance-level,
@@ -78,7 +78,7 @@ export const API = {
     uploadById: (draftId: string, uploadId: string) => `/api/drafts/${draftId}/uploads/${uploadId}`,
     validate: (draftId: string) => `/api/drafts/${draftId}/validate`,
     preflight: (draftId: string) => `/api/drafts/${draftId}/preflight`,
-    finalize: (draftId: string) => `/api/drafts/${draftId}/finalize`
+    finalize: (draftId: string) => `/api/drafts/${draftId}/finalize`,
   },
 
   deployments: {
@@ -96,7 +96,8 @@ export const API = {
     promote: (deploymentId: string) => `/api/deployments/${deploymentId}/promote`,
     // Grant changes on a running deployment (spec 012).
     grants: (deploymentId: string) => `/api/deployments/${deploymentId}/grants`,
-    grant: (deploymentId: string, grantId: string) => `/api/deployments/${deploymentId}/grants/${encodeURIComponent(grantId)}`,
+    grant: (deploymentId: string, grantId: string) =>
+      `/api/deployments/${deploymentId}/grants/${encodeURIComponent(grantId)}`,
     // Active release's full config (typed appEnv rows + system overrides), for the
     // DeploymentDetail Configuration tab.
     config: (deploymentId: string) => `/api/deployments/${deploymentId}/config`,
@@ -215,7 +216,10 @@ export const API = {
  */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
-    const cleaned = v.trim().replace(/^cli-v/, '').replace(/^v/, '');
+    const cleaned = v
+      .trim()
+      .replace(/^cli-v/, '')
+      .replace(/^v/, '');
     // Split at the FIRST hyphen only: a prerelease may itself contain hyphens
     // (`1.0.0-rc-2`), and `split('-', 2)` would truncate it to `rc`, making
     // rc-1 and rc-2 compare equal (a platform floor of 0.12.0-rc-2 would then
@@ -466,9 +470,7 @@ export type McpInvalidReason =
   | 'param-value-invalid';
 
 /** Finalize-time result for one endpoint; `path` is concrete (placeholders substituted). */
-export type McpEndpointResolution =
-  | { status: 'ok'; path: string }
-  | { status: 'invalid'; reason: McpInvalidReason };
+export type McpEndpointResolution = { status: 'ok'; path: string } | { status: 'invalid'; reason: McpInvalidReason };
 
 /** What a consent freezes. Names and numbers only: `secretEnv` is a key, never a value. */
 export type McpSnapshot = {
@@ -491,7 +493,8 @@ export type McpEndpointConsent = {
 };
 
 /** Why a consented endpoint is blocked by a platform condition. */
-export type McpDeniedReason = 'legacy-isolation' | 'provider-disabled' | 'attachment-refused' | 'not-running' | 'multi-replica';
+export type McpDeniedReason =
+  'legacy-isolation' | 'provider-disabled' | 'attachment-refused' | 'not-running' | 'multi-replica';
 
 /** Per-endpoint participation, computed and never stored (`active`/`degraded` come from slice 03). */
 export type McpParticipationState = {
@@ -564,8 +567,7 @@ export type McpGatewayStatus = {
 
 /** What a profile may call on one target (contracts/mcp-access-service.md). */
 export type McpToolScope =
-  | { kind: 'all'; acknowledgedAt: string; acknowledgedBy?: string }
-  | { kind: 'tools'; names: string[] };
+  { kind: 'all'; acknowledgedAt: string; acknowledgedBy?: string } | { kind: 'tools'; names: string[] };
 
 export interface McpProfileGrant {
   deploymentId: string;
@@ -1229,7 +1231,10 @@ export type PlatformCompatResult =
  * No floor (absent/empty) is always compatible: existing bundles are untouched.
  * Ordering is {@link compareVersions}: `0.11.0-rc.18` is OLDER than `0.11.0`.
  */
-export function checkPlatformCompat(running: string | undefined, minHolaVersion: string | undefined): PlatformCompatResult {
+export function checkPlatformCompat(
+  running: string | undefined,
+  minHolaVersion: string | undefined,
+): PlatformCompatResult {
   if (minHolaVersion === undefined || minHolaVersion === null || minHolaVersion === '') return { ok: true };
   const required = String(minHolaVersion);
   const run = running && running.trim() ? running.trim() : 'unknown';
@@ -1340,25 +1345,25 @@ export const CAPABILITIES = {
   // configuration read. Enforced where the response is shaped rather than as a
   // route capability: the route stays readable, the credentials do not.
   READ_SECRETS: 'read:secrets',
-  
-  // Write operations  
+
+  // Write operations
   WRITE_DEPLOYMENTS: 'write:deployments',
   WRITE_SETTINGS: 'write:settings',
   WRITE_BACKUPS: 'write:backups',
-  
+
   // Management operations
   MANAGE_SYSTEM: 'manage:system',
   MANAGE_USERS: 'manage:users',
   // Granting, declining and revoking privileges on a deployment (spec 012).
   // Held only by `*`/admin; read-only principals can see grants but not change them.
   MANAGE_GRANTS: 'manage:grants',
-  
+
   // Special capabilities
   ADMIN: 'admin',
   ALL: '*',
 } as const;
 
-export type Capability = typeof CAPABILITIES[keyof typeof CAPABILITIES];
+export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
 
 // Auth API endpoints.
 // `me` returns the current principal. `config` is an UNAUTHENTICATED endpoint the
@@ -1521,8 +1526,7 @@ export type BundleSignatureRecord = {
  * release created before verdicts were recorded.
  */
 export type DeploymentSignature =
-  | (Omit<BundleSignatureRecord, 'trustFingerprint'> & { trustChanged: boolean })
-  | { status: 'not-recorded' };
+  (Omit<BundleSignatureRecord, 'trustFingerprint'> & { trustChanged: boolean }) | { status: 'not-recorded' };
 
 /** Trust root that applies to a catalog source's bundles (spec 013). */
 export type CatalogSourceSignatureTrust = { source: TrustSource; description: string };
@@ -1880,6 +1884,15 @@ export type AppEnvVar = {
   // --- secret generation ---
   /** Generation recipe for the wand/CLI auto-fill. Only meaningful when `isSecret` is true. */
   generate?: ParamGenerate;
+  // --- upgrade ---
+  /**
+   * The value an UPGRADE gives this key when the running release did not declare it (spec 002,
+   * slice 06; Owner Decisions Pending 12). `value` stays the default a fresh install gets. It lets a
+   * bundle add a setting whose new-install default would change what an existing install does, and
+   * keep the existing behavior on upgrade, visibly. Must be a valid value of the key (checked by
+   * `validateParamSpec`); never on a secret. A key the running release declared keeps its own value.
+   */
+  upgradeValue?: string;
   /**
    * RESPONSE-ONLY marker (F03): this row's `value` was withheld, because the
    * reading principal does not hold `read:secrets`. `value` is `''` — which is
@@ -2261,7 +2274,10 @@ export type DeclaredElevatedGrant = {
  * service (the pre-012 meaning); `privileged` applies only to the services it
  * names.
  */
-export function declaredElevatedGrants(security: AppSecurityConfig | undefined, ingressService: string): DeclaredElevatedGrant[] {
+export function declaredElevatedGrants(
+  security: AppSecurityConfig | undefined,
+  ingressService: string,
+): DeclaredElevatedGrant[] {
   const out: DeclaredElevatedGrant[] = [];
   const seen = new Set<string>();
   for (const e of security?.elevated ?? []) {
@@ -2306,7 +2322,8 @@ export type LegacyElevatedGrants = {
  * held before it were put back. The upgrade's own answers stay in the history;
  * this entry records that they no longer apply.
  */
-export type GrantHistoryAction = 'consented' | 'declined' | 'revoked' | 'carried' | 'dropped' | 'legacy-migrated' | 'reverted';
+export type GrantHistoryAction =
+  'consented' | 'declined' | 'revoked' | 'carried' | 'dropped' | 'legacy-migrated' | 'reverted';
 /** The `grant` of a `reverted` entry: it covers every grant change of the upgrade on `releaseId`, not one grant. */
 export const GRANT_HISTORY_ALL_GRANTS = '*';
 export type GrantHistoryEntry = {
@@ -2441,7 +2458,12 @@ export type Draft = {
   // manifest so the install wizard can render a checkbox per profile. The
   // selected keys are sent on create; the declared list itself is read-only.
   profiles?: AppProfileConfig[];
-  files: Array<{ uploadId: string; name: string; size: number; kind: 'composeOverride' | 'additionalFile' | 'env' | 'secret' }>;
+  files: Array<{
+    uploadId: string;
+    name: string;
+    size: number;
+    kind: 'composeOverride' | 'additionalFile' | 'env' | 'secret';
+  }>;
   // Release channel this draft resolves the version against (#428): the
   // request's explicit channel, else the pinned version's own channel, else
   // `stable`. Carried through finalize onto the deployment record (read-only;
@@ -2513,7 +2535,12 @@ export type GetDraftResponse = Draft;
 export type PatchDraftRequest = Partial<Pick<Draft, 'systemOverrides' | 'appEnv' | 'ports' | 'composeOverride'>>;
 export type PatchDraftResponse = { ok: true; draft: Draft };
 
-export type UploadDraftFileResponse = { uploadId: string; name: string; size: number; kind: 'composeOverride' | 'additionalFile' | 'env' | 'secret' };
+export type UploadDraftFileResponse = {
+  uploadId: string;
+  name: string;
+  size: number;
+  kind: 'composeOverride' | 'additionalFile' | 'env' | 'secret';
+};
 export type DeleteDraftFileResponse = { ok: true };
 
 export type ValidateDraftResponse = {
@@ -2945,7 +2972,13 @@ export type SSEDeploymentDeletedEvent = {
   data: { deploymentId: string };
 };
 
-export type SSEEvent = SSELogEvent | SSEJobUpdateEvent | SSESystemUpdateEvent | SSEDeploymentUpdateEvent | SSEDeploymentDeletedEvent | SSEMcpUpdateEvent;
+export type SSEEvent =
+  | SSELogEvent
+  | SSEJobUpdateEvent
+  | SSESystemUpdateEvent
+  | SSEDeploymentUpdateEvent
+  | SSEDeploymentDeletedEvent
+  | SSEMcpUpdateEvent;
 
 // Connection status for SSE
 export type SSEConnectionState = 'connecting' | 'connected' | 'disconnected' | 'error';
@@ -3064,10 +3097,13 @@ export type UpdateCheckResult = {
 export type GetUpdateCheckResponse = UpdateCheckResult;
 
 export type SystemHealthResponse = {
-  healthStatus: Record<string, {
-    healthy: boolean;
-    lastCheck: string;
-  }>;
+  healthStatus: Record<
+    string,
+    {
+      healthy: boolean;
+      lastCheck: string;
+    }
+  >;
   activatedServices: string[];
 };
 
@@ -3097,11 +3133,14 @@ export type ReadyzResponse = Record<string, never>; // Empty object or simple su
 export type MetricsResponse = {
   http_requests: Record<string, number>;
   service_activations: Record<string, number>;
-  http_request_duration: Record<string, {
-    count: number;
-    sum: number;
-    avg: number;
-  }>;
+  http_request_duration: Record<
+    string,
+    {
+      count: number;
+      sum: number;
+      avg: number;
+    }
+  >;
   memory_usage: Record<string, number>;
 };
 
@@ -3224,11 +3263,9 @@ export type ValidationReport = {
   errors: ValidationIssue[];
   warnings: ValidationIssue[];
   // Optional richer details when available
-  ports?: Array<{ host?: number; container: number; protocol?: 'tcp' | 'udp' }>; 
+  ports?: Array<{ host?: number; container: number; protocol?: 'tcp' | 'udp' }>;
   images?: Array<{ name: string; tag?: string; digest?: string; pullable?: boolean }>;
 };
-
-
 
 // ------------------------------------------------------
 // Phase 7 Core Types - Deployment Lifecycle
@@ -3260,7 +3297,7 @@ export type Release = {
   metadata?: Record<string, unknown>;
 };
 
-// Draft updates - extending the existing Draft type  
+// Draft updates - extending the existing Draft type
 export type DraftFile = {
   uploadId: string;
   name: string;
@@ -3270,7 +3307,8 @@ export type DraftFile = {
 };
 
 // Enhanced validation responses
-export type PreflightCheckType = 'env' | 'docker' | 'disk' | 'ports' | 'images' | 'network' | 'permissions' | 'routing' | 'platform' | 'instance';
+export type PreflightCheckType =
+  'env' | 'docker' | 'disk' | 'ports' | 'images' | 'network' | 'permissions' | 'routing' | 'platform' | 'instance';
 
 /**
  * Optional body of `POST /api/drafts/:id/preflight` (spec 015, hola#453): the
@@ -3290,8 +3328,7 @@ export type PreflightDraftRequest = {
  * `ALREADY_INSTALLED` conflict shape create would return.
  */
 export type InstanceCheckVerdict =
-  | { ok: true; reason?: InstanceReason }
-  | { ok: false; message: string; details?: unknown };
+  { ok: true; reason?: InstanceReason } | { ok: false; message: string; details?: unknown };
 export type PreflightCheckStatus = 'pass' | 'warn' | 'fail';
 
 export type EnhancedPreflightCheck = {
@@ -3312,15 +3349,8 @@ export type EnhancedPreflightResponse = {
 // Deployment lifecycle
 export type DeploymentAction = 'start' | 'stop' | 'restart' | 'delete' | 'rollback';
 
-export type DeploymentLifecycleState = 
-  | 'draft' 
-  | 'validated' 
-  | 'finalized' 
-  | 'releasing' 
-  | 'active' 
-  | 'stopped' 
-  | 'failed' 
-  | 'rolled_back';
+export type DeploymentLifecycleState =
+  'draft' | 'validated' | 'finalized' | 'releasing' | 'active' | 'stopped' | 'failed' | 'rolled_back';
 
 // Enhanced deployment details
 export type EnhancedDeploymentDetail = DeploymentDetail & {
@@ -3452,7 +3482,12 @@ export type EnhancedDeploymentDetail = DeploymentDetail & {
     // with the gate on restart without re-provisioning.
     // `ref` is the primary mode's artifact; `fallbackRef` is the extra forward-auth
     // provider when `auth.fallback: forward-auth` gates a native-oidc/none app too.
-    auth?: { mode: AuthMode; ref: ProvisionedAuthRef; middleware?: ForwardAuthMiddleware; fallbackRef?: ProvisionedAuthRef };
+    auth?: {
+      mode: AuthMode;
+      ref: ProvisionedAuthRef;
+      middleware?: ForwardAuthMiddleware;
+      fallbackRef?: ProvisionedAuthRef;
+    };
   };
 };
 
@@ -3712,7 +3747,7 @@ export type ContractBrokerActivity = {
 
 export type GetContractsResponse = { items: ContractRollup[] };
 
-// Deployment creation request 
+// Deployment creation request
 export type CreateDeploymentFromDraftRequest = {
   draftId: string;
   name?: string;

@@ -18,6 +18,8 @@ import { RealJobService } from '../../services/core/jobs';
 import { MockDockerService } from '../../services/core/docker';
 import { NoneProvisionerService } from '../../services/core/provisioner';
 import { MockMcpAggregationService } from '../../services/core/mcp-aggregation';
+import { RealValidationService } from '../../services/core/validation';
+import { MockSystemMonitoringService } from '../../services/core/system-monitoring';
 import { projectNetworkName } from '../../services/core/compose-network';
 import type { McpRuntime } from '../../services/core/mcp/types';
 
@@ -60,14 +62,19 @@ export const MCP_APPS: Record<string, McpAppDef> = {
     compose: COMPOSE,
     accepts: ['mcp@1'],
     defaultEnv: ENV(),
-    mcp: [endpoint(), endpoint({ id: 'broken', service: 'missing', path: '/x/', params: undefined, auth: { mode: 'none' } })],
+    mcp: [
+      endpoint(),
+      endpoint({ id: 'broken', service: 'missing', path: '/x/', params: undefined, auth: { mode: 'none' } }),
+    ],
     versions: {
       // The endpoint's path moves: any change to what a consent froze is a widening.
       '2.0.0': { mcp: [endpoint({ path: '/v2/mcp/{bank}/' })] },
       // The endpoint is gone and another appears.
       '3.0.0': { mcp: [endpoint({ id: 'other', path: '/other/', params: undefined, auth: { mode: 'none' } })] },
       // A second endpoint is added next to the unchanged first.
-      '4.0.0': { mcp: [endpoint(), endpoint({ id: 'tools', path: '/tools/', params: undefined, auth: { mode: 'none' } })] },
+      '4.0.0': {
+        mcp: [endpoint(), endpoint({ id: 'tools', path: '/tools/', params: undefined, auth: { mode: 'none' } })],
+      },
       // No longer accepts mcp@1 at all.
       '5.0.0': { accepts: [], mcp: undefined },
       // The endpoint moves to another service of the same compose.
@@ -77,7 +84,23 @@ export const MCP_APPS: Record<string, McpAppDef> = {
   // Declares the block but not `mcp@1`: nothing registers.
   'mcp-no-accepts': { compose: COMPOSE, defaultEnv: ENV(), mcp: [endpoint()] },
   // Two valid endpoints.
-  'mcp-two': { compose: COMPOSE, accepts: ['mcp@1'], defaultEnv: ENV(), mcp: [endpoint(), endpoint({ id: 'tools', path: '/tools/', params: undefined, auth: { mode: 'none' } })] },
+  'mcp-two': {
+    compose: COMPOSE,
+    accepts: ['mcp@1'],
+    defaultEnv: ENV(),
+    mcp: [endpoint(), endpoint({ id: 'tools', path: '/tools/', params: undefined, auth: { mode: 'none' } })],
+  },
+  // A pilot-shaped bundle (slice 06): the bearer secret is `required` and `generate`d, so it is empty until
+  // the install wizard (or CLI) fills it, and the endpoint can resolve only after that.
+  'mcp-generated': {
+    compose: COMPOSE,
+    accepts: ['mcp@1'],
+    defaultEnv: [
+      { key: 'APP_MCP_TOKEN', value: '', isSecret: true, required: true, generate: { kind: 'hex', length: 32 } },
+      { key: 'APP_BANK', value: 'default', isSecret: false, type: 'string', required: true },
+    ],
+    mcp: [endpoint()],
+  },
   // No MCP at all.
   'plain-app': { compose: COMPOSE },
 };
@@ -141,7 +164,18 @@ export interface McpSystem {
   promote(deploymentId: string, appId: string, version: string, request?: Record<string, unknown>): Promise<unknown>;
 }
 
-export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; provider?: boolean; runtime?: McpRuntime } = {}): Promise<McpSystem> {
+/**
+ * `validation: 'real'` runs finalize through the REAL validation service (required params, enum, pattern,
+ * strict compose), so a test can prove what finalize refuses; the default stub accepts every draft.
+ */
+export async function makeMcpSystem(
+  env: {
+    isolation?: 'enforce' | 'legacy';
+    provider?: boolean;
+    runtime?: McpRuntime;
+    validation?: 'stub' | 'real';
+  } = {},
+): Promise<McpSystem> {
   const dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-'));
   const previous = process.env.HOLA_APP_NETWORK_ISOLATION;
   if (env.isolation) process.env.HOLA_APP_NETWORK_ISOLATION = env.isolation;
@@ -150,12 +184,33 @@ export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; pro
   const logging = new RealLoggingService(storage);
   const jobs = new RealJobService(database, logging);
   const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
-  const drafts = new RealDraftService(storage, catalog(), validation);
   const docker = new MockDockerService();
+  const drafts = new RealDraftService(
+    storage,
+    catalog(),
+    env.validation === 'real'
+      ? new RealValidationService(docker, new MockSystemMonitoringService(), storage, routing)
+      : validation,
+  );
   const mcp = new MockMcpAggregationService();
   mcp.provider = env.provider ?? false;
   mcp.isolation = env.isolation ?? 'enforce';
-  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp, env.runtime);
+  const deployments = new RealDeploymentService(
+    storage,
+    jobs,
+    docker,
+    drafts,
+    routing,
+    logging,
+    new NoneProvisionerService(),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    mcp,
+    env.runtime,
+  );
   // The constructor resolved the isolation mode; the env var is no longer needed.
   if (previous === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
   else process.env.HOLA_APP_NETWORK_ISOLATION = previous;
@@ -167,20 +222,58 @@ export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; pro
     return draftId;
   };
   return {
-    dataRoot, storage, jobs, drafts, deployments, docker, logging, mcp,
+    dataRoot,
+    storage,
+    jobs,
+    drafts,
+    deployments,
+    docker,
+    logging,
+    mcp,
     cleanup: () => rm(dataRoot, { recursive: true, force: true }),
     finalized,
     async restart() {
-      const next = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp, env.runtime);
+      const next = new RealDeploymentService(
+        storage,
+        jobs,
+        docker,
+        drafts,
+        routing,
+        logging,
+        new NoneProvisionerService(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mcp,
+        env.runtime,
+      );
       await next.listDeployments({});
       await next.networkIsolationStarted();
       return next;
     },
     unloaded() {
-      return new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(), undefined, undefined, undefined, undefined, undefined, mcp, env.runtime);
+      return new RealDeploymentService(
+        storage,
+        jobs,
+        docker,
+        drafts,
+        routing,
+        logging,
+        new NoneProvisionerService(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mcp,
+        env.runtime,
+      );
     },
     platformUp() {
-      for (const name of ['traefik', 'hola-mcp-gateway']) if (!docker.containerAttachments.has(name)) docker.containerAttachments.set(name, new Set());
+      for (const name of ['traefik', 'hola-mcp-gateway'])
+        if (!docker.containerAttachments.has(name)) docker.containerAttachments.set(name, new Set());
     },
     serviceRunning(deploymentId, service = 'api', over = {}) {
       const network = projectNetworkName(deploymentId, 'default');

@@ -774,3 +774,139 @@ item (FR-038 tool-call half) for a contract amendment, with the missing correlat
 | Named MCP clients (Claude Code, Claude Desktop, Cursor, VS Code) | **NOT RUN** | No client is available here; slice 07 |
 | Public reachability and a real host | **NOT RUN** | Slice 07 |
 | Group-level OAuth bindings | **NOT BUILT** | The owner chose per-user bindings only (2026-12-18); a follow-up issue records the options (T602) |
+
+## Slice 06 research (MCP Gateway 06, catalog pilot, 2026-12-20)
+
+Design pass for slice 06: Omnigraph and Hindsight declare `mcp` in try-hola/apps. Every row below
+was **measured** with disposable containers on a private Docker network unless it says "read" (source
+or docs at the pinned tag). Decisions built on it are D06-1 … D06-16 in
+[plan.md § Slice 06 detailed design](./plan.md#slice-06-detailed-design-mcp-gateway-06); spec answers
+are Clarifications, Session 2026-12-20 (slice 06).
+
+### Artifacts under test
+
+| Artifact | Reference (exactly as pinned) |
+|---|---|
+| Omnigraph server | `docker.io/modernrelay/omnigraph-server:v0.16.0@sha256:8668bbed2c267cd826143867cbfc5a01fd56e5e546ca4a8080eb840e39df2eb3` (try-hola/apps `src/omnigraph/src/compose.yaml`, bundle 0.1.1); source `ModernRelay/omnigraph` tag `v0.16.0` (`00b8cca`), `rmcp` 3.9.0 |
+| Hindsight API | `ghcr.io/vectorize-io/hindsight-api:1.2.1@sha256:662109ece429871a81e036427fb93fbb09ba9dc4b01d320d356f114c0e1aedd8` (bundle 0.2.1); source `vectorize-io/hindsight` tag `v1.2.1` (`0eb02d8`) |
+| Hindsight database | `docker.io/pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782` |
+| Gateway | `ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695` (hola `packages/server/platform-images/agentgateway/Dockerfile`) |
+| Host | Docker 29.9.3, linux/amd64; one `--internal` network created for the run (no egress, no published port), every container labelled and removed by label afterwards |
+| Catalog | try-hola/apps `origin/main` `32e16ea` (read only); hola `origin/main` `aeacd4d` |
+
+Tokens were generated per run (`openssl rand -hex 32`) and never recorded. Graphs and banks were
+disposable (`pilot-rw`, `pilot-private`, `bank-a`, `bank-b`); no real data was used.
+
+### Method (reproducible)
+
+1. Omnigraph: run the bundle's own `omnigraph-init` script against an empty cluster root (initial
+   empty cluster, cluster policy naming only `hola-admin`); start the server with
+   `OMNIGRAPH_SERVER_BEARER_TOKENS_JSON='{"hola-admin":"<A>","hola-mcp":"<M>"}'`; stop it, apply a
+   cluster config as `hola-admin` directly to the root (two graphs, schema `node Note { slug: String @key
+   body: String }`; graph policy `mcp-graphs` on `pilot-rw` allowing group `[hola-mcp]` `read` and
+   `change` with `branch_scope: any`; policy `admin-graphs` on `pilot-private` naming only
+   `hola-admin`; the cluster policy unchanged), start it again. JSON-RPC by `curl` from a client
+   container on the same network.
+2. Hindsight: `pgvector` + `hindsight-api` with `ApiKeyTenantExtension`, `HINDSIGHT_API_LLM_PROVIDER=none`;
+   a Python probe (initialize → initialized → request) from a container on the network.
+3. Gateway: agentgateway with a hand-written config using the target shape Hola renders
+   (`render.ts` `renderTarget`: `mcp: { host: "http://<ip>:<port><path>" }`, `backendAuth` key file,
+   `requestHeaderModifier.remove`), `statefulMode: stateless`, `prefixMode: always`, `failOpen`, without
+   the ext_authz front (private network, research only).
+
+### Omnigraph: a dedicated MCP actor (Owner Decision Pending 4)
+
+| ID | Question | Result |
+|---|---|---|
+| OG-ACT-1 | Does a second actor in the token map work beside `hola-admin`? | **Yes.** Both tokens authenticate; commits made with the MCP token carry `actor_id: hola-mcp` |
+| OG-ACT-2 | Can policy confine `hola-mcp` to named graphs? | **Yes, by Cedar graph policy.** `hola-mcp` on `pilot-rw`: `mutate` and `query` succeed; on `pilot-private` (policy without it): `query` → 403 `policy denied action 'read'`, `mutate` → 403 `'change'`. `access` reports `graph_wide: ["read","change"]` on `pilot-rw` and `[]` on `pilot-private` |
+| OG-ACT-3 | Does `hola-mcp` get any cluster configuration right? | **No.** `POST /cluster/plan` and `GET /cluster/deployments` as `hola-mcp` → 403 `policy denied action 'config_manage'`; as `hola-admin` they pass authorization (400 on the empty body, 200 on the read) |
+| OG-ACT-4 | Can it list graphs? | **No** without `graph_list` in the cluster policy: the `graphs` tool → 403 `policy denied action 'graph_list'`. Every other tool works with a graph id the caller supplies |
+| OG-ACT-5 | Can it act beyond its actions on an allowed graph? | **No.** `branches_create` on `pilot-rw` → 403 `policy denied action 'branch_create'` (only `read`, `change` granted) |
+| OG-ACT-6 | Does a graph with no policy admit it? | **No** (read, docs `operations/server.md` "Authentication"): a graph without an applied policy refuses every action to every token unless `OMNIGRAPH_ALLOW_READS_WITHOUT_POLICY=1`, which the bundle does not set |
+| OG-ACT-7 | Must the bundle change the cluster policy? | **No.** The new actor is simply absent from it, so it holds no `config_manage` and no `graph_list`. Graph access is granted by the operator naming `hola-mcp` in a graph policy and running `cluster apply` as `hola-admin`, the workflow the bundle already documents. Existing installs need no policy migration |
+| OG-ACT-8 | Rotation | Tokens are read at boot. After recreating the container with a new `hola-mcp` value, the old token → 401 and the new → 200; graph data and policies survive (they live in the cluster root) |
+| OG-ACT-9 | Same value for both actors | Refused at start (read: `omnigraph-server/src/settings.rs:648` `duplicate bearer token`, `auth.rs:290` test). Two generated 32-byte values cannot collide in practice |
+| OG-ACT-10 | Does the MCP token reach REST? | **Yes, under the same policy** (`GET /graphs/pilot-rw/snapshot` 200). Omnigraph has no MCP-only credential; the confinement is the graph policy, which covers both surfaces |
+| OG-TOOLS | Tools at v0.16.0 | 24: 16 `readOnlyHint: true` (`health`, `graphs`, `schema`, `queries`, `query`, `snapshot`, `access`, `branches_list`, `branches_diff`, `branches_merge_base`, `commits_list`, `commits_get`, `commits_changes`, `diff`, `changes_poll`, `blobs_stat`) and 8 writes (`mutate`, `load`, `blobs_clear`, `branches_create`, `branches_delete`, `branches_merge`, `commits_publish`, `commits_drop`). Schema changes and cluster deployment are not tools (docs `operations/mcp.md`) |
+| OG-SESS | Session model | Stateless Streamable HTTP: `tools/list` without `initialize` → 200 (FR-054 holds) |
+
+**Verdict: the dedicated actor works.** No blocker on the Omnigraph side for Owner Decision 4.
+
+### Omnigraph: Host allow-list
+
+| ID | Question | Result |
+|---|---|---|
+| OG-HOST-1 | Format of `OMNIGRAPH_MCP_ALLOWED_HOSTS` | Comma list; each entry a bare `host` or `host:port`, validated at boot (read: `omnigraph-mcp/src/settings.rs`). `localhost`, `127.0.0.1`, `::1` are always allowed (rmcp default) |
+| OG-HOST-2 | Matching | Exact name. An entry **without** a port matches that host on any port (allowed `172.18.0.2` admitted `Host: 172.18.0.2` and `172.18.0.2:8080`); an entry **with** a port needs that exact port (upstream test `static_token_server_serves_mcp_without_oauth_discovery`: allowed `graphs.internal:8080` refuses `graphs.internal`). Anything else → 403 `Host header is not allowed`, logged as a possible DNS rebinding attempt |
+| OG-HOST-3 | Ordering of checks | Bearer authentication runs first (no token → 401 whatever the Host) |
+| OG-HOST-4 | Can the container learn its own address at start? | **Yes.** The image is Debian 12 with `/bin/sh`, `hostname`, `getent`; `hostname -i` printed the one default-network address. An `entrypoint` wrapper that appends it to `OMNIGRAPH_MCP_ALLOWED_HOSTS` and `exec`s the image's own `/usr/local/bin/omnigraph-entrypoint` booted normally and admitted `Host: <own ip>` |
+| OG-HOST-5 | Does removing the public host close direct `/mcp` without touching REST? | **Yes.** With the public host left out of the list: `/mcp` with `Host: app.example.test` → 403; `GET /graphs/pilot-rw/snapshot` with the same Host → 200 for both actors. Omnigraph serves REST and MCP on one port and the Host check applies to `/mcp` only |
+
+### Hindsight: key scope and banks (Owner Decision 3, Pending 5)
+
+| ID | Question | Result |
+|---|---|---|
+| HS-KEY-1 | Is there a per-bank key at 1.2.1? | **No.** `ApiKeyTenantExtension` compares one `HINDSIGHT_API_TENANT_API_KEY` and returns one schema for every request (read: `extensions/builtin/tenant.py`). Measured: the same key retained into `bank-a`, `bank-b` and a third bank over MCP |
+| HS-KEY-2 | Is there a narrower key? | **Yes, MCP-only, not per bank.** `HINDSIGHT_API_MCP_AUTH_TOKEN` (documented as the MCP bearer token; upstream fixed "MCP tool calls when `MCP_AUTH_TOKEN` and `TENANT_API_KEY` differ" in 0.4.20). Measured with both set to different values: MCP with the MCP token → 200; MCP with the REST key → 401 `Invalid authentication token`; REST `/v1/default/banks` with the MCP token → 401, with the REST key → 200. While it is set, the REST key no longer works on `/mcp` |
+| HS-KEY-3 | Does the MCP-only token reach every bank? | **Yes.** `get_bank` on `/mcp/bank-b/` with it → 200. The root `/mcp/` (multi-bank) also lists `list_banks`, `create_bank` and takes `bank_id` |
+| HS-BANK-1 | Bank path | `/mcp/<bank>/` selects single-bank mode: 36 tools, none takes `bank_id`; the root `/mcp/` has 39 (adds `list_banks`, `create_bank`, `get_bank_stats`) |
+| HS-BANK-2 | Unknown bank | Reads answer `{"error":"Bank '<id>' not found"}` with `isError: false`; the first write (`sync_retain`) **creates** the bank. A mistyped bank setting therefore creates a new empty bank on first write |
+| HS-BANK-3 | Isolation between banks on one key | `recall` on `bank-b` did not return the `bank-a` fact (0 matches). Through the gateway, a `recall` with an injected `bank_id: "bank-b"` argument on the `bank-a` target returned the `bank-a` memory: extra arguments are dropped (`_make_tools_tolerant`), the path decides the bank |
+| HS-BANK-4 | Segment grammar | A bank id `a.b~c_d-1` (every character class of the slice 02 parameter grammar) was created and listed verbatim; the grammar needs no encoding |
+| HS-HOST | Host restriction | **None.** `Host: evil.example` and an IP literal both → 200 (FastMCP app with no host check) |
+| HS-SESS | Session model | Stateful by default (`HINDSIGHT_API_MCP_STATELESS` false): `tools/list` without `initialize` → 400 `Missing session ID`. Through the stateless gateway every call worked (SESS-6: per call initialize + call + DELETE upstream) |
+| HS-AUTH | Wrong or missing key | 401 at `initialize` |
+| HS-UI | Does the web UI use MCP? | **No** (read: no `/mcp` reference in `hindsight-control-plane/src`); it calls REST server-side with the REST key, so an MCP-only token does not affect it |
+| HS-OFFLINE | Start without egress | Fails loading the local embedding model from the Hub unless `HF_HUB_OFFLINE=1`; with it the baked-in models load and `/health` → 200. Not a pilot issue (Hola hosts have egress), recorded for the qualification record |
+
+**Verdict:** no per-bank credential exists upstream. The least-privilege credential available is the
+MCP-only token (it cannot use REST), which still reaches every bank over MCP. Owner Decision 3
+(include with disclosure) applies.
+
+### The gateway's Host toward an IP-addressed upstream (new finding)
+
+| ID | Question | Result |
+|---|---|---|
+| GW-HOST-1 | Which Host does agentgateway v1.8.1 send to a target addressed **by IP** (Hola's form, FR-059)? | **The client's own Host, passed through.** A client sending `Host: mcp06-gw:3000` reached Omnigraph as `Host: mcp06-gw:3000`; `Host: mcp.example.test` reached it as `mcp.example.test` (Omnigraph's DNS-rebinding log line names it). In Hola that is `HOLA_MCP_DOMAIN` for client calls and whatever address the server's operator listing uses (slice 05) |
+| GW-HOST-2 | … to a target addressed **by name**? | The target name without the port (`Host: mcp06-og` for `http://mcp06-og:8080/mcp`), as HOST-1 recorded in the slice 01 PoC. HOST-1 did not cover IP targets |
+| GW-HOST-3 | Can a target policy set it? | **Yes.** `requestHeaderModifier: { set: { host: "<value>" } }` on the target validates (`--validate-only`) and is applied: `set: { host: "probe-set.example:8080" }` reached Omnigraph as exactly that; `set: { host: "<ip>:8080" }` was admitted by an allow-list holding the container's own address, and `tools/list` returned 60 tools (24 Omnigraph + 36 Hindsight) |
+| GW-E2E | One gateway, both apps, real calls | With GW-HOST-3: `dog_mutate` on `pilot-rw` → committed as `hola-mcp`; `dog_query` on `pilot-private` → the upstream's 403 refusal inside the tool result; `dhs_sync_retain` and `dhs_recall` on `bank-a` with the MCP-only token → 200. Distinct prefixes (`dog_`, `dhs_`) |
+| GW-FAILOPEN | What a client sees when one upstream refuses the Host | The other target's tools only; the refused target's tools are silently absent (`failureMode: failOpen`, as rendered). Status must not call such a target healthy (slice 05 `listed`/`not-listed` covers it once a listing runs) |
+
+**Consequence:** without a platform change, Omnigraph cannot take part at all: the only Host the
+bundle could allow-list is `HOLA_MCP_DOMAIN`, which no app setting exposes, and it differs from what
+the operator listing sends. Passing the client's Host to every upstream is also a header the client
+controls reaching the upstream, which FR-053 (no passthrough) does not intend. This is **OPEN-1** in
+plan.md § Slice 06 (a platform change in `render.ts`), not decided here.
+
+### Hola facts read for the design (at `aeacd4d`)
+
+| Question | Evidence | Result |
+|---|---|---|
+| What does an upgrade do with a setting the new version introduces? | `server.ts:1733-1758` → `upgrade-env.ts` `mergeUpgradeAppEnv` | A key the old release declared keeps its old value (even empty); a **new** key gets the new version's catalog default, or a generated value when it has `generate`. Nothing distinguishes an upgraded install from a fresh one for a new key. "The default applies only to fresh installs" is **not** how Hola resolves `defaultEnv` today → **OPEN-2** |
+| Where is the `{name}` parameter judged? | `manifest-mcp.ts` `resolveMcpEndpoints`; `MCP_PARAM_VALUE_PATTERN`, `MCP_MAX_ENDPOINTS = 8`, `MCP_MAX_PARAMS = 2` (`packages/shared/src/contracts.ts:477-485`) | An empty value is `param-value-invalid`: the endpoint is listed `invalid` and never consentable. An unused optional bank slot would therefore show as invalid |
+| Does finalize refuse a bundle above the host's version? | `draft.ts:1184` `assertPlatformCompat` (`HOLA_VERSION_TOO_OLD`) | Yes, on every host with spec 015; the catalog lists a floored version only under `gatedVersions` (apps `bin/build-catalog.selftest.sh` case 16) |
+| Which platform values may a bundle's compose read? | `draft.ts:514-520`, `deployment.ts:4790-4815` | `HOLA_APP_HOST`, `HOLA_BASE_DOMAIN`, `HOLA_APP_DATA` and the app env; **not** `HOLA_MCP_DOMAIN` |
+| Released Hola version | `packages/server/package.json` `0.11.0-rc.19`; newest tag `cli-v0.11.0-rc.18` | No release honours `mcp@1`, and spec 002 says MCP is not shipped until slice 07's verdict |
+
+### try-hola/apps facts (at `32e16ea`, read only)
+
+| Question | Evidence | Result |
+|---|---|---|
+| What is "held"? | commit `ef527e9`, PR #268 (merged): schema + `bin/validate-manifest.mjs` learn `mcp@1`; `bin/validators.selftest.sh:151-157` fails if any bundle or example declares `mcp` or `mcp@1`; `MCP_MIN_HOLA_VERSION = '0.11.0'` is a placeholder "set to the release that ships slice 02" | The schema is live; **declaring** is held. hola#738 lists what must happen before a bundle declares `mcp` |
+| What publishes? | `.github/workflows/build-and-publish.yml` | A **release** version publishes on merge to `main`; a **pre-release** version (`x.y.z-rc.N`) publishes **from its pull request**. So a pilot PR must carry a release version and stay unmerged until approved, or it publishes |
+| Floored bundles on an older platform | `bin/build-catalog.selftest.sh` case 16 | Listed only under `gatedVersions`, never `versions[]`; an older host is never offered it, and finalize refuses it (`HOLA_VERSION_TOO_OLD`) |
+| Hindsight's direct routes | `src/hindsight/src/manifest.json` (`auth.forwardAuth.bypassPaths: ["/v1/","/mcp"]`), `compose.yaml` nginx `location /mcp` → `hindsight-api:8888` | `/mcp` is public, bypasses SSO, and is protected only by the app key |
+| Omnigraph's direct routes | `src/omnigraph/src/compose.yaml`: no `auth` in the manifest (Hola `none`), Traefik → `omnigraph:8080`, `OMNIGRAPH_MCP_ALLOWED_HOSTS: "${HOLA_APP_HOST}"` | `/mcp` and REST are public on one port, protected only by the server's bearer tokens |
+| Qualification records | `qualification/omnigraph.json`, `qualification/hindsight.json`; `docs/qualification.md` | Both `community`; a `vm` run with a Hola release is the only thing that can raise a level |
+
+### Not run in this pass
+
+| Item | Why |
+|---|---|
+| The pilot bundles through a real Hola (install, consent, profile, gateway, adapter) | The bundles are not written yet (implementation tasks T713–T721, T731–T740); the gateway rows above are a hand-written config of Hola's target shape, not Hola's renderer |
+| Hindsight's nginx closing `/mcp` by setting | Design only (D06-6); measured in the implementation (T719, T737) |
+| Upgrade from the published bundles on a real Hola | Needs the bundles and OPEN-2 |
+| Backup and restore of either app through Hola | Implementation (T743) on a host with the bundles |
+| Real MCP clients, arm64, a public host | Slice 07 |

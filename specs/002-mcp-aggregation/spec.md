@@ -442,6 +442,100 @@ recommended option, except the first, which the owner decided. Inputs: the MCP G
   future tools); the all-tools review lists new tools for the operator. "New tools never join a
   grant automatically" governs the exact-list default. No render contract change.
 
+### Session 2026-12-20 (slice 06)
+
+Design pass for MCP Gateway 06 (the catalog pilot in try-hola/apps: Omnigraph and Hindsight). The
+first three answers are **owner decisions made 2026-12-20**, relayed by the coordinator; the rest
+were auto-accepted as the recommended option, except Q3 and the upgrade question, which the owner
+decided the same day (Q3: option (a); Pending 12: option (A)). Evidence: [research.md § Slice 06 research](./research.md#slice-06-research-mcp-gateway-06-catalog-pilot-2026-12-20)
+(measured on the pinned images). Design: [plan.md § Slice 06 detailed design](./plan.md#slice-06-detailed-design-mcp-gateway-06);
+contract: [contracts/pilot-bundles.md](./contracts/pilot-bundles.md); tasks: [tasks-slice06.md](./tasks-slice06.md).
+
+- Q (Owner Decisions Pending 4, **decided by the owner 2026-12-20**): which Omnigraph identity does
+  the gateway use? → A: **A dedicated MCP actor.** The bundle generates a second token,
+  `OMNIGRAPH_MCP_TOKEN`, for a new actor `hola-mcp`, separate from `OMNIGRAPH_TOKEN` (actor
+  `hola-admin`, which keeps cluster configuration and stays the key for the CLI, SDK and Studio).
+  `hola-mcp` holds no cluster right (`config_manage`, `graph_list`) and reaches only the graphs whose
+  graph policy names it; the operator grants those with `cluster apply`, as today. The admin token is
+  never the gateway's credential: if real testing had shown Omnigraph could not enforce this, the
+  answer was a recorded blocker and Omnigraph out of the pilot. Measured: it can (research OG-ACT-1 …
+  OG-ACT-10: a graph without `hola-mcp` in its policy → 403; cluster plan/deployments → 403
+  `config_manage`; graph listing → 403). Applied: § Manifest Contract (pilot note), FR-027 amendment,
+  § Owner Decisions Pending 4.
+- Q (Owner Decisions Pending 6, **decided by the owner 2026-12-20**): what happens to the apps' own
+  direct `/mcp` routes once the gateway exists? → A: **Gateway-only by default.** A new install closes
+  the app's direct `/mcp` (no forward-auth bypass that reaches MCP, no direct ingress to it); an
+  existing install keeps its direct route until the operator changes an explicit, verified setting.
+  Non-MCP surfaces keep working as today: Hindsight's REST `/v1/` and UI, Omnigraph's REST API, CLI,
+  SDK and Studio. Hola never claims the gateway protects a direct endpoint that is still open, and no
+  new bypass is introduced. What "closed" means per app, from the evidence: **Omnigraph** serves REST
+  and MCP on one port, so its direct `/mcp` is closed by leaving the public host out of
+  `OMNIGRAPH_MCP_ALLOWED_HOSTS` (a request through the public route → 403 on `/mcp` only, REST
+  unaffected; OG-HOST-5). **Hindsight**'s nginx answers 404 on `/mcp` and the API takes the MCP-only
+  token (HS-KEY-2), while `/v1/` keeps its bypass and key. How an upgraded install is told apart
+  from a fresh one was the open question (Owner Decisions Pending 12, **decided by the owner
+  2026-12-20**: option (A), a generic `defaultEnv` field `upgradeValue`; see Q3b below): Hola gives a
+  setting a new version adds the new default on upgrade (`upgrade-env.ts`), so "the default applies
+  only to fresh installs" could not be expressed without it. Applied: FR-009 amendment, § Owner Decisions Pending 6 and 12.
+- Q (Hindsight, **decided by the owner 2026-12-20**): if one key reaches every bank, is Hindsight in
+  the pilot? → A: **Yes, with disclosure.** Measured: 1.2.1 has no per-bank key (HS-KEY-1). The
+  least-privileged credential it has is the MCP-only `HINDSIGHT_API_MCP_AUTH_TOKEN` (cannot use REST,
+  HS-KEY-2), so the gateway uses that, generated as `HINDSIGHT_MCP_TOKEN`. The README, the
+  qualification record and the setting's description state plainly that the gateway profile limits
+  which bank(s) are reachable **through Hola's MCP endpoint**, while the token itself can reach every
+  bank over MCP; the profile is not upstream bank isolation. Applied: FR-027 amendment, § Edge Cases.
+- Q1: how does Hindsight declare banks (Pending 5's remainder)? → A: **One endpoint per bank, in
+  three fixed slots.** Endpoints `bank1`, `bank2`, `bank3`, each `path: "/mcp/{bank}/"` bound to its
+  own non-secret setting (`HINDSIGHT_MCP_BANK_1` default `default`, `HINDSIGHT_MCP_BANK_2` and
+  `_3` empty), each a string with the slice 02 grammar as its `pattern` and `maxLength: 64`, so the
+  wizard checks it before finalize and the value needs no encoding (HS-BANK-4). A profile grants
+  banks by granting targets. An empty slot is `invalid: param-value-invalid` and is never
+  consentable (slice 02 rule; a follow-up issue asks for "unused" instead). A mistyped bank name
+  creates a new empty bank on first write (HS-BANK-2); the description says so. Applied: § Manifest
+  Contract (Field semantics note).
+- Q2: may Hindsight's gateway endpoint run while its direct route is open? → A: **No; gateway
+  participation needs gateway-only mode.** Hindsight accepts one MCP credential at a time
+  (HS-KEY-2): while direct `/mcp` stays open for existing clients holding the shared key, the
+  MCP-only token is not configured, so a consented Hindsight target answers 401 and status shows it
+  failing. The setting's description, the consent text and the README say so. The alternative —
+  the gateway holding the shared REST key in direct mode — would need the endpoint's `secretEnv` to
+  change with a setting, which the contract does not allow, and would give the gateway more than it
+  needs. Omnigraph has no such limit (both hosts can be allowed). Applied: § Edge Cases.
+- Q3 (Owner Decisions Pending 11, **decided by the owner 2026-12-20**): which `Host` does the gateway
+  send an upstream? → A: **Option (a): the renderer sets each target's `Host` to the target's own
+  `<ip>:<port>`** (`requestHeaderModifier.set.host`, what any direct HTTP client sends). Measured: for
+  a target addressed by IP (Hola's form) the pinned gateway passes the **client's** Host through
+  (GW-HOST-1), so Omnigraph would see `HOLA_MCP_DOMAIN` from clients and another value from the
+  operator listing, neither of which a bundle can name. A target policy can set it (GW-HOST-3). The
+  change is generic (`render.ts` `renderTarget`, no manifest change); no client-controlled Host reaches
+  an upstream any more. Omnigraph stays in the pilot with the own-addresses start-up wrapper (D06-3).
+  Applied: § Owner Decisions Pending 11, plan.md D06-3, `contracts/gateway-config.md` amendment.
+- Q3b (Owner Decisions Pending 12, **decided by the owner 2026-12-20**): how does an upgraded install
+  keep its direct `/mcp`? → A: **Option (A): a generic `defaultEnv` field `upgradeValue`** (name kept),
+  applied by `mergeUpgradeAppEnv` only to a key the running release did not declare and that declares
+  the field. Both bundles' `*_MCP_DIRECT_ROUTE` default to `gateway-only` with `upgradeValue: "direct"`:
+  fresh installs are closed, upgraded installs keep direct `/mcp`, visibly in the configuration view.
+  `param-validate` rejects an `upgradeValue` that is not a valid value of its key. Applied: § Owner
+  Decisions Pending 12, plan.md D06-9, data-model.md § Slice 06.
+- Q4: what does the pilot publish? → A: **Nothing in this slice.** The pilot is an apps pull request
+  that stays a draft and unmerged: bundles at **release** versions (a pre-release version publishes
+  from its pull request), the held-guard narrowed to exactly the two pilot bundles, and
+  `MCP_MIN_HOLA_VERSION` and each `minHolaVersion` set to the first Hola release that honours `mcp@1`
+  with the platform changes Pending 11 and 12 need. No such release exists
+  (`0.11.0-rc.19`), and MCP stays not shipped until slice 07. Rollout order: Hola release first,
+  then the apps merge with the owner's approval, then catalog regeneration. Applied: § Compatibility
+  and Migration.
+- Q5: what does an older Hola do with a pilot bundle? → A: **It is never offered it and cannot
+  install it.** A floored version is listed only under `gatedVersions`, and finalize refuses it with
+  `HOLA_VERSION_TOO_OLD` (`draft.ts:1184`). The pilot tests both against the current release
+  candidate. Applied: § Compatibility and Migration.
+- Q6: does the pilot narrow either app's tools upstream? → A: **No.** Hindsight's
+  `HINDSIGHT_API_MCP_ENABLED_TOOLS` and Omnigraph's policy apply to every client, direct ones
+  included, so changing them would change the apps' existing behavior. Narrowing is the operator's
+  exact-tool grant (slice 05). The README names a read-only and a read-write tool set for each app.
+- Q7: is the catalog-index MCP field (#761) part of the pilot? → A: **No.** It stays filed; the
+  pilot changes only the two bundles, their records and the validator.
+
 ## Fixed Decisions for Planning
 
 The implementation plan MUST treat these decisions as settled unless implementation research
@@ -824,6 +918,19 @@ Hola, and verify the same target/tool set and public endpoint are restored from 
   revoked: every restored token is `revoked` (reason `restore`), no OAuth binding survives.
 - *(Added 2026-12-17, slice 04 design)* An upstream's declared secret is emptied by an upgrade:
   the target is not rendered (`credential-unavailable`) and its file is deleted after confirmation.
+- *(Added 2026-12-20, slice 06)* An IP-addressed target receives the client's `Host` (GW-HOST-1), so an
+  upstream with a Host allow-list refuses every gateway call and, under `failOpen`, its tools simply
+  vanish from `tools/list` (GW-FAILOPEN). Decided 2026-12-20 (Pending 11, option (a)): the renderer sets each target's `Host` to its own `<ip>:<port>`.
+- *(Added 2026-12-20, slice 06)* A Hindsight bank setting names a bank that does not exist: reads say
+  "not found", the first write creates it (HS-BANK-2). An unused bank slot is `invalid` and never
+  consentable.
+- *(Added 2026-12-20, slice 06)* Hindsight's direct `/mcp` is left open (`direct`): the MCP-only token is
+  not configured, so a consented Hindsight target fails with 401 until the operator chooses
+  gateway-only (Clarifications, slice 06 Q2).
+- *(Added 2026-12-20, slice 06)* One upstream credential serves every profile granted its target: a
+  profile limited to one Hindsight bank target cannot reach another bank through Hola, but the token
+  the gateway holds can; Omnigraph graphs are limited only by the `hola-mcp` actor's graph policies,
+  never per profile.
 
 ## Manifest Contract
 
@@ -920,6 +1027,9 @@ fragment, scheme, authority, userinfo or header injection. A placeholder is boun
 entry's `params` (`{"<name>": {"env": "<non-secret defaultEnv key>"}}`, at most two) and resolved
 at finalize to a value matching `^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$`; the concrete path is what
 consent snapshots. `id` follows `^[a-z0-9]{1,16}$`; an entry has no other keys.
+*Pilot note 2026-12-20 (slice 06):* Hindsight uses one placeholder per endpoint and three endpoints
+(`bank1`–`bank3`), each bound to its own bank setting; Omnigraph declares one endpoint, `bearer` with
+the dedicated `OMNIGRAPH_MCP_TOKEN`. The exact blocks are [contracts/pilot-bundles.md](./contracts/pilot-bundles.md).
 
 ### Contract rules
 
@@ -1481,6 +1591,11 @@ behaviors. Exact route grouping may follow existing conventions.
     app's own pre-existing public route is outside this requirement (Hindsight and Omnigraph publish
     `/mcp` today); slice 06 decides, per bundle, whether that stays, and the aggregate MUST NOT add
     new public bypasses.
+  - **Amended 2026-12-20 (slice 06, owner decision on Pending 6):** gateway-only by default — a new
+    install of a pilot bundle closes its direct `/mcp`; an existing install keeps it until the operator
+    changes the bundle's direct-route setting (upgrade semantics: Pending 12, decided: `upgradeValue`). Omnigraph closes it by
+    the Host allow-list, Hindsight by its nginx answering 404 and its API taking the MCP-only token;
+    neither adds a bypass, and the docs never say the gateway protects a direct route left open.
 
 ### Aggregation and lifecycle
 
@@ -1565,6 +1680,12 @@ behaviors. Exact route grouping may follow existing conventions.
     barrier before and independently of the reload (FR-052); OAuth unbinding by the adapter store
     on its next re-read. The 10 s bound therefore holds when a reload is rejected (RELOAD-2).
 - **FR-027**: The gateway MUST NOT forward external client credentials to app targets.
+  - **Amended 2026-12-20 (slice 06):** the client's `Host` reached an IP-addressed target unchanged
+    (research GW-HOST-1); the renderer now sets each target's `Host` to its own `<ip>:<port>` (owner
+    decision on Owner Decisions Pending 11, option (a)).
+    Pilot identities: Omnigraph's gateway credential is the dedicated actor `hola-mcp` (graph-only
+    policy, never `hola-admin`); Hindsight's is the MCP-only token, which reaches every bank over MCP
+    and is disclosed as such (Clarifications, Session 2026-12-20 (slice 06)).
   - **Amended 2026-12-16:** every rendered target carries a header-strip policy removing at least
     `authorization`, `x-api-key`, `cookie`, `x-authentik-*`, `x-forwarded-*`; a contract test
     renders each target and asserts it (default passthrough, UPAUTH-2a). The `*` families are
@@ -1938,6 +2059,12 @@ These are release blockers:
   before any bundle ships it (slice 06), and the two repos' changes are ordered so no
   intermediate state lets a bundle install believing MCP works.
 - *(Added 2026-12-16)* A host on `legacy` isolation upgrades with MCP unavailable (FR-046).
+- *(Added 2026-12-20, slice 06)* The pilot bundles are floored at the first Hola release that honours
+  `mcp@1` with the platform changes Pending 11 and 12 need; until that release exists they stay in an
+  unmerged try-hola/apps pull request at release versions (a pre-release version would publish from
+  the pull request). An older host lists them only under `gatedVersions` and refuses them at finalize
+  (`HOLA_VERSION_TOO_OLD`). Upgrading an existing Omnigraph or Hindsight install mints the new MCP
+  token (a `generate` recipe); its direct `/mcp` stays open through the generic `upgradeValue` field (Pending 12, option (A)).
 - *(Added 2026-12-17, slice 02)* No published bundle carries an `mcp` block in either shape, so
   there is no singular-to-plural migration; existing deployments start with MCP disabled and no
   consents, and nothing is enabled for them by a server upgrade.
@@ -2241,6 +2368,14 @@ Rows there are planned; the coverage table below records what passed. Rows that 
 (O11, O12) are Docker- or Authentik-gated and stay NOT RUN until run with the output recorded;
 named-client rows stay slice 07.
 
+### Slice 06 planned coverage (added 2026-12-20, design)
+
+Slice 06's requirement → task map is [tasks-slice06.md § Requirement map](./tasks-slice06.md#requirement-map),
+with acceptance rows P1–P17 in [plan.md § Slice 06 acceptance](./plan.md#slice-06-acceptance-p1p17).
+All rows are planned; none has passed. Rows that need the real pinned images (P3–P10, P12, P14) are
+Docker-gated; rows that need Hola's lifecycle (P11, P13) run on a disposable Hola host. Rows that
+depend on Pending 11 (OPEN-1) or Pending 12 (OPEN-2) were blocked until the owner answered on 2026-12-20 (options (a) and (A)).
+
 ### Slice 05 coverage (added 2026-12-19)
 
 Tests are under `packages/<package>/src/__tests__/`; every hermetic row passed in the full `bun run test` of
@@ -2270,6 +2405,14 @@ Tests are under `packages/<package>/src/__tests__/`; every hermetic row passed i
 | O11 (tool listing through the real gateway and adapter) | Docker-gated `integration/mcp-operator.it.ts`: 8 pass in the recorded run (2026-12-19); **NOT RUN** in the hermetic suite |
 | O12, FR-057 (bind through the API, OAuth access, unbind) | Authentik-gated `integration/mcp-oauth.it.ts`: 14 pass in the recorded run (2026-12-19); **NOT RUN** in the hermetic suite |
 | Named clients (Claude Code, Claude Desktop, Cursor, VS Code) | **NOT RUN** (slice 07) |
+
+### Slice 06 coverage (added 2026-12-20)
+
+The pilot bundles are covered by `packages/server/src/__tests__/catalog/pilot-bundles.test.ts` (hermetic) and
+`packages/server/src/__tests__/integration/mcp-pilot.it.ts` (Docker-gated, root; real pinned Omnigraph, Hindsight and
+agentgateway images). The full row-by-row map, with each NOT RUN row and its blocker, is
+[plan.md § Slice 06 P-row → test map](./plan.md#slice-06-p-row--test-map-2026-12-20). Rows not run on a disposable Hola
+host (P11 install/upgrade/rollback, P13, the Traefik route and UI gate, two instances per app) are NOT RUN, not passed.
 
 ### Slice 04 coverage (added 2026-12-17)
 
@@ -2458,15 +2601,23 @@ Recorded, not decided. None blocks slice 02 unless stated.
    this change. Does not block slice 02 planning.~~
    *(Decided 2026-12-17: ratified, relayed by the coordinator as the owner's decision; see
    Clarifications, Session 2026-12-17 (owner decisions).)*
-4. **Upstream least privilege for the pilot.** Omnigraph's only token is an admin actor; using it is
-   an explicit, disclosed exception or the pilot waits for a scoped identity (slice 06).
+4. ~~**Upstream least privilege for the pilot.**~~ *(Decided 2026-12-20 by the owner: a dedicated
+   Omnigraph MCP actor `hola-mcp` with its own generated token and graph-only policy, never the admin
+   token; measured to work. Hindsight is included with disclosure, using its MCP-only token, which
+   still reaches every bank; see Clarifications, Session 2026-12-20 (slice 06).)* ~~Omnigraph's only
+   token is an admin actor; using it is an explicit, disclosed exception or the pilot waits for a
+   scoped identity (slice 06).~~
 5. ~~**Install-time path parameters** (Hindsight's `/mcp/<bank>/`) — bounded, allow-listed
    parameters or one endpoint per bank (slice 06; schema impact on slice 02 if allowed).~~
    *(Schema decided 2026-12-17 in slice 02, per the MCP Gateway 02 brief: bounded whole-segment
    placeholders bound to a non-secret setting; see Clarifications, Session 2026-12-17 (slice 02).
    Whether Hindsight uses one placeholder or one endpoint per bank stays slice 06's call.)*
-6. **Existing public `/mcp` routes of catalog apps** (Hindsight, Omnigraph forward-auth bypasses):
-   keep, restrict or remove once the aggregate exists (slice 06).
+6. ~~**Existing public `/mcp` routes of catalog apps**~~ *(Decided 2026-12-20 by the owner:
+   gateway-only by default; new installs close the direct `/mcp`, existing installs keep it until the
+   operator changes an explicit setting; REST, UI, CLI and SDK surfaces unchanged. How an upgrade is
+   told apart from a fresh install is Pending 12, decided 2026-12-20 (`upgradeValue`); see Clarifications, Session 2026-12-20 (slice 06).)*
+   ~~(Hindsight, Omnigraph forward-auth bypasses): keep, restrict or remove once the aggregate exists
+   (slice 06).~~
 7. ~~**Tool-surface default for a target grant**~~ *(Decided 2026-12-18 by the owner: an exact
    tool list by default, pre-selecting only the tools the operator ticks from an operator-requested
    listing; all-tools is an explicit choice with a risk notice; new tools never join a grant
@@ -2501,6 +2652,17 @@ Recorded, not decided. None blocks slice 02 unless stated.
    coverage limited to what an operator's profile sees (c). Designed around: slice 03 ships the pure
    check and a status field reporting `toolNames: not-observed`; SC-002's warning half and the
    new-tool review are slice 05 (owner decision 2026-12-17). Not a blocker for building slices 03 or 04.
+11. ~~**Host header toward upstreams**~~ *(added 2026-12-20 by the slice 06 design pass; **decided
+   2026-12-20 by the owner: option (a)** — the renderer sets each target's `Host` to the target's own
+   `<ip>:<port>`; generic, no manifest change; Omnigraph stays in the pilot).* For an IP-addressed
+   target the pinned gateway passed the client's `Host` through (research GW-HOST-1). Options and blast
+   radii: plan.md § Slice 06, OPEN-1.
+12. ~~**How an upgraded install keeps its direct `/mcp`**~~ *(added 2026-12-20 by the slice 06 design
+   pass; **decided 2026-12-20 by the owner: option (A)** — a generic `defaultEnv` field `upgradeValue`,
+   applied by `mergeUpgradeAppEnv` only to keys the running release did not declare and that declare it;
+   both pilot bundles default `gateway-only` with `upgradeValue: "direct"`).* Hola gave a setting a new
+   bundle version adds the new version's default on upgrade (`upgrade-env.ts`), so a gateway-only default
+   would also have closed the route of every upgraded install. Options: plan.md § Slice 06, OPEN-2.
 
 Follow-ups recorded (out of scope here): migrate other app secrets out of release manifests
 (owner decision 4); hola#730 fix in the provisioner; SBOM for the pinned gateway image
@@ -2579,6 +2741,13 @@ Follow-ups recorded (out of scope here): migrate other app secrets out of releas
 
 ## Planning Handoff Notes
 
+> **Status 2026-12-20 (slice 06 design):** slice 06 is planned in
+> [plan.md § Slice 06 detailed design](./plan.md#slice-06-detailed-design-mcp-gateway-06),
+> [tasks-slice06.md](./tasks-slice06.md) (T700–) and [contracts/pilot-bundles.md](./contracts/pilot-bundles.md);
+> answers in Clarifications, Session 2026-12-20 (slice 06). Owner Decisions Pending 4 and 6 are
+> decided, as are 11 (gateway Host: option (a)) and 12 (upgrade keeps the direct route: option (A)); 8 stays for
+> slice 07. Nothing is published; MCP aggregation stays not shipped until slice 07's verdict.
+>
 > **Status 2026-12-18 (slice 05 design):** slice 05 is planned in
 > [plan.md § Slice 05 detailed design](./plan.md#slice-05-detailed-design-mcp-gateway-05),
 > [tasks-slice05.md](./tasks-slice05.md) (T500–T602),
