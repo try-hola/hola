@@ -555,6 +555,35 @@ contract: [contracts/pilot-bundles.md](./contracts/pilot-bundles.md); tasks: [ta
   the grammar, stay `invalid: param-value-invalid`. Resolutions stored by an earlier finalize keep
   their earlier judgement until the release is re-judged (a bound-setting edit or a new release).
 
+### Session 2026-12-20 (#770, `upgradeValue` after a rollback or a restore)
+
+Raised by the slice 06 adversarial review of hola#769. Decided 2026-12-20 on the owner's behalf by
+the coordinator; both paths follow from Q3b (Pending 12, option (A)) as first built.
+
+- Q (case 1): an operator on the pilot release sets `*_MCP_DIRECT_ROUTE=gateway-only`, rolls back to
+  the pre-pilot release (which does not declare the key) and upgrades again. The key is undeclared
+  by the running release again, so it got `upgradeValue` (`direct`) and the operator's closed route
+  opened. Keep, or preserve the operator's value? → A: **Preserve it (a defect, fixed).** When a
+  rollback or an upgrade activates a release that does not declare a key the release being left
+  declared, the deployment record (`retainedAppEnv`) remembers which release holds the key's last
+  effective value; activating a release that declares the key forgets it. The next upgrade gives a
+  key the new version declares that remembered value, ahead of `upgradeValue` and the fresh-install
+  default, provided it is still a valid value of the new version's spec of the key
+  (`validateParamValue`); otherwise the earlier rule applies. The record is a pointer to a release,
+  never a value: values, secrets included, stay in the `0600` release manifest, and a remembered
+  value is never rendered into the env of a release that does not declare its key. It is not part
+  of any API response. Applied: `upgrade-env.ts` (`mergeUpgradeAppEnv` case 1a),
+  `deployment.ts` (`trackRetainedAppEnv`, `getActiveConfig().retainedAppEnv`), plan.md D06-9,
+  data-model.md § Slice 06, `contracts/pilot-bundles.md`, `docs/MANIFEST_AGREEMENT.md`,
+  `docs/operator-handbook.md`.
+- Q (case 2): restoring an old install without carry-forward gives the key the fresh-install
+  default (`gateway-only`), so a restored pre-pilot install has its direct `/mcp` closed. Keep? →
+  A: **Keep, as designed.** A restore without carry-forward is a fresh install with the old data;
+  nothing tells it what the operator chose, and the default fails closed. The operator reopens the
+  route with the setting if they want it. A restore WITH carry-forward merges the source install's
+  environment record as before (a pre-pilot record does not declare the key, so it gets
+  `upgradeValue`). Applied: the same documents.
+
 ## Fixed Decisions for Planning
 
 The implementation plan MUST treat these decisions as settled unless implementation research
@@ -2084,6 +2113,8 @@ These are release blockers:
   the pull request). An older host lists them only under `gatedVersions` and refuses them at finalize
   (`HOLA_VERSION_TOO_OLD`). Upgrading an existing Omnigraph or Hindsight install mints the new MCP
   token (a `generate` recipe); its direct `/mcp` stays open through the generic `upgradeValue` field (Pending 12, option (A)).
+  *(2026-12-20, #770)* An operator's value for the setting survives a rollback to a release without it
+  and comes back on the next upgrade; a restore without carry-forward gets the closed default.
 - *(Added 2026-12-17, slice 02)* No published bundle carries an `mcp` block in either shape, so
   there is no singular-to-plural migration; existing deployments start with MCP disabled and no
   consents, and nothing is enabled for them by a server upgrade.

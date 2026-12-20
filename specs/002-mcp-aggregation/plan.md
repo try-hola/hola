@@ -1725,7 +1725,12 @@ either app's upstream tool set (Q6).
 - **D06-9 Upgrade semantics (OPEN-2 decided: option (A), 2026-12-20).** A generic `defaultEnv` field
   `upgradeValue`, applied by `mergeUpgradeAppEnv` only to a key the running release did not declare
   and that declares it. Both `*_MCP_DIRECT_ROUTE` settings default `gateway-only` with
-  `upgradeValue: "direct"`; the wrappers above read the setting as before.
+  `upgradeValue: "direct"`; the wrappers above read the setting as before. *Amended 2026-12-20
+  (#770):* a key a rollback (or an upgrade) dropped from the active release is remembered as a
+  pointer to the release holding its last value (`retainedAppEnv` on the deployment record), and the
+  next upgrade that declares it again gives it that value ahead of `upgradeValue` and the default,
+  when it still validates. A restore without carry-forward keeps the fresh-install default
+  (`gateway-only`, fail closed). See spec.md § Clarifications, Session 2026-12-20 (#770).
 - **D06-10 Tool guidance, no upstream narrowing (Q6).** README tables: Omnigraph read-only = its 16
   `readOnlyHint` tools; read-write adds `mutate`, `load`; the branch/commit/blob writes only if the
   graph policy allows them anyway. Hindsight minimal = `retain`, `sync_retain`, `recall`, `reflect`,

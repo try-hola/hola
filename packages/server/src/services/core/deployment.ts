@@ -930,6 +930,16 @@ export interface DeleteDeploymentResult {
   warnings?: string[];
 }
 
+/** The promote carry-forward source (`getActiveConfig`). Values only, keyed by setting. */
+export interface ActiveConfig {
+  /** The active release's app env, secrets included. */
+  appEnv: Record<string, string>;
+  systemOverrides: Record<string, string>;
+  /** The last value of each setting the active release does not declare but an earlier release did
+   *  (hola#770). Never rendered; `mergeUpgradeAppEnv` uses it only for a key the new release declares. */
+  retainedAppEnv: Record<string, string>;
+}
+
 export interface DeploymentService extends HealthCheckable {
   /**
    * Rehydrate persisted state now rather than on the first request. Startup calls
@@ -969,10 +979,10 @@ export interface DeploymentService extends HealthCheckable {
   requestMcpReconcile?(): Promise<void>;
   /** Slice 05: every declared MCP endpoint of every deployment with its participation (names, ids and states only). Optional: the mock service has none. */
   mcpEndpointRows?(): Promise<import('./mcp/status').McpEndpointRow[]>;
-  /** The active release's carry-forward config (app env incl. secrets + system overrides), for an upgrade. */
-  getActiveConfig(
-    deploymentId: string,
-  ): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
+  /** The active release's carry-forward config (app env incl. secrets + system overrides), for an upgrade,
+   *  plus `retainedAppEnv`: the last value of each setting the active release does not declare but an
+   *  earlier release did (hola#770), which `mergeUpgradeAppEnv` gives back to a release declaring it again. */
+  getActiveConfig(deploymentId: string): Promise<ActiveConfig>;
   /** The active release's full config (typed appEnv rows, spec intact, + system
    *  overrides), for the DeploymentDetail Configuration tab. */
   getConfig(deploymentId: string): Promise<GetDeploymentConfigResponse>;
@@ -1689,9 +1699,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   abstract healthCheck(): Promise<ServiceHealth>;
-  abstract getActiveConfig(
-    deploymentId: string,
-  ): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }>;
+  abstract getActiveConfig(deploymentId: string): Promise<ActiveConfig>;
   abstract getConfig(deploymentId: string): Promise<GetDeploymentConfigResponse>;
 
   // --- persistence hooks (no-ops here; overridden by the real service) ---
@@ -1851,6 +1859,18 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   protected async writeCurrentPointer(deploymentId: string, releaseId: string): Promise<void> {
     void deploymentId;
     void releaseId;
+  }
+
+  /** Record which settings an activation drops or restores (hola#770; see the real
+   *  service). Mutates `deployment.retainedAppEnv` only; the caller persists. Default no-op. */
+  protected async trackRetainedAppEnv(
+    deployment: EnhancedDeploymentDetail,
+    fromReleaseId: string | undefined,
+    toReleaseId: string,
+  ): Promise<void> {
+    void deployment;
+    void fromReleaseId;
+    void toReleaseId;
   }
 
   /** Routing-activation seam for Traefik config (issue #16). Default no-op. */
@@ -2184,6 +2204,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (previousReleaseId !== releaseId) {
       deployment.previousReleaseId = previousReleaseId;
     }
+    // Before the pointer moves, so it lands in the same persist (hola#770).
+    await this.trackRetainedAppEnv(deployment, previousReleaseId, releaseId);
     deployment.currentReleaseId = releaseId;
     deployment.rollbackAvailable = this.countReleases(deploymentId) > 1;
     deployment.lastUpdated = now;
@@ -6003,12 +6025,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    *  (incl. secret values) and system overrides — used by the upgrade flow to carry
    *  the operator's existing config forward onto the new release. (Ports are NOT
    *  carried: the new version's compose defines its own container ports.) */
-  async getActiveConfig(
-    deploymentId: string,
-  ): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }> {
+  async getActiveConfig(deploymentId: string): Promise<ActiveConfig> {
     const deployment = this.requireDeployment(deploymentId);
     const releaseId = deployment.currentReleaseId;
-    const empty = { appEnv: {} as Record<string, string>, systemOverrides: {} as Record<string, string> };
+    const empty: ActiveConfig = { appEnv: {}, systemOverrides: {}, retainedAppEnv: {} };
     if (!releaseId) return empty;
     // Corruption throws rather than returning `empty`: this is the promote
     // carry-forward source, so an empty return silently ships the upgraded
@@ -6017,7 +6037,78 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (!manifest) return empty;
     const appEnv: Record<string, string> = {};
     for (const e of manifest.appEnv ?? []) appEnv[e.key] = e.value ?? '';
-    return { appEnv, systemOverrides: manifest.systemOverrides ?? {} };
+    return {
+      appEnv,
+      systemOverrides: manifest.systemOverrides ?? {},
+      retainedAppEnv: await this.readRetainedAppEnv(deployment, appEnv),
+    };
+  }
+
+  /**
+   * Resolve `deployment.retainedAppEnv` (key → release id, hola#770) to values,
+   * read from the release manifests that hold them. A key the active release
+   * declares is skipped (its own value is the carried one); so is a key whose
+   * release or manifest entry is gone, which leaves the upgrade on its existing
+   * rule. A corrupt manifest throws, as for the active one: the result decides
+   * what the upgrade writes.
+   */
+  private async readRetainedAppEnv(
+    deployment: EnhancedDeploymentDetail,
+    activeAppEnv: Record<string, string>,
+  ): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    const manifests = new Map<string, Map<string, string> | undefined>();
+    for (const [key, releaseId] of Object.entries(deployment.retainedAppEnv ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(activeAppEnv, key)) continue;
+      if (!manifests.has(releaseId)) {
+        const manifest = await this.readReleaseManifest(deployment.id, releaseId);
+        manifests.set(
+          releaseId,
+          manifest ? new Map((manifest.appEnv ?? []).map((e) => [e.key, e.value ?? ''])) : undefined,
+        );
+      }
+      const value = manifests.get(releaseId)?.get(key);
+      if (value !== undefined) out[key] = value;
+    }
+    return out;
+  }
+
+  /**
+   * Keep `retainedAppEnv` (hola#770) in step with an activation: every key the
+   * release being left declares and the target does not now points at the
+   * release being left (whose manifest holds its last effective value: only the
+   * ACTIVE manifest is ever rewritten, so that value is frozen from here on),
+   * and every key the target declares is forgotten (its own manifest holds it
+   * now). Keys neither declares keep what they had, so a second hop through
+   * releases without the key keeps the first value.
+   *
+   * Best effort: an unreadable manifest leaves the map as it was and logs,
+   * because this record only improves a later upgrade and must not stop the
+   * activation; the upgrade then applies its existing rule for that key.
+   */
+  protected override async trackRetainedAppEnv(
+    deployment: EnhancedDeploymentDetail,
+    fromReleaseId: string | undefined,
+    toReleaseId: string,
+  ): Promise<void> {
+    try {
+      const keysOf = async (releaseId: string | undefined) =>
+        new Set(((await this.readReleaseManifest(deployment.id, releaseId))?.appEnv ?? []).map((e) => e.key));
+      const target = await keysOf(toReleaseId);
+      const leaving = fromReleaseId && fromReleaseId !== toReleaseId ? await keysOf(fromReleaseId) : new Set<string>();
+      const next: Record<string, string> = { ...(deployment.retainedAppEnv ?? {}) };
+      for (const key of leaving) if (!target.has(key)) next[key] = fromReleaseId as string;
+      for (const key of target) delete next[key];
+      if (Object.keys(next).length > 0) deployment.retainedAppEnv = next;
+      else delete deployment.retainedAppEnv;
+    } catch (error) {
+      this.logger.warn('Could not record the settings this release does not declare; keeping the earlier record', {
+        deploymentId: deployment.id,
+        fromReleaseId,
+        toReleaseId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /** Full config for the DeploymentDetail Configuration tab: the active release's
@@ -12175,8 +12266,8 @@ export class MockDeploymentService extends InMemoryDeploymentService {
   }
 
   /** Mock has no persisted release manifests; the upgrade flow carries no config in tests. */
-  async getActiveConfig(): Promise<{ appEnv: Record<string, string>; systemOverrides: Record<string, string> }> {
-    return { appEnv: {}, systemOverrides: {} };
+  async getActiveConfig(): Promise<ActiveConfig> {
+    return { appEnv: {}, systemOverrides: {}, retainedAppEnv: {} };
   }
 
   /** Mock has no persisted release manifests (see `getActiveConfig`); the

@@ -57,6 +57,10 @@ a new profile, that profile is turned on so the service keeps running.
 To update a single app, use `hola upgrade <deploymentId>`. To go back, use
 `hola rollback <deploymentId>`; add `--restore-data` to restore the app's pre-upgrade data
 snapshot ([OPERATIONS.md](OPERATIONS.md#pre-upgrade-snapshots-and-data-aware-rollback)).
+An upgrade keeps the settings you set. A setting the older release does not have is left out
+while you are on it after a rollback, and your value comes back on the next upgrade to a release
+that has the setting again (if that release still accepts it), instead of the new release's
+default. Restoring an app without carrying its settings forward starts from the defaults.
 
 ## Backup
 

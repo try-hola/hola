@@ -1902,7 +1902,9 @@ export type AppEnvVar = {
    * slice 06; Owner Decisions Pending 12). `value` stays the default a fresh install gets. It lets a
    * bundle add a setting whose new-install default would change what an existing install does, and
    * keep the existing behavior on upgrade, visibly. Must be a valid value of the key (checked by
-   * `validateParamSpec`); never on a secret. A key the running release declared keeps its own value.
+   * `validateParamSpec`); never on a secret. A key the running release declared keeps its own value,
+   * and a valid value remembered from an earlier release of the install (a rollback dropped the key,
+   * hola#770) comes before this one.
    */
   upgradeValue?: string;
   /**
@@ -3433,6 +3435,16 @@ export type EnhancedDeploymentDetail = DeploymentDetail & {
   legacyElevated?: LegacyElevatedGrants;
   // Append-only consent history (spec 012 FR-035).
   grantHistory?: GrantHistoryEntry[];
+  // App settings the ACTIVE release does not declare but an earlier one did
+  // (hola#770): key → id of the release whose manifest holds the key's last
+  // effective value. Recorded when a rollback or an upgrade activates a release
+  // that drops the key, cleared when a release that declares it becomes active,
+  // and read by the next upgrade, which gives the key that value back (if it
+  // still validates) instead of `upgradeValue` or the new default. A pointer,
+  // never the value: values, secrets included, stay in the `0600` release
+  // manifest, and nothing here is rendered into a release's env. Internal: not
+  // projected onto any API response. Absent when nothing is remembered.
+  retainedAppEnv?: Record<string, string>;
   // Release channel this deployment follows (#428): set from the finalized
   // manifest at create time, changed only via PATCH `{ channel }` (sticky
   // across promote/rollback). Optional in the type so pre-existing typed
