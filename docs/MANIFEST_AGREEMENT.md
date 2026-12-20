@@ -47,6 +47,17 @@ Probes are canonical values: the server trims surrounding whitespace, which the 
 not model, so padded values are not probed. A schema keyword the check cannot evaluate
 (`format`, `anyOf`, ...) is reported as `unsupported-schema`, never skipped.
 
+## `defaultEnv[].upgradeValue` (slice 06)
+
+A `defaultEnv` row may carry `upgradeValue`: the value an **upgrade** gives the key when the
+running release did not declare it (`mergeUpgradeAppEnv`); a fresh install still gets `value`, and a
+key the running release declared keeps its own value. It exists so a bundle can add a setting
+whose new-install default would change what an existing install does (the MCP pilot bundles'
+direct-route setting). The apps schema declares it as a string on `appEnvVar`; the server keeps it
+only when it is a valid value of its own key (enum option, pattern, length, required) and the row
+is not a secret, and drops it with a warning otherwise, so an upgrade can never assign a value
+finalize would refuse. `validateParamSpec` reports the same conditions for authoring tools.
+
 ## Where it runs
 
 | Where | Against | Fails on mismatch |

@@ -17,6 +17,11 @@ import { generateSecretValue } from '@hola/shared/param-validate';
  *
  *  1. **The deployment has a value** → it wins. The operator's configuration
  *     survives the upgrade; the new version's catalog default is only a default.
+ *  1b. **The new version introduces a key that declares `upgradeValue`** → that
+ *     value (spec 002 slice 06, Pending 12 (A)), instead of the fresh-install
+ *     default. A bundle uses it when a new setting's default would change what an
+ *     existing install does. It applies only when the running release did not
+ *     declare the key; a declared key (even empty) keeps its own value (case 1).
  *  2. **The new version introduces a key with a `generate` recipe and no value**
  *     → mint one (#458). This is the same thing install does — the wizard fills
  *     generated secrets before finalize — and without it an app that adds a
@@ -36,6 +41,9 @@ export function mergeUpgradeAppEnv(draftAppEnv: AppEnvVar[], carriedAppEnv: Reco
   return draftAppEnv.map((entry) => {
     if (Object.prototype.hasOwnProperty.call(carriedAppEnv, entry.key)) {
       return { ...entry, value: carriedAppEnv[entry.key] };
+    }
+    if (entry.upgradeValue !== undefined) {
+      return { ...entry, value: entry.upgradeValue };
     }
     if (entry.generate && !entry.value) {
       return { ...entry, value: generateSecretValue(entry.generate) };

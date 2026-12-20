@@ -313,6 +313,17 @@ export function validateParamSpec(spec: AppEnvVar): ValidationIssue[] {
     issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'generate' is only meaningful when isSecret is true`, at));
   }
 
+  if (spec.upgradeValue !== undefined) {
+    if (spec.isSecret) {
+      issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'upgradeValue' is not allowed on a secret`, at));
+    } else {
+      // The same checks the value would meet at finalize (enum membership, pattern, length, required).
+      for (const found of validateParamValue(spec, spec.upgradeValue)) {
+        issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'upgradeValue' is not a valid value of the key (${found.message})`, at));
+      }
+    }
+  }
+
   if (spec.type === 'boolean') {
     if (spec.trueValue !== undefined && spec.trueValue === spec.falseValue) {
       issues.push(issue('PARAM_INVALID_SPEC', 'error', `${spec.key}: 'trueValue' and 'falseValue' must differ`, at));

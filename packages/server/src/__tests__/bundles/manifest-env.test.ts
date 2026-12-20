@@ -158,4 +158,13 @@ describe('coerceManifestEnvVar', () => {
     expect(row.max).toBe(10);
     expect(warnings.some((w) => w.message.includes('Manifest env param spec has issues'))).toBe(true);
   });
+
+  test('upgradeValue (slice 06): kept when it is a valid value of its key; dropped when not a string or not valid', () => {
+    const { logger } = makeSpyLogger();
+    const base = { key: 'MODE', value: 'gateway-only', isSecret: false, type: 'enum', options: [{ value: 'gateway-only' }, { value: 'direct' }] };
+    expect(coerceManifestEnvVar({ ...base, upgradeValue: 'direct' }, logger, ctx).upgradeValue).toBe('direct');
+    expect(coerceManifestEnvVar({ ...base, upgradeValue: 'open' }, logger, ctx).upgradeValue).toBeUndefined();
+    expect(coerceManifestEnvVar({ ...base, upgradeValue: 3 }, logger, ctx).upgradeValue).toBeUndefined();
+    expect('upgradeValue' in coerceManifestEnvVar(base, logger, ctx)).toBe(false);
+  });
 });

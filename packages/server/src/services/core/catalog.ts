@@ -37,7 +37,7 @@ import { coerceManifestRestore } from './manifest-restore';
 import { coerceManifestPush } from './manifest-push';
 import { coerceManifestMcp } from './manifest-mcp';
 import { coerceManifestPlatformFields } from './manifest-platform-fields';
-import { validateParamSpec, PARAM_TYPES, GENERATE_KINDS } from '@hola/shared/param-validate';
+import { validateParamSpec, validateParamValue, PARAM_TYPES, GENERATE_KINDS } from '@hola/shared/param-validate';
 import { BundleError, BundleUnavailableError, ValidationError, assertValidChannelName } from '../../middleware/error-mapping';
 import { isValidChannelName, isEligibleOnChannel, newestEligibleVersion, STABLE_CHANNEL, checkPlatformCompat, compareVersions, isValidHolaVersion } from '@hola/shared';
 import { assertPlatformCompat, platformCompatFor, runningHolaVersion } from './platform-compat';
@@ -121,6 +121,21 @@ export function coerceManifestEnvVar(e: unknown, logger: Logger, ctx: { appId?: 
       const generate: ParamGenerate = { kind: grec.kind as ParamGenerate['kind'] };
       if (typeof grec.length === 'number') generate.length = grec.length;
       row.generate = generate;
+    }
+  }
+
+  // --- upgrade (slice 06) ---
+  // Kept only when it is a string that is a valid value of this very key; anything else is dropped, so an
+  // upgrade can never assign a value finalize would refuse (fail-open coercion, like every other field here).
+  if (typeof rec.upgradeValue === 'string' && !row.isSecret) {
+    const upgradeIssues = validateParamValue(row, rec.upgradeValue);
+    if (upgradeIssues.length === 0) {
+      row.upgradeValue = rec.upgradeValue;
+    } else {
+      logger.warn('Manifest env param upgradeValue is not a valid value of its key; ignoring it', {
+        appId: ctx.appId, version: ctx.version, key: row.key,
+        issues: upgradeIssues.map((i) => i.message),
+      });
     }
   }
 

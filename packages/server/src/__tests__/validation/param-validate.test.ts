@@ -325,6 +325,37 @@ describe('validateParamSpec', () => {
   });
 });
 
+describe('validateParamSpec — upgradeValue (slice 06, Pending 12 (A))', () => {
+  const mode = (over: Partial<AppEnvVar> = {}) =>
+    baseVar({ key: 'MODE', type: 'enum', options: [{ value: 'gateway-only' }, { value: 'direct' }], value: 'gateway-only', ...over });
+
+  test('a valid value of its key is accepted', () => {
+    expect(validateParamSpec(mode({ upgradeValue: 'direct' }))).toEqual([]);
+  });
+
+  test('an enum value outside the options is rejected', () => {
+    expect(codes(validateParamSpec(mode({ upgradeValue: 'open' })))).toContain('PARAM_INVALID_SPEC');
+  });
+
+  test('a value that fails the key\'s pattern is rejected', () => {
+    const spec = baseVar({ type: 'string', pattern: '^[a-z]+$', value: 'abc', upgradeValue: 'ABC' });
+    expect(codes(validateParamSpec(spec))).toContain('PARAM_INVALID_SPEC');
+  });
+
+  test('an empty upgradeValue on a required key is rejected', () => {
+    const spec = baseVar({ type: 'string', required: true, value: 'abc', upgradeValue: '' });
+    expect(codes(validateParamSpec(spec))).toContain('PARAM_INVALID_SPEC');
+  });
+
+  test('a secret may not carry an upgradeValue (a manifest never stores a secret)', () => {
+    expect(codes(validateParamSpec(baseVar({ isSecret: true, generate: { kind: 'hex' }, upgradeValue: 'x' })))).toContain('PARAM_INVALID_SPEC');
+  });
+
+  test('no upgradeValue: no new issue', () => {
+    expect(validateParamSpec(mode())).toEqual([]);
+  });
+});
+
 describe('generateSecretValue', () => {
   test('hex: length is 2x bytes and matches [0-9a-f]+', () => {
     const value = generateSecretValue({ kind: 'hex', length: 16 });

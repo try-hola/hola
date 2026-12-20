@@ -1880,6 +1880,15 @@ export type AppEnvVar = {
   // --- secret generation ---
   /** Generation recipe for the wand/CLI auto-fill. Only meaningful when `isSecret` is true. */
   generate?: ParamGenerate;
+  // --- upgrade ---
+  /**
+   * The value an UPGRADE gives this key when the running release did not declare it (spec 002,
+   * slice 06; Owner Decisions Pending 12). `value` stays the default a fresh install gets. It lets a
+   * bundle add a setting whose new-install default would change what an existing install does, and
+   * keep the existing behavior on upgrade, visibly. Must be a valid value of the key (checked by
+   * `validateParamSpec`); never on a secret. A key the running release declared keeps its own value.
+   */
+  upgradeValue?: string;
   /**
    * RESPONSE-ONLY marker (F03): this row's `value` was withheld, because the
    * reading principal does not hold `read:secrets`. `value` is `''` — which is
