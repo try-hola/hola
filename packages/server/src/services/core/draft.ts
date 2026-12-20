@@ -1,6 +1,6 @@
 /**
  * Draft Service - Phase 7
- * 
+ *
  * Manages draft creation, editing, validation, and finalization.
  * Drafts are mutable until finalized into immutable releases.
  */
@@ -39,18 +39,38 @@ import { createHash } from 'crypto';
 
 import { STABLE_CHANNEL, withoutRedactionMarker } from '@hola/shared';
 import { getLogger } from '../../lib/logger';
-import { NotFoundError, ConflictError, ValidationError, DraftValidationError, BundleUnavailableError, assertValidChannelName } from '../../middleware/error-mapping';
+import {
+  NotFoundError,
+  ConflictError,
+  ValidationError,
+  DraftValidationError,
+  BundleUnavailableError,
+  assertValidChannelName,
+} from '../../middleware/error-mapping';
 import { validateComposeDocument, BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
 import { assertPlatformCompat } from './platform-compat';
 import { mergeUpgradeAppEnv } from './upgrade-env';
 import { resolveSpecMcp } from './manifest-mcp';
-import { deriveEnvNotCarriedKeys, judgeRestoreChoice, judgeProviderRestoreChoice, parseCandidateId, type CandidateSource } from './restore-candidates';
+import {
+  deriveEnvNotCarriedKeys,
+  judgeRestoreChoice,
+  judgeProviderRestoreChoice,
+  parseCandidateId,
+  type CandidateSource,
+} from './restore-candidates';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
 import type { CatalogService } from './catalog';
 import type { RegistryCredentialService } from './registry-credentials';
 import type { RoutingService } from './routing';
 import type { DeploymentService } from './deployment';
+
+/**
+ * `draft.json` and the finalized `manifest.json` hold the draft's resolved settings, generated
+ * secrets included, and a compose override may carry literal values: written owner-only, like a
+ * release's `manifest.json` (#735).
+ */
+const DRAFT_SECRET_FILE_MODE = 0o600;
 
 /**
  * Shape of `drafts/<id>/finalized/manifest.json` produced by `finalizeDraft`.
@@ -204,15 +224,18 @@ export interface DraftService extends HealthCheckable {
   getDraft(draftId: string): Promise<GetDraftResponse>;
   updateDraft(draftId: string, patch: PatchDraftRequest): Promise<PatchDraftResponse>;
   deleteDraft(draftId: string): Promise<void>;
-  
+
   // File operations
-  uploadFile(draftId: string, file: { name: string; content: Buffer; kind: DraftFile['kind']; path?: string }): Promise<UploadDraftFileResponse>;
+  uploadFile(
+    draftId: string,
+    file: { name: string; content: Buffer; kind: DraftFile['kind']; path?: string },
+  ): Promise<UploadDraftFileResponse>;
   deleteFile(draftId: string, uploadId: string): Promise<DeleteDraftFileResponse>;
-  
+
   // Validation operations
   validateDraft(draftId: string): Promise<ValidateDraftResponse>;
   preflightCheck(draftId: string, intended?: PreflightDraftRequest): Promise<EnhancedPreflightResponse>;
-  
+
   // Finalization
   finalizeDraft(draftId: string): Promise<FinalizeDraftResponse>;
   /** Read the staged finalized artifacts for a finalized draft (for deployment creation). */
@@ -306,11 +329,7 @@ export function hardenAppEnv(storedEnv: AppEnvVar[], incomingEnv: AppEnvVar[]): 
  * explicit `removeKeys` entry still wins over it: withholding a value on read
  * must not make a secret undeletable.
  */
-export function mergeAppEnv(
-  storedEnv: AppEnvVar[],
-  upserts: AppEnvVar[],
-  removeKeys: string[] = [],
-): AppEnvVar[] {
+export function mergeAppEnv(storedEnv: AppEnvVar[], upserts: AppEnvVar[], removeKeys: string[] = []): AppEnvVar[] {
   const remove = new Set(removeKeys);
   const upsertByKey = new Map(upserts.map((e) => [e.key, e]));
   const storedKeys = new Set(storedEnv.map((e) => e.key));
@@ -351,7 +370,7 @@ export class RealDraftService implements DraftService {
     // wiring/tests that don't need prefill still work — when absent, seeded env
     // values keep the literal token (deploy-time resolution in
     // `deployment.ts`'s materializeCompose is the belt-and-braces fallback).
-    private routingService?: RoutingService
+    private routingService?: RoutingService,
   ) {}
 
   /**
@@ -414,7 +433,10 @@ export class RealDraftService implements DraftService {
       }
       return env;
     } catch (error) {
-      this.logger.warn('Unreadable restore environment record', { candidateId, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Unreadable restore environment record', {
+        candidateId,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return null;
     }
   }
@@ -469,28 +491,34 @@ export class RealDraftService implements DraftService {
     // of spec 007's eligibility/skew/acknowledgement rules (FR-046), because
     // both branches below end in the same `validateRestoreChoice`.
     const parsed = parseCandidateId(choice.candidateId);
-    const result = parsed.kind === 'deployment'
-      ? judgeRestoreChoice({
-          source: (await this.deploymentsService.getRestoreSource(parsed.deploymentId)) as CandidateSource | undefined,
-          appId,
-          // No deployment exists yet at draft-creation time — nothing to exclude.
-          excludeDeploymentId: '',
-          choice,
-          targetVersion,
-          meta: upgrade,
-          requiresEnv,
-          envNotCarriedKeys,
-        })
-      : judgeProviderRestoreChoice({
-          ...(await this.deploymentsService.getProviderRestoreSource(parsed.providerDeploymentId, parsed.captureId, appId)),
-          providerDeploymentId: parsed.providerDeploymentId,
-          queriedAppId: appId,
-          choice,
-          targetVersion,
-          meta: upgrade,
-          requiresEnv,
-          envNotCarriedKeys,
-        });
+    const result =
+      parsed.kind === 'deployment'
+        ? judgeRestoreChoice({
+            source: (await this.deploymentsService.getRestoreSource(parsed.deploymentId)) as
+              CandidateSource | undefined,
+            appId,
+            // No deployment exists yet at draft-creation time — nothing to exclude.
+            excludeDeploymentId: '',
+            choice,
+            targetVersion,
+            meta: upgrade,
+            requiresEnv,
+            envNotCarriedKeys,
+          })
+        : judgeProviderRestoreChoice({
+            ...(await this.deploymentsService.getProviderRestoreSource(
+              parsed.providerDeploymentId,
+              parsed.captureId,
+              appId,
+            )),
+            providerDeploymentId: parsed.providerDeploymentId,
+            queriedAppId: appId,
+            choice,
+            targetVersion,
+            meta: upgrade,
+            requiresEnv,
+            envNotCarriedKeys,
+          });
     if (!result.ok) {
       throw new ConflictError(result.message, { code: result.code, ...result.details });
     }
@@ -604,7 +632,8 @@ export class RealDraftService implements DraftService {
   private async persistRecord(record: DraftRecord): Promise<void> {
     await this.storageService.writeFile(
       `drafts/${record.draft.draftId}/draft.json`,
-      JSON.stringify(record, null, 2)
+      JSON.stringify(record, null, 2),
+      DRAFT_SECRET_FILE_MODE,
     );
   }
 
@@ -670,7 +699,14 @@ export class RealDraftService implements DraftService {
     // Validate up front (#428) so a malformed channel fails before any catalog
     // call, matching INVALID_CHANNEL's other raise site (the deployment PATCH).
     const requestedChannel = assertValidChannelName(request.channel);
-    this.logger.info('Creating draft', { draftId, appId: request.appId, version: request.version, source, channel: requestedChannel, credentialRef: request.credentialRef });
+    this.logger.info('Creating draft', {
+      draftId,
+      appId: request.appId,
+      version: request.version,
+      source,
+      channel: requestedChannel,
+      credentialRef: request.credentialRef,
+    });
 
     // A credential named on a catalog install is for the app's private RUNTIME
     // image (the bundle itself is authenticated by the source's own `auth`). It
@@ -964,7 +1000,9 @@ export class RealDraftService implements DraftService {
     await this.ensureLoaded();
     const record = this.requireRecord(draftId);
     // Only operator-editable fields survive a PATCH (spec 012, #648).
-    patch = operatorDraftPatch(patch, (dropped) => this.logger.warn('Ignoring read-only draft fields in PATCH', { draftId, dropped }));
+    patch = operatorDraftPatch(patch, (dropped) =>
+      this.logger.warn('Ignoring read-only draft fields in PATCH', { draftId, dropped }),
+    );
 
     // Avoid logging secret env values; log which fields changed instead.
     this.logger.info('Updating draft', { draftId, fields: Object.keys(patch) });
@@ -1020,13 +1058,16 @@ export class RealDraftService implements DraftService {
     try {
       await this.storageService.deleteDir(`drafts/${draftId}`, true);
     } catch (error) {
-      this.logger.warn('Failed to delete draft storage', { draftId, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Failed to delete draft storage', {
+        draftId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
   async uploadFile(
     draftId: string,
-    file: { name: string; content: Buffer; kind: DraftFile['kind']; path?: string }
+    file: { name: string; content: Buffer; kind: DraftFile['kind']; path?: string },
   ): Promise<UploadDraftFileResponse> {
     await this.ensureLoaded();
     const record = this.requireRecord(draftId);
@@ -1037,7 +1078,13 @@ export class RealDraftService implements DraftService {
     }
 
     const uploadId = crypto.randomUUID();
-    this.logger.info('Uploading file to draft', { draftId, uploadId, fileName: file.name, kind: file.kind, size: file.content.length });
+    this.logger.info('Uploading file to draft', {
+      draftId,
+      uploadId,
+      fileName: file.name,
+      kind: file.kind,
+      size: file.content.length,
+    });
 
     // Persist blob first so durable state never references a missing file.
     await this.storageService.writeFile(this.blobPath(draftId, uploadId, file.name), file.content);
@@ -1074,7 +1121,7 @@ export class RealDraftService implements DraftService {
     await this.ensureLoaded();
     const record = this.requireRecord(draftId);
 
-    const file = record.draft.files.find(f => f.uploadId === uploadId);
+    const file = record.draft.files.find((f) => f.uploadId === uploadId);
     if (!file) {
       throw new Error(`File not found: ${uploadId}`);
     }
@@ -1082,7 +1129,7 @@ export class RealDraftService implements DraftService {
     this.logger.info('Deleting file from draft', { draftId, uploadId, fileName: file.name });
 
     // Remove metadata + cached content
-    record.draft.files = record.draft.files.filter(f => f.uploadId !== uploadId);
+    record.draft.files = record.draft.files.filter((f) => f.uploadId !== uploadId);
     delete record.fileChecksums[uploadId];
     delete record.filePaths[uploadId];
     record.updatedAt = new Date().toISOString();
@@ -1093,7 +1140,11 @@ export class RealDraftService implements DraftService {
     try {
       await this.storageService.deleteFile(this.blobPath(draftId, uploadId, file.name));
     } catch (error) {
-      this.logger.warn('Failed to delete file from storage', { draftId, uploadId, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Failed to delete file from storage', {
+        draftId,
+        uploadId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
 
     return { ok: true };
@@ -1118,7 +1169,13 @@ export class RealDraftService implements DraftService {
       this.logger.error('Draft validation failed', error as Error, { draftId });
       return {
         ok: false,
-        errors: [{ code: 'VALIDATION_FAILED', severity: 'error', message: error instanceof Error ? error.message : 'Validation failed' }],
+        errors: [
+          {
+            code: 'VALIDATION_FAILED',
+            severity: 'error',
+            message: error instanceof Error ? error.message : 'Validation failed',
+          },
+        ],
         warnings: [],
       };
     }
@@ -1136,9 +1193,16 @@ export class RealDraftService implements DraftService {
       // the single-instance verdict create would reach. Without one, today's
       // behaviour (the default name, no instance check).
       const draft = record.draft;
-      const instance: InstanceCheckVerdict | undefined = intended && this.deploymentsService
-        ? await this.deploymentsService.checkInstance(draft.appId, draft.multiInstance, intended.allowMultiple, draft.channel ?? STABLE_CHANNEL, draft.channelPublished)
-        : undefined;
+      const instance: InstanceCheckVerdict | undefined =
+        intended && this.deploymentsService
+          ? await this.deploymentsService.checkInstance(
+              draft.appId,
+              draft.multiInstance,
+              intended.allowMultiple,
+              draft.channel ?? STABLE_CHANNEL,
+              draft.channelPublished,
+            )
+          : undefined;
       return await this.validationService.preflightCheck(
         draft,
         await this.buildFilesMap(draftId),
@@ -1148,12 +1212,14 @@ export class RealDraftService implements DraftService {
       this.logger.error('Preflight check failed', error as Error, { draftId });
       return {
         ok: false,
-        checks: [{
-          name: 'preflight',
-          type: 'docker',
-          status: 'fail',
-          detail: error instanceof Error ? error.message : 'Preflight check failed',
-        }],
+        checks: [
+          {
+            name: 'preflight',
+            type: 'docker',
+            status: 'fail',
+            detail: error instanceof Error ? error.message : 'Preflight check failed',
+          },
+        ],
       };
     }
   }
@@ -1173,7 +1239,7 @@ export class RealDraftService implements DraftService {
         // key(s) instead of a generic 500. `mapErrorToResponse` picks this up
         // automatically via its `'status' in error && 'code' in error` branch.
         throw new DraftValidationError(
-          `Draft validation failed: ${validation.errors.map(e => e.message).join(', ')}`,
+          `Draft validation failed: ${validation.errors.map((e) => e.message).join(', ')}`,
           validation.errors,
         );
       }
@@ -1187,7 +1253,7 @@ export class RealDraftService implements DraftService {
       // Deterministic spec: sorted files, no timestamps. This is the checksum input,
       // so repeated finalization of unchanged input yields an identical checksum.
       const specFiles = draft.files
-        .map(f => ({
+        .map((f) => ({
           uploadId: f.uploadId,
           name: f.name,
           kind: f.kind,
@@ -1237,17 +1303,15 @@ export class RealDraftService implements DraftService {
       if (canonicalSpec.composeOverride) {
         await this.storageService.writeFile(
           `${finalizedDir}/compose-override.yml`,
-          canonicalSpec.composeOverride
+          canonicalSpec.composeOverride,
+          DRAFT_SECRET_FILE_MODE,
         );
       }
 
       for (const file of draft.files) {
         const content = filesMap.get(file.uploadId)?.content;
         if (content) {
-          await this.storageService.writeFile(
-            `${finalizedDir}/files/${file.uploadId}-${file.name}`,
-            content
-          );
+          await this.storageService.writeFile(`${finalizedDir}/files/${file.uploadId}-${file.name}`, content);
         }
       }
 
@@ -1265,10 +1329,23 @@ export class RealDraftService implements DraftService {
       // `restoreFrom` (spec 007) is the same kind of fact again: it names WHERE
       // the deployable spec's data comes from, not the spec itself, so two
       // finalizes differing only in the restore choice produce the same checksum.
-      const manifest = { ...canonicalSpec, icon: draft.icon, displayName: draft.displayName, source: draft.source, credentialRef: draft.credentialRef, channel: draft.channel, channelPublished: draft.channelPublished, restoreFrom: draft.restoreFrom, bundleSignature: draft.bundleSignature, checksum, finalizedAt };
+      const manifest = {
+        ...canonicalSpec,
+        icon: draft.icon,
+        displayName: draft.displayName,
+        source: draft.source,
+        credentialRef: draft.credentialRef,
+        channel: draft.channel,
+        channelPublished: draft.channelPublished,
+        restoreFrom: draft.restoreFrom,
+        bundleSignature: draft.bundleSignature,
+        checksum,
+        finalizedAt,
+      };
       await this.storageService.writeFile(
         `${finalizedDir}/manifest.json`,
-        JSON.stringify(manifest, null, 2)
+        JSON.stringify(manifest, null, 2),
+        DRAFT_SECRET_FILE_MODE,
       );
 
       // Record finalized status durably.
@@ -1315,7 +1392,35 @@ export class RealDraftService implements DraftService {
     };
   }
 
-  async getDraftDefaults(appId: string, version?: string, source?: string, channel?: string): Promise<{ env: AppEnvVar[]; defaults: DraftDefaults; composeOverride: string; auth?: AppAuthConfig; consumes?: string[]; provides?: string[]; accepts?: string[]; multiInstance?: boolean; minHolaVersion?: string; largeUploads?: boolean; security?: AppSecurityConfig; ingressService?: string; upgrade?: AppUpgradeMeta; backup?: AppBackupDeclaration; restore?: AppRestoreDeclaration[]; push?: AppPushTarget[]; mcp?: AppMcpEndpoint[]; profiles?: AppProfileConfig[]; resolvedVersion?: string; resolvedChannel?: string; channels?: string[]; bundleSignature?: BundleSignatureRecord }> {
+  async getDraftDefaults(
+    appId: string,
+    version?: string,
+    source?: string,
+    channel?: string,
+  ): Promise<{
+    env: AppEnvVar[];
+    defaults: DraftDefaults;
+    composeOverride: string;
+    auth?: AppAuthConfig;
+    consumes?: string[];
+    provides?: string[];
+    accepts?: string[];
+    multiInstance?: boolean;
+    minHolaVersion?: string;
+    largeUploads?: boolean;
+    security?: AppSecurityConfig;
+    ingressService?: string;
+    upgrade?: AppUpgradeMeta;
+    backup?: AppBackupDeclaration;
+    restore?: AppRestoreDeclaration[];
+    push?: AppPushTarget[];
+    mcp?: AppMcpEndpoint[];
+    profiles?: AppProfileConfig[];
+    resolvedVersion?: string;
+    resolvedChannel?: string;
+    channels?: string[];
+    bundleSignature?: BundleSignatureRecord;
+  }> {
     try {
       const versionDetail = await this.catalogService.getVersionDetail(appId, version || 'latest', source, channel);
       return {
@@ -1373,17 +1478,25 @@ export class RealDraftService implements DraftService {
       // release for a version that does not exist and activated it. Only a
       // listed version with no bundle reference (NO_OCI_REF) is the soft case.
       if (!(error instanceof BundleUnavailableError) || error.code !== 'NO_OCI_REF') {
-        this.logger.error('Failed to resolve app defaults from the catalog', error as Error, { appId, version, source, channel });
+        this.logger.error('Failed to resolve app defaults from the catalog', error as Error, {
+          appId,
+          version,
+          source,
+          channel,
+        });
         throw error;
       }
 
-      this.logger.info('No catalog bundle for this app; seeding generic defaults', { appId, version, source, reason: error.code });
+      this.logger.info('No catalog bundle for this app; seeding generic defaults', {
+        appId,
+        version,
+        source,
+        reason: error.code,
+      });
 
       // Fallback defaults (no bundle compose available — the user supplies one)
       return {
-        env: [
-          { key: 'APP_PORT', value: '8080', isSecret: false, description: 'Application port' },
-        ],
+        env: [{ key: 'APP_PORT', value: '8080', isSecret: false, description: 'Application port' }],
         defaults: {
           ports: [{ host: 8080, container: 80, protocol: 'tcp' }],
           volumes: [{ hostPath: './data', containerPath: '/data', readOnly: false }],
@@ -1421,7 +1534,7 @@ export class MockDraftService implements DraftService {
       icon: '📦',
       displayName: 'Mock App',
       systemOverrides: {},
-      appEnv: [ { key: 'APP_PORT', value: '8080', isSecret: false, description: 'Application port' } ],
+      appEnv: [{ key: 'APP_PORT', value: '8080', isSecret: false, description: 'Application port' }],
       ports: [{ host: 8080, container: 80, protocol: 'tcp' }],
       composeOverride: '',
       files: [],
@@ -1444,7 +1557,7 @@ export class MockDraftService implements DraftService {
     if (!draft) {
       throw new Error(`Draft not found: ${draftId}`);
     }
-    const files = Array.from(this.draftFiles.get(draftId)?.values() || []).map(f => ({
+    const files = Array.from(this.draftFiles.get(draftId)?.values() || []).map((f) => ({
       uploadId: f.uploadId,
       name: f.name,
       size: f.size,
@@ -1460,7 +1573,7 @@ export class MockDraftService implements DraftService {
     if (!existing) throw new Error(`Draft not found: ${draftId}`);
     const updated: Draft = { ...existing, ...patch } as Draft;
     this.drafts.set(draftId, updated);
-    const files = Array.from(this.draftFiles.get(draftId)?.values() || []).map(f => ({
+    const files = Array.from(this.draftFiles.get(draftId)?.values() || []).map((f) => ({
       uploadId: f.uploadId,
       name: f.name,
       size: f.size,
@@ -1476,14 +1589,17 @@ export class MockDraftService implements DraftService {
   }
 
   async uploadFile(
-    draftId: string, 
-    file: { name: string; content: Buffer; kind: DraftFile['kind']; path?: string }
+    draftId: string,
+    file: { name: string; content: Buffer; kind: DraftFile['kind']; path?: string },
   ): Promise<UploadDraftFileResponse> {
     this.logger.info('Mock: Uploading file', { draftId, fileName: file.name, kind: file.kind });
     const draft = this.drafts.get(draftId);
     if (!draft) throw new Error(`Draft not found: ${draftId}`);
     let files = this.draftFiles.get(draftId);
-    if (!files) { files = new Map(); this.draftFiles.set(draftId, files); }
+    if (!files) {
+      files = new Map();
+      this.draftFiles.set(draftId, files);
+    }
     const uploadId = crypto.randomUUID();
     files.set(uploadId, { uploadId, name: file.name, size: file.content.length, kind: file.kind, path: file.path });
     return { uploadId, name: file.name, size: file.content.length, kind: file.kind };
@@ -1501,7 +1617,12 @@ export class MockDraftService implements DraftService {
       ok: true,
       errors: [],
       warnings: [
-        { code: 'IMAGE_MISSING_TAG', severity: 'warning', field: 'ports', message: 'Port 8080 may conflict with other services' },
+        {
+          code: 'IMAGE_MISSING_TAG',
+          severity: 'warning',
+          field: 'ports',
+          message: 'Port 8080 may conflict with other services',
+        },
       ],
     };
   }
@@ -1524,7 +1645,10 @@ export class MockDraftService implements DraftService {
     this.logger.info('Mock: Finalizing draft', { draftId });
     const draft = this.drafts.get(draftId);
     if (!draft) throw new Error(`Draft not found: ${draftId}`);
-    return { spec: { draftId: draft.draftId, appId: draft.appId, finalizedAt: new Date().toISOString() }, checksum: crypto.randomUUID() };
+    return {
+      spec: { draftId: draft.draftId, appId: draft.appId, finalizedAt: new Date().toISOString() },
+      checksum: crypto.randomUUID(),
+    };
   }
 
   async getFinalizedArtifacts(draftId: string): Promise<FinalizedArtifacts> {
@@ -1557,9 +1681,7 @@ export class MockDraftService implements DraftService {
     this.logger.info('Mock: Getting draft defaults', { appId, version });
 
     return {
-      env: [
-        { key: 'APP_PORT', value: '8080', isSecret: false, description: 'Application port' },
-      ],
+      env: [{ key: 'APP_PORT', value: '8080', isSecret: false, description: 'Application port' }],
       defaults: {
         ports: [{ host: 8080, container: 80, protocol: 'tcp' }],
         volumes: [{ hostPath: './data', containerPath: '/data', readOnly: false }],
@@ -1577,7 +1699,12 @@ export class MockDraftService implements DraftService {
  * grant itself a privilege, or hide one from the consent step. An allowlist, so
  * a field added to the draft later is read-only until someone decides it isn't.
  */
-export const OPERATOR_EDITABLE_DRAFT_KEYS = ['systemOverrides', 'appEnv', 'ports', 'composeOverride'] as const satisfies ReadonlyArray<keyof PatchDraftRequest>;
+export const OPERATOR_EDITABLE_DRAFT_KEYS = [
+  'systemOverrides',
+  'appEnv',
+  'ports',
+  'composeOverride',
+] as const satisfies ReadonlyArray<keyof PatchDraftRequest>;
 
 /** `patch` reduced to the operator-editable keys; `onDropped` hears what was removed. */
 export function operatorDraftPatch(patch: PatchDraftRequest, onDropped?: (keys: string[]) => void): PatchDraftRequest {
