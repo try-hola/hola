@@ -905,8 +905,8 @@ plan.md § Slice 06 (a platform change in `render.ts`), not decided here.
 
 | Item | Why |
 |---|---|
-| The pilot bundles through a real Hola (install, consent, profile, gateway, adapter) | The bundles are not written yet (implementation tasks T7xx); the gateway rows above are a hand-written config of Hola's target shape, not Hola's renderer |
-| Hindsight's nginx closing `/mcp` by setting | Design only (D06-6); measured in the implementation (T7xx) |
+| The pilot bundles through a real Hola (install, consent, profile, gateway, adapter) | The bundles are not written yet (implementation tasks T713–T721, T731–T740); the gateway rows above are a hand-written config of Hola's target shape, not Hola's renderer |
+| Hindsight's nginx closing `/mcp` by setting | Design only (D06-6); measured in the implementation (T719, T737) |
 | Upgrade from the published bundles on a real Hola | Needs the bundles and OPEN-2 |
-| Backup and restore of either app through Hola | Implementation (T7xx) on a host with the bundles |
+| Backup and restore of either app through Hola | Implementation (T743) on a host with the bundles |
 | Real MCP clients, arm64, a public host | Slice 07 |
