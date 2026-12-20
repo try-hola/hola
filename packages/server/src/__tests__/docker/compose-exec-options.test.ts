@@ -80,6 +80,29 @@ describe('RealDockerService.composeExec (spec 010)', () => {
     expect(logged.join('\n')).toContain('Compose exec failed');
   });
 
+  test('a failed exec never logs or returns its argv (#701)', async () => {
+    // A post-deploy setup command carries the substituted OIDC client secret in
+    // argv; execFile's error message repeats the whole command line.
+    const project = setup(`echo "app not ready" >&2\nexit 2`);
+    const svc = new RealDockerService();
+    const r = await svc.composeExec(project, 'proj', 'svc', ['gitea', 'admin', 'auth', 'add-oauth', '--secret', SECRET]);
+    expect(r.success).toBe(false);
+    expect(r.output).not.toContain(SECRET);
+    expect(r.output).toContain('app not ready');
+    expect(r.output).toContain('exit status 2');
+    expect(logged.join('\n')).not.toContain(SECRET);
+    expect(logged.join('\n')).toContain('app not ready');
+  });
+
+  test('a timed-out exec reports the timeout without its argv (#701)', async () => {
+    const project = setup(`sleep 5`);
+    const r = await new RealDockerService().composeExec(project, 'proj', 'svc', ['x', SECRET], { timeoutMs: 300 });
+    expect(r.success).toBe(false);
+    expect(r.output).not.toContain(SECRET);
+    expect(r.output).toContain('SIGTERM');
+    expect(logged.join('\n')).not.toContain(SECRET);
+  });
+
   test('without quiet, output is logged as before', async () => {
     const project = setup(`echo visible-output`);
     const svc = new RealDockerService();

@@ -110,6 +110,18 @@ export interface DockerLogs {
   nextSince?: string;
 }
 
+/**
+ * How a `docker compose exec` child failed, without its argv: the exec'd
+ * command may carry provisioned secrets, and execFile's error message repeats
+ * the full command line.
+ */
+function composeExecFailureSummary(e: { code?: unknown; signal?: unknown }): string {
+  if (typeof e.code === 'number') return `compose exec failed: exit status ${e.code}`;
+  if (typeof e.signal === 'string' && e.signal) return `compose exec failed: terminated by ${e.signal}`;
+  if (typeof e.code === 'string' && e.code) return `compose exec failed: ${e.code}`;
+  return 'compose exec failed';
+}
+
 /** Options for `composeExec`. */
 export interface ComposeExecOptions {
   user?: string;
@@ -871,9 +883,11 @@ export class RealDockerService implements DockerService, HealthCheckable {
       else this.logger.info('Compose exec succeeded', { projectName, service, output: output.substring(0, 1000) });
       return { success: true, output };
     } catch (error) {
-      // execFile rejects on non-zero exit; surface stdout+stderr+message for the caller.
-      const e = error as { stdout?: string; stderr?: string; message?: string; code?: unknown };
-      const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
+      // execFile rejects on non-zero exit; surface stdout+stderr and the exit
+      // status for the caller. Not `e.message`: it repeats the whole command line,
+      // and a post-deploy setup command's argv carries the OIDC client secret (#701).
+      const e = error as { stdout?: string; stderr?: string; code?: unknown; signal?: unknown };
+      const output = [e.stdout, e.stderr, composeExecFailureSummary(e)].filter(Boolean).join('\n');
       if (quiet) this.logger.warn('Compose exec failed', { projectName, service, quiet: true, exitStatus: e.code });
       else this.logger.warn('Compose exec failed', { projectName, service, output: output.substring(0, 1000) });
       return { success: false, output };
