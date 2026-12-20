@@ -191,7 +191,6 @@ function isPublicEndpoint(path: string, method: string): boolean {
     { path: '/metrics', method: 'GET' },
     { path: '/api/system/health', method: 'GET' },
     { path: '/api/system/status', method: 'GET' },
-    { path: '/api/echo', method: 'POST' }, // For testing
     // Auth bootstrap: the SPA reads its login config and logs in before it has a
     // credential, so these must be reachable without one.
     { path: '/api/auth/config', method: 'GET' },

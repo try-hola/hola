@@ -141,23 +141,6 @@ describe('Health and Infrastructure', () => {
       expect(data.error).toHaveProperty('code', 'NOT_FOUND');
       expect(data.error).toHaveProperty('message');
     });
-
-    it('should handle malformed JSON gracefully', async () => {
-      const response = await fetch(`${BASE_URL}/api/echo`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-        },
-        body: 'invalid-json',
-      });
-      
-      expect(response.status).toBe(400);
-      expect(response.headers.get('x-request-id')).toBeTruthy();
-      
-      const data = await response.json();
-      expect(data).toHaveProperty('error');
-      expect(data.error).toHaveProperty('code', 'BAD_JSON');
-    });
   });
 
   describe('Phase 0 Specific Endpoints', () => {
@@ -192,26 +175,6 @@ describe('Health and Infrastructure', () => {
       expect(Array.isArray(data.services)).toBe(true);
     });
 
-    it('should echo requests with metadata', async () => {
-      const testData = { message: 'test', timestamp: Date.now() };
-      
-      const response = await fetch(`${BASE_URL}/api/echo`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(testData),
-      });
-      
-      expect(response.status).toBe(200);
-      expect(response.headers.get('x-request-id')).toBeTruthy();
-      
-      const data = await response.json();
-      expect(data).toHaveProperty('received', testData);
-      expect(data).toHaveProperty('timestamp');
-      expect(data).toHaveProperty('requestId');
-      expect(data.requestId).toBe(response.headers.get('x-request-id'));
-    });
   });
 
   describe('Observability', () => {

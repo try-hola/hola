@@ -549,22 +549,6 @@ export async function route(url: URL, req: Request): Promise<Response> {
     return json(payload);
   }
 
-  // Echo (dev)
-  if (pathname === API.echo && req.method === 'POST') {
-    try {
-      const body = await req.json();
-      // Phase 0: Use request context to access the request ID
-      const context = getRequestContext(req);
-      return json({ 
-        received: body,
-        timestamp: new Date().toISOString(),
-        requestId: context?.requestId || req.headers.get('x-request-id'),
-      });
-    } catch {
-      return json({ error: { code: 'BAD_JSON', message: 'Invalid JSON' } }, { status: 400 });
-    }
-  }
-
   // Identity
   if (pathname === API.me && req.method === 'GET') {
     const me = getIdentity(req);

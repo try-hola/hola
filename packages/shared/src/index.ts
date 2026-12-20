@@ -13,7 +13,6 @@ export const API = {
   base: '/api',
   health: '/api/health',
   hello: '/api/hello',
-  echo: '/api/echo',
 
   me: '/api/me',
   summary: '/api/summary',

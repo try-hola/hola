@@ -82,6 +82,24 @@ describe('credential boundaries', () => {
     });
   });
 
+  describe('POST /api/echo (#697)', () => {
+    // It was a public, unauthenticated "for testing" route that reflected its
+    // body on every production host. It is gone, and so is its exemption.
+    const echo = () =>
+      new Request(`${TEST_BASE_URL}/api/echo`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"a":1}' });
+
+    test('an unauthenticated request is refused when auth is on', async () => {
+      featureFlags.useAuth = true;
+      const res = await createAuthMiddleware()(echo(), async () => new Response('ok'));
+      expect(res.status).toBe(401);
+    });
+
+    test('no route answers it', async () => {
+      const res = await route(new URL(`${TEST_BASE_URL}/api/echo`), withPrincipal(echo(), ADMIN));
+      expect(res.status).toBe(404);
+    });
+  });
+
   describe('login', () => {
     // The production chain: client → Traefik (appends the client) → hola-web
     // (appends Traefik) → server, whose TCP peer is hola-web (hola#666).
@@ -330,7 +348,7 @@ describe('non-admin authorization sweep', () => {
       { method: 'POST', path: '/api/deployments/x1/promote' },
     ];
   }
-  const PUBLIC = new Set(['POST /api/auth/login', 'POST /api/auth/logout', 'POST /api/echo']);
+  const PUBLIC = new Set(['POST /api/auth/login', 'POST /api/auth/logout']);
   const ADMIN_READS = new Set([
     'GET /api/auth/sessions',
     // MCP control plane (spec 002, slice 05): everything but status and targets is administrator-only.
