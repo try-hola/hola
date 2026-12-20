@@ -1092,6 +1092,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const services = getServices();
       // Refresh a stale catalog once before reporting a missing app/version (#614).
       const payload = await createDraftFresh(services, body as CreateDraftRequest);
+      // F03 (#671): the same response policy as the draft read — a new draft's
+      // rows already hold the secrets the server generated.
+      if (!canReadSecrets(req)) {
+        payload.appEnv = redactSecretEnvValues(payload.appEnv ?? []);
+        payload.systemEnv = redactSecretEnvValues(payload.systemEnv ?? []);
+      }
       
       logger.info('Draft created successfully', { 
         requestId: context?.requestId, 
@@ -1155,7 +1161,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
         requestId: context?.requestId, 
         draftId 
       });
-      return json({ ...payload, draft: withServedBundleSignature(payload.draft) });
+      // F03 (#671): the echoed draft carries the same rows the draft read withholds.
+      const draft = canReadSecrets(req) ? payload.draft : { ...payload.draft, appEnv: redactSecretEnvValues(payload.draft.appEnv ?? []) };
+      return json({ ...payload, draft: withServedBundleSignature(draft) });
     } catch (error) {
       const draftId = draftMatch[1];
       const status = (error as ServiceError)?.code === 'NOT_FOUND' ? 404 : 500;
@@ -1413,7 +1421,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
         checksum: payload.checksum
       });
       // The manifest on disk keeps the fingerprint; the echo does not (hola#665).
-      const spec = payload.spec as { bundleSignature?: BundleSignatureRecord } | null;
+      // F03 (#671): the echoed spec carries the draft's env rows.
+      let spec = payload.spec as { bundleSignature?: BundleSignatureRecord; appEnv?: AppEnvVar[] } | null;
+      if (spec && typeof spec === 'object' && Array.isArray(spec.appEnv) && !canReadSecrets(req)) {
+        spec = { ...spec, appEnv: redactSecretEnvValues(spec.appEnv) };
+      }
       return json(spec && typeof spec === 'object' ? { ...payload, spec: withServedBundleSignature(spec) } : payload);
     } catch (error) {
       // A platform-floor refusal (spec 015, FR-003) is a 400 whose

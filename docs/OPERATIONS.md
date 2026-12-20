@@ -140,8 +140,8 @@ only an admin (`*`) holds. So a read-only user sees *which* variables an app is
 configured with — key, label, type, and that the variable is a secret — while
 each secret's value comes back empty and flagged as hidden. The dashboard
 renders those as `•••••••• hidden` with no reveal control, and `hola config`
-shows `***`. The same policy covers draft reads and the host-wide `systemEnv` in
-Settings.
+shows `***`. The same policy covers drafts (reads, and the responses to
+creating, editing and finalizing one) and the host-wide `systemEnv` in Settings.
 
 An admin's own reads are unchanged, and nothing about editing changes: a form
 saved with a hidden value still in place keeps the stored secret rather than

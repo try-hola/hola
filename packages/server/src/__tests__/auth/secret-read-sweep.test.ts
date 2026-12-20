@@ -342,6 +342,60 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
     expect(principalHasCapability(READONLY, CAPABILITIES.READ_SECRETS)).toBe(false);
   }, 30_000);
 
+  /**
+   * The draft MUTATION responses echo the same env rows the draft read
+   * withholds (#671): a principal that may write deployments but not read
+   * secrets gets them redacted too. No issued role is shaped like that today,
+   * so it is built by hand; the administrator is the positive control.
+   */
+  async function mutationBodies(as: Principal): Promise<Record<string, string>> {
+    principal = as;
+    const s = getServices();
+    featureFlags.useAuth = true;
+    stub(s.auth, 'authenticate', async () => ({ success: true, principal }));
+    stub(s.auth, 'hasCapability', (p: Principal, c: Parameters<typeof principalHasCapability>[1]) => principalHasCapability(p, c));
+    const draftRows = [secretRow('ADMIN_PASSWORD', M.draftEnv), plainRow('TZ', 'UTC')];
+    stub(s.drafts, 'createDraft', async () => ({
+      draftId: ID,
+      app: { id: 'nextcloud', name: 'Nextcloud', icon: '' },
+      systemEnv: [secretRow('SMTP_PASSWORD', M.systemEnv)],
+      appEnv: draftRows,
+      defaults: { ports: [], volumes: [] },
+    }));
+    stub(s.drafts, 'updateDraft', async () => ({ ok: true, draft: { draftId: ID, appId: 'nextcloud', appEnv: draftRows } }));
+    stub(s.drafts, 'finalizeDraft', async () => ({ spec: { draftId: ID, appId: 'nextcloud', appEnv: draftRows }, checksum: 'c' }));
+    const send = async (method: string, path: string, body: unknown) => {
+      const res = await handleRequest(
+        new Request(`${TEST_BASE_URL}${path}`, {
+          method,
+          headers: { authorization: 'Bearer sweep', 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      );
+      expect([path, method, res.status]).toEqual([path, method, 200]);
+      return res.text();
+    };
+    return {
+      'POST /api/drafts': await send('POST', API.drafts.create, { appId: 'nextcloud' }),
+      'PATCH /api/drafts/:id': await send('PATCH', `/api/drafts/${ID}`, { appEnv: [] }),
+      'POST /api/drafts/:id/finalize': await send('POST', `/api/drafts/${ID}/finalize`, {}),
+    };
+  }
+
+  test('draft mutation responses withhold secrets from a writer without read:secrets (#671)', async () => {
+    const writer: Principal = { ...READONLY, id: 'writer', capabilities: [...READONLY_CAPABILITIES, CAPABILITIES.WRITE_DEPLOYMENTS] };
+    expect(principalHasCapability(writer, CAPABILITIES.READ_SECRETS)).toBe(false);
+    const bodies = await mutationBodies(writer);
+    const leaks = Object.entries(bodies).filter(([, b]) => b.includes(M.draftEnv) || b.includes(M.systemEnv)).map(([r]) => r);
+    expect(leaks).toEqual([]);
+    for (const [route, body] of Object.entries(bodies)) expect([route, body.includes('"valueRedacted":true')]).toEqual([route, true]);
+  });
+
+  test('positive control: draft mutation responses return secrets to the administrator', async () => {
+    const bodies = await mutationBodies(ADMIN);
+    for (const [route, body] of Object.entries(bodies)) expect([route, body.includes(M.draftEnv)]).toEqual([route, true]);
+  });
+
   test('positive control: the administrator reads every app secret somewhere, and never a platform credential', async () => {
     await seed();
     const hits = await sweep(ADMIN);

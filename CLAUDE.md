@@ -225,7 +225,8 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   VALUES, enforced where the response is shaped rather than as a route
   capability, so the configuration view stays readable while the credentials do
   not. Three surfaces go through it — `GET /api/deployments/:id/config`,
-  `GET /api/drafts/:id`, `GET /api/settings`'s `systemEnv` — via
+  the draft (`GET /api/drafts/:id` and the create, PATCH and finalize
+  responses, #671), `GET /api/settings`'s `systemEnv` — via
   `canReadSecrets(req)` + `redactSecretEnvValues`, which blanks the value and
   sets `valueRedacted: true` (a genuinely empty secret is otherwise
   indistinguishable). The check is `principalHasCapability`, decided from the
