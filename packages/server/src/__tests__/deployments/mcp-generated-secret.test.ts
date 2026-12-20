@@ -16,7 +16,8 @@ afterEach(async () => {
 });
 
 /** What the install wizard does (InstallWizard.tsx) and `hola install` does for a non-interactive install. */
-const fillGenerated = (env: AppEnvVar[]): AppEnvVar[] => env.map((e) => (e.generate && !e.value ? { ...e, value: generateSecretValue(e.generate) } : e));
+const fillGenerated = (env: AppEnvVar[]): AppEnvVar[] =>
+  env.map((e) => (e.generate && !e.value ? { ...e, value: generateSecretValue(e.generate) } : e));
 
 describe('generated secret named by an mcp endpoint', () => {
   test('the bundle ships the secret empty: nothing is minted by the catalog', async () => {
@@ -51,7 +52,9 @@ describe('generated secret named by an mcp endpoint', () => {
     await sys.drafts.updateDraft(draftId, { composeOverride: MCP_APPS['mcp-generated']!.compose });
     await sys.drafts.finalizeDraft(draftId);
     const created = await sys.deployments.createFromDraft({ draftId, name: 'mcp-generated' });
-    const state = (await sys.deployments.getDeployment(created.deploymentId)).contracts?.mcp?.participation.find((p) => p.endpointId === 'notes');
+    const state = (await sys.deployments.getDeployment(created.deploymentId)).contracts?.mcp?.participation.find(
+      (p) => p.endpointId === 'notes',
+    );
     expect(state).toEqual({ endpointId: 'notes', state: 'invalid', reason: 'secret-empty' });
   });
 

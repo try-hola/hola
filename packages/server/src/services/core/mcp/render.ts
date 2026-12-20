@@ -96,7 +96,9 @@ export const MCP_IDLE_TIMEOUT_RANGE = { min: 10, max: 3600 } as const;
 
 function refuse(what: string, value: unknown): never {
   // The value is never echoed: a refused input may be anything.
-  throw new Error(`mcp render: ${what} is not valid (value of type ${typeof value}, length ${typeof value === 'string' ? value.length : 'n/a'})`);
+  throw new Error(
+    `mcp render: ${what} is not valid (value of type ${typeof value}, length ${typeof value === 'string' ? value.length : 'n/a'})`,
+  );
 }
 
 function assertMatch(what: string, value: unknown, re: RegExp): string {
@@ -137,7 +139,8 @@ function validatedGrants(input: McpRenderInput): { targets: McpRenderTarget[]; p
       seenTargets.add(t.targetId);
       assertMatch('target address', t.ip, IPV4);
       assertInt('target port', t.port, 1, 65535);
-      if (typeof t.path !== 'string' || t.path.length > MAX_PATH || !UPSTREAM_PATH.test(t.path)) refuse('target path', t.path);
+      if (typeof t.path !== 'string' || t.path.length > MAX_PATH || !UPSTREAM_PATH.test(t.path))
+        refuse('target path', t.path);
       if (t.auth !== 'none' && t.auth !== 'bearer') refuse('target auth mode', t.auth);
       return t;
     })
@@ -283,19 +286,34 @@ function renderTarget(target: McpRenderTarget, grantingProfiles: string[], condi
   // Slice 06 (owner decision, Pending 11 (a)): the gateway passes the CLIENT's Host to an IP-addressed target
   // (GW-HOST-1), so a client-controlled value would reach the upstream's Host check. Each target gets its own
   // `<ip>:<port>` — what any direct HTTP client sends it — and the client's Host never reaches it.
-  lines.push('          requestHeaderModifier:', `            set: { host: "${target.ip}:${target.port}" }`, `            remove: ${yamlList(strip)}`);
+  lines.push(
+    '          requestHeaderModifier:',
+    `            set: { host: "${target.ip}:${target.port}" }`,
+    `            remove: ${yamlList(strip)}`,
+  );
   return lines;
 }
 
 /** The document for one generation. Throws on any field outside its grammar. */
 export function renderGatewayConfig(input: McpRenderInput): string {
   assertInt('generation', input.generation, 1, Number.MAX_SAFE_INTEGER);
-  if (!Array.isArray(input.frontCidrs) || input.frontCidrs.length === 0) refuse('front CIDR list (empty: nothing is rendered)', input.frontCidrs);
+  if (!Array.isArray(input.frontCidrs) || input.frontCidrs.length === 0)
+    refuse('front CIDR list (empty: nothing is rendered)', input.frontCidrs);
   const cidrs = sortedUnique(input.frontCidrs.map(assertCidr));
   assertMatch('adapter address', input.adapter?.ip, IPV4);
   if (input.adapter.port !== MCP_ADAPTER_PORT) refuse('adapter port', input.adapter.port);
-  const rate = assertInt('rate limit', input.limits?.rateLimitPerMinute, MCP_RATE_LIMIT_RANGE.min, MCP_RATE_LIMIT_RANGE.max);
-  const idle = assertInt('response idle timeout', input.limits?.responseIdleTimeoutSeconds, MCP_IDLE_TIMEOUT_RANGE.min, MCP_IDLE_TIMEOUT_RANGE.max);
+  const rate = assertInt(
+    'rate limit',
+    input.limits?.rateLimitPerMinute,
+    MCP_RATE_LIMIT_RANGE.min,
+    MCP_RATE_LIMIT_RANGE.max,
+  );
+  const idle = assertInt(
+    'response idle timeout',
+    input.limits?.responseIdleTimeoutSeconds,
+    MCP_IDLE_TIMEOUT_RANGE.min,
+    MCP_IDLE_TIMEOUT_RANGE.max,
+  );
 
   const { targets, profiles } = validatedGrants(input);
   const present = new Set(targets.map((t) => t.targetId));
@@ -304,7 +322,9 @@ export function renderGatewayConfig(input: McpRenderInput): string {
   const rules: string[] = [];
   const grantingByTarget = new Map<string, Set<string>>();
   for (const p of profiles) {
-    const grants = p.grants.filter((g) => present.has(g.targetId)).sort((a, b) => (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0));
+    const grants = p.grants
+      .filter((g) => present.has(g.targetId))
+      .sort((a, b) => (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0));
     if (p.id === MCP_RESERVED_PROFILE_NONE && grants.length > 0) refuse('profile id (reserved, holds no grants)', p.id);
     for (const g of grants) {
       rules.push(scopeRule(p.id, g.targetId, g.tools));
@@ -330,9 +350,11 @@ export function renderGatewayConfig(input: McpRenderInput): string {
 
   if (input.prm) {
     assertMatch('metadata resource', input.prm.resource, URL_HTTPS);
-    if (input.prm.authorizationServers.length === 0) refuse('metadata authorization servers (empty)', input.prm.authorizationServers);
+    if (input.prm.authorizationServers.length === 0)
+      refuse('metadata authorization servers (empty)', input.prm.authorizationServers);
     for (const s of input.prm.authorizationServers) assertMatch('metadata authorization server', s, URL_HTTPS);
-    if (input.prm.scopesSupported.length !== 1 || input.prm.scopesSupported[0] !== 'hola:mcp') refuse('metadata scopes', input.prm.scopesSupported);
+    if (input.prm.scopesSupported.length !== 1 || input.prm.scopesSupported[0] !== 'hola:mcp')
+      refuse('metadata scopes', input.prm.scopesSupported);
     const body = JSON.stringify({
       resource: input.prm.resource,
       authorization_servers: input.prm.authorizationServers,
@@ -396,7 +418,8 @@ export function renderGatewayConfig(input: McpRenderInput): string {
     out.push('      targets: []');
   } else {
     out.push('      targets:');
-    for (const t of targets) out.push(...renderTarget(t, sortedUnique([...(grantingByTarget.get(t.targetId) ?? [])]), targets.length >= 2));
+    for (const t of targets)
+      out.push(...renderTarget(t, sortedUnique([...(grantingByTarget.get(t.targetId) ?? [])]), targets.length >= 2));
   }
   return `${out.join('\n')}\n`;
 }

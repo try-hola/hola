@@ -138,7 +138,9 @@ describe('the pilot manifests through the real coercers', () => {
   });
 
   test('naming the other slots makes them consentable, with the bank in the path', () => {
-    const env = filled(rows('hindsight')).map((e) => (e.key === 'HINDSIGHT_MCP_BANK_2' ? { ...e, value: 'team.notes~1' } : e));
+    const env = filled(rows('hindsight')).map((e) =>
+      e.key === 'HINDSIGHT_MCP_BANK_2' ? { ...e, value: 'team.notes~1' } : e,
+    );
     const hs = resolveMcpEndpoints(endpoints('hindsight'), text('hindsight/compose.yaml'), env);
     expect(hs.bank2).toEqual({ status: 'ok', path: '/mcp/team.notes~1/' });
   });
@@ -152,7 +154,8 @@ describe('the pilot manifests through the real coercers', () => {
     const bank2 = rows('hindsight').find((r) => r.key === 'HINDSIGHT_MCP_BANK_2')!;
     for (const bad of ['a/b', '..', 'a b', 'é', '%2e', 'x'.repeat(65)])
       expect(validateParams([{ ...bank2, value: bad }]).length).toBeGreaterThan(0);
-    for (const good of ['default', 'a.b~c_d-1', 'x'.repeat(64)]) expect(validateParams([{ ...bank2, value: good }])).toEqual([]);
+    for (const good of ['default', 'a.b~c_d-1', 'x'.repeat(64)])
+      expect(validateParams([{ ...bank2, value: good }])).toEqual([]);
     expect(validateParams([{ ...bank2, value: '' }])).toEqual([]);
   });
 
@@ -190,7 +193,8 @@ describe('the direct route is closed on a new install and kept open by an upgrad
   };
 
   test('a fresh install defaults to gateway-only', () => {
-    for (const app of ['omnigraph', 'hindsight']) expect(rows(app).find((r) => r.key === MODE[app])!.value).toBe('gateway-only');
+    for (const app of ['omnigraph', 'hindsight'])
+      expect(rows(app).find((r) => r.key === MODE[app])!.value).toBe('gateway-only');
   });
 
   test('the field survives the coercer and names a valid option', () => {

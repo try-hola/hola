@@ -21,18 +21,12 @@ const env = (over: Partial<AppEnvVar> & { key: string }): AppEnvVar => ({
 
 describe('mergeUpgradeAppEnv', () => {
   test("the operator's existing value wins over the new version's default", () => {
-    const merged = mergeUpgradeAppEnv(
-      [env({ key: 'TZ', value: 'UTC' })],
-      { TZ: 'America/New_York' },
-    );
+    const merged = mergeUpgradeAppEnv([env({ key: 'TZ', value: 'UTC' })], { TZ: 'America/New_York' });
     expect(merged[0].value).toBe('America/New_York');
   });
 
-  test('an empty carried value is still the operator\'s choice, not a gap to fill', () => {
-    const merged = mergeUpgradeAppEnv(
-      [env({ key: 'MOTD', value: 'hello' })],
-      { MOTD: '' },
-    );
+  test("an empty carried value is still the operator's choice, not a gap to fill", () => {
+    const merged = mergeUpgradeAppEnv([env({ key: 'MOTD', value: 'hello' })], { MOTD: '' });
     expect(merged[0].value).toBe('');
   });
 
@@ -88,13 +82,21 @@ describe('mergeUpgradeAppEnv', () => {
 
   // Slice 06 (Owner Decisions Pending 12, option (A)): `upgradeValue`.
   test('upgradeValue: a key the running release did not declare gets it instead of the default', () => {
-    const merged = mergeUpgradeAppEnv([env({ key: 'MODE', value: 'gateway-only', upgradeValue: 'direct' })], { OTHER: 'x' });
+    const merged = mergeUpgradeAppEnv([env({ key: 'MODE', value: 'gateway-only', upgradeValue: 'direct' })], {
+      OTHER: 'x',
+    });
     expect(merged[0].value).toBe('direct');
   });
 
   test('upgradeValue: a key the running release declared keeps its own value, even empty', () => {
-    expect(mergeUpgradeAppEnv([env({ key: 'MODE', value: 'gateway-only', upgradeValue: 'direct' })], { MODE: 'gateway-only' })[0].value).toBe('gateway-only');
-    expect(mergeUpgradeAppEnv([env({ key: 'MODE', value: 'gateway-only', upgradeValue: 'direct' })], { MODE: '' })[0].value).toBe('');
+    expect(
+      mergeUpgradeAppEnv([env({ key: 'MODE', value: 'gateway-only', upgradeValue: 'direct' })], {
+        MODE: 'gateway-only',
+      })[0].value,
+    ).toBe('gateway-only');
+    expect(
+      mergeUpgradeAppEnv([env({ key: 'MODE', value: 'gateway-only', upgradeValue: 'direct' })], { MODE: '' })[0].value,
+    ).toBe('');
   });
 
   test('upgradeValue: a key without the field behaves exactly as before (default rides through)', () => {

@@ -319,7 +319,11 @@ describe('validateParamSpec', () => {
 
   test('a well-formed spec produces no issues', () => {
     const spec = baseVar({
-      type: 'integer', min: 0, max: 100, value: '50', required: true,
+      type: 'integer',
+      min: 0,
+      max: 100,
+      value: '50',
+      required: true,
     });
     expect(validateParamSpec(spec)).toEqual([]);
   });
@@ -327,7 +331,13 @@ describe('validateParamSpec', () => {
 
 describe('validateParamSpec — upgradeValue (slice 06, Pending 12 (A))', () => {
   const mode = (over: Partial<AppEnvVar> = {}) =>
-    baseVar({ key: 'MODE', type: 'enum', options: [{ value: 'gateway-only' }, { value: 'direct' }], value: 'gateway-only', ...over });
+    baseVar({
+      key: 'MODE',
+      type: 'enum',
+      options: [{ value: 'gateway-only' }, { value: 'direct' }],
+      value: 'gateway-only',
+      ...over,
+    });
 
   test('a valid value of its key is accepted', () => {
     expect(validateParamSpec(mode({ upgradeValue: 'direct' }))).toEqual([]);
@@ -337,7 +347,7 @@ describe('validateParamSpec — upgradeValue (slice 06, Pending 12 (A))', () => 
     expect(codes(validateParamSpec(mode({ upgradeValue: 'open' })))).toContain('PARAM_INVALID_SPEC');
   });
 
-  test('a value that fails the key\'s pattern is rejected', () => {
+  test("a value that fails the key's pattern is rejected", () => {
     const spec = baseVar({ type: 'string', pattern: '^[a-z]+$', value: 'abc', upgradeValue: 'ABC' });
     expect(codes(validateParamSpec(spec))).toContain('PARAM_INVALID_SPEC');
   });
@@ -348,7 +358,9 @@ describe('validateParamSpec — upgradeValue (slice 06, Pending 12 (A))', () => 
   });
 
   test('a secret may not carry an upgradeValue (a manifest never stores a secret)', () => {
-    expect(codes(validateParamSpec(baseVar({ isSecret: true, generate: { kind: 'hex' }, upgradeValue: 'x' })))).toContain('PARAM_INVALID_SPEC');
+    expect(
+      codes(validateParamSpec(baseVar({ isSecret: true, generate: { kind: 'hex' }, upgradeValue: 'x' }))),
+    ).toContain('PARAM_INVALID_SPEC');
   });
 
   test('no upgradeValue: no new issue', () => {

@@ -44,18 +44,29 @@ describe('coerceManifestEnvVar', () => {
 
   test('never throws on a malformed/non-object row and returns sane defaults', () => {
     const { logger } = makeSpyLogger();
-    expect(coerceManifestEnvVar(null, logger, ctx)).toEqual({ key: '', value: '', isSecret: false, description: undefined });
-    expect(coerceManifestEnvVar(undefined, logger, ctx)).toEqual({ key: '', value: '', isSecret: false, description: undefined });
-    expect(coerceManifestEnvVar('nonsense', logger, ctx)).toEqual({ key: '', value: '', isSecret: false, description: undefined });
+    expect(coerceManifestEnvVar(null, logger, ctx)).toEqual({
+      key: '',
+      value: '',
+      isSecret: false,
+      description: undefined,
+    });
+    expect(coerceManifestEnvVar(undefined, logger, ctx)).toEqual({
+      key: '',
+      value: '',
+      isSecret: false,
+      description: undefined,
+    });
+    expect(coerceManifestEnvVar('nonsense', logger, ctx)).toEqual({
+      key: '',
+      value: '',
+      isSecret: false,
+      description: undefined,
+    });
   });
 
   test('an unknown/future type degrades to untyped and logs a warning, without throwing', () => {
     const { logger, warnings } = makeSpyLogger();
-    const row = coerceManifestEnvVar(
-      { key: 'WEIRD', value: 'x', isSecret: false, type: 'nonsense' },
-      logger,
-      ctx,
-    );
+    const row = coerceManifestEnvVar({ key: 'WEIRD', value: 'x', isSecret: false, type: 'nonsense' }, logger, ctx);
     expect(row.type).toBeUndefined();
     expect(row.key).toBe('WEIRD');
     expect(warnings.some((w) => w.message.includes('Unknown env param type'))).toBe(true);
@@ -98,9 +109,15 @@ describe('coerceManifestEnvVar', () => {
 
   test('required tri-state: only literal true/false survive, everything else stays undefined', () => {
     const { logger } = makeSpyLogger();
-    expect(coerceManifestEnvVar({ key: 'A', value: '', isSecret: false, required: true }, logger, ctx).required).toBe(true);
-    expect(coerceManifestEnvVar({ key: 'A', value: '', isSecret: false, required: false }, logger, ctx).required).toBe(false);
-    expect(coerceManifestEnvVar({ key: 'A', value: '', isSecret: false, required: 'yes' }, logger, ctx).required).toBeUndefined();
+    expect(coerceManifestEnvVar({ key: 'A', value: '', isSecret: false, required: true }, logger, ctx).required).toBe(
+      true,
+    );
+    expect(coerceManifestEnvVar({ key: 'A', value: '', isSecret: false, required: false }, logger, ctx).required).toBe(
+      false,
+    );
+    expect(
+      coerceManifestEnvVar({ key: 'A', value: '', isSecret: false, required: 'yes' }, logger, ctx).required,
+    ).toBeUndefined();
     expect(coerceManifestEnvVar({ key: 'A', value: '', isSecret: false }, logger, ctx).required).toBeUndefined();
   });
 
@@ -161,7 +178,13 @@ describe('coerceManifestEnvVar', () => {
 
   test('upgradeValue (slice 06): kept when it is a valid value of its key; dropped when not a string or not valid', () => {
     const { logger } = makeSpyLogger();
-    const base = { key: 'MODE', value: 'gateway-only', isSecret: false, type: 'enum', options: [{ value: 'gateway-only' }, { value: 'direct' }] };
+    const base = {
+      key: 'MODE',
+      value: 'gateway-only',
+      isSecret: false,
+      type: 'enum',
+      options: [{ value: 'gateway-only' }, { value: 'direct' }],
+    };
     expect(coerceManifestEnvVar({ ...base, upgradeValue: 'direct' }, logger, ctx).upgradeValue).toBe('direct');
     expect(coerceManifestEnvVar({ ...base, upgradeValue: 'open' }, logger, ctx).upgradeValue).toBeUndefined();
     expect(coerceManifestEnvVar({ ...base, upgradeValue: 3 }, logger, ctx).upgradeValue).toBeUndefined();

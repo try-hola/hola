@@ -33,11 +33,33 @@ function input(over: Partial<McpRenderInput> = {}): McpRenderInput {
     adapter: { ip: '172.18.0.9', port: 9001 },
     limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 },
     targets: [
-      { targetId: T2, ip: '10.9.0.3', port: 8080, path: '/mcp', auth: 'bearer', deploymentId: 'dep2', endpointId: 'api' },
-      { targetId: T1, ip: '10.8.0.2', port: 3000, path: '/v1/mcp', auth: 'none', deploymentId: 'dep1', endpointId: 'api' },
+      {
+        targetId: T2,
+        ip: '10.9.0.3',
+        port: 8080,
+        path: '/mcp',
+        auth: 'bearer',
+        deploymentId: 'dep2',
+        endpointId: 'api',
+      },
+      {
+        targetId: T1,
+        ip: '10.8.0.2',
+        port: 3000,
+        path: '/v1/mcp',
+        auth: 'none',
+        deploymentId: 'dep1',
+        endpointId: 'api',
+      },
     ],
     profiles: [
-      { id: 'reader', grants: [{ targetId: T2, tools: { kind: 'tools', names: ['search', 'echo'] } }, { targetId: T1, tools: { kind: 'all' } }] },
+      {
+        id: 'reader',
+        grants: [
+          { targetId: T2, tools: { kind: 'tools', names: ['search', 'echo'] } },
+          { targetId: T1, tools: { kind: 'all' } },
+        ],
+      },
       { id: 'admin', grants: [{ targetId: T2, tools: { kind: 'all' } }] },
     ],
     ...over,
@@ -49,7 +71,12 @@ type Doc = {
   frontendPolicies: { networkAuthorization: { rules: { allow: string }[] } };
   gateways: unknown;
   binds?: unknown;
-  routes: { name: string; matches: unknown; policies: Record<string, any>; backends?: { mcp: Record<string, any> }[] }[];
+  routes: {
+    name: string;
+    matches: unknown;
+    policies: Record<string, any>;
+    backends?: { mcp: Record<string, any> }[];
+  }[];
 };
 const doc = (text: string) => parseYAML(text) as Doc;
 const mcpRoute = (d: Doc) => d.routes.find((r) => r.name.startsWith('hola-mcp-g'))!;
@@ -60,21 +87,37 @@ describe('golden documents', () => {
   });
 
   test('with the protected-resource metadata route', () => {
-    const text = renderGatewayConfig(input({ prm: { resource: 'https://mcp.example.test/mcp', authorizationServers: ['https://auth.example.test/application/o/hola-mcp/'], scopesSupported: ['hola:mcp'] } }));
+    const text = renderGatewayConfig(
+      input({
+        prm: {
+          resource: 'https://mcp.example.test/mcp',
+          authorizationServers: ['https://auth.example.test/application/o/hola-mcp/'],
+          scopesSupported: ['hola:mcp'],
+        },
+      }),
+    );
     expect(text).toBe(golden('with-prm.yaml'));
   });
 
   test('one target: no target condition (the pinned gateway refuses one), and the route-level rule keeps other profiles out', () => {
-    const text = renderGatewayConfig(input({ targets: [input().targets[1]!], profiles: [{ id: 'reader', grants: [{ targetId: T1, tools: { kind: 'all' } }] }] }));
+    const text = renderGatewayConfig(
+      input({
+        targets: [input().targets[1]!],
+        profiles: [{ id: 'reader', grants: [{ targetId: T1, tools: { kind: 'all' } }] }],
+      }),
+    );
     expect(text).toBe(golden('one-target.yaml'));
-    expect(text).not.toContain('condition: \'extauthz.profile in');
+    expect(text).not.toContain("condition: 'extauthz.profile in");
     expect(mcpRoute(doc(text)).policies.authorization.rules).toEqual([{ allow: 'extauthz.profile in ["reader"]' }]);
   });
 
   test('two or more targets: each carries its own condition, and the route-level rule is the union of the granted profiles', () => {
     const d = doc(renderGatewayConfig(input()));
     const targets = mcpRoute(d).backends![0]!.mcp.targets as Array<{ name: string; condition?: string }>;
-    expect(targets.map((t) => t.condition)).toEqual(['extauthz.profile in ["reader"]', 'extauthz.profile in ["admin", "reader"]']);
+    expect(targets.map((t) => t.condition)).toEqual([
+      'extauthz.profile in ["reader"]',
+      'extauthz.profile in ["admin", "reader"]',
+    ]);
     expect(mcpRoute(d).policies.authorization.rules).toEqual([{ allow: 'extauthz.profile in ["admin", "reader"]' }]);
   });
 
@@ -84,7 +127,10 @@ describe('golden documents', () => {
 
   test('identical input gives byte-identical output, whatever the input order', () => {
     const a = input();
-    const b = input({ targets: [...a.targets].reverse(), profiles: [...a.profiles].reverse().map((p) => ({ ...p, grants: [...p.grants].reverse() })) });
+    const b = input({
+      targets: [...a.targets].reverse(),
+      profiles: [...a.profiles].reverse().map((p) => ({ ...p, grants: [...p.grants].reverse() })),
+    });
     expect(renderGatewayConfig(a)).toBe(renderGatewayConfig(b));
     expect(renderGatewayConfig(a)).toBe(renderGatewayConfig(structuredClone(a)));
   });
@@ -124,7 +170,10 @@ describe('structure', () => {
     expect(e.host).toBe('172.18.0.9:9001');
     expect(e.failureMode).toEqual({ denyWithStatus: 503 });
     expect(e.includeRequestHeaders).toEqual(['authorization', 'x-api-key']);
-    expect(e.protocol.http.metadata).toEqual({ profile: 'json(response.body).profile', principal: 'json(response.body).principal' });
+    expect(e.protocol.http.metadata).toEqual({
+      profile: 'json(response.body).profile',
+      principal: 'json(response.body).principal',
+    });
   });
 
   test('the route strip list has 27 exact names, the per-target list 26 and no wildcard', () => {
@@ -137,7 +186,10 @@ describe('structure', () => {
   });
 
   test('no `authorization` strip beside a backendAuth target; one beside a target without credentials', () => {
-    const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as { name: string; policies: any }[];
+    const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as {
+      name: string;
+      policies: any;
+    }[];
     const bearer = targets.find((t) => t.name === T2)!;
     const none = targets.find((t) => t.name === T1)!;
     expect(bearer.policies.backendAuth).toEqual({ key: { file: `/run/secrets/hola-mcp/${T2}.token` } });
@@ -148,7 +200,11 @@ describe('structure', () => {
   });
 
   test('slice 06 (Pending 11 (a)): every target sets Host to its own <ip>:<port>; the strip lists are unchanged', () => {
-    const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as { name: string; mcp: { host: string }; policies: any }[];
+    const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as {
+      name: string;
+      mcp: { host: string };
+      policies: any;
+    }[];
     expect(targets).toHaveLength(2);
     for (const t of targets) {
       const authority = new URL(t.mcp.host).host;
@@ -157,17 +213,37 @@ describe('structure', () => {
     expect(targets.find((t) => t.name === T2)!.policies.requestHeaderModifier.set).toEqual({ host: '10.9.0.3:8080' });
     expect(targets.find((t) => t.name === T1)!.policies.requestHeaderModifier.set).toEqual({ host: '10.8.0.2:3000' });
     expect(targets.find((t) => t.name === T2)!.policies.requestHeaderModifier.remove).toEqual([...MCP_STRIP_HEADERS]);
-    expect(targets.find((t) => t.name === T1)!.policies.requestHeaderModifier.remove).toEqual([...MCP_ROUTE_STRIP_HEADERS]);
+    expect(targets.find((t) => t.name === T1)!.policies.requestHeaderModifier.remove).toEqual([
+      ...MCP_ROUTE_STRIP_HEADERS,
+    ]);
   });
 
   test('the client Host is never forwarded: the route does not set it and no target omits the override', () => {
     const d = doc(renderGatewayConfig(input()));
     expect(mcpRoute(d).policies.requestHeaderModifier.set).toBeUndefined();
-    for (const t of mcpRoute(d).backends![0]!.mcp.targets as { policies: any }[]) expect(t.policies.requestHeaderModifier.set?.host).toBeString();
+    for (const t of mcpRoute(d).backends![0]!.mcp.targets as { policies: any }[])
+      expect(t.policies.requestHeaderModifier.set?.host).toBeString();
   });
 
   test('a hostname-shaped target is refused before it can reach the Host value (grammar unchanged)', () => {
-    expect(() => renderGatewayConfig(input({ targets: [{ targetId: T1, ip: 'localhost', port: 3000, path: '/mcp', auth: 'none', deploymentId: 'd', endpointId: 'e' }], profiles: [] }))).toThrow();
+    expect(() =>
+      renderGatewayConfig(
+        input({
+          targets: [
+            {
+              targetId: T1,
+              ip: 'localhost',
+              port: 3000,
+              path: '/mcp',
+              auth: 'none',
+              deploymentId: 'd',
+              endpointId: 'e',
+            },
+          ],
+          profiles: [],
+        }),
+      ),
+    ).toThrow();
   });
 
   test('every target carries a request header modifier (UPAUTH-2a)', () => {
@@ -176,12 +252,16 @@ describe('structure', () => {
   });
 
   test('rule 4: each target condition lists exactly the profiles that hold a grant on it, sorted; [] when none', () => {
-    const d = doc(renderGatewayConfig(input({ profiles: [{ id: 'reader', grants: [{ targetId: T1, tools: { kind: 'all' } }] }] })));
+    const d = doc(
+      renderGatewayConfig(input({ profiles: [{ id: 'reader', grants: [{ targetId: T1, tools: { kind: 'all' } }] }] })),
+    );
     const targets = mcpRoute(d).backends![0]!.mcp.targets as { name: string; condition: string }[];
     expect(targets.find((t) => t.name === T1)!.condition).toBe('extauthz.profile in ["reader"]');
     expect(targets.find((t) => t.name === T2)!.condition).toBe('extauthz.profile in []');
     const both = doc(renderGatewayConfig(input()));
-    const t2 = (mcpRoute(both).backends![0]!.mcp.targets as { name: string; condition: string }[]).find((t) => t.name === T2)!;
+    const t2 = (mcpRoute(both).backends![0]!.mcp.targets as { name: string; condition: string }[]).find(
+      (t) => t.name === T2,
+    )!;
     expect(t2.condition).toBe('extauthz.profile in ["admin", "reader"]');
   });
 
@@ -195,11 +275,16 @@ describe('structure', () => {
   });
 
   test('a grant naming a target absent from the input is not rendered and does not make the profile a granter', () => {
-    const d = doc(renderGatewayConfig(input({ profiles: [{ id: 'reader', grants: [{ targetId: 'zzzzzzzzzz', tools: { kind: 'all' } }] }] })));
+    const d = doc(
+      renderGatewayConfig(
+        input({ profiles: [{ id: 'reader', grants: [{ targetId: 'zzzzzzzzzz', tools: { kind: 'all' } }] }] }),
+      ),
+    );
     const route = mcpRoute(d);
     expect((route.policies.mcpAuthorization.rules as unknown[]).length).toBe(1);
     expect(route.policies.mcpAuthorization.rules[0]).toEqual({ allow: 'false' });
-    for (const t of route.backends![0]!.mcp.targets as { condition: string }[]) expect(t.condition).toBe('extauthz.profile in []');
+    for (const t of route.backends![0]!.mcp.targets as { condition: string }[])
+      expect(t.condition).toBe('extauthz.profile in []');
   });
 
   test('rule 6 (DENY-METHODS): a method allowlist processor on every method, refusing anything else', () => {
@@ -210,14 +295,32 @@ describe('structure', () => {
     expect(p.methods).toEqual({ '*': 'request' });
     expect(p.condition).toBe(`!(mcp.methodName in [${MCP_ALLOWED_METHODS.map((m) => `"${m}"`).join(', ')}])`);
     expect(p.reject).toBe('method-not-supported');
-    for (const refused of ['resources/list', 'prompts/get', 'tasks/list', 'sampling/createMessage', 'elicitation/create', 'logging/setLevel', 'completion/complete']) {
+    for (const refused of [
+      'resources/list',
+      'prompts/get',
+      'tasks/list',
+      'sampling/createMessage',
+      'elicitation/create',
+      'logging/setLevel',
+      'completion/complete',
+    ]) {
       expect(MCP_ALLOWED_METHODS).not.toContain(refused);
     }
   });
 
   test('rule 7: the metadata route is rendered only when prm is present, as a direct response', () => {
     expect(doc(renderGatewayConfig(input())).routes.find((r) => r.name === 'mcp-prm')).toBeUndefined();
-    const d = doc(renderGatewayConfig(input({ prm: { resource: 'https://mcp.example.test/mcp', authorizationServers: ['https://auth.example.test/o/'], scopesSupported: ['hola:mcp'] } })));
+    const d = doc(
+      renderGatewayConfig(
+        input({
+          prm: {
+            resource: 'https://mcp.example.test/mcp',
+            authorizationServers: ['https://auth.example.test/o/'],
+            scopesSupported: ['hola:mcp'],
+          },
+        }),
+      ),
+    );
     const prm = d.routes.find((r) => r.name === 'mcp-prm')!;
     expect(prm.matches).toEqual([{ path: { exact: '/.well-known/oauth-protected-resource/mcp' } }]);
     expect(prm.policies.directResponse.status).toBe(200);
@@ -246,11 +349,16 @@ describe('structure', () => {
   });
 
   test('an upstream challenge or redirect header never reaches the client', () => {
-    expect(mcpRoute(doc(renderGatewayConfig(input()))).policies.responseHeaderModifier).toEqual({ remove: ['www-authenticate', 'location'] });
+    expect(mcpRoute(doc(renderGatewayConfig(input()))).policies.responseHeaderModifier).toEqual({
+      remove: ['www-authenticate', 'location'],
+    });
   });
 
   test('targets are addressed by IP and port from the consented snapshot, never by a name', () => {
-    const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as { name: string; mcp: { host: string } }[];
+    const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as {
+      name: string;
+      mcp: { host: string };
+    }[];
     expect(targets.map((t) => [t.name, t.mcp.host])).toEqual([
       [T1, 'http://10.8.0.2:3000/v1/mcp'],
       [T2, 'http://10.9.0.3:8080/mcp'],
@@ -264,12 +372,25 @@ describe('structure', () => {
 });
 
 describe('never generated', () => {
-  const text = renderGatewayConfig(input({ prm: { resource: 'https://mcp.example.test/mcp', authorizationServers: ['https://auth.example.test/o/'], scopesSupported: ['hola:mcp'] } }));
-  const bodyless = text.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  const text = renderGatewayConfig(
+    input({
+      prm: {
+        resource: 'https://mcp.example.test/mcp',
+        authorizationServers: ['https://auth.example.test/o/'],
+        scopesSupported: ['hola:mcp'],
+      },
+    }),
+  );
+  const bodyless = text
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('#'))
+    .join('\n');
 
   test('no in-gateway token validation, JWKS, apiKey, LLM or A2A policy, nor deprecated binds', () => {
     // Keys and URLs, not header names: the strip list legitimately names `x-authentik-meta-jwks`.
-    expect(bodyless).not.toMatch(/jwtAuth|mcpAuthentication|apiKey|(^|\s)jwks\w*\s*:|\/jwks\b|\/\.well-known\/jwks|\bllm\s*:|\ba2a\s*:|\bai\s*:|^binds:/im);
+    expect(bodyless).not.toMatch(
+      /jwtAuth|mcpAuthentication|apiKey|(^|\s)jwks\w*\s*:|\/jwks\b|\/\.well-known\/jwks|\bllm\s*:|\ba2a\s*:|\bai\s*:|^binds:/im,
+    );
   });
 
   test('no TCP admin, stats or readiness listener', () => {
@@ -297,18 +418,28 @@ describe('grammar refusals', () => {
   const target = (over: Record<string, unknown>) => ({ ...input().targets[0]!, ...over });
 
   test('generation', () => {
-    for (const generation of [0, -1, 1.5, Number.NaN, '7' as unknown as number]) expect(bad({ generation })).toThrow(/generation/);
+    for (const generation of [0, -1, 1.5, Number.NaN, '7' as unknown as number])
+      expect(bad({ generation })).toThrow(/generation/);
   });
 
   test('front CIDRs: empty, malformed, injection', () => {
     expect(bad({ frontCidrs: [] })).toThrow(/CIDR/);
-    for (const c of ['172.18.0.0', '172.18.0.0/33', '999.1.1.1/8', '172.18.0.0/16"); true || ("', "172.18.0.0/16' ", 'fd00::/8', '172.18.0.0/16\nallow: true']) {
+    for (const c of [
+      '172.18.0.0',
+      '172.18.0.0/33',
+      '999.1.1.1/8',
+      '172.18.0.0/16"); true || ("',
+      "172.18.0.0/16' ",
+      'fd00::/8',
+      '172.18.0.0/16\nallow: true',
+    ]) {
       expect(bad({ frontCidrs: [c] })).toThrow(/CIDR/);
     }
   });
 
   test('adapter address and port', () => {
-    for (const ip of ['adapter', '1.2.3', '1.2.3.4:9001', '1.2.3.256', '1.2.3.4\n', '::1']) expect(bad({ adapter: { ip, port: 9001 } })).toThrow(/adapter address/);
+    for (const ip of ['adapter', '1.2.3', '1.2.3.4:9001', '1.2.3.256', '1.2.3.4\n', '::1'])
+      expect(bad({ adapter: { ip, port: 9001 } })).toThrow(/adapter address/);
     expect(bad({ adapter: { ip: '1.2.3.4', port: 9002 as 9001 } })).toThrow(/adapter port/);
   });
 
@@ -321,16 +452,38 @@ describe('grammar refusals', () => {
   });
 
   test('target ids: wrong alphabet, length, injection, duplicate', () => {
-    for (const targetId of ['AAAAAAAAAA', 'a1aaaaaaaa', 'aaaaaaaaa', 'aaaaaaaaaaaaa', 'aaaaaaaaaa"', 'aaaa aaaaaa', 'aaaaaaaaaa\n- name: x']) {
+    for (const targetId of [
+      'AAAAAAAAAA',
+      'a1aaaaaaaa',
+      'aaaaaaaaa',
+      'aaaaaaaaaaaaa',
+      'aaaaaaaaaa"',
+      'aaaa aaaaaa',
+      'aaaaaaaaaa\n- name: x',
+    ]) {
       expect(bad({ targets: [target({ targetId })] })).toThrow(/target id/);
     }
     expect(bad({ targets: [target({}), target({})] })).toThrow(/duplicate/);
   });
 
   test('target addresses, ports and paths', () => {
-    for (const ip of ['svc', '10.0.0.1/8', '10.0.0.1:80', '10.0.0.999', '10.0.0.1"']) expect(bad({ targets: [target({ ip })] })).toThrow(/address/);
-    for (const port of [0, 65536, 80.5, '80' as unknown as number]) expect(bad({ targets: [target({ port })] })).toThrow(/port/);
-    for (const path of ['mcp', '/mcp?x=1', '/a b', '/a"b', '/a\\b', '/mcp#frag', '/../x/%2e', '/mcp\n', `/${'a'.repeat(300)}`, '/a//b', '/{name}']) {
+    for (const ip of ['svc', '10.0.0.1/8', '10.0.0.1:80', '10.0.0.999', '10.0.0.1"'])
+      expect(bad({ targets: [target({ ip })] })).toThrow(/address/);
+    for (const port of [0, 65536, 80.5, '80' as unknown as number])
+      expect(bad({ targets: [target({ port })] })).toThrow(/port/);
+    for (const path of [
+      'mcp',
+      '/mcp?x=1',
+      '/a b',
+      '/a"b',
+      '/a\\b',
+      '/mcp#frag',
+      '/../x/%2e',
+      '/mcp\n',
+      `/${'a'.repeat(300)}`,
+      '/a//b',
+      '/{name}',
+    ]) {
       expect(bad({ targets: [target({ path })] })).toThrow(/path/);
     }
     expect(() => renderGatewayConfig(input({ targets: [target({ path: '/' })] }))).not.toThrow();
@@ -341,21 +494,50 @@ describe('grammar refusals', () => {
     for (const id of ['Reader', '1abc', 'a_b', 'a"b', 'a b', 'a'.repeat(33), '', 'a" || true || "']) {
       expect(bad({ profiles: [{ id, grants: [] }] })).toThrow(/profile id/);
     }
-    expect(bad({ profiles: [{ id: 'a', grants: [] }, { id: 'a', grants: [] }] })).toThrow(/duplicate/);
+    expect(
+      bad({
+        profiles: [
+          { id: 'a', grants: [] },
+          { id: 'a', grants: [] },
+        ],
+      }),
+    ).toThrow(/duplicate/);
     expect(bad({ profiles: [{ id: 'none', grants: [{ targetId: T1, tools: { kind: 'all' } }] }] })).toThrow(/reserved/);
     expect(() => renderGatewayConfig(input({ profiles: [{ id: 'none', grants: [] }] }))).not.toThrow();
   });
 
   test('tool names: grammar and CEL injection attempts', () => {
-    for (const name of ['', 'a b', 'a"b', 'a\\b', 'a"] || true || ["', 'x'.repeat(129), 'a\nb', "a'b", 'tool/ns', 'ünï']) {
-      expect(bad({ profiles: [{ id: 'p', grants: [{ targetId: T1, tools: { kind: 'tools', names: [name] } }] }] })).toThrow(/tool name/);
+    for (const name of [
+      '',
+      'a b',
+      'a"b',
+      'a\\b',
+      'a"] || true || ["',
+      'x'.repeat(129),
+      'a\nb',
+      "a'b",
+      'tool/ns',
+      'ünï',
+    ]) {
+      expect(
+        bad({ profiles: [{ id: 'p', grants: [{ targetId: T1, tools: { kind: 'tools', names: [name] } }] }] }),
+      ).toThrow(/tool name/);
     }
-    expect(bad({ profiles: [{ id: 'p', grants: [{ targetId: T1, tools: { kind: 'sometimes' } as never }] }] })).toThrow(/scope/);
-    expect(bad({ profiles: [{ id: 'p', grants: [{ targetId: 'BAD', tools: { kind: 'all' } }] }] })).toThrow(/grant target id/);
+    expect(bad({ profiles: [{ id: 'p', grants: [{ targetId: T1, tools: { kind: 'sometimes' } as never }] }] })).toThrow(
+      /scope/,
+    );
+    expect(bad({ profiles: [{ id: 'p', grants: [{ targetId: 'BAD', tools: { kind: 'all' } }] }] })).toThrow(
+      /grant target id/,
+    );
   });
 
   test('metadata document fields', () => {
-    const prm = (over: Record<string, unknown>) => ({ resource: 'https://mcp.example.test/mcp', authorizationServers: ['https://auth.example.test/o/'], scopesSupported: ['hola:mcp'] as ['hola:mcp'], ...over });
+    const prm = (over: Record<string, unknown>) => ({
+      resource: 'https://mcp.example.test/mcp',
+      authorizationServers: ['https://auth.example.test/o/'],
+      scopesSupported: ['hola:mcp'] as ['hola:mcp'],
+      ...over,
+    });
     expect(bad({ prm: prm({ resource: 'http://mcp.example.test/mcp' }) })).toThrow(/resource/);
     expect(bad({ prm: prm({ resource: "https://x.test/'; evil: 1" }) })).toThrow(/resource/);
     expect(bad({ prm: prm({ authorizationServers: [] }) })).toThrow(/authorization servers/);
@@ -374,9 +556,20 @@ describe('grammar refusals', () => {
   });
 
   test('injection cannot add a policy: a hostile-looking but legal input renders only inside its own scalar', () => {
-    const text = renderGatewayConfig(input({ profiles: [{ id: 'a-b', grants: [{ targetId: T1, tools: { kind: 'tools', names: ['x.y-z_1'] } }] }] }));
+    const text = renderGatewayConfig(
+      input({ profiles: [{ id: 'a-b', grants: [{ targetId: T1, tools: { kind: 'tools', names: ['x.y-z_1'] } }] }] }),
+    );
     const d = doc(text);
-    expect(Object.keys(mcpRoute(d).policies).sort()).toEqual(['authorization', 'extAuthz', 'localRateLimit', 'mcpAuthorization', 'mcpGuardrails', 'requestHeaderModifier', 'responseHeaderModifier', 'timeout']);
+    expect(Object.keys(mcpRoute(d).policies).sort()).toEqual([
+      'authorization',
+      'extAuthz',
+      'localRateLimit',
+      'mcpAuthorization',
+      'mcpGuardrails',
+      'requestHeaderModifier',
+      'responseHeaderModifier',
+      'timeout',
+    ]);
   });
 });
 
