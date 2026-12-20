@@ -294,3 +294,27 @@ the order the tasks run them:
    non-qualifying.
 5. **Repository gates**: `bun run --cwd packages/release docs check`, `launch claims check`,
    `ledger check`, `decision check`.
+
+### Slice 06 run (2026-12-20, local Docker, root)
+
+Run on the slice branch with Docker 29.9.3, as root, in the foreground. Tokens are generated per run and
+never recorded.
+
+| Check | Result |
+|---|---|
+| `bun test ./src/__tests__/integration/mcp-pilot.it.ts` | 12 pass, 0 fail (about 85 s): Omnigraph P3, P8, P9, P10, P12; Hindsight HS-KEY, P4 (x2), P10 |
+| `bun test ./src/__tests__/integration/mcp-gateway.it.ts` | 28 pass, 0 fail (includes the per-target Host row) |
+| `bun test src/__tests__/catalog` | 131 pass (pilot fixture sync, manifest agreement with the `upgradeValue` schema) |
+| apps validators and selftests (`validate-manifest`, `validate-catalog`, `validate-qualification` + selftest, `check-docs`, validators, build-catalog, pilot-bundles, push-oci-package selftests) | all OK |
+
+Measured on the real images, not a mock: the gateway's credential file for Omnigraph is the MCP token and never the
+admin token; `graph_list` and a graph whose policy omits `hola-mcp` answer `forbidden`; Omnigraph answers 403 for a foreign
+Host and for a browser Origin; Hindsight's MCP token opens `/mcp` and not REST, and its REST key the reverse; in `direct`
+mode Hindsight's gateway target is refused (401). A rewritten credential file is not re-read by the gateway until the next
+configuration generation (a profile change forced one in P12).
+
+NOT RUN: install, upgrade, rollback, backup and restore on a disposable Hola host (P11, P13); the Traefik route and the UI
+gate; two instances of each app (P6); retention with a real LLM provider.
+
+Hindsight ran with `LLM_PROVIDER=none` and a test-only `HF_HUB_OFFLINE=1` override (the models ship in the image).
+

@@ -1,11 +1,20 @@
 # Contract: the slice 06 pilot bundles (Omnigraph, Hindsight)
 
-> **PROPOSED 2026-12-20 (slice 06 design). Not shipped, not published.** This is what the try-hola/apps
+> **DESIGN TEXT 2026-12-20 (now AGREED, see the note below). Not shipped, not published.** This is what the try-hola/apps
 > pilot pull request builds. The two platform questions (spec § Owner Decisions Pending 11 and 12;
 > plan.md § Slice 06, OPEN-1 and OPEN-2) were **decided by the owner 2026-12-20**: OPEN-1 option (a)
 > (the gateway sends each target's own `<ip>:<port>` as Host) and OPEN-2 option (A) (a generic
 > `upgradeValue` field). Rows marked **[OPEN-1]** or **[OPEN-2]** follow those options. Do not
 > copy a snippet into a published bundle or user documentation as if it were supported.
+
+> **AGREED 2026-12-20 (slice 06 implemented, not published).** The bundles are built in try-hola/apps
+> at commit `45b4e31` on branch `002-mcp-slice06` and exercised by `mcp-pilot.it.ts`. Differences from the
+> text below: the Omnigraph start-up wrapper keeps IPv4 addresses only (an IPv6 entry is dropped, and no
+> address at all stops the container); `HINDSIGHT_API_KEY`'s description now says it no longer opens `/mcp`
+> in `gateway-only` mode; `minHolaVersion` is the placeholder `0.11.0` (above the newest release candidate)
+> until the release that carries the platform changes is known, and is the named merge blocker; the
+> `upgradeValue` field is part of the apps schema and hola's `AppEnvVar`. Measured: a credential file that is
+> rewritten is not re-read by the gateway until the next configuration generation.
 
 Evidence for every rule: [research.md § Slice 06 research](../research.md#slice-06-research-mcp-gateway-06-catalog-pilot-2026-12-20).
 Block grammar: [mcp-manifest-block.md](./mcp-manifest-block.md) (slice 02, unchanged).

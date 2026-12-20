@@ -477,7 +477,7 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
     const origin = await direct(secrets.mcp, `${world.ogIp}:8080`, {
       origin: 'https://attacker.example.test',
     });
-    expect([200, 403]).toContain(origin.status);
+    expect(origin.status).toBe(403);
     const config = await readFile(rt.paths.gatewayConfig, 'utf8');
     expect(config).toContain(`host: "${world.ogIp}:8080"`);
   });
@@ -525,7 +525,6 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
     const r = await callTool('query', {
       graph: 'pilot-rw',
       query: READ,
-      name: 'all',
       name: 'all',
     });
     expect(r.text).not.toContain('"error"');

@@ -2406,6 +2406,14 @@ Tests are under `packages/<package>/src/__tests__/`; every hermetic row passed i
 | O12, FR-057 (bind through the API, OAuth access, unbind) | Authentik-gated `integration/mcp-oauth.it.ts`: 14 pass in the recorded run (2026-12-19); **NOT RUN** in the hermetic suite |
 | Named clients (Claude Code, Claude Desktop, Cursor, VS Code) | **NOT RUN** (slice 07) |
 
+### Slice 06 coverage (added 2026-12-20)
+
+The pilot bundles are covered by `packages/server/src/__tests__/catalog/pilot-bundles.test.ts` (hermetic) and
+`packages/server/src/__tests__/integration/mcp-pilot.it.ts` (Docker-gated, root; real pinned Omnigraph, Hindsight and
+agentgateway images). The full row-by-row map, with each NOT RUN row and its blocker, is
+[plan.md § Slice 06 P-row → test map](./plan.md#slice-06-p-row--test-map-2026-12-20). Rows not run on a disposable Hola
+host (P11 install/upgrade/rollback, P13, the Traefik route and UI gate, two instances per app) are NOT RUN, not passed.
+
 ### Slice 04 coverage (added 2026-12-17)
 
 Tests live under `packages/server/src/__tests__/`. Docker-gated proof is

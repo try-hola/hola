@@ -1856,3 +1856,25 @@ Both are decided (above); no task is blocked on them.
 | P15 | READMEs and qualification records name the exact tested versions and digests, the limits (token reach, Hindsight mode limit, bank auto-create, OPEN-1 dependency) and every NOT RUN row | M10; FR-043 |
 | P16 | Nothing published: draft pull request, release versions, no tag or registry push; rollout plan written | M10 |
 | P17 | hola checks green (`bun run test`, docs, claims, ledger, decision); follow-up issues filed after a duplicate search | M10 |
+
+## Slice 06 P-row → test map (2026-12-20)
+
+| Row | Covered by | Result |
+|---|---|---|
+| P1 | `packages/server/src/__tests__/catalog/pilot-bundles.test.ts` (shape through the real coercers, held guard is in the apps `validators.selftest.sh` / `build-catalog.selftest.sh`) | pass (hola hermetic); apps selftests pass |
+| P2 | `packages/server/src/__tests__/catalog/pilot-bundles.test.ts` (`HOLA_VERSION_TOO_OLD`; gated version offered only as the previous one) | pass; floor value is the placeholder `0.11.0`, the named merge blocker |
+| P3 | `packages/server/src/__tests__/integration/mcp-pilot.it.ts` P3 rows (Omnigraph, real image and real gateway) | pass |
+| P4 | `packages/server/src/__tests__/integration/mcp-pilot.it.ts` HS-KEY and P4 rows (Hindsight, real image) | pass for token separation, bank isolation, profile scope; the setting/README/record disclosure is in the apps PR |
+| P5 | `packages/server/src/__tests__/integration/mcp-pilot.it.ts` (both apps behind one gateway, distinct prefixes, tool calls on each) | pass for one instance of each app |
+| P6 | — | NOT RUN: two instances of each app were not started (needs two compose projects of each pilot app); the prefix rule itself is slice 03 coverage |
+| P7 | `packages/server/src/__tests__/catalog/pilot-bundles.test.ts` (bank grammar, empty slot `invalid`); `mcp-generated-secret.test.ts`; `packages/server/src/__tests__/integration/mcp-pilot.it.ts` (unknown bank created on first use) | pass for the hermetic half and bank auto-create; re-consent on a bank change is slice 02 coverage, not re-run against the bundle |
+| P8 | `packages/server/src/__tests__/integration/mcp-pilot.it.ts` P8 row; `render.test.ts`; `mcp-gateway.it.ts` Host row | pass (Omnigraph foreign Host 403, a browser `Origin` 403, own address 200; rendered `host`); Hindsight has no Host check (not asserted) |
+| P9 | `packages/server/src/__tests__/integration/mcp-pilot.it.ts` P9 row (Omnigraph); `bin/pilot-bundles.selftest.sh` in apps (Hindsight nginx closure on the real nginx image) | pass for Omnigraph; Hindsight closure proven in apps, not through Traefik; UI behind SSO NOT RUN (no Traefik/Authentik) |
+| P10 | `packages/server/src/__tests__/integration/mcp-pilot.it.ts` P10 rows (both apps) | pass: Omnigraph direct admin token 200, Hindsight REST key 200 and gateway MCP token 401 |
+| P11 | `packages/server/src/__tests__/catalog/pilot-bundles.test.ts` (upgrade-default and carry-forward via `mergeUpgradeAppEnv`) | config half pass; install/upgrade/rollback on a Hola host NOT RUN (no host) |
+| P12 | `packages/server/src/__tests__/integration/mcp-pilot.it.ts` P12 (Omnigraph rotation) | pass for Omnigraph; enable/disable participation is slice 04/05 coverage; Hindsight rotation not run |
+| P13 | — | NOT RUN: needs a disposable Hola host |
+| P14 | slice 03 `mcp-compose-unchanged.test.ts` (unchanged by this slice) | not re-run against the pilot bundles; NOT PROVEN for them |
+| P15 | apps READMEs and `qualification/*.json` | pass (validators); tested versions and NOT RUN rows recorded |
+| P16 | apps and hola branches are local; nothing pushed, tagged or published | pass (by construction) |
+| P17 | hola gate and release checks (see quickstart § Slice 06 run) | see quickstart |
