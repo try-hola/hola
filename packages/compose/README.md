@@ -105,7 +105,10 @@ dev server (Vite, internal `:5173`) proxies `/api` to the server container. Add 
 127.0.0.1 app.local.hola traefik.local.hola
 ```
 
-Then open `http://app.local.hola`. (Auth is disabled in development.)
+Then open `http://app.local.hola`. (Auth is disabled in development.) The dev overlay serves the
+Traefik dashboard, unauthenticated and over HTTP, at `http://traefik.local.hola`, or at
+`TRAEFIK_DASHBOARD_DOMAIN` when that is set; the production rule (published only with a domain and
+a Basic-auth password) applies to the production stack, not to this overlay.
 
 ## TLS (production)
 - Set `LETSENCRYPT_EMAIL` and use real, internet-resolvable domains for `HOLA_DOMAIN` and
