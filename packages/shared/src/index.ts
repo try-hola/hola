@@ -2593,6 +2593,19 @@ export type FinalizeDraftResponse = { spec: unknown; checksum: string };
 // ------------------------------------------------------
 export type DeploymentStatus = 'running' | 'stopped' | 'installing' | 'updating' | 'error';
 
+/**
+ * Lifecycle work for a deployment is waiting on a platform dependency before it
+ * runs (#774) — today only the SSO backend (Authentik), which an upgrade restarts
+ * next to the server. Says why the status has not moved; absent otherwise.
+ */
+export type DeploymentWaitingOn = {
+  dependency: 'sso';
+  /** When the wait started (ISO 8601). */
+  since: string;
+  /** Operator-facing explanation, e.g. that the restart stays queued and retries. */
+  message: string;
+};
+
 export type DeploymentListItem = {
   id: string;
   name: string;
@@ -2625,6 +2638,8 @@ export type DeploymentListItem = {
   multiInstance?: boolean;
   // Signature verdict of the active release (spec 013).
   signature?: DeploymentSignature;
+  /** Queued work is waiting on a platform dependency (#774); absent otherwise. */
+  waitingOn?: DeploymentWaitingOn;
   resources?: { cpu: string; memory: string };
   ports: string[];
   lastUpdated: string;
@@ -2656,6 +2671,8 @@ export type DeploymentDetail = {
   resources: { cpu: string; memory: string; disk?: string };
   ports: string[];
   lastUpdated: string;
+  /** Queued work is waiting on a platform dependency (#774); absent otherwise. */
+  waitingOn?: DeploymentWaitingOn;
   // Capability contract roles this install fills (ADR 0004). Absent when the
   // active release declares none, which is the overwhelming majority of apps.
   contracts?: DeploymentContracts;

@@ -483,6 +483,38 @@ The Hola dashboard itself is an OIDC client of the same Authentik.
   manage apps; `hola doctor` reports Authentik's health and the containers to
   look at.
 
+#### When Authentik is slow or restarting
+
+An upgrade restarts Authentik next to the server, and the server queues work at
+start (the network-isolation restarts, restarts of unhealthy apps, jobs a restart
+interrupted). Two settings decide how that work treats an Authentik that is not
+answering yet:
+
+| Setting | Default | What it bounds |
+| --- | --- | --- |
+| `HOLA_AUTHENTIK_READY_TIMEOUT_MS` | `300000` (5 minutes) | How long a start, restart or deploy of an app with SSO waits for Authentik to answer before it runs. |
+| `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS` | `5000` | One attempt of one Authentik API call. |
+
+- **Waiting for Authentik.** Before it touches anything, a lifecycle job of an app
+  with SSO waits for Authentik's readiness check to answer. The app's log says
+  `Waiting for SSO (Authentik) to answer…`, and the deployment carries a
+  `waitingOn` entry that says why. Apps without SSO, and `HOLA_AUTH_MODE=none`,
+  never wait.
+- **Past the bound.** A restart Hola queued for a running app (and a profile change)
+  stays queued and is retried every minute, and the app keeps running its current
+  containers. Any other action, such as an operator's start, fails with an error
+  that names Authentik and `HOLA_AUTHENTIK_READY_TIMEOUT_MS`, and changes no
+  container. Start it again once Authentik is up.
+- **Slow answers.** An Authentik call that only reads, or only sets a value, is
+  retried up to three more times with backoff (1, 2, then 4 seconds) when it times
+  out or Authentik answers 429, 502, 503 or 504. A call that creates something is
+  never repeated, because a create that timed out may still have been applied. An
+  error after the last attempt names the call and `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS`.
+  Several forward-auth apps starting at once no longer overwrite each other's entry
+  on Authentik's embedded outpost.
+
+Set either value in `.env` and run `docker compose up -d server` to apply it.
+
 #### Upgrade note: Hola may add permissions to its own Authentik provisioner account
 
 **Behaviour change.** Installing a forward-auth app whose manifest sets

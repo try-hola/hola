@@ -85,6 +85,22 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   confirmed on it, and keeps it stopped otherwise. A gateway stopped by an operator is never
   started, and its status reads `gateway-stopped`. MCP aggregation is still not shipped.
 
+### Fixed
+
+- Work queued at start no longer fails while an upgrade is still restarting Authentik (#774).
+  A start, restart or deploy of an app with SSO first waits for Authentik to answer, up to
+  `HOLA_AUTHENTIK_READY_TIMEOUT_MS` (default 5 minutes). Past that bound, a restart Hola queued
+  for a running app stays queued and is retried every minute, and the deployment's new
+  `waitingOn` field says why. Any other action fails with an error that names Authentik and the
+  setting. Apps without SSO, and `HOLA_AUTH_MODE=none`, never wait.
+- Starting forward-auth apps against a slow Authentik no longer fails on the first timeout
+  (#775). Authentik calls that only read or set a value are retried with backoff on a timeout or
+  a 429/502/503/504. Calls that create something are never repeated. After the last attempt, the
+  error names the call and `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS`. Concurrent starts no longer drop
+  each other's provider from Authentik's embedded outpost, and no longer create the same group
+  twice. `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS` and the new `HOLA_AUTHENTIK_READY_TIMEOUT_MS` are
+  now passed through the Compose file.
+
 ### Security
 
 - The September 2026 review findings F01–F16 are fixed and covered by hermetic regression

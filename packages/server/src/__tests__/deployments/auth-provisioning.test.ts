@@ -84,6 +84,10 @@ class SpyProvisioner implements ProvisionerService {
     return { healthy: true, lastCheck: new Date() };
   }
 
+  async waitUntilReady() {
+    return { ready: true, boundMs: 0 };
+  }
+
   assertCanProvisionAuthMode(): void {
     // Spy backs every mode (it has a real provider in these tests).
   }
@@ -115,7 +119,12 @@ class SpyProvisioner implements ProvisionerService {
       return {
         env,
         credentials: { clientId: 'cid-123', clientSecret: 'csecret-456', issuer, redirectUri },
-        ref: input.existingRef ?? { mode: 'native-oidc', providerPk: 42, applicationSlug: 'gitea-x', clientId: 'cid-123' },
+        ref: input.existingRef ?? {
+          mode: 'native-oidc',
+          providerPk: 42,
+          applicationSlug: 'gitea-x',
+          clientId: 'cid-123',
+        },
       };
     }
     if (input.mode === 'forward-auth') {
@@ -172,7 +181,7 @@ async function waitForJob(jobs: RealJobService, id: string, timeoutMs = 5000) {
     const job = await jobs.getJob(id);
     if (job && (job.status === 'completed' || job.status === 'failed')) return job;
     if (Date.now() - start > timeoutMs) throw new Error(`Job ${id} did not finish (last status: ${job?.status})`);
-    await new Promise(r => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 10));
   }
 }
 
@@ -187,19 +196,41 @@ describe('Auth provisioning lifecycle', () => {
     await rm(dataRoot, { recursive: true, force: true });
   });
 
-  function makeSystem(opts: { auth?: AppAuthConfig; consumes?: string[]; provides?: string[]; provisioner?: ProvisionerService; docker?: DockerService; withContractTokens?: boolean } = {}) {
+  function makeSystem(
+    opts: {
+      auth?: AppAuthConfig;
+      consumes?: string[];
+      provides?: string[];
+      provisioner?: ProvisionerService;
+      docker?: DockerService;
+      withContractTokens?: boolean;
+    } = {},
+  ) {
     const storage = new RealStorageService({ holaDir: dataRoot });
     const database = new RealDatabaseService(storage);
     const logging = new RealLoggingService(storage);
     const jobs = new RealJobService(database, logging);
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
-    const drafts = new RealDraftService(storage, makeCatalog(opts.auth, opts.consumes, opts.provides), makeValidation());
+    const drafts = new RealDraftService(
+      storage,
+      makeCatalog(opts.auth, opts.consumes, opts.provides),
+      makeValidation(),
+    );
     const provisioner = opts.provisioner ?? new SpyProvisioner();
     const docker = opts.docker ?? new MockDockerService();
     const contractTokens = opts.withContractTokens ? new RealContractTokenService(storage) : undefined;
     const deployments = new RealDeploymentService(
-      storage, jobs, docker, drafts, routing, logging, provisioner,
-      undefined, undefined, undefined, contractTokens,
+      storage,
+      jobs,
+      docker,
+      drafts,
+      routing,
+      logging,
+      provisioner,
+      undefined,
+      undefined,
+      undefined,
+      contractTokens,
     );
     return { storage, jobs, drafts, deployments, provisioner, contractTokens };
   }
@@ -223,7 +254,10 @@ describe('Auth provisioning lifecycle', () => {
     return draftId;
   }
 
-  async function readMaterializedEnv(storage: RealStorageService, deploymentId: string): Promise<Record<string, unknown>> {
+  async function readMaterializedEnv(
+    storage: RealStorageService,
+    deploymentId: string,
+  ): Promise<Record<string, unknown>> {
     const raw = await storage.readFileAsString(`deployments/${deploymentId}/runtime/docker-compose.yml`);
     const doc = parse(raw) as { services?: Record<string, { environment?: Record<string, unknown> }> };
     return doc.services?.gitea?.environment ?? {};
@@ -350,7 +384,11 @@ describe('Auth provisioning lifecycle', () => {
     await sys.drafts.finalizeDraft(draftId);
 
     // With an operator email the .env carries it verbatim (Compose uses it).
-    const withEmail = await sys.deployments.createFromDraft({ draftId, name: 'gitea', installedBy: { email: 'op@example.com' } });
+    const withEmail = await sys.deployments.createFromDraft({
+      draftId,
+      name: 'gitea',
+      installedBy: { email: 'op@example.com' },
+    });
     expect((await waitForJob(sys.jobs, withEmail.jobId!)).status).toBe('completed');
     const dotenv = await sys.storage.readFileAsString(`deployments/${withEmail.deploymentId}/runtime/.env`);
     expect(dotenv).toContain('ADMIN_EMAIL="op@example.com"');
@@ -386,7 +424,11 @@ describe('Auth provisioning lifecycle', () => {
     });
     await sys.drafts.finalizeDraft(draftId);
 
-    const created = await sys.deployments.createFromDraft({ draftId, name: 'gitea', installedBy: { email: 'op@example.com' } });
+    const created = await sys.deployments.createFromDraft({
+      draftId,
+      name: 'gitea',
+      installedBy: { email: 'op@example.com' },
+    });
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
 
     // The runtime .env supplies the variable Compose interpolates...
@@ -443,7 +485,11 @@ describe('Auth provisioning lifecycle', () => {
 
     // An email-only installer (a record from before usernames were captured) has
     // no username either.
-    const created = await sys.deployments.createFromDraft({ draftId, name: 'gitea', installedBy: { email: 'op@example.com' } });
+    const created = await sys.deployments.createFromDraft({
+      draftId,
+      name: 'gitea',
+      installedBy: { email: 'op@example.com' },
+    });
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
     const env = await readMaterializedEnv(sys.storage, created.deploymentId);
     expect(env.BARE ?? '').toBe('');
@@ -466,13 +512,21 @@ describe('Auth provisioning lifecycle', () => {
         },
       };
       const sys = makeSystem({ auth });
-      const created = await sys.deployments.createFromDraft({ draftId: await finalizedDraft(sys.drafts), name: 'gitea' });
+      const created = await sys.deployments.createFromDraft({
+        draftId: await finalizedDraft(sys.drafts),
+        name: 'gitea',
+      });
       expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
 
       // A GENERIC creds file (not the app's config format) was written under
       // <HOLA_APPS_BIND_ROOT>/<deploymentId>/ (the host path ${HOLA_APP_DATA} maps to).
       const file = join(process.env.HOLA_APPS_BIND_ROOT, created.deploymentId, 'oidc.json');
-      const doc = JSON.parse(await readFile(file, 'utf-8')) as { issuer: string; clientId: string; clientSecret: string; redirectUri: string };
+      const doc = JSON.parse(await readFile(file, 'utf-8')) as {
+        issuer: string;
+        clientId: string;
+        clientSecret: string;
+        redirectUri: string;
+      };
       expect(doc.clientId).toBe('cid-123');
       expect(doc.clientSecret).toBe('csecret-456');
       expect(doc.issuer).toBe('https://auth.example.com/application/o/gitea-x/');
@@ -565,14 +619,20 @@ describe('Auth provisioning lifecycle', () => {
 
       // A registry consumer (e.g. a dashboard) installs first... (distinct apps
       // so their routing hosts don't collide).
-      const consumer = await sys.deployments.createFromDraft({ draftId: await finalizeFor('homepage'), name: 'homepage' });
+      const consumer = await sys.deployments.createFromDraft({
+        draftId: await finalizeFor('homepage'),
+        name: 'homepage',
+      });
       expect((await waitForJob(sys.jobs, consumer.jobId!)).status).toBe('completed');
       // ...then a second app installs, which must show up in the consumer's feed.
       const other = await sys.deployments.createFromDraft({ draftId: await finalizeFor('gitea'), name: 'gitea' });
       expect((await waitForJob(sys.jobs, other.jobId!)).status).toBe('completed');
 
       const feed = join(process.env.HOLA_APPS_BIND_ROOT, consumer.deploymentId, 'registry.json');
-      const doc = JSON.parse(await readFile(feed, 'utf-8')) as { version: number; apps: Array<{ name: string; url?: string; status: string }> };
+      const doc = JSON.parse(await readFile(feed, 'utf-8')) as {
+        version: number;
+        apps: Array<{ name: string; url?: string; status: string }>;
+      };
       expect(doc.version).toBe(1); // versioned feed
       const names = doc.apps.map((a) => a.name);
       expect(names).toEqual(['gitea', 'homepage']); // sorted, both present
@@ -730,7 +790,8 @@ describe('Auth provisioning lifecycle', () => {
 
     test('enforce (spec 012): those services join the app network, the contract gateway is attached to it, nothing joins hola', async () => {
       const docker = new MockDockerService();
-      for (const c of ['traefik', 'hola-server', 'authentik-ldap', 'authentik-server', 'hola-contracts']) docker.containerAttachments.set(c, new Set(['hola']));
+      for (const c of ['traefik', 'hola-server', 'authentik-ldap', 'authentik-server', 'hola-contracts'])
+        docker.containerAttachments.set(c, new Set(['hola']));
       const sys = makeSystem({ auth: undefined, provides: ['backup@1'], withContractTokens: true, docker });
       const created = await sys.deployments.createFromDraft({
         draftId: await finalizedMultiServiceDraft(sys.drafts),
@@ -742,7 +803,10 @@ describe('Auth provisioning lifecycle', () => {
       const raw = await sys.storage.readFileAsString(`deployments/${created.deploymentId}/runtime/docker-compose.yml`);
       const doc = parse(raw) as {
         networks?: Record<string, unknown>;
-        services: Record<string, { networks?: Record<string, { aliases?: string[] }>; environment?: Record<string, string> }>;
+        services: Record<
+          string,
+          { networks?: Record<string, { aliases?: string[] }>; environment?: Record<string, string> }
+        >;
       };
       expect(doc.networks?.hola).toBeUndefined();
       expect(doc.services.gitea?.networks?.hola).toBeUndefined();
@@ -761,7 +825,7 @@ describe('Auth provisioning lifecycle', () => {
       expect(doc.services.sidekick?.networks?.default?.aliases).toBeUndefined();
     });
 
-    test('auth env stays INGRESS-ONLY — it configures the app\'s front door, not every container', async () => {
+    test("auth env stays INGRESS-ONLY — it configures the app's front door, not every container", async () => {
       const sys = makeSystem({ auth: OIDC_AUTH, provides: ['backup@1'], withContractTokens: true });
       const created = await sys.deployments.createFromDraft({
         draftId: await finalizedMultiServiceDraft(sys.drafts),
@@ -789,9 +853,12 @@ describe('Auth provisioning lifecycle', () => {
     const prevVersion = process.env.HOLA_VERSION;
 
     afterEach(() => {
-      if (prevServerImage === undefined) delete process.env.HOLA_SERVER_IMAGE; else process.env.HOLA_SERVER_IMAGE = prevServerImage;
-      if (prevDockerSocket === undefined) delete process.env.HOLA_DOCKER_SOCKET; else process.env.HOLA_DOCKER_SOCKET = prevDockerSocket;
-      if (prevVersion === undefined) delete process.env.HOLA_VERSION; else process.env.HOLA_VERSION = prevVersion;
+      if (prevServerImage === undefined) delete process.env.HOLA_SERVER_IMAGE;
+      else process.env.HOLA_SERVER_IMAGE = prevServerImage;
+      if (prevDockerSocket === undefined) delete process.env.HOLA_DOCKER_SOCKET;
+      else process.env.HOLA_DOCKER_SOCKET = prevDockerSocket;
+      if (prevVersion === undefined) delete process.env.HOLA_VERSION;
+      else process.env.HOLA_VERSION = prevVersion;
     });
 
     test('granted: the sidecar is injected with the resolved image/socket, DOCKER_HOST on the app service, no contract token', async () => {
@@ -806,7 +873,9 @@ describe('Auth provisioning lifecycle', () => {
       expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
 
       const raw = await sys.storage.readFileAsString(`deployments/${created.deploymentId}/runtime/docker-compose.yml`);
-      const doc = parse(raw) as { services: Record<string, { image?: string; volumes?: string[]; environment?: Record<string, string> }> };
+      const doc = parse(raw) as {
+        services: Record<string, { image?: string; volumes?: string[]; environment?: Record<string, string> }>;
+      };
       expect(doc.services['hola-docker-proxy']).toBeDefined();
       expect(doc.services['hola-docker-proxy'].image).toBe('ghcr.io/try-hola/server:9.9.9');
       expect(doc.services['hola-docker-proxy'].volumes).toContain('/custom/docker.sock:/var/run/docker.sock:ro');
@@ -855,7 +924,10 @@ describe('Auth provisioning lifecycle', () => {
 
     test('an app that neither provides nor is granted container-logs gets none of it', async () => {
       const sys = makeSystem({ auth: undefined });
-      const created = await sys.deployments.createFromDraft({ draftId: await finalizedDraft(sys.drafts), name: 'gitea' });
+      const created = await sys.deployments.createFromDraft({
+        draftId: await finalizedDraft(sys.drafts),
+        name: 'gitea',
+      });
       expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
       const raw = await sys.storage.readFileAsString(`deployments/${created.deploymentId}/runtime/docker-compose.yml`);
       expect(raw).not.toContain('hola-docker-proxy');
@@ -892,11 +964,15 @@ describe('Auth provisioning lifecycle', () => {
 
       await sys.deployments.deleteDeployment(created.deploymentId);
 
-      expect(await sys.storage.fileExists(`deployments/${created.deploymentId}/runtime/docker-compose.yml`)).toBe(false);
+      expect(await sys.storage.fileExists(`deployments/${created.deploymentId}/runtime/docker-compose.yml`)).toBe(
+        false,
+      );
       const tokenFileExists = await sys.storage.fileExists('config/contract-tokens.json');
       if (tokenFileExists) {
         const raw = await sys.storage.readFileAsString('config/contract-tokens.json');
-        expect(JSON.parse(raw).tokens.find((t: { deploymentId: string }) => t.deploymentId === created.deploymentId)).toBeUndefined();
+        expect(
+          JSON.parse(raw).tokens.find((t: { deploymentId: string }) => t.deploymentId === created.deploymentId),
+        ).toBeUndefined();
       }
     });
   });
@@ -982,7 +1058,7 @@ describe('Auth provisioning lifecycle', () => {
     // so the endpoint falls back to the lifecycle event log — otherwise the user
     // sees an empty result and can't tell why the install failed.
     const logs = await sys.deployments.getDeploymentLogs(created.deploymentId);
-    const text = logs.items.map(i => i.message).join('\n');
+    const text = logs.items.map((i) => i.message).join('\n');
     expect(text).toMatch(/action '\w+' failed: simulated provisioning failure/i);
     // Spec 016 (#618): the response also says no containers exist yet and names
     // the failed job — which survives a restart, unlike the in-memory event log.
@@ -1006,7 +1082,7 @@ describe('Auth provisioning lifecycle', () => {
     // app's DECLARED mode + deterministic name.
     await sys.deployments.deleteDeployment(created.deploymentId);
 
-    const byName = spy.deprovisions.find(d => !d.ref);
+    const byName = spy.deprovisions.find((d) => !d.ref);
     expect(byName).toBeDefined();
     expect(byName!.mode).toBe('native-oidc');
     expect(byName!.appName).toBe('gitea');
@@ -1074,9 +1150,18 @@ describe('Auth provisioning lifecycle', () => {
         check: ['gitea', 'admin', 'auth', 'list'],
         checkMatch: 'authentik',
         command: [
-          'gitea', 'admin', 'auth', 'add-oauth', '--name', 'authentik',
-          '--key', '{{clientId}}', '--secret', '{{clientSecret}}',
-          '--auto-discover-url', '{{issuer}}.well-known/openid-configuration',
+          'gitea',
+          'admin',
+          'auth',
+          'add-oauth',
+          '--name',
+          'authentik',
+          '--key',
+          '{{clientId}}',
+          '--secret',
+          '{{clientSecret}}',
+          '--auto-discover-url',
+          '{{issuer}}.well-known/openid-configuration',
         ],
       },
     },
@@ -1102,13 +1187,15 @@ describe('Auth provisioning lifecycle', () => {
 
     // The add-oauth command ran in the ingress service as the configured user,
     // with placeholders substituted by the provisioned credentials.
-    const addCall = docker.execCalls.find(c => c.command.includes('add-oauth'));
+    const addCall = docker.execCalls.find((c) => c.command.includes('add-oauth'));
     expect(addCall).toBeDefined();
     expect(addCall!.service).toBe('gitea');
     expect(addCall!.user).toBe('git');
     expect(addCall!.command).toContain('cid-123');
     expect(addCall!.command).toContain('csecret-456');
-    expect(addCall!.command).toContain('https://auth.example.com/application/o/gitea-x/.well-known/openid-configuration');
+    expect(addCall!.command).toContain(
+      'https://auth.example.com/application/o/gitea-x/.well-known/openid-configuration',
+    );
 
     // The app has no env mapping, so nothing was injected into the compose.
     expect(await readMaterializedEnv(sys.storage, created.deploymentId)).toEqual({});
@@ -1145,7 +1232,7 @@ describe('Auth provisioning lifecycle', () => {
 
   // --- protectedBypassPaths: secret resolved from the app's OWN appEnv (#89 rework) ---
 
-  test('forward-auth: resolves protectedBypassPaths secret from the app\'s own appEnv and passes it to the provisioner', async () => {
+  test("forward-auth: resolves protectedBypassPaths secret from the app's own appEnv and passes it to the provisioner", async () => {
     const auth: AppAuthConfig = {
       mode: 'forward-auth',
       forwardAuth: { protectedBypassPaths: ['/opds'], bypassAuthPasswordEnv: 'OPDS_BYPASS_PASSWORD' },
@@ -1186,7 +1273,7 @@ describe('Auth provisioning lifecycle', () => {
     expect(spy.provisions[0].bypassAuthSecret).toBeUndefined();
   });
 
-  test('forward-auth: identitySecretEnv resolves from the app\'s own appEnv onto the GATED router only', async () => {
+  test("forward-auth: identitySecretEnv resolves from the app's own appEnv onto the GATED router only", async () => {
     const auth: AppAuthConfig = {
       mode: 'forward-auth',
       forwardAuth: { identitySecretEnv: 'IDENTITY_SECRET' },
@@ -1210,7 +1297,9 @@ describe('Auth provisioning lifecycle', () => {
     const gated = dyn.http.routers[created.deploymentId];
     const secretMw = `${created.deploymentId}-identity-secret`;
     expect(gated.middlewares.at(-1)).toBe(secretMw);
-    expect(dyn.http.middlewares[secretMw].headers.customRequestHeaders['X-Hola-Identity-Secret']).toBe('identity-secret-value');
+    expect(dyn.http.middlewares[secretMw].headers.customRequestHeaders['X-Hola-Identity-Secret']).toBe(
+      'identity-secret-value',
+    );
     // No other router (outpost, any bypass) carries the proof the gate ran.
     for (const [name, router] of Object.entries(dyn.http.routers as Record<string, { middlewares?: string[] }>)) {
       if (name !== created.deploymentId) expect(router.middlewares ?? []).not.toContain(secretMw);
@@ -1240,7 +1329,9 @@ describe('Auth provisioning lifecycle', () => {
       options: { autoStart: false },
     });
     const mapExists = await sys.storage.fileExists('runtime/traefik/routing-map.json');
-    const mapBefore = mapExists ? JSON.parse(await sys.storage.readFileAsString('runtime/traefik/routing-map.json')) : {};
+    const mapBefore = mapExists
+      ? JSON.parse(await sys.storage.readFileAsString('runtime/traefik/routing-map.json'))
+      : {};
     expect(mapBefore['gitea.local.hola']).toBeUndefined();
 
     // Once started, provisioning runs and the route appears WITH the gate.
@@ -1258,7 +1349,7 @@ describe('Auth provisioning lifecycle', () => {
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
 
     // Both the primary (oidc) and the fallback (forward-auth) were provisioned.
-    expect(spy.provisions.map(p => p.mode)).toEqual(['native-oidc', 'forward-auth']);
+    expect(spy.provisions.map((p) => p.mode)).toEqual(['native-oidc', 'forward-auth']);
 
     // OIDC env was injected AND the route is gated by the forward-auth middleware.
     const env = await readMaterializedEnv(sys.storage, created.deploymentId);
@@ -1272,14 +1363,22 @@ describe('Auth provisioning lifecycle', () => {
     expect(meta.metadata.auth.fallbackRef.mode).toBe('forward-auth');
 
     await sys.deployments.deleteDeployment(created.deploymentId);
-    expect(spy.deprovisions.map(d => d.ref?.mode).sort()).toEqual(['forward-auth', 'native-oidc']);
+    expect(spy.deprovisions.map((d) => d.ref?.mode).sort()).toEqual(['forward-auth', 'native-oidc']);
   });
 
   test('native-ldap: injects the bind config into the ingress service', async () => {
     const sys = makeSystem({
       auth: {
         mode: 'native-ldap',
-        ldap: { env: { host: 'LDAP_HOST', port: 'LDAP_PORT', bindDn: 'LDAP_BIND_DN', bindPassword: 'LDAP_BIND_PW', baseDn: 'LDAP_BASE_DN' } },
+        ldap: {
+          env: {
+            host: 'LDAP_HOST',
+            port: 'LDAP_PORT',
+            bindDn: 'LDAP_BIND_DN',
+            bindPassword: 'LDAP_BIND_PW',
+            baseDn: 'LDAP_BASE_DN',
+          },
+        },
       },
     });
     const spy = sys.provisioner as SpyProvisioner;
@@ -1306,7 +1405,7 @@ describe('Auth provisioning lifecycle', () => {
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
 
     // The guard matched, so only the check ran — no add-oauth.
-    expect(docker.execCalls.some(c => c.command.includes('add-oauth'))).toBe(false);
-    expect(docker.execCalls.some(c => c.command.includes('list'))).toBe(true);
+    expect(docker.execCalls.some((c) => c.command.includes('add-oauth'))).toBe(false);
+    expect(docker.execCalls.some((c) => c.command.includes('list'))).toBe(true);
   });
 });
