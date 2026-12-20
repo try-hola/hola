@@ -15,9 +15,8 @@ draft → validate → finalize → deploy → manage — through real Docker Co
 orchestration and Traefik routing, with state that survives restarts. Some
 features remain on the roadmap (see [What Hola Does](#what-hola-does)).
 
-**Release status (2026-12-15):** public beta. The latest stable release is `cli-v0.10.0`,
-and the latest pre-release is `cli-v0.11.0-rc.18`. Work merged to `main` since then is not in
-any release tag yet; see [CHANGELOG.md](CHANGELOG.md).
+**Release status:** Public beta. See [GitHub Releases](https://github.com/try-hola/hola/releases)
+for published builds and [CHANGELOG.md](CHANGELOG.md) for changes on `main` awaiting release.
 
 **New here? Start with the [quickstart](docs/quickstart.md).**
 
@@ -44,7 +43,7 @@ stable release, add `--prerelease`:
 curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh | sh -s -- --prerelease
 ```
 
-(Or pin an exact tag with `HOLA_VERSION=cli-v0.7.6-rc.2 sh`.)
+(Or pin a published tag by setting `HOLA_VERSION` on the `sh` side of the pipe.)
 
 Then set up a server with `hola bootstrap --host user@your-vm`, or point the CLI at an
 existing one (`HOLA_API_URL` + `HOLA_TOKEN`). See
@@ -80,14 +79,14 @@ Hola streamlines self‑hosted app deployments for home lab hobbyists, tinkerers
 - Traefik-based routing for deployed apps (no host-port publishing)
 - Health, logs (live job/log streaming), and status views
 - Durable state: drafts, deployments, releases, and routing survive restarts
-- Single sign-on through a bundled Authentik, on by default. It covers the dashboard and
-  each app, which signs in through native OIDC, Traefik forward-auth or LDAP, depending on
-  what the app supports. The CLI and API use the admin API key (see the auth ADR).
+- Single sign-on through a bundled Authentik, on by default for the dashboard. Apps that
+  declare SSO use native OIDC, Traefik forward-auth or LDAP. Other apps use their own login.
+  The CLI and API use the admin API key (see the auth ADR).
 - App backups through a backup provider app (Backrest) with a coverage view;
   restore-on-install; pre-upgrade snapshots with data-aware rollback
 - Per-app release channels (stable or pre-release)
-- Release signing and verification in `hola bootstrap` and the CLI installer (on `main`;
-  no published release is signed yet, [#652](https://github.com/try-hola/hola/issues/652))
+- Release signing in CI and verification in `hola bootstrap` and the CLI installer are
+  implemented on `main`. First signed publication is tracked in [#652](https://github.com/try-hola/hola/issues/652).
 - Private Tailscale ingress (**experimental**: not yet verified on a real tailnet)
 
 **Roadmap (not yet implemented):**
@@ -95,9 +94,9 @@ Hola streamlines self‑hosted app deployments for home lab hobbyists, tinkerers
 - Scheduled platform backups, and restoring the whole platform from the dashboard. Backing
   up the platform itself is a manual procedure today; see the
   [operator handbook](docs/operator-handbook.md#backup).
-- A platform-wide MCP endpoint that aggregates apps' tools (spec 002, a draft: MCP
-  aggregation is not shipped; see [mcp-clients.md](docs/mcp-clients.md)). Some catalog
-  apps serve their own MCP endpoint.
+- Platform-wide MCP aggregation is unshipped. The implementation on `main` is off by
+  default and awaiting release qualification. Some catalog apps serve their own MCP endpoint.
+  See [MCP client setup](docs/mcp-clients.md) for the implementation status.
 
 Non-goals (see full PRD for details):
 - Not a hosted SaaS; focuses on local/self-hosted environments
@@ -113,6 +112,7 @@ Non-goals (see full PRD for details):
 │   ├── shared/    # Shared TS configs/types  
 │   ├── cli/       # Command-line interface
 │   ├── sdk/       # TypeScript client library
+│   ├── release/   # Release readiness and documentation tooling
 │   └── compose/   # Docker Compose stack
 ├── docs/          # architecture, operations, ADRs (+ historical UX spec/review)
 ├── .bun-version   # Bun version pin
@@ -135,6 +135,7 @@ Key entry points:
 - **@hola/shared**: Centralized API route constants and TypeScript models used across server, web, CLI, and SDK. See `packages/shared` → [README](packages/shared/README.md).
 - **@hola/cli**: The `hola` command: set up a host over SSH, browse the catalog, install and manage apps. See `packages/cli` → [README](packages/cli/README.md).
 - **@hola/sdk**: Lightweight typed client for programmatic access to the Hola API (Node/scripts/integrations). See `packages/sdk` → [README](packages/sdk/README.md).
+- **@hola/release** runs release evidence, governance and documentation checks. See its [README](packages/release/README.md).
 - **@hola/compose**: Docker Compose stack wiring Traefik, web, and server for local or single-host setups. See `packages/compose` → [README](packages/compose/README.md).
 
 ## Tech Stack
@@ -144,6 +145,7 @@ Key entry points:
 - Frontend: Vite, React, TailwindCSS, React Router
 - Server: Bun-native HTTP with real-time SSE
 - Linting: ESLint (flat config)
+- Formatting: Prettier on changed JavaScript, TypeScript and stylesheet files
 - CI: GitHub Actions with oven-sh/setup-bun
 
 ## Environment and Configuration
@@ -232,15 +234,17 @@ bun run dev:web
 bun run dev:server
 ```
 
-Type-check and lint all packages:
+Format changed source files, then run the checks:
 ```bash
+bun run format
+bun run format:check
 bun run typecheck
 bun run lint
 ```
 
 Run tests:
 ```bash
-bun run test                # Server (Bun) + web (Vitest) suites
+bun run test                # Server, web, CLI and release-tooling suites
 bun run test:web            # Web tests only
 bun run test:server         # Server tests only
 
@@ -262,7 +266,7 @@ Root workspace scripts orchestrate common flows:
 - `build`: build all packages
 - `typecheck`: tsc --noEmit across packages
 - `lint`: eslint across packages
-- `test`: run all tests across packages
+- `test`: run the server, web, CLI and release-tooling suites
 - `test:web`: web tests using Vitest
 - `test:server`: server tests using Bun
 - `test:all`: run tests in all packages

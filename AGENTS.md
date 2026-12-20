@@ -25,7 +25,8 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
 ## Commands
 
 - `bun run typecheck` · `bun run lint` · `bun run build` — across all packages.
-- `bun run test` — server unit suite + web tests. `bun --cwd packages/server test`
+- `bun run format` and `bun run format:check` apply and check Prettier on changed source files.
+- `bun run test` — server, web, CLI and release-tooling suites. `bun --cwd packages/server test`
   for server only.
 - **Integration tests** (`*.it.ts`) are **excluded** from the default suite and
   **gated on a reachable Docker daemon** (`describe.skipIf(!dockerOk)`). Run via
@@ -102,7 +103,7 @@ cover everything. Use them like this:
 - **UI testing is headless** — `bin/vm-web-check` drives Chromium (Playwright)
   from the container against the dashboard URL (login + render assertions +
   screenshots). No in-VM desktop or VNC.
-- **Full e2e (CLI + browser)** — the **`vm-e2e` skill** (`.Codex/skills/vm-e2e/`)
+- **Full e2e (CLI + browser)** — the **`vm-e2e` skill** (`.claude/skills/vm-e2e/`)
   runs the whole loop: create VM → `hola bootstrap --host hola-vm-<id>` (the CLI's
   own SSH installer) → verify the stack → `bin/vm-web-check` →
   snapshot-on-fail / destroy-on-pass. Prefer it over hand-stitching the steps.

@@ -2,7 +2,7 @@
 
 This is the first-run path for a new operator: check the host, install, sign in,
 install a first app, open it and confirm its data survives a restart. Every
-command below exists in the `hola` CLI; if one fails, run `hola doctor` (see
+command below exists in the `hola` CLI on `main`; if one fails, run `hola doctor` (see
 [When something fails](#when-something-fails)).
 
 Hola is a **single-host, single-operator public beta**. Everything runs on one
@@ -53,7 +53,7 @@ hola bootstrap --host user@your-host
 
 1. probes the host (Docker, Compose, permissions, memory, disk, architecture,
    ports) and stops with the action to take if anything is missing;
-2. downloads the signed compose bundle for your CLI's version;
+2. downloads the Compose bundle for your CLI's version and verifies it on builds that support signed artifacts;
 3. writes the `.env` (over stdin, so secrets never appear on a command line);
 4. runs the installer, which pulls the images and starts the stack;
 5. waits for the dashboard to answer, then fetches your first sign-in link.
