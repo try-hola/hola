@@ -104,7 +104,15 @@ describe('deployment signature surface (spec 013)', () => {
     const jobs = new RealJobService(database, logging);
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
     const drafts = new RealDraftService(storage, makeCatalog(), makeValidation());
-    const deployments = new RealDeploymentService(storage, jobs, new MockDockerService(), drafts, routing, logging, new MockProvisionerService());
+    const deployments = new RealDeploymentService(
+      storage,
+      jobs,
+      new MockDockerService(),
+      drafts,
+      routing,
+      logging,
+      new MockProvisionerService(),
+    );
     return { jobs, drafts, deployments };
   }
 
@@ -118,10 +126,19 @@ describe('deployment signature surface (spec 013)', () => {
   test('install records the verdict; detail and list serve it without the fingerprint', async () => {
     const { drafts, deployments } = makeSystem();
     nextSignature = verdict();
-    const dep = await deployments.createFromDraft({ draftId: await finalizedDraft(drafts, '1.0.0'), name: 'gitea', options: { autoStart: false } });
+    const dep = await deployments.createFromDraft({
+      draftId: await finalizedDraft(drafts, '1.0.0'),
+      name: 'gitea',
+      options: { autoStart: false },
+    });
 
     const detail = await deployments.getDeployment(dep.deploymentId);
-    expect(detail.signature).toMatchObject({ status: 'verified', trustSource: 'official', fromCache: false, trustChanged: false });
+    expect(detail.signature).toMatchObject({
+      status: 'verified',
+      trustSource: 'official',
+      fromCache: false,
+      trustChanged: false,
+    });
     expect(JSON.stringify(detail.signature)).not.toContain('trustFingerprint');
     const listed = (await deployments.listDeployments({})).items.find((d) => d.id === dep.deploymentId);
     expect(listed?.signature).toEqual(detail.signature);
@@ -130,12 +147,22 @@ describe('deployment signature surface (spec 013)', () => {
   test('promote serves the new release verdict; rollback serves the target release verdict', async () => {
     const { jobs, drafts, deployments } = makeSystem();
     nextSignature = verdict();
-    const dep = await deployments.createFromDraft({ draftId: await finalizedDraft(drafts, '1.0.0'), name: 'gitea', options: { autoStart: false } });
+    const dep = await deployments.createFromDraft({
+      draftId: await finalizedDraft(drafts, '1.0.0'),
+      name: 'gitea',
+      options: { autoStart: false },
+    });
     const release1 = dep.releaseId;
 
     nextSignature = verdict({ status: 'unsigned', reason: 'no signature', trustSource: 'official', fromCache: true });
-    await deployments.promote(dep.deploymentId, { draftId: await finalizedDraft(drafts, '1.1.0'), options: { autoStart: false } });
-    expect((await deployments.getDeployment(dep.deploymentId)).signature).toMatchObject({ status: 'unsigned', fromCache: true });
+    await deployments.promote(dep.deploymentId, {
+      draftId: await finalizedDraft(drafts, '1.1.0'),
+      options: { autoStart: false },
+    });
+    expect((await deployments.getDeployment(dep.deploymentId)).signature).toMatchObject({
+      status: 'unsigned',
+      fromCache: true,
+    });
 
     const rb = await deployments.rollback(dep.deploymentId, { targetReleaseId: release1 });
     await waitForJob(jobs, rb.jobId);
@@ -144,14 +171,20 @@ describe('deployment signature surface (spec 013)', () => {
 
   test('a release created without a recorded verdict reads as not-recorded', async () => {
     const { drafts, deployments } = makeSystem();
-    const dep = await deployments.createFromDraft({ draftId: await finalizedDraft(drafts, '1.0.0'), name: 'gitea', options: { autoStart: false } });
+    const dep = await deployments.createFromDraft({
+      draftId: await finalizedDraft(drafts, '1.0.0'),
+      name: 'gitea',
+      options: { autoStart: false },
+    });
     expect((await deployments.getDeployment(dep.deploymentId)).signature).toEqual({ status: 'not-recorded' });
   });
 
   test('a draft PATCH cannot forge a verdict', async () => {
     const { drafts, deployments } = makeSystem();
     const { draftId } = await drafts.createDraft({ appId: 'gitea', version: '1.0.0' });
-    const forged = { composeOverride: COMPOSE, bundleSignature: verdict() } as unknown as Parameters<RealDraftService['updateDraft']>[1];
+    const forged = { composeOverride: COMPOSE, bundleSignature: verdict() } as unknown as Parameters<
+      RealDraftService['updateDraft']
+    >[1];
     await drafts.updateDraft(draftId, forged);
     await drafts.finalizeDraft(draftId);
     const dep = await deployments.createFromDraft({ draftId, name: 'gitea', options: { autoStart: false } });
@@ -190,11 +223,45 @@ describe('trustChanged', () => {
   });
 });
 
+describe('sourceSignatureTrust reports the effective policy per source', () => {
+  test('unset policy: official required by default, custom optional', () => {
+    const now = {
+      envTrust: {},
+      official: OFFICIAL_TRUST,
+      policy: 'optional' as const,
+      policySource: 'default' as const,
+    };
+    expect(sourceSignatureTrust('hola', now)).toMatchObject({ policy: 'required', policySource: 'default' });
+    expect(sourceSignatureTrust('hola', now).description).toContain(
+      'Signature policy: required (the server default, HOLA_SIGNATURE_POLICY is unset).',
+    );
+    expect(sourceSignatureTrust('acme', now)).toMatchObject({ policy: 'optional', policySource: 'default' });
+  });
+
+  test('explicit policy applies to every source', () => {
+    const now = {
+      envTrust: {},
+      official: OFFICIAL_TRUST,
+      policy: 'optional' as const,
+      policySource: 'operator' as const,
+    };
+    expect(sourceSignatureTrust('hola', now)).toMatchObject({ policy: 'optional', policySource: 'operator' });
+    expect(sourceSignatureTrust('acme', { ...now, policy: 'required' })).toMatchObject({
+      policy: 'required',
+      policySource: 'operator',
+    });
+  });
+});
+
 describe('sourceSignatureTrust', () => {
   test('official for the built-in source, operator or none otherwise', () => {
     expect(sourceSignatureTrust('hola', { envTrust: {}, official: OFFICIAL_TRUST }).source).toBe('official');
-    expect(sourceSignatureTrust('hola', { envTrust: {}, official: OFFICIAL_TRUST }).description).toContain(OFFICIAL_STABLE_IDENTITY);
+    expect(sourceSignatureTrust('hola', { envTrust: {}, official: OFFICIAL_TRUST }).description).toContain(
+      OFFICIAL_STABLE_IDENTITY,
+    );
     expect(sourceSignatureTrust('acme', { envTrust: {}, official: OFFICIAL_TRUST }).source).toBe('none');
-    expect(sourceSignatureTrust('acme', { envTrust: { keyPath: '/k.pub' }, official: OFFICIAL_TRUST }).source).toBe('operator');
+    expect(sourceSignatureTrust('acme', { envTrust: { keyPath: '/k.pub' }, official: OFFICIAL_TRUST }).source).toBe(
+      'operator',
+    );
   });
 });

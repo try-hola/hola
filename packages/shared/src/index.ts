@@ -1500,6 +1500,9 @@ export type CatalogSourceTrust = 'verified' | 'custom';
  */
 export type TrustSource = 'official' | 'operator' | 'none';
 
+/** Whether a signature policy is HOLA_SIGNATURE_POLICY's unset default or the operator's explicit value. */
+export type SignaturePolicySource = 'default' | 'operator';
+
 /** F05 three-state verdict. `verified` is the ONLY state that means "signed by a trusted identity". */
 export type BundleSignatureStatus = 'verified' | 'unsigned' | 'unverifiable';
 
@@ -1518,8 +1521,18 @@ export type BundleSignatureRecord = {
   trustFingerprint?: string;
   /** Human description of that trust root (identity/issuer or key path). */
   trustDescription?: string;
-  /** Policy in force when judged (`none` means verification was not attempted). */
+  /**
+   * The EFFECTIVE policy this bundle was judged under (`none` means verification
+   * was not attempted). Per source: with HOLA_SIGNATURE_POLICY unset the official
+   * catalog is `required` and everything else `optional`.
+   */
   policy: 'none' | 'optional' | 'required';
+  /**
+   * Where `policy` came from: `default` (HOLA_SIGNATURE_POLICY unset) or
+   * `operator` (set explicitly; applies to every source). Absent on records
+   * written before this was recorded.
+   */
+  policySource?: SignaturePolicySource;
   /** True when a persisted verified verdict was reused for an unchanged digest + trust root. */
   fromCache: boolean;
   checkedAt: string;
@@ -1535,7 +1548,14 @@ export type DeploymentSignature =
   (Omit<BundleSignatureRecord, 'trustFingerprint'> & { trustChanged: boolean }) | { status: 'not-recorded' };
 
 /** Trust root that applies to a catalog source's bundles (spec 013). */
-export type CatalogSourceSignatureTrust = { source: TrustSource; description: string };
+export type CatalogSourceSignatureTrust = {
+  source: TrustSource;
+  description: string;
+  /** Effective signature policy for this source's bundles (official: refs in the official namespace). */
+  policy?: 'none' | 'optional' | 'required';
+  /** `default` when HOLA_SIGNATURE_POLICY is unset, `operator` when it is set. */
+  policySource?: SignaturePolicySource;
+};
 
 export type CatalogApp = {
   id: string;

@@ -27,10 +27,11 @@ platform from the latest release, and checks it against the release's `SHA256SUM
 `cosign` is installed, that file's signature). It builds from source only if you pass
 `--from-source`.
 
-> **Until the first signed release exists** ([#652](https://github.com/try-hola/hola/issues/652)),
-> no published release carries `SHA256SUMS`, so the installer stops and names
+> **Until the first signed stable release exists** ([#652](https://github.com/try-hola/hola/issues/652)),
+> the latest stable release carries no `SHA256SUMS`, so the installer stops and names
 > `HOLA_ALLOW_UNSIGNED=1` as the way to install an unverified release
-> ([#695](https://github.com/try-hola/hola/issues/695)).
+> ([#695](https://github.com/try-hola/hola/issues/695)). The first signed release is the
+> pre-release `cli-v0.11.0-rc.19` (2026-12-20).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/try-hola/hola/main/cli-install.sh | sh
@@ -86,7 +87,8 @@ Hola streamlines self‑hosted app deployments for home lab hobbyists, tinkerers
   restore-on-install; pre-upgrade snapshots with data-aware rollback
 - Per-app release channels (stable or pre-release)
 - Release signing in CI and verification in `hola bootstrap` and the CLI installer are
-  implemented on `main`. First signed publication is tracked in [#652](https://github.com/try-hola/hola/issues/652).
+  implemented on `main`. The first signed release is the pre-release `cli-v0.11.0-rc.19`; the
+  remaining verification work is tracked in [#652](https://github.com/try-hola/hola/issues/652).
 - Private Tailscale ingress (**experimental**: not yet verified on a real tailnet)
 
 **Roadmap (not yet implemented):**

@@ -10,8 +10,22 @@ import type { AddCatalogSourceRequest, CatalogSourceRecord, UpdateCatalogSourceR
  * following an error message that says "add the registry to this source".
  */
 const SOURCES: CatalogSourceRecord[] = [
-  { id: 'hola', name: 'hola', type: 'index-url', url: 'https://raw.githubusercontent.com/try-hola/apps/main/catalog.json', trust: 'verified', enabled: true },
-  { id: 'pofallon', name: 'Pofallon apps', type: 'index-url', url: 'https://example.test/catalog.json', trust: 'custom', enabled: true },
+  {
+    id: 'hola',
+    name: 'hola',
+    type: 'index-url',
+    url: 'https://raw.githubusercontent.com/try-hola/apps/main/catalog.json',
+    trust: 'verified',
+    enabled: true,
+  },
+  {
+    id: 'pofallon',
+    name: 'Pofallon apps',
+    type: 'index-url',
+    url: 'https://example.test/catalog.json',
+    trust: 'custom',
+    enabled: true,
+  },
 ];
 
 const PREVIEW = {
@@ -64,7 +78,9 @@ describe('Settings → Catalog Sources editing', () => {
     const idInput = screen.getByPlaceholderText('acme') as HTMLInputElement;
     expect(idInput.value).toBe('pofallon');
     expect(idInput.readOnly).toBe(true);
-    expect((screen.getByPlaceholderText(/raw\.githubusercontent\.com/) as HTMLInputElement).value).toBe('https://example.test/catalog.json');
+    expect((screen.getByPlaceholderText(/raw\.githubusercontent\.com/) as HTMLInputElement).value).toBe(
+      'https://example.test/catalog.json',
+    );
 
     fireEvent.change(screen.getByPlaceholderText('ghcr.io/myorg/*'), {
       target: { value: 'ghcr.io/pofallon/*, ghcr.io/pofallon-labs/*' },
@@ -156,7 +172,9 @@ describe('Settings → Catalog Sources editing', () => {
   });
 
   it('reports a URL that is not a usable catalog instead of silently adding it', async () => {
-    catalogSources.preview.mockRejectedValue(new Error('CATALOG_MALFORMED: did not return a catalog.json (no "apps" array).'));
+    catalogSources.preview.mockRejectedValue(
+      new Error('CATALOG_MALFORMED: did not return a catalog.json (no "apps" array).'),
+    );
     renderCard();
     await waitFor(() => expect(screen.getByText('pofallon')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /add source/i }));
@@ -172,7 +190,9 @@ describe('Settings → Catalog Sources editing', () => {
     await waitFor(() => expect(screen.getByText('pofallon')).toBeInTheDocument());
 
     fireEvent.click(screen.getByLabelText('Edit pofallon'));
-    await waitFor(() => expect(catalogSources.preview).toHaveBeenCalledWith('https://example.test/catalog.json'), { timeout: 2000 });
+    await waitFor(() => expect(catalogSources.preview).toHaveBeenCalledWith('https://example.test/catalog.json'), {
+      timeout: 2000,
+    });
     await waitFor(() => expect(screen.getByText('ghcr.io/pofallon/*')).toBeInTheDocument());
   });
 
@@ -186,7 +206,9 @@ describe('Settings → Catalog Sources editing', () => {
     expect(idInput.readOnly).toBe(false);
 
     fireEvent.change(idInput, { target: { value: 'acme' } });
-    fireEvent.change(screen.getByPlaceholderText(/raw\.githubusercontent\.com/), { target: { value: 'https://acme.test/catalog.json' } });
+    fireEvent.change(screen.getByPlaceholderText(/raw\.githubusercontent\.com/), {
+      target: { value: 'https://acme.test/catalog.json' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /^add source$/i }));
 
     await waitFor(() => expect(catalogSources.add).toHaveBeenCalled());
@@ -220,5 +242,24 @@ describe('Settings → Catalog Sources signature trust root (spec 013)', () => {
     expect(screen.getByText(/official trust root \(built in\)/)).toBeInTheDocument();
     expect(screen.getByText(/no trust root — cannot be verified/)).toBeInTheDocument();
     expect(screen.queryByText('verified')).not.toBeInTheDocument();
+  });
+
+  it('shows the effective policy and whether it is the default', async () => {
+    catalogSources.list.mockResolvedValueOnce({
+      items: [
+        {
+          ...SOURCES[0],
+          signatureTrust: { source: 'official', description: '…', policy: 'required', policySource: 'default' },
+        },
+        {
+          ...SOURCES[1],
+          signatureTrust: { source: 'none', description: '…', policy: 'optional', policySource: 'operator' },
+        },
+      ],
+    });
+    renderCard();
+    await waitFor(() => expect(screen.getByText('hola')).toBeInTheDocument());
+    expect(screen.getByText(/policy: required \(default\)/)).toBeInTheDocument();
+    expect(screen.getByText(/policy: optional \(operator\)/)).toBeInTheDocument();
   });
 });

@@ -8,7 +8,8 @@
   "digest": "sha256:…",
   "trustSource": "official" | "operator" | "none",
   "trustDescription": "identity https://github.com/… issued by https://token.actions.githubusercontent.com",
-  "policy": "optional",
+  "policy": "required",          // the effective policy for this bundle
+  "policySource": "default",     // "default" (HOLA_SIGNATURE_POLICY unset) | "operator"; absent on older records
   "fromCache": false,
   "checkedAt": "2026-12-15T…Z",
   "trustChanged": false }
@@ -22,7 +23,7 @@
 - The verdict always describes the active release (`currentReleaseId`). After a rollback it describes the target release's recorded verdict. It is never re-verified on read.
 - The verdict has no write path. `PATCH /api/deployments/:id` ignores the field.
 
-Catalog sources: `GET /api/catalog-sources` items (and `GET /api/catalog-sources/:id`) gain `signatureTrust: { source: 'official' | 'operator' | 'none', description: string }`. The existing `trust: 'verified' | 'custom'` wire value is unchanged.
+Catalog sources: `GET /api/catalog-sources` items (and `GET /api/catalog-sources/:id`) gain `signatureTrust: { source: 'official' | 'operator' | 'none', description: string, policy?, policySource? }` (`policy`/`policySource` added 2026-12-20: the effective policy for that source's bundles). The existing `trust: 'verified' | 'custom'` wire value is unchanged.
 
 ## UI vocabulary (web + CLI)
 

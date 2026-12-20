@@ -322,6 +322,17 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   log is #528. **Spec 013 supersedes two points above:** the official `hola` source
   now has a built-in trust root (`config/official-trust.ts`; custom sources still
   get none), and the server image now ships cosign v3.1.6, checksum-verified.
+  **Superseded again on 2026-12-20 (spec 013 clarification):** the catalog is now
+  signed, and the effective policy is resolved PER BUNDLE by
+  `resolveEffectiveSignaturePolicy` (`bundle-signature.ts`): `HOLA_SIGNATURE_POLICY`
+  unset → `required` for exactly the bundles the official trust root judges
+  (`resolveBundleTrust(...).trustSource === 'official'`), `optional` for everything
+  else; set → that value for every source; malformed → `required` for every source.
+  Every `BundleSignatureRecord` carries `policySource: 'default' | 'operator'`, and a
+  `SIGNATURE_VERIFICATION_FAILED` names the override. The Compose stack now passes
+  `HOLA_SIGNATURE_POLICY` / `HOLA_SIGNATURE_TRUST_*` through (it did not before, so
+  every existing install ran `optional`); never write an explicit default into a
+  generated `.env`, or the per-source default stops applying.
 - **Release and catalog artifacts are signed and verified (spec 013).** Keyless
   Sigstore, issuer `https://token.actions.githubusercontent.com`; identities are
   defined once (`packages/cli/src/lib/trust/identities.ts`,

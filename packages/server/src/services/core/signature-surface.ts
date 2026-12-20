@@ -9,23 +9,61 @@
  * served.
  */
 
-import type {
-  BundleSignatureRecord,
-  CatalogSourceSignatureTrust,
-  DeploymentSignature,
-} from '@hola/shared';
-import { catalogConfig, type SignatureTrust } from '../../config/catalog';
+import type { BundleSignatureRecord, CatalogSourceSignatureTrust, DeploymentSignature } from '@hola/shared';
+import {
+  catalogConfig,
+  type SignaturePolicy,
+  type SignaturePolicySource,
+  type SignatureTrust,
+} from '../../config/catalog';
 import { OFFICIAL_SOURCE_ID, OFFICIAL_TRUST, type OfficialTrust } from '../../config/official-trust';
-import { describeTrust, isTrustConfigured, trustFingerprint } from './bundle-signature';
+import {
+  describeTrust,
+  isTrustConfigured,
+  resolveEffectiveSignaturePolicy,
+  trustFingerprint,
+} from './bundle-signature';
 
 /** The trust configuration in force now. Injectable for tests. */
 export interface CurrentTrust {
   envTrust: SignatureTrust;
   official?: OfficialTrust;
+  /** The configured HOLA_SIGNATURE_POLICY reading; absent leaves the policy unreported. */
+  policy?: SignaturePolicy;
+  policySource?: SignaturePolicySource;
 }
 
 export function currentTrust(): CurrentTrust {
-  return { envTrust: catalogConfig.signatureTrust, official: OFFICIAL_TRUST };
+  return {
+    envTrust: catalogConfig.signatureTrust,
+    official: OFFICIAL_TRUST,
+    policy: catalogConfig.signaturePolicy,
+    policySource: catalogConfig.signaturePolicySource,
+  };
+}
+
+/**
+ * The effective policy for a source's bundles, as the catalog-source surface
+ * reports it. For the official source this is the policy for refs in the
+ * official namespace — the only ones the official root (and so the official
+ * default) applies to.
+ */
+function sourcePolicy(
+  official: boolean,
+  now: CurrentTrust,
+): Pick<CatalogSourceSignatureTrust, 'policy' | 'policySource'> {
+  if (!now.policy) return {};
+  const eff = resolveEffectiveSignaturePolicy({ policy: now.policy, source: now.policySource ?? 'operator', official });
+  return { policy: eff.policy, policySource: eff.source };
+}
+
+function policySentence(p: Pick<CatalogSourceSignatureTrust, 'policy' | 'policySource'>): string {
+  if (!p.policy) return '';
+  const origin =
+    p.policySource === 'default'
+      ? 'the server default, HOLA_SIGNATURE_POLICY is unset'
+      : 'set by the operator in HOLA_SIGNATURE_POLICY';
+  return ` Signature policy: ${p.policy} (${origin}).`;
 }
 
 function officialFingerprints(official: OfficialTrust): Set<string> {
@@ -39,7 +77,9 @@ function officialFingerprints(official: OfficialTrust): Set<string> {
 export function trustChangedSince(record: BundleSignatureRecord, now: CurrentTrust): boolean {
   switch (record.trustSource) {
     case 'official':
-      return !now.official || !record.trustFingerprint || !officialFingerprints(now.official).has(record.trustFingerprint);
+      return (
+        !now.official || !record.trustFingerprint || !officialFingerprints(now.official).has(record.trustFingerprint)
+      );
     case 'operator':
       return !isTrustConfigured(now.envTrust) || trustFingerprint(now.envTrust) !== record.trustFingerprint;
     case 'none':
@@ -77,20 +117,34 @@ export function toDeploymentSignature(
 }
 
 /** Which trust root applies to a catalog source's bundles (catalog-source surface). */
-export function sourceSignatureTrust(sourceId: string, now: CurrentTrust = currentTrust()): CatalogSourceSignatureTrust {
+export function sourceSignatureTrust(
+  sourceId: string,
+  now: CurrentTrust = currentTrust(),
+): CatalogSourceSignatureTrust {
   if (sourceId === OFFICIAL_SOURCE_ID && now.official) {
+    const p = sourcePolicy(true, now);
     return {
       source: 'official',
       description:
         `Official catalog: bundles under ${now.official.namespace} must be signed by ${now.official.stableIdentity} ` +
-        `(pre-releases: identity matching ${now.official.prereleaseIdentityRegexp}), issued by ${now.official.issuer}.`,
+        `(pre-releases: identity matching ${now.official.prereleaseIdentityRegexp}), issued by ${now.official.issuer}.` +
+        policySentence(p),
+      ...p,
     };
   }
+  const p = sourcePolicy(false, now);
   if (isTrustConfigured(now.envTrust)) {
-    return { source: 'operator', description: `Operator-configured trust root: ${describeTrust(now.envTrust)}.` };
+    return {
+      source: 'operator',
+      description: `Operator-configured trust root: ${describeTrust(now.envTrust)}.${policySentence(p)}`,
+      ...p,
+    };
   }
   return {
     source: 'none',
-    description: 'No trust root applies to this source, so its bundles cannot be verified (set HOLA_SIGNATURE_TRUST_*).',
+    description:
+      'No trust root applies to this source, so its bundles cannot be verified (set HOLA_SIGNATURE_TRUST_*).' +
+      policySentence(p),
+    ...p,
   };
 }

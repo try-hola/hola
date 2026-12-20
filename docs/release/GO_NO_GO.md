@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `744fa00d836df293707c920c57545963939efbd31ecf77b462a6db995ad5483e`.
+Approval on record: absent. Input fingerprint: `a614bce8fc1348cceb98ea16f3e67233d8ed99ebeecec927b4f0ee4f10dc4293`.
 
 ## Why
 
@@ -60,7 +60,7 @@ Not frozen because:
 | G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | no | yes | 0/2 | 6 | 13, 15 |
 | G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | no | no | 0/1 | 1 | 01, 02, 03, 04, 06, 07, 08, 10 |
 | G04 | App/control-plane boundaries and privilege grants validated with positive and negative tests. | In progress | no | yes | 0/1 | 1 | 01, 02, 03 |
-| G05 | Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy. | In progress | no | yes | 0/1 | 1 | 05, 29 |
+| G05 | Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy. | In progress | no | yes | 0/2 | 1 | 05, 29 |
 | G06 | Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling. | In progress | no | yes | 0/1 | 1 | 11 |
 | G07 | Each advertised catalog entry meets published qualification status with dated evidence. | In progress | no | yes | 0/1 | 1 | 26, 27, 28 |
 | G08 | Authentication, upgrades, rollback and uninstall work as documented, including interruption/failure. | In progress | no | yes | 0/1 | 1 | 07, 09, 12, 21 |
@@ -93,7 +93,7 @@ Not frozen because:
 
 ### G05 open blockers
 
-- First signed release, apps signing backfill and verification against produced artifacts (hola#652, hola#527). Removable by: Owner publishes the first signed release and runs the apps backfill.
+- First signed release (observed: cli-v0.11.0-rc.19), apps signing backfill (observed: 32/36 signed) and verification against produced artifacts: images, bundles and attestations still unverified (hola#652, hola#527). Removable by: Owner runs the image, bundle and attestation verification in docs/release/ARTIFACT_TRUST.md "Verify by hand" against a signed release and installs on a qualification VM against the signed catalog (hola#652).
 
 ### G06 open blockers
 
@@ -150,7 +150,7 @@ Not frozen because:
 | 02 | P0 | In review | security/high | hola#522 | 3 | 4 |
 | 03 | P0 | In review | security/high | hola#500, hola#531 | 3 | 3 |
 | 04 | P0 | In review | security/high | hola#438, hola#478, hola#525 | 3 | 6 |
-| 05 | P0 | In progress | security/high | hola#527, hola#528, hola#551, hola#552 | 7 | 5 |
+| 05 | P0 | In progress | security/high | hola#527, hola#528, hola#551, hola#552 | 9 | 4 |
 | 06 | P0 | In review | security/high | hola#534, hola#535, hola#536, hola#549, hola#551, hola#552, hola#691 | 3 | 3 |
 | 07 | P0 | In progress | data-loss/high | apps#45, hola#284, hola#562 | 4 | 4 |
 | 08 | P0 | In progress | data-loss/high | hola#538, hola#539, hola#540 | 4 | 4 |
@@ -174,7 +174,7 @@ Not frozen because:
 | 26 | P1 | In progress | - | - | 4 | 5 |
 | 27 | P1 | In progress | - | - | 3 | 3 |
 | 28 | P1 | In progress | - | - | 2 | 4 |
-| 29 | P1 | In progress | - | - | 4 | 3 |
+| 29 | P1 | In progress | - | - | 5 | 3 |
 | 30 | P1 | In progress | - | apps#25, apps#27, apps#28, apps#33, apps#34 | 2 | 2 |
 | 31 | P1 | In review | - | - | 2 | 2 |
 | 32 | P1 | In review | - | hola#692, hola#695 | 2 | 2 |
@@ -258,7 +258,6 @@ Open critical issues: none.
 - Owner chooses the candidate version; the release workflow then builds the artifacts and `candidate freeze --version <x.y.z>` records them.
 - Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013.
 - Owner creates the categories (docs/community/discussions.md, owner steps) and checks each form (hola#699). (hola#699)
-- Owner cuts the first release containing spec 013 and runs the commands in docs/release/ARTIFACT_TRUST.md "Verify by hand" (hola#652). (hola#652)
 - Owner delivers the get2know.io redesign (prompt 09) so the website exists. (hola#719)
 - Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
 - Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1).
@@ -276,7 +275,6 @@ Open critical issues: none.
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
 - Owner installs on a qualification VM after the backfill and records the verdicts (hola#652). (hola#652)
 - Owner marks the check required after 10 green runs. (hola#635)
-- Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652). (hola#652)
 - Owner provides a tailnet and a qualified candidate. (hola#593)
 - Owner provides a tailnet and runs hola#593. (hola#593)
 - Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result.
@@ -288,20 +286,21 @@ Open critical issues: none.
 - Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.
 - Owner provides the infrastructure; the findings are re-run on the candidate. (hola#691)
 - Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install. (hola#695)
-- Owner publishes the first signed release and runs the apps backfill. (hola#652)
 - Owner ratifies (or records why not) ADR 0005.
 - Owner review of the private drafts; re-run the drafts validation on the day they are published.
 - Owner reviews and approves or rejects the private draft.
 - Owner reviews the private drafts.
 - Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552). (hola#652)
 - Owner runs the Hangar governance checks across both repositories and records the result.
+- Owner runs the image and attestation commands in docs/release/ARTIFACT_TRUST.md "Verify by hand" against cli-v0.11.0-rc.19 or later and records the result (hola#652). (hola#652)
+- Owner runs the image, bundle and attestation verification in docs/release/ARTIFACT_TRUST.md "Verify by hand" against a signed release and installs on a qualification VM against the signed catalog (hola#652). (hola#652)
+- Owner signs or withdraws the two remo pre-releases, and the first stable signed release moves :latest; then re-run artifacts check (hola#652). (hola#652)
 - Owner triages the private findings referenced by hola#694. (hola#694)
 - Owner verifies Settings -> Actions -> Workflow permissions = read, or re-runs governance check with an admin token.
 - Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
 - Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.
 - Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
 - Owner-provided infrastructure (docs/release/README.md, Owner-provided infrastructure).
-- The owner publishes the first signed release and the apps signing backfill (hola#652). (hola#652)
 - The remaining #413 scope is implemented or explicitly deferred by the owner. (hola#413)
 - Those issues closed or explicitly deferred by the owner (hola#660)
 

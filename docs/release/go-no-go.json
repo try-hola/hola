@@ -181,6 +181,13 @@
       "evidence": [
         {
           "counts": false,
+          "date": "2026-12-20",
+          "ref": "df85383",
+          "result": "blocked",
+          "summary": "Not verified. Observed on 2026-12-20: hola#652 step 1 (apps signing + backfill), 32/36 references carry a signature; step 3, cli-v0.11.0-rc.19 SHA256SUMS verifies against the cli-release identity. Still NOT RUN: cosign verify of images and bundles, gh attestation verify, and server verification against the signed catalog on a host."
+        },
+        {
+          "counts": false,
           "date": "2026-12-15",
           "ref": "3fddb4e",
           "result": "blocked",
@@ -190,8 +197,8 @@
       "id": "G05",
       "openBlockers": [
         {
-          "removableBy": "Owner publishes the first signed release and runs the apps backfill.",
-          "what": "First signed release, apps signing backfill and verification against produced artifacts (hola#652, hola#527)."
+          "removableBy": "Owner runs the image, bundle and attestation verification in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" against a signed release and installs on a qualification VM against the signed catalog (hola#652).",
+          "what": "First signed release (observed: cli-v0.11.0-rc.19), apps signing backfill (observed: 32/36 signed) and verification against produced artifacts: images, bundles and attestations still unverified (hola#652, hola#527)."
         }
       ],
       "openTasks": [
@@ -479,7 +486,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "744fa00d836df293707c920c57545963939efbd31ecf77b462a6db995ad5483e",
+  "inputFingerprint": "a614bce8fc1348cceb98ea16f3e67233d8ed99ebeecec927b4f0ee4f10dc4293",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -571,10 +578,6 @@
       "anchor": "hola#699"
     },
     {
-      "action": "Owner cuts the first release containing spec 013 and runs the commands in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" (hola#652).",
-      "anchor": "hola#652"
-    },
-    {
       "action": "Owner delivers the get2know.io redesign (prompt 09) so the website exists.",
       "anchor": "hola#719"
     },
@@ -630,10 +633,6 @@
       "anchor": "hola#635"
     },
     {
-      "action": "Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652).",
-      "anchor": "hola#652"
-    },
-    {
       "action": "Owner provides a tailnet and a qualified candidate.",
       "anchor": "hola#593"
     },
@@ -676,10 +675,6 @@
       "anchor": "hola#695"
     },
     {
-      "action": "Owner publishes the first signed release and runs the apps backfill.",
-      "anchor": "hola#652"
-    },
-    {
       "action": "Owner ratifies (or records why not) ADR 0005."
     },
     {
@@ -699,6 +694,18 @@
       "action": "Owner runs the Hangar governance checks across both repositories and records the result."
     },
     {
+      "action": "Owner runs the image and attestation commands in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" against cli-v0.11.0-rc.19 or later and records the result (hola#652).",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Owner runs the image, bundle and attestation verification in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" against a signed release and installs on a qualification VM against the signed catalog (hola#652).",
+      "anchor": "hola#652"
+    },
+    {
+      "action": "Owner signs or withdraws the two remo pre-releases, and the first stable signed release moves :latest; then re-run artifacts check (hola#652).",
+      "anchor": "hola#652"
+    },
+    {
       "action": "Owner triages the private findings referenced by hola#694.",
       "anchor": "hola#694"
     },
@@ -716,10 +723,6 @@
     },
     {
       "action": "Owner-provided infrastructure (docs/release/README.md, Owner-provided infrastructure)."
-    },
-    {
-      "action": "The owner publishes the first signed release and the apps signing backfill (hola#652).",
-      "anchor": "hola#652"
     },
     {
       "action": "The remaining #413 scope is implemented or explicitly deferred by the owner.",
@@ -1200,9 +1203,9 @@
         "hola#551",
         "hola#552"
       ],
-      "evidence": 7,
+      "evidence": 9,
       "id": "05",
-      "openBlockers": 5,
+      "openBlockers": 4,
       "priority": "P0",
       "risk": {
         "class": "security",
@@ -1565,7 +1568,7 @@
     },
     {
       "anchors": [],
-      "evidence": 4,
+      "evidence": 5,
       "id": "29",
       "openBlockers": 3,
       "priority": "P1",

@@ -7,18 +7,26 @@ import { suggestRegistryGlob, type BundleSignatureRecord, type RefNotAllowedDeta
 import { getLogger } from '../../lib/logger';
 import { getHolaDataDir } from '../../config/paths';
 import type { ServiceHealth, HealthCheckable } from './types';
-import { catalogConfig, type CatalogConfig, type SignaturePolicy, type SignatureTrust } from '../../config/catalog';
+import {
+  catalogConfig,
+  type CatalogConfig,
+  type SignaturePolicy,
+  type SignaturePolicySource,
+  type SignatureTrust,
+} from '../../config/catalog';
 import { OFFICIAL_TRUST, type OfficialTrust } from '../../config/official-trust';
 import { BundleError } from '../../middleware/error-mapping';
 import { BundleCacheManager } from './bundle-cache';
 import {
   buildCosignVerifyCommand,
   classifyCosignFailure,
+  describePolicyOrigin,
   describeTrust,
   evaluateSignatureConfig,
   isTrustConfigured,
   pinRefToDigest,
   resolveBundleTrust,
+  resolveEffectiveSignaturePolicy,
   shellEscape,
   trustFingerprint,
   type ResolvedBundleTrust,
@@ -110,7 +118,18 @@ export type CommandRunner = (cmd: string) => Promise<{ stdout: string; stderr: s
  * was produced in the first place).
  */
 export interface SignatureSettings {
+  /**
+   * The configured policy. Under `policySource: 'default'` it is the base for
+   * non-official sources only; the official catalog is raised to `required` per
+   * bundle (`resolveEffectiveSignaturePolicy`).
+   */
   policy: SignaturePolicy;
+  /**
+   * Whether `policy` is HOLA_SIGNATURE_POLICY's unset default or the operator's
+   * explicit value. Absent in hand-built settings, which are read as `operator`:
+   * the policy given is the policy applied, for every source.
+   */
+  policySource?: SignaturePolicySource;
   trust: SignatureTrust;
   /**
    * The configuration cannot do what it claims (e.g. `required` with no trust
@@ -131,11 +150,15 @@ export interface SignatureSettings {
   official?: OfficialTrust;
 }
 
-export function resolveSignatureSettings(cfg: Pick<CatalogConfig, 'signaturePolicy' | 'signatureTrust' | 'signaturePolicyConfigError'> = catalogConfig): SignatureSettings {
+export function resolveSignatureSettings(
+  cfg: Pick<CatalogConfig, 'signaturePolicy' | 'signatureTrust' | 'signaturePolicyConfigError'> &
+    Partial<Pick<CatalogConfig, 'signaturePolicySource'>> = catalogConfig,
+): SignatureSettings {
   const policy = cfg.signaturePolicy;
   const trust = cfg.signatureTrust;
   return {
     policy,
+    policySource: cfg.signaturePolicySource ?? 'operator',
     trust,
     // With the official root built in, `required` without operator trust is a
     // working configuration (official bundles verify; others are refused).
@@ -176,6 +199,7 @@ export class RealBundleService implements BundleService, HealthCheckable {
       // nothing was a debug line, which is why nobody noticed for so long.
       this.logger.error('Bundle signature configuration is unsatisfiable', undefined, {
         policy: signature.policy,
+        policySource: signature.policySource ?? 'operator',
         trust: describeTrust(signature.trust),
         configError: signature.configError,
       });
@@ -203,10 +227,7 @@ export class RealBundleService implements BundleService, HealthCheckable {
     // source-add time — useful for public packages in a first-party namespace
     // that don't need a token). Anonymous pulls to a non-baseline registry
     // without a matching consent stay blocked.
-    const extraAllowed = [
-      ...(opts.credentials ? [opts.credentials.registry] : []),
-      ...(opts.extraAllowlist ?? []),
-    ];
+    const extraAllowed = [...(opts.credentials ? [opts.credentials.registry] : []), ...(opts.extraAllowlist ?? [])];
     this.enforceAllowlist(opts.ociRef, extraAllowed);
 
     // Source-qualify the cache key so two sources can't alias the same
@@ -249,17 +270,29 @@ export class RealBundleService implements BundleService, HealthCheckable {
           // The gap was specifically that policy was never evaluated.)
           const served = cachedDigest ?? remoteDigest;
           const signature = await this.enforceSignaturePolicy({
-            dest, ociRef: opts.ociRef, digest: served, credentials: opts.credentials, source: opts.source, version: opts.version,
+            dest,
+            ociRef: opts.ociRef,
+            digest: served,
+            credentials: opts.credentials,
+            source: opts.source,
+            version: opts.version,
           });
           return { localPath: dest, digest: served, ...this.safeStat(dest), signature };
         }
         this.logger.info('Cached bundle digest is stale; re-pulling', {
-          appId: opts.appId, version: opts.version, cachedDigest, remoteDigest,
+          appId: opts.appId,
+          version: opts.version,
+          cachedDigest,
+          remoteDigest,
         });
       }
 
       // Clean dest to avoid mixed content
-      try { rmSync(dest, { recursive: true, force: true }); } catch { /* ignore existing */ }
+      try {
+        rmSync(dest, { recursive: true, force: true });
+      } catch {
+        /* ignore existing */
+      }
       mkdirSync(dest, { recursive: true });
 
       // Run cache cleanup before pulling new content
@@ -277,7 +310,11 @@ export class RealBundleService implements BundleService, HealthCheckable {
 
       // oras pull to a temp dir then move is ideal; for simplicity, pull into dest
       const pullCmd = `oras pull ${flags.join(' ')} ${shellEscape(opts.ociRef)} -o ${shellEscape(dest)}`;
-      this.logger.info('Pulling OCI bundle via ORAS', { ref: opts.ociRef, dest, authenticated: Boolean(opts.credentials) });
+      this.logger.info('Pulling OCI bundle via ORAS', {
+        ref: opts.ociRef,
+        dest,
+        authenticated: Boolean(opts.credentials),
+      });
       try {
         const { stdout, stderr } = await this.run(pullCmd);
         this.logger.debug('ORAS pull output', { stdout: stdout?.slice(0, 500), stderr: stderr?.slice(0, 500) });
@@ -287,9 +324,17 @@ export class RealBundleService implements BundleService, HealthCheckable {
         // registries and 5xx all arrive here, and the distinction only exists in
         // that text. Swallowing it leaves the operator with nothing to act on.
         const detail = error instanceof Error ? error.message : String(error);
-        throw new BundleError('ORAS_PULL_FAILED', `ORAS_PULL_FAILED: could not pull ${opts.ociRef}: ${detail}`, { cause: error });
+        throw new BundleError('ORAS_PULL_FAILED', `ORAS_PULL_FAILED: could not pull ${opts.ociRef}: ${detail}`, {
+          cause: error,
+        });
       } finally {
-        if (authDir) { try { rmSync(authDir, { recursive: true, force: true }); } catch { /* best effort */ } }
+        if (authDir) {
+          try {
+            rmSync(authDir, { recursive: true, force: true });
+          } catch {
+            /* best effort */
+          }
+        }
       }
 
       // Stamp the digest we just pulled so a FUTURE call can tell a same-tag
@@ -302,11 +347,16 @@ export class RealBundleService implements BundleService, HealthCheckable {
       // Resolved BEFORE the signature gate (it used to come after): the digest
       // is what verification is pinned to, since a tag is mutable and therefore
       // not a verifiable identity.
-      const pulledDigest = remoteDigest ?? await this.resolveDigest(opts.ociRef, opts.credentials);
+      const pulledDigest = remoteDigest ?? (await this.resolveDigest(opts.ociRef, opts.credentials));
       if (pulledDigest) this.writeDigestMarker(dest, pulledDigest);
 
       const signature = await this.enforceSignaturePolicy({
-        dest, ociRef: opts.ociRef, digest: pulledDigest, credentials: opts.credentials, source: opts.source, version: opts.version,
+        dest,
+        ociRef: opts.ociRef,
+        digest: pulledDigest,
+        credentials: opts.credentials,
+        source: opts.source,
+        version: opts.version,
       });
 
       return { localPath: dest, digest: pulledDigest, ...this.safeStat(dest), signature };
@@ -329,11 +379,18 @@ export class RealBundleService implements BundleService, HealthCheckable {
       return digest && /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : undefined;
     } catch (error) {
       this.logger.warn('Failed to resolve remote digest; trusting existing cache if present', {
-        ref: ociRef, error: error instanceof Error ? error.message : String(error),
+        ref: ociRef,
+        error: error instanceof Error ? error.message : String(error),
       });
       return undefined;
     } finally {
-      if (authDir) { try { rmSync(authDir, { recursive: true, force: true }); } catch { /* best effort */ } }
+      if (authDir) {
+        try {
+          rmSync(authDir, { recursive: true, force: true });
+        } catch {
+          /* best effort */
+        }
+      }
     }
   }
 
@@ -351,7 +408,11 @@ export class RealBundleService implements BundleService, HealthCheckable {
   }
 
   private writeDigestMarker(dest: string, digest: string): void {
-    try { writeFileSync(this.digestMarkerPath(dest), digest, { mode: 0o644 }); } catch { /* best effort */ }
+    try {
+      writeFileSync(this.digestMarkerPath(dest), digest, { mode: 0o644 });
+    } catch {
+      /* best effort */
+    }
   }
 
   /**
@@ -441,12 +502,19 @@ export class RealBundleService implements BundleService, HealthCheckable {
       const { status, reason } = classifyCosignFailure(raw);
       return { status, digest: req.digest, reason, ...provenance };
     } finally {
-      if (authDir) { try { rmSync(authDir, { recursive: true, force: true }); } catch { /* best effort */ } }
+      if (authDir) {
+        try {
+          rmSync(authDir, { recursive: true, force: true });
+        } catch {
+          /* best effort */
+        }
+      }
     }
   }
 
   /**
-   * Apply `signaturePolicy` to a bundle sitting at `dest`. Runs on BOTH the
+   * Apply the bundle's EFFECTIVE signature policy (per source: see
+   * `resolveEffectiveSignaturePolicy`) to a bundle sitting at `dest`. Runs on BOTH the
    * fresh-pull and cache-hit paths — a policy that only bit on a fresh pull
    * enforced nothing on a host with a warm cache.
    *
@@ -467,8 +535,18 @@ export class RealBundleService implements BundleService, HealthCheckable {
     source?: string;
     version?: string;
   }): Promise<BundleSignatureRecord> {
-    const { policy, configError } = this.signature;
+    const { configError } = this.signature;
     const checkedAt = new Date().toISOString();
+    // Resolved before the policy: the official catalog's stricter default applies
+    // exactly where the official trust root does (spec 013 clarification).
+    const resolved = this.resolveTrust(args);
+    const effective = resolveEffectiveSignaturePolicy({
+      policy: this.signature.policy,
+      source: this.signature.policySource ?? 'operator',
+      official: resolved.trustSource === 'official',
+    });
+    const policy = effective.policy;
+    const policySource = effective.source;
     if (policy === 'none') {
       // Nothing attempted, nothing claimed — but recorded, so every surface can
       // say "not checked" instead of implying anything (spec 013).
@@ -478,12 +556,12 @@ export class RealBundleService implements BundleService, HealthCheckable {
         digest: args.digest,
         trustSource: 'none',
         policy,
+        policySource,
         fromCache: false,
         checkedAt,
       };
     }
 
-    const resolved = this.resolveTrust(args);
     const trust = resolved.trust;
     // Reuse persisted provenance only when it is about THIS digest and THIS
     // trust material. Only `verified` is ever persisted, so a stale negative
@@ -493,7 +571,11 @@ export class RealBundleService implements BundleService, HealthCheckable {
     let fromCache = Boolean(verdict);
     if (!verdict) {
       verdict = await this.verifySignature({
-        ociRef: args.ociRef, digest: args.digest, credentials: args.credentials, source: args.source, version: args.version,
+        ociRef: args.ociRef,
+        digest: args.digest,
+        credentials: args.credentials,
+        source: args.source,
+        version: args.version,
       });
       if (verdict.status === 'verified') this.writeVerdictMarker(args.dest, verdict);
       else this.clearVerdictMarker(args.dest);
@@ -510,13 +592,19 @@ export class RealBundleService implements BundleService, HealthCheckable {
       trustFingerprint: configured ? trustFingerprint(trust) : undefined,
       trustDescription: configured ? describeTrust(trust) : undefined,
       policy,
+      policySource,
       fromCache,
       checkedAt,
     };
 
     if (verdict.status === 'verified') {
       this.logger.info('Bundle signature verified', {
-        ref: args.ociRef, digest: verdict.digest, trust: describeTrust(trust), trustSource: record.trustSource, policy,
+        ref: args.ociRef,
+        digest: verdict.digest,
+        trust: describeTrust(trust),
+        trustSource: record.trustSource,
+        policy,
+        policySource,
         provenance: fromCache ? 'cached' : 'fresh',
       });
       return record;
@@ -524,20 +612,46 @@ export class RealBundleService implements BundleService, HealthCheckable {
 
     if (policy === 'required') {
       this.logger.error('Bundle refused: signature policy is `required` and the bundle is not verified', undefined, {
-        ref: args.ociRef, digest: args.digest, status: verdict.status, reason: verdict.reason, trust: describeTrust(trust),
+        ref: args.ociRef,
+        digest: args.digest,
+        status: verdict.status,
+        reason: verdict.reason,
+        trust: describeTrust(trust),
+        trustSource: record.trustSource,
+        policy,
+        policySource,
       });
       rmSync(args.dest, { recursive: true, force: true });
       throw new BundleError(
         'SIGNATURE_VERIFICATION_FAILED',
-        `SIGNATURE_VERIFICATION_FAILED: ${args.ociRef} is ${verdict.status} under HOLA_SIGNATURE_POLICY=required: ${verdict.reason}`,
-        { details: { ref: args.ociRef, digest: args.digest, status: verdict.status, reason: verdict.reason, policy, configError } },
+        `SIGNATURE_VERIFICATION_FAILED: ${args.ociRef} is ${verdict.status}: ${(verdict.reason ?? 'not verified').replace(/\.$/, '')}. Refused under ` +
+          `${describePolicyOrigin(policy, policySource)}.`,
+        {
+          details: {
+            ref: args.ociRef,
+            digest: args.digest,
+            status: verdict.status,
+            reason: verdict.reason,
+            policy,
+            policySource,
+            trustSource: record.trustSource,
+            configError,
+          },
+        },
       );
     }
 
     // `optional`: report, never block. Said plainly, because the honest state
     // used to be a debug line and the platform reported every bundle verified.
-    this.logger.warn('Bundle is NOT cryptographically verified; HOLA_SIGNATURE_POLICY=optional does not block it', {
-      ref: args.ociRef, digest: args.digest, status: verdict.status, reason: verdict.reason, trust: describeTrust(trust),
+    this.logger.warn('Bundle is NOT cryptographically verified; the `optional` signature policy does not block it', {
+      ref: args.ociRef,
+      digest: args.digest,
+      status: verdict.status,
+      reason: verdict.reason,
+      trust: describeTrust(trust),
+      trustSource: record.trustSource,
+      policy,
+      policySource,
     });
     return record;
   }
@@ -576,8 +690,11 @@ export class RealBundleService implements BundleService, HealthCheckable {
       if (parsed.digest !== digest) return undefined;
       if (parsed.trust !== trustFingerprint(resolved.trust)) return undefined;
       return {
-        status: 'verified', digest: parsed.digest, trust: parsed.trust,
-        trustSource: resolved.trustSource, trustDescription: describeTrust(resolved.trust),
+        status: 'verified',
+        digest: parsed.digest,
+        trust: parsed.trust,
+        trustSource: resolved.trustSource,
+        trustDescription: describeTrust(resolved.trust),
       };
     } catch {
       return undefined;
@@ -587,13 +704,24 @@ export class RealBundleService implements BundleService, HealthCheckable {
   private writeVerdictMarker(dest: string, verdict: SignatureVerdict): void {
     if (verdict.status !== 'verified' || !verdict.digest || !verdict.trust) return;
     const marker: VerdictMarker = {
-      status: 'verified', digest: verdict.digest, trust: verdict.trust, verifiedAt: new Date().toISOString(),
+      status: 'verified',
+      digest: verdict.digest,
+      trust: verdict.trust,
+      verifiedAt: new Date().toISOString(),
     };
-    try { writeFileSync(this.verdictMarkerPath(dest), JSON.stringify(marker), { mode: 0o644 }); } catch { /* best effort */ }
+    try {
+      writeFileSync(this.verdictMarkerPath(dest), JSON.stringify(marker), { mode: 0o644 });
+    } catch {
+      /* best effort */
+    }
   }
 
   private clearVerdictMarker(dest: string): void {
-    try { rmSync(this.verdictMarkerPath(dest), { force: true }); } catch { /* best effort */ }
+    try {
+      rmSync(this.verdictMarkerPath(dest), { force: true });
+    } catch {
+      /* best effort */
+    }
   }
 
   /**
@@ -620,7 +748,7 @@ export class RealBundleService implements BundleService, HealthCheckable {
     // glob/host-prefix (never substring) so `ghcr.io.evil.com` can't slip past a
     // `ghcr.io` entry.
     const allowed = [...catalogConfig.registryAllowlist, ...extraAllowed];
-    const ok = allowed.some(pattern => matchesAllowlist(pattern, ref));
+    const ok = allowed.some((pattern) => matchesAllowlist(pattern, ref));
     if (!ok) {
       // Name the allowlist in the message: the operator's fix is either to add
       // `allowRegistries` to the catalog source or to widen HOLA_REGISTRY_ALLOWLIST,
@@ -674,7 +802,9 @@ export class MockBundleService implements BundleService {
 }
 
 // Utilities
-function sanitize(s: string): string { return s.replace(/[^a-zA-Z0-9._-]/g, '_'); }
+function sanitize(s: string): string {
+  return s.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
 
 /**
  * Cache directory key for a bundle. The built-in `hola` source (and an

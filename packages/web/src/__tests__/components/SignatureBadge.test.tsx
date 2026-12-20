@@ -63,6 +63,17 @@ describe('SignatureBadge (spec 013 vocabulary)', () => {
     expect(text).toContain('persisted verification');
   });
 
+  it('the detail reports the effective policy and where it came from', () => {
+    expect(signatureDetail(sig({ policy: 'required', policySource: 'default' }))).toContain(
+      'Policy: required (server default: HOLA_SIGNATURE_POLICY is unset).',
+    );
+    expect(signatureDetail(sig({ policy: 'optional', policySource: 'operator' }))).toContain(
+      'Policy: optional (set by the operator in HOLA_SIGNATURE_POLICY).',
+    );
+    // A record written before the source was recorded says only the policy.
+    expect(signatureDetail(sig({ policy: 'optional' }))).toContain('Policy: optional. Checked');
+  });
+
   it('renders nothing without a signature', () => {
     const { container } = render(<SignatureBadge />);
     expect(container.textContent).toBe('');

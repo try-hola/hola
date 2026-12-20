@@ -4,12 +4,29 @@ import type { DeploymentSignature } from '@hola/shared';
 
 import { runShow } from '../commands/deployments/show';
 import { runDeploymentsList } from '../commands/deployments/deployments';
-import { signatureCell } from '../lib/signature-text';
+import { signatureCell, signatureLines } from '../lib/signature-text';
 
-const base = { reason: 'signature verified', trustSource: 'official' as const, policy: 'optional' as const, fromCache: false, checkedAt: 't', trustChanged: false };
+const base = {
+  reason: 'signature verified',
+  trustSource: 'official' as const,
+  policy: 'optional' as const,
+  fromCache: false,
+  checkedAt: 't',
+  trustChanged: false,
+};
 
 function sdkWith(signature?: DeploymentSignature) {
-  const d = { id: 'gitea-1', name: 'gitea', app: 'gitea', icon: '', status: 'running', version: '1.0.0', ports: [], lastUpdated: 'now', signature };
+  const d = {
+    id: 'gitea-1',
+    name: 'gitea',
+    app: 'gitea',
+    icon: '',
+    status: 'running',
+    version: '1.0.0',
+    ports: [],
+    lastUpdated: 'now',
+    signature,
+  };
   return {
     deployments: {
       byId: vi.fn(async () => d),
@@ -23,12 +40,28 @@ describe('hola show / deployments signature column (spec 013)', () => {
   beforeEach(() => {
     process.exitCode = 0;
     logs = [];
-    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { logs.push(String(m)); });
+    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+      logs.push(String(m));
+    });
   });
-  afterEach(() => { vi.restoreAllMocks(); process.exitCode = 0; });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = 0;
+  });
 
   it('show prints the verdict with its trust root and cache provenance', async () => {
-    await runShow('gitea-1', {}, { sdk: sdkWith({ ...base, status: 'verified', fromCache: true, trustDescription: 'identity X' } as DeploymentSignature) });
+    await runShow(
+      'gitea-1',
+      {},
+      {
+        sdk: sdkWith({
+          ...base,
+          status: 'verified',
+          fromCache: true,
+          trustDescription: 'identity X',
+        } as DeploymentSignature),
+      },
+    );
     const out = logs.join('\n');
     expect(out).toContain('Signature:   Signature verified');
     expect(out).toContain('official catalog trust root (identity X)');
@@ -38,14 +71,22 @@ describe('hola show / deployments signature column (spec 013)', () => {
   it('show never says verified for an unverifiable or unsigned bundle', async () => {
     for (const status of ['unverifiable', 'unsigned'] as const) {
       logs = [];
-      await runShow('gitea-1', {}, { sdk: sdkWith({ ...base, status, reason: 'no trust root' } as DeploymentSignature) });
+      await runShow(
+        'gitea-1',
+        {},
+        { sdk: sdkWith({ ...base, status, reason: 'no trust root' } as DeploymentSignature) },
+      );
       const first = logs.find((l) => l.startsWith('Signature:'))!;
       expect(first.toLowerCase()).not.toContain('verified');
     }
   });
 
   it('show flags a trust change and handles not-recorded and old servers', async () => {
-    await runShow('gitea-1', {}, { sdk: sdkWith({ ...base, status: 'verified', trustChanged: true } as DeploymentSignature) });
+    await runShow(
+      'gitea-1',
+      {},
+      { sdk: sdkWith({ ...base, status: 'verified', trustChanged: true } as DeploymentSignature) },
+    );
     expect(logs.join('\n')).toContain('trust configuration changed');
     logs = [];
     await runShow('gitea-1', {}, { sdk: sdkWith({ status: 'not-recorded' }) });
@@ -77,7 +118,10 @@ describe('hola show / deployments signature column (spec 013)', () => {
   });
 
   it('the list shows a short verdict cell', async () => {
-    await runDeploymentsList({}, { sdk: sdkWith({ ...base, status: 'unverifiable', trustChanged: true } as DeploymentSignature) });
+    await runDeploymentsList(
+      {},
+      { sdk: sdkWith({ ...base, status: 'unverifiable', trustChanged: true } as DeploymentSignature) },
+    );
     expect(logs.join('\n')).toContain('unchecked*');
   });
 
@@ -86,5 +130,17 @@ describe('hola show / deployments signature column (spec 013)', () => {
     expect(signatureCell({ status: 'not-recorded' })).toBe('—');
     expect(signatureCell({ ...base, status: 'verified' } as DeploymentSignature)).toBe('verified');
     expect(signatureCell({ ...base, status: 'unsigned' } as DeploymentSignature)).toBe('unsigned');
+  });
+
+  it('signatureLines reports the effective policy and where it came from', () => {
+    const policyLine = (sig: DeploymentSignature) =>
+      signatureLines(sig).find((l) => l.trimStart().startsWith('policy:'));
+    expect(
+      policyLine({ ...base, status: 'verified', policy: 'required', policySource: 'default' } as DeploymentSignature),
+    ).toBe('  policy:    required (server default: HOLA_SIGNATURE_POLICY unset)');
+    expect(
+      policyLine({ ...base, status: 'unsigned', policy: 'optional', policySource: 'operator' } as DeploymentSignature),
+    ).toBe('  policy:    optional (set by HOLA_SIGNATURE_POLICY)');
+    expect(policyLine({ ...base, status: 'unsigned' } as DeploymentSignature)).toBe('  policy:    optional');
   });
 });
