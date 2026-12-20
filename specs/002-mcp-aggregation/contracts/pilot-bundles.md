@@ -34,6 +34,8 @@ Block grammar: [mcp-manifest-block.md](./mcp-manifest-block.md) (slice 02, uncha
   "Direct /mcp open as well"). **Any value other than the exact string `direct` behaves as
   `gateway-only`** in every script and config that reads it (fail closed). Default `gateway-only`
   with `upgradeValue: "direct"` (**[OPEN-2] (A)**: fresh installs closed, upgraded installs keep direct `/mcp`).
+  *(2026-12-20, #770)* An operator's value survives a rollback to a release without the setting: the next
+  upgrade gives it back instead of `upgradeValue`. A restore without carry-forward gets `gateway-only`.
 - Start-up wrappers are `/bin/sh` scripts inline in `compose.yaml` (`$$` escapes), end in `exec` of the
   image's own entrypoint or command, and exit non-zero when a required input is missing, so a
   misconfiguration stops the container instead of widening access.

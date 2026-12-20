@@ -301,3 +301,10 @@ other than exactly `direct` reads as `gateway-only` (fail closed).
 
 OPEN-2 (A) was chosen (owner, 2026-12-20): `AppEnvVar` gains one optional field, `upgradeValue` (final name): the value
 an upgrade assigns a key the running release did not declare, validated as a value of that key.
+*Amended 2026-12-20 (#770):* a value remembered from an earlier release of the same deployment comes
+first. `EnhancedDeploymentDetail.retainedAppEnv` (optional, internal, never in an API response) maps
+each key the active release does not declare, but an earlier one did, to the id of the release whose
+`0600` manifest holds its last effective value. Written when an activation (rollback or upgrade)
+drops the key, deleted when an activation declares it; values are never copied into the record. On
+upgrade, a remembered value that is a valid value of the new version's key wins over `upgradeValue`
+and the default. A restore without carry-forward keeps the fresh-install default.

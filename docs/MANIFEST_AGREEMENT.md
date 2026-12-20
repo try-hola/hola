@@ -75,6 +75,15 @@ only when it is a valid value of its own key (enum option, pattern, length, requ
 is not a secret, and drops it with a warning otherwise, so an upgrade can never assign a value
 finalize would refuse. `validateParamSpec` reports the same conditions for authoring tools.
 
+"Did not declare" is judged against what the install last held, not only the running release
+(hola#770). When a rollback or an upgrade moves an install to a release that does not declare a key
+an earlier release did, the server remembers which release holds the key's last value; the next
+upgrade that declares the key again gives it that value back, ahead of `upgradeValue` and `value`,
+if it is still a valid value of the key. So an operator who set the MCP direct-route setting to
+`gateway-only`, rolled back to a release without it and upgraded again keeps `gateway-only`. A
+restore without carry-forward is a fresh install as far as settings go and gets `value` (for that
+setting, `gateway-only`, which fails closed).
+
 ## `defaultEnv[].generate.kind` (hola#707)
 
 The server keeps a `generate` recipe only when its `kind` is in `GENERATE_KINDS`

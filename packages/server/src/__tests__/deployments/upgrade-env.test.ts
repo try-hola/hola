@@ -115,3 +115,80 @@ describe('mergeUpgradeAppEnv', () => {
     expect(mergeUpgradeAppEnv([env({ key: 'A', value: 'x', upgradeValue: '' })], {})[0].value).toBe('');
   });
 });
+
+// hola#770: a value remembered from an earlier release (the key was dropped by a rollback or an
+// upgrade to a release that did not declare it) outranks `upgradeValue` and the fresh default.
+describe('mergeUpgradeAppEnv — remembered values (#770)', () => {
+  const MODE = env({
+    key: 'OMNIGRAPH_MCP_DIRECT_ROUTE',
+    type: 'enum',
+    value: 'gateway-only',
+    upgradeValue: 'direct',
+    options: [{ value: 'gateway-only' }, { value: 'direct' }],
+  });
+
+  test('a remembered value wins over upgradeValue', () => {
+    const merged = mergeUpgradeAppEnv([MODE], { TZ: 'UTC' }, { OMNIGRAPH_MCP_DIRECT_ROUTE: 'gateway-only' });
+    expect(merged[0].value).toBe('gateway-only');
+  });
+
+  test('a remembered value wins over the fresh default', () => {
+    const merged = mergeUpgradeAppEnv([env({ key: 'TZ', value: 'UTC' })], {}, { TZ: 'Europe/Paris' });
+    expect(merged[0].value).toBe('Europe/Paris');
+  });
+
+  test('a remembered value that no longer validates falls back to upgradeValue', () => {
+    const merged = mergeUpgradeAppEnv([MODE], {}, { OMNIGRAPH_MCP_DIRECT_ROUTE: 'closed' });
+    expect(merged[0].value).toBe('direct');
+  });
+
+  test('an invalid remembered value on a key without upgradeValue falls back to the default', () => {
+    const merged = mergeUpgradeAppEnv(
+      [env({ key: 'PORTISH', type: 'integer', value: '8080', min: 1, max: 9999 })],
+      {},
+      { PORTISH: '70000' },
+    );
+    expect(merged[0].value).toBe('8080');
+  });
+
+  test('an empty remembered value for a required key does not validate and falls back', () => {
+    const merged = mergeUpgradeAppEnv(
+      [env({ key: 'SMTP_FROM', value: 'a@b.c', required: true })],
+      {},
+      { SMTP_FROM: '' },
+    );
+    expect(merged[0].value).toBe('a@b.c');
+  });
+
+  test('no remembered value → upgradeValue, as before', () => {
+    expect(mergeUpgradeAppEnv([MODE], { TZ: 'UTC' }, {})[0].value).toBe('direct');
+    expect(mergeUpgradeAppEnv([MODE], { TZ: 'UTC' })[0].value).toBe('direct');
+  });
+
+  test("the running release's own value still wins over a remembered one", () => {
+    const merged = mergeUpgradeAppEnv(
+      [MODE],
+      { OMNIGRAPH_MCP_DIRECT_ROUTE: 'direct' },
+      { OMNIGRAPH_MCP_DIRECT_ROUTE: 'gateway-only' },
+    );
+    expect(merged[0].value).toBe('direct');
+  });
+
+  test('a remembered generated secret is reused, not re-minted', () => {
+    const merged = mergeUpgradeAppEnv(
+      [env({ key: 'TOKEN', isSecret: true, generate: { kind: 'hex', length: 16 } })],
+      {},
+      { TOKEN: 'the-earlier-one' },
+    );
+    expect(merged[0].value).toBe('the-earlier-one');
+  });
+
+  test('a remembered value for a key the new release does not declare is not emitted', () => {
+    const merged = mergeUpgradeAppEnv(
+      [env({ key: 'TZ', value: 'UTC' })],
+      {},
+      { OMNIGRAPH_MCP_DIRECT_ROUTE: 'gateway-only' },
+    );
+    expect(merged.map((m) => m.key)).toEqual(['TZ']);
+  });
+});

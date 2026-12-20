@@ -43,25 +43,33 @@ type CatalogArg = ConstructorParameters<typeof RealDraftService>[1];
 type ValidationArg = ConstructorParameters<typeof RealDraftService>[2];
 type JobArg = ConstructorParameters<typeof RealDeploymentService>[1];
 
-const makeCatalog = () => ({
-  getApp: async (appId: string) => ({ id: appId, name: 'Gitea', icon: '🍵' }),
-  getVersionDetail: async () => ({
-    defaultEnv: [{ key: 'DB_PASSWORD', value: 's3cret', isSecret: true, description: 'db' }],
-    defaults: { ports: [{ container: 3000, protocol: 'tcp' as const }], volumes: [] },
-    auth: { mode: 'forward-auth' as const },
-  }),
-}) as unknown as CatalogArg;
+const makeCatalog = () =>
+  ({
+    getApp: async (appId: string) => ({ id: appId, name: 'Gitea', icon: '🍵' }),
+    getVersionDetail: async () => ({
+      defaultEnv: [{ key: 'DB_PASSWORD', value: 's3cret', isSecret: true, description: 'db' }],
+      defaults: { ports: [{ container: 3000, protocol: 'tcp' as const }], volumes: [] },
+      auth: { mode: 'forward-auth' as const },
+    }),
+  }) as unknown as CatalogArg;
 
-const makeValidation = () => ({
-  validateDraft: async () => ({ ok: true, errors: [], warnings: [] }),
-  preflightCheck: async () => ({ ok: true, checks: [] }),
-}) as unknown as ValidationArg;
+const makeValidation = () =>
+  ({
+    validateDraft: async () => ({ ok: true, errors: [], warnings: [] }),
+    preflightCheck: async () => ({ ok: true, checks: [] }),
+  }) as unknown as ValidationArg;
 
 const makeJobs = () => {
   const jobs: Array<Record<string, unknown>> = [];
   return {
     createJob: async (p: { type: string; deploymentId?: string }) => {
-      const job = { id: crypto.randomUUID(), type: p.type, status: 'queued', startedAt: new Date().toISOString(), deploymentId: p.deploymentId };
+      const job = {
+        id: crypto.randomUUID(),
+        type: p.type,
+        status: 'queued',
+        startedAt: new Date().toISOString(),
+        deploymentId: p.deploymentId,
+      };
       jobs.push(job);
       return job;
     },
@@ -82,8 +90,11 @@ const makeJobs = () => {
 const noDocker = {} as unknown as DockerService;
 type LoggingArg = ConstructorParameters<typeof RealDeploymentService>[5];
 const noLogging = {
-  log: async () => {}, onLog: () => ({ unsubscribe() {} }), logJob: async () => {},
-  logDeployment: async () => {}, healthCheck: async () => ({ healthy: true, lastCheck: new Date() }),
+  log: async () => {},
+  onLog: () => ({ unsubscribe() {} }),
+  logJob: async () => {},
+  logDeployment: async () => {},
+  healthCheck: async () => ({ healthy: true, lastCheck: new Date() }),
 } as unknown as LoggingArg;
 
 describe('corrupt release manifest', () => {
@@ -94,12 +105,22 @@ describe('corrupt release manifest', () => {
     dataRoot = await mkdtemp(join(tmpdir(), 'hola-corrupt-manifest-'));
     storage = new RealStorageService({ holaDir: dataRoot });
   });
-  afterEach(async () => { await rm(dataRoot, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await rm(dataRoot, { recursive: true, force: true });
+  });
 
   function makeSystem() {
     const drafts = new RealDraftService(storage, makeCatalog(), makeValidation());
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
-    const deployments = new RealDeploymentService(storage, makeJobs(), noDocker, drafts, routing, noLogging, new MockProvisionerService());
+    const deployments = new RealDeploymentService(
+      storage,
+      makeJobs(),
+      noDocker,
+      drafts,
+      routing,
+      noLogging,
+      new MockProvisionerService(),
+    );
     return { drafts, deployments };
   }
 
@@ -118,7 +139,7 @@ describe('corrupt release manifest', () => {
   test('getConfig throws instead of reporting an empty config', async () => {
     const { deployments, deploymentId, releaseId } = await install();
     // Sanity: intact manifest reads fine and carries the app's env.
-    expect((await deployments.getConfig(deploymentId)).appEnv.map(e => e.key)).toContain('DB_PASSWORD');
+    expect((await deployments.getConfig(deploymentId)).appEnv.map((e) => e.key)).toContain('DB_PASSWORD');
 
     await corrupt(deploymentId, releaseId);
 
@@ -140,7 +161,7 @@ describe('corrupt release manifest', () => {
     const { deployments, deploymentId, releaseId } = await install();
     await corrupt(deploymentId, releaseId);
 
-    const err = await deployments.getConfig(deploymentId).catch(e => e);
+    const err = await deployments.getConfig(deploymentId).catch((e) => e);
     expect(err.message).toContain(deploymentId);
     expect(err.message).toContain(releaseId);
     expect(err.status).toBe(500);
@@ -153,7 +174,11 @@ describe('corrupt release manifest', () => {
     await storage.deleteFile(`deployments/${deploymentId}/releases/${releaseId}/manifest.json`);
 
     await expect(deployments.getConfig(deploymentId)).resolves.toEqual({ appEnv: [], systemOverrides: {} });
-    await expect(deployments.getActiveConfig(deploymentId)).resolves.toEqual({ appEnv: {}, systemOverrides: {} });
+    await expect(deployments.getActiveConfig(deploymentId)).resolves.toEqual({
+      appEnv: {},
+      systemOverrides: {},
+      retainedAppEnv: {},
+    });
   });
 
   test('SECURITY: a corrupt manifest fails the deploy instead of shipping the app with no auth', async () => {
@@ -168,7 +193,13 @@ describe('corrupt release manifest', () => {
     const routing = new RealRoutingService(storage2, { baseDomain: 'example.com' });
     const drafts = new RealDraftService(storage2, makeCatalog(), makeValidation());
     const deployments = new RealDeploymentService(
-      storage2, jobs, new MockDockerService(), drafts, routing, logging, new MockProvisionerService(),
+      storage2,
+      jobs,
+      new MockDockerService(),
+      drafts,
+      routing,
+      logging,
+      new MockProvisionerService(),
     );
 
     const { draftId } = await drafts.createDraft({ appId: 'gitea', version: '1.0.0' });
