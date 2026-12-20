@@ -78,6 +78,17 @@ export const MCP_APPS: Record<string, McpAppDef> = {
   'mcp-no-accepts': { compose: COMPOSE, defaultEnv: ENV(), mcp: [endpoint()] },
   // Two valid endpoints.
   'mcp-two': { compose: COMPOSE, accepts: ['mcp@1'], defaultEnv: ENV(), mcp: [endpoint(), endpoint({ id: 'tools', path: '/tools/', params: undefined, auth: { mode: 'none' } })] },
+  // A pilot-shaped bundle (slice 06): the bearer secret is `required` and `generate`d, so it is empty until
+  // the install wizard (or CLI) fills it, and the endpoint can resolve only after that.
+  'mcp-generated': {
+    compose: COMPOSE,
+    accepts: ['mcp@1'],
+    defaultEnv: [
+      { key: 'APP_MCP_TOKEN', value: '', isSecret: true, required: true, generate: { kind: 'hex', length: 32 } },
+      { key: 'APP_BANK', value: 'default', isSecret: false, type: 'string', required: true },
+    ],
+    mcp: [endpoint()],
+  },
   // No MCP at all.
   'plain-app': { compose: COMPOSE },
 };
