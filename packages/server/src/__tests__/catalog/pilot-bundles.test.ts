@@ -28,9 +28,9 @@ import { assertPlatformCompat, setRunningHolaVersionForTests } from '../../servi
 import { mergeUpgradeAppEnv } from '../../services/core/upgrade-env';
 
 /** try-hola/apps commit the vendored bundles were copied from (branch `002-mcp-slice06`). */
-const PILOT_FIXTURE_REF = '45b4e31708dd64b7f64c8f96ee6fc770d3d68a68';
+const PILOT_FIXTURE_REF = '5cc197a596cc56ae89ee0c0360a5fb2e876720f3';
 const PILOT_FIXTURE_SHA256: Record<string, string> = {
-  'omnigraph/manifest.json': '8a97ab439200689631d33953bc4f8706287d26d4ced79a0ebd597d8990b15fc7',
+  'omnigraph/manifest.json': 'c754b8631ad83984919a34001bbb6513865c1b02cb5282bc06902ee9cd8bac15',
   'omnigraph/compose.yaml': '1865a7442d6bc02ca70d6340c711d5b8a050dd3c44df9e83ec8cbab7139ac6e2',
   'hindsight/manifest.json': 'c3ee42d76f6a12780d5520a906eed498d6f19656b16ac6576a4a3a6222abeba4',
   'hindsight/compose.yaml': '46cb1fbe6e480fbd2a43cc48a281249ea3f58f79ad7d99fe0c12cce4408de607',

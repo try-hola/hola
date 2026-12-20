@@ -18,6 +18,8 @@ import { RealJobService } from '../../services/core/jobs';
 import { MockDockerService } from '../../services/core/docker';
 import { NoneProvisionerService } from '../../services/core/provisioner';
 import { MockMcpAggregationService } from '../../services/core/mcp-aggregation';
+import { RealValidationService } from '../../services/core/validation';
+import { MockSystemMonitoringService } from '../../services/core/system-monitoring';
 import { projectNetworkName } from '../../services/core/compose-network';
 import type { McpRuntime } from '../../services/core/mcp/types';
 
@@ -152,7 +154,13 @@ export interface McpSystem {
   promote(deploymentId: string, appId: string, version: string, request?: Record<string, unknown>): Promise<unknown>;
 }
 
-export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; provider?: boolean; runtime?: McpRuntime } = {}): Promise<McpSystem> {
+/**
+ * `validation: 'real'` runs finalize through the REAL validation service (required params, enum, pattern,
+ * strict compose), so a test can prove what finalize refuses; the default stub accepts every draft.
+ */
+export async function makeMcpSystem(
+  env: { isolation?: 'enforce' | 'legacy'; provider?: boolean; runtime?: McpRuntime; validation?: 'stub' | 'real' } = {},
+): Promise<McpSystem> {
   const dataRoot = await mkdtemp(join(tmpdir(), 'hola-mcp-'));
   const previous = process.env.HOLA_APP_NETWORK_ISOLATION;
   if (env.isolation) process.env.HOLA_APP_NETWORK_ISOLATION = env.isolation;
@@ -161,8 +169,12 @@ export async function makeMcpSystem(env: { isolation?: 'enforce' | 'legacy'; pro
   const logging = new RealLoggingService(storage);
   const jobs = new RealJobService(database, logging);
   const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
-  const drafts = new RealDraftService(storage, catalog(), validation);
   const docker = new MockDockerService();
+  const drafts = new RealDraftService(
+    storage,
+    catalog(),
+    env.validation === 'real' ? new RealValidationService(docker, new MockSystemMonitoringService(), storage, routing) : validation,
+  );
   const mcp = new MockMcpAggregationService();
   mcp.provider = env.provider ?? false;
   mcp.isolation = env.isolation ?? 'enforce';

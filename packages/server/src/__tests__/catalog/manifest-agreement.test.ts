@@ -17,10 +17,10 @@ import { appsValidatorRules, buildContract, checkContractRefAgreement, checkMani
 import { coerceManifestPlatformFields } from '../../services/core/manifest-platform-fields';
 
 /**
- * try-hola/apps commit the fixture was copied from: `main` at the merge of the `mcp`
- * schema change (spec 002 slice 02, try-hola/apps#268).
+ * try-hola/apps commit the fixture was copied from: branch `002-mcp-slice06` (spec 002 slice 06,
+ * the `defaultEnv` `upgradeValue` field on top of slice 02's `mcp` schema, try-hola/apps#268).
  */
-const APPS_FIXTURE_REF = '45b4e31708dd64b7f64c8f96ee6fc770d3d68a68';
+const APPS_FIXTURE_REF = '5cc197a596cc56ae89ee0c0360a5fb2e876720f3';
 const FIXTURE_PATH = join(import.meta.dir, '../fixtures/apps-manifest.schema.json');
 const FIXTURE_TEXT = readFileSync(FIXTURE_PATH, 'utf8');
 

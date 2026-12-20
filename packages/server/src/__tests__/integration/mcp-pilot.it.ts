@@ -11,8 +11,8 @@
  * from it. Traefik and forward-auth are not in this stack, so the public route is exercised by sending
  * the public Host straight to the app, never through a proxy.
  *
- * Only Omnigraph runs here. Hindsight needs its database, init, embedding model and UI images and is
- * recorded separately (see tasks-slice06.md T732).
+ * Omnigraph and Hindsight (its API and database; LLM provider `none`, models offline) run here. P6 adds a
+ * second Compose project of each app behind the same gateway.
  *
  * Every resource carries the prefix `s06…`. Needs root (volume files), Docker, the pinned images.
  */
@@ -98,29 +98,35 @@ let mode: 'gateway-only' | 'direct' = 'gateway-only';
 
 const T_HS1 = 'dddddddddd';
 const T_HS2 = 'eeeeeeeeee';
-const world = { profiles: [] as McpRenderProfile[], ogIp: '', hsIp: '' };
+/** P6: the second Omnigraph and the second Hindsight deployment (same endpoint ids, other deployments). */
+const T1B = 'ffffffffff';
+const T_HS1B = 'gggggggggg';
+const world = { profiles: [] as McpRenderProfile[], ogIp: '', hsIp: '', ogIpB: '', hsIpB: '' };
 
 const fakeDeployments = {
   async mcpDesiredTargets(): Promise<McpDesiredTargets> {
-    const rows: Array<[string, string, string, string]> = [[T1, world.ogIp, '/mcp', 'graphs']];
-    if (world.hsIp) rows.push([T_HS1, world.hsIp, '/mcp/default/', 'bank1'], [T_HS2, world.hsIp, '/mcp/other/', 'bank2']);
+    // [targetId, ip, path, endpointId, deployment]
+    const rows: Array<[string, string, string, string, string]> = [[T1, world.ogIp, '/mcp', 'graphs', 'og-a']];
+    if (world.hsIp) rows.push([T_HS1, world.hsIp, '/mcp/default/', 'bank1', 'hs-a'], [T_HS2, world.hsIp, '/mcp/other/', 'bank2', 'hs-a']);
+    if (world.ogIpB) rows.push([T1B, world.ogIpB, '/mcp', 'graphs', 'og-b']);
+    if (world.hsIpB) rows.push([T_HS1B, world.hsIpB, '/mcp/default/', 'bank1', 'hs-b']);
     return {
-      targets: rows.map(([targetId, ip, path, endpointId]) => ({
+      targets: rows.map(([targetId, ip, path, endpointId, dep]) => ({
         targetId,
         ip,
-        port: targetId === T1 ? 8080 : 8888,
+        port: targetId === T1 || targetId === T1B ? 8080 : 8888,
         path,
         auth: 'bearer' as const,
-        deploymentId: `${RUN}-${endpointId}`,
+        deploymentId: `${RUN}-${dep}`,
         endpointId,
       })),
-      statuses: rows.map(([targetId, , , endpointId]) => ({
+      statuses: rows.map(([targetId, , , endpointId, dep]) => ({
         targetId,
-        deploymentId: `${RUN}-${endpointId}`,
+        deploymentId: `${RUN}-${dep}`,
         endpointId,
         state: 'active' as const,
       })),
-      deploymentIds: rows.map(([, , , endpointId]) => `${RUN}-${endpointId}`),
+      deploymentIds: [...new Set(rows.map(([, , , , dep]) => `${RUN}-${dep}`))],
     } as unknown as McpDesiredTargets;
   },
 } as unknown as DeploymentService;
@@ -147,37 +153,69 @@ async function waitFor(check: () => Promise<boolean>, bound = 60_000, step = 500
   return false;
 }
 
-async function writeEnv(): Promise<void> {
+/** One Omnigraph deployment: its own Compose project, data root, env file and tokens. */
+interface OgInstance {
+  project: string;
+  appData: string;
+  envFile: string;
+  secrets: { admin: string; mcp: string };
+  mode: 'gateway-only' | 'direct';
+}
+/** The first instance; its fields are filled in `beforeAll` and its tokens/mode are the module-level ones. */
+const ogA: OgInstance = {
+  project: RUN,
+  get appData() {
+    return appData;
+  },
+  get envFile() {
+    return envFile;
+  },
+  get secrets() {
+    return secrets;
+  },
+  get mode() {
+    return mode;
+  },
+} as OgInstance;
+
+async function writeEnv(inst: OgInstance = ogA): Promise<void> {
   await writeFile(
-    envFile,
+    inst.envFile,
     [
-      `HOLA_APP_DATA=${appData}`,
+      `HOLA_APP_DATA=${inst.appData}`,
       `HOLA_APP_HOST=${PUBLIC_HOST}`,
-      `OMNIGRAPH_TOKEN=${secrets.admin}`,
-      `OMNIGRAPH_MCP_TOKEN=${secrets.mcp}`,
-      `OMNIGRAPH_MCP_DIRECT_ROUTE=${mode}`,
+      `OMNIGRAPH_TOKEN=${inst.secrets.admin}`,
+      `OMNIGRAPH_MCP_TOKEN=${inst.secrets.mcp}`,
+      `OMNIGRAPH_MCP_DIRECT_ROUTE=${inst.mode}`,
       '',
     ].join('\n'),
   );
 }
 
-const compose = (...args: string[]) => docker(['compose', '-p', RUN, '--env-file', envFile, '-f', COMPOSE, ...args]);
+const composeOf = (inst: OgInstance) =>
+  (...args: string[]) => docker(['compose', '-p', inst.project, '--env-file', inst.envFile, '-f', COMPOSE, ...args]);
+const compose = (...args: string[]) => composeOf(ogA)(...args);
 
-async function startOmnigraph(): Promise<void> {
-  await writeEnv();
-  const up = await compose('up', '-d', '--force-recreate', 'omnigraph');
+/** (Re)creates the instance's server and returns its address on the instance's default network. */
+async function startOmnigraph(inst: OgInstance = ogA): Promise<string> {
+  await writeEnv(inst);
+  const c = composeOf(inst);
+  const up = await c('up', '-d', '--force-recreate', 'omnigraph');
   if (!up.ok) throw new Error(`compose up: ${up.stderr}`);
-  const cid = (await compose('ps', '-q', 'omnigraph')).stdout.trim();
+  const cid = (await c('ps', '-q', 'omnigraph')).stdout.trim();
   const ready = await waitFor(
     async () => (await docker(['inspect', '-f', '{{.State.Health.Status}}', cid], 20_000)).stdout.trim() === 'healthy',
     90_000,
   );
   if (!ready) throw new Error(`omnigraph never became healthy: ${(await docker(['logs', '--tail', '40', cid])).stderr}`);
-  world.ogIp = await ipOf(cid, APPNET);
+  const ip = await ipOf(cid, `${inst.project}_default`);
+  if (inst === ogA) world.ogIp = ip;
+  return ip;
 }
 
-async function applyGraphs(): Promise<void> {
-  const init = await compose('up', 'omnigraph-init');
+async function applyGraphs(inst: OgInstance = ogA): Promise<void> {
+  await writeEnv(inst);
+  const init = await composeOf(inst)('up', 'omnigraph-init');
   if (!init.ok) throw new Error(`omnigraph-init: ${init.stderr}`);
   const apply = await docker([
     'run',
@@ -189,7 +227,7 @@ async function applyGraphs(): Promise<void> {
     '--entrypoint',
     'omnigraph',
     '-v',
-    `${join(appData, 'cluster')}:/var/lib/omnigraph/cluster`,
+    `${join(inst.appData, 'cluster')}:/var/lib/omnigraph/cluster`,
     '-v',
     `${GRAPHS}:/bundle:ro`,
     OG_IMAGE,
@@ -212,7 +250,7 @@ async function applyGraphs(): Promise<void> {
     '--label',
     `${RUN}=1`,
     '-v',
-    `${join(appData, 'cluster')}:/c`,
+    `${join(inst.appData, 'cluster')}:/c`,
     NODE,
     'chown',
     '-R',
@@ -511,68 +549,92 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
     expect((await direct(secrets.admin, PUBLIC_HOST)).status).toBe(403);
   }, 240_000);
 
-  test('P12: rotating the MCP token refuses the old one at the app, and the gateway works again once the file is rewritten and a new configuration generation is applied', async () => {
+  test('P12: rotating the MCP token refuses the old one at the app, and the gateway continues with the new one once Hola rewrites its credential file (no restart, no profile change)', async () => {
     const old = secrets.mcp;
     secrets.mcp = hex();
     await startOmnigraph();
     expect((await direct(old, `${world.ogIp}:8080`)).status).toBe(401);
     expect((await direct(secrets.mcp, `${world.ogIp}:8080`)).status).toBe(200);
+    // What Hola does on the redeploy: rewrite the target's credential file, then apply. The rendered
+    // configuration names the file, not the value, so it may be unchanged; the gateway re-reads the file
+    // itself (FR-053, hot rotation measured at ~0.4 s by mcp-gateway-auth.it.ts).
     expect((await rt.credentials.prepare(T1, secrets.mcp)).ok).toBe(true);
-    // Measured: an apply whose rendered configuration is unchanged does not make the gateway re-read a
-    // rewritten credential file; a new configuration generation does. The profile change below forces one.
-    world.profiles = [...world.profiles, { id: 'beta', grants: [{ targetId: T1, tools: { kind: 'all' } }] }];
+    const t0 = Date.now();
     await applyNow();
-    const r = await callTool('query', {
-      graph: 'pilot-rw',
-      query: READ,
-      name: 'all',
-    });
-    expect(r.text).not.toContain('"error"');
-    expect(r.body?.result?.isError).toBe(false);
-    expect(toolText(r)).toContain('"n.body":"hello"');
+    let last: Rpc | undefined;
+    const served = await waitFor(async () => {
+      last = await callTool('query', { graph: 'pilot-rw', query: READ, name: 'all' });
+      return last.body?.result?.isError === false && toolText(last).includes('"n.body":"hello"');
+    }, 15_000, 200);
+    console.info(`[mcp-pilot.it] Omnigraph rotation visible through the gateway after ${Date.now() - t0} ms`);
+    expect({ served, text: served ? '' : last?.text }).toEqual({ served: true, text: '' });
   }, 240_000);
 
   describe('Hindsight from the real catalog bundle', () => {
     const HS_COMPOSE = join(PILOT, 'hindsight', 'compose.yaml');
     const HS_PROJECT = `${RUN}h`;
-    const hs = { key: hex(), mcp: hex(), db: hex().slice(0, 24) };
-    let hsMode: 'gateway-only' | 'direct' = 'gateway-only';
-    let hsEnv = '';
+    /** One Hindsight deployment: its own Compose project, data root, env file and credentials. */
+    interface HsInstance {
+      project: string;
+      data: string;
+      env: string;
+      creds: { key: string; mcp: string; db: string };
+      mode: 'gateway-only' | 'direct';
+    }
+    const hsA: HsInstance = {
+      project: HS_PROJECT,
+      data: '',
+      env: '',
+      creds: { key: hex(), mcp: hex(), db: hex().slice(0, 24) },
+      mode: 'gateway-only',
+    };
+    const hs = hsA.creds;
     let hsOverride = '';
-    let hsData = '';
+    /** Every app network the gateway was connected to here: disconnected before the projects go down. */
+    const joined = new Set<string>();
 
-    const hsCompose = (...args: string[]) =>
-      docker(['compose', '-p', HS_PROJECT, '--env-file', hsEnv, '-f', HS_COMPOSE, '-f', hsOverride, ...args]);
+    const hsComposeOf = (inst: HsInstance) =>
+      (...args: string[]) =>
+        docker(['compose', '-p', inst.project, '--env-file', inst.env, '-f', HS_COMPOSE, '-f', hsOverride, ...args]);
 
-    async function startHindsight(): Promise<void> {
+    /** (Re)creates the instance's API and returns its address on the instance's default network. */
+    async function startHindsight(inst: HsInstance = hsA): Promise<string> {
+      for (const d of ['llm-auth', 'postgres', 'backups']) await mkdir(join(inst.data, d), { recursive: true });
       await writeFile(
-        hsEnv,
+        inst.env,
         [
-          `HOLA_APP_DATA=${hsData}`,
-          `DB_PASSWORD=${hs.db}`,
-          `HINDSIGHT_API_KEY=${hs.key}`,
-          `HINDSIGHT_MCP_TOKEN=${hs.mcp}`,
-          `HINDSIGHT_MCP_DIRECT_ROUTE=${hsMode}`,
+          `HOLA_APP_DATA=${inst.data}`,
+          `DB_PASSWORD=${inst.creds.db}`,
+          `HINDSIGHT_API_KEY=${inst.creds.key}`,
+          `HINDSIGHT_MCP_TOKEN=${inst.creds.mcp}`,
+          `HINDSIGHT_MCP_DIRECT_ROUTE=${inst.mode}`,
           'LLM_PROVIDER=none',
           '',
         ].join('\n'),
       );
-      const up = await hsCompose('up', '-d', '--force-recreate', 'hindsight-api');
+      const c = hsComposeOf(inst);
+      const up = await c('up', '-d', '--force-recreate', 'hindsight-api');
       if (!up.ok) throw new Error(`hindsight up: ${up.stderr}`);
-      const cid = (await hsCompose('ps', '-q', 'hindsight-api')).stdout.trim();
+      const cid = (await c('ps', '-q', 'hindsight-api')).stdout.trim();
       const ready = await waitFor(
         async () => (await docker(['inspect', '-f', '{{.State.Health.Status}}', cid], 20_000)).stdout.trim() === 'healthy',
         240_000,
         3000,
       );
       if (!ready) throw new Error(`hindsight never became healthy: ${(await docker(['logs', '--tail', '30', cid])).stderr}`);
-      world.hsIp = await ipOf(cid, `${HS_PROJECT}_default`);
-      await docker(['network', 'connect', `${HS_PROJECT}_default`, GW]).catch(() => undefined);
+      const net = `${inst.project}_default`;
+      const ip = await ipOf(cid, net);
+      if (!joined.has(net)) {
+        await docker(['network', 'connect', net, GW]);
+        joined.add(net);
+      }
+      if (inst === hsA) world.hsIp = ip;
+      return ip;
     }
 
     /** Hindsight's MCP is stateful: a direct client opens a session first (the gateway does that itself). */
-    async function hsDirect(token: string, bank: string, method: string, params?: Record<string, unknown>): Promise<Rpc> {
-      const url = `http://${world.hsIp}:8888/mcp/${bank}/`;
+    async function hsDirect(token: string, bank: string, method: string, params?: Record<string, unknown>, ip = world.hsIp): Promise<Rpc> {
+      const url = `http://${ip}:8888/mcp/${bank}/`;
       const init = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
@@ -590,9 +652,8 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
     }
 
     beforeAll(async () => {
-      hsData = join(dataDir, 'hs');
-      for (const d of ['llm-auth', 'postgres', 'backups']) await mkdir(join(hsData, d), { recursive: true });
-      hsEnv = join(dataDir, 'hs.env');
+      hsA.data = join(dataDir, 'hs');
+      hsA.env = join(dataDir, 'hs.env');
       hsOverride = join(dataDir, 'hs-override.yaml');
       // Test-only: the embedding models ship in the image, so the Hub is never needed (and is not reachable here).
       await writeFile(hsOverride, 'services:\n  hindsight-api:\n    environment:\n      HF_HUB_OFFLINE: "1"\n');
@@ -612,13 +673,19 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
       await applyNow();
     }, 600_000);
 
+    let ogB: OgInstance | undefined;
+    let hsB: HsInstance | undefined;
+
     afterAll(async () => {
       const own = await docker(['ps', '-aq', '--filter', `label=${RUN}=1`]);
       const ids = own.stdout.split('\n').filter(Boolean);
       if (ids.length) await docker(['rm', '-f', ...ids]);
-      await hsCompose('down', '-v', '--remove-orphans');
-      await docker(['run', '--rm', '--user', '0:0', '-v', `${dataDir}:/d`, NODE, 'rm', '-rf', '/d/hs']).catch(() => undefined);
-    }, 180_000);
+      await hsComposeOf(hsA)('down', '-v', '--remove-orphans');
+      if (hsB) await hsComposeOf(hsB)('down', '-v', '--remove-orphans');
+      if (ogB) await composeOf(ogB)('down', '-v', '--remove-orphans');
+      for (const d of ['hs', 'hs-b', 'app-b'])
+        await docker(['run', '--rm', '--user', '0:0', '-v', `${dataDir}:/d`, NODE, 'rm', '-rf', `/d/${d}`]).catch(() => undefined);
+    }, 300_000);
 
     const hsCall = (target: string, tool: string, args: Record<string, unknown>, key = 'key-alpha') =>
       post(`http://${gwHolaIp}:3000/mcp`, { 'x-api-key': key }, 'tools/call', { name: `${target}_${tool}`, arguments: args });
@@ -658,8 +725,142 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
       expect(call.body?.error ?? call.body?.result?.isError ?? call.status !== 200).toBeTruthy();
     });
 
+    test('P12: rotating the Hindsight MCP token refuses the old one at the app, and the gateway continues with the new one', async () => {
+      const old = hs.mcp;
+      hs.mcp = hex();
+      await startHindsight();
+      expect((await hsDirect(old, 'default', 'tools/list')).status).toBe(401);
+      expect((await hsDirect(hs.mcp, 'default', 'tools/list')).status).toBe(200);
+      // What Hola does on the redeploy: rewrite each target's credential file, then apply. No profile change.
+      for (const t of [T_HS1, T_HS2]) expect((await rt.credentials.prepare(t, hs.mcp)).ok).toBe(true);
+      const t0 = Date.now();
+      await applyNow();
+      let last: Rpc | undefined;
+      const served = await waitFor(async () => {
+        last = await hsCall(T_HS1, 'list_directives', {});
+        return last.body?.result?.isError === false && toolText(last).includes('always answer in blue');
+      }, 15_000, 200);
+      console.info(`[mcp-pilot.it] Hindsight rotation visible through the gateway after ${Date.now() - t0} ms`);
+      expect({ served, text: served ? '' : last?.text }).toEqual({ served: true, text: '' });
+    }, 480_000);
+
+    test('P6: a second deployment of each app joins the same gateway under its own target prefix and address', async () => {
+      ogB = {
+        project: `${RUN}o2`,
+        appData: join(dataDir, 'app-b'),
+        envFile: join(dataDir, 'app-b.env'),
+        secrets: { admin: hex(), mcp: hex() },
+        mode: 'gateway-only',
+      };
+      await mkdir(join(ogB.appData, 'cluster'), { recursive: true });
+      await applyGraphs(ogB);
+      world.ogIpB = await startOmnigraph(ogB);
+      const ogNet = `${ogB.project}_default`;
+      expect((await docker(['network', 'connect', ogNet, GW])).ok).toBe(true);
+      joined.add(ogNet);
+      hsB = {
+        project: `${RUN}h2`,
+        data: join(dataDir, 'hs-b'),
+        env: join(dataDir, 'hs-b.env'),
+        creds: { key: hex(), mcp: hex(), db: hex().slice(0, 24) },
+        mode: 'gateway-only',
+      };
+      world.hsIpB = await startHindsight(hsB);
+      expect((await rt.credentials.prepare(T1B, ogB.secrets.mcp)).ok).toBe(true);
+      expect((await rt.credentials.prepare(T_HS1B, hsB.creds.mcp)).ok).toBe(true);
+      world.profiles = [
+        {
+          id: 'alpha',
+          grants: [T1, T_HS1, T_HS2, T1B, T_HS1B].map((targetId) => ({ targetId, tools: { kind: 'all' as const } })),
+        },
+        { id: 'beta', grants: [{ targetId: T_HS1, tools: { kind: 'all' } }] },
+        // One profile per second instance: it reaches that deployment and nothing of the first one.
+        {
+          id: 'gamma',
+          grants: [T1B, T_HS1B].map((targetId) => ({ targetId, tools: { kind: 'all' as const } })),
+        },
+      ];
+      await applyNow();
+      expect(gateway.status().state).toBe('healthy');
+
+      const list = await viaGateway('tools/list');
+      expect(list.status).toBe(200);
+      const names = (list.body?.result?.tools as Array<{ name: string }>).map((t) => t.name);
+      const under = (prefix: string) =>
+        names
+          .filter((n) => n.startsWith(`${prefix}_`))
+          .map((n) => n.slice(prefix.length + 1))
+          .sort();
+      // Same server, same tool set, two namespaces: nothing collides and nothing is merged.
+      expect(under(T1B).length).toBeGreaterThan(0);
+      expect(under(T1B)).toEqual(under(T1));
+      expect(under(T_HS1B).length).toBeGreaterThan(0);
+      expect(under(T_HS1B)).toEqual(under(T_HS1));
+      expect(new Set(names).size).toBe(names.length);
+      const config = await readFile(rt.paths.gatewayConfig, 'utf8');
+      expect(config).toContain(`host: "${world.ogIpB}:8080"`);
+      expect(config).toContain(`host: "${world.hsIpB}:8888"`);
+      expect(world.ogIpB).not.toBe(world.ogIp);
+      expect(world.hsIpB).not.toBe(world.hsIp);
+    }, 900_000);
+
+    test('P6: each instance keeps its own data and accepts only its own MCP credential', async () => {
+      // Omnigraph: the same graph name in two deployments is two graphs.
+      const w = await hsCall(T1B, 'mutate', { graph: 'pilot-rw', query: WRITE, name: 'add_note', params: { s: 'b', b: 'only-in-b' } });
+      expect(w.body?.result?.isError).toBe(false);
+      expect(toolText(w)).toContain('"actor_id":"hola-mcp"');
+      const readB = await hsCall(T1B, 'query', { graph: 'pilot-rw', query: READ, name: 'all' });
+      expect(readB.body?.result?.isError).toBe(false);
+      expect(toolText(readB)).toContain('"n.body":"only-in-b"');
+      expect(toolText(readB)).not.toContain('"n.body":"hello"');
+      const readA = await hsCall(T1, 'query', { graph: 'pilot-rw', query: READ, name: 'all' });
+      expect(readA.body?.result?.isError).toBe(false);
+      expect(toolText(readA)).toContain('"n.body":"hello"');
+      expect(toolText(readA)).not.toContain('only-in-b');
+
+      // Hindsight: the bank `default` of one deployment is not the bank `default` of the other.
+      const mission = await hsCall(T_HS1B, 'update_bank', { mission: 'pilot bank b' });
+      expect(mission.body?.result?.isError).toBe(false);
+      const d = await hsCall(T_HS1B, 'create_directive', { name: 'pilot-b', content: 'only in instance b' });
+      expect(d.body?.result?.isError).toBe(false);
+      const inB = await hsCall(T_HS1B, 'list_directives', {});
+      expect(inB.body?.result?.isError).toBe(false);
+      expect(toolText(inB)).toContain('only in instance b');
+      expect(toolText(inB)).not.toContain('always answer in blue');
+      const inA = await hsCall(T_HS1, 'list_directives', {});
+      expect(inA.body?.result?.isError).toBe(false);
+      expect(toolText(inA)).toContain('always answer in blue');
+      expect(toolText(inA)).not.toContain('only in instance b');
+
+      // A profile granted one instance cannot reach the other: gamma holds only the second deployments,
+      // beta only the first Hindsight's bank1.
+      const gammaList = await post(`http://${gwHolaIp}:3000/mcp`, { 'x-api-key': 'key-gamma' }, 'tools/list');
+      const gammaNames = (gammaList.body?.result?.tools as Array<{ name: string }>).map((t) => t.name);
+      expect(gammaNames.length).toBeGreaterThan(0);
+      expect(gammaNames.every((n) => n.startsWith(`${T1B}_`) || n.startsWith(`${T_HS1B}_`))).toBe(true);
+      const refused = (r: Rpc) => Boolean(r.body?.error ?? r.body?.result?.isError ?? r.status !== 200);
+      expect(refused(await hsCall(T1, 'query', { graph: 'pilot-rw', query: READ, name: 'all' }, 'key-gamma'))).toBe(true);
+      expect(refused(await hsCall(T_HS1, 'list_directives', {}, 'key-gamma'))).toBe(true);
+      expect(refused(await hsCall(T1B, 'query', { graph: 'pilot-rw', query: READ, name: 'all' }, 'key-gamma'))).toBe(false);
+      expect(refused(await hsCall(T_HS1B, 'list_directives', {}, 'key-beta'))).toBe(true);
+      expect(refused(await hsCall(T1B, 'query', { graph: 'pilot-rw', query: READ, name: 'all' }, 'key-beta'))).toBe(true);
+
+      // Each deployment's MCP token opens only that deployment.
+      const ogDirect = (ip: string, token: string) =>
+        post(`http://${ip}:8080/mcp`, { authorization: `Bearer ${token}`, host: `${ip}:8080` }, 'tools/list');
+      expect((await ogDirect(world.ogIpB, ogB!.secrets.mcp)).status).toBe(200);
+      expect((await ogDirect(world.ogIpB, secrets.mcp)).status).toBe(401);
+      expect((await ogDirect(world.ogIp, ogB!.secrets.mcp)).status).toBe(401);
+      expect((await hsDirect(hsB!.creds.mcp, 'default', 'tools/list', undefined, world.hsIpB)).status).toBe(200);
+      expect((await hsDirect(hs.mcp, 'default', 'tools/list', undefined, world.hsIpB)).status).toBe(401);
+      expect((await hsDirect(hsB!.creds.mcp, 'default', 'tools/list', undefined, world.hsIp)).status).toBe(401);
+      // The gateway holds a separate file per target, each the deployment's own token.
+      expect(await readFile(join(rt.paths.secretsDir, `${T1B}.token`), 'utf8')).toBe(ogB!.secrets.mcp);
+      expect(await readFile(join(rt.paths.secretsDir, `${T_HS1B}.token`), 'utf8')).toBe(hsB!.creds.mcp);
+    }, 240_000);
+
     test('P10: in direct mode /mcp takes the REST key and the gateway target (MCP token) is refused', async () => {
-      hsMode = 'direct';
+      hsA.mode = 'direct';
       await startHindsight();
       expect((await hsDirect(hs.key, 'default', 'tools/list')).status).toBe(200);
       expect((await hsDirect(hs.mcp, 'default', 'tools/list')).status).toBe(401);

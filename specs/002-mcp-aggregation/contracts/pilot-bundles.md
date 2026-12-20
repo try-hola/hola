@@ -8,7 +8,7 @@
 > copy a snippet into a published bundle or user documentation as if it were supported.
 
 > **AGREED 2026-12-20 (slice 06 implemented, not published).** The bundles are built in try-hola/apps
-> at commit `45b4e31` on branch `002-mcp-slice06` and exercised by `mcp-pilot.it.ts`. Differences from the
+> at commit `5cc197a` on branch `002-mcp-slice06` and exercised by `mcp-pilot.it.ts`. Differences from the
 > text below: the Omnigraph start-up wrapper keeps IPv4 addresses only (an IPv6 entry is dropped, and no
 > address at all stops the container); `HINDSIGHT_API_KEY`'s description now says it no longer opens `/mcp`
 > in `gateway-only` mode; `minHolaVersion` is the placeholder `0.11.0` (above the newest release candidate)

@@ -57,7 +57,7 @@
       "type": "enum",
       "label": "MCP access",
       "upgradeValue": "direct",
-      "description": "Whether MCP clients may also reach this app's own /mcp at its public host with the admin token. `gateway-only` closes it: MCP is then reachable only through Hola's MCP gateway. Installs that predate this setting keep `direct` until you change it. Hola's gateway does not protect the direct route while it is open; it is protected only by the admin token. REST, the CLI, SDKs and Studio are not affected.",
+      "description": "Whether MCP clients may also reach this app's own /mcp at its public host with the app's tokens. `gateway-only` closes it: MCP is then reachable only through Hola's MCP gateway. Installs that predate this setting keep `direct` until you change it. Hola's gateway does not protect the direct route while it is open; it is protected only by the app's own tokens (the admin token, and the MCP gateway token). REST, the CLI, SDKs and Studio are not affected.",
       "options": [
         {
           "value": "gateway-only",

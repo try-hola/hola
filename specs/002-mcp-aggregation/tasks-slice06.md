@@ -186,7 +186,7 @@ with the blocker when not run; never passed from a mock, a fixture gateway, or r
 - [X] T733 [hola] [US4] P4 rows: read and write in a consented bank through the gateway; REST with the MCP token → 401; a profile granted `bank1` only cannot list or call `bank2` tools
   - **Done 2026-12-20:** done
 - [X] T734 [hola] [US1] P5, P6 rows: one endpoint, distinct prefixes for both apps, `tools/call` read and write on each; two instances of each app give four prefixes and a profile granted one instance cannot reach the others
-  - **Done 2026-12-20:** P5 done for one instance of each app; P6 (two instances) NOT RUN
+  - **Done 2026-12-20:** P5 done for one instance of each app; P6 done in the review pass (a second Compose project of each app on the real images behind the same gateway: four prefixes, separate data, per-deployment tokens, cross-instance profile refusal)
 - [X] T735 [hola] [US1] P7 rows: `bank1` and `bank2` consented separately; an empty `bank3` is `invalid` and refused at consent; changing `HINDSIGHT_MCP_BANK_2` needs re-consent; an unknown bank name is created on first write (asserted, matches the README)
   - **Done 2026-12-20:** hermetic half and bank auto-create done; consent/re-consent against the bundle not re-run (slice 02 coverage)
 - [X] T736 [hola] [US1] (OPEN-1 (a), decided). P8 rows: the Host each upstream sees is the rendered value; a direct request with a foreign Host and any request with a browser `Origin` → 403 at Omnigraph; Hindsight has no Host check (asserted as-is, recorded as a limitation)
@@ -194,7 +194,7 @@ with the blocker when not run; never passed from a mock, a fixture gateway, or r
 - [X] T737 [hola] [US4] (OPEN-2 (A), decided). P9, P10 rows through the app's own public route stand-in (Traefik in the suite, as `mcp-gateway-auth.it.ts` uses): `gateway-only` — Omnigraph `/mcp` 403, REST 200; Hindsight `/mcp` 404, `/v1/` 200 with the REST key, the UI still behind forward-auth; `direct` — both direct routes work with each app's existing credential and Hindsight's gateway target fails 401 with status showing it
   - **Done 2026-12-20:** done without Traefik (requests sent straight to the app); UI gate NOT RUN
 - [X] T738 [hola] [US4] P12 rows: enable/disable participation per deployment; rotate each `*_MCP_TOKEN` — the old token is refused upstream and gateway calls continue with the new one without a client change
-  - **Done 2026-12-20:** Omnigraph rotation done (and a gateway re-read finding); Hindsight rotation not run
+  - **Done 2026-12-20:** Omnigraph and Hindsight rotation done. Review correction: the earlier "gateway re-read finding" does not hold — the rewritten file is served in ~0.3 s with an unchanged configuration (the original probe called once, immediately); hola#768 rests on that probe and should be re-checked against this measurement
 - [X] T739 [hola] [US2] P14 row: a third deployment without `mcp` renders byte-identical compose before and after the pilot changes, gets no attachment and no target
   - **Done 2026-12-20:** NOT RE-RUN against the pilot bundles (slice 03 test unchanged)
 - [X] T740 [hola] Run `mcp-pilot.it.ts` and record the output (sanitized) in the hola pull request and quickstart.md § Slice 06; a row not run is NOT RUN with its blocker
