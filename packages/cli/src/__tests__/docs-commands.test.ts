@@ -21,7 +21,10 @@ export function documentedCommands(markdown: string): string[] {
   const found: string[] = [];
   let inFence = false;
   for (const line of markdown.split('\n')) {
-    if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
     if (inFence) {
       const m = /^\s*(?:\$\s+)?hola\s+([a-z][a-z-]*)/.exec(line);
       if (m) found.push(m[1]);
@@ -36,7 +39,8 @@ describe('documented hola commands exist (SC-001)', () => {
   const known = registeredCommands();
 
   it('finds the registered commands', () => {
-    for (const c of ['install', 'logs', 'uninstall', 'bootstrap']) expect(known.has(c), c).toBe(true);
+    for (const c of ['install', 'logs', 'start', 'stop', 'restart', 'uninstall', 'bootstrap'])
+      expect(known.has(c), c).toBe(true);
   });
 
   for (const doc of DOCS) {

@@ -9,14 +9,25 @@ function makeSdk(overrides: { deployments?: Record<string, unknown>; jobs?: Reco
   return {
     calls,
     deployments: {
-      action: vi.fn(async () => { calls.push('action'); return { ok: true, jobId: 'j1' }; }),
+      action: vi.fn(async () => {
+        calls.push('action');
+        return { ok: true, jobId: 'j1' };
+      }),
       rollback: vi.fn(async () => {
         calls.push('rollback');
         return { jobId: 'j1', targetReleaseId: 'r0', previousReleaseId: 'r1' };
       }),
-      promote: vi.fn(async () => { calls.push('promote'); return { deploymentId: 'dep1', releaseId: 'r2', jobId: 'j1' }; }),
-      byId: vi.fn(async () => { calls.push('byId'); return { id: 'dep1', name: 'Gitea' }; }),
-      delete: vi.fn(async () => { calls.push('delete'); }),
+      promote: vi.fn(async () => {
+        calls.push('promote');
+        return { deploymentId: 'dep1', releaseId: 'r2', jobId: 'j1' };
+      }),
+      byId: vi.fn(async () => {
+        calls.push('byId');
+        return { id: 'dep1', name: 'Gitea' };
+      }),
+      delete: vi.fn(async () => {
+        calls.push('delete');
+      }),
       ...(overrides.deployments ?? {}),
     },
     jobs: { byId: vi.fn(async () => ({ status: 'completed' })), ...(overrides.jobs ?? {}) },
@@ -29,7 +40,10 @@ describe('deployment lifecycle actions', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
-  afterEach(() => { vi.restoreAllMocks(); process.exitCode = 0; });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = 0;
+  });
 
   it('stop calls the action endpoint with action=stop and watches the job', async () => {
     const sdk = makeSdk();
@@ -46,6 +60,62 @@ describe('deployment lifecycle actions', () => {
     expect(sdk.deployments.action).toHaveBeenCalledWith('dep1', { action: 'restart' });
   });
 
+  // #776: `hola start` mirrors stop/restart on the same endpoint.
+  it('start calls the action endpoint with action=start and watches the job', async () => {
+    const sdk = makeSdk();
+    const res = await runDeploymentAction('start', 'dep1', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(sdk.deployments.action).toHaveBeenCalledWith('dep1', { action: 'start' });
+    expect(sdk.jobs.byId).toHaveBeenCalledWith('j1');
+    expect(res).toEqual({ jobId: 'j1', status: 'completed' });
+    expect(console.log).toHaveBeenCalledWith('Starting dep1…');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('start --json prints the action result with the job status', async () => {
+    const sdk = makeSdk();
+    await runDeploymentAction('start', 'dep1', { noStream: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    const printed = vi
+      .mocked(console.log)
+      .mock.calls.map((c) => String(c[0]))
+      .find((l) => l.startsWith('{'));
+    expect(JSON.parse(printed ?? '{}')).toEqual({ ok: true, jobId: 'j1', status: 'completed' });
+  });
+
+  it('start on an unknown deployment reports the error and exits 1', async () => {
+    const sdk = makeSdk({
+      deployments: {
+        action: vi.fn(async () => {
+          throw new HolaApiError('Deployment not found: nope', 404, { code: 'NOT_FOUND' });
+        }),
+      },
+    });
+    const res = await runDeploymentAction('start', 'nope', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(res).toBeUndefined();
+    expect(sdk.jobs.byId).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Deployment not found: nope'));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('start exits 1 when the API refuses the request', async () => {
+    const sdk = makeSdk({
+      deployments: {
+        action: vi.fn(async () => {
+          throw new HolaApiError('Internal error', 500, { code: 'INTERNAL_ERROR' });
+        }),
+      },
+    });
+    const res = await runDeploymentAction('start', 'dep1', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('start exits 1 when the start job fails', async () => {
+    const sdk = makeSdk({ jobs: { byId: vi.fn(async () => ({ status: 'failed', error: 'SSO setup failed' })) } });
+    await runDeploymentAction('start', 'dep1', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith('Next: hola logs dep1');
+  });
+
   it('sets exit code 1 when the action job fails', async () => {
     const sdk = makeSdk({ jobs: { byId: vi.fn(async () => ({ status: 'failed' })) } });
     await runDeploymentAction('stop', 'dep1', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
@@ -54,7 +124,11 @@ describe('deployment lifecycle actions', () => {
 
   it('reports a friendly error and exits 1 when the action throws', async () => {
     const sdk = makeSdk({
-      deployments: { action: vi.fn(async () => { throw new Error('HTTP 401 Unauthorized'); }) },
+      deployments: {
+        action: vi.fn(async () => {
+          throw new Error('HTTP 401 Unauthorized');
+        }),
+      },
     });
     const res = await runDeploymentAction('stop', 'dep1', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
     expect(res).toBeUndefined();
@@ -63,7 +137,11 @@ describe('deployment lifecycle actions', () => {
 
   it('rollback passes --to and --reason through to the rollback endpoint', async () => {
     const sdk = makeSdk();
-    const res = await runRollback('dep1', { to: 'r0', reason: 'bad deploy', noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    const res = await runRollback(
+      'dep1',
+      { to: 'r0', reason: 'bad deploy', noStream: true },
+      { sdk: sdk as unknown as HolaSdk },
+    );
     expect(sdk.deployments.rollback).toHaveBeenCalledWith('dep1', { targetReleaseId: 'r0', reason: 'bad deploy' });
     expect(res?.targetReleaseId).toBe('r0');
     expect(process.exitCode).toBe(0);
@@ -91,7 +169,11 @@ describe('deployment lifecycle actions', () => {
 
   it('rollback refuses --restore-data with --image-only without calling the server', async () => {
     const sdk = makeSdk();
-    const res = await runRollback('dep1', { restoreData: true, imageOnly: true, noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    const res = await runRollback(
+      'dep1',
+      { restoreData: true, imageOnly: true, noStream: true },
+      { sdk: sdk as unknown as HolaSdk },
+    );
     expect(res).toBeUndefined();
     expect(sdk.deployments.rollback).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
@@ -134,8 +216,10 @@ describe('deployment lifecycle actions', () => {
   });
 
   // `hola rollback --json`: stdout is exactly one JSON document, refusal included.
-  const stdout = () => (console.log as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0])).join('\n');
-  const stderr = () => (console.error as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+  const stdout = () =>
+    (console.log as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0])).join('\n');
+  const stderr = () =>
+    (console.error as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
 
   it('rollback --json prints a ROLLBACK_REQUIRES_DATA_RESTORE refusal as one JSON document', async () => {
     const details = {
@@ -150,7 +234,11 @@ describe('deployment lifecycle actions', () => {
     const sdk = makeSdk({
       deployments: {
         rollback: vi.fn(async () => {
-          throw new HolaApiError('Rolling back to 2.0.2 crosses a one-way upgrade (3.0.0)…', 409, { code: 'CONFLICT', details, requestId: 'req-1' });
+          throw new HolaApiError('Rolling back to 2.0.2 crosses a one-way upgrade (3.0.0)…', 409, {
+            code: 'CONFLICT',
+            details,
+            requestId: 'req-1',
+          });
         }),
       },
     });
@@ -179,7 +267,11 @@ describe('deployment lifecycle actions', () => {
 
   it('rollback --json reports the local --restore-data/--image-only conflict as JSON', async () => {
     const sdk = makeSdk();
-    await runRollback('dep1', { json: true, restoreData: true, imageOnly: true, noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    await runRollback(
+      'dep1',
+      { json: true, restoreData: true, imageOnly: true, noStream: true },
+      { sdk: sdk as unknown as HolaSdk },
+    );
     expect(JSON.parse(stdout()).error).toMatchObject({ code: 'ROLLBACK_OPTIONS_CONFLICT' });
     expect(process.exitCode).toBe(1);
   });
@@ -188,7 +280,10 @@ describe('deployment lifecycle actions', () => {
     const sdk = makeSdk({
       deployments: {
         rollback: vi.fn(async () => {
-          throw new HolaApiError('refused', 409, { code: 'CONFLICT', details: { code: 'ROLLBACK_REQUIRES_DATA_RESTORE', snapshotAvailable: true } });
+          throw new HolaApiError('refused', 409, {
+            code: 'CONFLICT',
+            details: { code: 'ROLLBACK_REQUIRES_DATA_RESTORE', snapshotAvailable: true },
+          });
         }),
       },
     });
@@ -200,11 +295,15 @@ describe('deployment lifecycle actions', () => {
 
   it('uninstall deletes after confirmation', async () => {
     const sdk = makeSdk();
-    const res = await runUninstall('dep1', {}, {
-      sdk: sdk as unknown as HolaSdk,
-      prompter: scriptedPrompter({ confirm: 'true' }),
-      isTTY: true,
-    });
+    const res = await runUninstall(
+      'dep1',
+      {},
+      {
+        sdk: sdk as unknown as HolaSdk,
+        prompter: scriptedPrompter({ confirm: 'true' }),
+        isTTY: true,
+      },
+    );
     expect(sdk.deployments.byId).toHaveBeenCalledWith('dep1');
     expect(sdk.deployments.delete).toHaveBeenCalledWith('dep1', { force: false });
     expect(res?.uninstalled).toBe('dep1');
@@ -213,10 +312,14 @@ describe('deployment lifecycle actions', () => {
 
   it('uninstall prints the warnings the server returns (spec 010: the device record left to delete)', async () => {
     const sdk = makeSdk({
-      deployments: { delete: vi.fn(async () => ({ ok: true, warnings: ["Delete the device record 'hola-omnigraph'."] })) },
+      deployments: {
+        delete: vi.fn(async () => ({ ok: true, warnings: ["Delete the device record 'hola-omnigraph'."] })),
+      },
     });
     const lines: string[] = [];
-    vi.mocked(console.log).mockImplementation((m?: unknown) => { lines.push(String(m)); });
+    vi.mocked(console.log).mockImplementation((m?: unknown) => {
+      lines.push(String(m));
+    });
     await runUninstall('dep1', { yes: true }, { sdk: sdk as unknown as HolaSdk });
     expect(lines).toContain("Warning: Delete the device record 'hola-omnigraph'.");
   });
@@ -230,13 +333,20 @@ describe('deployment lifecycle actions', () => {
     const sdk = makeSdk();
     const prompts: string[] = [];
     const prompter = {
-      prompt: async (q: { message: string }) => { prompts.push(q.message); return 'true'; },
+      prompt: async (q: { message: string }) => {
+        prompts.push(q.message);
+        return 'true';
+      },
     };
-    const res = await runUninstall('dep1', { force: true }, {
-      sdk: sdk as unknown as HolaSdk,
-      prompter: prompter as unknown as ReturnType<typeof scriptedPrompter>,
-      isTTY: true,
-    });
+    const res = await runUninstall(
+      'dep1',
+      { force: true },
+      {
+        sdk: sdk as unknown as HolaSdk,
+        prompter: prompter as unknown as ReturnType<typeof scriptedPrompter>,
+        isTTY: true,
+      },
+    );
     expect(sdk.deployments.delete).toHaveBeenCalledWith('dep1', { force: true });
     expect(prompts[0]).toMatch(/FORCE uninstall/);
     expect(prompts[0]).toMatch(/orphaned/);
@@ -245,11 +355,15 @@ describe('deployment lifecycle actions', () => {
 
   it('uninstall aborts (no delete) when the confirmation is declined', async () => {
     const sdk = makeSdk();
-    const res = await runUninstall('dep1', {}, {
-      sdk: sdk as unknown as HolaSdk,
-      prompter: scriptedPrompter({ confirm: 'false' }),
-      isTTY: true,
-    });
+    const res = await runUninstall(
+      'dep1',
+      {},
+      {
+        sdk: sdk as unknown as HolaSdk,
+        prompter: scriptedPrompter({ confirm: 'false' }),
+        isTTY: true,
+      },
+    );
     expect(sdk.deployments.delete).not.toHaveBeenCalled();
     expect(res).toBeUndefined();
     // A declined destructive command did nothing, so it must not look like a
@@ -279,14 +393,22 @@ describe('deployment lifecycle actions', () => {
   // deployment's channel comes back as the server's VERSION_NOT_ON_CHANNEL
   // message, printed verbatim (with its PATCH hint) through the existing
   // reportDeployError path.
-  it('upgrade surfaces the server\'s VERSION_NOT_ON_CHANNEL message verbatim and exits 1', async () => {
+  it("upgrade surfaces the server's VERSION_NOT_ON_CHANNEL message verbatim and exits 1", async () => {
     const message =
       "Version 1.3.0-rc.1 is on channel 'rc'; deployment dep1 follows 'stable'. " +
       'Change the deployment\'s channel first (dashboard → Channel, or PATCH /api/deployments/dep1 {"channel":"rc"}), then upgrade.';
     const sdk = makeSdk({
-      deployments: { promote: vi.fn(async () => { throw new Error(message); }) },
+      deployments: {
+        promote: vi.fn(async () => {
+          throw new Error(message);
+        }),
+      },
     });
-    const res = await runUpgrade('dep1', { appVersion: '1.3.0-rc.1', noStream: true }, { sdk: sdk as unknown as HolaSdk });
+    const res = await runUpgrade(
+      'dep1',
+      { appVersion: '1.3.0-rc.1', noStream: true },
+      { sdk: sdk as unknown as HolaSdk },
+    );
     expect(res).toBeUndefined();
     expect(process.exitCode).toBe(1);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(message));
@@ -294,7 +416,11 @@ describe('deployment lifecycle actions', () => {
 
   it('uninstall fails fast (exit 1, no delete) on an unknown deployment', async () => {
     const sdk = makeSdk({
-      deployments: { byId: vi.fn(async () => { throw new Error('HTTP 404 Not Found'); }) },
+      deployments: {
+        byId: vi.fn(async () => {
+          throw new Error('HTTP 404 Not Found');
+        }),
+      },
     });
     const res = await runUninstall('nope', { yes: true }, { sdk: sdk as unknown as HolaSdk });
     expect(res).toBeUndefined();
@@ -315,7 +441,11 @@ describe('deployment lifecycle actions', () => {
 
   it('rollback --restore-data without a terminal and without --yes refuses before calling the server', async () => {
     const sdk = makeSdk();
-    const res = await runRollback('dep1', { restoreData: true, noStream: true }, { sdk: sdk as unknown as HolaSdk, isTTY: false });
+    const res = await runRollback(
+      'dep1',
+      { restoreData: true, noStream: true },
+      { sdk: sdk as unknown as HolaSdk, isTTY: false },
+    );
     expect(res).toBeUndefined();
     expect(sdk.deployments.rollback).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
@@ -324,11 +454,15 @@ describe('deployment lifecycle actions', () => {
 
   it('rollback --restore-data declined on a terminal does nothing and exits 1', async () => {
     const sdk = makeSdk();
-    await runRollback('dep1', { restoreData: true, noStream: true }, {
-      sdk: sdk as unknown as HolaSdk,
-      prompter: scriptedPrompter({ confirm: 'false' }),
-      isTTY: true,
-    });
+    await runRollback(
+      'dep1',
+      { restoreData: true, noStream: true },
+      {
+        sdk: sdk as unknown as HolaSdk,
+        prompter: scriptedPrompter({ confirm: 'false' }),
+        isTTY: true,
+      },
+    );
     expect(sdk.deployments.rollback).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
   });
@@ -347,7 +481,9 @@ describe('deployment lifecycle actions', () => {
     sdk.jobs.byId = vi.fn(async () => ({ status: 'failed', error: 'container exited with code 137' })) as never;
     await runDeploymentAction('restart', 'dep1', { noStream: true }, { sdk: sdk as unknown as HolaSdk });
     expect(process.exitCode).toBe(1);
-    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^Job \S+ failed: container exited with code 137$/));
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringMatching(/^Job \S+ failed: container exited with code 137$/),
+    );
     expect(console.error).toHaveBeenCalledWith('Next: hola logs dep1');
   });
 });

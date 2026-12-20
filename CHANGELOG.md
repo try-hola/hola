@@ -12,6 +12,9 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
 
 ### Added
 
+- **`hola start <deploymentId>`** (#776): starts a deployment through the same lifecycle action
+  the dashboard uses, with `--no-stream` and `--json` like `stop` and `restart`. Use it on an
+  app left in `error` after a failed restart, instead of calling the API directly.
 - **MCP operator surfaces** (spec 002, slice 05; MCP aggregation is **not shipped** and
   `HOLA_MCP_ENABLED` still defaults to off): an HTTP control API under `/api/mcp`, an SDK `mcp`
   group, `hola mcp …` commands and a client-setup endpoint, for the operator switch and exposure

@@ -60,16 +60,15 @@ describe('parseOpts (--carry-env tri-state, #488)', () => {
       .option('--no-restore', 'Explicitly install with no restore', false)
       .option('--restore-list', 'List restore candidates and exit', false)
       // No default — the tri-state flag under test.
-      .option('--carry-env', 'Carry the restore candidate\'s configuration')
-      .option('--no-carry-env', 'Do not carry the restore candidate\'s configuration', false)
+      .option('--carry-env', "Carry the restore candidate's configuration")
+      .option('--no-carry-env', "Do not carry the restore candidate's configuration", false)
       .option('--ack', 'Acknowledge a restore risk by code')
       .action(() => {});
 
   /** Parse an `hola …` argv the way index.ts does, without running a handler. */
   function parseInstall(argv: string[]) {
     const parsed = installProg().parse(['node', 'hola', ...argv], { ...parseOpts(), lazy: true }) as
-      | { args: unknown[] }
-      | undefined;
+      { args: unknown[] } | undefined;
     if (!parsed) throw new Error('sade refused the argv'); // e.g. "Insufficient arguments!"
     const args = parsed.args;
     return {
@@ -152,8 +151,7 @@ describe('rollback flags (#584)', () => {
 
   function parseRollback(argv: string[]) {
     const parsed = rollbackProg().parse(['node', 'hola', ...argv], { ...parseOpts(), lazy: true }) as
-      | { args: unknown[] }
-      | undefined;
+      { args: unknown[] } | undefined;
     if (!parsed) throw new Error('sade refused the argv');
     return {
       deploymentId: parsed.args[0] as string,
@@ -177,7 +175,7 @@ describe('rollback flags (#584)', () => {
 
   it('the registration in src/index.ts declares both flags', () => {
     const src = readFileSync(join(__dirname, '../index.ts'), 'utf8');
-    expect(src).toMatch(/\.option\('--restore-data',[^\n]*, false\)/);
-    expect(src).toMatch(/\.option\('--image-only',[^\n]*, false\)/);
+    expect(src).toMatch(/\.option\(\s*'--restore-data',\s*'[^']*',\s*false,?\s*\)/);
+    expect(src).toMatch(/\.option\(\s*'--image-only',\s*'[^']*',\s*false,?\s*\)/);
   });
 });

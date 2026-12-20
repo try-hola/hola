@@ -55,6 +55,7 @@ Commands are registered in `src/index.ts` with lazy loaders and implemented unde
 ### Deployments
 - `hola deployments` — list deployments. Options: `--status`, `--json`.
 - `hola logs <deploymentId>` — print recent logs, or live-tail with `--follow`/`-f` (streams over SSE until Ctrl-C). Options: `--follow`, `--json`.
+- `hola start <deploymentId>` — start a deployment, e.g. one left in `error` after a failed restart. Options: `--no-stream`, `--json`.
 - `hola stop <deploymentId>` — stop a deployment. Options: `--no-stream`, `--json`.
 - `hola restart <deploymentId>` — restart a deployment. Options: `--no-stream`, `--json`.
 - `hola profiles <deploymentId>` — show the optional services (Compose profiles) an installed app declares, with the selected ones marked; `--enable <key>` / `--disable <key>` (repeatable, or comma-separated) change the selection and watch the job that applies it (e.g. `hola profiles open-webui --enable ollama`). Turning a profile off stops and removes the containers only it ran — their data is kept — and on an app that is not stopped asks for confirmation unless `--yes`. After a failed change, running the same command again retries it. Unknown keys are refused, naming the ones the app declares. Options: `--enable`, `--disable`, `--yes`, `--no-stream`, `--json`.
@@ -62,7 +63,7 @@ Commands are registered in `src/index.ts` with lazy loaders and implemented unde
 - `hola uninstall <deploymentId>` — **destructive**: stop the deployment and remove its containers, data, and auth. Prompts for confirmation unless `--yes`/`-y`. Options: `--yes`, `--json`.
 - `hola app data push <deploymentId> [target] [localPath]` — push a local directory into one of the app's **declared push targets** (its manifest's `push` block), for bulk data too big or too structured for the app's own upload (an ebook library, a media tree, a document archive). Run it with `--list` (or with no target) to see what an app declares. The transfer is **rsync over SSH**, so a re-push after editing a few files locally only sends the delta — that's the whole point of the command. The server resolves the target to an absolute path inside the deployment's data root (the client never guesses Hola's on-disk layout), stops the app if the target declares `quiesce: stop`, and runs the app's declared post-push hook afterwards. A `mode: mirror` target uses rsync `--delete` and **prompts for confirmation** unless `--yes`. Ownership is matched to whatever already owns the target directory, which requires passwordless `sudo` (`sudo -n`) for the SSH user. Options: `--list`, `--host user@server` (required for a push), `--dry-run`, `--yes`/`-y`, `--json`.
 
-Lifecycle commands (`install`/`stop`/`restart`/`rollback`) watch the resulting job and stream its progress unless `--no-stream` is passed, and exit non-zero if the job fails.
+Lifecycle commands (`install`/`start`/`stop`/`restart`/`rollback`) watch the resulting job and stream its progress unless `--no-stream` is passed, and exit non-zero if the job fails.
 
 ## Environment
 - `HOLA_API_URL`: API base (default `http://localhost:3001`)

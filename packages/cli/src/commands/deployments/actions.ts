@@ -1,5 +1,10 @@
 import { HolaSdk } from '@hola/sdk';
-import type { GetDeploymentResponse, PostDeploymentActionResponse, RollbackResponse, PromoteDeploymentResponse } from '@hola/shared';
+import type {
+  GetDeploymentResponse,
+  PostDeploymentActionResponse,
+  RollbackResponse,
+  PromoteDeploymentResponse,
+} from '@hola/shared';
 
 import { watchJob, reportDeployError, printJsonError } from '../../lib/deploy-flow';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
@@ -12,17 +17,23 @@ export interface ActionOptions {
   json?: boolean;
 }
 
-/** stop/restart a deployment via POST /api/deployments/:id/actions, watching any job. */
+const ACTION_VERBS: Record<'start' | 'stop' | 'restart', string> = {
+  start: 'Starting',
+  stop: 'Stopping',
+  restart: 'Restarting',
+};
+
+/** start/stop/restart a deployment via POST /api/deployments/:id/actions, watching any job. */
 export async function runDeploymentAction(
-  action: 'stop' | 'restart',
+  action: 'start' | 'stop' | 'restart',
   deploymentId: string,
   opts: ActionOptions,
-  injected?: { sdk?: HolaSdk }
+  injected?: { sdk?: HolaSdk },
 ): Promise<{ jobId?: string; status?: string } | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   const out = (m: string) => console.log(m);
   try {
-    out(`${action === 'stop' ? 'Stopping' : 'Restarting'} ${deploymentId}…`);
+    out(`${ACTION_VERBS[action]} ${deploymentId}…`);
     const res = (await sdk.deployments.action(deploymentId, { action })) as PostDeploymentActionResponse;
 
     let status: string | undefined;
@@ -75,7 +86,17 @@ export interface UpgradeOptions extends ActionOptions {
 
 /** One grant-answer field for the promote body, omitted when the flag was not given. */
 function answerList<K extends string>(key: K, value?: string | string[]): Partial<Record<K, string[]>> {
-  const ids = value === undefined ? [] : [...new Set((Array.isArray(value) ? value : [value]).flatMap((v) => String(v).split(',')).map((v) => v.trim()).filter(Boolean))];
+  const ids =
+    value === undefined
+      ? []
+      : [
+          ...new Set(
+            (Array.isArray(value) ? value : [value])
+              .flatMap((v) => String(v).split(','))
+              .map((v) => v.trim())
+              .filter(Boolean),
+          ),
+        ];
   return ids.length ? ({ [key]: ids } as Partial<Record<K, string[]>>) : {};
 }
 
@@ -85,7 +106,7 @@ function answerList<K extends string>(key: K, value?: string | string[]): Partia
 export async function runUpgrade(
   deploymentId: string,
   opts: UpgradeOptions,
-  injected?: { sdk?: HolaSdk }
+  injected?: { sdk?: HolaSdk },
 ): Promise<PromoteDeploymentResponse | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   const out = (m: string) => console.log(m);
@@ -127,12 +148,14 @@ export async function runUpgrade(
 export async function runRollback(
   deploymentId: string,
   opts: RollbackOptions,
-  injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean }
+  injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean },
 ): Promise<RollbackResponse | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   // Under --json stdout carries exactly one JSON document (the result, or the
   // refusal via reportDeployError), so the progress prose is suppressed.
-  const out = (m: string) => { if (!opts.json) console.log(m); };
+  const out = (m: string) => {
+    if (!opts.json) console.log(m);
+  };
   try {
     if (opts.restoreData && opts.imageOnly) {
       const message = '--restore-data and --image-only are mutually exclusive: pick one.';
@@ -208,7 +231,7 @@ export interface UninstallOptions {
 export async function runUninstall(
   deploymentId: string,
   opts: UninstallOptions,
-  injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean }
+  injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean },
 ): Promise<{ uninstalled: string } | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   const out = (m: string) => console.log(m);
