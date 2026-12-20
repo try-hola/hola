@@ -80,6 +80,9 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
 
 ### Changed
 
+- **`--json` on `start`, `stop`, `restart`, `upgrade` and `uninstall`** now prints exactly one JSON
+  document: no progress lines before the result, and an API error is reported as JSON (with its
+  hints) instead of as text on stderr, matching `rollback --json`.
 - The admin-key dashboard cookie now holds an opaque session token instead of the key
   (spec 012). Existing browser sessions are signed out once.
 - An MCP gateway that Hola stopped for safety now comes back after a Hola restart (#745). The

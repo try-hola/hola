@@ -221,6 +221,49 @@ describe('deployment lifecycle actions', () => {
   const stderr = () =>
     (console.error as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
 
+  // --json on start/stop/restart, upgrade and uninstall: stdout is exactly one
+  // JSON document — no progress prose on success, the error as JSON on failure.
+  const notFound = () =>
+    vi.fn(async () => {
+      throw new HolaApiError('Deployment not found: nope', 404, { code: 'NOT_FOUND' });
+    });
+
+  it('start --json on success prints only the JSON result (no progress prose)', async () => {
+    const sdk = makeSdk();
+    await runDeploymentAction('start', 'dep1', { noStream: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(JSON.parse(stdout())).toEqual({ ok: true, jobId: 'j1', status: 'completed' });
+  });
+
+  it('start --json on an unknown deployment prints the error as one JSON document', async () => {
+    const sdk = makeSdk({ deployments: { action: notFound() } });
+    await runDeploymentAction('start', 'nope', { noStream: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(JSON.parse(stdout()).error).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(stderr()).toEqual([]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('upgrade --json on an unknown deployment prints the error as one JSON document', async () => {
+    const sdk = makeSdk({ deployments: { promote: notFound() } });
+    await runUpgrade('nope', { noStream: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(JSON.parse(stdout()).error).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(stderr()).toEqual([]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('uninstall --json on an unknown deployment prints the error as one JSON document', async () => {
+    const sdk = makeSdk({ deployments: { byId: notFound() } });
+    await runUninstall('nope', { yes: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(JSON.parse(stdout()).error).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(stderr()).toEqual([]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('uninstall --json on success prints only the JSON result', async () => {
+    const sdk = makeSdk();
+    await runUninstall('dep1', { yes: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(JSON.parse(stdout())).toEqual({ uninstalled: 'dep1' });
+  });
+
   it('rollback --json prints a ROLLBACK_REQUIRES_DATA_RESTORE refusal as one JSON document', async () => {
     const details = {
       code: 'ROLLBACK_REQUIRES_DATA_RESTORE',

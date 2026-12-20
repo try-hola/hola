@@ -31,7 +31,11 @@ export async function runDeploymentAction(
   injected?: { sdk?: HolaSdk },
 ): Promise<{ jobId?: string; status?: string } | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
-  const out = (m: string) => console.log(m);
+  // Under --json stdout carries exactly one JSON document (the result or the error),
+  // so progress prose is suppressed and errors are reported as JSON, like rollback.
+  const out = (m: string) => {
+    if (!opts.json) console.log(m);
+  };
   try {
     out(`${ACTION_VERBS[action]} ${deploymentId}…`);
     const res = (await sdk.deployments.action(deploymentId, { action })) as PostDeploymentActionResponse;
@@ -55,7 +59,7 @@ export async function runDeploymentAction(
     await maybeNotifyUpdate(sdk, opts);
     return { jobId: res.jobId, status };
   } catch (err) {
-    return reportDeployError(err);
+    return reportDeployError(err, { json: opts.json });
   }
 }
 
@@ -109,7 +113,11 @@ export async function runUpgrade(
   injected?: { sdk?: HolaSdk },
 ): Promise<PromoteDeploymentResponse | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
-  const out = (m: string) => console.log(m);
+  // Under --json stdout carries exactly one JSON document (the result or the error),
+  // so progress prose is suppressed and errors are reported as JSON, like rollback.
+  const out = (m: string) => {
+    if (!opts.json) console.log(m);
+  };
   try {
     out(`Upgrading ${deploymentId}${opts.appVersion ? ` to ${opts.appVersion}` : ' to the latest version'}…`);
     const res = (await sdk.deployments.promote(deploymentId, {
@@ -140,7 +148,7 @@ export async function runUpgrade(
     await maybeNotifyUpdate(sdk, opts);
     return res;
   } catch (err) {
-    return reportDeployError(err);
+    return reportDeployError(err, { json: opts.json });
   }
 }
 
@@ -234,7 +242,11 @@ export async function runUninstall(
   injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean },
 ): Promise<{ uninstalled: string } | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
-  const out = (m: string) => console.log(m);
+  // Under --json stdout carries exactly one JSON document (the result or the error),
+  // so progress prose is suppressed and errors are reported as JSON, like rollback.
+  const out = (m: string) => {
+    if (!opts.json) console.log(m);
+  };
   try {
     // Resolve the name up front: confirms the deployment exists (fail fast on a
     // typo'd id) and makes the confirmation prompt unambiguous.
@@ -243,7 +255,7 @@ export async function runUninstall(
       const dep = (await sdk.deployments.byId(deploymentId)) as GetDeploymentResponse;
       if (dep?.name) name = dep.name;
     } catch (err) {
-      return reportDeployError(err);
+      return reportDeployError(err, { json: opts.json });
     }
 
     // Without a terminal and without --yes this refuses (exit 1) instead of
@@ -274,6 +286,6 @@ export async function runUninstall(
     return { uninstalled: deploymentId };
   } catch (err) {
     if (reportConfirmationError(err, opts.json)) return undefined;
-    return reportDeployError(err);
+    return reportDeployError(err, { json: opts.json });
   }
 }
