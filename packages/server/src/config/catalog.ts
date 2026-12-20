@@ -16,6 +16,20 @@
 export type SignaturePolicy = 'none' | 'optional' | 'required';
 
 /**
+ * Where a bundle's effective signature policy came from (spec 013 clarification,
+ * 2026-12-20):
+ *
+ * - `default`  — `HOLA_SIGNATURE_POLICY` is unset or blank. The official `hola`
+ *                catalog is then `required` (its built-in trust root makes that a
+ *                working configuration) and every other source, and install-by-ref,
+ *                is `optional`.
+ * - `operator` — `HOLA_SIGNATURE_POLICY` is set. The value (or `required`, when it
+ *                is malformed) applies to every source, the official one included,
+ *                so a host that cannot reach Sigstore can still set `optional`.
+ */
+export type SignaturePolicySource = 'default' | 'operator';
+
+/**
  * The trust root signatures are checked against. There is deliberately NO
  * default: a hardcoded key/identity/issuer would look like verification while
  * proving nothing about who signed. Unconfigured means every verdict is
@@ -47,12 +61,19 @@ export interface SignatureTrust {
  * resolves to the strictest policy and reports the typo: refusing installs is
  * recoverable, quietly not verifying is not.
  */
-export function parseSignaturePolicy(raw: string | undefined): { policy: SignaturePolicy; configError?: string } {
+export function parseSignaturePolicy(raw: string | undefined): {
+  policy: SignaturePolicy;
+  source: SignaturePolicySource;
+  configError?: string;
+} {
   const value = (raw ?? '').trim();
-  if (!value) return { policy: 'optional' };
-  if (value === 'none' || value === 'optional' || value === 'required') return { policy: value };
+  // Unset: `policy` is the base for non-official sources; the official catalog's
+  // stricter default is applied per bundle (resolveEffectiveSignaturePolicy).
+  if (!value) return { policy: 'optional', source: 'default' };
+  if (value === 'none' || value === 'optional' || value === 'required') return { policy: value, source: 'operator' };
   return {
     policy: 'required',
+    source: 'operator',
     configError:
       `HOLA_SIGNATURE_POLICY="${value}" is not one of none|optional|required. Treating it as "required" (the ` +
       `strictest reading) so a typo cannot silently disable signature enforcement. Fix the value.`,
@@ -78,7 +99,10 @@ export interface CatalogConfig {
   registry: 'ghcr';
   registryAllowlist: string[]; // e.g., ['ghcr.io/try-hola/*']
   pullConcurrency: number; // parallel pulls
-  signaturePolicy: SignaturePolicy; // see SignaturePolicy — `optional` (report, never block) by default
+  // Unset HOLA_SIGNATURE_POLICY: `optional` here, with the official catalog raised to
+  // `required` per bundle (see SignaturePolicySource). Set: applies to every source.
+  signaturePolicy: SignaturePolicy;
+  signaturePolicySource: SignaturePolicySource;
   signatureTrust: SignatureTrust; // no default; unconfigured => nothing can be verified
   signaturePolicyConfigError?: string; // set when HOLA_SIGNATURE_POLICY itself is malformed
 
@@ -96,12 +120,12 @@ export const defaultCatalogConfig: CatalogConfig = {
   registry: 'ghcr',
   registryAllowlist: (process.env.HOLA_REGISTRY_ALLOWLIST || 'ghcr.io/try-hola/*')
     .split(',')
-    .map(s => s.trim())
+    .map((s) => s.trim())
     .filter(Boolean),
   pullConcurrency: Number(process.env.HOLA_PULL_CONCURRENCY) || 2,
   ...(() => {
-    const { policy, configError } = parseSignaturePolicy(process.env.HOLA_SIGNATURE_POLICY);
-    return { signaturePolicy: policy, signaturePolicyConfigError: configError };
+    const { policy, source, configError } = parseSignaturePolicy(process.env.HOLA_SIGNATURE_POLICY);
+    return { signaturePolicy: policy, signaturePolicySource: source, signaturePolicyConfigError: configError };
   })(),
   signatureTrust: resolveSignatureTrust(),
 

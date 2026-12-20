@@ -32,6 +32,13 @@ const TRUST: Record<'official' | 'operator' | 'none', string> = {
   none: 'no trust root',
 };
 
+/** Where the effective policy came from; records written before it was recorded omit it. */
+const POLICY_ORIGIN: Record<'default' | 'operator' | 'unknown', string> = {
+  default: ' (server default: HOLA_SIGNATURE_POLICY unset)',
+  operator: ' (set by HOLA_SIGNATURE_POLICY)',
+  unknown: '',
+};
+
 /** Multi-line description for `hola show`. */
 export function signatureLines(sig: DeploymentSignature | undefined): string[] {
   if (!sig) return ['Signature:   (not reported by this server)'];
@@ -40,7 +47,7 @@ export function signatureLines(sig: DeploymentSignature | undefined): string[] {
     `Signature:   ${LONG[sig.status]}`,
     `  reason:    ${sig.reason}`,
     `  trust:     ${TRUST[sig.trustSource]}${sig.trustDescription ? ` (${sig.trustDescription})` : ''}`,
-    `  policy:    ${sig.policy}${sig.fromCache ? ' · reused a persisted verification (same digest + trust root)' : ''}`,
+    `  policy:    ${sig.policy}${POLICY_ORIGIN[sig.policySource ?? 'unknown']}${sig.fromCache ? ' · reused a persisted verification (same digest + trust root)' : ''}`,
     `  checked:   ${sig.checkedAt}`,
   ];
   if (sig.digest) lines.push(`  digest:    ${sig.digest}`);

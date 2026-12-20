@@ -22,14 +22,29 @@ export const SIGNATURE_TONE: Record<DeploymentSignature['status'], string> = {
   'not-recorded': 'text-text-muted bg-surface-2',
 };
 
-const TRUST_LABEL = { official: 'official catalog trust root', operator: 'operator-configured trust root', none: 'no trust root' } as const;
+const TRUST_LABEL = {
+  official: 'official catalog trust root',
+  operator: 'operator-configured trust root',
+  none: 'no trust root',
+} as const;
+
+/**
+ * Where the effective policy came from (spec 013 clarification): the server's
+ * default (HOLA_SIGNATURE_POLICY unset — required for the official catalog,
+ * optional elsewhere) or the operator's explicit value. Older records omit it.
+ */
+export function policyOrigin(source: 'default' | 'operator' | undefined): string {
+  if (source === 'default') return ' (server default: HOLA_SIGNATURE_POLICY is unset)';
+  if (source === 'operator') return ' (set by the operator in HOLA_SIGNATURE_POLICY)';
+  return '';
+}
 
 export function signatureDetail(sig: DeploymentSignature): string {
   if (sig.status === 'not-recorded') return 'This release was created before signature verdicts were recorded.';
   const parts = [sig.reason];
   parts.push(`Judged by: ${TRUST_LABEL[sig.trustSource]}${sig.trustDescription ? ` (${sig.trustDescription})` : ''}.`);
   if (sig.fromCache) parts.push('Reused a persisted verification for the same digest and trust root.');
-  parts.push(`Policy: ${sig.policy}. Checked ${sig.checkedAt}.`);
+  parts.push(`Policy: ${sig.policy}${policyOrigin(sig.policySource)}. Checked ${sig.checkedAt}.`);
   if (sig.digest) parts.push(`Digest: ${sig.digest}.`);
   return parts.join(' ');
 }

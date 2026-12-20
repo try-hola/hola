@@ -46,7 +46,7 @@
 
 import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
-import type { SignaturePolicy, SignatureTrust } from '../../config/catalog';
+import type { SignaturePolicy, SignaturePolicySource, SignatureTrust } from '../../config/catalog';
 import type { OfficialTrust } from '../../config/official-trust';
 import { OFFICIAL_SOURCE_ID } from '../../config/official-trust';
 
@@ -97,8 +97,14 @@ export function hasTopLevelAlternation(re: string): boolean {
   let inClass = false;
   for (let i = 0; i < re.length; i++) {
     const c = re[i];
-    if (c === '\\') { i++; continue; }
-    if (inClass) { if (c === ']') inClass = false; continue; }
+    if (c === '\\') {
+      i++;
+      continue;
+    }
+    if (inClass) {
+      if (c === ']') inClass = false;
+      continue;
+    }
     if (c === '[') inClass = true;
     else if (c === '(') depth++;
     else if (c === ')') depth = Math.max(0, depth - 1);
@@ -111,7 +117,8 @@ export function hasTopLevelAlternation(re: string): boolean {
 export function describeTrust(trust: SignatureTrust): string {
   if (trust.keyPath) return `key ${trust.keyPath}`;
   if (trust.identity && trust.issuer) return `identity ${trust.identity} issued by ${trust.issuer}`;
-  if (trust.identityRegexp && trust.issuer) return `identity matching ${trust.identityRegexp} issued by ${trust.issuer}`;
+  if (trust.identityRegexp && trust.issuer)
+    return `identity matching ${trust.identityRegexp} issued by ${trust.issuer}`;
   return 'none';
 }
 
@@ -154,32 +161,47 @@ export function evaluateSignatureConfig(
   // an inert setting must not make the service report itself unhealthy.
   if (policy === 'none') return undefined;
   if (trust.identity && trust.identityRegexp) {
-    return 'HOLA_SIGNATURE_TRUST_IDENTITY and HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP are both set; cosign accepts one ' +
-      'or the other. Keep the exact identity unless you need a pattern.';
+    return (
+      'HOLA_SIGNATURE_TRUST_IDENTITY and HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP are both set; cosign accepts one ' +
+      'or the other. Keep the exact identity unless you need a pattern.'
+    );
   }
-  if (trust.identityRegexp && (!/^\^.*\$$/s.test(trust.identityRegexp) || hasTopLevelAlternation(trust.identityRegexp))) {
-    return 'HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP must be anchored (start with ^ and end with $, with any `|` inside ' +
+  if (
+    trust.identityRegexp &&
+    (!/^\^.*\$$/s.test(trust.identityRegexp) || hasTopLevelAlternation(trust.identityRegexp))
+  ) {
+    return (
+      'HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP must be anchored (start with ^ and end with $, with any `|` inside ' +
       'a group, e.g. ^https://x@refs/(heads/main|tags/v.*)$); an unanchored pattern — or `^a|b$`, which anchors ' +
-      'each alternative at one end only — would accept any identity that merely contains it.';
+      'each alternative at one end only — would accept any identity that merely contains it.'
+    );
   }
   if (trust.keyPath && (trust.identity || trust.identityRegexp || trust.issuer)) {
-    return 'HOLA_SIGNATURE_TRUST_KEY is set together with keyless trust (HOLA_SIGNATURE_TRUST_IDENTITY/ISSUER); ' +
-      'cosign accepts one or the other. Unset whichever you do not mean to use.';
+    return (
+      'HOLA_SIGNATURE_TRUST_KEY is set together with keyless trust (HOLA_SIGNATURE_TRUST_IDENTITY/ISSUER); ' +
+      'cosign accepts one or the other. Unset whichever you do not mean to use.'
+    );
   }
   if ((trust.identity || trust.identityRegexp) && !trust.issuer) {
-    return 'HOLA_SIGNATURE_TRUST_IDENTITY is set without HOLA_SIGNATURE_TRUST_ISSUER; an identity with no issuer is ' +
-      'not a trust root (any issuer could mint a certificate for it). Set HOLA_SIGNATURE_TRUST_ISSUER too.';
+    return (
+      'HOLA_SIGNATURE_TRUST_IDENTITY is set without HOLA_SIGNATURE_TRUST_ISSUER; an identity with no issuer is ' +
+      'not a trust root (any issuer could mint a certificate for it). Set HOLA_SIGNATURE_TRUST_ISSUER too.'
+    );
   }
   if (trust.issuer && !trust.identity && !trust.identityRegexp) {
-    return 'HOLA_SIGNATURE_TRUST_ISSUER is set without HOLA_SIGNATURE_TRUST_IDENTITY; an issuer alone would accept ' +
-      'any identity it has ever signed for. Set HOLA_SIGNATURE_TRUST_IDENTITY too.';
+    return (
+      'HOLA_SIGNATURE_TRUST_ISSUER is set without HOLA_SIGNATURE_TRUST_IDENTITY; an issuer alone would accept ' +
+      'any identity it has ever signed for. Set HOLA_SIGNATURE_TRUST_IDENTITY too.'
+    );
   }
   // With the official catalog's built-in root (spec 013) `required` works without
   // operator trust: official bundles verify, every other source is refused.
   if (policy === 'required' && !isTrustConfigured(trust) && !opts.officialTrust) {
-    return 'HOLA_SIGNATURE_POLICY=required but no signing trust root is configured, so no bundle can ever be ' +
+    return (
+      'HOLA_SIGNATURE_POLICY=required but no signing trust root is configured, so no bundle can ever be ' +
       'verified and every install will be refused. Set HOLA_SIGNATURE_TRUST_KEY (a cosign public key), or both ' +
-      'HOLA_SIGNATURE_TRUST_IDENTITY and HOLA_SIGNATURE_TRUST_ISSUER — or lower HOLA_SIGNATURE_POLICY.';
+      'HOLA_SIGNATURE_TRUST_IDENTITY and HOLA_SIGNATURE_TRUST_ISSUER — or lower HOLA_SIGNATURE_POLICY.'
+    );
   }
   return undefined;
 }
@@ -235,7 +257,10 @@ const REGISTRY_TROUBLE = /401|403|unauthorized|denied|dial tcp|no such host|i\/o
  * `unverifiable`: guessing `unsigned` would be a claim we cannot support, and
  * guessing `verified` is the bug this replaces.
  */
-export function classifyCosignFailure(message: string): { status: Exclude<SignatureStatus, 'verified'>; reason: string } {
+export function classifyCosignFailure(message: string): {
+  status: Exclude<SignatureStatus, 'verified'>;
+  reason: string;
+} {
   const text = (message || '').trim();
   const excerpt = text.slice(0, 300) || 'no output';
   if (COSIGN_MISSING.test(text)) {
@@ -310,4 +335,44 @@ export function resolveBundleTrust(o: {
   }
   if (isTrustConfigured(o.envTrust)) return { trustSource: 'operator', trust: o.envTrust };
   return { trustSource: 'none', trust: {} };
+}
+
+/**
+ * The policy that governs ONE bundle (spec 013 clarification, 2026-12-20).
+ *
+ * `official` must be exactly "the built-in official trust root applies to this
+ * bundle" — `resolveBundleTrust(...).trustSource === 'official'` — so the
+ * stricter default can never reach a bundle the official root does not judge
+ * (custom sources, install-by-ref, look-alike namespaces).
+ *
+ *   - `operator` (HOLA_SIGNATURE_POLICY set, or malformed and read as `required`):
+ *     the configured value, for every source.
+ *   - `default` (unset): `required` for the official catalog, the configured base
+ *     (`optional`) for everything else.
+ */
+export function resolveEffectiveSignaturePolicy(o: {
+  policy: SignaturePolicy;
+  source: SignaturePolicySource;
+  official: boolean;
+}): { policy: SignaturePolicy; source: SignaturePolicySource } {
+  if (o.source === 'operator') return { policy: o.policy, source: 'operator' };
+  return { policy: o.official ? 'required' : o.policy, source: 'default' };
+}
+
+/**
+ * How to change the policy that refused a bundle, in words an operator can act
+ * on. Used in the SIGNATURE_VERIFICATION_FAILED message.
+ */
+export function describePolicyOrigin(policy: SignaturePolicy, source: SignaturePolicySource): string {
+  if (source === 'default') {
+    return (
+      `signature policy "${policy}" (the default for the official catalog; HOLA_SIGNATURE_POLICY is unset). ` +
+      'To install it anyway, for example on a host that cannot reach Sigstore, set HOLA_SIGNATURE_POLICY=optional ' +
+      '(report, never block) on the server and restart it'
+    );
+  }
+  return (
+    `HOLA_SIGNATURE_POLICY=${policy} (set by the operator; it applies to every source). To install it anyway, ` +
+    'set HOLA_SIGNATURE_POLICY=optional, or unset it to require signatures only for the official catalog'
+  );
 }

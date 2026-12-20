@@ -236,6 +236,18 @@ services:
       # Remote app catalog (JSON). The turnkey default lives in .env.example; blank
       # disables the catalog. See README "App catalog".
       - HOLA_CATALOG_URL=${HOLA_CATALOG_URL:-}
+      # Bundle signature policy (spec 013; docs/OPERATIONS.md#bundle-signature-verification).
+      # Blank is UNSET, the default: official-catalog bundles must carry a verified
+      # signature, every other source only warns. Set none|optional|required to apply
+      # one policy to every source (e.g. `optional` on a host that cannot reach
+      # Sigstore). Before this pass-through the stack could not set it at all.
+      - HOLA_SIGNATURE_POLICY=${HOLA_SIGNATURE_POLICY:-}
+      # Operator trust root for custom sources (blank = none). A key path is read
+      # inside the server container, so mount the key file there too.
+      - HOLA_SIGNATURE_TRUST_KEY=${HOLA_SIGNATURE_TRUST_KEY:-}
+      - HOLA_SIGNATURE_TRUST_IDENTITY=${HOLA_SIGNATURE_TRUST_IDENTITY:-}
+      - HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP=${HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP:-}
+      - HOLA_SIGNATURE_TRUST_ISSUER=${HOLA_SIGNATURE_TRUST_ISSUER:-}
       # Auth/SSO: with HOLA_AUTH_MODE=authentik (the standard) the server
       # provisions per-app auth (OIDC clients, etc.) against the Authentik stack
       # below. `none` disables it (advanced/dev escape hatch). See README

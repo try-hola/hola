@@ -13,7 +13,7 @@ import {
   AlertTriangle,
   Activity,
   Pencil,
-  RotateCw
+  RotateCw,
 } from 'lucide-react';
 import type {
   SystemEnvVar,
@@ -21,7 +21,7 @@ import type {
   RegistryCredentialRecord,
   CatalogSourceRecord,
   PreviewCatalogSourceResponse,
-  GetDeploymentsRequest
+  GetDeploymentsRequest,
 } from '@hola/shared';
 import { STABLE_CHANNEL } from '@hola/shared';
 import { useSettingsApi } from '../hooks/useSettingsApi';
@@ -59,8 +59,7 @@ export const PrereleaseCard: React.FC = () => {
     const items = deploymentsData?.items ?? [];
     return items.filter(
       (d) =>
-        (!!d.channel && d.channel !== STABLE_CHANNEL) ||
-        (!!d.versionChannel && d.versionChannel !== STABLE_CHANNEL)
+        (!!d.channel && d.channel !== STABLE_CHANNEL) || (!!d.versionChannel && d.versionChannel !== STABLE_CHANNEL),
     ).length;
   }, [deploymentsData]);
 
@@ -108,9 +107,7 @@ export const PrereleaseCard: React.FC = () => {
         </button>
       </div>
 
-      {err && (
-        <div className="text-danger text-[13px] mt-1">{err}</div>
-      )}
+      {err && <div className="text-danger text-[13px] mt-1">{err}</div>}
 
       {prereleaseCount > 0 && (
         <p className="text-[13px] text-text-muted mt-2">
@@ -140,34 +137,61 @@ const RegistryCredentialsCard: React.FC<{ inputClass: string; labelClass: string
   const [err, setErr] = useState<string | null>(null);
 
   const refresh = React.useCallback(() => {
-    api.registryCredentials.list().then(r => setItems(r.items)).catch(() => setItems([]));
+    api.registryCredentials
+      .list()
+      .then((r) => setItems(r.items))
+      .catch(() => setItems([]));
   }, []);
-  React.useEffect(() => { refresh(); }, [refresh]);
+  React.useEffect(() => {
+    refresh();
+  }, [refresh]);
 
   const add = async () => {
-    if (!registry.trim() || !username.trim() || !token) { setErr('Registry, username and token are required.'); return; }
-    setBusy(true); setErr(null);
+    if (!registry.trim() || !username.trim() || !token) {
+      setErr('Registry, username and token are required.');
+      return;
+    }
+    setBusy(true);
+    setErr(null);
     try {
-      await api.registryCredentials.add({ registry: registry.trim(), username: username.trim(), password: token, id: id.trim() || undefined });
-      setId(''); setRegistry(''); setUsername(''); setToken(''); setAdding(false);
+      await api.registryCredentials.add({
+        registry: registry.trim(),
+        username: username.trim(),
+        password: token,
+        id: id.trim() || undefined,
+      });
+      setId('');
+      setRegistry('');
+      setUsername('');
+      setToken('');
+      setAdding(false);
       refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to add credential');
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const remove = async (credId: string) => {
-    setBusy(true); setErr(null);
-    try { await api.registryCredentials.remove(credId); refresh(); }
-    catch (e) { setErr(e instanceof Error ? e.message : 'Failed to remove credential'); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.registryCredentials.remove(credId);
+      refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to remove credential');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <div className="bg-surface-1 border border-border rounded-card p-5">
       <div className="font-semibold text-[15px] mb-1">Registry Credentials</div>
       <p className="text-[13px] text-text-muted mb-3.5">
-        Tokens for pulling private catalog packages and their images (e.g. a GHCR PAT with <code>read:packages</code>). Stored server-side and never shown again.
+        Tokens for pulling private catalog packages and their images (e.g. a GHCR PAT with <code>read:packages</code>).
+        Stored server-side and never shown again.
       </p>
 
       {err && (
@@ -179,13 +203,24 @@ const RegistryCredentialsCard: React.FC<{ inputClass: string; labelClass: string
 
       {items.length > 0 && (
         <div className="flex flex-col gap-2 mb-3">
-          {items.map(c => (
-            <div key={c.id} className="flex items-center justify-between bg-surface-0 border border-border rounded-lg px-3 py-2">
+          {items.map((c) => (
+            <div
+              key={c.id}
+              className="flex items-center justify-between bg-surface-0 border border-border rounded-lg px-3 py-2"
+            >
               <div className="text-[13px]">
                 <span className="font-medium text-text-strong">{c.id}</span>
-                <span className="text-text-muted"> — {c.registry} ({c.username})</span>
+                <span className="text-text-muted">
+                  {' '}
+                  — {c.registry} ({c.username})
+                </span>
               </div>
-              <button onClick={() => remove(c.id)} disabled={busy} className="text-text-muted hover:text-danger transition-colors disabled:opacity-50" aria-label={`Remove ${c.id}`}>
+              <button
+                onClick={() => remove(c.id)}
+                disabled={busy}
+                className="text-text-muted hover:text-danger transition-colors disabled:opacity-50"
+                aria-label={`Remove ${c.id}`}
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -197,7 +232,12 @@ const RegistryCredentialsCard: React.FC<{ inputClass: string; labelClass: string
         <div className="grid grid-cols-2 gap-3">
           <div>
             <div className={labelClass}>Registry</div>
-            <input value={registry} onChange={(e) => setRegistry(e.target.value)} placeholder="ghcr.io" className={inputClass} />
+            <input
+              value={registry}
+              onChange={(e) => setRegistry(e.target.value)}
+              placeholder="ghcr.io"
+              className={inputClass}
+            />
           </div>
           <div>
             <div className={labelClass}>Credential id (optional)</div>
@@ -205,21 +245,47 @@ const RegistryCredentialsCard: React.FC<{ inputClass: string; labelClass: string
           </div>
           <div>
             <div className={labelClass}>Username</div>
-            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="acme-bot" className={inputClass} />
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="acme-bot"
+              className={inputClass}
+            />
           </div>
           <div>
             <div className={labelClass}>Token</div>
-            <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="ghp_…" className={inputClass} />
+            <input
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="ghp_…"
+              className={inputClass}
+            />
           </div>
           <div className="col-span-2 flex items-center gap-2">
-            <button onClick={add} disabled={busy} className="bg-primary text-primary-contrast px-4 py-2 rounded-lg text-[13px] font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center gap-2">
+            <button
+              onClick={add}
+              disabled={busy}
+              className="bg-primary text-primary-contrast px-4 py-2 rounded-lg text-[13px] font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center gap-2"
+            >
               <Save className="w-4 h-4" /> Save credential
             </button>
-            <button onClick={() => { setAdding(false); setErr(null); }} className="px-4 py-2 rounded-lg text-[13px] text-text-muted hover:text-text-strong transition-colors">Cancel</button>
+            <button
+              onClick={() => {
+                setAdding(false);
+                setErr(null);
+              }}
+              className="px-4 py-2 rounded-lg text-[13px] text-text-muted hover:text-text-strong transition-colors"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       ) : (
-        <button onClick={() => setAdding(true)} className="flex items-center gap-2 text-[13px] font-medium text-primary hover:opacity-80 transition-opacity">
+        <button
+          onClick={() => setAdding(true)}
+          className="flex items-center gap-2 text-[13px] font-medium text-primary hover:opacity-80 transition-opacity"
+        >
           <Plus className="w-4 h-4" /> Add credential
         </button>
       )}
@@ -233,7 +299,10 @@ const RegistryCredentialsCard: React.FC<{ inputClass: string; labelClass: string
  * stored registry credential for private packages. The built-in `hola` source is
  * always present (verified) and can't be removed.
  */
-export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: string }> = ({ inputClass, labelClass }) => {
+export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: string }> = ({
+  inputClass,
+  labelClass,
+}) => {
   const [items, setItems] = useState<CatalogSourceRecord[]>([]);
   const [creds, setCreds] = useState<RegistryCredentialRecord[]>([]);
   // The open form, if any: `add` for a new source, or the id of the source being
@@ -259,15 +328,17 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
 
   /** The globs box, parsed the way the server parses it. */
   const globList = React.useMemo(
-    () => allowRegistries.split(',').map(s => s.trim()).filter(Boolean),
+    () =>
+      allowRegistries
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
     [allowRegistries],
   );
 
   const toggleGlob = (glob: string) => {
     setAllowRegistries(
-      globList.includes(glob)
-        ? globList.filter(g => g !== glob).join(', ')
-        : [...globList, glob].join(', '),
+      globList.includes(glob) ? globList.filter((g) => g !== glob).join(', ') : [...globList, glob].join(', '),
     );
   };
 
@@ -276,33 +347,70 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
   React.useEffect(() => {
     const candidate = url.trim();
     if (!form || !/^https?:\/\/\S+$/.test(candidate)) {
-      setPreview(null); setPreviewErr(null); setPreviewing(false);
+      setPreview(null);
+      setPreviewErr(null);
+      setPreviewing(false);
       return;
     }
     let cancelled = false;
-    setPreviewing(true); setPreviewErr(null);
+    setPreviewing(true);
+    setPreviewErr(null);
     const t = setTimeout(() => {
-      api.catalogSources.preview(candidate)
-        .then(res => { if (!cancelled) { setPreview(res); setPreviewErr(null); } })
-        .catch(e => { if (!cancelled) { setPreview(null); setPreviewErr(e instanceof Error ? e.message : 'Could not read this catalog'); } })
-        .finally(() => { if (!cancelled) setPreviewing(false); });
+      api.catalogSources
+        .preview(candidate)
+        .then((res) => {
+          if (!cancelled) {
+            setPreview(res);
+            setPreviewErr(null);
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) {
+            setPreview(null);
+            setPreviewErr(e instanceof Error ? e.message : 'Could not read this catalog');
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setPreviewing(false);
+        });
     }, 600);
-    return () => { cancelled = true; clearTimeout(t); setPreviewing(false); };
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+      setPreviewing(false);
+    };
   }, [url, form]);
 
   const refresh = React.useCallback(() => {
-    api.catalogSources.list().then(r => setItems(r.items)).catch(() => setItems([]));
-    api.registryCredentials.list().then(r => setCreds(r.items)).catch(() => setCreds([]));
+    api.catalogSources
+      .list()
+      .then((r) => setItems(r.items))
+      .catch(() => setItems([]));
+    api.registryCredentials
+      .list()
+      .then((r) => setCreds(r.items))
+      .catch(() => setCreds([]));
   }, []);
-  React.useEffect(() => { refresh(); }, [refresh]);
+  React.useEffect(() => {
+    refresh();
+  }, [refresh]);
 
   const closeForm = () => {
-    setId(''); setName(''); setUrl(''); setCredentialRef(''); setAllowRegistries('');
-    setForm(null); setErr(null);
-    setPreview(null); setPreviewErr(null);
+    setId('');
+    setName('');
+    setUrl('');
+    setCredentialRef('');
+    setAllowRegistries('');
+    setForm(null);
+    setErr(null);
+    setPreview(null);
+    setPreviewErr(null);
   };
 
-  const openAdd = () => { closeForm(); setForm('add'); };
+  const openAdd = () => {
+    closeForm();
+    setForm('add');
+  };
 
   const openEdit = (s: CatalogSourceRecord) => {
     setId(s.id);
@@ -315,16 +423,26 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
   };
 
   const save = async () => {
-    if (!editingId && !id.trim()) { setErr('id and url are required.'); return; }
-    if (!url.trim()) { setErr('id and url are required.'); return; }
-    setBusy(true); setErr(null);
+    if (!editingId && !id.trim()) {
+      setErr('id and url are required.');
+      return;
+    }
+    if (!url.trim()) {
+      setErr('id and url are required.');
+      return;
+    }
+    setBusy(true);
+    setErr(null);
     try {
       // Pair the credential with the registry host derived from the credential record.
-      const cred = creds.find(c => c.id === credentialRef);
+      const cred = creds.find((c) => c.id === credentialRef);
       // Server accepts comma-separated globs in a single string; no client-side
       // validation beyond non-empty trimming — the server rejects malformed
       // globs with SOURCE_ALLOW_REGISTRY_INVALID and surfaces the message.
-      const globs = allowRegistries.split(',').map(s => s.trim()).filter(Boolean);
+      const globs = allowRegistries
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
       if (editingId) {
         // Every field is sent, so the form is authoritative: clearing the
         // credential select or the globs box clears them on the record (`null` /
@@ -348,25 +466,31 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
       refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : `Failed to ${editingId ? 'update' : 'add'} source`);
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const remove = async (sourceId: string) => {
-    setBusy(true); setErr(null);
+    setBusy(true);
+    setErr(null);
     try {
       await api.catalogSources.remove(sourceId);
       if (editingId === sourceId) closeForm();
       refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to remove source');
+    } finally {
+      setBusy(false);
     }
-    catch (e) { setErr(e instanceof Error ? e.message : 'Failed to remove source'); }
-    finally { setBusy(false); }
   };
 
   return (
     <div className="bg-surface-1 border border-border rounded-card p-5">
       <div className="font-semibold text-[15px] mb-1">Catalog Sources</div>
       <p className="text-[13px] text-text-muted mb-3.5">
-        Add your own app catalogs (the same <code>catalog.json</code> schema, hosted anywhere). Apps from custom sources are badged in the catalog.
+        Add your own app catalogs (the same <code>catalog.json</code> schema, hosted anywhere). Apps from custom sources
+        are badged in the catalog.
       </p>
 
       {err && (
@@ -377,8 +501,11 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
       )}
 
       <div className="flex flex-col gap-2 mb-3">
-        {items.map(s => (
-          <div key={s.id} className="flex items-center justify-between bg-surface-0 border border-border rounded-lg px-3 py-2">
+        {items.map((s) => (
+          <div
+            key={s.id}
+            className="flex items-center justify-between bg-surface-0 border border-border rounded-lg px-3 py-2"
+          >
             <div className="text-[13px] min-w-0">
               <span className="font-medium text-text-strong">{s.id}</span>
               {/*
@@ -392,32 +519,52 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
               */}
               <span
                 className={`ml-2 text-xs px-1.5 py-0.5 rounded ${s.trust === 'verified' ? 'text-success bg-success/10' : 'text-warning bg-warning/10'}`}
-                title={s.trust === 'verified' ? 'Hola’s own catalog. Not a statement about bundle signatures.' : 'An operator-added catalog.'}
+                title={
+                  s.trust === 'verified'
+                    ? 'Hola’s own catalog. Not a statement about bundle signatures.'
+                    : 'An operator-added catalog.'
+                }
               >
                 {s.trust === 'verified' ? 'first-party' : s.trust}
               </span>
               <div className="text-text-muted truncate">{s.url || '(built-in)'}</div>
               {s.signatureTrust && (
                 <div className="text-[12px] text-text-muted" title={s.signatureTrust.description}>
-                  signatures: {s.signatureTrust.source === 'official'
+                  signatures:{' '}
+                  {s.signatureTrust.source === 'official'
                     ? 'official trust root (built in)'
                     : s.signatureTrust.source === 'operator'
                       ? 'operator-configured trust root'
                       : 'no trust root — cannot be verified'}
+                  {s.signatureTrust.policy && (
+                    <>
+                      {' · policy: '}
+                      {s.signatureTrust.policy}
+                      {s.signatureTrust.policySource === 'default' ? ' (default)' : ' (operator)'}
+                    </>
+                  )}
                 </div>
               )}
               {s.allowRegistries && s.allowRegistries.length > 0 && (
-                <div className="text-[12px] text-text-muted truncate">
-                  allows: {s.allowRegistries.join(', ')}
-                </div>
+                <div className="text-[12px] text-text-muted truncate">allows: {s.allowRegistries.join(', ')}</div>
               )}
             </div>
             {s.id !== 'hola' && (
               <div className="flex items-center gap-1 flex-none ml-2">
-                <button onClick={() => openEdit(s)} disabled={busy} className="text-text-muted hover:text-text-strong transition-colors disabled:opacity-50" aria-label={`Edit ${s.id}`}>
+                <button
+                  onClick={() => openEdit(s)}
+                  disabled={busy}
+                  className="text-text-muted hover:text-text-strong transition-colors disabled:opacity-50"
+                  aria-label={`Edit ${s.id}`}
+                >
                   <Pencil className="w-4 h-4" />
                 </button>
-                <button onClick={() => remove(s.id)} disabled={busy} className="text-text-muted hover:text-danger transition-colors disabled:opacity-50" aria-label={`Remove ${s.id}`}>
+                <button
+                  onClick={() => remove(s.id)}
+                  disabled={busy}
+                  className="text-text-muted hover:text-danger transition-colors disabled:opacity-50"
+                  aria-label={`Remove ${s.id}`}
+                >
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -442,11 +589,21 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
           </div>
           <div>
             <div className={labelClass}>Name (optional)</div>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme apps" className={inputClass} />
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Acme apps"
+              className={inputClass}
+            />
           </div>
           <div className="col-span-2">
             <div className={labelClass}>Catalog URL</div>
-            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://raw.githubusercontent.com/acme/hola-apps/main/catalog.json" className={inputClass} />
+            <input
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://raw.githubusercontent.com/acme/hola-apps/main/catalog.json"
+              className={inputClass}
+            />
 
             {/* What the URL actually returned. The registries come from the
                 catalog's own OCI refs, so the operator grants consent from real
@@ -477,8 +634,11 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
                   </p>
                 ) : (
                   <div className="flex flex-col gap-1.5 mt-2">
-                    {preview.registries.map(r => (
-                      <label key={r.glob} className={`flex items-center gap-2 text-[12.5px] ${r.covered ? 'text-text-muted' : 'text-text-strong cursor-pointer'}`}>
+                    {preview.registries.map((r) => (
+                      <label
+                        key={r.glob}
+                        className={`flex items-center gap-2 text-[12.5px] ${r.covered ? 'text-text-muted' : 'text-text-strong cursor-pointer'}`}
+                      >
                         <input
                           type="checkbox"
                           // Already covered by the server baseline: granting it
@@ -490,15 +650,17 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
                         />
                         <code>{r.glob}</code>
                         <span className="text-text-muted">
-                          ({r.appCount} app{r.appCount === 1 ? '' : 's'}{r.covered ? ', already allowed' : ''})
+                          ({r.appCount} app{r.appCount === 1 ? '' : 's'}
+                          {r.covered ? ', already allowed' : ''})
                         </span>
                       </label>
                     ))}
                   </div>
                 )}
-                {preview.registries.some(r => !r.covered) && (
+                {preview.registries.some((r) => !r.covered) && (
                   <p className="text-[12px] text-text-muted mt-2">
-                    Ticking a registry lets this source pull packages from it. Leave it unticked and installs from those apps will fail until you allow it.
+                    Ticking a registry lets this source pull packages from it. Leave it unticked and installs from those
+                    apps will fail until you allow it.
                   </p>
                 )}
                 {preview.appsWithoutRefs > 0 && preview.registries.length > 0 && (
@@ -513,7 +675,11 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
             <div className={labelClass}>Registry credential (for private packages)</div>
             <select value={credentialRef} onChange={(e) => setCredentialRef(e.target.value)} className={inputClass}>
               <option value="">None (public)</option>
-              {creds.map(c => <option key={c.id} value={c.id}>{c.id} — {c.registry}</option>)}
+              {creds.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.id} — {c.registry}
+                </option>
+              ))}
             </select>
           </div>
           <div className="col-span-2">
@@ -525,18 +691,32 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
               className={inputClass}
             />
             <p className="text-[12px] text-text-muted mt-1">
-              Registry globs this source may pull bundles from (e.g. <code>ghcr.io/myorg/*</code>); adds to the server&rsquo;s baseline allowlist. Use for <em>public</em> first-party packages — for private packages, register a credential above.
+              Registry globs this source may pull bundles from (e.g. <code>ghcr.io/myorg/*</code>); adds to the
+              server&rsquo;s baseline allowlist. Use for <em>public</em> first-party packages — for private packages,
+              register a credential above.
             </p>
           </div>
           <div className="col-span-2 flex items-center gap-2">
-            <button onClick={save} disabled={busy} className="bg-primary text-primary-contrast px-4 py-2 rounded-lg text-[13px] font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center gap-2">
+            <button
+              onClick={save}
+              disabled={busy}
+              className="bg-primary text-primary-contrast px-4 py-2 rounded-lg text-[13px] font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center gap-2"
+            >
               <Save className="w-4 h-4" /> {editingId ? 'Save changes' : 'Add source'}
             </button>
-            <button onClick={closeForm} className="px-4 py-2 rounded-lg text-[13px] text-text-muted hover:text-text-strong transition-colors">Cancel</button>
+            <button
+              onClick={closeForm}
+              className="px-4 py-2 rounded-lg text-[13px] text-text-muted hover:text-text-strong transition-colors"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       ) : (
-        <button onClick={openAdd} className="flex items-center gap-2 text-[13px] font-medium text-primary hover:opacity-80 transition-opacity">
+        <button
+          onClick={openAdd}
+          className="flex items-center gap-2 text-[13px] font-medium text-primary hover:opacity-80 transition-opacity"
+        >
           <Plus className="w-4 h-4" /> Add source
         </button>
       )}
@@ -553,7 +733,8 @@ export const PlatformCapabilitiesCard: React.FC = () => (
     <div className="flex-1">
       <div className="font-semibold text-[15px] mb-1">Platform capabilities</div>
       <p className="m-0 text-[13px] text-text-muted">
-        MCP: switch the aggregate endpoint on or off, choose who may reach it, and manage connection profiles, tokens and tool access.
+        MCP: switch the aggregate endpoint on or off, choose who may reach it, and manage connection profiles, tokens
+        and tool access.
       </p>
     </div>
     <Link
@@ -567,25 +748,16 @@ export const PlatformCapabilitiesCard: React.FC = () => (
 
 export const Settings: React.FC = () => {
   // API hooks for data management
-  const {
-    data: settings,
-    loading: settingsLoading,
-    error: settingsError,
-    updateSettings
-  } = useSettingsApi();
+  const { data: settings, loading: settingsLoading, error: settingsError, updateSettings } = useSettingsApi();
 
   const {
     data: backupSettings,
     loading: backupLoading,
     error: backupError,
-    updateBackupSettings
+    updateBackupSettings,
   } = useBackupSettingsApi();
 
-  const {
-    data: systemStatus,
-    loading: statusLoading,
-    error: statusError
-  } = useSystemStatusApi();
+  const { data: systemStatus, loading: statusLoading, error: statusError } = useSystemStatusApi();
 
   // Theme is owned by the shared ThemeProvider (single source of truth shared
   // with the Topbar toggle), so the selector always reflects the applied theme.
@@ -601,7 +773,7 @@ export const Settings: React.FC = () => {
     errors: true,
   });
   const [analytics, setAnalytics] = useState(false);
-  const [showSecrets, setShowSecrets] = useState<{[key: string]: boolean}>({});
+  const [showSecrets, setShowSecrets] = useState<{ [key: string]: boolean }>({});
   const [saving, setSaving] = useState(false);
   const [savingBackup, setSavingBackup] = useState(false);
 
@@ -657,7 +829,7 @@ export const Settings: React.FC = () => {
       await updateBackupSettings({
         scheduleEnabled: localBackupSettings.scheduleEnabled,
         scheduleTime: localBackupSettings.scheduleTime,
-        retentionDays: localBackupSettings.retentionDays
+        retentionDays: localBackupSettings.retentionDays,
       });
     } catch (err) {
       console.error('Failed to save backup settings:', err);
@@ -686,7 +858,7 @@ export const Settings: React.FC = () => {
   };
 
   const toggleSecretVisibility = (key: string) => {
-    setShowSecrets(prev => ({ ...prev, [key]: !prev[key] }));
+    setShowSecrets((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   // Helper to update local backup settings
@@ -717,9 +889,7 @@ export const Settings: React.FC = () => {
       {/* Header */}
       <div className="mb-[22px]">
         <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Settings</h1>
-        <p className="mt-1.5 text-text-muted text-sm">
-          Platform configuration for your ¡Hola! deployment.
-        </p>
+        <p className="mt-1.5 text-text-muted text-sm">Platform configuration for your ¡Hola! deployment.</p>
       </div>
 
       {error && (
@@ -780,10 +950,7 @@ export const Settings: React.FC = () => {
           {notificationToggles.map((t) => {
             const on = notifications[t.key];
             return (
-              <div
-                key={t.key}
-                className="flex items-center gap-[14px] py-[11px] border-b border-border-soft"
-              >
+              <div key={t.key} className="flex items-center gap-[14px] py-[11px] border-b border-border-soft">
                 <div className="flex-1">
                   <div className="text-[13.5px] font-medium">{t.label}</div>
                   <div className="text-xs text-text-faint">{t.desc}</div>
@@ -1015,7 +1182,10 @@ export const Settings: React.FC = () => {
               <div>
                 <div className={labelClass}>Disk usage</div>
                 <div className="font-mono text-[13px] text-text-strong">
-                  {Math.round(((systemStatus.disk.totalBytes - systemStatus.disk.freeBytes) / systemStatus.disk.totalBytes) * 100)}% used
+                  {Math.round(
+                    ((systemStatus.disk.totalBytes - systemStatus.disk.freeBytes) / systemStatus.disk.totalBytes) * 100,
+                  )}
+                  % used
                 </div>
               </div>
             </div>
@@ -1074,25 +1244,33 @@ export const Settings: React.FC = () => {
               <div className="flex flex-col gap-2 text-[13px]">
                 <div className="flex items-center justify-between">
                   <span className="text-text-muted">Total disk space</span>
-                  <span className="font-mono">{(systemStatus.disk.totalBytes / (1024 ** 3)).toFixed(1)} GB</span>
+                  <span className="font-mono">{(systemStatus.disk.totalBytes / 1024 ** 3).toFixed(1)} GB</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-text-muted">Free space</span>
-                  <span className="font-mono">{(systemStatus.disk.freeBytes / (1024 ** 3)).toFixed(1)} GB</span>
+                  <span className="font-mono">{(systemStatus.disk.freeBytes / 1024 ** 3).toFixed(1)} GB</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-text-muted">Used space</span>
-                  <span className="font-mono">{((systemStatus.disk.totalBytes - systemStatus.disk.freeBytes) / (1024 ** 3)).toFixed(1)} GB</span>
+                  <span className="font-mono">
+                    {((systemStatus.disk.totalBytes - systemStatus.disk.freeBytes) / 1024 ** 3).toFixed(1)} GB
+                  </span>
                 </div>
                 <div className="mt-1">
                   <div className="w-full bg-surface-2 rounded-full h-2 overflow-hidden">
                     <div
                       className={`h-2 rounded-full transition-all duration-300 ${
-                        Math.round(((systemStatus.disk.totalBytes - systemStatus.disk.freeBytes) / systemStatus.disk.totalBytes) * 100) > 80
+                        Math.round(
+                          ((systemStatus.disk.totalBytes - systemStatus.disk.freeBytes) /
+                            systemStatus.disk.totalBytes) *
+                            100,
+                        ) > 80
                           ? 'bg-danger'
                           : 'bg-success'
                       }`}
-                      style={{ width: `${Math.round(((systemStatus.disk.totalBytes - systemStatus.disk.freeBytes) / systemStatus.disk.totalBytes) * 100)}%` }}
+                      style={{
+                        width: `${Math.round(((systemStatus.disk.totalBytes - systemStatus.disk.freeBytes) / systemStatus.disk.totalBytes) * 100)}%`,
+                      }}
                     />
                   </div>
                 </div>
@@ -1131,8 +1309,8 @@ export const Settings: React.FC = () => {
         <div className="bg-surface-1 border border-border rounded-card p-5 flex items-start gap-3">
           <Info className="w-4 h-4 text-info flex-none mt-0.5" />
           <div className="text-[13px] text-text-muted">
-            <span className="font-medium text-text-strong">Identity management.</span>{' '}
-            Profile information is managed through Authentik. Use the Authentik dashboard to modify your account details.
+            <span className="font-medium text-text-strong">Identity management.</span> Profile information is managed
+            through Authentik. Use the Authentik dashboard to modify your account details.
           </div>
         </div>
       </div>
