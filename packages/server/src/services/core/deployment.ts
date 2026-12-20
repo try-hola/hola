@@ -1609,7 +1609,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     this.assertMcpAnswersValid(app, declaration, ids);
   }
 
-  /** `MCP_ENDPOINT_INVALID` for an answered id the declaration declares but does not resolve `ok`. */
+  /**
+   * `MCP_ENDPOINT_UNUSED` for an answered id whose optional bound setting is empty (#767), and
+   * `MCP_ENDPOINT_INVALID` for any other declared id that does not resolve `ok`.
+   */
   private assertMcpAnswersValid(
     app: string,
     declaration: Pick<TargetDeclaration, 'accepts' | 'mcp' | 'mcpResolution'>,
@@ -1620,11 +1623,24 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       declaredMcpEndpoints({ accepts: declaration.accepts, mcp: declaration.mcp }).map((e) => e.id),
     );
     const consentable = new Set(consentableMcpEndpoints(declaration).map((c) => c.endpoint.id));
-    const invalid = [...new Set(ids)].filter((id) => declared.has(id) && !consentable.has(id));
+    const refused = [...new Set(ids)].filter((id) => declared.has(id) && !consentable.has(id));
+    const unusedSettings = new Map<string, string>();
+    for (const id of refused) {
+      const r = declaration.mcpResolution?.[id];
+      if (r?.status === 'unused') unusedSettings.set(id, r.setting);
+    }
+    const invalid = refused.filter((id) => !unusedSettings.has(id));
     if (invalid.length > 0) {
       throw new ValidationError(
         `MCP endpoint ${invalid.map((i) => `'${i}'`).join(', ')} of '${app}' cannot be consented to: it does not resolve against the release's compose. Fix the bundle or read its resolution on the draft.`,
         { code: 'MCP_ENDPOINT_INVALID', endpoints: invalid },
+      );
+    }
+    if (unusedSettings.size > 0) {
+      const unused = [...unusedSettings.keys()];
+      throw new ValidationError(
+        `MCP endpoint ${unused.map((i) => `'${i}'`).join(', ')} of '${app}' is not in use: its setting ${[...new Set(unusedSettings.values())].join(', ')} is empty. Set a value first, then consent.`,
+        { code: 'MCP_ENDPOINT_UNUSED', endpoints: unused },
       );
     }
   }
@@ -4335,6 +4351,25 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
+   * The ledger's deployments with positive evidence of deletion (#746): not loaded, and the deployments
+   * directory was listed without an entry for them. An unreadable listing is no evidence, and a deployment
+   * whose record failed to load still has its directory, so neither retires an id. The delete path retires
+   * a deployment's ids itself; this covers a delete that ran while the ledger was unavailable.
+   */
+  private async deletedLedgerDeployments(ledger: import('./mcp/target-ledger').McpTargetLedger): Promise<Set<string>> {
+    const absent = [...ledger.heldDeploymentIds()].filter((id) => !this.deployments.has(id));
+    if (absent.length === 0) return new Set();
+    let listed: string[];
+    try {
+      listed = await this.storageService.listDir('deployments');
+    } catch {
+      return new Set();
+    }
+    const present = new Set(listed);
+    return new Set(absent.filter((id) => !present.has(id) && !this.deployments.has(id)));
+  }
+
+  /**
    * What the gateway should serve (spec 002, slice 03, D03-1). Every address is read fresh from the
    * deployment's own network (FR-059); a refusal (FR-060) or an unreadable credential keeps a target
    * out of the render. The bearer value is handed to the credential writer and never kept.
@@ -4355,9 +4390,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     };
     const ledger = this.mcpRuntime?.targetLedger;
     if (ledger?.available) {
-      const all = this.ledgerConsents();
-      ledger.seed(all);
-      ledger.sync(all, new Set(out.deploymentIds));
+      const deleted = await this.deletedLedgerDeployments(ledger);
+      // No await between reading the deployments and the consents and reconciling: a consent minted
+      // meanwhile must not be read as unbacked.
+      if (ledger.available) {
+        const all = this.ledgerConsents();
+        ledger.seed(all);
+        ledger.sync(all, new Set(this.deployments.keys()), deleted);
+      }
     }
     const credentials = this.mcpRuntime?.credentials;
     for (const deployment of this.deployments.values()) {

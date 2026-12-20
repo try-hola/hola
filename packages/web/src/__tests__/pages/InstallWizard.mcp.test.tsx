@@ -12,17 +12,34 @@ const draftId = 'draft-mcp-test';
 
 const endpoints: AppMcpEndpoint[] = [
   { id: 'main', transport: 'streamable-http', service: 'web', port: 8080, path: '/mcp', auth: { mode: 'none' } },
-  { id: 'docs', transport: 'streamable-http', service: 'web', port: 8081, path: '/docs', auth: { mode: 'bearer', secretEnv: 'DOCS_TOKEN' } },
+  {
+    id: 'docs',
+    transport: 'streamable-http',
+    service: 'web',
+    port: 8081,
+    path: '/docs',
+    auth: { mode: 'bearer', secretEnv: 'DOCS_TOKEN' },
+  },
 ];
 
 let draftMcp: AppMcpEndpoint[] | undefined = endpoints;
 const makeDraft = (overrides: Partial<Draft> = {}): Draft => ({
-  draftId, appId: 'notes', version: '1.0.0', systemOverrides: {}, appEnv: [], ports: [], files: [],
+  draftId,
+  appId: 'notes',
+  version: '1.0.0',
+  systemOverrides: {},
+  appEnv: [],
+  ports: [],
+  files: [],
   ...(draftMcp ? { mcp: draftMcp } : {}),
   ...overrides,
 });
 
-const create = vi.fn(async (_req: CreateDeploymentFromDraftRequest) => ({ deploymentId: 'dep1', releaseId: 'r1', jobId: 'j1' }));
+const create = vi.fn(async (_req: CreateDeploymentFromDraftRequest) => ({
+  deploymentId: 'dep1',
+  releaseId: 'r1',
+  jobId: 'j1',
+}));
 
 const draftsApi = {
   create: vi.fn(async (): Promise<CreateDraftResponse> => ({
@@ -40,14 +57,23 @@ const draftsApi = {
   finalize: vi.fn(async () => ({ spec: {}, checksum: 'x' })),
 };
 
-const restoreCandidates = vi.fn(async (appId: string) => ({ appId, lineages: [], defaultCandidateId: null, requiresExplicitChoice: false }));
+const restoreCandidates = vi.fn(async (appId: string) => ({
+  appId,
+  lineages: [],
+  defaultCandidateId: null,
+  requiresExplicitChoice: false,
+}));
 
 vi.mock('../../utils/api-hybrid', () => ({
   api: {
     drafts: draftsApi,
     deployments: {
       create: (data: CreateDeploymentFromDraftRequest) => create(data),
-      subdomainAvailable: vi.fn(async (subdomain: string) => ({ subdomain, host: `${subdomain}.local.hola`, available: true })),
+      subdomainAvailable: vi.fn(async (subdomain: string) => ({
+        subdomain,
+        host: `${subdomain}.local.hola`,
+        available: true,
+      })),
     },
     restoreCandidates: (appId: string) => restoreCandidates(appId),
   },
@@ -122,6 +148,37 @@ describe('InstallWizard optional MCP block', () => {
     await block();
     const arg = await installToTheEnd();
     expect('mcpConsents' in arg).toBe(false);
+  });
+
+  it('shows an endpoint whose optional bound setting is empty as not in use, and never sends it (#767)', async () => {
+    draftMcp = [
+      ...endpoints,
+      {
+        id: 'bank2',
+        transport: 'streamable-http',
+        service: 'web',
+        port: 8082,
+        path: '/m/{bank}/',
+        params: { bank: { env: 'BANK_2' } },
+        auth: { mode: 'none' },
+      },
+    ];
+    draftsApi.create.mockImplementationOnce(async () => ({
+      draftId,
+      app: { id: 'notes', name: 'Notes', icon: '📦' },
+      systemEnv: [],
+      appEnv: [{ key: 'BANK_2', value: '', isSecret: false, required: false }],
+      defaults: { ports: [], volumes: [] },
+    }));
+    await renderWizard();
+    const group = await block();
+    const box = within(group).getByRole('checkbox', { name: /bank2/ });
+    expect(box).toBeDisabled();
+    expect(within(within(group).getByTestId('mcp-consent-bank2')).getByText(/not in use/i)).toHaveTextContent('BANK_2');
+    fireEvent.click(box);
+    fireEvent.click(within(group).getByRole('checkbox', { name: /main/ }));
+    const arg = await installToTheEnd();
+    expect(arg.mcpConsents).toEqual(['main']);
   });
 
   it('takes a ticked endpoint back out again', async () => {

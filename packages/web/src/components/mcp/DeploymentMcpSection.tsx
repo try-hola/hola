@@ -19,8 +19,9 @@ type Pending =
 export const ConsentDetails: React.FC<{ endpoint: AppMcpEndpoint; path: string }> = ({ endpoint, path }) => (
   <div className="mt-3 text-sm space-y-2">
     <p className="m-0 text-text-strong">
-      Endpoint <span className="font-mono">{endpoint.id}</span> at <span className="font-mono">{endpointAddress(endpoint, path)}</span> would be offered
-      to MCP clients through the profiles you grant it to. Consent does not give any profile access; that is set in Settings → MCP.
+      Endpoint <span className="font-mono">{endpoint.id}</span> at{' '}
+      <span className="font-mono">{endpointAddress(endpoint, path)}</span> would be offered to MCP clients through the
+      profiles you grant it to. Consent does not give any profile access; that is set in Settings → MCP.
     </p>
     {endpoint.auth.mode === 'bearer' && (
       <p className="m-0 text-text-strong bg-warning/10 border border-warning/30 rounded-[9px] p-3">
@@ -68,7 +69,9 @@ export const DeploymentMcpSection: React.FC<{
     try {
       if (pending.kind === 'consent') {
         await grant(`mcp:${pending.endpoint.id}`);
-        setNotice(`Consent recorded for ${pending.endpoint.id}. The gateway picks it up on its next pass; the app is not restarted.`);
+        setNotice(
+          `Consent recorded for ${pending.endpoint.id}. The gateway picks it up on its next pass; the app is not restarted.`,
+        );
       } else if (pending.kind === 'revoke') {
         await revoke(`mcp:${pending.endpoint.id}`);
         setNotice(`Consent revoked for ${pending.endpoint.id}.`);
@@ -92,13 +95,21 @@ export const DeploymentMcpSection: React.FC<{
         : 'Disable MCP for this app?';
 
   return (
-    <section aria-labelledby={`mcp-endpoints-${deploymentId}`} className="bg-surface-1 border border-border rounded-card p-5 mt-4">
+    <section
+      aria-labelledby={`mcp-endpoints-${deploymentId}`}
+      className="bg-surface-1 border border-border rounded-card p-5 mt-4"
+    >
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 id={`mcp-endpoints-${deploymentId}`} className="m-0 mb-1 font-semibold text-[15px]">MCP endpoints</h2>
+          <h2 id={`mcp-endpoints-${deploymentId}`} className="m-0 mb-1 font-semibold text-[15px]">
+            MCP endpoints
+          </h2>
           <p className="text-[13px] text-text-muted mb-3.5">
             Tools this app offers to MCP clients. Off until you enable it here and switch MCP on in{' '}
-            <Link to="/settings/mcp" className="text-primary hover:underline">Settings → MCP</Link>.
+            <Link to="/settings/mcp" className="text-primary hover:underline">
+              Settings → MCP
+            </Link>
+            .
           </p>
         </div>
         {canManageGrants && mcpEnabled && (
@@ -116,18 +127,44 @@ export const DeploymentMcpSection: React.FC<{
           const resolution = mcp.resolution[endpoint.id];
           const path = resolution?.status === 'ok' ? resolution.path : endpoint.path;
           const invalid = resolution?.status === 'invalid' || state?.state === 'invalid';
+          // An optional bound setting left empty (#767): neutral, nothing to consent to, nothing to fix.
+          const unused = resolution?.status === 'unused' || state?.state === 'unused';
           const held = consented(endpoint.id);
           const flagged = reconsent.includes(endpoint.id) || (held && state?.state === 'pending-consent');
           return (
-            <li key={endpoint.id} data-testid={`mcp-endpoint-${endpoint.id}`} className="py-3 border-t border-border-soft first:border-t-0 first:pt-0">
+            <li
+              key={endpoint.id}
+              data-testid={`mcp-endpoint-${endpoint.id}`}
+              className="py-3 border-t border-border-soft first:border-t-0 first:pt-0"
+            >
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13.5px] font-medium font-mono">{endpoint.id}</span>
-                    {state && <Pill tone={state.state === 'active' ? 'ok' : state.state === 'invalid' || state.state === 'degraded' ? 'bad' : 'muted'}>{participationLabel(state)}</Pill>}
+                    {state && (
+                      <Pill
+                        tone={
+                          state.state === 'active'
+                            ? 'ok'
+                            : state.state === 'invalid' || state.state === 'degraded'
+                              ? 'bad'
+                              : 'muted'
+                        }
+                      >
+                        {participationLabel(state)}
+                      </Pill>
+                    )}
                     {endpoint.auth.mode === 'bearer' && <Pill tone="warn">uses the app’s credential</Pill>}
                   </div>
-                  <div className="mt-0.5 text-[12.5px] font-mono text-text-muted">{endpointAddress(endpoint, path)}</div>
+                  <div className="mt-0.5 text-[12.5px] font-mono text-text-muted">
+                    {endpointAddress(endpoint, path)}
+                  </div>
+                  {resolution?.status === 'unused' && (
+                    <div className="mt-1 text-[12.5px] text-text-muted">
+                      Not in use: the setting <span className="font-mono">{resolution.setting}</span> is empty. Set it
+                      to offer this endpoint.
+                    </div>
+                  )}
                   {flagged && (
                     <div className="mt-1 flex items-start gap-1.5 text-[12.5px] text-warning">
                       <AlertTriangle className="w-3.5 h-3.5 flex-none mt-0.5" />
@@ -135,7 +172,7 @@ export const DeploymentMcpSection: React.FC<{
                     </div>
                   )}
                 </div>
-                {canManageGrants && !invalid && (
+                {canManageGrants && !invalid && !unused && (
                   <div className="flex-none flex gap-2">
                     {(!held || flagged) && (
                       <button
@@ -148,7 +185,12 @@ export const DeploymentMcpSection: React.FC<{
                       </button>
                     )}
                     {held && (
-                      <button type="button" className={buttonClass('danger')} aria-label={`Revoke consent for ${endpoint.id}`} onClick={() => open({ kind: 'revoke', endpoint })}>
+                      <button
+                        type="button"
+                        className={buttonClass('danger')}
+                        aria-label={`Revoke consent for ${endpoint.id}`}
+                        onClick={() => open({ kind: 'revoke', endpoint })}
+                      >
                         Revoke consent
                       </button>
                     )}
@@ -170,7 +212,13 @@ export const DeploymentMcpSection: React.FC<{
               ? 'Every endpoint consent of this app is revoked. The app keeps running.'
               : undefined
         }
-        confirmLabel={pending?.kind === 'consent' ? 'Enable and consent' : pending?.kind === 'revoke' ? 'Revoke consent' : 'Disable MCP'}
+        confirmLabel={
+          pending?.kind === 'consent'
+            ? 'Enable and consent'
+            : pending?.kind === 'revoke'
+              ? 'Revoke consent'
+              : 'Disable MCP'
+        }
         danger={pending?.kind !== 'consent'}
         busy={busy}
         error={dialogError}

@@ -128,6 +128,7 @@ mirrors (`appsValidatorRules`, D02-12).
 | `service` exists in the compose, single replica (no `deploy.replicas` / `scale` > 1), no `network_mode`, on the default network | finalize → `invalid` (`service-missing`, `multi-replica`, `network-mode`, `not-on-default-network`) | validator reads `compose.yaml` | endpoint never consentable / CI error |
 | resolved `secretEnv` value non-empty | finalize → `invalid: secret-empty` | — (value is generated or operator-entered at install) | never consentable; never an empty credential |
 | resolved param value matches `^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$` | finalize → `invalid: param-value-invalid` | validator checks the entry's default `value` | never consentable / CI error |
+| *(added 2026-12-20, #767)* resolved param value of an optional setting (non-secret, not `required: true`) is exactly empty | finalize → `unused` (`{ status: 'unused', setting }`), neutral, only when no other row fails | — (an empty optional slot is a valid default) | never consentable; not a problem |
 | `minHolaVersion` ≥ the first hola release that honours `mcp@1` | `checkPlatformCompat` (existing) | validator `MCP_MIN_HOLA_VERSION` | CI error; `bin/build-catalog.sh` lists it under `gatedVersions` |
 | no other key anywhere in an entry (URL, host, network, alias, headers, CEL, policy, OAuth, command) | coercer drops the entry | schema `additionalProperties: false` | dropped / CI error |
 
