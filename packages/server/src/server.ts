@@ -813,7 +813,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   const catalogAppMatch = pathname.match(/^\/api\/catalog\/apps\/([^/]+)$/);
   if (catalogAppMatch && req.method === 'GET') {
-    const appId = decodeURIComponent(catalogAppMatch[1]);
+    const appId = decodePathSegment(catalogAppMatch[1], 'app id');
     const source = searchParams.get('source') || undefined;
     try {
       const services = getServices();
@@ -827,7 +827,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   const catalogVersionsMatch = pathname.match(/^\/api\/catalog\/apps\/([^/]+)\/versions$/);
   if (catalogVersionsMatch && req.method === 'GET') {
-    const appId = decodeURIComponent(catalogVersionsMatch[1]);
+    const appId = decodePathSegment(catalogVersionsMatch[1], 'app id');
     const source = searchParams.get('source') || undefined;
     try {
       const services = getServices();
@@ -841,8 +841,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   const catalogVersionDetailMatch = pathname.match(/^\/api\/catalog\/apps\/([^/]+)\/versions\/(.+)$/);
   if (catalogVersionDetailMatch && req.method === 'GET') {
-    const appId = decodeURIComponent(catalogVersionDetailMatch[1]);
-    const version = decodeURIComponent(catalogVersionDetailMatch[2]);
+    const appId = decodePathSegment(catalogVersionDetailMatch[1], 'app id');
+    const version = decodePathSegment(catalogVersionDetailMatch[2], 'version');
     const source = searchParams.get('source') || undefined;
     // Release channel (#428) restricting `latest`/pinned-version eligibility;
     // default `stable` (unchanged behaviour when omitted).
@@ -871,7 +871,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   // a capability-contract broker endpoint (FR-047, contracts/api.md §0).
   const restoreCandidatesMatch = pathname.match(/^\/api\/apps\/([^/]+)\/restore-candidates$/);
   if (restoreCandidatesMatch && req.method === 'GET') {
-    const appId = decodeURIComponent(restoreCandidatesMatch[1]);
+    const appId = decodePathSegment(restoreCandidatesMatch[1], 'app id');
     const targetVersion = searchParams.get('version') || undefined;
     // Same (source, channel) the draft this read precedes will be created
     // with, so both resolve the same concrete version (SDK comment above).
@@ -992,7 +992,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   const credMatch = pathname.match(/^\/api\/registry-credentials\/([^/]+)$/);
   if (credMatch && req.method === 'DELETE') {
-    const id = decodeURIComponent(credMatch[1]);
+    const id = decodePathSegment(credMatch[1], 'credential id');
     try {
       await getServices().registryCredentials.remove(id);
       return json({ success: true });
@@ -1066,7 +1066,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   // PATCH a source in place. Chiefly so `allowRegistries` can be added after the
   // fact — the usual fix for a REF_NOT_ALLOWED pull — without delete-and-re-add.
   if (sourceMatch && (req.method === 'PATCH' || req.method === 'PUT')) {
-    const id = decodeURIComponent(sourceMatch[1]);
+    const id = decodePathSegment(sourceMatch[1], 'catalog source id');
     try {
       const body = (await req.json().catch(() => ({}))) as UpdateCatalogSourceRequest;
       const record = await getServices().catalogSources.update(id, body);
@@ -1081,7 +1081,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   }
 
   if (sourceMatch && req.method === 'DELETE') {
-    const id = decodeURIComponent(sourceMatch[1]);
+    const id = decodePathSegment(sourceMatch[1], 'catalog source id');
     try {
       await getServices().catalogSources.remove(id);
       return json({ success: true });
@@ -2317,7 +2317,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const payload = await getServices().deployments.claimRestoreRequest(
         contractCallerDeploymentId(req),
-        decodeURIComponent(restoreClaimMatch[1]!),
+        decodePathSegment(restoreClaimMatch[1]!, 'restore request id'),
       );
       return json(payload);
     } catch (err) {
@@ -2334,7 +2334,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       }
       const payload = await getServices().deployments.completeRestoreRequest(
         contractCallerDeploymentId(req),
-        decodeURIComponent(restoreCompleteMatch[1]!),
+        decodePathSegment(restoreCompleteMatch[1]!, 'restore request id'),
         body.outcome,
         // Persisted into the broker store and surfaced in the job's error;
         // truncated so a provider cannot grow platform state through it.

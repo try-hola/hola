@@ -6,6 +6,7 @@ import { getLogger, createLogger, type LogContext } from '../lib/logger';
 import { recordHttpRequest, getMetrics } from '../lib/metrics';
 import type { Principal } from '../services/auth/auth-service';
 import { getAuthContext, type AuthContext } from './auth';
+import { mapErrorToResponse } from './error-mapping';
 
 export interface RequestContext {
   requestId: string;
@@ -104,25 +105,20 @@ export function createRequestMiddleware() {
       response = await next();
     } catch (err) {
       error = err instanceof Error ? err : new Error(String(err));
-      logger.error('Request failed', error);
 
-      // Return generic error response
-      response = new Response(
-        JSON.stringify({
-          error: {
-            code: 'INTERNAL_ERROR',
-            message: 'Internal server error',
-            requestId,
-          },
-        }),
-        {
-          status: 500,
-          headers: {
-            'content-type': 'application/json',
-            'x-request-id': requestId,
-          },
+      // A typed error thrown outside a handler's own try (a ValidationError from
+      // decoding a path segment, say) keeps its mapped status and code, exactly
+      // as if the handler had caught it; anything else is a generic 500 that
+      // does not echo the error's message (#670).
+      const mapped = mapErrorToResponse(err, requestId);
+      if (mapped.status >= 500) logger.error('Request failed', error);
+      response = new Response(JSON.stringify(mapped.body), {
+        status: mapped.status,
+        headers: {
+          'content-type': 'application/json',
+          'x-request-id': requestId,
         },
-      );
+      });
     }
 
     // authMiddleware ran inside next(), so the principal is known now — backfill
