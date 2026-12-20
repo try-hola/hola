@@ -40,7 +40,12 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 import { RealDockerService, type DockerService } from '../../services/core/docker';
-import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from '../../services/core/legacy-networks';
+import {
+  planLegacyNetworks,
+  cleanupLegacyNetworks,
+  describeKeptNetwork,
+  prepareRenamedNetworks,
+} from '../../services/core/legacy-networks';
 import {
   attachToHolaNetwork,
   attachContractServicesToHolaNetwork,
@@ -124,15 +129,22 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
   }
   /**
    * What Hola does for one `up` of a project, with the real DockerService and the
-   * real planning/cleanup code: while a current service is attached to a
-   * pre-rename network (or Docker cannot be asked) the `up` recreates everything,
-   * and afterwards an old network is removed only if no container references it.
+   * real planning/preparation/cleanup code: the renamed networks of a project
+   * that still has old ones are created first (#741); while a current service is
+   * attached to a pre-rename network (or Docker cannot be asked) the `up`
+   * recreates everything, and afterwards an old network is removed only if no
+   * container references it. `force: false` is the code before #622's fix: the
+   * same `up` without `--force-recreate`.
    */
   async function holaUp(
     a: App,
     tag: string,
-    dockerLike: Pick<DockerService, 'networkExists' | 'containersOnNetwork' | 'removeNetwork'> = docker,
+    dockerLike: Pick<
+      DockerService,
+      'networkExists' | 'containersOnNetwork' | 'removeNetwork' | 'createNetwork'
+    > = docker,
     profiles?: string[],
+    opts: { force?: false } = {},
   ): Promise<{
     ok: boolean;
     forced: boolean;
@@ -148,9 +160,16 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
     files.set(a.project, join(appDir, 'docker-compose.yml'));
     if (!projects.includes(a.project)) projects.push(a.project);
     const plan = await planLegacyNetworks(dockerLike, a.yaml, a.id, a.project, profiles);
+    if (plan.unknown || plan.networks.length > 0) {
+      const resolved = await docker.composeConfig(appDir, a.project, profiles);
+      expect(resolved.success).toBe(true);
+      const prep = await prepareRenamedNetworks(dockerLike, resolved.config, a.yaml, a.id, a.project, plan);
+      expect(prep.skipped).toEqual([]);
+    }
+    const forced = opts.force === false ? false : plan.migrating;
     const res = await docker.composeUp(appDir, a.project, undefined, profiles, {
       timeoutMs: 120_000,
-      forceRecreate: plan.migrating,
+      forceRecreate: forced,
     });
     let removed: string[] = [];
     let kept: string[] = [];
@@ -161,7 +180,7 @@ describe.skipIf(!dockerOk)('shared-network aliases against real Docker (#622)', 
       kept = c.kept.map((k) => k.network);
       notes = c.kept.map(describeKeptNetwork);
     }
-    return { ok: res.success, forced: plan.migrating, unknown: plan.unknown, removed, kept, notes, output: res.output };
+    return { ok: res.success, forced, unknown: plan.unknown, removed, kept, notes, output: res.output };
   }
   const states = async (a: App) =>
     Object.fromEntries(
@@ -393,7 +412,7 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
       try {
         expect((await up(legacy, 'old')).ok).toBe(true);
         expect((await states(legacy)).migrate).toContain('exited');
-        const plain = await up(renamed, 'new'); // what the code did before the fix
+        const plain = await holaUp(renamed, 'new', docker, undefined, { force: false }); // what the code did before the fix
         expect(plain.ok).toBe(false);
         expect((await states(renamed)).web).toContain('created');
       } finally {
@@ -453,7 +472,7 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
       try {
         // Before: plain up, then remove the old network (Docker allows it: the exited init holds no endpoint).
         expect((await up(legacy, 'old')).ok).toBe(true);
-        expect((await up(renamed, 'new')).ok).toBe(true);
+        expect((await holaUp(renamed, 'new', docker, undefined, { force: false })).ok).toBe(true);
         expect((await docker.containersOnNetwork(`${renamed.project}_default`)).length).toBeGreaterThan(0); // the init still references it
         expect((await sh(`docker network rm ${renamed.project}_default`)).ok).toBe(true);
         expect((await up(renamed, 'next')).ok).toBe(false);
@@ -588,6 +607,8 @@ ${svc('web', '    depends_on: { init: { condition: service_completed_successfull
           throw new Error('docker unavailable');
         },
         removeNetwork: async (n: string) => docker.removeNetwork(n),
+        createNetwork: async (n: string, spec: Parameters<DockerService['createNetwork']>[1]) =>
+          docker.createNetwork(n, spec),
       };
       try {
         expect((await up(legacy, 'old')).ok).toBe(true);

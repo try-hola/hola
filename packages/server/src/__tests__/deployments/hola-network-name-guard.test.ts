@@ -340,6 +340,65 @@ describe('shared-network name guard (#622)', () => {
     expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBeFalsy();
   });
 
+  test('the renamed network is created, with the compose definition and its Compose labels, before the up that moves the app (#741)', async () => {
+    const sys = makeSystem();
+    const app = await install(sys, 'plain-a');
+    const project = `hola-${app.deploymentId}`;
+    const renamed = `app-${app.deploymentId}`;
+    onLegacyNetwork(sys, app.deploymentId, 'app');
+    sys.docker.composeConfig = async () => ({
+      success: true,
+      output: '',
+      config: {
+        services: { app: { networks: { default: null } } },
+        networks: { default: { name: renamed, internal: true, ipam: {} } },
+      },
+    });
+    let existedAtUp: boolean | undefined;
+    const up = sys.docker.composeUp.bind(sys.docker);
+    sys.docker.composeUp = async (...args: Parameters<typeof up>) => {
+      existedAtUp = sys.docker.existingNetworks.has(renamed);
+      return up(...args);
+    };
+
+    expect((await restartOf(sys, app.deploymentId))?.status).toBe('completed');
+    expect(existedAtUp).toBe(true);
+    expect(sys.docker.createdNetworks).toEqual([
+      {
+        name: renamed,
+        spec: {
+          internal: true,
+          labels: { 'com.docker.compose.project': project, 'com.docker.compose.network': 'default' },
+        },
+      },
+    ]);
+    expect(sys.docker.composeUpCalls.at(-1)?.forceRecreate).toBe(true);
+    expect(logLines(sys, app.deploymentId).some((m) => m.includes(`Created the renamed networks ${renamed}`))).toBe(
+      true,
+    );
+  });
+
+  test('a renamed network Hola cannot reproduce exactly is left to Compose and named in the job log (#741)', async () => {
+    const sys = makeSystem();
+    const app = await install(sys, 'plain-a');
+    onLegacyNetwork(sys, app.deploymentId, 'app');
+    sys.docker.composeConfig = async () => ({
+      success: true,
+      output: '',
+      config: {
+        services: { app: { networks: { default: null } } },
+        networks: { default: { name: `app-${app.deploymentId}`, ipam: { config: [{ gateway: '10.9.0.1' }] } } },
+      },
+    });
+    expect((await restartOf(sys, app.deploymentId))?.status).toBe('completed');
+    expect(sys.docker.createdNetworks).toEqual([]);
+    expect(
+      logLines(sys, app.deploymentId).some(
+        (m) => m.includes('Did not create the renamed network') && m.includes('ipam config'),
+      ),
+    ).toBe(true);
+  });
+
   test('an orphan or foreign container holding the old network keeps it, is named in the job log, and never forces a recreate', async () => {
     const sys = makeSystem();
     const app = await install(sys, 'plain-a');

@@ -232,7 +232,13 @@ import {
   USER_USERNAME_TOKEN,
   validateComposeDocument,
 } from '@hola/shared/compose-validate';
-import { planLegacyNetworks, cleanupLegacyNetworks, describeKeptNetwork } from './legacy-networks';
+import {
+  planLegacyNetworks,
+  cleanupLegacyNetworks,
+  describeKeptNetwork,
+  prepareRenamedNetworks,
+  type LegacyNetworkPlan,
+} from './legacy-networks';
 import {
   attachToHolaNetwork,
   attachContractServicesToHolaNetwork,
@@ -10648,6 +10654,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
             : [];
           await this.removeDeselectedProfileServices(deployment, previous, composeDir, logBoth);
         }
+        await this.prepareRenamedProjectNetworks(deploymentId, composeDir, projectName, migrating, logBoth);
         const res = await this.dockerService.composeUp(
           composeDir,
           projectName,
@@ -10821,6 +10828,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           );
         }
         reachedUp = true;
+        await this.prepareRenamedProjectNetworks(deploymentId, composeDir, projectName, migrating, logBoth);
         const res = await this.dockerService.composeUp(
           composeDir,
           projectName,
@@ -11480,14 +11488,66 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
+   * Create the renamed networks of an app that still has old ones, before the
+   * `up` that moves it (#741, `prepareRenamedNetworks`): Compose v5 otherwise
+   * removes the old network itself during that `up`, and fails the `up` when a
+   * container it does not manage still runs on it. Never fails the caller: a
+   * network not created here is left to Compose, as before.
+   */
+  private async prepareRenamedProjectNetworks(
+    deploymentId: string,
+    composeDir: string,
+    projectName: string,
+    plan: LegacyNetworkPlan,
+    jobLog: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    if (!plan.unknown && plan.networks.length === 0) return;
+    try {
+      const compose = await this.readRuntimeCompose(deploymentId);
+      if (!compose) return;
+      const resolved = await this.dockerService.composeConfig(
+        composeDir,
+        projectName,
+        await this.composeProfiles(deploymentId),
+      );
+      if (!resolved.success) {
+        await jobLog(
+          'warn',
+          'Could not resolve the compose to create the renamed networks; Compose creates them during the start.',
+        );
+        return;
+      }
+      const r = await prepareRenamedNetworks(
+        this.dockerService,
+        resolved.config,
+        compose,
+        deploymentId,
+        projectName,
+        plan,
+      );
+      if (r.created.length > 0)
+        await jobLog('info', `Created the renamed networks ${r.created.join(', ')} ahead of the start.`);
+      for (const s of r.skipped) {
+        await jobLog(
+          'warn',
+          `Did not create the renamed network ${s.network} ahead of the start (${s.reason}); Compose creates it during the start.`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn('Could not create the renamed project networks', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
    * Does the next `up` have to move this app off its pre-rename networks? Only
    * while a container of a CURRENT service is still attached to one (or when
    * Docker cannot be asked); leftovers of removed services and foreign containers
    * never force a recreate (see `legacy-networks.ts`).
    */
-  private async planLegacyMove(
-    deploymentId: string,
-  ): Promise<{ migrating: boolean; unknown: boolean; networks: string[] }> {
+  private async planLegacyMove(deploymentId: string): Promise<LegacyNetworkPlan> {
     try {
       const compose = await this.readRuntimeCompose(deploymentId);
       if (!compose) return { migrating: false, unknown: false, networks: [] };

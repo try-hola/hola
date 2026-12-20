@@ -89,7 +89,17 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   foreign containers never force it, they are named in the job log) (Compose recreates running containers on a network
   rename but restarts exited `restart: "no"` one-shots in place, on the old
   network); `removeLegacyProjectNetworks` then removes the old `hola-<id>_<net>`
-  only when no container in any state references it. The second layer is
+  only when no container in any state references it. Before that `up`, Hola
+  itself creates each renamed network whose old one exists
+  (`prepareRenamedNetworks`, #741), with the resolved compose definition and the
+  project's Compose labels: Compose v5 treats the rename as its own, removes the
+  old network during `up` (under exited containers too), and fails the whole `up`
+  when a container it does not manage still runs on it (Docker answers 403, which
+  Compose 5.7 does not tolerate). An existing labelled network is reused by
+  Compose 2.40 and 5.7 alike, leaving the old one to Hola. A definition `docker
+  network create` cannot reproduce is never trimmed: that network is left to
+  Compose and named in the job log. The integration file passes under both
+  versions; check it against a new Compose major. The second layer is
   `hola-network-names.ts` (`holaNetworkNames`, kept in step with the attach
   helpers): `createFromDraft` refuses a NEW install for a reserved platform alias
   or another deployment's id, and for names that would take over, or be taken
