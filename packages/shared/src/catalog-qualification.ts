@@ -108,7 +108,10 @@ export function coerceCatalogQualification(raw: unknown): CatalogQualification |
 
   const out: CatalogQualification = {
     level: r.level,
-    criteriaVersion: typeof r.criteriaVersion === 'number' && Number.isInteger(r.criteriaVersion) && r.criteriaVersion > 0 ? r.criteriaVersion : 1,
+    criteriaVersion:
+      typeof r.criteriaVersion === 'number' && Number.isInteger(r.criteriaVersion) && r.criteriaVersion > 0
+        ? r.criteriaVersion
+        : 1,
     limitations,
   };
   if (isLevel(r.declaredLevel)) out.declaredLevel = r.declaredLevel;
@@ -149,8 +152,12 @@ export function holaMajorMinor(version: string | null | undefined): string | und
  *     or when the run's Hola major.minor is not the running one.
  * Every other entry is returned unchanged.
  */
-export function displayedQualification(q: CatalogQualification, runningVersion: string, offeredVersion?: string | null): CatalogQualification {
-  if (q.level !== 'experimental' && q.limitations.some(l => l.severity === 'blocking')) {
+export function displayedQualification(
+  q: CatalogQualification,
+  runningVersion: string,
+  offeredVersion?: string | null,
+): CatalogQualification {
+  if (q.level !== 'experimental' && q.limitations.some((l) => l.severity === 'blocking')) {
     return {
       ...q,
       level: 'experimental',
@@ -172,14 +179,28 @@ export function displayedQualification(q: CatalogQualification, runningVersion: 
     return lower('Declared Verified, but the run behind it was not on a Hola host.');
   }
   if (offeredVersion !== undefined && offeredVersion !== q.assessedVersion) {
-    return lower(offeredVersion
-      ? `Verified at bundle ${q.assessedVersion}; this host is offered ${offeredVersion}, which has not been qualified.`
-      : `Verified at bundle ${q.assessedVersion}; this host is offered no stable version of it.`);
+    return lower(
+      offeredVersion
+        ? `Verified at bundle ${q.assessedVersion}; this host is offered ${offeredVersion}, which has not been qualified.`
+        : `Verified at bundle ${q.assessedVersion}; this host is offered no stable version of it.`,
+    );
   }
   const assessed = holaMajorMinor(q.platform);
   if (!assessed) return lower(`Verified on Hola "${q.platform}", which is not a release this host can compare.`);
   const running = holaMajorMinor(runningVersion);
   if (!running) return lower(`Verified on Hola ${assessed}; this host cannot tell which Hola release it is running.`);
-  if (running !== assessed) return lower(`Verified on Hola ${assessed}; this host runs Hola ${running}, where it has not been qualified.`);
+  if (running !== assessed)
+    return lower(`Verified on Hola ${assessed}; this host runs Hola ${running}, where it has not been qualified.`);
   return q;
+}
+
+/**
+ * The note for a level the server lowered (`declaredLevel` differs from
+ * `level`), worded so it never reads as a current "Verified" (spec 017 FR-016):
+ * `previously verified`, or `declared <level>`. One wording for the dashboard
+ * pill and the CLI catalog list (#686). `undefined` when nothing was lowered.
+ */
+export function qualificationWasNote(q: CatalogQualification): string | undefined {
+  if (!q.declaredLevel || q.declaredLevel === q.level) return undefined;
+  return q.declaredLevel === 'verified' ? 'previously verified' : `declared ${q.declaredLevel}`;
 }

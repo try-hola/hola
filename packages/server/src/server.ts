@@ -15,7 +15,6 @@ import {
   type PatchDraftRequest,
   type DraftFile,
   type GetDeploymentsResponse,
-  
   type PatchDeploymentRequest,
   type PatchDeploymentResponse,
   type GetDeploymentConfigResponse,
@@ -69,7 +68,11 @@ import {
 } from '@hola/shared';
 import { BACKUP_CONTRACT_REF } from '@hola/shared/contracts';
 import { resolveListedCandidate, groupIntoLineages, suppressInferredDefault } from './services/core/restore-candidates';
-import { isWellFormedRestoreIndexEntry, MAX_RESTORE_INDEX_ENTRIES, MAX_RESTORE_INDEX_STRING } from './services/core/restore-index';
+import {
+  isWellFormedRestoreIndexEntry,
+  MAX_RESTORE_INDEX_ENTRIES,
+  MAX_RESTORE_INDEX_STRING,
+} from './services/core/restore-index';
 
 // Error interface for proper typing
 interface ServiceError extends Error {
@@ -80,7 +83,12 @@ interface ServiceError extends Error {
 import { appConfig, featureFlags } from './config/features';
 import { initializeLogger, getLogger } from './lib/logger';
 import { initializeMetrics } from './lib/metrics';
-import { createRequestMiddleware, createHealthMiddleware, getRequestContext, type RequestContext } from './middleware/request';
+import {
+  createRequestMiddleware,
+  createHealthMiddleware,
+  getRequestContext,
+  type RequestContext,
+} from './middleware/request';
 import { getServices, resetServices } from './services/simple-factory';
 import { resolveMcpProvider } from './services/core/mcp-aggregation';
 import { handleMcpControlRoute } from './services/core/mcp/control-routes';
@@ -93,7 +101,13 @@ import { createDraftFresh } from './services/core/draft-fresh';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
 
 // Phase 1: Enhanced observability imports
-import { mapErrorToResponse, asPromoteValidationError, ValidationError, ForbiddenError, decodePathSegment } from './middleware/error-mapping';
+import {
+  mapErrorToResponse,
+  asPromoteValidationError,
+  ValidationError,
+  ForbiddenError,
+  decodePathSegment,
+} from './middleware/error-mapping';
 
 // Phase 3: Authentication imports
 import {
@@ -115,7 +129,6 @@ import { ldapOutpostTokenPath, persistLdapOutpostToken } from './services/auth/l
 import { authConfig } from './config/auth';
 import { resolveInstalledBy, setNamedAdminIdentity } from './services/auth/installer-identity';
 
-
 // Import development tools
 import { initializeDevelopmentEnvironment } from './config/development';
 
@@ -128,7 +141,7 @@ const backgroundTimers: Array<() => void> = [];
 async function initializeInfrastructure() {
   initializeLogger(appConfig.logLevel, appConfig.logFormat);
   initializeMetrics();
-  
+
   try {
     // Initialize services using simplified factory
     const services = getServices();
@@ -143,10 +156,10 @@ async function initializeInfrastructure() {
     if (dashboard.state === 'blocked') {
       console.warn(
         `⚠️  Traefik dashboard NOT published at ${dashboard.host}: no TRAEFIK_DASHBOARD_PASSWORD is set.\n` +
-        '   The dashboard exposes every route, service and middleware on this host and has no\n' +
-        '   authentication of its own, so Hola will not route to it unencumbered. Set\n' +
-        '   TRAEFIK_DASHBOARD_PASSWORD in .env (scripts/install.sh generates one, so `hola update`\n' +
-        '   will too) and restart, or unset TRAEFIK_DASHBOARD_DOMAIN to stop asking for it.',
+          '   The dashboard exposes every route, service and middleware on this host and has no\n' +
+          '   authentication of its own, so Hola will not route to it unencumbered. Set\n' +
+          '   TRAEFIK_DASHBOARD_PASSWORD in .env (scripts/install.sh generates one, so `hola update`\n' +
+          '   will too) and restart, or unset TRAEFIK_DASHBOARD_DOMAIN to stop asking for it.',
       );
     }
     await services.routing.emitCoreRoutes(coreRoutesFromEnv());
@@ -265,13 +278,13 @@ function getIdentity(req: Request): GetMeResponse | null {
   const email = req.headers.get('x-user-email') || 'demo@example.com';
   const name = req.headers.get('x-user-name') || 'Demo User';
   if (!id) return null;
-  return { 
-    id, 
-    email, 
-    name, 
+  return {
+    id,
+    email,
+    name,
     type: 'user',
     roles: ['user'],
-    capabilities: ['read:system', 'read:deployments']
+    capabilities: ['read:system', 'read:deployments'],
   };
 }
 
@@ -334,7 +347,9 @@ function requireGrantCapability(req: Request, answers: Array<unknown>): void {
   if (!answered) return;
   const principal = getPrincipal(req);
   if (principal && principalHasCapability(principal, CAPABILITIES.MANAGE_GRANTS)) return;
-  throw new ForbiddenError(`Granting or declining privileges requires the '${CAPABILITIES.MANAGE_GRANTS}' capability (administrators only).`);
+  throw new ForbiddenError(
+    `Granting or declining privileges requires the '${CAPABILITIES.MANAGE_GRANTS}' capability (administrators only).`,
+  );
 }
 
 /** A request field that must be a list of strings; anything else is a 400, never coerced. */
@@ -368,7 +383,9 @@ async function logRedactor(req: Request, deploymentId: string | undefined): Prom
   const services = getServices();
   const appSecrets = await services.deployments
     .getConfig(deploymentId)
-    .then((config) => (config.appEnv ?? []).filter((e) => e.isSecret && typeof e.value === 'string').map((e) => e.value as string))
+    .then((config) =>
+      (config.appEnv ?? []).filter((e) => e.isSecret && typeof e.value === 'string').map((e) => e.value as string),
+    )
     .catch(() => [] as string[]);
   const secrets = await knownSecretValues(services.storage, deploymentId, appSecrets);
   return (m) => redactKnownSecrets(m, secrets);
@@ -482,7 +499,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     return json(payload);
   }
 
-  // Phase 0: Health endpoints  
+  // Phase 0: Health endpoints
   if (pathname === '/healthz' && req.method === 'GET') {
     return healthMiddleware.healthCheck();
   }
@@ -513,20 +530,18 @@ export async function route(url: URL, req: Request): Promise<Response> {
   // System: Service factory health status
   if (pathname === '/api/system/health' && req.method === 'GET') {
     const services = getServices();
-    const serviceEntries = Object.keys(services).map(name => ({
+    const serviceEntries = Object.keys(services).map((name) => ({
       name,
       status: 'healthy',
-      type: services[name as keyof typeof services].constructor.name
+      type: services[name as keyof typeof services].constructor.name,
     }));
-    
+
     return json({
       status: 'healthy',
       services: serviceEntries,
       // Legacy fields for backward compatibility
-      healthStatus: Object.fromEntries(
-        serviceEntries.map(s => [s.name, { healthy: true, lastCheck: new Date() }])
-      ),
-      activatedServices: serviceEntries.map(s => s.name)
+      healthStatus: Object.fromEntries(serviceEntries.map((s) => [s.name, { healthy: true, lastCheck: new Date() }])),
+      activatedServices: serviceEntries.map((s) => s.name),
     });
   }
 
@@ -535,11 +550,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const services = getServices();
     return json({
       status: 'healthy',
-      services: Object.keys(services).map(name => ({
+      services: Object.keys(services).map((name) => ({
         name,
         status: 'healthy',
-        type: services[name as keyof typeof services].constructor.name
-      }))
+        type: services[name as keyof typeof services].constructor.name,
+      })),
     });
   }
 
@@ -547,22 +562,6 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (pathname === API.hello && req.method === 'GET') {
     const payload: HelloResponse = { message: 'Hello from Hola server (Phase 0 - Foundations)' };
     return json(payload);
-  }
-
-  // Echo (dev)
-  if (pathname === API.echo && req.method === 'POST') {
-    try {
-      const body = await req.json();
-      // Phase 0: Use request context to access the request ID
-      const context = getRequestContext(req);
-      return json({ 
-        received: body,
-        timestamp: new Date().toISOString(),
-        requestId: context?.requestId || req.headers.get('x-request-id'),
-      });
-    } catch {
-      return json({ error: { code: 'BAD_JSON', message: 'Invalid JSON' } }, { status: 400 });
-    }
   }
 
   // Identity
@@ -647,11 +646,17 @@ export async function route(url: URL, req: Request): Promise<Response> {
     loginLimiter.succeed(client);
     let session: Awaited<ReturnType<typeof sessions.create>>;
     try {
-      session = await sessions.create(result.principal, { userAgent: req.headers.get('user-agent') ?? undefined, ip: client });
+      session = await sessions.create(result.principal, {
+        userAgent: req.headers.get('user-agent') ?? undefined,
+        ip: client,
+      });
     } catch (error) {
       // Fail closed: no session we cannot record (and so cannot revoke).
       logger.error('Could not record a browser session', error as Error);
-      return json({ error: { code: 'SESSION_STORE_UNAVAILABLE', message: 'Could not start a session; try again' } }, { status: 503 });
+      return json(
+        { error: { code: 'SESSION_STORE_UNAVAILABLE', message: 'Could not start a session; try again' } },
+        { status: 503 },
+      );
     }
     // The cookie carries an opaque session id (spec 012) — never the key.
     // `HttpOnly` keeps it out of JS, and `Secure` off plaintext.
@@ -679,10 +684,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const id = await sessions.idFor(cookie).catch(() => null);
       if (id) await sessions.revoke(id).catch(() => false);
     }
-    return jsonWithCookies({ ok: true }, [
-      expiredSessionCookieHeader(),
-      expiredLegacySessionCookieHeader(),
-    ]);
+    return jsonWithCookies({ ok: true }, [expiredSessionCookieHeader(), expiredLegacySessionCookieHeader()]);
   }
 
   // Browser sessions (spec 012): list, revoke all, revoke one. `manage:users`
@@ -696,7 +698,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       return json({ items } satisfies ListSessionsResponse);
     } catch (error) {
       logger.error('Could not read the session store', error as Error);
-      return json({ error: { code: 'SESSION_STORE_UNAVAILABLE', message: 'Could not read sessions' } }, { status: 503 });
+      return json(
+        { error: { code: 'SESSION_STORE_UNAVAILABLE', message: 'Could not read sessions' } },
+        { status: 503 },
+      );
     }
   }
   if (pathname === AUTH_API.sessions && req.method === 'DELETE') {
@@ -729,13 +734,13 @@ export async function route(url: URL, req: Request): Promise<Response> {
       ]);
 
       const deployments = deploymentsResp.items;
-      const appByDeployment = new Map(deployments.map(d => [d.id, d.app]));
+      const appByDeployment = new Map(deployments.map((d) => [d.id, d.app]));
 
-      const activeJobsCount = jobs.filter(j => j.status === 'running' || j.status === 'queued').length;
+      const activeJobsCount = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
       const recentJobs: SummaryJob[] = [...jobs]
         .sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''))
         .slice(0, 5)
-        .map(j => ({
+        .map((j) => ({
           id: j.id,
           deploymentId: j.deploymentId ?? '',
           type: j.type,
@@ -749,9 +754,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // deployment and a failed job — fold the job into its deployment so it
       // isn't double-counted. Standalone failed jobs (no errored deployment,
       // e.g. system jobs) still count on their own.
-      const erroredDeploymentIds = new Set(deployments.filter(d => d.status === 'error').map(d => d.id));
+      const erroredDeploymentIds = new Set(deployments.filter((d) => d.status === 'error').map((d) => d.id));
       const unattributedFailedJobs = recentJobs.filter(
-        j => j.status === 'failed' && !(j.deploymentId && erroredDeploymentIds.has(j.deploymentId))
+        (j) => j.status === 'failed' && !(j.deploymentId && erroredDeploymentIds.has(j.deploymentId)),
       ).length;
 
       const payload: GetSummaryResponse = {
@@ -783,14 +788,16 @@ export async function route(url: URL, req: Request): Promise<Response> {
     } catch (error) {
       // No bundled fallback — the only catalog is the remote one (HOLA_CATALOG_URL).
       // When it's unset/unreachable the catalog is simply empty.
-      logger.warn('Catalog list failed; returning empty catalog', { error: error instanceof Error ? error.message : String(error) });
+      logger.warn('Catalog list failed; returning empty catalog', {
+        error: error instanceof Error ? error.message : String(error),
+      });
       return json({ items: [], page, limit, total: 0 } satisfies GetCatalogAppsResponse);
     }
   }
 
   const catalogAppMatch = pathname.match(/^\/api\/catalog\/apps\/([^/]+)$/);
   if (catalogAppMatch && req.method === 'GET') {
-    const appId = decodeURIComponent(catalogAppMatch[1]);
+    const appId = decodePathSegment(catalogAppMatch[1], 'app id');
     const source = searchParams.get('source') || undefined;
     try {
       const services = getServices();
@@ -804,7 +811,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   const catalogVersionsMatch = pathname.match(/^\/api\/catalog\/apps\/([^/]+)\/versions$/);
   if (catalogVersionsMatch && req.method === 'GET') {
-    const appId = decodeURIComponent(catalogVersionsMatch[1]);
+    const appId = decodePathSegment(catalogVersionsMatch[1], 'app id');
     const source = searchParams.get('source') || undefined;
     try {
       const services = getServices();
@@ -818,8 +825,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   const catalogVersionDetailMatch = pathname.match(/^\/api\/catalog\/apps\/([^/]+)\/versions\/(.+)$/);
   if (catalogVersionDetailMatch && req.method === 'GET') {
-    const appId = decodeURIComponent(catalogVersionDetailMatch[1]);
-    const version = decodeURIComponent(catalogVersionDetailMatch[2]);
+    const appId = decodePathSegment(catalogVersionDetailMatch[1], 'app id');
+    const version = decodePathSegment(catalogVersionDetailMatch[2], 'version');
     const source = searchParams.get('source') || undefined;
     // Release channel (#428) restricting `latest`/pinned-version eligibility;
     // default `stable` (unchanged behaviour when omitted).
@@ -830,7 +837,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const payload = await catalog.getVersionDetail(appId, version, source, channel);
       return json(withServedBundleSignature(payload));
     } catch (error) {
-      logger.warn('Catalog version detail failed', { appId, version, error: error instanceof Error ? error.message : String(error) });
+      logger.warn('Catalog version detail failed', {
+        appId,
+        version,
+        error: error instanceof Error ? error.message : String(error),
+      });
       // A blanket 404 told the operator the version doesn't exist when the real
       // cause was a blocked registry, a bad credential or an unreachable pull.
       // BundleUnavailableError still maps to 404 (it genuinely is "not there");
@@ -844,7 +855,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   // a capability-contract broker endpoint (FR-047, contracts/api.md §0).
   const restoreCandidatesMatch = pathname.match(/^\/api\/apps\/([^/]+)\/restore-candidates$/);
   if (restoreCandidatesMatch && req.method === 'GET') {
-    const appId = decodeURIComponent(restoreCandidatesMatch[1]);
+    const appId = decodePathSegment(restoreCandidatesMatch[1], 'app id');
     const targetVersion = searchParams.get('version') || undefined;
     // Same (source, channel) the draft this read precedes will be created
     // with, so both resolve the same concrete version (SDK comment above).
@@ -876,7 +887,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
           effectiveTargetVersion = detail.version ?? targetVersion;
         } catch (error) {
           logger.warn('Restore candidates: target version detail unavailable; skew reported as unknown', {
-            appId, targetVersion, error: error instanceof Error ? error.message : String(error),
+            appId,
+            targetVersion,
+            error: error instanceof Error ? error.message : String(error),
           });
         }
       }
@@ -890,7 +903,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // Same `appEnv` the local path already resolves above — a provider
       // candidate carries no environment record at all (FR-052), so this is
       // what names the platform-minted secrets its restore re-mints (#503).
-      const providerCandidates = await services.deployments.listProviderRestoreSources(appId, effectiveTargetVersion, meta, appEnv);
+      const providerCandidates = await services.deployments.listProviderRestoreSources(
+        appId,
+        effectiveTargetVersion,
+        meta,
+        appEnv,
+      );
       const candidates: RestoreCandidate[] = [...localCandidates, ...providerCandidates];
       const grouped = groupIntoLineages(candidates);
       // FR-052a: never default an inferred-identity candidate, even alone.
@@ -898,7 +916,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const response: ListRestoreCandidatesResponse = { appId, lineages, defaultCandidateId, requiresExplicitChoice };
       return json(response);
     } catch (error) {
-      logger.warn('Restore candidates lookup failed', { appId, error: error instanceof Error ? error.message : String(error) });
+      logger.warn('Restore candidates lookup failed', {
+        appId,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return errorResponse(req, error);
     }
   }
@@ -927,7 +948,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       return json({ items } satisfies ListRegistryCredentialsResponse);
     } catch (error) {
       logger.error('Failed to list registry credentials', error as Error);
-      return json({ error: { code: 'CREDENTIAL_LIST_FAILED', message: 'Failed to list registry credentials' } }, { status: 500 });
+      return json(
+        { error: { code: 'CREDENTIAL_LIST_FAILED', message: 'Failed to list registry credentials' } },
+        { status: 500 },
+      );
     }
   }
 
@@ -935,7 +959,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const body = (await req.json().catch(() => ({}))) as Partial<AddRegistryCredentialRequest>;
       if (!body.registry || !body.username || !body.password) {
-        return json({ error: { code: 'MISSING_FIELDS', message: 'registry, username and password are required' } }, { status: 400 });
+        return json(
+          { error: { code: 'MISSING_FIELDS', message: 'registry, username and password are required' } },
+          { status: 400 },
+        );
       }
       const record = await getServices().registryCredentials.add(body as AddRegistryCredentialRequest);
       return json(record, { status: 201 });
@@ -949,7 +976,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   const credMatch = pathname.match(/^\/api\/registry-credentials\/([^/]+)$/);
   if (credMatch && req.method === 'DELETE') {
-    const id = decodeURIComponent(credMatch[1]);
+    const id = decodePathSegment(credMatch[1], 'credential id');
     try {
       await getServices().registryCredentials.remove(id);
       return json({ success: true });
@@ -957,7 +984,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const message = error instanceof Error ? error.message : String(error);
       if (message === 'CREDENTIAL_NOT_FOUND') return notFound();
       logger.error('Failed to remove registry credential', error as Error);
-      return json({ error: { code: 'CREDENTIAL_REMOVE_FAILED', message: 'Failed to remove registry credential' } }, { status: 500 });
+      return json(
+        { error: { code: 'CREDENTIAL_REMOVE_FAILED', message: 'Failed to remove registry credential' } },
+        { status: 500 },
+      );
     }
   }
 
@@ -975,7 +1005,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       return json({ items } satisfies ListCatalogSourcesResponse);
     } catch (error) {
       logger.error('Failed to list catalog sources', error as Error);
-      return json({ error: { code: 'SOURCE_LIST_FAILED', message: 'Failed to list catalog sources' } }, { status: 500 });
+      return json(
+        { error: { code: 'SOURCE_LIST_FAILED', message: 'Failed to list catalog sources' } },
+        { status: 500 },
+      );
     }
   }
 
@@ -1017,7 +1050,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   // PATCH a source in place. Chiefly so `allowRegistries` can be added after the
   // fact — the usual fix for a REF_NOT_ALLOWED pull — without delete-and-re-add.
   if (sourceMatch && (req.method === 'PATCH' || req.method === 'PUT')) {
-    const id = decodeURIComponent(sourceMatch[1]);
+    const id = decodePathSegment(sourceMatch[1], 'catalog source id');
     try {
       const body = (await req.json().catch(() => ({}))) as UpdateCatalogSourceRequest;
       const record = await getServices().catalogSources.update(id, body);
@@ -1025,16 +1058,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message === 'SOURCE_NOT_FOUND') return notFound();
-      const status = message === 'SOURCE_ID_RESERVED' ? 400
-        : message.startsWith('SOURCE_') ? 400
-        : 500;
+      const status = message === 'SOURCE_ID_RESERVED' ? 400 : message.startsWith('SOURCE_') ? 400 : 500;
       logger.warn('Failed to update catalog source', { id, error: message });
       return json({ error: { code: 'SOURCE_UPDATE_FAILED', message } }, { status });
     }
   }
 
   if (sourceMatch && req.method === 'DELETE') {
-    const id = decodeURIComponent(sourceMatch[1]);
+    const id = decodePathSegment(sourceMatch[1], 'catalog source id');
     try {
       await getServices().catalogSources.remove(id);
       return json({ success: true });
@@ -1075,14 +1106,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (pathname === API.drafts.create && req.method === 'POST') {
     let body: Partial<CreateDraftRequest> | undefined;
     let context: RequestContext | undefined;
-    
+
     try {
       body = (await req.json().catch(() => ({}))) as Partial<CreateDraftRequest>;
       context = getRequestContext(req);
-      logger.info('Creating draft', { 
-        requestId: context?.requestId, 
-        appId: body.appId, 
-        version: body.version 
+      logger.info('Creating draft', {
+        requestId: context?.requestId,
+        appId: body.appId,
+        version: body.version,
       });
 
       if (!body.appId && !body.ociRef) {
@@ -1092,10 +1123,16 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const services = getServices();
       // Refresh a stale catalog once before reporting a missing app/version (#614).
       const payload = await createDraftFresh(services, body as CreateDraftRequest);
-      
-      logger.info('Draft created successfully', { 
-        requestId: context?.requestId, 
-        draftId: payload.draftId 
+      // F03 (#671): the same response policy as the draft read — a new draft's
+      // rows already hold the secrets the server generated.
+      if (!canReadSecrets(req)) {
+        payload.appEnv = redactSecretEnvValues(payload.appEnv ?? []);
+        payload.systemEnv = redactSecretEnvValues(payload.systemEnv ?? []);
+      }
+
+      logger.info('Draft created successfully', {
+        requestId: context?.requestId,
+        draftId: payload.draftId,
       });
       return json(payload);
     } catch (error) {
@@ -1126,18 +1163,15 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // env rows hold the same secrets (including ones the wizard generated),
       // and this is an unmatched GET, so any authenticated principal reaches it.
       if (!canReadSecrets(req)) payload.appEnv = redactSecretEnvValues(payload.appEnv ?? []);
-      
-      logger.info('Draft retrieved successfully', { 
-        requestId: context?.requestId, 
-        draftId 
+
+      logger.info('Draft retrieved successfully', {
+        requestId: context?.requestId,
+        draftId,
       });
       return json(payload);
     } catch (error) {
       logger.error('Failed to get draft', error as Error);
-      return json(
-        { error: { code: 'DRAFT_NOT_FOUND', message: 'Draft not found' } },
-        { status: 404 }
-      );
+      return json({ error: { code: 'DRAFT_NOT_FOUND', message: 'Draft not found' } }, { status: 404 });
     }
   }
 
@@ -1150,27 +1184,31 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
       const services = getServices();
       const payload = await services.drafts.updateDraft(draftId, body);
-      
-      logger.info('Draft updated successfully', { 
-        requestId: context?.requestId, 
-        draftId 
+
+      logger.info('Draft updated successfully', {
+        requestId: context?.requestId,
+        draftId,
       });
-      return json({ ...payload, draft: withServedBundleSignature(payload.draft) });
+      // F03 (#671): the echoed draft carries the same rows the draft read withholds.
+      const draft = canReadSecrets(req)
+        ? payload.draft
+        : { ...payload.draft, appEnv: redactSecretEnvValues(payload.draft.appEnv ?? []) };
+      return json({ ...payload, draft: withServedBundleSignature(draft) });
     } catch (error) {
       const draftId = draftMatch[1];
       const status = (error as ServiceError)?.code === 'NOT_FOUND' ? 404 : 500;
-      logger.error('Failed to update draft', error instanceof Error ? error : new Error(String(error)), { 
-        draftId, 
-        status 
+      logger.error('Failed to update draft', error instanceof Error ? error : new Error(String(error)), {
+        draftId,
+        status,
       });
       return json(
-        { 
-          error: { 
-            code: status === 404 ? 'DRAFT_NOT_FOUND' : 'DRAFT_UPDATE_FAILED', 
-            message: status === 404 ? 'Draft not found' : 'Failed to update draft' 
-          } 
+        {
+          error: {
+            code: status === 404 ? 'DRAFT_NOT_FOUND' : 'DRAFT_UPDATE_FAILED',
+            message: status === 404 ? 'Draft not found' : 'Failed to update draft',
+          },
         },
-        { status }
+        { status },
       );
     }
   }
@@ -1183,27 +1221,27 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
       const services = getServices();
       await services.drafts.deleteDraft(draftId);
-      
-      logger.info('Draft deleted successfully', { 
-        requestId: context?.requestId, 
-        draftId 
+
+      logger.info('Draft deleted successfully', {
+        requestId: context?.requestId,
+        draftId,
       });
       return new Response(null, { status: 204 });
     } catch (error) {
       const draftId = draftMatch[1];
       const status = (error as ServiceError)?.code === 'NOT_FOUND' ? 404 : 500;
-      logger.error('Failed to delete draft', error instanceof Error ? error : new Error(String(error)), { 
-        draftId, 
-        status 
+      logger.error('Failed to delete draft', error instanceof Error ? error : new Error(String(error)), {
+        draftId,
+        status,
       });
       return json(
-        { 
-          error: { 
-            code: status === 404 ? 'DRAFT_NOT_FOUND' : 'DRAFT_DELETE_FAILED', 
-            message: status === 404 ? 'Draft not found' : 'Failed to delete draft' 
-          } 
-        }, 
-        { status }
+        {
+          error: {
+            code: status === 404 ? 'DRAFT_NOT_FOUND' : 'DRAFT_DELETE_FAILED',
+            message: status === 404 ? 'Draft not found' : 'Failed to delete draft',
+          },
+        },
+        { status },
       );
     }
   }
@@ -1224,34 +1262,54 @@ export async function route(url: URL, req: Request): Promise<Response> {
         const form = await req.formData();
         const filePart = form.get('file');
         if (!(filePart instanceof File)) {
-          return json({ error: { code: 'BAD_UPLOAD', message: 'multipart/form-data must include a file field' } }, { status: 400 });
+          return json(
+            { error: { code: 'BAD_UPLOAD', message: 'multipart/form-data must include a file field' } },
+            { status: 400 },
+          );
         }
         const buf = Buffer.from(await filePart.arrayBuffer());
         const name = (form.get('name') as string) || filePart.name || 'upload';
         const kindStr = (form.get('kind') as string) || 'additionalFile';
         const validKinds: DraftFile['kind'][] = ['composeOverride', 'additionalFile', 'env', 'secret'];
-        const kind = (validKinds.includes(kindStr as DraftFile['kind']) ? (kindStr as DraftFile['kind']) : 'additionalFile');
+        const kind = validKinds.includes(kindStr as DraftFile['kind'])
+          ? (kindStr as DraftFile['kind'])
+          : 'additionalFile';
         const path = (form.get('path') as string) || undefined;
-        if (path && (path.startsWith('/') || path.split('/').some(seg => seg === '..'))) {
-          return json({ error: { code: 'INVALID_PATH', message: 'Path must be relative and must not contain ".."' } }, { status: 400 });
+        if (path && (path.startsWith('/') || path.split('/').some((seg) => seg === '..'))) {
+          return json(
+            { error: { code: 'INVALID_PATH', message: 'Path must be relative and must not contain ".."' } },
+            { status: 400 },
+          );
         }
         fileData = { name, content: buf, kind, path };
       } else {
         // Handle JSON-encoded file content
         const body = await req.json();
         const validKinds: DraftFile['kind'][] = ['composeOverride', 'additionalFile', 'env', 'secret'];
-        const kind = (validKinds.includes(body.kind)) ? body.kind : 'additionalFile';
+        const kind = validKinds.includes(body.kind) ? body.kind : 'additionalFile';
         if (typeof body.content !== 'string') {
-          return json({ error: { code: 'BAD_UPLOAD', message: 'JSON body must provide base64 content' } }, { status: 400 });
+          return json(
+            { error: { code: 'BAD_UPLOAD', message: 'JSON body must provide base64 content' } },
+            { status: 400 },
+          );
         }
-        if (body.path && (body.path.startsWith('/') || String(body.path).split('/').some((seg: string) => seg === '..'))) {
-          return json({ error: { code: 'INVALID_PATH', message: 'Path must be relative and must not contain ".."' } }, { status: 400 });
+        if (
+          body.path &&
+          (body.path.startsWith('/') ||
+            String(body.path)
+              .split('/')
+              .some((seg: string) => seg === '..'))
+        ) {
+          return json(
+            { error: { code: 'INVALID_PATH', message: 'Path must be relative and must not contain ".."' } },
+            { status: 400 },
+          );
         }
         fileData = {
           name: body.name || 'upload',
           content: Buffer.from(body.content, 'base64'),
           kind,
-          path: body.path || undefined
+          path: body.path || undefined,
         };
       }
 
@@ -1264,28 +1322,28 @@ export async function route(url: URL, req: Request): Promise<Response> {
         fileData.name === '.' ||
         fileData.name === '..'
       ) {
-        return json({ error: { code: 'INVALID_NAME', message: 'File name must not contain path separators or ".."' } }, { status: 400 });
+        return json(
+          { error: { code: 'INVALID_NAME', message: 'File name must not contain path separators or ".."' } },
+          { status: 400 },
+        );
       }
 
       const services = getServices();
       const payload = await services.drafts.uploadFile(draftId, fileData);
 
       logger.info('File uploaded successfully', {
-        requestId: context?.requestId, 
+        requestId: context?.requestId,
         draftId,
         uploadId: payload.uploadId,
-        fileName: payload.name
+        fileName: payload.name,
       });
       return json(payload);
     } catch (error) {
       const draftId = draftUploadsMatch[1];
-      logger.error('Failed to upload file', error instanceof Error ? error : new Error(String(error)), { 
-        draftId 
+      logger.error('Failed to upload file', error instanceof Error ? error : new Error(String(error)), {
+        draftId,
       });
-      return json(
-        { error: { code: 'FILE_UPLOAD_FAILED', message: 'Failed to upload file' } },
-        { status: 500 }
-      );
+      return json({ error: { code: 'FILE_UPLOAD_FAILED', message: 'Failed to upload file' } }, { status: 500 });
     }
   }
 
@@ -1299,28 +1357,31 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
       const services = getServices();
       await services.drafts.deleteFile(draftId, uploadId);
-      
-      logger.info('File deleted successfully', { 
-        requestId: context?.requestId, 
+
+      logger.info('File deleted successfully', {
+        requestId: context?.requestId,
         draftId,
-        uploadId
+        uploadId,
       });
       return new Response(null, { status: 204 });
     } catch (error) {
       const draftId = draftUploadByIdMatch[1];
       const uploadId = draftUploadByIdMatch[2];
       const status = (error as ServiceError)?.code === 'NOT_FOUND' ? 404 : 500;
-      logger.error('Failed to delete file', error instanceof Error ? error : new Error(String(error)), { 
-        draftId, 
-        uploadId, 
-        status 
+      logger.error('Failed to delete file', error instanceof Error ? error : new Error(String(error)), {
+        draftId,
+        uploadId,
+        status,
       });
-      return json({ 
-        error: { 
-          code: status === 404 ? 'FILE_NOT_FOUND' : 'FILE_DELETE_FAILED', 
-          message: status === 404 ? 'File not found' : 'Failed to delete file' 
-        } 
-      }, { status });
+      return json(
+        {
+          error: {
+            code: status === 404 ? 'FILE_NOT_FOUND' : 'FILE_DELETE_FAILED',
+            message: status === 404 ? 'File not found' : 'Failed to delete file',
+          },
+        },
+        { status },
+      );
     }
   }
 
@@ -1334,28 +1395,31 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
       const services = getServices();
       const payload = await services.drafts.validateDraft(draftId);
-      
-      logger.info('Draft validated successfully', { 
-        requestId: context?.requestId, 
+
+      logger.info('Draft validated successfully', {
+        requestId: context?.requestId,
         draftId,
         isValid: payload.ok,
         errorCount: payload.errors.length,
-        warningCount: payload.warnings.length
+        warningCount: payload.warnings.length,
       });
       return json(payload);
     } catch (error) {
       const draftId = draftValidateMatch[1];
       const status = (error as ServiceError)?.code === 'NOT_FOUND' ? 404 : 500;
-      logger.error('Failed to validate draft', error instanceof Error ? error : new Error(String(error)), { 
-        draftId, 
-        status 
+      logger.error('Failed to validate draft', error instanceof Error ? error : new Error(String(error)), {
+        draftId,
+        status,
       });
-      return json({ 
-        error: { 
-          code: status === 404 ? 'DRAFT_NOT_FOUND' : 'DRAFT_VALIDATION_FAILED', 
-          message: status === 404 ? 'Draft not found' : 'Failed to validate draft' 
-        } 
-      }, { status });
+      return json(
+        {
+          error: {
+            code: status === 404 ? 'DRAFT_NOT_FOUND' : 'DRAFT_VALIDATION_FAILED',
+            message: status === 404 ? 'Draft not found' : 'Failed to validate draft',
+          },
+        },
+        { status },
+      );
     }
   }
 
@@ -1372,27 +1436,30 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const intended = parsePreflightIntent(await req.text().catch(() => ''));
       const services = getServices();
       const payload = await services.drafts.preflightCheck(draftId, intended);
-      
-      logger.info('Preflight check completed', { 
-        requestId: context?.requestId, 
+
+      logger.info('Preflight check completed', {
+        requestId: context?.requestId,
         draftId,
         isReady: payload.ok,
-        checkCount: payload.checks.length
+        checkCount: payload.checks.length,
       });
       return json(payload);
     } catch (error) {
       const draftId = draftPreflightMatch[1];
       const status = (error as ServiceError)?.code === 'NOT_FOUND' ? 404 : 500;
-      logger.error('Failed to run preflight check', error instanceof Error ? error : new Error(String(error)), { 
-        draftId, 
-        status 
+      logger.error('Failed to run preflight check', error instanceof Error ? error : new Error(String(error)), {
+        draftId,
+        status,
       });
-      return json({ 
-        error: { 
-          code: status === 404 ? 'DRAFT_NOT_FOUND' : 'PREFLIGHT_CHECK_FAILED', 
-          message: status === 404 ? 'Draft not found' : 'Failed to run preflight check' 
-        } 
-      }, { status });
+      return json(
+        {
+          error: {
+            code: status === 404 ? 'DRAFT_NOT_FOUND' : 'PREFLIGHT_CHECK_FAILED',
+            message: status === 404 ? 'Draft not found' : 'Failed to run preflight check',
+          },
+        },
+        { status },
+      );
     }
   }
 
@@ -1406,14 +1473,18 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
       const services = getServices();
       const payload = await services.drafts.finalizeDraft(draftId);
-      
-      logger.info('Draft finalized successfully', { 
-        requestId: context?.requestId, 
+
+      logger.info('Draft finalized successfully', {
+        requestId: context?.requestId,
         draftId,
-        checksum: payload.checksum
+        checksum: payload.checksum,
       });
       // The manifest on disk keeps the fingerprint; the echo does not (hola#665).
-      const spec = payload.spec as { bundleSignature?: BundleSignatureRecord } | null;
+      // F03 (#671): the echoed spec carries the draft's env rows.
+      let spec = payload.spec as { bundleSignature?: BundleSignatureRecord; appEnv?: AppEnvVar[] } | null;
+      if (spec && typeof spec === 'object' && Array.isArray(spec.appEnv) && !canReadSecrets(req)) {
+        spec = { ...spec, appEnv: redactSecretEnvValues(spec.appEnv) };
+      }
       return json(spec && typeof spec === 'object' ? { ...payload, spec: withServedBundleSignature(spec) } : payload);
     } catch (error) {
       // A platform-floor refusal (spec 015, FR-003) is a 400 whose
@@ -1423,19 +1494,21 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const draftId = draftFinalizeMatch[1];
       const codeVal = (error as ServiceError)?.code;
       const status = codeVal === 'NOT_FOUND' ? 404 : codeVal === 'CONFLICT' ? 409 : 500;
-      logger.error('Failed to finalize draft', error instanceof Error ? error : new Error(String(error)), { 
-        draftId, 
-        status 
+      logger.error('Failed to finalize draft', error instanceof Error ? error : new Error(String(error)), {
+        draftId,
+        status,
       });
-      return json({ 
-        error: { 
-          code: status === 404 ? 'DRAFT_NOT_FOUND' : 'DRAFT_FINALIZATION_FAILED', 
-          message: status === 404 ? 'Draft not found' : 'Failed to finalize draft' 
-        } 
-      }, { status });
+      return json(
+        {
+          error: {
+            code: status === 404 ? 'DRAFT_NOT_FOUND' : 'DRAFT_FINALIZATION_FAILED',
+            message: status === 404 ? 'Draft not found' : 'Failed to finalize draft',
+          },
+        },
+        { status },
+      );
     }
   }
-
 
   // Deployments
   // All deployment routes are served by the single authoritative DeploymentService
@@ -1457,7 +1530,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
         page,
         limit,
         q,
-        status: statusParam === 'all' ? 'all' : statusParam as 'running' | 'stopped' | 'installing' | 'updating' | 'error',
+        status:
+          statusParam === 'all' ? 'all' : (statusParam as 'running' | 'stopped' | 'installing' | 'updating' | 'error'),
         ...(prerelease ? { prerelease } : {}),
       });
       return json(payload);
@@ -1495,7 +1569,13 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const elevatedConsents = stringList(body.elevatedConsents, 'elevatedConsents');
       const mcpConsents = stringList(body.mcpConsents, 'mcpConsents');
       const installedBy = resolveInstalledBy(getPrincipal(req));
-      const payload = await services.deployments.createFromDraft({ ...body, grants, elevatedConsents, mcpConsents, installedBy });
+      const payload = await services.deployments.createFromDraft({
+        ...body,
+        grants,
+        elevatedConsents,
+        mcpConsents,
+        installedBy,
+      });
       return json(payload);
     } catch (err) {
       return errorResponse(req, err);
@@ -1675,7 +1755,13 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const deploymentId = deploymentPromoteMatch[1];
     try {
       const body = (await req.json().catch(() => ({}))) as PromoteDeploymentRequest;
-      requireGrantCapability(req, [body.grants, body.declinedGrants, body.elevatedConsents, body.declinedElevated, body.mcpConsents]);
+      requireGrantCapability(req, [
+        body.grants,
+        body.declinedGrants,
+        body.elevatedConsents,
+        body.declinedElevated,
+        body.mcpConsents,
+      ]);
       const context = getRequestContext(req);
       const services = getServices();
       const detail = await services.deployments.getDeployment(deploymentId);
@@ -1695,11 +1781,12 @@ export async function route(url: URL, req: Request): Promise<Response> {
         deploymentId,
         body.version,
         detail,
-        (reason) => logger.info('Refreshing the catalog before concluding an upgrade has no target', {
-          requestId: context?.requestId,
-          deploymentId,
-          reason,
-        }),
+        (reason) =>
+          logger.info('Refreshing the catalog before concluding an upgrade has no target', {
+            requestId: context?.requestId,
+            deploymentId,
+            reason,
+          }),
       );
       const { version: targetVersion, channel } = resolved;
       // A same-version promote is a legitimate repair, but only when it is what
@@ -1750,7 +1837,13 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // and so the deploy job's `compose pull` — reads it from. Without it the
       // upgraded release has no credential and fails at the image pull.
       const credentialRef = await services.deployments.getDeploymentCredentialRef(deploymentId);
-      const draft = await services.drafts.createDraft({ appId, version: targetVersion, source, channel, credentialRef });
+      const draft = await services.drafts.createDraft({
+        appId,
+        version: targetVersion,
+        source,
+        channel,
+        credentialRef,
+      });
       try {
         const carried = await services.deployments.getActiveConfig(deploymentId);
         const draftDetail = await services.drafts.getDraft(draft.draftId);
@@ -1915,7 +2008,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
         // provision) from the logging bus, and (2) the app's real container
         // stdout via `docker compose logs -f`, so the tab shows what the app
         // is actually doing.
-        const sub = services.logging.onLog({ kind: 'deployment', id: deploymentId }, entry => {
+        const sub = services.logging.onLog({ kind: 'deployment', id: deploymentId }, (entry) => {
           controller.send({
             type: 'log',
             data: {
@@ -1933,7 +2026,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
         let closed = false;
         let containerStop = () => {};
         services.deployments
-          .streamDeploymentLogs(deploymentId, entry => {
+          .streamDeploymentLogs(deploymentId, (entry) => {
             if (closed) return;
             controller.send({
               type: 'log',
@@ -1945,11 +2038,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
               },
             });
           })
-          .then(handle => {
+          .then((handle) => {
             if (closed) handle.stop();
             else containerStop = handle.stop;
           })
-          .catch(error => {
+          .catch((error) => {
             logger.warn('Failed to start container log stream', { deploymentId, error: String(error) });
           });
 
@@ -1989,19 +2082,19 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const statusParam = url.searchParams.get('status');
     const page = parseInt(url.searchParams.get('page') ?? '1', 10);
     const limit = parseInt(url.searchParams.get('limit') ?? '20', 10);
-    
+
     let jobs: Job[];
     try {
       const services = getServices();
-      const status = statusParam && statusParam !== 'all' ? statusParam as JobStatus : undefined;
+      const status = statusParam && statusParam !== 'all' ? (statusParam as JobStatus) : undefined;
       jobs = await services.jobs.listJobs({ deploymentId: deploymentId ?? undefined, status });
       // Join each job to its owning deployment's name/app so the UI can label a
       // job by what it acts on (not just "Starting"). One in-memory list + a map
       // lookup; fail-safe — a join error leaves jobs unenriched.
       try {
         const deps = await services.deployments.listDeployments({ page: 1, limit: 1000 });
-        const byId = new Map(deps.items.map(d => [d.id, d]));
-        jobs = jobs.map(j => {
+        const byId = new Map(deps.items.map((d) => [d.id, d]));
+        jobs = jobs.map((j) => {
           const d = j.deploymentId ? byId.get(j.deploymentId) : undefined;
           return d ? { ...j, deploymentName: d.name, app: d.app } : j;
         });
@@ -2050,9 +2143,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (jobLogsMatch && req.method === 'GET') {
     const jobId = jobLogsMatch[1];
     const redact = await logRedactor(req, await jobDeploymentId(jobId));
-    const items = getServices().logging
-      .recentLogs({ kind: 'job', id: jobId })
-      .map(entry => ({
+    const items = getServices()
+      .logging.recentLogs({ kind: 'job', id: jobId })
+      .map((entry) => ({
         timestamp: entry.timestamp,
         service: entry.service,
         level: entry.level,
@@ -2067,7 +2160,11 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const jobId = jobLogsStreamMatch[1];
     try {
       const services = getServices();
-      const { redact, start: startRedaction, stop: stopRedaction } = await streamLogRedactor(req, await jobDeploymentId(jobId));
+      const {
+        redact,
+        start: startRedaction,
+        stop: stopRedaction,
+      } = await streamLogRedactor(req, await jobDeploymentId(jobId));
       const stream = createSSEStream({
         logger,
         onSubscribe(controller) {
@@ -2086,7 +2183,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
               },
             });
           }
-          const sub = services.logging.onLog({ kind: 'job', id: jobId }, entry => {
+          const sub = services.logging.onLog({ kind: 'job', id: jobId }, (entry) => {
             controller.send({
               type: 'log',
               data: {
@@ -2098,7 +2195,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
             });
           });
 
-          const upd = services.jobs.onJobUpdate(jobId, update => {
+          const upd = services.jobs.onJobUpdate(jobId, (update) => {
             controller.send({
               type: 'job_update',
               data: {
@@ -2176,10 +2273,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   const contractStatusMatch = pathname.match(/^\/api\/contracts\/backup\/status\/([^/]+)$/);
   if (contractStatusMatch && req.method === 'GET') {
     try {
-      await getServices().deployments.assertContractProvider(
-        contractCallerDeploymentId(req),
-        BACKUP_CONTRACT_REF,
-      );
+      await getServices().deployments.assertContractProvider(contractCallerDeploymentId(req), BACKUP_CONTRACT_REF);
       const job = await getServices().jobs.getJob(contractStatusMatch[1]!);
       if (!job) return notFound();
       return json({ jobId: job.id, status: job.status });
@@ -2193,7 +2287,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   // calls into the provider (R15, FR-021, SC-005).
   if (pathname === API.contracts.restoreIndex && req.method === 'POST') {
     try {
-      const body = await req.json().catch(() => ({})) as Partial<PublishRestoreIndexRequest>;
+      const body = (await req.json().catch(() => ({}))) as Partial<PublishRestoreIndexRequest>;
       const entries = Array.isArray(body.entries) ? body.entries : undefined;
       if (!entries || entries.length > MAX_RESTORE_INDEX_ENTRIES || !entries.every(isWellFormedRestoreIndexEntry)) {
         const err = new ValidationError('Malformed restore index entry.');
@@ -2221,7 +2315,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const payload = await getServices().deployments.claimRestoreRequest(
         contractCallerDeploymentId(req),
-        decodeURIComponent(restoreClaimMatch[1]!),
+        decodePathSegment(restoreClaimMatch[1]!, 'restore request id'),
       );
       return json(payload);
     } catch (err) {
@@ -2232,13 +2326,13 @@ export async function route(url: URL, req: Request): Promise<Response> {
   const restoreCompleteMatch = pathname.match(/^\/api\/contracts\/restore\/requests\/([^/]+)\/complete$/);
   if (restoreCompleteMatch && req.method === 'POST') {
     try {
-      const body = await req.json().catch(() => ({})) as Partial<CompleteRestoreRequestRequest>;
+      const body = (await req.json().catch(() => ({}))) as Partial<CompleteRestoreRequestRequest>;
       if (body.outcome !== 'completed' && body.outcome !== 'failed') {
         throw new ValidationError("'outcome' must be 'completed' or 'failed'.");
       }
       const payload = await getServices().deployments.completeRestoreRequest(
         contractCallerDeploymentId(req),
-        decodeURIComponent(restoreCompleteMatch[1]!),
+        decodePathSegment(restoreCompleteMatch[1]!, 'restore request id'),
         body.outcome,
         // Persisted into the broker store and surfaced in the job's error;
         // truncated so a provider cannot grow platform state through it.
@@ -2282,20 +2376,24 @@ export async function route(url: URL, req: Request): Promise<Response> {
   // than seeded with sample alerts.
   if (pathname === API.notifications.base && req.method === 'GET') {
     const payload: GetNotificationsResponse = {
-      items: [], page: 1, limit: 10, total: 0, unreadCount: 0,
+      items: [],
+      page: 1,
+      limit: 10,
+      total: 0,
+      unreadCount: 0,
     };
     return json(payload);
   }
 
   const notificationByIdMatch = pathname.match(/^\/api\/notifications\/([^/]+)$/);
   if (notificationByIdMatch && req.method === 'PATCH') {
-    await req.json().catch(() => ({})) as Partial<PatchNotificationRequest>;
+    (await req.json().catch(() => ({}))) as Partial<PatchNotificationRequest>;
     const payload: PatchNotificationResponse = { id: notificationByIdMatch[1], read: true };
     return json(payload);
   }
 
   if (pathname === API.notifications.actions && req.method === 'POST') {
-    await req.json().catch(() => ({})) as Partial<PostNotificationsActionRequest>;
+    (await req.json().catch(() => ({}))) as Partial<PostNotificationsActionRequest>;
     const payload: PostNotificationsActionResponse = { ok: true };
     return json(payload);
   }
@@ -2305,14 +2403,16 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const services = getServices();
       const systemSettings = await services.config.getSystemSettings();
-      
+
       // F03: host-wide `systemEnv` carries secrets too (SMTP_PASSWORD and
       // whatever else the operator put there), and this is an unmatched GET.
       // Same policy as the deployment-config and draft reads; the PATCH echo
       // below gets it as well, and `updateSystemSettings` restores a withheld
       // value from the stored row so a replayed form cannot blank it.
       const payload: GetSettingsResponse = {
-        systemEnv: canReadSecrets(req) ? systemSettings.systemEnv : redactSecretEnvValues(systemSettings.systemEnv ?? []),
+        systemEnv: canReadSecrets(req)
+          ? systemSettings.systemEnv
+          : redactSecretEnvValues(systemSettings.systemEnv ?? []),
         docker: systemSettings.docker,
         tls: systemSettings.tls,
         notifications: redactNotifications(systemSettings.notifications),
@@ -2337,12 +2437,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const body = (await req.json().catch(() => ({}))) as Partial<PatchSettingsRequest>;
       const services = getServices();
-      
+
       // Update system settings
       const updatedSettings = await services.config.updateSystemSettings(body);
-      
+
       const payload: PatchSettingsResponse = {
-        systemEnv: canReadSecrets(req) ? updatedSettings.systemEnv : redactSecretEnvValues(updatedSettings.systemEnv ?? []),
+        systemEnv: canReadSecrets(req)
+          ? updatedSettings.systemEnv
+          : redactSecretEnvValues(updatedSettings.systemEnv ?? []),
         docker: updatedSettings.docker,
         tls: updatedSettings.tls,
         notifications: redactNotifications(updatedSettings.notifications),
@@ -2362,7 +2464,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const services = getServices();
       const backupSettings = await services.config.getBackupSettings();
-      
+
       const payload: GetBackupSettingsResponse = {
         scheduleEnabled: backupSettings.scheduleEnabled,
         scheduleTime: backupSettings.scheduleTime,
@@ -2372,10 +2474,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
     } catch (error) {
       logger.error('Failed to get backup settings', error as Error);
       // Fallback to default settings
-      const payload: GetBackupSettingsResponse = { 
-        scheduleEnabled: true, 
-        scheduleTime: '02:00', 
-        retentionDays: 7 
+      const payload: GetBackupSettingsResponse = {
+        scheduleEnabled: true,
+        scheduleTime: '02:00',
+        retentionDays: 7,
       };
       return json(payload);
     }
@@ -2385,10 +2487,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
     try {
       const body = (await req.json().catch(() => ({}))) as Partial<PatchBackupSettingsRequest>;
       const services = getServices();
-      
+
       // Update backup settings
       const updatedSettings = await services.config.updateBackupSettings(body);
-      
+
       const payload: PatchBackupSettingsResponse = {
         scheduleEnabled: updatedSettings.scheduleEnabled,
         scheduleTime: updatedSettings.scheduleTime,
@@ -2449,7 +2551,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
       onSubscribe(controller) {
         controller.heartbeat();
         const sub = services.eventBus.subscribe((event) => controller.send(event));
-        return () => { sub.unsubscribe(); };
+        return () => {
+          sub.unsubscribe();
+        };
       },
     });
     return new Response(stream, { headers: createSSEHeaders() });
@@ -2499,7 +2603,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
                     version: '1.1.0',
                   },
                   authentik: {
-                    ok: (i % 5) !== 0,
+                    ok: i % 5 !== 0,
                   },
                 },
               });
@@ -2516,7 +2620,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   }
 
   // ===== API DOCUMENTATION ROUTES =====
-  
+
   // OpenAPI JSON specification
   if (pathname === '/api/openapi.json' && req.method === 'GET') {
     const { generateOpenAPISpec } = await import('@hola/shared');
@@ -2529,7 +2633,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const { generateSwaggerUI } = await import('@hola/shared');
     const html = generateSwaggerUI('/api/openapi.json');
     return new Response(html, {
-      headers: { 'content-type': 'text/html; charset=utf-8' }
+      headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 
@@ -2538,7 +2642,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const { generateReDocUI } = await import('@hola/shared');
     const html = generateReDocUI('/api/openapi.json');
     return new Response(html, {
-      headers: { 'content-type': 'text/html; charset=utf-8' }
+      headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 
@@ -2547,7 +2651,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const { generateExamplesHTML } = await import('@hola/shared');
     const html = generateExamplesHTML();
     return new Response(html, {
-      headers: { 'content-type': 'text/html; charset=utf-8' }
+      headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 
@@ -2556,7 +2660,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const { generateChangelogHTML } = await import('@hola/shared');
     const html = generateChangelogHTML();
     return new Response(html, {
-      headers: { 'content-type': 'text/html; charset=utf-8' }
+      headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 
@@ -2565,7 +2669,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     // Simple changelog markdown response
     const markdown = `# API Changelog\n\n## Version 1.0.0\n\n- Initial release with core deployment functionality\n- Health monitoring and status endpoints\n- Job management and logging\n- Backup and restore operations\n- System configuration management\n`;
     return new Response(markdown, {
-      headers: { 'content-type': 'text/markdown; charset=utf-8' }
+      headers: { 'content-type': 'text/markdown; charset=utf-8' },
     });
   }
 
@@ -2573,7 +2677,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (pathname === '/docs/types' && req.method === 'GET') {
     const html = `<!DOCTYPE html>\n<html>\n<head><title>API Types</title></head>\n<body>\n<h1>API Type Definitions</h1>\n<p>For complete type definitions, see the TypeScript definitions in the @hola/shared package.</p>\n</body>\n</html>`;
     return new Response(html, {
-      headers: { 'content-type': 'text/html; charset=utf-8' }
+      headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 
@@ -2583,7 +2687,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const toVersion = searchParams.get('to');
     const html = `<!DOCTYPE html>\n<html>\n<head><title>Migration Guide</title></head>\n<body>\n<h1>API Migration Guide</h1>\n<p>Migrating from ${fromVersion || 'unknown'} to ${toVersion || 'latest'}</p>\n<p>This API is stable and backward compatible.</p>\n</body>\n</html>`;
     return new Response(html, {
-      headers: { 'content-type': 'text/html; charset=utf-8' }
+      headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 
@@ -2677,9 +2781,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
   </ol>
 </body>
 </html>`;
-    
+
     return new Response(html, {
-      headers: { 'content-type': 'text/html; charset=utf-8' }
+      headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 
@@ -2703,7 +2807,9 @@ export async function handleRequest(req: Request): Promise<Response> {
   return withCors(response);
 }
 
-export async function createInProcessApp(options: InProcessAppOptions = {}): Promise<{ fetch: typeof handleRequest; close: () => Promise<void> }> {
+export async function createInProcessApp(
+  options: InProcessAppOptions = {},
+): Promise<{ fetch: typeof handleRequest; close: () => Promise<void> }> {
   const { enableBackgroundTasks = false, resetServicesOnClose = true } = options;
 
   if (shouldAutoStart) {
@@ -2750,7 +2856,10 @@ async function initializeMcpAccess(): Promise<void> {
     mcpRuntime.bindDeployments(deployments);
     await mcpRuntime.start();
   } catch (error) {
-    logger.error('MCP runtime failed to start; MCP access stays unavailable', error instanceof Error ? error : new Error(String(error)));
+    logger.error(
+      'MCP runtime failed to start; MCP access stays unavailable',
+      error instanceof Error ? error : new Error(String(error)),
+    );
     return;
   }
   if (authConfig.mode !== 'authentik') return;
@@ -2798,9 +2907,7 @@ async function initializePlatformAuth(): Promise<void> {
         // attributed to this identity (`${HOLA_USER_USERNAME}`).
         setNamedAdminIdentity(admin.identity);
         if (admin.recoveryLink) {
-          logger.info(
-            `=== Hola admin setup: open this one-time link to set your password ===\n${admin.recoveryLink}`,
-          );
+          logger.info(`=== Hola admin setup: open this one-time link to set your password ===\n${admin.recoveryLink}`);
         }
       }
       // Ensure the shared LDAP directory and hand its outpost token to the host.
@@ -2841,7 +2948,7 @@ async function startBackgroundTasks() {
 
 function stopBackgroundTasks() {
   logger.info('Stopping background tasks');
-  backgroundTimers.forEach(stop => stop());
+  backgroundTimers.forEach((stop) => stop());
   backgroundTimers.length = 0;
 }
 
@@ -2874,11 +2981,13 @@ if (shouldAutoStart) {
   // routing changes (e.g. #565's identity-header strip) are not live until the
   // first API call. Background, so it never delays serving; the load is shared,
   // so a failure here is exactly the one the first request would have surfaced.
-  void getServices().deployments.warmUp().catch(error => {
-    logger.warn('Eager deployment rehydrate failed', {
-      error: error instanceof Error ? error.message : String(error),
+  void getServices()
+    .deployments.warmUp()
+    .catch((error) => {
+      logger.warn('Eager deployment rehydrate failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     });
-  });
 
   const server = Bun.serve({
     port: PORT,

@@ -489,8 +489,10 @@ contract: [contracts/pilot-bundles.md](./contracts/pilot-bundles.md); tasks: [ta
   own non-secret setting (`HINDSIGHT_MCP_BANK_1` default `default`, `HINDSIGHT_MCP_BANK_2` and
   `_3` empty), each a string with the slice 02 grammar as its `pattern` and `maxLength: 64`, so the
   wizard checks it before finalize and the value needs no encoding (HS-BANK-4). A profile grants
-  banks by granting targets. An empty slot is `invalid: param-value-invalid` and is never
-  consentable (slice 02 rule; a follow-up issue asks for "unused" instead). A mistyped bank name
+  banks by granting targets. ~~An empty slot is `invalid: param-value-invalid` and is never
+  consentable (slice 02 rule; a follow-up issue asks for "unused" instead).~~ **Amended
+  2026-12-20 (#767):** an empty slot is `unused` (see Session 2026-12-20, #767) and is never
+  consentable. A mistyped bank name
   creates a new empty bank on first write (HS-BANK-2); the description says so. Applied: § Manifest
   Contract (Field semantics note).
 - Q2: may Hindsight's gateway endpoint run while its direct route is open? → A: **No; gateway
@@ -535,6 +537,23 @@ contract: [contracts/pilot-bundles.md](./contracts/pilot-bundles.md); tasks: [ta
   exact-tool grant (slice 05). The README names a read-only and a read-write tool set for each app.
 - Q7: is the catalog-index MCP field (#761) part of the pilot? → A: **No.** It stays filed; the
   pilot changes only the two bundles, their records and the validator.
+
+### Session 2026-12-20 (#767, unused endpoint state)
+
+- Q: how is an endpoint whose optional `params`-bound setting is left empty (Hindsight's
+  `bank2`/`bank3`) reported? → A: **As `unused`, a neutral state distinct from `invalid`.** The
+  resolution is `{ status: 'unused', setting: '<ENV_KEY>' }` and the participation state is
+  `unused`. It is decided only when the setting is non-secret, not `required: true` (the
+  param-validate rule), its value is exactly empty, and nothing else about the endpoint is wrong
+  (any `invalid` reason, including a malformed value in another param, wins). It is never offered
+  for consent (the install wizard shows it disabled and sends nothing for it; a consent request
+  for it is refused with `MCP_ENDPOINT_UNUSED`, 400, naming the setting), is not counted or shown
+  as a problem, and API, CLI and web show it neutrally ("Not in use"). Clearing an optional bound
+  setting on a running deployment is accepted (not `MCP_PARAM_VALUE_INVALID`); the endpoint then
+  reads `unused` and is not served, and a held consent comes back into force when the setting is
+  set to the consented value again. A required setting left empty, and any non-empty value outside
+  the grammar, stay `invalid: param-value-invalid`. Resolutions stored by an earlier finalize keep
+  their earlier judgement until the release is re-judged (a bound-setting edit or a new release).
 
 ## Fixed Decisions for Planning
 

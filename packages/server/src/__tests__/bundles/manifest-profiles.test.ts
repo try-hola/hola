@@ -6,7 +6,12 @@
  */
 import { describe, test, expect } from 'bun:test';
 
-import { coerceManifestProfiles, ManifestProfilesError, profileEnvName, profileEnvironment } from '../../services/core/manifest-profiles';
+import {
+  coerceManifestProfiles,
+  ManifestProfilesError,
+  profileEnvName,
+  profileEnvironment,
+} from '../../services/core/manifest-profiles';
 
 describe('coerceManifestProfiles', () => {
   test('returns undefined for non-arrays', () => {
@@ -26,19 +31,55 @@ describe('coerceManifestProfiles', () => {
   test('carries a full, valid entry and defaults label to key', () => {
     expect(
       coerceManifestProfiles([
-        { key: 'elasticsearch', label: 'Elasticsearch advanced visibility', description: 'Heavier, opt-in', default: true },
+        {
+          key: 'elasticsearch',
+          label: 'Elasticsearch advanced visibility',
+          description: 'Heavier, opt-in',
+          default: true,
+        },
         { key: 'metrics' },
       ]),
     ).toEqual([
-      { key: 'elasticsearch', label: 'Elasticsearch advanced visibility', description: 'Heavier, opt-in', default: true },
+      {
+        key: 'elasticsearch',
+        label: 'Elasticsearch advanced visibility',
+        description: 'Heavier, opt-in',
+        default: true,
+      },
       { key: 'metrics', label: 'metrics' },
     ]);
   });
 
-  test('drops a non-true default and a blank description', () => {
-    expect(coerceManifestProfiles([{ key: 'es', label: 'ES', default: 'yes', description: '  ' }])).toEqual([
+  test('keeps default only when true; false is the same as absent', () => {
+    expect(
+      coerceManifestProfiles([
+        { key: 'es', label: 'ES', default: false },
+        { key: 'm', default: true },
+      ]),
+    ).toEqual([
       { key: 'es', label: 'ES' },
+      { key: 'm', label: 'm', default: true },
     ]);
+  });
+
+  test('drops the whole entry when a field has a shape the apps schema rejects (#703)', () => {
+    // The apps schema rejects each of these entries whole; the server used to keep them with the bad
+    // field discarded, so a manifest apps CI refuses still offered a profile on the host.
+    for (const bad of [
+      { key: 'es', label: 'ES', default: 'yes' },
+      { key: 'es', default: 1 },
+      { key: 'es', default: null },
+      { key: 'es', description: '  ' },
+      { key: 'es', description: 5 },
+      { key: 'es', label: '' },
+      { key: 'es', label: '\t' },
+      { key: 'es', label: null },
+      { key: 'es', extra: 1 },
+      { key: 'es', services: ['worker'] },
+    ]) {
+      expect(coerceManifestProfiles([bad])).toBeUndefined();
+      expect(coerceManifestProfiles([bad, { key: 'ok' }])).toEqual([{ key: 'ok', label: 'ok' }]);
+    }
   });
 
   test('collapses duplicate keys to the first occurrence and preserves order', () => {

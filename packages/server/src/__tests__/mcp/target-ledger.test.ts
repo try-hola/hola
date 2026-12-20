@@ -15,11 +15,12 @@ import { McpTargetLedger, McpTargetLedgerUnavailableError } from '../../services
 const PATH = '/data/config/mcp/target-ledger.json';
 const NOW = () => new Date('2026-12-17T12:00:00.000Z');
 const load = (files = new MockMcpFileStore()) => McpTargetLedger.load(files, PATH, NOW);
-const doc = (files: MockMcpFileStore) => JSON.parse(files.files.get(PATH)!.content) as {
-  version: number;
-  current: Record<string, { deploymentId: string; endpointId: string; service: string; state: string }>;
-  retired: Record<string, { retiredAt: string; reason: string }>;
-};
+const doc = (files: MockMcpFileStore) =>
+  JSON.parse(files.files.get(PATH)!.content) as {
+    version: number;
+    current: Record<string, { deploymentId: string; endpointId: string; service: string; state: string }>;
+    retired: Record<string, { retiredAt: string; reason: string }>;
+  };
 
 describe('McpTargetLedger', () => {
   test('a first start with no file is available and empty; nothing is written until something changes', async () => {
@@ -51,7 +52,12 @@ describe('McpTargetLedger', () => {
     expect(id).toBe(mcpTargetId('d1', 'notes', [], { service: 'api' }));
     expect(ledger.mint('d1', 'notes', 'api', [])).toBe(id);
     await ledger.settled();
-    expect(doc(files).current[id]).toEqual({ deploymentId: 'd1', endpointId: 'notes', service: 'api', state: 'consented' });
+    expect(doc(files).current[id]).toEqual({
+      deploymentId: 'd1',
+      endpointId: 'notes',
+      service: 'api',
+      state: 'consented',
+    });
   });
 
   test('a changed service re-mints and retires the old id with reason service-changed', async () => {
@@ -133,13 +139,33 @@ describe('McpTargetLedger', () => {
     const a = ledger.mint('d1', 'a', 'api', []);
     const b = ledger.mint('d2', 'a', 'api', []);
     const c = ledger.mint('d3', 'a', 'api', []);
-    ledger.sync([{ targetId: a, deploymentId: 'd1', endpointId: 'a', service: 'api' }], new Set(['d1', 'd2']));
+    ledger.sync(
+      [{ targetId: a, deploymentId: 'd1', endpointId: 'a', service: 'api' }],
+      new Set(['d1', 'd2']),
+      new Set(['d3']),
+    );
     await ledger.settled();
     const d = doc(files);
     expect(d.current[a]!.state).toBe('consented');
     expect(d.current[b]!.state).toBe('reserved');
     expect(d.current[c]).toBeUndefined();
     expect(d.retired[c]!.reason).toBe('deployment-deleted');
+  });
+
+  test('sync leaves the entries of a deployment that is only absent (no evidence of deletion) exactly as they are (#746)', async () => {
+    const files = new MockMcpFileStore();
+    const ledger = await load(files);
+    const a = ledger.mint('d1', 'a', 'api', []);
+    const r = ledger.mint('d1', 'b', 'api', []);
+    ledger.reserve('d1', 'b');
+    await ledger.settled();
+    const before = files.files.get(PATH)!.content;
+    ledger.sync([], new Set(), new Set());
+    await ledger.settled();
+    expect(ledger.retired().size).toBe(0);
+    expect(files.files.get(PATH)!.content).toBe(before);
+    expect(doc(files).current[a]!.state).toBe('consented');
+    expect(doc(files).current[r]!.state).toBe('reserved');
   });
 
   test('writes are 0600 private files, and survive a reload', async () => {
@@ -244,7 +270,11 @@ describe('McpTargetLedger', () => {
     await ledger.flush();
     expect(ledger.available).toBe(true);
     expect(doc(files).current).toBeDefined();
-    expect(Object.values(doc(files).current).map((e) => e.endpointId).sort()).toEqual(['a', 'b']);
+    expect(
+      Object.values(doc(files).current)
+        .map((e) => e.endpointId)
+        .sort(),
+    ).toEqual(['a', 'b']);
   });
 
   test('the ledger holds ids, names and states only: no secret, no address', async () => {

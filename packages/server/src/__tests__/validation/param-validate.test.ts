@@ -13,6 +13,7 @@ import {
   validateParams,
   validateParamSpec,
   generateSecretValue,
+  GENERATE_KINDS,
 } from '@hola/shared/param-validate';
 import type { AppEnvVar } from '@hola/shared';
 
@@ -386,6 +387,36 @@ describe('generateSecretValue', () => {
     expect(value).not.toContain('=');
     expect(value).not.toContain('+');
     expect(value).not.toContain('/');
+  });
+
+  test('base64 keeps its unpadded base64url output (existing catalog secrets depend on it)', () => {
+    // 32 bytes → 43 chars with no `=`; changing this would change the alphabet of
+    // secrets bundles already mint with kind "base64" (#707 adds a separate kind).
+    expect(generateSecretValue({ kind: 'base64' })).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  test('base64-standard: standard padded base64 that decodes to exactly the requested bytes (#707)', () => {
+    // A Laravel APP_KEY is `base64:` + standard, padded base64 of exactly 32 bytes.
+    for (let i = 0; i < 64; i++) {
+      const value = generateSecretValue({ kind: 'base64-standard' });
+      expect(value).toHaveLength(44);
+      expect(value).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+      const decoded = Buffer.from(value, 'base64');
+      expect(decoded).toHaveLength(32);
+      // Round-trips: the value is canonical standard base64, not base64url read leniently.
+      expect(decoded.toString('base64')).toBe(value);
+    }
+  });
+
+  test('base64-standard: honours length and pads to a multiple of four', () => {
+    const value = generateSecretValue({ kind: 'base64-standard', length: 16 });
+    expect(value).toMatch(/^[A-Za-z0-9+/]{22}==$/);
+    expect(Buffer.from(value, 'base64')).toHaveLength(16);
+    expect(generateSecretValue({ kind: 'base64-standard', length: 3 })).toMatch(/^[A-Za-z0-9+/]{4}$/);
+  });
+
+  test('GENERATE_KINDS lists exactly the kinds generateSecretValue mints', () => {
+    expect([...GENERATE_KINDS].sort()).toEqual(['base64', 'base64-standard', 'fernet', 'hex']);
   });
 
   test('fernet: always exactly 32 bytes regardless of length input', () => {

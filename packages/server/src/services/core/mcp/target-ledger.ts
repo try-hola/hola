@@ -67,20 +67,27 @@ function parseDoc(text: string): LedgerDoc {
   for (const [id, e] of Object.entries(current)) {
     if (!ID.test(id) || !isObject(e)) throw new Error('malformed current entry');
     const { deploymentId, endpointId, service, state } = e;
-    if (typeof deploymentId !== 'string' || typeof endpointId !== 'string' || typeof service !== 'string') throw new Error('malformed current entry');
+    if (typeof deploymentId !== 'string' || typeof endpointId !== 'string' || typeof service !== 'string')
+      throw new Error('malformed current entry');
     if (state !== 'consented' && state !== 'reserved') throw new Error('malformed current entry');
     out.current[id] = { deploymentId, endpointId, service, state };
   }
   for (const [id, e] of Object.entries(retired)) {
     if (!ID.test(id) || !isObject(e)) throw new Error('malformed retired entry');
     const { retiredAt, reason } = e;
-    if (typeof retiredAt !== 'string' || !REASONS.includes(reason as McpRetireReason)) throw new Error('malformed retired entry');
+    if (typeof retiredAt !== 'string' || !REASONS.includes(reason as McpRetireReason))
+      throw new Error('malformed retired entry');
     out.retired[id] = { retiredAt, reason: reason as McpRetireReason };
   }
   return out;
 }
 
-const sorted = <T>(o: Record<string, T>): Record<string, T> => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k] as T]));
+const sorted = <T>(o: Record<string, T>): Record<string, T> =>
+  Object.fromEntries(
+    Object.keys(o)
+      .sort()
+      .map((k) => [k, o[k] as T]),
+  );
 
 export class McpTargetLedger {
   private current = new Map<string, McpLedgerEntry>();
@@ -151,7 +158,11 @@ export class McpTargetLedger {
   }
 
   held(): TakenMcpTarget[] {
-    return [...this.current].map(([targetId, e]) => ({ targetId, deploymentId: e.deploymentId, endpointId: e.endpointId }));
+    return [...this.current].map(([targetId, e]) => ({
+      targetId,
+      deploymentId: e.deploymentId,
+      endpointId: e.endpointId,
+    }));
   }
 
   idOf(deploymentId: string, endpointId: string): string | undefined {
@@ -166,7 +177,12 @@ export class McpTargetLedger {
     for (const c of consents) {
       if (this.current.has(c.targetId) || this.retiredMap.has(c.targetId)) continue;
       if (this.idOf(c.deploymentId, c.endpointId) !== undefined) continue;
-      this.current.set(c.targetId, { deploymentId: c.deploymentId, endpointId: c.endpointId, service: c.service, state: 'consented' });
+      this.current.set(c.targetId, {
+        deploymentId: c.deploymentId,
+        endpointId: c.endpointId,
+        service: c.service,
+        state: 'consented',
+      });
       changed = true;
     }
     if (changed) this.persist();
@@ -225,15 +241,26 @@ export class McpTargetLedger {
     if (changed) this.persist();
   }
 
-  /** Reconcile with the live consents: unbacked entries become reserved; entries of vanished deployments retire. */
-  sync(consentsNow: readonly McpLedgerConsent[], knownDeploymentIds: ReadonlySet<string>): void {
+  /**
+   * Reconcile with the live consents: unbacked entries of a loaded deployment become reserved; entries of a
+   * deployment with positive evidence of deletion (`deletedDeploymentIds`) retire. A deployment that is merely
+   * absent from `knownDeploymentIds` (its directory could not be listed, or its record did not load) is left
+   * exactly as it is (#746): retiring is permanent, and a transient read error must not re-key its targets.
+   */
+  sync(
+    consentsNow: readonly McpLedgerConsent[],
+    knownDeploymentIds: ReadonlySet<string>,
+    deletedDeploymentIds: ReadonlySet<string>,
+  ): void {
     if (!this.available) return;
     const live = new Set(consentsNow.map((c) => c.targetId));
     let changed = false;
     for (const [id, e] of [...this.current]) {
       if (!knownDeploymentIds.has(e.deploymentId)) {
-        this.retire(id, 'deployment-deleted');
-        changed = true;
+        if (deletedDeploymentIds.has(e.deploymentId)) {
+          this.retire(id, 'deployment-deleted');
+          changed = true;
+        }
       } else if (live.has(id)) {
         if (e.state !== 'consented') {
           e.state = 'consented';
@@ -245,6 +272,11 @@ export class McpTargetLedger {
       }
     }
     if (changed) this.persist();
+  }
+
+  /** The deployments the ledger holds an id for. */
+  heldDeploymentIds(): Set<string> {
+    return new Set([...this.current.values()].map((e) => e.deploymentId));
   }
 
   /** Resolves when every queued write has finished (success or failure). */

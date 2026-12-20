@@ -862,6 +862,13 @@ the VM run and release verdict (07). Tailscale exposure of the MCP route: not su
   retired. Existing consents (slice 02) seed the ledger on first start. · Prompt 03 "no reuse of
   deleted target ID". · Keep the id (rejected: a narrow tool grant would silently follow a
   different program).
+  *(Amended 2026-12-20, #746.)* "Delete → retired" means positive evidence of deletion only: the
+  delete path's `retireDeployment`, or a later gateway pass that lists the `deployments` directory
+  successfully and finds no entry for the deployment (which covers a delete that ran while the
+  ledger was unavailable). A deployment that is merely missing from the loaded map — the directory
+  listing failed, or its record did not rehydrate — keeps its ledger entries untouched
+  (`McpTargetLedger.sync(consents, known, deleted)`); it is still served nothing, so this fails
+  closed without permanently re-keying its targets.
 - **D03-9 Core route and exposure.** Separate file `runtime/traefik/mcp.yml` written by
   `RoutingService.emitMcpRoute(route | undefined)` (absent → file removed), so the per-app and core
   writers never clobber it. Router `Host(<domain>) && (Path(\`/mcp\`) ||

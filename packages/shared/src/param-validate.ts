@@ -46,7 +46,12 @@ export const PARAM_TYPES: ReadonlySet<string> = new Set<ParamType>([
 
 /** The `generate.kind` vocabulary understood by `generateSecretValue`. Exported
  *  so the server's catalog coercion narrows against one source of truth. */
-export const GENERATE_KINDS: ReadonlySet<string> = new Set<ParamGenerate['kind']>(['hex', 'base64', 'fernet']);
+export const GENERATE_KINDS: ReadonlySet<string> = new Set<ParamGenerate['kind']>([
+  'hex',
+  'base64',
+  'base64-standard',
+  'fernet',
+]);
 
 // Compile author-supplied `pattern`s once and reuse — `validateParams` runs on
 // every keystroke in the wizard, so recompiling the same manifest regex per
@@ -465,5 +470,15 @@ export function generateSecretValue(gen: ParamGenerate): string {
   }
   const length = gen.length ?? 32;
   const bytes = randomBytes(length);
-  return gen.kind === 'hex' ? bytesToHex(bytes) : bytesToBase64Url(bytes);
+  switch (gen.kind) {
+    case 'hex':
+      return bytesToHex(bytes);
+    case 'base64-standard':
+      // Standard alphabet WITH padding: what a Laravel `APP_KEY=base64:…` decodes
+      // (#707). `base64` stays unpadded base64url, so secrets existing bundles mint
+      // with it keep their alphabet.
+      return bytesToBase64(bytes);
+    case 'base64':
+      return bytesToBase64Url(bytes);
+  }
 }

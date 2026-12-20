@@ -17,8 +17,9 @@ honours something apps can never publish. `manifest-agreement` (hola#642) makes 
 
 `packages/server/src/services/core/manifest-contract.ts` lists, per field, what the server
 reads (`MANIFEST_FIELD_CONTRACT`): today `minHolaVersion`, `multiInstance`,
-`ingress.service` and `ingress.largeUploads`, plus the plural `mcp` block (spec 002, slice 02),
-an array of objects. Against the apps schema it checks:
+`ingress.service` and `ingress.largeUploads`, plus the plural `mcp` block (spec 002, slice 02)
+and the `profiles` block (hola#162, checked since hola#703), both arrays of objects. Against the
+apps schema it checks:
 
 1. **Keywords.** The field exists at the same path with the same JSON type; a
    pattern-validated string (`minHolaVersion`) carries exactly the server's pattern
@@ -47,6 +48,22 @@ Probes are canonical values: the server trims surrounding whitespace, which the 
 not model, so padded values are not probed. A schema keyword the check cannot evaluate
 (`format`, `anyOf`, ...) is reported as `unsupported-schema`, never skipped.
 
+## `profiles` (hola#703)
+
+The contract carries the profile `key` pattern verbatim (`PROFILE_KEY_RE` in
+`manifest-profiles.ts`, at `items.properties.key`) and probes the key grammar, blank and
+mistyped `label`/`description`, non-boolean `default` and unknown entry fields.
+`coerceManifestProfiles` keeps an entry only when the schema would: an entry with a field the
+schema rejects is dropped whole, never kept with that field discarded. The label falls back to the
+key and `default` is kept only when `true`, which is what a schema-valid entry means.
+
+Two rules sit outside the schema and are not probed. A duplicate `key` is rejected by the apps
+validator and collapsed to its first occurrence by the server, the outcome the validator's message
+describes. Two different keys naming the same `HOLA_PROFILE_<KEY>` variable (`gpu.cuda` and
+`gpu-cuda`) make the server refuse the manifest (hola#702); the apps validator does not reject that
+yet, so such a bundle passes apps CI and is refused on the host. The apps-side twin of that rule
+is a follow-up in try-hola/apps.
+
 ## `defaultEnv[].upgradeValue` (slice 06)
 
 A `defaultEnv` row may carry `upgradeValue`: the value an **upgrade** gives the key when the
@@ -57,6 +74,17 @@ direct-route setting). The apps schema declares it as a string on `appEnvVar`; t
 only when it is a valid value of its own key (enum option, pattern, length, required) and the row
 is not a secret, and drops it with a warning otherwise, so an upgrade can never assign a value
 finalize would refuse. `validateParamSpec` reports the same conditions for authoring tools.
+
+## `defaultEnv[].generate.kind` (hola#707)
+
+The server keeps a `generate` recipe only when its `kind` is in `GENERATE_KINDS`
+(`packages/shared/src/param-validate.ts`); an unknown kind drops the recipe, so the secret must
+then be typed in. The kinds are `hex`, `base64` (urlsafe base64 without padding, unchanged so the
+secrets existing bundles mint keep their alphabet), `base64-standard` (standard base64 with `=`
+padding, for a Laravel `APP_KEY=base64:…`) and `fernet`. `generate` is not yet in
+`MANIFEST_FIELD_CONTRACT`. The apps schema's `paramGenerate.kind` enum must list
+`base64-standard` before a bundle can use it, and such a bundle needs a `minHolaVersion` at or
+above the release that ships the kind: an older server drops the recipe.
 
 ## Where it runs
 

@@ -44,6 +44,7 @@ export function describeMcpError(e: unknown, fallback = 'The request failed.'): 
 
 const PARTICIPATION_LABEL: Record<McpParticipationState['state'], string> = {
   declared: 'Declared, not enabled',
+  unused: 'Not in use',
   invalid: 'Cannot be enabled',
   'pending-consent': 'Waiting for consent',
   consented: 'Consented',
@@ -82,7 +83,10 @@ export const AUDIT_LABEL: Record<McpAuditAction, string> = {
  * What the badge may say. "Healthy" needs the gateway AND the provider to say so in
  * the status the server gave; a stale status never claims it (D05-15).
  */
-export function providerBadge(status: McpStatusResponse, stale: boolean): { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted'; detail?: string } {
+export function providerBadge(
+  status: McpStatusResponse,
+  stale: boolean,
+): { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted'; detail?: string } {
   if (status.effective === 'off') return { label: 'Off', tone: 'muted' };
   const gateway = status.gateway?.state;
   const provider = status.provider.state;
@@ -91,7 +95,9 @@ export function providerBadge(status: McpStatusResponse, stale: boolean): { labe
   else if (gateway === 'degraded' || provider === 'degraded') current = { label: 'Degraded', tone: 'bad' };
   else if (gateway === 'starting') current = { label: 'Starting', tone: 'warn' };
   else current = { label: 'On, not confirmed healthy', tone: 'warn' };
-  return stale ? { label: 'Not confirmed', tone: 'warn', detail: `Last known state: ${current.label.toLowerCase()}` } : current;
+  return stale
+    ? { label: 'Not confirmed', tone: 'warn', detail: `Last known state: ${current.label.toLowerCase()}` }
+    : current;
 }
 
 /** Said wherever consent to a `bearer` endpoint is asked for (D05-10). */
@@ -99,7 +105,8 @@ export const BEARER_DISCLOSURE =
   'Every call through any granted profile uses this app’s credential, and Hola cannot narrow what that credential can do.';
 
 /** `service:port/path` as the page names an endpoint's address inside the app. */
-export const endpointAddress = (e: { service: string; port: number }, path: string): string => `${e.service}:${e.port}${path}`;
+export const endpointAddress = (e: { service: string; port: number }, path: string): string =>
+  `${e.service}:${e.port}${path}`;
 
 /** Add or remove one id, returning a new set. */
 export const toggled = (set: ReadonlySet<string>, id: string, on: boolean): Set<string> => {

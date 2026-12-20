@@ -1,0 +1,9 @@
+# Test-runner configuration for the server package (`bun test` run from this
+# directory, which is what `bun run test:server` does).
+[test]
+# Disable server.ts's auto-start before any test file is loaded. Several suites
+# import `../../server` statically; ES imports are hoisted above anything the test
+# body sets, so without this the first such import starts a real Bun.serve on the
+# configured port and the suite fails with EADDRINUSE whenever that port is taken
+# (hola#674).
+preload = ["./src/__tests__/preload.ts"]

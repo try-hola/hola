@@ -8,7 +8,7 @@ export interface SecretInputProps {
   /** Whether the value is currently shown in plain text (vs masked). */
   visible?: boolean;
   onToggleVisibility?: () => void;
-  /** Wand click handler. The recipe (hex/base64/fernet, length) lives on the
+  /** Wand click handler. The recipe (hex/base64/base64-standard/fernet, length) lives on the
    * caller's spec — this component stays dumb and just calls back up. */
   onGenerate?: () => void;
   placeholder?: string;

@@ -1,6 +1,6 @@
 /**
  * Authentication and authorization middleware
- * 
+ *
  * Handles principal resolution and capability checking for protected endpoints
  */
 
@@ -191,17 +191,14 @@ function isPublicEndpoint(path: string, method: string): boolean {
     { path: '/metrics', method: 'GET' },
     { path: '/api/system/health', method: 'GET' },
     { path: '/api/system/status', method: 'GET' },
-    { path: '/api/echo', method: 'POST' }, // For testing
     // Auth bootstrap: the SPA reads its login config and logs in before it has a
     // credential, so these must be reachable without one.
     { path: '/api/auth/config', method: 'GET' },
     { path: '/api/auth/login', method: 'POST' },
     { path: '/api/auth/logout', method: 'POST' },
   ];
-  
-  return publicEndpoints.some(endpoint => 
-    endpoint.path === path && endpoint.method === method
-  );
+
+  return publicEndpoints.some((endpoint) => endpoint.path === path && endpoint.method === method);
 }
 
 /**
@@ -214,15 +211,15 @@ function isPublicEndpoint(path: string, method: string): boolean {
  */
 export function getRequiredCapability(path: string, method: string): Capability | null {
   // Define capability requirements for different endpoints
-  const capabilityMap: Array<{ 
-    pattern: RegExp; 
-    method: string; 
-    capability: Capability 
+  const capabilityMap: Array<{
+    pattern: RegExp;
+    method: string;
+    capability: Capability;
   }> = [
     // System management
     { pattern: /^\/api\/settings/, method: 'PATCH', capability: 'write:settings' },
     { pattern: /^\/api\/settings/, method: 'PUT', capability: 'write:settings' },
-    
+
     // Privilege grants on a deployment (spec 012): consenting to, adding and
     // revoking grants is an administrator's decision, not an operator's — a
     // principal that can deploy must not be able to hand an app host access.
@@ -248,7 +245,11 @@ export function getRequiredCapability(path: string, method: string): Capability 
     { pattern: /^\/api\/mcp\/bindings(?:\/[^/]+)?$/, method: 'GET', capability: 'manage:users' },
     { pattern: /^\/api\/mcp\/bindings(?:\/[^/]+)?$/, method: 'PUT', capability: 'manage:users' },
     { pattern: /^\/api\/mcp\/bindings(?:\/[^/]+)?$/, method: 'DELETE', capability: 'manage:users' },
-    { pattern: /^\/api\/mcp\/(?:profiles|tokens|tool-listings|audit|client-setup)(?:\/|$)/, method: 'GET', capability: 'manage:grants' },
+    {
+      pattern: /^\/api\/mcp\/(?:profiles|tokens|tool-listings|audit|client-setup)(?:\/|$)/,
+      method: 'GET',
+      capability: 'manage:grants',
+    },
     { pattern: /^\/api\/mcp\/(?:profiles|tokens|tool-listings)(?:\/|$)/, method: 'POST', capability: 'manage:grants' },
     { pattern: /^\/api\/mcp\/profiles(?:\/|$)/, method: 'PUT', capability: 'manage:grants' },
     { pattern: /^\/api\/mcp\/profiles(?:\/|$)/, method: 'PATCH', capability: 'manage:grants' },
@@ -262,12 +263,12 @@ export function getRequiredCapability(path: string, method: string): Capability 
     { pattern: /^\/api\/deployments/, method: 'POST', capability: 'write:deployments' },
     { pattern: /^\/api\/deployments/, method: 'PATCH', capability: 'write:deployments' },
     { pattern: /^\/api\/deployments/, method: 'DELETE', capability: 'write:deployments' },
-    
-    // Draft operations  
+
+    // Draft operations
     { pattern: /^\/api\/drafts/, method: 'POST', capability: 'write:deployments' },
     { pattern: /^\/api\/drafts/, method: 'PATCH', capability: 'write:deployments' },
     { pattern: /^\/api\/drafts/, method: 'DELETE', capability: 'write:deployments' },
-    
+
     // Capability contract broker (ADR 0004 §6). MUST be listed before the generic
     // fallback below: an unmatched POST defaults to `write:deployments`, which a
     // contract token deliberately does not have — without this rule the provider
@@ -293,7 +294,11 @@ export function getRequiredCapability(path: string, method: string): Capability 
     { pattern: /^\/api\/contracts\/restore\/index$/, method: 'POST', capability: 'contract:restore' },
     { pattern: /^\/api\/contracts\/restore\/requests$/, method: 'GET', capability: 'contract:restore' },
     { pattern: /^\/api\/contracts\/restore\/requests\/[^/]+\/claim$/, method: 'POST', capability: 'contract:restore' },
-    { pattern: /^\/api\/contracts\/restore\/requests\/[^/]+\/complete$/, method: 'POST', capability: 'contract:restore' },
+    {
+      pattern: /^\/api\/contracts\/restore\/requests\/[^/]+\/complete$/,
+      method: 'POST',
+      capability: 'contract:restore',
+    },
 
     // Backup operations. No such route exists today — both mutations were
     // deleted for reporting success without performing one (F12) — but the
@@ -306,7 +311,7 @@ export function getRequiredCapability(path: string, method: string): Capability 
 
     // Job operations (mostly read, but some control)
     { pattern: /^\/api\/jobs\/[^/]+\/cancel/, method: 'POST', capability: 'write:deployments' },
-    
+
     // System control
     // Diagnostics name hosts, versions, job errors and source URLs: admin-only
     // even though it is a read (spec 016).
@@ -315,19 +320,19 @@ export function getRequiredCapability(path: string, method: string): Capability 
     { pattern: /^\/api\/system/, method: 'PATCH', capability: 'manage:system' },
     { pattern: /^\/api\/system/, method: 'DELETE', capability: 'manage:system' },
   ];
-  
+
   // Find matching pattern
   for (const rule of capabilityMap) {
     if (rule.pattern.test(path) && rule.method === method) {
       return rule.capability;
     }
   }
-  
+
   // Default capability for mutating operations
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     return 'write:deployments'; // Default write capability
   }
-  
+
   // Read operations typically don't require special capabilities
   return null;
 }
@@ -412,25 +417,22 @@ export function principalHasCapability(principal: Principal, capability: Capabil
  */
 export function createAuthMiddleware() {
   const logger = getLogger().child({ service: 'AuthMiddleware' });
-  
-  return async function authMiddleware(
-    req: Request,
-    next: () => Promise<Response>
-  ): Promise<Response> {
+
+  return async function authMiddleware(req: Request, next: () => Promise<Response>): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     const method = req.method;
-    
+
     // Check if this is a public endpoint
     if (isPublicEndpoint(path, method)) {
       logger.debug('Public endpoint, skipping auth', { path, method });
       return next();
     }
-    
+
     // If auth is disabled, create a system principal and continue
     if (!featureFlags.useAuth) {
       logger.debug('Auth disabled, creating system principal', { path, method });
-      
+
       const systemPrincipal: Principal = {
         id: 'system',
         type: 'system',
@@ -438,22 +440,22 @@ export function createAuthMiddleware() {
         roles: ['admin'],
         capabilities: ['*'],
       };
-      
+
       // Add auth context to request (this would typically be added to request context)
       const authContext: AuthContext = {
         isAuthenticated: true,
         principal: systemPrincipal,
       };
-      
+
       // Store in request for handlers to access
       (req as Request & { authContext?: AuthContext }).authContext = authContext;
-      
+
       return next();
     }
-    
+
     // Auth is enabled, perform authentication
     logger.debug('Auth enabled, performing authentication', { path, method });
-    
+
     const credential = resolveCredential(req);
     const token = credential?.token ?? null;
     if (!token) {
@@ -471,10 +473,10 @@ export function createAuthMiddleware() {
             'content-type': 'application/json',
             'www-authenticate': 'Bearer',
           },
-        }
+        },
       );
     }
-    
+
     // Get auth service and authenticate
     try {
       const { auth, sessions } = getServices();
@@ -483,22 +485,26 @@ export function createAuthMiddleware() {
       // a token is not a session and authenticates nobody.
       const authResult: Awaited<ReturnType<typeof auth.authenticate>> =
         credential?.source === 'cookie'
-          ? await sessions.resolve(token).then((principal) =>
-              principal ? { success: true, principal } : { success: false, error: 'Session expired or revoked; sign in again' },
-            )
+          ? await sessions
+              .resolve(token)
+              .then((principal) =>
+                principal
+                  ? { success: true, principal }
+                  : { success: false, error: 'Session expired or revoked; sign in again' },
+              )
           : await auth.authenticate(token, {
               path,
               method,
               userAgent: req.headers.get('user-agent') || undefined,
             });
-      
+
       if (!authResult.success || !authResult.principal) {
-        logger.warn('Authentication failed', { 
-          path, 
-          method, 
-          error: authResult.error 
+        logger.warn('Authentication failed', {
+          path,
+          method,
+          error: authResult.error,
         });
-        
+
         return new Response(
           JSON.stringify({
             error: {
@@ -511,15 +517,13 @@ export function createAuthMiddleware() {
             headers: {
               'content-type': 'application/json',
             },
-          }
+          },
         );
       }
-      
+
       // Check if principal is authorized for this endpoint
       const requiredCapability = getRequiredCapability(path, method);
-      const decision = authorizeRequest(authResult.principal, requiredCapability, (p, c) =>
-        auth.hasCapability(p, c),
-      );
+      const decision = authorizeRequest(authResult.principal, requiredCapability, (p, c) => auth.hasCapability(p, c));
 
       if (decision === 'outside-contract') {
         logger.warn('Contract token used outside its contract', {
@@ -541,14 +545,14 @@ export function createAuthMiddleware() {
       }
 
       if (decision === 'missing-capability' && requiredCapability) {
-        logger.warn('Insufficient capabilities', { 
-          path, 
-          method, 
+        logger.warn('Insufficient capabilities', {
+          path,
+          method,
           principalId: authResult.principal.id,
           requiredCapability,
-          userCapabilities: authResult.principal.capabilities 
+          userCapabilities: authResult.principal.capabilities,
         });
-        
+
         return new Response(
           JSON.stringify({
             error: {
@@ -561,10 +565,10 @@ export function createAuthMiddleware() {
             headers: {
               'content-type': 'application/json',
             },
-          }
+          },
         );
       }
-      
+
       // Authentication and authorization successful
       const authContext: AuthContext = {
         isAuthenticated: true,
@@ -585,15 +589,14 @@ export function createAuthMiddleware() {
         // expect is diagnosable from the preceding success lines.
         credentialSource: credential?.source,
       });
-      
+
       return next();
-      
     } catch (error) {
       logger.error('Auth middleware error', error instanceof Error ? error : undefined, {
         path,
         method,
       });
-      
+
       return new Response(
         JSON.stringify({
           error: {
@@ -606,7 +609,7 @@ export function createAuthMiddleware() {
           headers: {
             'content-type': 'application/json',
           },
-        }
+        },
       );
     }
   };
@@ -659,10 +662,10 @@ export function requireAuth(req: Request): Principal {
 export function requireCapability(req: Request, capability: Capability): Principal {
   const principal = requireAuth(req);
   const authService = getAuthService();
-  
+
   if (!authService.hasCapability(principal, capability)) {
     throw new Error(`Insufficient permissions. Required capability: ${capability}`);
   }
-  
+
   return principal;
 }

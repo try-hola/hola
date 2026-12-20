@@ -127,7 +127,7 @@ export interface McpTargetRow {
   app: string;
   endpointId: string;
   targetId?: string;                                          // once consented
-  participation: McpParticipationState;
+  participation: McpParticipationState;                       // `unused` (added 2026-12-20, #767) is neutral
   target?: McpTargetStatus;                                   // from the gateway, when built
   appState: DeploymentStatus;                                // the app's own status, kept separate
   tools?: { count: number; longNames: number; listed: boolean; observedAt: string };
@@ -274,3 +274,22 @@ capabilities and error codes were checked against `control-routes.ts`, the route
 
 Not proven by this amendment: any named client, a real host, public reachability (slice 07); the
 tool-call half of FR-038 (no usable gateway log, research.md § Slice 05 results).
+
+## Amendment: the `unused` participation state (2026-12-20, #767)
+
+An endpoint whose optional `params`-bound setting is empty no longer reads `invalid:
+param-value-invalid` (spec.md § Session 2026-12-20, #767; data-model.md §3 and §7).
+
+1. **Types.** `McpEndpointResolution` gains `{ status: 'unused'; setting: string }` (`setting` is the
+   env key, never a value). `McpParticipationState.state` gains `'unused'`, with no `reason`.
+2. **Status and targets (routes 1 and 2).** A `McpTargetRow` may carry `participation.state: 'unused'`.
+   It is not a problem: `counts.pendingConsent` and every other count leave it out, and no
+   `settingsProblems` entry names it.
+3. **Consent.** `POST /api/deployments/:id/grants` (and install and promote `mcpConsents`) refuse an
+   unused endpoint with `MCP_ENDPOINT_UNUSED` `400` naming the empty setting; an id that is also
+   `invalid` answers `MCP_ENDPOINT_INVALID` first. `PATCH /api/deployments/:id/config` accepts an empty
+   value for an optional bound setting (only a required one, or a malformed value, is
+   `MCP_PARAM_VALUE_INVALID`).
+4. **Surfaces.** The CLI prints the state as `unused` and `hola mcp target enable --all-declared` skips
+   it; the web shows "Not in use" in a neutral pill with the empty setting named, offers no consent
+   button, and the install wizard shows the endpoint's box disabled and never sends it.

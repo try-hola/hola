@@ -99,8 +99,8 @@ interface McpEndpointConsent {
 
 | Operation | Where | Effect | Refused when |
 |---|---|---|---|
-| Opt in at install | `CreateDeploymentFromDraftRequest.mcpConsents: string[]` | `mcpEnabled: true`, one consent per id, history `consented` | `legacy` isolation (`MCP_LEGACY_ISOLATION`), id not declared (`GRANT_NOT_DECLARED`), endpoint invalid (`MCP_ENDPOINT_INVALID`) — before anything is staged |
-| Answer an upgrade | `PromoteDeploymentRequest.mcpConsents` | consents the delta's `added` MCP refs; unanswered ones stay `pending-consent` and **do not block** the upgrade | `legacy` isolation (`MCP_LEGACY_ISOLATION`), endpoint invalid in the target (`MCP_ENDPOINT_INVALID`), any other id the upgrade does not add (`GRANT_ANSWER_UNKNOWN`, the promote convention) — before anything is staged |
+| Opt in at install | `CreateDeploymentFromDraftRequest.mcpConsents: string[]` | `mcpEnabled: true`, one consent per id, history `consented` | `legacy` isolation (`MCP_LEGACY_ISOLATION`), id not declared (`GRANT_NOT_DECLARED`), endpoint invalid (`MCP_ENDPOINT_INVALID`), endpoint unused (`MCP_ENDPOINT_UNUSED`, *added 2026-12-20, #767*) — before anything is staged |
+| Answer an upgrade | `PromoteDeploymentRequest.mcpConsents` | consents the delta's `added` MCP refs; unanswered ones stay `pending-consent` and **do not block** the upgrade | `legacy` isolation (`MCP_LEGACY_ISOLATION`), endpoint invalid in the target (`MCP_ENDPOINT_INVALID`), endpoint unused in the target (`MCP_ENDPOINT_UNUSED`, *added 2026-12-20, #767*), any other id the upgrade does not add (`GRANT_ANSWER_UNKNOWN`, the promote convention) — before anything is staged |
 | Enable / consent later | `AddDeploymentGrantsRequest.mcpConsents` (`POST /api/deployments/:id/grants`) | as install; re-applied by a reconciler pass scheduled after the record is written (not awaited by the request), **no app restart** | as above |
 | Revoke one | `DELETE /api/deployments/:id/grants/mcp:<endpointId>` | consent removed, history `revoked` | not held (`GRANT_NOT_HELD`) |
 | Disable | `DELETE …/grants/mcp:*` (service method `disableMcp`) | every consent revoked, `mcpEnabled` cleared | — |

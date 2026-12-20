@@ -17,9 +17,14 @@ describe('catalog', () => {
   beforeEach(() => {
     process.exitCode = 0;
     logs = [];
-    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { logs.push(String(m)); });
+    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+      logs.push(String(m));
+    });
   });
-  afterEach(() => { vi.restoreAllMocks(); process.exitCode = 0; });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = 0;
+  });
 
   it('lists apps and passes the query through to the catalog endpoint', async () => {
     const sdk = makeSdk([{ id: 'gitea', name: 'Gitea', description: 'Git service', icon: '🍵' }]);
@@ -45,7 +50,9 @@ describe('catalog', () => {
 
   // #428
   it('shows a (channels: rc) suffix for an app with a non-stable channel', async () => {
-    const sdk = makeSdk([{ id: 'demo', name: 'Demo', description: 'Demo app', icon: '📦', channels: ['stable', 'rc'] }]);
+    const sdk = makeSdk([
+      { id: 'demo', name: 'Demo', description: 'Demo app', icon: '📦', channels: ['stable', 'rc'] },
+    ]);
     await runCatalog(undefined, {}, { sdk: sdk as unknown as HolaSdk });
     expect(logs.join('\n')).toContain('(channels: rc)');
   });
@@ -55,7 +62,7 @@ describe('catalog', () => {
     await runCatalog(undefined, {}, { sdk: sdk as unknown as HolaSdk });
     expect(logs.join('\n')).not.toContain('channels:');
   });
-// --- --refresh (#464) -------------------------------------------------------
+  // --- --refresh (#464) -------------------------------------------------------
 
   it('--refresh re-fetches the sources before listing, and says which', async () => {
     // The server caches its catalog index for 24h, so a version published moments
@@ -76,7 +83,10 @@ describe('catalog', () => {
 
   it('a source that fails to refresh is named, and the listing still happens', async () => {
     const sdk = makeSdk([{ id: 'gitea', name: 'Gitea', description: 'Git service', icon: '🍵' }]);
-    sdk.catalog.refresh = vi.fn(async () => ({ success: false, sources: [{ id: 'pofallon', name: 'p', ok: false, error: 'HTTP 404' }] }));
+    sdk.catalog.refresh = vi.fn(async () => ({
+      success: false,
+      sources: [{ id: 'pofallon', name: 'p', ok: false, error: 'HTTP 404' }],
+    }));
     await runCatalog(undefined, { refresh: true }, { sdk: sdk as unknown as HolaSdk });
 
     expect(logs.join('\n')).toContain('Could not refresh pofallon: HTTP 404');
@@ -85,8 +95,16 @@ describe('catalog', () => {
 
   it('an unreachable server gets the saved-credentials hint, not just "set HOLA_API_URL" (#620)', async () => {
     const errs: string[] = [];
-    vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
-    const sdk = { catalog: { apps: vi.fn(async () => { throw new Error('fetch failed'); }) } };
+    vi.spyOn(console, 'error').mockImplementation((m?: unknown) => {
+      errs.push(String(m));
+    });
+    const sdk = {
+      catalog: {
+        apps: vi.fn(async () => {
+          throw new Error('fetch failed');
+        }),
+      },
+    };
     await runCatalog(undefined, {}, { sdk: sdk as unknown as HolaSdk });
     expect(process.exitCode).toBe(1);
     expect(errs.join('\n')).toContain('could not reach the Hola API');
@@ -101,38 +119,95 @@ describe('catalog: qualification suffix', () => {
   beforeEach(() => {
     process.exitCode = 0;
     logs = [];
-    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { logs.push(String(m)); });
+    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+      logs.push(String(m));
+    });
   });
-  afterEach(() => { vi.restoreAllMocks(); process.exitCode = 0; });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = 0;
+  });
 
-  const app = (id: string, extra: Record<string, unknown>) => ({ id, name: id, description: `${id} app`, icon: '📦', source: 'hola', trust: 'verified', ...extra });
-  const sdkWith = (items: unknown[]) => ({
-    catalog: { apps: vi.fn(async () => ({ items, page: 1, limit: 100, total: items.length })), refresh: vi.fn() },
-  }) as unknown as HolaSdk;
+  const app = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    name: id,
+    description: `${id} app`,
+    icon: '📦',
+    source: 'hola',
+    trust: 'verified',
+    ...extra,
+  });
+  const sdkWith = (items: unknown[]) =>
+    ({
+      catalog: { apps: vi.fn(async () => ({ items, page: 1, limit: 100, total: items.length })), refresh: vi.fn() },
+    }) as unknown as HolaSdk;
 
   it('labels each official app with its level, and badges other sources by source only', async () => {
-    await runCatalog(undefined, {}, {
-      sdk: sdkWith([
-        app('immich', { qualification: { level: 'verified', criteriaVersion: 1, assessedAt: '2026-12-20', limitations: [] } }),
-        app('gitea', { qualification: { level: 'community', criteriaVersion: 1, limitations: [] } }),
-        app('postiz', { qualification: { level: 'experimental', criteriaVersion: 1, limitations: [{ summary: 'a', severity: 'blocking', issues: [] }, { summary: 'b', severity: 'informational', issues: [] }] } }),
-        app('mealie', { qualification: { level: 'community', declaredLevel: 'verified', criteriaVersion: 1, limitations: [], invalidated: 'x' } }),
-        app('newapp', {}),
-        app('cms', { source: 'acme', trust: 'community', qualification: { level: 'verified', criteriaVersion: 1, assessedAt: '2026-12-20', limitations: [] } }),
-      ]),
-    });
-    const line = (id: string) => logs.find(l => l.includes(` ${id} `)) ?? '';
+    await runCatalog(
+      undefined,
+      {},
+      {
+        sdk: sdkWith([
+          app('immich', {
+            qualification: { level: 'verified', criteriaVersion: 1, assessedAt: '2026-12-20', limitations: [] },
+          }),
+          app('gitea', { qualification: { level: 'community', criteriaVersion: 1, limitations: [] } }),
+          app('postiz', {
+            qualification: {
+              level: 'experimental',
+              criteriaVersion: 1,
+              limitations: [
+                { summary: 'a', severity: 'blocking', issues: [] },
+                { summary: 'b', severity: 'informational', issues: [] },
+              ],
+            },
+          }),
+          app('mealie', {
+            qualification: {
+              level: 'community',
+              declaredLevel: 'verified',
+              criteriaVersion: 1,
+              limitations: [],
+              invalidated: 'x',
+            },
+          }),
+          app('linkding', {
+            qualification: {
+              level: 'experimental',
+              declaredLevel: 'community',
+              criteriaVersion: 1,
+              limitations: [{ summary: 'a', severity: 'blocking', issues: [] }],
+              invalidated: 'x',
+            },
+          }),
+          app('newapp', {}),
+          app('cms', {
+            source: 'acme',
+            trust: 'community',
+            qualification: { level: 'verified', criteriaVersion: 1, assessedAt: '2026-12-20', limitations: [] },
+          }),
+        ]),
+      },
+    );
+    const line = (id: string) => logs.find((l) => l.includes(` ${id} `)) ?? '';
     expect(line('immich')).toMatch(/\[Verified 2026-12-20\]$/);
     expect(line('gitea')).toMatch(/\[Community\]$/);
     expect(line('postiz')).toMatch(/\[Experimental · 2 limitations\]$/);
-    expect(line('mealie')).toMatch(/\[Community \(was Verified\)\]$/);
+    // #686: a lowered level never carries the word "Verified" (FR-016); same wording as the web pill.
+    expect(line('mealie')).toMatch(/\[Community \(previously verified\)\]$/);
+    expect(line('mealie')).not.toContain('Verified');
+    expect(line('linkding')).toMatch(/\[Experimental · 1 limitation \(declared community\)\]$/);
     expect(line('newapp')).toMatch(/\[Not assessed\]$/);
     expect(line('cms')).toMatch(/\[acme·community\]$/);
     expect(line('cms')).not.toContain('Verified');
   });
 
   it('--json carries the qualification object verbatim', async () => {
-    const q = { level: 'experimental', criteriaVersion: 1, limitations: [{ summary: 'a', severity: 'blocking', issues: ['https://github.com/try-hola/apps/issues/134'] }] };
+    const q = {
+      level: 'experimental',
+      criteriaVersion: 1,
+      limitations: [{ summary: 'a', severity: 'blocking', issues: ['https://github.com/try-hola/apps/issues/134'] }],
+    };
     await runCatalog(undefined, { json: true }, { sdk: sdkWith([app('postiz', { qualification: q })]) });
     expect(JSON.parse(logs.join('\n')).items[0].qualification).toEqual(q);
   });

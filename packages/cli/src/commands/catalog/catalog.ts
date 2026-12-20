@@ -1,5 +1,5 @@
 import { HolaSdk } from '@hola/sdk';
-import { STABLE_CHANNEL } from '@hola/shared';
+import { STABLE_CHANNEL, qualificationWasNote } from '@hola/shared';
 import type { CatalogApp, GetCatalogAppsResponse } from '@hola/shared';
 
 import { maybeNotifyUpdate } from '../../lib/update-notice';
@@ -20,7 +20,7 @@ export interface CatalogOptions {
 /**
  * Qualification suffix for an official-catalog app (spec 017), e.g.
  * `  [Verified 2026-12-20]`, `  [Experimental · 2 limitations]`,
- * `  [Community (was Verified)]`. Official apps with no record read
+ * `  [Community (previously verified)]`. Official apps with no record read
  * `[Not assessed]`; apps from other sources get none (they are badged by
  * source instead). The level is the server's — already lowered for this host.
  */
@@ -34,22 +34,24 @@ export function qualificationSuffix(app: Pick<CatalogApp, 'source' | 'qualificat
     const n = q.limitations.length;
     label = n ? `Experimental · ${n} limitation${n === 1 ? '' : 's'}` : 'Experimental';
   } else label = 'Community';
-  const was = q.declaredLevel && q.declaredLevel !== q.level ? ` (was ${q.declaredLevel === 'verified' ? 'Verified' : q.declaredLevel === 'experimental' ? 'Experimental' : 'Community'})` : '';
-  return `  [${label}${was}]`;
+  // Same note as the dashboard pill; a lowered level never says "Verified" (FR-016, #686).
+  const note = qualificationWasNote(q);
+  return `  [${label}${note ? ` (${note})` : ''}]`;
 }
 
 /** List/search the app catalog (GET /api/catalog/apps). */
 export async function runCatalog(
   query: string | undefined,
   opts: CatalogOptions,
-  injected?: { sdk?: HolaSdk }
+  injected?: { sdk?: HolaSdk },
 ): Promise<void> {
   const sdk = injected?.sdk ?? new HolaSdk();
   try {
     if (opts.refresh) {
       const res = (await sdk.catalog.refresh(true)) as { sources?: Array<{ id: string; ok: boolean; error?: string }> };
       for (const src of res.sources ?? []) {
-        if (!opts.json) console.log(src.ok ? `Refreshed ${src.id}` : `Could not refresh ${src.id}: ${src.error ?? 'unknown error'}`);
+        if (!opts.json)
+          console.log(src.ok ? `Refreshed ${src.id}` : `Could not refresh ${src.id}: ${src.error ?? 'unknown error'}`);
       }
     }
     const limit = opts.limit !== undefined ? Number(opts.limit) : 100;
@@ -72,14 +74,16 @@ export async function runCatalog(
       return;
     }
 
-    const idWidth = Math.max(3, ...res.items.map(a => a.id.length));
+    const idWidth = Math.max(3, ...res.items.map((a) => a.id.length));
     for (const app of res.items) {
       // Badge apps from a non-default source so their origin/trust is visible.
       const badge = app.source && app.source !== 'hola' ? `  [${app.source}·${app.trust}]` : '';
       // #428: apps offering a channel beyond stable, e.g. "(channels: rc)".
-      const nonStableChannels = (app.channels ?? []).filter(c => c !== STABLE_CHANNEL);
+      const nonStableChannels = (app.channels ?? []).filter((c) => c !== STABLE_CHANNEL);
       const channels = nonStableChannels.length ? `  (channels: ${nonStableChannels.join(', ')})` : '';
-      console.log(`${(app.icon || '📦')} ${app.id.padEnd(idWidth)}  ${app.description}${badge}${channels}${qualificationSuffix(app)}`);
+      console.log(
+        `${app.icon || '📦'} ${app.id.padEnd(idWidth)}  ${app.description}${badge}${channels}${qualificationSuffix(app)}`,
+      );
     }
     console.log(`\n${res.total} app(s). Install with: hola install <id> [--source <source>]`);
     await maybeNotifyUpdate(sdk, opts);

@@ -37,8 +37,21 @@ import { READONLY_CAPABILITIES } from '../../services/auth/oidc-provider';
 import { getServices } from '../../services/simple-factory';
 import type { Principal } from '../../services/auth/auth-service';
 
-const READONLY: Principal = { id: 'viewer', type: 'user', name: 'Viewer', roles: ['user'], capabilities: [...READONLY_CAPABILITIES] };
-const ADMIN: Principal = { id: 'admin', type: 'user', name: 'Administrator', roles: ['admin'], capabilities: ['*'], metadata: { provider: 'admin-key' } };
+const READONLY: Principal = {
+  id: 'viewer',
+  type: 'user',
+  name: 'Viewer',
+  roles: ['user'],
+  capabilities: [...READONLY_CAPABILITIES],
+};
+const ADMIN: Principal = {
+  id: 'admin',
+  type: 'user',
+  name: 'Administrator',
+  roles: ['admin'],
+  capabilities: ['*'],
+  metadata: { provider: 'admin-key' },
+};
 
 /** The one id every path parameter is filled with (a deployment the mock graph seeds). */
 const ID = 'seed-nextcloud';
@@ -66,7 +79,14 @@ const M = {
 const ALL_MARKERS = Object.entries(M);
 
 /** App secrets the administrator legitimately reads — the positive control. */
-const ADMIN_READABLE: ReadonlyArray<keyof typeof M> = ['appEnv', 'draftEnv', 'systemEnv', 'composeSecret', 'contractToken', 'dotenvSecret'];
+const ADMIN_READABLE: ReadonlyArray<keyof typeof M> = [
+  'appEnv',
+  'draftEnv',
+  'systemEnv',
+  'composeSecret',
+  'contractToken',
+  'dotenvSecret',
+];
 
 const PROVIDER_ENV: Record<string, string> = {
   HOLA_API_KEY: M.adminKey,
@@ -150,7 +170,9 @@ function extractRoutes(serverSource: string): RouteArm[] {
 
 async function getRoutes(): Promise<string[]> {
   const serverSource = readFileSync(join(import.meta.dir, '../../server.ts'), 'utf8');
-  const fromSource = extractRoutes(serverSource).filter((a) => a.method === 'GET').map((a) => a.path);
+  const fromSource = extractRoutes(serverSource)
+    .filter((a) => a.method === 'GET')
+    .map((a) => a.path);
   // Imported by path: `@hola/shared` publishes no `./docs` subpath (see backup-mutation-routes.test.ts).
   const { API_ENDPOINTS } = await import('../../../../shared/src/docs/api-explorer');
   const documented = API_ENDPOINTS.filter((e) => e.method === 'GET').map((e) => e.path.replace(/\{[^}]+\}/g, ID));
@@ -201,7 +223,9 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
       else process.env[k] = v;
     }
     await getServices().sessions.revokeAll();
-    await getServices().registryCredentials.remove('sweep-cred').catch(() => undefined);
+    await getServices()
+      .registryCredentials.remove('sweep-cred')
+      .catch(() => undefined);
   });
 
   async function seed(): Promise<void> {
@@ -214,7 +238,9 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
     // Authenticate every request as `principal`, through the real authorizer.
     featureFlags.useAuth = true;
     stub(s.auth, 'authenticate', async () => ({ success: true, principal }));
-    stub(s.auth, 'hasCapability', (p: Principal, c: Parameters<typeof principalHasCapability>[1]) => principalHasCapability(p, c));
+    stub(s.auth, 'hasCapability', (p: Principal, c: Parameters<typeof principalHasCapability>[1]) =>
+      principalHasCapability(p, c),
+    );
 
     // App env rows, wherever a response is built from them.
     stub(s.deployments, 'getConfig', async () => ({
@@ -227,8 +253,13 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
       id,
       appEnv: [secretRow('ADMIN_PASSWORD', M.draftEnv), plainRow('TZ', 'UTC')],
       bundleSignature: {
-        status: 'verified', reason: 'ok', trustSource: 'official', trustFingerprint: M.trustFingerprint,
-        policy: 'optional', fromCache: false, checkedAt: 't',
+        status: 'verified',
+        reason: 'ok',
+        trustSource: 'official',
+        trustFingerprint: M.trustFingerprint,
+        policy: 'optional',
+        fromCache: false,
+        checkedAt: 't',
       },
     }));
     const settings = await s.config.getSystemSettings();
@@ -241,7 +272,14 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
     stub(s.deployments, 'getDeploymentLogs', async () => ({
       items: [{ timestamp: 't', service: 'app', level: 'info', message: LOG_LINE }],
     }));
-    const job = { id: ID, type: 'start', status: 'failed', startedAt: 't', deploymentId: ID, error: `compose failed: ${LOG_LINE}` };
+    const job = {
+      id: ID,
+      type: 'start',
+      status: 'failed',
+      startedAt: 't',
+      deploymentId: ID,
+      error: `compose failed: ${LOG_LINE}`,
+    };
     stub(s.jobs, 'getJob', async () => job);
     stub(s.jobs, 'listJobs', async () => [job]);
     stub(s.logging, 'recentLogs', () => [{ timestamp: 't', service: 'app', level: 'info', message: LOG_LINE }]);
@@ -252,16 +290,21 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
     const realExists = s.storage.fileExists.bind(s.storage);
     const realRead = s.storage.readFileAsString.bind(s.storage);
     const fileFor = (p: string) =>
-      p.endsWith('docker-compose.yml') ? COMPOSE
-      : p.endsWith('.env') ? DOTENV
-      : /tailscale|\bts[-_]/i.test(p) ? M.tailscaleAuthKey
-      : null;
+      p.endsWith('docker-compose.yml')
+        ? COMPOSE
+        : p.endsWith('.env')
+          ? DOTENV
+          : /tailscale|\bts[-_]/i.test(p)
+            ? M.tailscaleAuthKey
+            : null;
     stub(s.storage, 'fileExists', async (p: string) => (fileFor(p) !== null ? true : realExists(p)));
     stub(s.storage, 'readFileAsString', async (p: string) => fileFor(p) ?? realRead(p));
 
     // The forward-auth secrets a deployment RECORD persists (metadata.auth.middleware):
     // plaintext, rendered into Traefik config, and never part of any response.
-    const stored = (s.deployments as unknown as { deployments: Map<string, EnhancedDeploymentDetail> }).deployments.get(ID);
+    const stored = (s.deployments as unknown as { deployments: Map<string, EnhancedDeploymentDetail> }).deployments.get(
+      ID,
+    );
     if (!stored) throw new Error(`the test graph no longer seeds deployment ${ID}`);
     stub(stored, 'metadata', {
       ...stored.metadata,
@@ -279,7 +322,12 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
     });
 
     // A stored registry credential (its password is write-only) and a live browser session.
-    await s.registryCredentials.add({ id: 'sweep-cred', registry: 'ghcr.io/sweep', username: 'sweep', password: M.registryPassword });
+    await s.registryCredentials.add({
+      id: 'sweep-cred',
+      registry: 'ghcr.io/sweep',
+      username: 'sweep',
+      password: M.registryPassword,
+    });
     sessionToken = (await s.sessions.create(ADMIN)).token;
   }
 
@@ -307,10 +355,19 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
     principal = as;
     const hits: Hit[] = [];
     for (const path of await getRoutes()) {
-      const res = await handleRequest(new Request(`${TEST_BASE_URL}${path}`, { headers: { authorization: 'Bearer sweep' } }));
+      const res = await handleRequest(
+        new Request(`${TEST_BASE_URL}${path}`, { headers: { authorization: 'Bearer sweep' } }),
+      );
       const body = await readBody(res);
-      const markers = [...ALL_MARKERS, ['sessionToken', sessionToken] as const].filter(([, v]) => v && body.includes(v)).map(([k]) => k);
-      hits.push({ route: path, status: res.status, markers, unavailableInMode: body.includes('not available in this mode') });
+      const markers = [...ALL_MARKERS, ['sessionToken', sessionToken] as const]
+        .filter(([, v]) => v && body.includes(v))
+        .map(([k]) => k);
+      hits.push({
+        route: path,
+        status: res.status,
+        markers,
+        unavailableInMode: body.includes('not available in this mode'),
+      });
     }
     return hits;
   }
@@ -327,8 +384,16 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
   });
 
   test('the extractor refuses a route shape it cannot read', () => {
-    expect(() => extractRoutes('export async function route(url, req) {\n  if (pathname === API.nope) {}\n}\nexport async function handleRequest(')).toThrow();
-    expect(() => extractRoutes("export async function route(url, req) {\n  const fooMatch = pathname.match(/^\\/api\\/foo\\/([^/]+)$/);\n}\nexport async function handleRequest(")).toThrow(/no method/);
+    expect(() =>
+      extractRoutes(
+        'export async function route(url, req) {\n  if (pathname === API.nope) {}\n}\nexport async function handleRequest(',
+      ),
+    ).toThrow();
+    expect(() =>
+      extractRoutes(
+        'export async function route(url, req) {\n  const fooMatch = pathname.match(/^\\/api\\/foo\\/([^/]+)$/);\n}\nexport async function handleRequest(',
+      ),
+    ).toThrow(/no method/);
   });
 
   test('a read-only principal finds no marker secret in any GET response body', async () => {
@@ -338,9 +403,81 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
     // Every arm ran rather than failing before it read anything — except a
     // feature the test graph does not provide at all (it says so), which has no
     // data to leak here and is covered by its own service's tests.
-    expect(hits.filter((h) => h.status >= 500 && !h.unavailableInMode).map((h) => `${h.route} → ${h.status}`)).toEqual([]);
+    expect(hits.filter((h) => h.status >= 500 && !h.unavailableInMode).map((h) => `${h.route} → ${h.status}`)).toEqual(
+      [],
+    );
     expect(principalHasCapability(READONLY, CAPABILITIES.READ_SECRETS)).toBe(false);
   }, 30_000);
+
+  /**
+   * The draft MUTATION responses echo the same env rows the draft read
+   * withholds (#671): a principal that may write deployments but not read
+   * secrets gets them redacted too. No issued role is shaped like that today,
+   * so it is built by hand; the administrator is the positive control.
+   */
+  async function mutationBodies(as: Principal): Promise<Record<string, string>> {
+    principal = as;
+    const s = getServices();
+    featureFlags.useAuth = true;
+    stub(s.auth, 'authenticate', async () => ({ success: true, principal }));
+    stub(s.auth, 'hasCapability', (p: Principal, c: Parameters<typeof principalHasCapability>[1]) =>
+      principalHasCapability(p, c),
+    );
+    const draftRows = [secretRow('ADMIN_PASSWORD', M.draftEnv), plainRow('TZ', 'UTC')];
+    stub(s.drafts, 'createDraft', async () => ({
+      draftId: ID,
+      app: { id: 'nextcloud', name: 'Nextcloud', icon: '' },
+      systemEnv: [secretRow('SMTP_PASSWORD', M.systemEnv)],
+      appEnv: draftRows,
+      defaults: { ports: [], volumes: [] },
+    }));
+    stub(s.drafts, 'updateDraft', async () => ({
+      ok: true,
+      draft: { draftId: ID, appId: 'nextcloud', appEnv: draftRows },
+    }));
+    stub(s.drafts, 'finalizeDraft', async () => ({
+      spec: { draftId: ID, appId: 'nextcloud', appEnv: draftRows },
+      checksum: 'c',
+    }));
+    const send = async (method: string, path: string, body: unknown) => {
+      const res = await handleRequest(
+        new Request(`${TEST_BASE_URL}${path}`, {
+          method,
+          headers: { authorization: 'Bearer sweep', 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      );
+      expect([path, method, res.status]).toEqual([path, method, 200]);
+      return res.text();
+    };
+    return {
+      'POST /api/drafts': await send('POST', API.drafts.create, { appId: 'nextcloud' }),
+      'PATCH /api/drafts/:id': await send('PATCH', `/api/drafts/${ID}`, { appEnv: [] }),
+      'POST /api/drafts/:id/finalize': await send('POST', `/api/drafts/${ID}/finalize`, {}),
+    };
+  }
+
+  test('draft mutation responses withhold secrets from a writer without read:secrets (#671)', async () => {
+    const writer: Principal = {
+      ...READONLY,
+      id: 'writer',
+      capabilities: [...READONLY_CAPABILITIES, CAPABILITIES.WRITE_DEPLOYMENTS],
+    };
+    expect(principalHasCapability(writer, CAPABILITIES.READ_SECRETS)).toBe(false);
+    const bodies = await mutationBodies(writer);
+    const leaks = Object.entries(bodies)
+      .filter(([, b]) => b.includes(M.draftEnv) || b.includes(M.systemEnv))
+      .map(([r]) => r);
+    expect(leaks).toEqual([]);
+    for (const [route, body] of Object.entries(bodies))
+      expect([route, body.includes('"valueRedacted":true')]).toEqual([route, true]);
+  });
+
+  test('positive control: draft mutation responses return secrets to the administrator', async () => {
+    const bodies = await mutationBodies(ADMIN);
+    for (const [route, body] of Object.entries(bodies))
+      expect([route, body.includes(M.draftEnv)]).toEqual([route, true]);
+  });
 
   test('positive control: the administrator reads every app secret somewhere, and never a platform credential', async () => {
     await seed();
@@ -348,6 +485,10 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
     const seen = new Set(hits.flatMap((h) => h.markers));
     for (const k of ADMIN_READABLE) expect([k, seen.has(k)]).toEqual([k, true]);
     const platform = Object.keys(M).filter((k) => !ADMIN_READABLE.includes(k as keyof typeof M));
-    expect(hits.filter((h) => h.markers.some((k) => platform.includes(k))).map((h) => `${h.route} → ${h.markers.join(', ')}`)).toEqual([]);
+    expect(
+      hits
+        .filter((h) => h.markers.some((k) => platform.includes(k)))
+        .map((h) => `${h.route} → ${h.markers.join(', ')}`),
+    ).toEqual([]);
   }, 30_000);
 });

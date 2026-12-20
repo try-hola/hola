@@ -5,6 +5,8 @@
  * unreadable ledger refuses a new consent.
  */
 import { describe, test, expect, afterEach } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { MockMcpFileStore } from '../../services/core/mcp/files';
 import { createMockMcpRuntime } from '../../services/core/mcp/runtime';
@@ -37,7 +39,12 @@ describe('target ids with the ledger', () => {
     const { deploymentId: id } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
     const targetId = (await detail(id)).mcpConsents![0]!.targetId;
     await ledger.settled();
-    expect(doc(files).current[targetId]).toMatchObject({ deploymentId: id, endpointId: 'notes', service: 'api', state: 'consented' });
+    expect(doc(files).current[targetId]).toMatchObject({
+      deploymentId: id,
+      endpointId: 'notes',
+      service: 'api',
+      state: 'consented',
+    });
   });
 
   test('an unchanged endpoint keeps its id across an upgrade', async () => {
@@ -140,6 +147,74 @@ describe('target ids with the ledger', () => {
     expect(d.targets.map((t) => t.targetId)).toEqual([first]);
     fresh.stopPlatformAttachments();
     await fresh.networkIsolationStarted();
+  });
+
+  // #746: only positive evidence of deletion retires an id; a deployment that is merely unreadable keeps its ids.
+  async function freshPass(): Promise<void> {
+    const fresh = sys.unloaded();
+    await fresh.mcpDesiredTargets!();
+    fresh.stopPlatformAttachments();
+    await fresh.networkIsolationStarted();
+  }
+
+  test('a deployments directory that cannot be listed retires no id', async () => {
+    const { ledger, files } = await withLedger();
+    const { deploymentId: id } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
+    const first = (await detail(id)).mcpConsents![0]!.targetId;
+    await ledger.settled();
+    const listDir = sys.storage.listDir.bind(sys.storage);
+    sys.storage.listDir = async (path: string) => {
+      if (path === 'deployments') throw new Error('EIO: i/o error');
+      return listDir(path);
+    };
+    try {
+      await freshPass();
+    } finally {
+      sys.storage.listDir = listDir;
+    }
+    await ledger.settled();
+    expect(ledger.retired().has(first)).toBe(false);
+    expect(doc(files).current[first]).toMatchObject({ deploymentId: id, endpointId: 'notes', state: 'consented' });
+  });
+
+  test('a deployment record that fails to rehydrate retires no id', async () => {
+    const { ledger, files } = await withLedger();
+    const { deploymentId: id } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
+    const first = (await detail(id)).mcpConsents![0]!.targetId;
+    await ledger.settled();
+    const meta = join(sys.dataRoot, 'deployments', id, 'metadata.json');
+    const original = await readFile(meta, 'utf8');
+    await writeFile(meta, '{not json');
+    try {
+      await freshPass();
+    } finally {
+      await writeFile(meta, original);
+    }
+    await ledger.settled();
+    expect(ledger.retired().has(first)).toBe(false);
+    expect(doc(files).current[first]).toMatchObject({ deploymentId: id, endpointId: 'notes', state: 'consented' });
+  });
+
+  test('a delete that ran while the ledger was unavailable is retired on a later pass, once the directory is gone', async () => {
+    const { ledger, files } = await withLedger();
+    const { deploymentId: id } = await sys.install('mcp-app', { mcpConsents: ['notes'] });
+    const { deploymentId: kept } = await sys.install('mcp-two', { mcpConsents: ['notes'] });
+    const first = (await detail(id)).mcpConsents![0]!.targetId;
+    const other = (await detail(kept)).mcpConsents![0]!.targetId;
+    await ledger.settled();
+    const good = files.files.get(LEDGER)!.content;
+    files.files.set(LEDGER, { content: '{broken', gid: undefined, mode: 0o600 });
+    await ledger.reload();
+    expect(ledger.available).toBe(false);
+    await sys.deployments.deleteDeployment(id, { force: true });
+    files.files.set(LEDGER, { content: good, gid: undefined, mode: 0o600 });
+    await ledger.reload();
+    expect(ledger.retired().has(first)).toBe(false);
+    await sys.deployments.mcpDesiredTargets!();
+    await ledger.settled();
+    expect(doc(files).retired[first].reason).toBe('deployment-deleted');
+    expect(ledger.retired().has(other)).toBe(false);
+    expect(doc(files).current[other]).toMatchObject({ deploymentId: kept });
   });
 
   test('without a ledger the slice 02 behavior is unchanged', async () => {

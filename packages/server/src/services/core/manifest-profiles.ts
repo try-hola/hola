@@ -7,8 +7,10 @@ import { PROFILE_TOKEN_PREFIX } from '@hola/shared/compose-validate';
  * malformed entries are dropped rather than trusted, so a hand-edited manifest
  * can't smuggle arbitrary shapes into the deploy lifecycle.
  *
- * Each entry needs a valid compose profile `key` (the activation token) and a
- * `label`; `description` and `default` are optional. `key` is validated against
+ * Each entry needs a valid compose profile `key` (the activation token);
+ * `label` (falling back to the key), `description` and `default` are optional.
+ * An entry with any other field, or with an optional field of the wrong shape,
+ * is dropped whole, as the apps schema rejects it (hola#703). `key` is validated against
  * Compose's profile-name grammar so it can be threaded into `COMPOSE_PROFILES`
  * safely. Duplicate keys collapse to the first occurrence. Returns `undefined`
  * when nothing valid is present (the app then has no optional profiles).
@@ -21,8 +23,8 @@ import { PROFILE_TOKEN_PREFIX } from '@hola/shared/compose-validate';
  */
 
 // Compose profile names: start alphanumeric, then alphanumerics, `_`, `.`, `-`.
-const PROFILE_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
-
+// The apps schema carries this pattern verbatim (`manifest-contract.ts`, hola#703).
+export const PROFILE_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 
 /** A manifest whose `profiles` block cannot be used as written. */
 export class ManifestProfilesError extends Error {
@@ -61,6 +63,17 @@ function asString(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined;
 }
 
+const PROFILE_FIELDS = new Set(['key', 'label', 'description', 'default']);
+
+/** Every field is one the apps schema declares, and each optional one present has the schema's shape. */
+function hasOnlyValidFields(rec: Record<string, unknown>): boolean {
+  if (!Object.keys(rec).every((k) => PROFILE_FIELDS.has(k))) return false;
+  for (const text of ['label', 'description'] as const) {
+    if (Object.hasOwn(rec, text) && asString(rec[text]) === undefined) return false;
+  }
+  return !Object.hasOwn(rec, 'default') || typeof rec.default === 'boolean';
+}
+
 export function coerceManifestProfiles(value: unknown): AppProfileConfig[] | undefined {
   if (!Array.isArray(value)) return undefined;
 
@@ -73,6 +86,10 @@ export function coerceManifestProfiles(value: unknown): AppProfileConfig[] | und
 
     const key = asString(rec.key);
     if (!key || !PROFILE_KEY_RE.test(key) || seen.has(key)) continue;
+    // An entry carrying a field the apps schema rejects (an unknown key, a blank or non-string
+    // label/description, a non-boolean default) is dropped whole, as the schema rejects it whole
+    // (hola#703), rather than kept with the bad field discarded.
+    if (!hasOnlyValidFields(rec)) continue;
 
     const envName = profileEnvName(key);
     const owner = envOwner.get(envName);

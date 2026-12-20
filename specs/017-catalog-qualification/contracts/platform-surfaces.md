@@ -37,10 +37,20 @@ No code change: the SDK returns `GetCatalogAppsResponse`/`GetCatalogAppResponse`
 
 ## CLI — `hola catalog`
 
-Per-app line gains a suffix for official apps: `[Verified 2026-12-20]`, `[Community]`, `[Experimental · 2 limitations]`, `[Not assessed]`; a lowered level appends ` (was Verified)`. `--json` carries the object verbatim.
+Per-app line gains a suffix for official apps: `[Verified 2026-12-20]`, `[Community]`, `[Experimental · 2 limitations]`, `[Not assessed]`; a lowered level appends ` (previously verified)` (or ` (declared <level>)`), the dashboard's note (see the amendment below). `--json` carries the object verbatim.
 
 ## Web — `components/ui/QualificationBadge.tsx`
 
-Props: `{ qualification?: CatalogQualification; compact?: boolean }`. Renders a pill (`data-level`) with the label from `qualification-labels.ts` (`Verified`, `Community`, `Experimental`, `Not assessed`) inside a native `<details>`/`<summary>` disclosure (keyboard-operable; click/keypress does not bubble to the card). The panel lists assessed version, date, method (`assessedBy`), platform, the invalidation reason, limitations (severity + summary + issue links) and the evidence link. Only `level === 'verified'` produces the word "Verified" (the "(was Verified)" note is rendered as "previously verified"). One call site: `pages/Catalog.tsx` card meta row.
+Props: `{ qualification?: CatalogQualification; compact?: boolean }`. Renders a pill (`data-level`) with the label from `qualification-labels.ts` (`Verified`, `Community`, `Experimental`, `Not assessed`) inside a native `<details>`/`<summary>` disclosure (keyboard-operable; click/keypress does not bubble to the card). The panel lists assessed version, date, method (`assessedBy`), platform, the invalidation reason, limitations (severity + summary + issue links) and the evidence link. Only `level === 'verified'` produces the word "Verified" (a lowered level's note reads "previously verified" or "declared <level>"). One call site: `pages/Catalog.tsx` card meta row.
 
 **Interface offered to prompt 06 (spec 016)**: import `QualificationBadge` and pass `app.qualification`; do not re-derive levels.
+
+## Amendment (2026-12-20): one wording for a lowered level (hola#686)
+
+The CLI suffix for a lowered level was ` (was Verified)`, which put the word "Verified" next to a
+level that is not Verified, contrary to FR-016, while the dashboard said "previously verified". Both
+now use `qualificationWasNote` from `@hola/shared` (`catalog-qualification.ts`): `previously verified`
+for a lowered Verified record, `declared <level>` otherwise, and nothing when the level was not
+lowered. The CLI renders it in parentheses after the label (`[Community (previously verified)]`,
+`[Experimental · 1 limitation (declared community)]`); the dashboard pill renders the same text.
+Only `level === 'verified'` produces the word "Verified" on either surface.

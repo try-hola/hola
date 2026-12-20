@@ -19,7 +19,15 @@ const deploymentId = 'notes-aaa111';
 
 const endpoints: AppMcpEndpoint[] = [
   { id: 'main', transport: 'streamable-http', service: 'web', port: 8080, path: '/mcp', auth: { mode: 'none' } },
-  { id: 'docs', transport: 'streamable-http', service: 'web', port: 8081, path: '/docs/{space}', params: { space: { env: 'SPACE' } }, auth: { mode: 'bearer', secretEnv: 'DOCS_TOKEN' } },
+  {
+    id: 'docs',
+    transport: 'streamable-http',
+    service: 'web',
+    port: 8081,
+    path: '/docs/{space}',
+    params: { space: { env: 'SPACE' } },
+    auth: { mode: 'bearer', secretEnv: 'DOCS_TOKEN' },
+  },
   { id: 'bad', transport: 'streamable-http', service: 'ghost', port: 9, path: '/x', auth: { mode: 'none' } },
 ];
 
@@ -55,7 +63,9 @@ const baseDeployment = (): GetDeploymentResponse => ({
 let principal: Principal = ADMIN;
 const grantsAdd = vi.fn(async (_id: string, _body: AddDeploymentGrantsRequest) => ({ deploymentId }));
 const grantsRevoke = vi.fn(async (_id: string, _grant: string) => ({ deploymentId }));
-const update = vi.fn(async (_id: string, _body: PatchDeploymentRequest): Promise<PatchDeploymentResponse> => ({ ok: true as const }));
+const update = vi.fn(async (_id: string, _body: PatchDeploymentRequest): Promise<PatchDeploymentResponse> => ({
+  ok: true as const,
+}));
 let failures: { add?: unknown; revoke?: unknown } = {};
 
 vi.mock('../../utils/api-hybrid', () => ({
@@ -67,7 +77,24 @@ vi.mock('../../utils/api-hybrid', () => ({
       history: async () => ({ items: [], page: 1, limit: 10, total: 0 }),
       updateCheck: async () => ({ updateAvailable: false }),
       profiles: { get: async () => ({ declared: [], selected: [] }), set: async () => ({}) },
-      tailscaleIngress: { get: async () => ({ setting: null, credentialHeld: false, defaults: { backend: { service: 'web', port: 8080 }, services: ['web'], tag: 't', mode: 'https', listenPort: 443, requiresForwardAuthAcknowledgement: false, exposure: 'both', tailscaleOnlySupported: true }, status: { state: 'off', message: 'off', observedAt: 'x' }, guidance: { prerequisites: [], steps: [], exampleGrant: '', exampleAutoApprover: '', notes: [] } }) },
+      tailscaleIngress: {
+        get: async () => ({
+          setting: null,
+          credentialHeld: false,
+          defaults: {
+            backend: { service: 'web', port: 8080 },
+            services: ['web'],
+            tag: 't',
+            mode: 'https',
+            listenPort: 443,
+            requiresForwardAuthAcknowledgement: false,
+            exposure: 'both',
+            tailscaleOnlySupported: true,
+          },
+          status: { state: 'off', message: 'off', observedAt: 'x' },
+          guidance: { prerequisites: [], steps: [], exampleGrant: '', exampleAutoApprover: '', notes: [] },
+        }),
+      },
       update: (id: string, body: PatchDeploymentRequest) => update(id, body),
       grants: {
         add: async (id: string, body: AddDeploymentGrantsRequest) => {
@@ -80,7 +107,22 @@ vi.mock('../../utils/api-hybrid', () => ({
         },
       },
     },
-    catalog: { appById: async () => ({ id: 'notes', name: 'Notes', description: '', icon: '📦', category: 'apps', rating: 0, downloads: 0, tags: [], featured: false, source: 'hola', trust: 'verified', channels: ['stable'] }) },
+    catalog: {
+      appById: async () => ({
+        id: 'notes',
+        name: 'Notes',
+        description: '',
+        icon: '📦',
+        category: 'apps',
+        rating: 0,
+        downloads: 0,
+        tags: [],
+        featured: false,
+        source: 'hola',
+        trust: 'verified',
+        channels: ['stable'],
+      }),
+    },
     contracts: { list: async () => ({ items: [] }) },
   },
 }));
@@ -130,6 +172,31 @@ describe('DeploymentDetail MCP section', () => {
     expect(within(card(section, 'bad')).queryByRole('button', { name: /enable/i })).toBeNull();
   });
 
+  it('shows an unused endpoint neutrally, names the empty setting, and offers no consent (#767)', async () => {
+    const base = baseDeployment();
+    const mcp = base.contracts!.mcp!;
+    deployment = {
+      ...base,
+      contracts: {
+        ...base.contracts,
+        mcp: {
+          ...mcp,
+          resolution: { ...mcp.resolution, docs: { status: 'unused', setting: 'SPACE' } },
+          participation: mcp.participation.map((p) =>
+            p.endpointId === 'docs' ? { endpointId: 'docs', state: 'unused' as const } : p,
+          ),
+        },
+      },
+    };
+    renderDetail();
+    const section = await sectionOf();
+    const docs = card(section, 'docs');
+    const pill = within(docs).getByText(/not in use/i, { selector: 'span' });
+    expect(pill).not.toHaveTextContent(/cannot be enabled/i);
+    expect(within(docs).getByText(/is empty/i)).toHaveTextContent('SPACE');
+    expect(within(docs).queryByRole('button', { name: /consent/i })).toBeNull();
+  });
+
   it('shows no MCP section for a release that declares no endpoint', async () => {
     deployment = { ...baseDeployment(), contracts: { accepts: [] } };
     renderDetail();
@@ -176,7 +243,9 @@ describe('DeploymentDetail MCP section', () => {
     const section = await sectionOf();
     fireEvent.click(await within(section).findByRole('button', { name: /enable and consent to main/i }, WAIT));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^enable and consent$/i }));
-    expect(await within(screen.getByRole('dialog')).findByText(/needs an administrator/i, undefined, WAIT)).toBeInTheDocument();
+    expect(
+      await within(screen.getByRole('dialog')).findByText(/needs an administrator/i, undefined, WAIT),
+    ).toBeInTheDocument();
     expect(grantsAdd).not.toHaveBeenCalled();
   });
 
@@ -184,7 +253,16 @@ describe('DeploymentDetail MCP section', () => {
     deployment = {
       ...baseDeployment(),
       mcpEnabled: true,
-      mcpConsents: [{ endpointId: 'main', releaseId: 'r1', targetId: 'ledgeraaaaaa', snapshot: { service: 'web', port: 8080, path: '/mcp', authMode: 'none' }, consentedAt: '2026-12-18T10:00:00.000Z', consentedBy: 'Administrator' }],
+      mcpConsents: [
+        {
+          endpointId: 'main',
+          releaseId: 'r1',
+          targetId: 'ledgeraaaaaa',
+          snapshot: { service: 'web', port: 8080, path: '/mcp', authMode: 'none' },
+          consentedAt: '2026-12-18T10:00:00.000Z',
+          consentedBy: 'Administrator',
+        },
+      ],
     };
     deployment.contracts!.mcp!.participation[0] = { endpointId: 'main', state: 'active' };
     renderDetail();
@@ -205,7 +283,15 @@ describe('DeploymentDetail MCP section', () => {
     deployment = {
       ...baseDeployment(),
       mcpEnabled: true,
-      mcpConsents: [{ endpointId: 'main', releaseId: 'r1', targetId: 'ledgeraaaaaa', snapshot: { service: 'web', port: 8080, path: '/mcp', authMode: 'none' }, consentedAt: '2026-12-18T10:00:00.000Z' }],
+      mcpConsents: [
+        {
+          endpointId: 'main',
+          releaseId: 'r1',
+          targetId: 'ledgeraaaaaa',
+          snapshot: { service: 'web', port: 8080, path: '/mcp', authMode: 'none' },
+          consentedAt: '2026-12-18T10:00:00.000Z',
+        },
+      ],
     };
     renderDetail();
     const section = await sectionOf();

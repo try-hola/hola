@@ -1,7 +1,14 @@
 import { parse as parseYAML } from 'yaml';
 
 import type { AppEnvVar, AppMcpEndpoint, McpEndpointResolution, McpInvalidReason, McpSnapshot } from '@hola/shared';
-import { MCP_CONTRACT_REF, MCP_MAX_ENDPOINTS, MCP_PARAM_VALUE_PATTERN, checkMcpEndpoint, mcpEndpoints } from '@hola/shared/contracts';
+import {
+  MCP_CONTRACT_REF,
+  MCP_MAX_ENDPOINTS,
+  MCP_PARAM_VALUE_PATTERN,
+  checkMcpEndpoint,
+  isUnusedMcpParamValue,
+  mcpEndpoints,
+} from '@hola/shared/contracts';
 import type { Logger } from '../../lib/logger';
 
 /**
@@ -60,13 +67,22 @@ export function coerceManifestMcp(
       return;
     }
     if (endpoint.auth.mode === 'bearer' && env.get(endpoint.auth.secretEnv)?.isSecret !== true) {
-      logger?.warn('Dropping mcp endpoint: auth.secretEnv does not name a secret defaultEnv entry', { ...ctx, index, id: endpoint.id });
+      logger?.warn('Dropping mcp endpoint: auth.secretEnv does not name a secret defaultEnv entry', {
+        ...ctx,
+        index,
+        id: endpoint.id,
+      });
       return;
     }
     for (const [name, param] of Object.entries(endpoint.params ?? {})) {
       const named = env.get(param.env);
       if (!named || named.isSecret) {
-        logger?.warn('Dropping mcp endpoint: a param does not name a non-secret defaultEnv entry', { ...ctx, index, id: endpoint.id, param: name });
+        logger?.warn('Dropping mcp endpoint: a param does not name a non-secret defaultEnv entry', {
+          ...ctx,
+          index,
+          id: endpoint.id,
+          param: name,
+        });
         return;
       }
     }
@@ -99,14 +115,17 @@ function composeServices(compose: string): Record<string, ComposeServiceLike | n
     return {};
   }
   const services = (doc as { services?: unknown } | null)?.services;
-  return services && typeof services === 'object' && !Array.isArray(services) ? (services as Record<string, ComposeServiceLike | null>) : {};
+  return services && typeof services === 'object' && !Array.isArray(services)
+    ? (services as Record<string, ComposeServiceLike | null>)
+    : {};
 }
 
 /** True unless the service provably runs a single replica. An interpolated count cannot be proven, so it fails closed. */
 function mayBeScaled(service: ComposeServiceLike): boolean {
   const deploy = service.deploy;
   const counts: unknown[] = [service.scale];
-  if (deploy && typeof deploy === 'object' && !Array.isArray(deploy)) counts.push((deploy as Record<string, unknown>).replicas);
+  if (deploy && typeof deploy === 'object' && !Array.isArray(deploy))
+    counts.push((deploy as Record<string, unknown>).replicas);
   return counts.some((c) => {
     if (c === undefined || c === null) return false;
     const n = typeof c === 'number' ? c : typeof c === 'string' && /^\d+$/.test(c.trim()) ? Number(c) : Number.NaN;
@@ -139,7 +158,9 @@ export function resolveMcpEndpoints(
 
   for (const endpoint of endpoints) {
     const invalid = (reason: McpInvalidReason): McpEndpointResolution => ({ status: 'invalid', reason });
-    const service = Object.prototype.hasOwnProperty.call(services, endpoint.service) ? services[endpoint.service] : undefined;
+    const service = Object.prototype.hasOwnProperty.call(services, endpoint.service)
+      ? services[endpoint.service]
+      : undefined;
     if (!service || typeof service !== 'object') {
       out[endpoint.id] = invalid('service-missing');
       continue;
@@ -169,11 +190,16 @@ export function resolveMcpEndpoints(
     }
     let path = endpoint.path;
     let reason: McpInvalidReason | undefined;
+    let unusedSetting: string | undefined;
     for (const [name, param] of Object.entries(endpoint.params ?? {})) {
       const named = env.get(param.env);
       if (!named || named.isSecret) {
         reason = 'param-not-declared';
         break;
+      }
+      if (isUnusedMcpParamValue(named)) {
+        unusedSetting ??= param.env;
+        continue;
       }
       if (!MCP_PARAM_VALUE_PATTERN.test(named.value)) {
         reason = 'param-value-invalid';
@@ -181,13 +207,21 @@ export function resolveMcpEndpoints(
       }
       path = path.split(`{${name}}`).join(named.value);
     }
-    out[endpoint.id] = reason ? invalid(reason) : { status: 'ok', path };
+    // A fault in any param wins over an unused one: only an endpoint with nothing wrong reads `unused`.
+    out[endpoint.id] = reason
+      ? invalid(reason)
+      : unusedSetting
+        ? { status: 'unused', setting: unusedSetting }
+        : { status: 'ok', path };
   }
   return out;
 }
 
 /** What a consent freezes, or `undefined` for an endpoint whose resolution is not `ok`. Names and numbers only. */
-export function mcpSnapshot(endpoint: AppMcpEndpoint, resolution: McpEndpointResolution | undefined): McpSnapshot | undefined {
+export function mcpSnapshot(
+  endpoint: AppMcpEndpoint,
+  resolution: McpEndpointResolution | undefined,
+): McpSnapshot | undefined {
   if (resolution?.status !== 'ok') return undefined;
   const snapshot: McpSnapshot = {
     service: endpoint.service,
@@ -202,7 +236,13 @@ export function mcpSnapshot(endpoint: AppMcpEndpoint, resolution: McpEndpointRes
 /** Two snapshots are equal iff every field is equal; anything else is a widening (D02-3). Absent never equals anything. */
 export function sameMcpSnapshot(a: McpSnapshot | undefined, b: McpSnapshot | undefined): boolean {
   if (!a || !b) return false;
-  return a.service === b.service && a.port === b.port && a.path === b.path && a.authMode === b.authMode && (a.secretEnv ?? null) === (b.secretEnv ?? null);
+  return (
+    a.service === b.service &&
+    a.port === b.port &&
+    a.path === b.path &&
+    a.authMode === b.authMode &&
+    (a.secretEnv ?? null) === (b.secretEnv ?? null)
+  );
 }
 
 /**
@@ -217,7 +257,9 @@ export function resolveSpecMcp(spec: {
   appEnv: readonly AppEnvVar[];
 }): { declared: AppMcpEndpoint[]; resolution?: Record<string, McpEndpointResolution> } {
   const declared = declaredMcpEndpoints(spec);
-  return declared.length ? { declared, resolution: resolveMcpEndpoints(declared, spec.composeOverride, spec.appEnv) } : { declared };
+  return declared.length
+    ? { declared, resolution: resolveMcpEndpoints(declared, spec.composeOverride, spec.appEnv) }
+    : { declared };
 }
 
 /** The env keys an endpoint's judgement reads: each param's env and a bearer endpoint's secret. */
@@ -231,20 +273,28 @@ export function mcpBoundEnvKeys(endpoints: readonly AppMcpEndpoint[]): Set<strin
 }
 
 /** The param-bound env keys among `keys` whose value in `env` is outside the placeholder grammar. Keys only, never values. */
-export function invalidMcpParamKeys(endpoints: readonly AppMcpEndpoint[], env: readonly AppEnvVar[], keys: ReadonlySet<string>): string[] {
+export function invalidMcpParamKeys(
+  endpoints: readonly AppMcpEndpoint[],
+  env: readonly AppEnvVar[],
+  keys: ReadonlySet<string>,
+): string[] {
   const byKey = new Map(env.map((e) => [e.key, e]));
   const bad = new Set<string>();
   for (const endpoint of endpoints) {
     for (const param of Object.values(endpoint.params ?? {})) {
       if (!keys.has(param.env)) continue;
       const row = byKey.get(param.env);
-      if (row && !row.isSecret && !MCP_PARAM_VALUE_PATTERN.test(row.value)) bad.add(param.env);
+      if (row && !row.isSecret && !isUnusedMcpParamValue(row) && !MCP_PARAM_VALUE_PATTERN.test(row.value))
+        bad.add(param.env);
     }
   }
   return [...bad].sort();
 }
 
 /** Two resolutions are the same judgement when every endpoint resolves to the same status, path and reason. */
-export function sameMcpResolution(a: Record<string, McpEndpointResolution> | undefined, b: Record<string, McpEndpointResolution> | undefined): boolean {
+export function sameMcpResolution(
+  a: Record<string, McpEndpointResolution> | undefined,
+  b: Record<string, McpEndpointResolution> | undefined,
+): boolean {
   return JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
 }

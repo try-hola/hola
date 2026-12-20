@@ -30,7 +30,10 @@ import { resolveIsolationMode, type IsolationMode } from './platform-attachments
  * closed, like `resolveIsolationMode` — a typo must never switch a data-plane
  * capability on.
  */
-export function resolveMcpProvider(raw: string | undefined = process.env.HOLA_MCP_ENABLED): { enabled: boolean; warning?: string } {
+export function resolveMcpProvider(raw: string | undefined = process.env.HOLA_MCP_ENABLED): {
+  enabled: boolean;
+  warning?: string;
+} {
   const v = raw?.trim().toLowerCase();
   if (!v || v === 'false') return { enabled: false };
   if (v === 'true') return { enabled: true };
@@ -103,7 +106,9 @@ export function mcpProviderIsOn(state: McpProviderState['state']): boolean {
   return state === 'enabled' || state === 'healthy' || state === 'degraded';
 }
 
-export function computeProviderState(c: Pick<Conditions, 'provider' | 'isolation' | 'gateway' | 'operatorReason'>): McpProviderState {
+export function computeProviderState(
+  c: Pick<Conditions, 'provider' | 'isolation' | 'gateway' | 'operatorReason'>,
+): McpProviderState {
   if (c.isolation === 'legacy') return { state: 'denied', reason: 'legacy-isolation' };
   if (!c.provider) return c.operatorReason ? { state: 'available', reason: c.operatorReason } : { state: 'available' };
   const g = c.gateway;
@@ -123,6 +128,7 @@ export function computeParticipation(
     const endpointId = endpoint.id;
     const resolution = input.resolution?.[endpointId];
     if (resolution?.status === 'invalid') return { endpointId, state: 'invalid', reason: resolution.reason };
+    if (resolution?.status === 'unused') return { endpointId, state: 'unused' };
     if (resolution?.status !== 'ok') return { endpointId, state: 'invalid' };
     if (!input.mcpEnabled) return { endpointId, state: 'declared' };
 
@@ -145,10 +151,12 @@ export function computeParticipation(
     const seen = observation?.services[endpoint.service];
     if (seen === 'not-running') return denied('not-running');
     if (seen === 'multi-replica') return denied('multi-replica');
-    if (seen === 'unreadable') return denied('attachment-refused', `the address of service '${endpoint.service}' could not be read`);
+    if (seen === 'unreadable')
+      return denied('attachment-refused', `the address of service '${endpoint.service}' could not be read`);
     const served = c.gateway?.targets.find((t) => t.deploymentId === input.deploymentId && t.endpointId === endpointId);
     if (served?.state === 'active') return { endpointId, state: 'active' };
-    if (served?.state === 'degraded') return { endpointId, state: 'degraded', ...(served.reason ? { detail: served.reason } : {}) };
+    if (served?.state === 'degraded')
+      return { endpointId, state: 'degraded', ...(served.reason ? { detail: served.reason } : {}) };
     return { endpointId, state: 'consented' };
   });
 }
@@ -203,7 +211,10 @@ export class RealMcpAggregationService implements McpAggregationService {
     const logger = getLogger().child({ service: 'McpAggregationService' });
     if (switchState.warning) logger.warn(switchState.warning);
     const status = this.providerStatus();
-    logger.info('MCP aggregation provider state', { state: status.state, ...(status.reason ? { reason: status.reason } : {}) });
+    logger.info('MCP aggregation provider state', {
+      state: status.state,
+      ...(status.reason ? { reason: status.reason } : {}),
+    });
   }
 }
 

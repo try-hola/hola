@@ -13,7 +13,6 @@ export const API = {
   base: '/api',
   health: '/api/health',
   hello: '/api/hello',
-  echo: '/api/echo',
 
   me: '/api/me',
   summary: '/api/summary',
@@ -469,8 +468,15 @@ export type McpInvalidReason =
   | 'param-not-declared'
   | 'param-value-invalid';
 
-/** Finalize-time result for one endpoint; `path` is concrete (placeholders substituted). */
-export type McpEndpointResolution = { status: 'ok'; path: string } | { status: 'invalid'; reason: McpInvalidReason };
+/**
+ * Finalize-time result for one endpoint; `path` is concrete (placeholders substituted). `unused`
+ * (#767): an optional setting a `params` entry binds is empty, so the endpoint is simply not in
+ * use; it is not a fault, is never offered for consent, and `setting` names the key to fill in.
+ */
+export type McpEndpointResolution =
+  | { status: 'ok'; path: string }
+  | { status: 'invalid'; reason: McpInvalidReason }
+  | { status: 'unused'; setting: string };
 
 /** What a consent freezes. Names and numbers only: `secretEnv` is a key, never a value. */
 export type McpSnapshot = {
@@ -499,7 +505,7 @@ export type McpDeniedReason =
 /** Per-endpoint participation, computed and never stored (`active`/`degraded` come from slice 03). */
 export type McpParticipationState = {
   endpointId: string;
-  state: 'declared' | 'invalid' | 'pending-consent' | 'consented' | 'active' | 'degraded' | 'denied';
+  state: 'declared' | 'unused' | 'invalid' | 'pending-consent' | 'consented' | 'active' | 'degraded' | 'denied';
   /** Present for `invalid` (an {@link McpInvalidReason}) and `denied` (a {@link McpDeniedReason}). */
   reason?: McpInvalidReason | McpDeniedReason;
   /** Operator-facing detail for a `denied: attachment-refused` (never a secret). */
@@ -1817,7 +1823,13 @@ export type ParamType = 'string' | 'integer' | 'port' | 'boolean' | 'enum' | 'ur
  * is true (`validateParamSpec` flags it otherwise).
  */
 export type ParamGenerate = {
-  kind: 'hex' | 'base64' | 'fernet';
+  /**
+   * `hex`: lowercase hex. `base64`: urlsafe base64 WITHOUT padding (base64url).
+   * `base64-standard`: standard base64 (`+`, `/`) WITH `=` padding, e.g. the part
+   * after `base64:` in a Laravel `APP_KEY` (#707). `fernet`: a Fernet key
+   * (urlsafe, padded, always 32 bytes).
+   */
+  kind: 'hex' | 'base64' | 'base64-standard' | 'fernet';
   /** Byte length fed to the generator (not output string length). Default 32. */
   length?: number;
 };

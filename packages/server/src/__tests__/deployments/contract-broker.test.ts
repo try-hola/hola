@@ -47,7 +47,10 @@ const PLURAL_BACKUP: AppBackupParticipation[] = [
   },
   {
     id: 'temporal-db',
-    preHook: { service: 'temporal-postgres', command: ['sh', '-c', 'pg_dump -U temporal temporal > /backups/temporal.sql'] },
+    preHook: {
+      service: 'temporal-postgres',
+      command: ['sh', '-c', 'pg_dump -U temporal temporal > /backups/temporal.sql'],
+    },
     postHook: { service: 'temporal-postgres', command: ['rm', '-f', '/backups/temporal.sql'] },
   },
 ];
@@ -82,7 +85,7 @@ class ExecSpy extends MockDockerService {
   ): Promise<{ success: boolean; output: string }> {
     this.execs.push({ projectName, service, command });
     await this.onExec?.({ projectName, service, command });
-    if (this.failFor.some(f => projectName.includes(f)) || this.failForServices.includes(service)) {
+    if (this.failFor.some((f) => projectName.includes(f)) || this.failForServices.includes(service)) {
       return { success: false, output: 'FATAL: could not connect to server' };
     }
     return super.composeExec(projectPath, projectName, service, command, opts);
@@ -91,8 +94,8 @@ class ExecSpy extends MockDockerService {
   /** Hook commands run for a given phase, keyed by the compose project. */
   execsFor(phase: 'pre' | 'post'): string[] {
     return this.execs
-      .filter(e => (phase === 'pre' ? e.command.join(' ').includes('pg_dump') : e.command.includes('rm')))
-      .map(e => e.projectName);
+      .filter((e) => (phase === 'pre' ? e.command.join(' ').includes('pg_dump') : e.command.includes('rm')))
+      .map((e) => e.projectName);
   }
 }
 
@@ -131,12 +134,24 @@ function makeValidation(): ValidationArg {
   } as unknown as ValidationArg;
 }
 
-/** Poll until `predicate` holds, so a timer-driven assertion isn't a fixed sleep. */
-async function waitFor(predicate: () => boolean, what: string, timeoutMs = 3000) {
+type ContractRollup = Awaited<ReturnType<RealDeploymentService['getContracts']>>['items'][number];
+
+/**
+ * Poll the backup@1 roll-up until `predicate` holds, and return the reading that satisfied it,
+ * so a timer-driven assertion is neither a fixed sleep nor a read of an earlier side effect.
+ */
+async function waitForRollup(
+  sys: { deployments: RealDeploymentService },
+  predicate: (rollup: ContractRollup | undefined) => boolean,
+  what: string,
+  timeoutMs = 3000,
+): Promise<ContractRollup | undefined> {
   const start = Date.now();
-  while (!predicate()) {
+  for (;;) {
+    const rollup = (await sys.deployments.getContracts()).items.find((i) => i.ref === 'backup@1');
+    if (predicate(rollup)) return rollup;
     if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise(r => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 10));
   }
 }
 
@@ -146,7 +161,7 @@ async function waitForJob(jobs: RealJobService, id: string, timeoutMs = 5000) {
     const job = await jobs.getJob(id);
     if (job && (job.status === 'completed' || job.status === 'failed')) return job;
     if (Date.now() - start > timeoutMs) throw new Error(`Job ${id} did not finish (last: ${job?.status})`);
-    await new Promise(r => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 10));
   }
 }
 
@@ -172,7 +187,13 @@ describe('capability contract broker: backup@1', () => {
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
     const drafts = new RealDraftService(storage, makeCatalog(opts), makeValidation());
     const deployments = new RealDeploymentService(
-      storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService(),
+      storage,
+      jobs,
+      docker,
+      drafts,
+      routing,
+      logging,
+      new NoneProvisionerService(),
     );
 
     /**
@@ -188,7 +209,9 @@ describe('capability contract broker: backup@1', () => {
         await drafts.updateDraft(draftId, { composeOverride: COMPOSE });
         await drafts.finalizeDraft(draftId);
         const created = await deployments.createFromDraft({
-          draftId, name: BROKER_PROVIDER_APP, grants: ['backup@1'],
+          draftId,
+          name: BROKER_PROVIDER_APP,
+          grants: ['backup@1'],
         });
         expect((await waitForJob(jobs, created.jobId!)).status).toBe('completed');
         return created.deploymentId;
@@ -197,7 +220,10 @@ describe('capability contract broker: backup@1', () => {
     };
 
     return {
-      storage, jobs, drafts, deployments,
+      storage,
+      jobs,
+      drafts,
+      deployments,
       /** `prepareContractBackup`, called as the host's consented provider. */
       prepare: async () => deployments.prepareContractBackup(await provider()),
       /** `finalizeContractBackup`, called as the host's consented provider. */
@@ -214,7 +240,7 @@ describe('capability contract broker: backup@1', () => {
     return created.deploymentId;
   }
 
-  test('runs every accepting app\'s preHook before the provider captures, and postHook after', async () => {
+  test("runs every accepting app's preHook before the provider captures, and postHook after", async () => {
     const sys = makeSystem({ accepts: ['backup@1'], backup: PG_BACKUP });
     const paperless = await install(sys, 'paperless');
     const mealie = await install(sys, 'mealie');
@@ -227,13 +253,13 @@ describe('capability contract broker: backup@1', () => {
     // into another app; the server execs on its behalf.
     const dumped = docker.execsFor('pre');
     expect(dumped).toHaveLength(2);
-    expect(dumped.some(p => p.includes(paperless))).toBe(true);
-    expect(dumped.some(p => p.includes(mealie))).toBe(true);
+    expect(dumped.some((p) => p.includes(paperless))).toBe(true);
+    expect(dumped.some((p) => p.includes(mealie))).toBe(true);
     expect(docker.execsFor('post')).toHaveLength(0); // not yet — the capture happens here
 
     const finalized = await sys.finalize();
     expect(finalized.ok).toBe(true);
-    expect(finalized.results.map(r => r.deploymentId).sort()).toEqual([mealie, paperless].sort());
+    expect(finalized.results.map((r) => r.deploymentId).sort()).toEqual([mealie, paperless].sort());
     expect(docker.execsFor('post')).toHaveLength(2);
   });
 
@@ -293,7 +319,7 @@ describe('capability contract broker: backup@1', () => {
     expect(job.status).toBe('failed');
 
     const cleaned = docker.execsFor('post');
-    expect(cleaned.some(p => p.includes(ok))).toBe(true);
+    expect(cleaned.some((p) => p.includes(ok))).toBe(true);
   });
 
   test('with no apps installed at all, prepare is a no-op rather than an error', async () => {
@@ -415,7 +441,9 @@ describe('capability contract broker: backup@1', () => {
       await waitForJob(sys.jobs, prepared.jobId!);
 
       const finalized = await sys.finalize();
-      expect(finalized.results).toEqual([{ deploymentId: paperless, participationId: 'default', ok: true, output: expect.any(String) }]);
+      expect(finalized.results).toEqual([
+        { deploymentId: paperless, participationId: 'default', ok: true, output: expect.any(String) },
+      ]);
     });
 
     test('finalize keeps going past a failing post-hook', async () => {
@@ -427,7 +455,13 @@ describe('capability contract broker: backup@1', () => {
       expect(finalized.ok).toBe(false);
       expect(finalized.results).toEqual([
         // spec 014 FR-013: a failed entry names why.
-        { deploymentId: postiz, participationId: 'app-db', ok: false, reason: 'hook-failed', output: expect.any(String) },
+        {
+          deploymentId: postiz,
+          participationId: 'app-db',
+          ok: false,
+          reason: 'hook-failed',
+          output: expect.any(String),
+        },
         { deploymentId: postiz, participationId: 'temporal-db', ok: true, output: expect.any(String) },
       ]);
     });
@@ -458,14 +492,42 @@ describe('capability contract broker: backup@1', () => {
       const sys = makeSystem({ accepts: ['backup@1'], backup: PG_BACKUP });
       await install(sys, 'paperless');
 
+      // Hold the expiry inside its postHook (#733). The record is cleared only
+      // after the hooks (FR-016), so the postHook exec being recorded is NOT the
+      // end of the expiry; under load the test used to read the roll-up in that
+      // window. Holding it open makes the window certain rather than rare.
+      let postStarted!: () => void;
+      const started = new Promise<void>((r) => {
+        postStarted = r;
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      docker.onExec = async (e) => {
+        if (e.command.includes('rm')) {
+          postStarted();
+          await gate;
+        }
+      };
+
       const first = await sys.prepare();
       expect((await waitForJob(sys.jobs, first.jobId!)).status).toBe('completed');
       expect(docker.execsFor('pre')).toHaveLength(1);
 
-      await waitFor(() => docker.execsFor('post').length === 1, 'the expiry to run postHooks');
+      await started; // the timer fired and the expiry is running the postHook
+      expect(docker.execsFor('post')).toHaveLength(1);
+      const during = (await sys.deployments.getContracts()).items.find((i) => i.ref === 'backup@1');
+      expect(during?.activity?.openSince).toBeTruthy(); // still open until the hooks finish
+      release();
 
-      const rollup = (await sys.deployments.getContracts()).items.find(i => i.ref === 'backup@1');
+      // Wait for the expiry to FINISH: `lastFinalizeAt` is written by the same
+      // state update that clears `openSince`, so once it shows, the close is
+      // complete and `openSince` is a settled reading.
+      const rollup = await waitForRollup(sys, (r) => r?.activity?.lastFinalizeAt !== undefined, 'the expiry to finish');
+      expect(rollup?.activity?.lastFinalizeWasExpiry).toBe(true);
       expect(rollup?.activity?.openSince).toBeUndefined();
+      expect(docker.execsFor('post')).toHaveLength(1);
     });
 
     test('the next prepare releases a stranded one first', async () => {
@@ -483,7 +545,7 @@ describe('capability contract broker: backup@1', () => {
       expect(docker.execsFor('post')).toHaveLength(0); // the provider then died
 
       process.env.HOLA_BACKUP_PREPARE_TIMEOUT_MS = '1';
-      await new Promise(r => setTimeout(r, 5));
+      await new Promise((r) => setTimeout(r, 5));
 
       const second = await sys.prepare();
       // The stranded dump is cleaned up BEFORE the new run's own pre-hooks.
@@ -561,9 +623,13 @@ describe('capability contract broker: backup@1', () => {
       expect(expiries).toHaveLength(1);
 
       let postStarted!: () => void;
-      const started = new Promise<void>(r => { postStarted = r; });
+      const started = new Promise<void>((r) => {
+        postStarted = r;
+      });
       let release!: () => void;
-      const gate = new Promise<void>(r => { release = r; });
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
       docker.onExec = async (e) => {
         if (e.command.includes('rm')) {
           postStarted();
@@ -589,7 +655,7 @@ describe('capability contract broker: backup@1', () => {
       await install(sys, 'uptime-kuma');
 
       expect(await sys.prepare()).toEqual({ apps: [], participations: [] });
-      await new Promise(r => setTimeout(r, 5));
+      await new Promise((r) => setTimeout(r, 5));
       await sys.prepare();
       expect(docker.execs).toHaveLength(0);
     });
@@ -605,26 +671,26 @@ describe('capability contract broker: backup@1', () => {
       // contract and be refused `PROVIDER_EXISTS`.
       const backrest = await install(sys, 'backrest', ['backup@1']);
 
-      const before = (await sys.deployments.getContracts()).items.find(i => i.ref === 'backup@1');
+      const before = (await sys.deployments.getContracts()).items.find((i) => i.ref === 'backup@1');
       expect(before?.providers).toHaveLength(1);
       expect(before?.activity?.lastPrepareAt).toBeUndefined();
 
       const prepared = await sys.deployments.prepareContractBackup(backrest);
       expect((await waitForJob(sys.jobs, prepared.jobId!)).status).toBe('completed');
 
-      const during = (await sys.deployments.getContracts()).items.find(i => i.ref === 'backup@1');
+      const during = (await sys.deployments.getContracts()).items.find((i) => i.ref === 'backup@1');
       expect(during?.activity?.lastPrepareAt).toBeTruthy();
       expect(during?.activity?.openSince).toBeTruthy();
 
       await sys.deployments.finalizeContractBackup(backrest);
-      const after = (await sys.deployments.getContracts()).items.find(i => i.ref === 'backup@1');
+      const after = (await sys.deployments.getContracts()).items.find((i) => i.ref === 'backup@1');
       expect(after?.activity?.openSince).toBeUndefined();
       expect(after?.activity?.lastFinalizeAt).toBeTruthy();
       expect(after?.activity?.lastFinalizeWasExpiry).toBe(false);
 
       // A contract with no provider carries no activity — "never announced" would
       // be trivially true there and would read as a problem.
-      const auth = (await sys.deployments.getContracts()).items.find(i => i.ref === 'auth@1');
+      const auth = (await sys.deployments.getContracts()).items.find((i) => i.ref === 'auth@1');
       expect(auth?.activity).toBeUndefined();
     });
   });
