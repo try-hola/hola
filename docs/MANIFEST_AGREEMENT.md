@@ -75,6 +75,17 @@ only when it is a valid value of its own key (enum option, pattern, length, requ
 is not a secret, and drops it with a warning otherwise, so an upgrade can never assign a value
 finalize would refuse. `validateParamSpec` reports the same conditions for authoring tools.
 
+## `defaultEnv[].generate.kind` (hola#707)
+
+The server keeps a `generate` recipe only when its `kind` is in `GENERATE_KINDS`
+(`packages/shared/src/param-validate.ts`); an unknown kind drops the recipe, so the secret must
+then be typed in. The kinds are `hex`, `base64` (urlsafe base64 without padding, unchanged so the
+secrets existing bundles mint keep their alphabet), `base64-standard` (standard base64 with `=`
+padding, for a Laravel `APP_KEY=base64:…`) and `fernet`. `generate` is not yet in
+`MANIFEST_FIELD_CONTRACT`. The apps schema's `paramGenerate.kind` enum must list
+`base64-standard` before a bundle can use it, and such a bundle needs a `minHolaVersion` at or
+above the release that ships the kind: an older server drops the recipe.
+
 ## Where it runs
 
 | Where | Against | Fails on mismatch |

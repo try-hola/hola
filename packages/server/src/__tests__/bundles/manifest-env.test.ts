@@ -163,6 +163,16 @@ describe('coerceManifestEnvVar', () => {
     expect(bad.generate).toBeUndefined();
   });
 
+  test('carries the base64-standard recipe a Laravel APP_KEY needs (#707)', () => {
+    const { logger } = makeSpyLogger();
+    const row = coerceManifestEnvVar(
+      { key: 'APP_KEY', value: '', isSecret: true, generate: { kind: 'base64-standard', length: 32 } },
+      logger,
+      ctx,
+    );
+    expect(row.generate).toEqual({ kind: 'base64-standard', length: 32 });
+  });
+
   test('logs a spec-lint warning (never throws) for an internally inconsistent spec', () => {
     const { logger, warnings } = makeSpyLogger();
     const row = coerceManifestEnvVar(

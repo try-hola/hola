@@ -1817,7 +1817,13 @@ export type ParamType = 'string' | 'integer' | 'port' | 'boolean' | 'enum' | 'ur
  * is true (`validateParamSpec` flags it otherwise).
  */
 export type ParamGenerate = {
-  kind: 'hex' | 'base64' | 'fernet';
+  /**
+   * `hex`: lowercase hex. `base64`: urlsafe base64 WITHOUT padding (base64url).
+   * `base64-standard`: standard base64 (`+`, `/`) WITH `=` padding, e.g. the part
+   * after `base64:` in a Laravel `APP_KEY` (#707). `fernet`: a Fernet key
+   * (urlsafe, padded, always 32 bytes).
+   */
+  kind: 'hex' | 'base64' | 'base64-standard' | 'fernet';
   /** Byte length fed to the generator (not output string length). Default 32. */
   length?: number;
 };
