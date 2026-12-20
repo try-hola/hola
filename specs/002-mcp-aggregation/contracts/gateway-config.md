@@ -224,6 +224,7 @@ Never generated (each is a defect if it appears):
   policies:
     backendAuth: { key: { file: /run/secrets/hola-mcp/${TARGET_ID}.token } }   # only when auth.mode = bearer
     requestHeaderModifier:
+      set: { host: "${TARGET_IP}:${PORT}" }   # amendment 2026-12-20 (slice 06): the target's own authority, never the client's
       remove: ${TARGET_STRIP_HEADERS}  # STRIP_HEADERS, plus `authorization` ONLY when there is no backendAuth
 ```
 
@@ -458,3 +459,14 @@ instead of drifting silently.
 2. **Upstream status and body.** Confirmed against the real gateway: an upstream's 401 status and
    body, and a redirect's status, reach the client; only headers are stripped. Tracked as a failing
    `test.failing` row in the joint suite (T307) until the gateway can replace a failed response.
+
+## Amendment from slice 06 (2026-12-20): the Host an upstream sees
+
+Owner decision on Pending 11, option (a). The pinned gateway passes the **client's** `Host` to a target
+addressed by IP (research GW-HOST-1), so a client-controlled value reached every upstream's Host check.
+Every rendered target now carries `requestHeaderModifier.set: { host: "<ip>:<port>" }` — the target's own
+authority, what any direct HTTP client sends it (GW-HOST-3: the field validates and is applied). The
+`remove` list is unchanged. The route-level modifier sets no Host. The renderer's address grammar admits
+only an IPv4 literal, so the value is derived from already-validated fields, never from manifest data.
+Covered by `render.test.ts` (goldens regenerated) and `mcp-gateway.it.ts` (the upstream records the Host
+it receives for a request sent with a foreign Host).

@@ -110,7 +110,7 @@ http
       const label = `${req.method} ${msg?.method ?? '-'}`;
       stats.byMethod[label] = (stats.byMethod[label] ?? 0) + 1;
       const headerNames = Object.keys(req.headers).sort();
-      stats.seenHeaders.push({ method: label, names: headerNames, authorization: req.headers.authorization ? 'present' : 'absent' });
+      stats.seenHeaders.push({ method: label, names: headerNames, authorization: req.headers.authorization ? 'present' : 'absent', host: req.headers.host ?? '' });
       process.stdout.write(`${JSON.stringify({ upstream: NAME, label })}\n`);
       if (url.pathname !== MCP_PATH) return reply(res, 404, { error: 'not-found' });
       if (mode === 'fail') return reply(res, 503, { error: 'fixture-failing' });

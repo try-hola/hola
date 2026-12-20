@@ -279,7 +279,11 @@ function renderTarget(target: McpRenderTarget, grantingProfiles: string[], condi
   }
   // `authorization` is stripped on a target ONLY when nothing sets it: backendAuth is applied before this
   // modifier, so removing it beside a bearer credential would delete the gateway's own (HDR-TARGET-AUTHZ).
-  lines.push('          requestHeaderModifier:', `            remove: ${yamlList(strip)}`);
+  //
+  // Slice 06 (owner decision, Pending 11 (a)): the gateway passes the CLIENT's Host to an IP-addressed target
+  // (GW-HOST-1), so a client-controlled value would reach the upstream's Host check. Each target gets its own
+  // `<ip>:<port>` — what any direct HTTP client sends it — and the client's Host never reaches it.
+  lines.push('          requestHeaderModifier:', `            set: { host: "${target.ip}:${target.port}" }`, `            remove: ${yamlList(strip)}`);
   return lines;
 }
 

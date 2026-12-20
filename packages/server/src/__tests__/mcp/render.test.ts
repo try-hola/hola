@@ -147,6 +147,29 @@ describe('structure', () => {
     expect(none.policies.requestHeaderModifier.remove).toEqual([...MCP_ROUTE_STRIP_HEADERS]);
   });
 
+  test('slice 06 (Pending 11 (a)): every target sets Host to its own <ip>:<port>; the strip lists are unchanged', () => {
+    const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as { name: string; mcp: { host: string }; policies: any }[];
+    expect(targets).toHaveLength(2);
+    for (const t of targets) {
+      const authority = new URL(t.mcp.host).host;
+      expect(t.policies.requestHeaderModifier.set).toEqual({ host: authority });
+    }
+    expect(targets.find((t) => t.name === T2)!.policies.requestHeaderModifier.set).toEqual({ host: '10.9.0.3:8080' });
+    expect(targets.find((t) => t.name === T1)!.policies.requestHeaderModifier.set).toEqual({ host: '10.8.0.2:3000' });
+    expect(targets.find((t) => t.name === T2)!.policies.requestHeaderModifier.remove).toEqual([...MCP_STRIP_HEADERS]);
+    expect(targets.find((t) => t.name === T1)!.policies.requestHeaderModifier.remove).toEqual([...MCP_ROUTE_STRIP_HEADERS]);
+  });
+
+  test('the client Host is never forwarded: the route does not set it and no target omits the override', () => {
+    const d = doc(renderGatewayConfig(input()));
+    expect(mcpRoute(d).policies.requestHeaderModifier.set).toBeUndefined();
+    for (const t of mcpRoute(d).backends![0]!.mcp.targets as { policies: any }[]) expect(t.policies.requestHeaderModifier.set?.host).toBeString();
+  });
+
+  test('a hostname-shaped target is refused before it can reach the Host value (grammar unchanged)', () => {
+    expect(() => renderGatewayConfig(input({ targets: [{ targetId: T1, ip: 'localhost', port: 3000, path: '/mcp', auth: 'none', deploymentId: 'd', endpointId: 'e' }], profiles: [] }))).toThrow();
+  });
+
   test('every target carries a request header modifier (UPAUTH-2a)', () => {
     const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as { policies: any }[];
     for (const t of targets) expect(t.policies.requestHeaderModifier.remove.length).toBeGreaterThan(20);

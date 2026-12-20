@@ -219,7 +219,7 @@ interface Stats {
   requests: number;
   byMethod: Record<string, number>;
   toolCalls: Record<string, number>;
-  seenHeaders: Array<{ method: string; names: string[]; authorization: string }>;
+  seenHeaders: Array<{ method: string; names: string[]; authorization: string; host?: string }>;
 }
 
 async function stats(container: string, network: string): Promise<Stats> {
@@ -478,6 +478,20 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     for (const h of seen) {
       for (const stripped of ['authorization', 'cookie', 'proxy-authorization', 'x-api-key']) expect(h.names).not.toContain(stripped);
       expect(h.authorization).toBe('absent');
+    }
+  });
+
+  test('slice 06 (Pending 11 (a)): the Host an upstream sees is the target\'s own <ip>:<port>, whatever Host the client sent', async () => {
+    await resetStats();
+    const r = await rpc('key-alpha', 'tools/call', { name: `${T1}_echo`, arguments: { text: 'hi' } }, { headers: { host: 'client-controlled.example.test:4443' } });
+    expect(r.status).toBe(200);
+    const seen = (await stats(UP1, APP1)).seenHeaders.filter((h) => h.method === 'POST tools/call');
+    expect(seen.length).toBeGreaterThan(0);
+    const ip1 = await ipOf(UP1, APP1);
+    expect(ip1).not.toBe('');
+    for (const h of seen) {
+      expect(h.host).toBe(`${ip1}:8080`);
+      expect(h.host).not.toContain('client-controlled');
     }
   });
 
