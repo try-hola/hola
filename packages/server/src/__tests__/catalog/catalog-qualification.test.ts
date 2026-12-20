@@ -10,7 +10,13 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
-import { coerceCatalogQualification, displayedQualification, holaMajorMinor, type CatalogQualification } from '@hola/shared';
+import {
+  coerceCatalogQualification,
+  displayedQualification,
+  holaMajorMinor,
+  qualificationWasNote,
+  type CatalogQualification,
+} from '@hola/shared';
 import { catalogConfig } from '../../config/catalog';
 import { RealCatalogService } from '../../services/core/catalog';
 import { MockCatalogSourceService } from '../../services/core/catalog-sources';
@@ -44,16 +50,24 @@ describe('coerceCatalogQualification', () => {
       level: 'community',
       criteriaVersion: 1,
       limitations: [
-        { summary: 'Stats graphs are blank', severity: 'degraded', issues: ['https://github.com/try-hola/apps/issues/161', 'http://evil.test/x', 'javascript:alert(1)', 42] },
+        {
+          summary: 'Stats graphs are blank',
+          severity: 'degraded',
+          issues: ['https://github.com/try-hola/apps/issues/161', 'http://evil.test/x', 'javascript:alert(1)', 42],
+        },
         { summary: 'Odd severity', severity: 'catastrophic', issues: [] },
         { summary: '   ', severity: 'blocking', issues: [] },
         { summary: 'x'.repeat(900), severity: 'informational' },
         ...Array.from({ length: 30 }, (_, i) => ({ summary: `n${i}`, severity: 'informational', issues: [] })),
       ],
     });
-    expect(q?.limitations[0]).toEqual({ summary: 'Stats graphs are blank', severity: 'degraded', issues: ['https://github.com/try-hola/apps/issues/161'] });
+    expect(q?.limitations[0]).toEqual({
+      summary: 'Stats graphs are blank',
+      severity: 'degraded',
+      issues: ['https://github.com/try-hola/apps/issues/161'],
+    });
     expect(q?.limitations[1].severity).toBe('informational');
-    expect(q?.limitations.some(l => l.summary.trim() === '')).toBe(false);
+    expect(q?.limitations.some((l) => l.summary.trim() === '')).toBe(false);
     expect(q?.limitations[2].summary).toHaveLength(500);
     expect(q?.limitations).toHaveLength(20);
   });
@@ -125,10 +139,42 @@ describe('displayedQualification (lowering only)', () => {
   });
 
   test('never raises: Community and Experimental pass through untouched', () => {
-    const community: CatalogQualification = { ...VERIFIED, level: 'community', declaredLevel: 'verified', invalidated: 'Verified at 2.1.3; bundle 2.1.4 has not been qualified' };
+    const community: CatalogQualification = {
+      ...VERIFIED,
+      level: 'community',
+      declaredLevel: 'verified',
+      invalidated: 'Verified at 2.1.3; bundle 2.1.4 has not been qualified',
+    };
     expect(displayedQualification(community, '0.12.0')).toEqual(community);
-    const experimental: CatalogQualification = { level: 'experimental', criteriaVersion: 1, limitations: [{ summary: 'boot race', severity: 'blocking', issues: [] }] };
+    const experimental: CatalogQualification = {
+      level: 'experimental',
+      criteriaVersion: 1,
+      limitations: [{ summary: 'boot race', severity: 'blocking', issues: [] }],
+    };
     expect(displayedQualification(experimental, '0.12.0')).toEqual(experimental);
+  });
+});
+
+describe('qualificationWasNote (#686)', () => {
+  const q = (
+    level: CatalogQualification['level'],
+    declaredLevel?: CatalogQualification['level'],
+  ): CatalogQualification => ({
+    level,
+    criteriaVersion: 1,
+    limitations: [],
+    ...(declaredLevel ? { declaredLevel } : {}),
+  });
+  test('a lowered Verified record is "previously verified", never a "Verified"', () => {
+    expect(qualificationWasNote(q('community', 'verified'))).toBe('previously verified');
+    expect(qualificationWasNote(q('experimental', 'verified'))).toBe('previously verified');
+  });
+  test('another lowered level names what was declared', () => {
+    expect(qualificationWasNote(q('experimental', 'community'))).toBe('declared community');
+  });
+  test('nothing when the level was not lowered', () => {
+    expect(qualificationWasNote(q('verified'))).toBeUndefined();
+    expect(qualificationWasNote(q('community', 'community'))).toBeUndefined();
   });
 });
 
@@ -139,17 +185,46 @@ describe('RealCatalogService: qualification on the official source only', () => 
   const INDEXES: Record<string, unknown> = {
     'https://hola.test/catalog.json': {
       apps: [
-        { id: 'immich', name: 'Immich', versions: [{ version: '2.1.4', refs: { oci: 'ghcr.io/try-hola/immich:2.1.4' } }], qualification: VERIFIED },
-        { id: 'postiz', name: 'Postiz', versions: [{ version: '2.2.2', refs: { oci: 'ghcr.io/try-hola/postiz:2.2.2' } }],
-          qualification: { level: 'experimental', criteriaVersion: 1, limitations: [{ summary: 'Backend dies on host boot', severity: 'blocking', issues: ['https://github.com/try-hola/apps/issues/134'] }] } },
+        {
+          id: 'immich',
+          name: 'Immich',
+          versions: [{ version: '2.1.4', refs: { oci: 'ghcr.io/try-hola/immich:2.1.4' } }],
+          qualification: VERIFIED,
+        },
+        {
+          id: 'postiz',
+          name: 'Postiz',
+          versions: [{ version: '2.2.2', refs: { oci: 'ghcr.io/try-hola/postiz:2.2.2' } }],
+          qualification: {
+            level: 'experimental',
+            criteriaVersion: 1,
+            limitations: [
+              {
+                summary: 'Backend dies on host boot',
+                severity: 'blocking',
+                issues: ['https://github.com/try-hola/apps/issues/134'],
+              },
+            ],
+          },
+        },
         { id: 'plain', name: 'Plain', versions: [{ version: '1.0.0', refs: { oci: 'ghcr.io/try-hola/plain:1.0.0' } }] },
-        { id: 'junk', name: 'Junk', versions: [{ version: '1.0.0', refs: { oci: 'ghcr.io/try-hola/junk:1.0.0' } }], qualification: { level: 'legendary' } },
+        {
+          id: 'junk',
+          name: 'Junk',
+          versions: [{ version: '1.0.0', refs: { oci: 'ghcr.io/try-hola/junk:1.0.0' } }],
+          qualification: { level: 'legendary' },
+        },
       ],
     },
     'https://acme.test/catalog.json': {
       apps: [
         // A custom source claiming Verified for itself: ignored.
-        { id: 'cms', name: 'Acme CMS', versions: [{ version: '1.0.0', refs: { oci: 'ghcr.io/acme/cms:1.0.0' } }], qualification: VERIFIED },
+        {
+          id: 'cms',
+          name: 'Acme CMS',
+          versions: [{ version: '1.0.0', refs: { oci: 'ghcr.io/acme/cms:1.0.0' } }],
+          qualification: VERIFIED,
+        },
       ],
     },
   };
@@ -176,16 +251,23 @@ describe('RealCatalogService: qualification on the official source only', () => 
     await sources.add({ id: 'acme', name: 'Acme', url: 'https://acme.test/catalog.json' });
     const svc = new RealCatalogService(undefined, sources, undefined);
     Object.assign(svc, {
-      pullValidateBuild: async (a: { version: string }) => ({ version: a.version, defaultEnv: [], defaults: { ports: [], volumes: [] } }),
+      pullValidateBuild: async (a: { version: string }) => ({
+        version: a.version,
+        defaultEnv: [],
+        defaults: { ports: [], volumes: [] },
+      }),
     });
     return svc;
   }
 
   test('the listing carries the official qualification, lowered for this host, and nothing for a custom source', async () => {
     const { items } = await (await service()).listApps({ page: 1, limit: 50 });
-    const by = new Map(items.map(a => [`${a.source}/${a.id}`, a]));
+    const by = new Map(items.map((a) => [`${a.source}/${a.id}`, a]));
     expect(by.get('hola/immich')?.qualification).toEqual(VERIFIED);
-    expect(by.get('hola/postiz')?.qualification).toMatchObject({ level: 'experimental', limitations: [{ severity: 'blocking' }] });
+    expect(by.get('hola/postiz')?.qualification).toMatchObject({
+      level: 'experimental',
+      limitations: [{ severity: 'blocking' }],
+    });
     expect(by.get('hola/plain')).not.toHaveProperty('qualification');
     expect(by.get('hola/junk')).not.toHaveProperty('qualification');
     expect(by.get('acme/cms')).toBeDefined();
@@ -195,7 +277,7 @@ describe('RealCatalogService: qualification on the official source only', () => 
   test('a host offered an older bundle than the one verified (a platform floor) sees Community', async () => {
     INDEXES['https://hola.test/catalog.json'] = structuredClone(INDEXES['https://hola.test/catalog.json']);
     const index = INDEXES['https://hola.test/catalog.json'] as { apps: Array<{ id: string; versions: unknown[] }> };
-    const immich = index.apps.find(a => a.id === 'immich');
+    const immich = index.apps.find((a) => a.id === 'immich');
     if (!immich) throw new Error('fixture');
     const original = immich.versions;
     immich.versions = [

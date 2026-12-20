@@ -25,7 +25,8 @@ export const QUALIFICATION_TONE: Record<QualificationLevel | 'none', string> = {
 /** One sentence on what the level means, for the badge's title and panel. */
 export const QUALIFICATION_MEANING: Record<QualificationLevel | 'none', string> = {
   verified: 'Installed, used, upgraded, backed up and restored on a real Hola host at this bundle version.',
-  community: 'Packaged to the catalog standards and checked automatically, but not yet proved end to end on a Hola host.',
+  community:
+    'Packaged to the catalog standards and checked automatically, but not yet proved end to end on a Hola host.',
   experimental: 'Known to break in a way you are likely to hit. Read the limitations before installing.',
   none: 'This app has no qualification record yet.',
 };
@@ -65,8 +66,5 @@ export function qualificationPill(q: CatalogQualification | undefined): string {
   return QUALIFICATION_LABEL[q.level];
 }
 
-/** The lowered-level note, worded so it never reads as a current "Verified". */
-export function qualificationWasNote(q: CatalogQualification): string | undefined {
-  if (!q.declaredLevel || q.declaredLevel === q.level) return undefined;
-  return q.declaredLevel === 'verified' ? 'previously verified' : `declared ${q.declaredLevel}`;
-}
+/** The lowered-level note, shared with the CLI so both say the same thing (#686). */
+export { qualificationWasNote } from '@hola/shared';
