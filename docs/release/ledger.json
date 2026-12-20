@@ -493,20 +493,42 @@
           "result": "blocked",
           "date": "2026-12-15",
           "summary": "NOT RUN: signed supply chain: no signed release exists (hola#652, hola#695), so signature and provenance verification against produced artifacts cannot run. This environment has no Proxmox, VM or tailnet; Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy."
+        },
+        {
+          "ref": "df85383",
+          "command": "bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json (try-hola/apps origin/main 8889119)",
+          "environment": "devcontainer (Linux, no Docker daemon, no cosign, Sigstore TUF hosts blocked by the session proxy), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-20",
+          "links": [
+            "docs/release/artifact-trust.json"
+          ],
+          "summary": "hola#652 step 1 (apps signing + backfill) observed: anonymous read-only GHCR check finds 36/36 references pullable and 32/36 carrying a cosign signature artifact (34 catalog refs + server/web :latest). Unsigned: ghcr.io/try-hola/remo 0.11.0-beta.1 and 0.11.0-beta.2, and server:latest / web:latest (:latest moves only on a stable release, so it still names a pre-signing digest). Presence of a signature artifact only; cosign verify against the official identity is NOT RUN here (no cosign, Sigstore TUF hosts blocked). Not a pass: 4 refs remain unsigned."
+        },
+        {
+          "ref": "df85383",
+          "command": "verifyChecksumsBundle (packages/cli/src/lib/release-verify.ts, embedded trusted root, offline) over SHA256SUMS + SHA256SUMS.sigstore.json of cli-v0.11.0-rc.19; sha256sum -c --ignore-missing SHA256SUMS",
+          "environment": "devcontainer (Linux, no Docker daemon, no cosign, Sigstore TUF hosts blocked by the session proxy), Bun 1.3.14; release assets read with gh api (read-only)",
+          "result": "pass",
+          "date": "2026-12-20",
+          "links": [
+            "docs/release/ARTIFACT_TRUST.md"
+          ],
+          "summary": "hola#652 step 3 partly observed: cli-v0.11.0-rc.19 (pre-release, published 2026-12-20) ships SHA256SUMS, SHA256SUMS.sigstore.json, two SPDX SBOMs, the Compose archive and four CLI binaries. The CLI's own in-process verifier reports SHA256SUMS verified, signed by https://github.com/try-hola/hola/.github/workflows/cli-release.yml@refs/tags/cli-v0.11.0-rc.19; hola-compose-0.11.0-rc.19.tar.gz and hola-linux-x64 match their SHA256SUMS lines. The release notes name the server and web image digests; an anonymous probe finds a cosign signature artifact for both. NOT RUN: cosign verify of the two image digests (no cosign here) and gh attestation verify (fails: tuf-repo.github.com and tuf-repo-cdn.sigstore.dev blocked by the session proxy)."
         }
       ],
       "blockers": [
         {
-          "what": "No artifact has been keyless-signed yet: the first signed cli-v* release and real verification of its SHA256SUMS, image digests and attestations (cosign verify-blob / cosign verify / gh attestation verify) against the produced artifacts are owed.",
+          "what": "No artifact has been keyless-signed yet: the first signed cli-v* release and real verification of its SHA256SUMS, image digests and attestations (cosign verify-blob / cosign verify / gh attestation verify) against the produced artifacts are owed. Closed 2026-12-20: cli-v0.11.0-rc.19 is keyless-signed and its SHA256SUMS verifies; the image and attestation verification still owed is the blocker below.",
           "removableBy": "Owner cuts the first release containing spec 013 and runs the commands in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" (hola#652).",
           "since": "2026-12-15",
-          "open": true
+          "open": false
         },
         {
-          "what": "Official catalog bundles are unsigned until the apps hardening PR merges and the signing backfill (workflow_dispatch on main, empty package) runs; artifacts check reads 0/26 signed.",
+          "what": "Official catalog bundles are unsigned until the apps hardening PR merges and the signing backfill (workflow_dispatch on main, empty package) runs; artifacts check reads 0/26 signed. Closed 2026-12-20: the backfill is observed, artifacts check reads 32/36 signed; the remainder is the blocker below.",
           "removableBy": "Owner merges the try-hola/apps PR, runs the backfill, re-runs artifacts check and commits docs/release/artifact-trust.json (hola#652).",
           "since": "2026-12-15",
-          "open": true
+          "open": false
         },
         {
           "what": "Reduced server image not built for real: docker build (amd64+arm64), HEALTHCHECK, final size, the Trivy scan result on the built images and a bin/vm-qualify pass need a Docker daemon and the Proxmox lane.",
@@ -521,9 +543,21 @@
           "open": true
         },
         {
-          "what": "No real-host evidence: signed supply chain: no signed release exists (hola#652, hola#695), so signature and provenance verification against produced artifacts cannot run.",
+          "what": "No real-host evidence: signed supply chain: no signed release exists (hola#652, hola#695), so signature and provenance verification against produced artifacts cannot run. Closed 2026-12-20: a signed release now exists (cli-v0.11.0-rc.19); what is still unverified is tracked by the blockers below.",
           "removableBy": "The owner publishes the first signed release and the apps signing backfill (hola#652).",
           "since": "2026-12-15",
+          "open": false
+        },
+        {
+          "what": "Real verification of the signed images and attestations is owed: cosign verify of the cli-v0.11.0-rc.19 server and web image digests against the cli-release identity, and gh attestation verify of the release assets and images. Not runnable here (no cosign; Sigstore TUF hosts blocked).",
+          "removableBy": "Owner runs the image and attestation commands in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" against cli-v0.11.0-rc.19 or later and records the result (hola#652).",
+          "since": "2026-12-20",
+          "open": true
+        },
+        {
+          "what": "4/36 references read unsigned on 2026-12-20: ghcr.io/try-hola/remo 0.11.0-beta.1 and 0.11.0-beta.2, and server:latest / web:latest. With HOLA_SIGNATURE_POLICY unset, a server that includes the official-catalog required default refuses those two remo versions from the official source.",
+          "removableBy": "Owner signs or withdraws the two remo pre-releases, and the first stable signed release moves :latest; then re-run artifacts check (hola#652).",
+          "since": "2026-12-20",
           "open": true
         }
       ],
@@ -2530,6 +2564,17 @@
             "docs/release/governance.json"
           ],
           "summary": "actions-pinned present for try-hola/hola main and absent for try-hola/apps main (fixed by the apps PR, not yet merged); default-token-read-only unverifiable for both (HTTP 403, needs admin)."
+        },
+        {
+          "ref": "df85383",
+          "command": "bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json (try-hola/apps origin/main 8889119)",
+          "environment": "devcontainer (Linux, no Docker daemon, no cosign, Sigstore TUF hosts blocked by the session proxy), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-20",
+          "links": [
+            "docs/release/artifact-trust.json"
+          ],
+          "summary": "Signed bundles: 32 of the 34 catalog bundle references on try-hola/apps main carry a cosign signature artifact (hola#652 step 1 observed); remo 0.11.0-beta.1 and 0.11.0-beta.2 do not. Signature presence only; cosign verify against the build-and-publish identity NOT RUN here."
         }
       ],
       "blockers": [
@@ -3864,12 +3909,24 @@
             "docs/release/ARTIFACT_TRUST.md"
           ],
           "summary": "Not verified. NOT RUN: signature and provenance verification against produced artifacts. No signed release exists; a read-only anonymous probe finds the catalog bundles pullable but unsigned (docs/release/artifact-trust.json)."
+        },
+        {
+          "ref": "df85383",
+          "command": "see ledger tasks 05 and 29",
+          "environment": "devcontainer (Linux, no Docker daemon, no cosign, Sigstore TUF hosts blocked by the session proxy), Bun 1.3.14",
+          "result": "blocked",
+          "date": "2026-12-20",
+          "links": [
+            "docs/release/artifact-trust.json",
+            "docs/release/ARTIFACT_TRUST.md"
+          ],
+          "summary": "Not verified. Observed on 2026-12-20: hola#652 step 1 (apps signing + backfill), 32/36 references carry a signature; step 3, cli-v0.11.0-rc.19 SHA256SUMS verifies against the cli-release identity. Still NOT RUN: cosign verify of images and bundles, gh attestation verify, and server verification against the signed catalog on a host."
         }
       ],
       "blockers": [
         {
-          "what": "First signed release, apps signing backfill and verification against produced artifacts (hola#652, hola#527).",
-          "removableBy": "Owner publishes the first signed release and runs the apps backfill.",
+          "what": "First signed release (observed: cli-v0.11.0-rc.19), apps signing backfill (observed: 32/36 signed) and verification against produced artifacts: images, bundles and attestations still unverified (hola#652, hola#527).",
+          "removableBy": "Owner runs the image, bundle and attestation verification in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" against a signed release and installs on a qualification VM against the signed catalog (hola#652).",
           "since": "2026-12-15",
           "open": true
         }

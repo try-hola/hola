@@ -245,19 +245,51 @@ records it (`official`, `operator` or `none`):
 | Hola's own catalog (`hola`, refs under `ghcr.io/try-hola/`) | **Built in** (`official`): a stable version must be signed by `https://github.com/try-hola/apps/.github/workflows/build-and-publish.yml@refs/heads/main`; a pre-release version may also come from a same-repo pull request (an anchored pattern, never accepted for a stable version). Issuer `https://token.actions.githubusercontent.com`. Operator settings cannot replace or weaken it. |
 | A custom catalog source, or `hola install <ociRef>` | Only what you configure with `HOLA_SIGNATURE_TRUST_*` (`operator`). Without it: **no** trust root (`none`), so the verdict is `unverifiable`. |
 
-`HOLA_SIGNATURE_POLICY` decides what the host does with the verdict:
+`HOLA_SIGNATURE_POLICY` decides what the host does with the verdict. Each value means:
 
 | Value | What happens | Blocks an install? |
 | --- | --- | --- |
 | `none` | No verification is attempted and nothing is claimed. | No |
-| `optional` *(default)* | Verification is attempted; the verdict is logged, with a **warning** whenever a bundle is not verified. | No |
+| `optional` | Verification is attempted; the verdict is logged, with a **warning** whenever a bundle is not verified. | No |
 | `required` | Only a `verified` verdict may install. `unsigned` and `unverifiable` both fail the pull — on a warm cache as well as a fresh one. | Yes |
 
-Be clear-eyed about `optional`: over a corpus that carries no signatures it
-**gates exactly like `none`**. The only difference is that you are told. It is
-the default because it is the setting that starts enforcing the day the catalog
-starts signing, and because the warning is the honest report of the current
-state.
+**The policy is resolved per source.** Left unset (the default, and what a new
+install writes), it is `required` for Hola's own catalog and `optional` for
+everything else. Set it, and the value you set applies to **every** source:
+
+| `HOLA_SIGNATURE_POLICY` | Hola's own catalog (`hola`, refs under `ghcr.io/try-hola/`) | Custom source or `hola install <ociRef>` |
+| --- | --- | --- |
+| unset or blank *(default)* | `required` | `optional` |
+| `none` / `optional` / `required` | that value | that value |
+| anything else (a typo) | `required` | `required` |
+
+The official default is `required` because the official catalog is signed (the
+apps signing backfill is observed: `docs/release/artifact-trust.json`) and its
+trust root is built in, so the whole check works with no configuration. Custom
+sources stay `optional` because they have no trust root until you configure one.
+Be clear-eyed about `optional`: over bundles that carry no signature it **gates
+exactly like `none`**. The only difference is that you are told.
+
+Every verdict records the **effective** policy and whether it came from the
+default or from your setting (`policySource: default | operator`), and the
+dashboard, `hola show` and the Settings → Catalog Sources entry say which.
+
+**Overriding the official default.** A host that cannot reach Sigstore (keyless
+verification needs its TUF and Rekor services) reads every official bundle as
+`unverifiable`, and the default refuses them. To install anyway, set
+`HOLA_SIGNATURE_POLICY=optional` in the stack's `.env` and run
+`docker compose up -d server` in the install directory (a plain `docker restart`
+does not re-read `.env`). That is a host-wide choice: it applies to every
+source. The refusal message names this override.
+
+**Upgrading.** Before this default, the Compose stack did not pass
+`HOLA_SIGNATURE_POLICY` to the server at all, so every existing install ran as
+`optional`, whatever its `.env` said. An upgraded host therefore starts
+requiring a verified signature for official-catalog bundles with no change to
+its `.env`. An official version that carries no signature (on 2026-12-20:
+`remo` `0.11.0-beta.1` and `0.11.0-beta.2`) is refused from then on;
+already-installed apps keep running. To keep the old behaviour, set
+`HOLA_SIGNATURE_POLICY=optional`.
 
 A verdict is one of three things, because a boolean cannot say "nothing was
 checked" — and that conflation was the bug:
@@ -310,9 +342,9 @@ persisted, so it can never go stale into a false refusal.
 
 **What `required` costs you.** It needs a signed bundle, a trust root that covers the
 bundle's source, and cosign — which the server image now ships (v3.1.6, the version CI
-signs with, checksum-verified at build time). For Hola's own catalog the first two arrive
-with the catalog's first signed publish; for a custom source you also configure the trust
-root. Until then `required` stops new installs with an error naming the missing piece;
+signs with, checksum-verified at build time). For Hola's own catalog all three are in
+place, which is why it is the default there; for a custom source you also configure the
+trust root. Without them `required` stops new installs with an error naming the missing piece;
 already-installed apps keep running and stay manageable. That is the intended fail-closed
 behaviour, not a bug. The server does **not** refuse to start on it: the setting only
 affects bundle pulls, and taking the host down would also remove
@@ -322,7 +354,7 @@ in every install it blocks. Keyless verification needs to reach Sigstore (TUF an
 offline, the verdict is `unverifiable`.
 
 An unrecognised `HOLA_SIGNATURE_POLICY` value (a typo like `requird`) resolves
-to **`required`**, not to the default — it used to be cast blindly and behave as
+to **`required` for every source**, not to the default — it used to be cast blindly and behave as
 `optional`, so a typo silently downgraded the host. Refusing installs is
 recoverable; quietly not verifying is not.
 

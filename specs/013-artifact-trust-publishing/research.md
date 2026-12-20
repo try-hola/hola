@@ -163,7 +163,7 @@ The issuer is always `https://token.actions.githubusercontent.com`, exact.
 3. Cut the first hola release containing this change. It carries cosign, the official trust root and the verdict surface, and it is itself signed.
 4. From the first signed CLI on, every forward path verifies. The upgrade from `cli-v0.10.0` runs the old, unverifying self-update once. The documented safe path is to reinstall with `cli-install.sh`.
 
-A server shipped before step 2 shows official bundles as `unsigned`. That is honest, not a failure under the default `optional`.
+A server shipped before step 2 shows official bundles as `unsigned`. That is honest, not a failure under the default `optional`. *Clarified 2026-12-20:* step 2 is observed (32 of 36 references signed), and the official source's default is now `required` when `HOLA_SIGNATURE_POLICY` is unset, so an unsigned official version is refused unless the operator sets `optional`.
 
 ## R13 — Governance and evidence extensions (task 38 contribution)
 

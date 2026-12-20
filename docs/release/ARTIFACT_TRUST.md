@@ -5,11 +5,16 @@ produces or checks: release artifacts (CLI binaries, the Compose archive, the se
 web images) and official catalog app bundles. Settings that only a maintainer can see or
 change are listed at the end as a checklist; nothing here claims them.
 
-**Status at the time of writing:** the signing is designed, wired and tested against
-fixtures, but **no artifact has been signed yet**. The first signed hola release and the
-apps backfill (below) are what turn it on. Until then the checks in this page report
-`unsigned` honestly. `docs/release/artifact-trust.json` is the current anonymous,
-read-only observation of GHCR (`bun run --cwd packages/release artifacts check`).
+**Status observed on 2026-12-20:** signing is live. The apps backfill (release order step
+2) has run: an anonymous, read-only check of GHCR finds 32 of 36 references carrying a
+cosign signature. The four without one are `remo` `0.11.0-beta.1` and `0.11.0-beta.2`, and
+`server:latest` / `web:latest`, which move only on a stable release and still name a digest
+from before signing. The first signed hola release is the pre-release `cli-v0.11.0-rc.19`:
+its `SHA256SUMS` verifies against the `cli-release.yml@refs/tags/cli-v0.11.0-rc.19`
+identity with the CLI's own verifier, and both image digests in its release notes carry a
+signature. Not yet verified for real: `cosign verify` of the images and bundles and
+`gh attestation verify` (the record is ledger task 05). `docs/release/artifact-trust.json`
+is the current observation (`bun run --cwd packages/release artifacts check`).
 
 ## Mechanism
 
@@ -121,17 +126,25 @@ tag's release URL. Building from source happens only with `--from-source`, never
 a fallback.
 
 **Server** (`HOLA_SIGNATURE_POLICY`): `none` attempts nothing and records `unverifiable`
-("not attempted"); `optional` (default) verifies and reports, never blocks; `required`
-installs only `verified`. An unknown value is treated as `required`. The verdict
+("not attempted"); `optional` verifies and reports, never blocks; `required` installs only
+`verified`. **Unset** (the default), the policy is per source: `required` for the official
+catalog, `optional` for custom sources and install-by-ref. **Set**, the value applies to
+every source, so an operator whose host cannot reach Sigstore can set `optional`. An
+unknown value is treated as `required` for every source. The verdict
 (`verified` / `unsigned` / `unverifiable`) is recorded on the release at install time and
 shown on the deployment API, the dashboard and `hola show` / `hola deployments`, together
-with which trust root produced it and a "trust changed since recorded" flag. See
+with which trust root produced it, the effective policy and whether it was the default or
+the operator's setting (`policySource`), and a "trust changed since recorded" flag. A
+refusal (`SIGNATURE_VERIFICATION_FAILED`) names the policy, where it came from, and how to
+override it. See
 `docs/OPERATIONS.md#bundle-signature-verification`.
 
 ## Official versus custom catalogs
 
 - The **official** source (`hola`, refs under `ghcr.io/try-hola/`) carries the built-in
-  trust root above. Operator settings cannot weaken it.
+  trust root above. Operator settings cannot replace that root. With
+  `HOLA_SIGNATURE_POLICY` unset its bundles must verify (`required`); an explicit
+  `HOLA_SIGNATURE_POLICY` is the one way to lower that, and it lowers it for every source.
 - **Custom** sources and install-by-ref get **no built-in trust**. Only an
   operator-configured `HOLA_SIGNATURE_TRUST_*` applies (key, exact identity + issuer, or
   an anchored `HOLA_SIGNATURE_TRUST_IDENTITY_REGEXP` + issuer); without one the verdict is
@@ -167,8 +180,11 @@ self-update, update of the Compose archive) verifies. Going back to an unsigned 
    reports every ref signed and anonymously pullable.
 
 A server older than step 3 does not check official bundles; a step-3 server pointed at a
-catalog that skipped step 2 shows those bundles as `unsigned`, which is honest and does
-not block under the default `optional`.
+catalog that skipped step 2 shows those bundles as `unsigned`. From the release that makes
+`required` the official default (spec 013 clarification, 2026-12-20), such a bundle is
+refused unless the operator sets `HOLA_SIGNATURE_POLICY=optional`. Steps 1 and 2 are
+observed (32 of 36 references signed on 2026-12-20); the official versions still unsigned
+are listed in the status at the top of this page.
 
 **Testing publication**: RC and stable publication, immutability and catalog regeneration
 must be exercised in a **disposable namespace** (a fork with its own GHCR namespace), never

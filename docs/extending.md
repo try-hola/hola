@@ -56,7 +56,8 @@ need a stored credential (`hola registry-cred add`, then `--registry` and `--cre
 **Signatures.** Hola's own catalog has a built-in trust root. **A custom source has none**:
 its bundles are `unverifiable` until you configure `HOLA_SIGNATURE_TRUST_*`
 ([OPERATIONS.md → Bundle signature verification](OPERATIONS.md#bundle-signature-verification)).
-Under the default policy, `optional`, unverified bundles still install, with a warning.
+With `HOLA_SIGNATURE_POLICY` unset, a custom source's policy is `optional`: unverified
+bundles still install, with a warning. (Hola's own catalog is `required` by default.)
 
 ## Capability contracts: how apps integrate
 

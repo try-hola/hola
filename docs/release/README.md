@@ -244,7 +244,7 @@ bun run --cwd packages/release decision check      # fail when any generated out
 | Real Docker, browser and SSH | `bin/vm-qualify`, `bin/vm-web-check` | No: no Docker daemon socket, no VM | G02, task 13 (NOT RUN) |
 | Host restart | none yet (hola#716) | No | G08, task 09 (NOT RUN) |
 | Negative isolation, consent and authentication | none yet; real-host regression is hola#691 | No | G03, G04, tasks 01 to 04, 06 (NOT RUN) |
-| Signed supply chain | `bun run --cwd packages/release artifacts check` | Anonymous manifest lookups only; no signed release exists | G05, task 05 (NOT RUN) |
+| Signed supply chain | `bun run --cwd packages/release artifacts check`; the CLI's `SHA256SUMS` verifier | Anonymous signature lookups (32/36 signed, 2026-12-20) and offline `SHA256SUMS` verification of `cli-v0.11.0-rc.19`; `cosign verify` and `gh attestation verify` cannot reach Sigstore here | G05, task 05 (partly NOT RUN) |
 | Upgrade | `bin/vm-qualify` (update phase) | No | G08, task 07 (NOT RUN) |
 | Replacement-host recovery | the VM drill in `docs/DISASTER_RECOVERY.md` | No | G06, task 11 (NOT RUN, hola#646) |
 | Catalog evidence | `candidate verify`, apps qualification records | Registry level only | G07, tasks 26 to 28 (NOT RUN on hosts) |

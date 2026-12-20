@@ -29,7 +29,8 @@
 | `trustSource` | `TrustSource` | |
 | `trustFingerprint?` | `sha256:…` | `trustFingerprint(trust)` of the root used; absent for `none` |
 | `trustDescription` | string | `describeTrust`; no secret material |
-| `policy` | `'none' \| 'optional' \| 'required'` | policy in force when recorded |
+| `policy` | `'none' \| 'optional' \| 'required'` | the EFFECTIVE policy this bundle was judged under (per source since 2026-12-20) |
+| `policySource?` | `'default' \| 'operator'` | `default` when `HOLA_SIGNATURE_POLICY` is unset, `operator` when set; absent on records written before 2026-12-20 |
 | `fromCache` | boolean | true when reused from `.signature-verdict.json` |
 | `checkedAt` | ISO string | when evaluated (or when cached `verifiedAt`, if `fromCache`) |
 
