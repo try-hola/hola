@@ -5,7 +5,7 @@
  * Replaces file-based storage with database repository pattern.
  */
 
-import { type AppEnvVar } from '@hola/shared';
+import { type AppEnvVar, restoreWithheldEnvValues } from '@hola/shared';
 import { getLogger } from '../../lib/logger';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { DatabaseService } from './database';
@@ -140,8 +140,12 @@ export class RealDatabaseConfigService implements DatabaseConfigService {
         ...(updates.channels && {
           channels: { ...current.channels, ...updates.channels }
         }),
-        // System env requires special handling to maintain array structure
-        ...(updates.systemEnv && { systemEnv: updates.systemEnv }),
+        // System env requires special handling to maintain array structure.
+        // A FULL REPLACE, so a withheld secret sent back from a redacted form
+        // keeps its stored value, exactly as in `config.ts` (F03, #671).
+        ...(updates.systemEnv && {
+          systemEnv: restoreWithheldEnvValues(current.systemEnv ?? [], updates.systemEnv),
+        }),
       };
 
       // Validate settings before saving
