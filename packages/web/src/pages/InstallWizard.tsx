@@ -1,6 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { ChevronRight, ChevronDown, Check, Upload, X, Plus, AlertTriangle, Eye, EyeOff, RotateCw, FileText, Code, Download, Wand2, ShieldCheck } from 'lucide-react';
+import {
+  ChevronRight,
+  ChevronDown,
+  Check,
+  Upload,
+  X,
+  Plus,
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  RotateCw,
+  FileText,
+  Code,
+  Download,
+  Wand2,
+  ShieldCheck,
+} from 'lucide-react';
 import { AppIcon } from '../components/ui/AppIcon';
 import { ParamField } from '../components/ui/fields/ParamField';
 import { previewAppHost } from '../utils/app-host-preview';
@@ -23,7 +39,7 @@ import type {
   EnhancedPreflightResponse,
   PreflightDraftRequest,
 } from '@hola/shared';
-import { providerGrantsFor } from '@hola/shared/contracts';
+import { providerGrantsFor, unusedMcpParamSetting } from '@hola/shared/contracts';
 import { declaredElevatedGrants, slugifySubdomain, STABLE_CHANNEL } from '@hola/shared';
 import { validateParams, generateSecretValue, isEffectivelyRequired } from '@hola/shared/param-validate';
 import { useCreateDraft, useDraftApi } from '../hooks/useDraftApi';
@@ -74,9 +90,7 @@ const UNPATCHABLE_SOURCES = new Set(['hola', 'ref', '(ref)']);
 function asRefNotAllowed(code: string | null, details: unknown): RefNotAllowedDetails | null {
   if (code !== 'REF_NOT_ALLOWED' || typeof details !== 'object' || details === null) return null;
   const d = details as Partial<RefNotAllowedDetails>;
-  return typeof d.suggestedGlob === 'string' && d.suggestedGlob.length > 0
-    ? (d as RefNotAllowedDetails)
-    : null;
+  return typeof d.suggestedGlob === 'string' && d.suggestedGlob.length > 0 ? (d as RefNotAllowedDetails) : null;
 }
 
 /**
@@ -104,19 +118,22 @@ const DraftErrorPanel: React.FC<{
 
   const allowRegistry = async () => {
     if (!suggestedGlob || !source) return;
-    setBusy(true); setFixErr(null);
+    setBusy(true);
+    setFixErr(null);
     try {
       // Merge, never replace: this is an additional grant, and clobbering an
       // existing allowlist would silently revoke consent the operator gave before.
       const { items } = await api.catalogSources.list();
-      const existing = items.find(s => s.id === source)?.allowRegistries ?? [];
+      const existing = items.find((s) => s.id === source)?.allowRegistries ?? [];
       await api.catalogSources.update(source, {
         allowRegistries: Array.from(new Set([...existing, suggestedGlob])),
       });
       onRetry();
     } catch (e) {
       setFixErr(e instanceof Error ? e.message : 'Failed to update the catalog source');
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -130,7 +147,8 @@ const DraftErrorPanel: React.FC<{
           {refDetails && !canAllow && (
             <div className="text-text-muted mt-2">
               This package came from a source Hola can’t grant registries for. Add{' '}
-              <code className="text-text-strong">{suggestedGlob}</code> to <code>HOLA_REGISTRY_ALLOWLIST</code> on the server and restart it.
+              <code className="text-text-strong">{suggestedGlob}</code> to <code>HOLA_REGISTRY_ALLOWLIST</code> on the
+              server and restart it.
             </div>
           )}
 
@@ -158,8 +176,8 @@ const DraftErrorPanel: React.FC<{
 
           {canAllow && (
             <p className="text-[12px] text-text-muted mt-2">
-              Grants the “{source}” catalog source permission to pull packages from{' '}
-              <code>{suggestedGlob}</code>. You can change this later in Settings → Catalog Sources.
+              Grants the “{source}” catalog source permission to pull packages from <code>{suggestedGlob}</code>. You
+              can change this later in Settings → Catalog Sources.
             </p>
           )}
         </div>
@@ -319,24 +337,32 @@ export const InstallWizard: React.FC = () => {
   // ever the INITIAL one.
   const [channel, setChannel] = useState<string | undefined>(() => searchParams.get('channel') || undefined);
   const [currentStep, setCurrentStep] = useState(0);
-  
+
   // Draft API hooks
   const createDraftHook = useCreateDraft();
   const draftApi = useDraftApi(createDraftHook.data?.draftId || null);
   const draftValidation = useDraftValidation();
   const draftUpload = useDraftUpload();
   const draftFinalization = useDraftFinalization();
-  
+
   // Combined loading state from all API operations
-  const isLoading = createDraftHook.loading || draftApi.loading || 
-                   draftValidation.validation.loading || draftValidation.preflight.loading ||
-                   draftUpload.loading || draftFinalization.loading;
-  
+  const isLoading =
+    createDraftHook.loading ||
+    draftApi.loading ||
+    draftValidation.validation.loading ||
+    draftValidation.preflight.loading ||
+    draftUpload.loading ||
+    draftFinalization.loading;
+
   // Combined error state from all API operations
-  const error = createDraftHook.error || draftApi.error || 
-               draftValidation.validation.error || draftValidation.preflight.error ||
-               draftUpload.error || draftFinalization.error;
-  
+  const error =
+    createDraftHook.error ||
+    draftApi.error ||
+    draftValidation.validation.error ||
+    draftValidation.preflight.error ||
+    draftUpload.error ||
+    draftFinalization.error;
+
   // Draft data from the API
   const draftId = createDraftHook.data?.draftId || null;
   const validationResult = draftValidation.validation.data;
@@ -344,13 +370,13 @@ export const InstallWizard: React.FC = () => {
   // Spec 015 (hola#417): this app version needs a newer Hola than this host
   // runs. Create would refuse it, so the wizard says so and blocks Install.
   const platformRefusal = preflightResult?.checks.find((c) => c.name === 'platform-compat' && c.status === 'fail');
-  
+
   // System-wide environment variables (loaded from draft creation)
   const [systemEnvVars, setSystemEnvVars] = useState<SystemEnvVar[]>([]);
-  
+
   // System variable overrides for this deployment
-  const [systemOverrides, setSystemOverrides] = useState<{[key: string]: string}>({});
-  
+  const [systemOverrides, setSystemOverrides] = useState<{ [key: string]: string }>({});
+
   // Application-specific environment variables (loaded from draft creation)
   const [envVars, setEnvVars] = useState<AppEnvVar[]>([]);
 
@@ -382,7 +408,10 @@ export const InstallWizard: React.FC = () => {
   const [ingressService, setIngressService] = useState<string | undefined>();
   // Acknowledged grant ids (`<type>:<service>`), sent as `elevatedConsents`.
   const [ackedPermissions, setAckedPermissions] = useState<Set<string>>(new Set());
-  const elevatedGrants = React.useMemo(() => declaredElevatedGrants(security, ingressService ?? appId ?? ''), [security, ingressService, appId]);
+  const elevatedGrants = React.useMemo(
+    () => declaredElevatedGrants(security, ingressService ?? appId ?? ''),
+    [security, ingressService, appId],
+  );
   // ADR 0004: capability contract roles the app declares. A role can carry
   // privilege — a backup app reads every other app's data — and unlike the
   // `security` block above, this consent is BINDING: it's sent as `grants` on
@@ -398,7 +427,7 @@ export const InstallWizard: React.FC = () => {
   // operator on the summary step. Sent as the deployment's active profile set.
   const [profiles, setProfiles] = useState<AppProfileConfig[] | undefined>();
   const [selectedProfiles, setSelectedProfiles] = useState<Set<string>>(new Set());
-  const [showSecrets, setShowSecrets] = useState<{[key: string]: boolean}>({});
+  const [showSecrets, setShowSecrets] = useState<{ [key: string]: boolean }>({});
   const [composeOverride, setComposeOverride] = useState('');
   const [editMode, setEditMode] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -438,10 +467,12 @@ export const InstallWizard: React.FC = () => {
   // fresh" — a candidate existing is never itself consent to use it.
   const [restoreChoice, setRestoreChoice] = useState<RestoreChoice | undefined>(undefined);
   const restoreChoiceRef = React.useRef<RestoreChoice | undefined>(undefined);
-  React.useEffect(() => { restoreChoiceRef.current = restoreChoice; }, [restoreChoice]);
+  React.useEffect(() => {
+    restoreChoiceRef.current = restoreChoice;
+  }, [restoreChoice]);
 
-  const allRestoreCandidates: RestoreCandidate[] = (restoreCandidatesData?.lineages ?? []).flatMap(l => l.candidates);
-  const selectedRestoreCandidate = allRestoreCandidates.find(c => c.candidateId === selectedCandidateId) ?? null;
+  const allRestoreCandidates: RestoreCandidate[] = (restoreCandidatesData?.lineages ?? []).flatMap((l) => l.candidates);
+  const selectedRestoreCandidate = allRestoreCandidates.find((c) => c.candidateId === selectedCandidateId) ?? null;
   // Install-by-ref has no catalog index to judge a candidate's version
   // against (research R2) — the step auto-completes with nothing offered.
   // Attempted-once guard. `restoreCandidatesData`/`…Loading` alone are NOT
@@ -452,7 +483,10 @@ export const InstallWizard: React.FC = () => {
   // `creatingDraftRef` guard is deliberately left set after a failure).
   const restoreCandidatesAttemptedRef = React.useRef(false);
   React.useEffect(() => {
-    if (ociRef) { setRestoreDecided(true); return; }
+    if (ociRef) {
+      setRestoreDecided(true);
+      return;
+    }
     if (!appId || restoreCandidatesData || restoreCandidatesLoading) return;
     if (restoreCandidatesAttemptedRef.current) return;
     restoreCandidatesAttemptedRef.current = true;
@@ -466,13 +500,16 @@ export const InstallWizard: React.FC = () => {
     // back `unknown`, and the step would demand `restore-version-unknown`
     // from every operator while never surfacing RESTORE_SOURCE_NEWER or
     // RESTORE_UPGRADE_PATH until the create fails (FR-029/FR-030/FR-032).
-    api.restoreCandidates(appId, 'latest', source, channel)
+    api
+      .restoreCandidates(appId, 'latest', source, channel)
       .then((resp) => {
         setRestoreCandidatesData(resp);
         // A single matching lineage supplies a default selection (FR-005).
         if (resp.defaultCandidateId) setSelectedCandidateId(resp.defaultCandidateId);
       })
-      .catch((err) => setRestoreCandidatesError(err instanceof Error ? err.message : 'Failed to load restore candidates'))
+      .catch((err) =>
+        setRestoreCandidatesError(err instanceof Error ? err.message : 'Failed to load restore candidates'),
+      )
       .finally(() => setRestoreCandidatesLoading(false));
   }, [appId, ociRef, source, channel, restoreCandidatesData, restoreCandidatesLoading]);
 
@@ -483,6 +520,11 @@ export const InstallWizard: React.FC = () => {
   // The create response carries no `mcp` block and `useDraftApi` serves that response from
   // its cache, so the declaration is read from the stored draft once, per draft.
   const mcpEndpoints = (draftApi.data as { mcp?: AppMcpEndpoint[] } | null)?.mcp ?? fetchedMcp ?? [];
+  // An endpoint whose optional bound setting is empty is unused (#767): shown, never offered or sent.
+  const mcpUnusedSetting = (endpointId: string): string | undefined => {
+    const endpoint = mcpEndpoints.find((e) => e.id === endpointId);
+    return endpoint ? unusedMcpParamSetting(endpoint, envVars) : undefined;
+  };
   const version = draftApi.data?.version ?? 'latest';
   // The channel the resulting deployment will follow (#428): the draft already
   // resolved it (explicit ?? the pinned version's own channel ?? `stable`).
@@ -518,16 +560,24 @@ export const InstallWizard: React.FC = () => {
   // can clean up its orphaned draft on unmount without deleting an installed one.
   const draftIdRef = React.useRef<string | null>(null);
   const installedRef = React.useRef(false);
-  React.useEffect(() => { draftIdRef.current = draftId; }, [draftId]);
+  React.useEffect(() => {
+    draftIdRef.current = draftId;
+  }, [draftId]);
   React.useEffect(() => {
     if (!draftId) return;
     let cancelled = false;
     setMcpLoadFailed(false);
     api.drafts.byId(draftId).then(
-      (d) => { if (!cancelled) setFetchedMcp((d as { mcp?: AppMcpEndpoint[] }).mcp ?? []); },
-      () => { if (!cancelled) setMcpLoadFailed(true); },
+      (d) => {
+        if (!cancelled) setFetchedMcp((d as { mcp?: AppMcpEndpoint[] }).mcp ?? []);
+      },
+      () => {
+        if (!cancelled) setMcpLoadFailed(true);
+      },
     );
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [draftId]);
   React.useEffect(() => {
     return () => {
@@ -555,7 +605,13 @@ export const InstallWizard: React.FC = () => {
   const createAndSeedDraft = async (channelArg: string | undefined) => {
     const result = ociRef
       ? await createDraftHook.createDraft({ ociRef, credentialRef })
-      : await createDraftHook.createDraft({ appId, source, channel: channelArg, restoreFrom: restoreChoiceRef.current, credentialRef });
+      : await createDraftHook.createDraft({
+          appId,
+          source,
+          channel: channelArg,
+          restoreFrom: restoreChoiceRef.current,
+          credentialRef,
+        });
 
     // Auto-fill empty secrets that carry a manifest `generate` recipe —
     // these are machine tokens (runner registration keys, app secret
@@ -587,7 +643,7 @@ export const InstallWizard: React.FC = () => {
     // #162: surface the app's optional Compose profiles and pre-select the
     // ones the manifest marks `default`.
     setProfiles(result.profiles);
-    setSelectedProfiles(new Set((result.profiles ?? []).filter(p => p.default).map(p => p.key)));
+    setSelectedProfiles(new Set((result.profiles ?? []).filter((p) => p.default).map((p) => p.key)));
 
     // Persist the generated values immediately so a refresh (or abandoning
     // the wizard before clicking Next) doesn't lose them — same durability
@@ -733,7 +789,7 @@ export const InstallWizard: React.FC = () => {
   /** Re-run draft creation after a failure the operator has just fixed. */
   const retryDraft = React.useCallback(() => {
     creatingDraftRef.current = false;
-    setDraftAttempt(n => n + 1);
+    setDraftAttempt((n) => n + 1);
   }, []);
 
   // Seed the instance name from the catalog display name once the draft resolves
@@ -760,24 +816,30 @@ export const InstallWizard: React.FC = () => {
         if (!cancelled) setAvailability(null);
       }
     }, 300);
-    return () => { cancelled = true; clearTimeout(t); };
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [subdomain]);
 
   // Update draft data helper function
-  const updateDraftData = React.useCallback(async (updates: PatchDraftRequest) => {
-    if (!draftId || !draftApi.updateDraft) return;
-    
-    try {
-      await draftApi.updateDraft(updates);
-    } catch (err) {
-      console.error('Failed to update draft:', err);
-    }
-  }, [draftId, draftApi]); // Include the whole draftApi object
+  const updateDraftData = React.useCallback(
+    async (updates: PatchDraftRequest) => {
+      if (!draftId || !draftApi.updateDraft) return;
+
+      try {
+        await draftApi.updateDraft(updates);
+      } catch (err) {
+        console.error('Failed to update draft:', err);
+      }
+    },
+    [draftId, draftApi],
+  ); // Include the whole draftApi object
 
   // Validate draft configuration
   const validateDraft = async (): Promise<boolean> => {
     if (!draftId) return false;
-    
+
     try {
       const result = await draftValidation.validateDraft(draftId);
       return result.ok;
@@ -795,7 +857,9 @@ export const InstallWizard: React.FC = () => {
   const [installPreflight, setInstallPreflight] = useState<
     { failed: EnhancedPreflightCheck[] } | { error: string } | null
   >(null);
-  useEffect(() => { setInstallPreflight(null); }, [instanceName, allowMultiple]);
+  useEffect(() => {
+    setInstallPreflight(null);
+  }, [instanceName, allowMultiple]);
 
   const intendedInstall = (allowMultipleOverride?: boolean): PreflightDraftRequest => ({
     name: instanceName.trim() || undefined,
@@ -847,7 +911,10 @@ export const InstallWizard: React.FC = () => {
         // `grants`, binding — the server refuses the install without it.
         elevatedConsents: elevatedGrants.filter((g) => ackedPermissions.has(g.id)).map((g) => g.id),
         // Slice 05: only the MCP endpoints the operator ticked; nothing at all otherwise.
-        mcpConsents: mcpEndpoints.length > 0 ? mcpEndpoints.filter((e) => mcpTicked.has(e.id)).map((e) => e.id) : undefined,
+        mcpConsents:
+          mcpEndpoints.length > 0
+            ? mcpEndpoints.filter((e) => mcpTicked.has(e.id) && mcpUnusedSetting(e.id) === undefined).map((e) => e.id)
+            : undefined,
       });
       return true;
     } catch (err) {
@@ -880,7 +947,7 @@ export const InstallWizard: React.FC = () => {
   // `paramIssues` directly so Next still gets gated even before a field is
   // touched, matching what the server would reject anyway.
   const issuesForKey = (key: string): ValidationIssue[] =>
-    touchedKeys.has(key) ? paramIssues.filter(i => i.path === `env.${key}`) : [];
+    touchedKeys.has(key) ? paramIssues.filter((i) => i.path === `env.${key}`) : [];
 
   const canProceed = () => {
     switch (currentStep) {
@@ -900,7 +967,7 @@ export const InstallWizard: React.FC = () => {
         // instead of being bounced into a draft-creation error panel.
         if (selectedRestoreCandidate?.skew.kind === 'refused') return false;
         const required = selectedRestoreCandidate?.requiredAcknowledgements ?? [];
-        return !restoreCandidatesLoading && required.every(code => ackedRestoreCodes.has(code));
+        return !restoreCandidatesLoading && required.every((code) => ackedRestoreCodes.has(code));
       }
       case 1: {
         // Environment Variables. A completely empty row is an unused placeholder
@@ -909,21 +976,21 @@ export const InstallWizard: React.FC = () => {
         // validated: a populated row needs a key, and an effectively-required
         // row (same tri-state formula as the shared validator: `required ??
         // isSecret`) also needs a value.
-        const meaningful = envVars.filter(env => env.key || env.value);
-        const requiredOk = meaningful.every(env => env.key && (env.value || !isEffectivelyRequired(env)));
+        const meaningful = envVars.filter((env) => env.key || env.value);
+        const requiredOk = meaningful.every((env) => env.key && (env.value || !isEffectivelyRequired(env)));
         // Typed rows (Basic/Advanced) must also pass their own type checks —
         // an invalid URL or out-of-range port blocks Next client-side too,
         // mirroring what the server would reject at validate/preflight time
         // anyway. Server validation remains authoritative and unchanged.
-        const noBlockingIssues = !paramIssues.some(i => i.severity === 'error');
+        const noBlockingIssues = !paramIssues.some((i) => i.severity === 'error');
         // Elevated permissions (if any) must each be explicitly acknowledged
         // before install can proceed — informed consent for relaxing container
         // hardening (see the elevated-permissions block below).
-        const permissionsAcked = elevatedGrants.every(g => ackedPermissions.has(g.id));
+        const permissionsAcked = elevatedGrants.every((g) => ackedPermissions.has(g.id));
         // Privileged contract grants (ADR 0004) must each be consented to as
         // well — the server rejects the install otherwise, so blocking here
         // turns a late 400 into an obvious checkbox.
-        const grantsAcked = providerGrantsFor(provides).every(g => ackedGrants.has(g.ref));
+        const grantsAcked = providerGrantsFor(provides).every((g) => ackedGrants.has(g.ref));
         return !isLoading && requiredOk && noBlockingIssues && permissionsAcked && grantsAcked;
       }
       case 5: // Validate & Preflight
@@ -942,7 +1009,11 @@ export const InstallWizard: React.FC = () => {
     let restoreChoiceChanged = false;
     if (currentStep === 0) {
       const nextChoice: RestoreChoice | undefined = selectedCandidateId
-        ? { candidateId: selectedCandidateId, carryEnv: restoreCarryEnv, ...(ackedRestoreCodes.size ? { acknowledge: [...ackedRestoreCodes] } : {}) }
+        ? {
+            candidateId: selectedCandidateId,
+            carryEnv: restoreCarryEnv,
+            ...(ackedRestoreCodes.size ? { acknowledge: [...ackedRestoreCodes] } : {}),
+          }
         : undefined;
       if (!restoreDecided || JSON.stringify(nextChoice) !== JSON.stringify(restoreChoice)) {
         restoreChoiceChanged = true;
@@ -959,7 +1030,7 @@ export const InstallWizard: React.FC = () => {
           systemOverrides,
           appEnv: envVars,
           ports,
-          composeOverride: composeOverride || undefined
+          composeOverride: composeOverride || undefined,
         });
       }
 
@@ -970,7 +1041,7 @@ export const InstallWizard: React.FC = () => {
           await runPreflight();
         }
       }
-      
+
       setCurrentStep(currentStep + 1);
     }
   };
@@ -1025,7 +1096,7 @@ export const InstallWizard: React.FC = () => {
   const addEnvVar = async () => {
     const updated = [...envVars, { key: '', value: '', isSecret: false, description: '' }];
     setEnvVars(updated);
-    
+
     // Update draft with new environment variables
     if (draftId) {
       await updateDraftData({ appEnv: updated });
@@ -1036,7 +1107,7 @@ export const InstallWizard: React.FC = () => {
     const updated = [...envVars];
     updated[index] = { ...updated[index], [field]: value };
     setEnvVars(updated);
-    
+
     // Update draft with new environment variables
     if (draftId) {
       await updateDraftData({ appEnv: updated });
@@ -1058,7 +1129,7 @@ export const InstallWizard: React.FC = () => {
   const handleParamChange = (index: number, value: string) => {
     const key = envVars[index]?.key;
     if (key) {
-      setTouchedKeys(prev => (prev.has(key) ? prev : new Set(prev).add(key)));
+      setTouchedKeys((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
     }
     void updateEnvVar(index, 'value', value);
   };
@@ -1066,7 +1137,7 @@ export const InstallWizard: React.FC = () => {
   const addPort = async () => {
     const updated = [...ports, { host: 0, container: 0, protocol: 'tcp' as const }];
     setPorts(updated);
-    
+
     // Update draft with new ports configuration
     if (draftId) {
       await updateDraftData({ ports: updated });
@@ -1080,11 +1151,15 @@ export const InstallWizard: React.FC = () => {
     return Number.isFinite(n) ? n : undefined;
   };
 
-  const updatePort = async (index: number, field: keyof DraftDefaults['ports'][0], value: string | number | undefined) => {
+  const updatePort = async (
+    index: number,
+    field: keyof DraftDefaults['ports'][0],
+    value: string | number | undefined,
+  ) => {
     const updated = [...ports];
     updated[index] = { ...updated[index], [field]: value };
     setPorts(updated);
-    
+
     // Update draft with new ports configuration
     if (draftId) {
       await updateDraftData({ ports: updated });
@@ -1094,7 +1169,7 @@ export const InstallWizard: React.FC = () => {
   const removePort = async (index: number) => {
     const updated = ports.filter((_, i) => i !== index);
     setPorts(updated);
-    
+
     // Update draft with new ports configuration
     if (draftId) {
       await updateDraftData({ ports: updated });
@@ -1102,9 +1177,9 @@ export const InstallWizard: React.FC = () => {
   };
 
   const updateSystemOverride = async (key: string, value: string) => {
-    const systemDefault = systemEnvVars.find(v => v.key === key)?.value || '';
+    const systemDefault = systemEnvVars.find((v) => v.key === key)?.value || '';
     const newOverrides = { ...systemOverrides };
-    
+
     if (value === systemDefault) {
       // If value matches system default, remove override
       delete newOverrides[key];
@@ -1112,9 +1187,9 @@ export const InstallWizard: React.FC = () => {
       // Set override
       newOverrides[key] = value;
     }
-    
+
     setSystemOverrides(newOverrides);
-    
+
     // Update draft with new system overrides
     if (draftId) {
       await updateDraftData({ systemOverrides: newOverrides });
@@ -1125,7 +1200,7 @@ export const InstallWizard: React.FC = () => {
     const newOverrides = { ...systemOverrides };
     delete newOverrides[key];
     setSystemOverrides(newOverrides);
-    
+
     // Update draft with new system overrides
     if (draftId) {
       await updateDraftData({ systemOverrides: newOverrides });
@@ -1135,7 +1210,7 @@ export const InstallWizard: React.FC = () => {
   const addVolume = async () => {
     const updated = [...volumes, { hostPath: '', containerPath: '', readOnly: false }];
     setVolumes(updated);
-    
+
     // Update draft with current state (volumes aren't directly supported in PatchDraftRequest yet)
     if (draftId) {
       await updateDraftData({ ports, systemOverrides, appEnv: envVars });
@@ -1146,7 +1221,7 @@ export const InstallWizard: React.FC = () => {
     const updated = [...volumes];
     updated[index] = { ...updated[index], [field]: value };
     setVolumes(updated);
-    
+
     // Update draft with current state (volumes aren't directly supported in PatchDraftRequest yet)
     if (draftId) {
       await updateDraftData({ ports, systemOverrides, appEnv: envVars });
@@ -1156,7 +1231,7 @@ export const InstallWizard: React.FC = () => {
   const removeVolume = async (index: number) => {
     const updated = volumes.filter((_, i) => i !== index);
     setVolumes(updated);
-    
+
     // Update draft with current state
     if (draftId) {
       await updateDraftData({ ports, systemOverrides, appEnv: envVars });
@@ -1164,7 +1239,7 @@ export const InstallWizard: React.FC = () => {
   };
 
   const toggleSecretVisibility = (key: string) => {
-    setShowSecrets(prev => ({ ...prev, [key]: !prev[key] }));
+    setShowSecrets((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   // Fill a secret field with a random value. Reveals it so the operator can
@@ -1176,21 +1251,21 @@ export const InstallWizard: React.FC = () => {
     const spec = envVars[index];
     const value = generateSecretValue(spec?.generate ?? { kind: 'hex' });
     if (spec?.key) {
-      setShowSecrets(prev => ({ ...prev, [spec.key]: true }));
-      setTouchedKeys(prev => (prev.has(spec.key) ? prev : new Set(prev).add(spec.key)));
+      setShowSecrets((prev) => ({ ...prev, [spec.key]: true }));
+      setTouchedKeys((prev) => (prev.has(spec.key) ? prev : new Set(prev).add(spec.key)));
     }
     await updateEnvVar(index, 'value', value);
   };
 
   const handleFileUpload = async (files: FileList | null) => {
     if (!files || files.length === 0 || !draftId) return;
-    
+
     const file = files[0];
     if (file.name.includes('docker-compose') && (file.name.endsWith('.yml') || file.name.endsWith('.yaml'))) {
       try {
         // Upload compose override file to draft
         const uploadResult = await draftUpload.uploadFile(draftId, file, 'composeOverride');
-        
+
         // Read content for local editing
         const reader = new FileReader();
         reader.onload = (e) => {
@@ -1199,10 +1274,9 @@ export const InstallWizard: React.FC = () => {
           setEditMode(true);
         };
         reader.readAsText(file);
-        
+
         // Add to uploaded files list
-        setUploadedFiles(prev => [...prev, uploadResult.name]);
-        
+        setUploadedFiles((prev) => [...prev, uploadResult.name]);
       } catch (err) {
         console.error('Failed to upload compose file:', err);
       }
@@ -1210,7 +1284,7 @@ export const InstallWizard: React.FC = () => {
       try {
         // Upload other files as additional files
         const uploadResult = await draftUpload.uploadFile(draftId, file, 'additionalFile');
-        setUploadedFiles(prev => [...prev, uploadResult.name]);
+        setUploadedFiles((prev) => [...prev, uploadResult.name]);
       } catch (err) {
         console.error('Failed to upload file:', err);
       }
@@ -1219,7 +1293,7 @@ export const InstallWizard: React.FC = () => {
 
   const handleComposeOverrideChange = async (content: string) => {
     setComposeOverride(content);
-    
+
     // Upload compose override content to draft
     if (draftId && content.trim()) {
       try {
@@ -1296,8 +1370,7 @@ services:
       : status === 'warn'
         ? 'bg-warning-weak text-warning'
         : 'bg-danger-weak text-danger';
-  const checkIcon = (status: CheckStatus) =>
-    status === 'pass' ? Check : status === 'warn' ? AlertTriangle : X;
+  const checkIcon = (status: CheckStatus) => (status === 'pass' ? Check : status === 'warn' ? AlertTriangle : X);
 
   const CheckRow: React.FC<{ status: CheckStatus; title?: string; message?: string }> = ({
     status,
@@ -1307,7 +1380,9 @@ services:
     const Icon = checkIcon(status);
     return (
       <div className="flex items-start gap-3 px-[15px] py-[13px] bg-surface-2 border border-border-soft rounded-[10px]">
-        <span className={`w-[26px] h-[26px] flex-none rounded-[7px] flex items-center justify-center ${checkClass(status)}`}>
+        <span
+          className={`w-[26px] h-[26px] flex-none rounded-[7px] flex items-center justify-center ${checkClass(status)}`}
+        >
           <Icon className="w-4 h-4" />
         </span>
         <div className="flex-1 min-w-0">
@@ -1323,16 +1398,18 @@ services:
 
   const renderStepContent = () => {
     switch (currentStep) {
-      case 0: { // Restore Data (spec 007)
+      case 0: {
+        // Restore Data (spec 007)
         return (
           <div className="space-y-4">
             <p className="text-[13px] text-text-muted">
-              Optionally restore this install from an existing copy of {app.name} on this host — its data, and its credentials, land before the app starts.
+              Optionally restore this install from an existing copy of {app.name} on this host — its data, and its
+              credentials, land before the app starts.
               {/* #493: the source is never replaced or stopped, so for a
                   single-instance app the install that follows needs the
                   "install another copy" confirmation. Set the expectation
-                  here rather than letting the conflict be the first mention. */}
-              {' '}The copy you restore from keeps running: this install is a new, separate copy of {app.name}.
+                  here rather than letting the conflict be the first mention. */}{' '}
+              The copy you restore from keeps running: this install is a new, separate copy of {app.name}.
             </p>
             {restoreCandidatesLoading && <div className="text-[13px] text-text-faint">Loading restore candidates…</div>}
             {restoreCandidatesError && <div className="text-[13px] text-danger">{restoreCandidatesError}</div>}
@@ -1363,7 +1440,7 @@ services:
                     // the box CHECKED next to the label "unavailable — no
                     // environment record was captured", and post `carryEnv:
                     // true` for something that demonstrably cannot be carried.
-                    setRestoreCarryEnv(allRestoreCandidates.find(c => c.candidateId === v)?.carriesEnv ?? false);
+                    setRestoreCarryEnv(allRestoreCandidates.find((c) => c.candidateId === v)?.carriesEnv ?? false);
                   }}
                   options={[
                     { value: '__fresh__', label: 'Start fresh', description: 'No data carried over' },
@@ -1378,7 +1455,9 @@ services:
                   ]}
                 />
                 {restoreCandidatesData?.requiresExplicitChoice && !selectedCandidateId && (
-                  <div className="text-[12.5px] text-warning">Two or more unrelated histories match — pick one explicitly (no default is offered).</div>
+                  <div className="text-[12.5px] text-warning">
+                    Two or more unrelated histories match — pick one explicitly (no default is offered).
+                  </div>
                 )}
                 {selectedRestoreCandidate && (
                   <div className="space-y-3 px-[15px] py-[13px] bg-surface-2 border border-border-soft rounded-[10px]">
@@ -1391,7 +1470,9 @@ services:
                       />
                       <span className="text-[13px] text-text-strong">
                         Carry this candidate's configuration
-                        {selectedRestoreCandidate.carriesEnv ? '' : ' (unavailable — no environment record was captured)'}
+                        {selectedRestoreCandidate.carriesEnv
+                          ? ''
+                          : ' (unavailable — no environment record was captured)'}
                       </span>
                     </label>
                     {selectedRestoreCandidate.skew.kind === 'refused' && (
@@ -1403,13 +1484,19 @@ services:
                           type="checkbox"
                           className="mt-[3px] w-4 h-4 accent-primary flex-none"
                           checked={ackedRestoreCodes.has('restore-inferred-identity')}
-                          onChange={(e) => setAckedRestoreCodes((prev) => {
-                            const next = new Set(prev);
-                            if (e.target.checked) next.add('restore-inferred-identity'); else next.delete('restore-inferred-identity');
-                            return next;
-                          })}
+                          onChange={(e) =>
+                            setAckedRestoreCodes((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add('restore-inferred-identity');
+                              else next.delete('restore-inferred-identity');
+                              return next;
+                            })
+                          }
                         />
-                        <span className="text-[13px]">This capture's identity was inferred from where it's stored, not read from a record inside it. I've confirmed it's the right one.</span>
+                        <span className="text-[13px]">
+                          This capture's identity was inferred from where it's stored, not read from a record inside it.
+                          I've confirmed it's the right one.
+                        </span>
                       </label>
                     )}
                     {selectedRestoreCandidate.skew.kind === 'unknown' && (
@@ -1418,13 +1505,19 @@ services:
                           type="checkbox"
                           className="mt-[3px] w-4 h-4 accent-primary flex-none"
                           checked={ackedRestoreCodes.has('restore-version-unknown')}
-                          onChange={(e) => setAckedRestoreCodes((prev) => {
-                            const next = new Set(prev);
-                            if (e.target.checked) next.add('restore-version-unknown'); else next.delete('restore-version-unknown');
-                            return next;
-                          })}
+                          onChange={(e) =>
+                            setAckedRestoreCodes((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add('restore-version-unknown');
+                              else next.delete('restore-version-unknown');
+                              return next;
+                            })
+                          }
                         />
-                        <span className="text-[13px]">The version relationship couldn't be checked, so this app's own upgrade rules weren't applied. I accept the risk.</span>
+                        <span className="text-[13px]">
+                          The version relationship couldn't be checked, so this app's own upgrade rules weren't applied.
+                          I accept the risk.
+                        </span>
                       </label>
                     )}
                     {(!restoreCarryEnv || !selectedRestoreCandidate.carriesEnv) && (
@@ -1433,13 +1526,19 @@ services:
                           type="checkbox"
                           className="mt-[3px] w-4 h-4 accent-primary flex-none"
                           checked={ackedRestoreCodes.has('restore-env-not-carried')}
-                          onChange={(e) => setAckedRestoreCodes((prev) => {
-                            const next = new Set(prev);
-                            if (e.target.checked) next.add('restore-env-not-carried'); else next.delete('restore-env-not-carried');
-                            return next;
-                          })}
+                          onChange={(e) =>
+                            setAckedRestoreCodes((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add('restore-env-not-carried');
+                              else next.delete('restore-env-not-carried');
+                              return next;
+                            })
+                          }
                         />
-                        <span className="text-[13px]">Platform-generated secrets will be minted fresh — data encrypted under the originals may be unreadable. I accept this.</span>
+                        <span className="text-[13px]">
+                          Platform-generated secrets will be minted fresh — data encrypted under the originals may be
+                          unreadable. I accept this.
+                        </span>
                       </label>
                     )}
                   </div>
@@ -1449,7 +1548,8 @@ services:
           </div>
         );
       }
-      case 1: { // Environment Variables
+      case 1: {
+        // Environment Variables
         // Seeded (manifest-declared) rows split into Basic (not `advanced`)
         // and Advanced; anything not seeded is a free-form Custom row (added
         // via "Add app variable", no spec — rendered with the original grid).
@@ -1458,8 +1558,12 @@ services:
         // `autoDetected` rows (harvested from compose.yaml, no manifest label)
         // fold into Advanced alongside manifest `advanced: true` rows — neither
         // is meant to be the first thing an installer sees.
-        const basicRows = indexedEnvVars.filter(({ env }) => seededKeys.has(env.key) && !env.advanced && !env.autoDetected);
-        const advancedRows = indexedEnvVars.filter(({ env }) => seededKeys.has(env.key) && (env.advanced === true || env.autoDetected === true));
+        const basicRows = indexedEnvVars.filter(
+          ({ env }) => seededKeys.has(env.key) && !env.advanced && !env.autoDetected,
+        );
+        const advancedRows = indexedEnvVars.filter(
+          ({ env }) => seededKeys.has(env.key) && (env.advanced === true || env.autoDetected === true),
+        );
         const customRows = indexedEnvVars.filter(({ env }) => !seededKeys.has(env.key));
         // Float required-and-empty rows to the top within Basic; stable
         // (original catalog-declared order) otherwise — env order doesn't
@@ -1473,7 +1577,8 @@ services:
           <div>
             <div className="text-base font-semibold mb-1">Configuration</div>
             <p className="text-[13.5px] text-text-muted mb-5">
-              Defaults are pre-filled from the catalog. Override system defaults only when needed. Secrets are masked — reveal to check.
+              Defaults are pre-filled from the catalog. Override system defaults only when needed. Secrets are masked —
+              reveal to check.
             </p>
 
             {/* Elevated permissions — the app's manifest requests relaxations of
@@ -1566,7 +1671,8 @@ services:
 
             {mcpLoadFailed && mcpEndpoints.length === 0 && (
               <p role="status" className="mb-6 text-[12.5px] text-text-muted">
-                This app&apos;s MCP endpoints could not be read, so none are offered here. They can still be consented to on the deployment afterwards.
+                This app&apos;s MCP endpoints could not be read, so none are offered here. They can still be consented
+                to on the deployment afterwards.
               </p>
             )}
             {mcpEndpoints.length > 0 && (
@@ -1575,106 +1681,108 @@ services:
                 endpoints={mcpEndpoints}
                 ticked={mcpTicked}
                 onToggle={(id, on) => setMcpTicked((prev) => toggled(prev, id, on))}
+                unusedSettingFor={mcpUnusedSetting}
               />
             )}
 
             {/* System Environment Variables — only shown when the operator has
                 defined platform-wide vars (none by default). */}
             {systemEnvVars.length > 0 && (
-            <div className="mb-6">
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-[13.5px] font-semibold text-text-strong">System variables</h4>
-                <div className="text-[12.5px] text-text-muted">Override only when needed</div>
-              </div>
+              <div className="mb-6">
+                <div className="flex items-center justify-between mb-3">
+                  <h4 className="text-[13.5px] font-semibold text-text-strong">System variables</h4>
+                  <div className="text-[12.5px] text-text-muted">Override only when needed</div>
+                </div>
 
-              <div className="space-y-3">
-                {systemEnvVars.map((envVar) => {
-                  const isOverridden = envVar.key in systemOverrides;
-                  const currentValue = isOverridden ? systemOverrides[envVar.key] : envVar.value;
-                  const showValue = envVar.isSecret && !showSecrets[envVar.key];
+                <div className="space-y-3">
+                  {systemEnvVars.map((envVar) => {
+                    const isOverridden = envVar.key in systemOverrides;
+                    const currentValue = isOverridden ? systemOverrides[envVar.key] : envVar.value;
+                    const showValue = envVar.isSecret && !showSecrets[envVar.key];
 
-                  return (
-                    <div
-                      key={envVar.key}
-                      className={`p-[14px] border rounded-[10px] ${
-                        isOverridden ? 'border-warning/50 bg-warning-weak' : 'border-border-soft bg-surface-2'
-                      }`}
-                    >
-                      <div className="grid grid-cols-12 gap-3 items-center">
-                        <div className="col-span-3">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-[12.5px] font-medium">{envVar.key}</span>
-                            {isOverridden && (
-                              <span className="text-[11px] font-semibold bg-warning-weak text-warning px-2 py-[2px] rounded-[6px]">
-                                OVERRIDE
-                              </span>
+                    return (
+                      <div
+                        key={envVar.key}
+                        className={`p-[14px] border rounded-[10px] ${
+                          isOverridden ? 'border-warning/50 bg-warning-weak' : 'border-border-soft bg-surface-2'
+                        }`}
+                      >
+                        <div className="grid grid-cols-12 gap-3 items-center">
+                          <div className="col-span-3">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[12.5px] font-medium">{envVar.key}</span>
+                              {isOverridden && (
+                                <span className="text-[11px] font-semibold bg-warning-weak text-warning px-2 py-[2px] rounded-[6px]">
+                                  OVERRIDE
+                                </span>
+                              )}
+                            </div>
+                            {envVar.description && (
+                              <div className="text-[12px] text-text-faint mt-1">{envVar.description}</div>
                             )}
                           </div>
-                          {envVar.description && (
-                            <div className="text-[12px] text-text-faint mt-1">{envVar.description}</div>
-                          )}
-                        </div>
 
-                        <div className="col-span-4 relative flex items-center">
-                          <input
-                            type={showValue ? 'password' : 'text'}
-                            value={currentValue}
-                            onChange={(e) => updateSystemOverride(envVar.key, e.target.value)}
-                            className="w-full h-10 bg-surface-0 border border-border rounded-[9px] text-text-strong px-[13px] pr-10 text-[13px] font-mono outline-none focus:border-primary"
-                            placeholder={envVar.value || 'Enter value...'}
-                          />
-                          {envVar.isSecret && (
-                            <button
-                              type="button"
-                              onClick={() => toggleSecretVisibility(envVar.key)}
-                              className="absolute right-[11px] flex text-text-faint hover:text-text-strong transition-colors"
-                            >
-                              {showSecrets[envVar.key] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
-                          )}
-                        </div>
+                          <div className="col-span-4 relative flex items-center">
+                            <input
+                              type={showValue ? 'password' : 'text'}
+                              value={currentValue}
+                              onChange={(e) => updateSystemOverride(envVar.key, e.target.value)}
+                              className="w-full h-10 bg-surface-0 border border-border rounded-[9px] text-text-strong px-[13px] pr-10 text-[13px] font-mono outline-none focus:border-primary"
+                              placeholder={envVar.value || 'Enter value...'}
+                            />
+                            {envVar.isSecret && (
+                              <button
+                                type="button"
+                                onClick={() => toggleSecretVisibility(envVar.key)}
+                                className="absolute right-[11px] flex text-text-faint hover:text-text-strong transition-colors"
+                              >
+                                {showSecrets[envVar.key] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                              </button>
+                            )}
+                          </div>
 
-                        <div className="col-span-2 text-center">
-                          <span className="text-[12px] text-text-muted">{envVar.isSecret ? 'Secret' : 'Public'}</span>
-                        </div>
+                          <div className="col-span-2 text-center">
+                            <span className="text-[12px] text-text-muted">{envVar.isSecret ? 'Secret' : 'Public'}</span>
+                          </div>
 
-                        <div className="col-span-2 text-center">
-                          <span className="text-[12px] text-text-faint font-mono">
-                            {envVar.isSecret && !showSecrets[envVar.key] ? '••••••••' : (envVar.value || '(empty)')}
-                          </span>
-                        </div>
+                          <div className="col-span-2 text-center">
+                            <span className="text-[12px] text-text-faint font-mono">
+                              {envVar.isSecret && !showSecrets[envVar.key] ? '••••••••' : envVar.value || '(empty)'}
+                            </span>
+                          </div>
 
-                        <div className="col-span-1 text-center">
-                          {isOverridden && (
-                            <button
-                              onClick={() => resetSystemOverride(envVar.key)}
-                              className="p-1 text-text-muted hover:text-warning transition-colors"
-                              title="Reset to system default"
-                            >
-                              <RotateCw className="w-4 h-4" />
-                            </button>
-                          )}
+                          <div className="col-span-1 text-center">
+                            {isOverridden && (
+                              <button
+                                onClick={() => resetSystemOverride(envVar.key)}
+                                className="p-1 text-text-muted hover:text-warning transition-colors"
+                                title="Reset to system default"
+                              >
+                                <RotateCw className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
 
-              {Object.keys(systemOverrides).length > 0 && (
-                <div className="bg-warning-weak border border-warning/20 rounded-[10px] p-4 mt-3">
-                  <div className="flex items-start gap-3">
-                    <AlertTriangle className="w-4 h-4 text-warning flex-none mt-0.5" />
-                    <div className="text-sm">
-                      <div className="font-semibold text-warning">System variable overrides</div>
-                      <div className="text-text-muted mt-1 text-[12.5px]">
-                        You have overridden {Object.keys(systemOverrides).length} system variable(s). These will only affect this deployment.
+                {Object.keys(systemOverrides).length > 0 && (
+                  <div className="bg-warning-weak border border-warning/20 rounded-[10px] p-4 mt-3">
+                    <div className="flex items-start gap-3">
+                      <AlertTriangle className="w-4 h-4 text-warning flex-none mt-0.5" />
+                      <div className="text-sm">
+                        <div className="font-semibold text-warning">System variable overrides</div>
+                        <div className="text-text-muted mt-1 text-[12.5px]">
+                          You have overridden {Object.keys(systemOverrides).length} system variable(s). These will only
+                          affect this deployment.
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
             )}
 
             {/* Basic application variables — seeded (manifest-declared),
@@ -1707,7 +1815,7 @@ services:
               <div className="mb-6">
                 <button
                   type="button"
-                  onClick={() => setShowAdvanced(v => !v)}
+                  onClick={() => setShowAdvanced((v) => !v)}
                   className="flex items-center gap-2 text-[13.5px] font-semibold text-text-strong mb-3"
                 >
                   {showAdvanced ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
@@ -1745,72 +1853,75 @@ services:
                   // which row to fix in a long list.
                   const blocking = Boolean(env.key && env.isSecret && !env.value);
                   return (
-                  <div key={index} className={`grid grid-cols-12 gap-3 items-center p-[14px] bg-surface-2 rounded-[10px] border ${blocking ? 'border-warning/60' : 'border-border-soft'}`}>
-                    <div className="col-span-3">
-                      <input
-                        type="text"
-                        placeholder="Key"
-                        value={env.key}
-                        onChange={(e) => updateEnvVar(index, 'key', e.target.value)}
-                        className="w-full h-10 bg-surface-0 border border-border rounded-[9px] text-text-strong px-[13px] text-[13px] font-mono outline-none focus:border-primary"
-                      />
-                    </div>
-                    <div className="col-span-4 relative flex items-center">
-                      <input
-                        type={env.isSecret && !showSecrets[env.key] ? 'password' : 'text'}
-                        placeholder={blocking ? 'Required — click 🪄 to generate' : 'Value'}
-                        value={env.value}
-                        onChange={(e) => updateEnvVar(index, 'value', e.target.value)}
-                        className={`w-full h-10 bg-surface-0 border rounded-[9px] text-text-strong px-[13px] text-[13px] font-mono outline-none focus:border-primary ${blocking ? 'border-warning/60' : 'border-border'} ${env.isSecret ? 'pr-[60px]' : ''}`}
-                      />
-                      {env.isSecret && (
-                        <>
-                          <button
-                            type="button"
-                            title="Generate a random secret"
-                            onClick={() => generateSecret(index)}
-                            className="absolute right-[36px] flex text-text-faint hover:text-primary transition-colors"
-                          >
-                            <Wand2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => toggleSecretVisibility(env.key)}
-                            className="absolute right-[11px] flex text-text-faint hover:text-text-strong transition-colors"
-                          >
-                            {showSecrets[env.key] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                    <div className="col-span-1 flex items-center justify-center">
-                      <label className="flex items-center">
+                    <div
+                      key={index}
+                      className={`grid grid-cols-12 gap-3 items-center p-[14px] bg-surface-2 rounded-[10px] border ${blocking ? 'border-warning/60' : 'border-border-soft'}`}
+                    >
+                      <div className="col-span-3">
                         <input
-                          type="checkbox"
-                          checked={env.isSecret}
-                          onChange={(e) => updateEnvVar(index, 'isSecret', e.target.checked)}
-                          className="w-4 h-4 accent-primary"
+                          type="text"
+                          placeholder="Key"
+                          value={env.key}
+                          onChange={(e) => updateEnvVar(index, 'key', e.target.value)}
+                          className="w-full h-10 bg-surface-0 border border-border rounded-[9px] text-text-strong px-[13px] text-[13px] font-mono outline-none focus:border-primary"
                         />
-                      </label>
+                      </div>
+                      <div className="col-span-4 relative flex items-center">
+                        <input
+                          type={env.isSecret && !showSecrets[env.key] ? 'password' : 'text'}
+                          placeholder={blocking ? 'Required — click 🪄 to generate' : 'Value'}
+                          value={env.value}
+                          onChange={(e) => updateEnvVar(index, 'value', e.target.value)}
+                          className={`w-full h-10 bg-surface-0 border rounded-[9px] text-text-strong px-[13px] text-[13px] font-mono outline-none focus:border-primary ${blocking ? 'border-warning/60' : 'border-border'} ${env.isSecret ? 'pr-[60px]' : ''}`}
+                        />
+                        {env.isSecret && (
+                          <>
+                            <button
+                              type="button"
+                              title="Generate a random secret"
+                              onClick={() => generateSecret(index)}
+                              className="absolute right-[36px] flex text-text-faint hover:text-primary transition-colors"
+                            >
+                              <Wand2 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleSecretVisibility(env.key)}
+                              className="absolute right-[11px] flex text-text-faint hover:text-text-strong transition-colors"
+                            >
+                              {showSecrets[env.key] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      <div className="col-span-1 flex items-center justify-center">
+                        <label className="flex items-center">
+                          <input
+                            type="checkbox"
+                            checked={env.isSecret}
+                            onChange={(e) => updateEnvVar(index, 'isSecret', e.target.checked)}
+                            className="w-4 h-4 accent-primary"
+                          />
+                        </label>
+                      </div>
+                      <div className="col-span-3">
+                        <input
+                          type="text"
+                          placeholder="Description"
+                          value={env.description}
+                          onChange={(e) => updateEnvVar(index, 'description', e.target.value)}
+                          className="w-full h-10 bg-surface-0 border border-border rounded-[9px] text-text-strong px-[13px] text-[13px] outline-none focus:border-primary"
+                        />
+                      </div>
+                      <div className="col-span-1 flex items-center justify-center">
+                        <button
+                          onClick={() => removeEnvVar(index)}
+                          className="p-1 text-text-muted hover:text-danger transition-colors"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="col-span-3">
-                      <input
-                        type="text"
-                        placeholder="Description"
-                        value={env.description}
-                        onChange={(e) => updateEnvVar(index, 'description', e.target.value)}
-                        className="w-full h-10 bg-surface-0 border border-border rounded-[9px] text-text-strong px-[13px] text-[13px] outline-none focus:border-primary"
-                      />
-                    </div>
-                    <div className="col-span-1 flex items-center justify-center">
-                      <button
-                        onClick={() => removeEnvVar(index)}
-                        className="p-1 text-text-muted hover:text-danger transition-colors"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
                   );
                 })}
               </div>
@@ -1819,8 +1930,8 @@ services:
                 <p className="flex items-center gap-2 mb-3 text-[12.5px] text-text-muted">
                   <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0" />
                   <span>
-                    Some secrets need a value before you can continue. Use the
-                    {' '}<Wand2 className="inline w-3.5 h-3.5 align-text-bottom" /> button to generate a random one.
+                    Some secrets need a value before you can continue. Use the{' '}
+                    <Wand2 className="inline w-3.5 h-3.5 align-text-bottom" /> button to generate a random one.
                   </span>
                 </p>
               )}
@@ -1844,7 +1955,8 @@ services:
               Compose override <span className="text-[12px] text-text-faint font-normal">· optional</span>
             </div>
             <p className="text-[13.5px] text-text-muted mb-4">
-              Upload a Docker Compose override file or edit one directly to customize the deployment. Leave blank to use the standard configuration.
+              Upload a Docker Compose override file or edit one directly to customize the deployment. Leave blank to use
+              the standard configuration.
             </p>
 
             {!editMode ? (
@@ -1852,7 +1964,9 @@ services:
                 {/* Upload Area */}
                 <div
                   className={`border-[1.5px] border-dashed rounded-[11px] p-[30px] text-center transition-colors ${
-                    isDragOver ? 'border-primary text-text-strong' : 'border-border text-text-muted hover:border-primary'
+                    isDragOver
+                      ? 'border-primary text-text-strong'
+                      : 'border-border text-text-muted hover:border-primary'
                   }`}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
@@ -1861,7 +1975,9 @@ services:
                   <div className="flex justify-center mb-[9px]">
                     <Upload className={`w-7 h-7 ${isDragOver ? 'text-primary' : 'text-text-faint'}`} />
                   </div>
-                  <p className="text-[13.5px] font-medium mb-3">Drag &amp; drop your docker-compose.override.yml here</p>
+                  <p className="text-[13.5px] font-medium mb-3">
+                    Drag &amp; drop your docker-compose.override.yml here
+                  </p>
                   <div className="flex items-center justify-center gap-3">
                     <label className="bg-primary text-white px-4 py-2 rounded-[9px] text-[13.5px] font-semibold hover:brightness-110 transition cursor-pointer">
                       Browse files
@@ -1893,7 +2009,8 @@ services:
                     <div className="text-sm">
                       <div className="font-semibold text-info">Docker Compose override</div>
                       <div className="text-text-muted mt-1 text-[12.5px]">
-                        Override files allow you to customize services, add volumes, modify environment variables, and configure networking without modifying the base compose file.
+                        Override files allow you to customize services, add volumes, modify environment variables, and
+                        configure networking without modifying the base compose file.
                       </div>
                     </div>
                   </div>
@@ -1952,7 +2069,10 @@ services:
               <div className="mt-4 space-y-2">
                 <h4 className="text-[13.5px] font-semibold text-text-strong">Uploaded files</h4>
                 {uploadedFiles.map((file, index) => (
-                  <div key={index} className="flex items-center gap-[10px] px-[13px] py-[10px] bg-surface-2 border border-border-soft rounded-[9px]">
+                  <div
+                    key={index}
+                    className="flex items-center gap-[10px] px-[13px] py-[10px] bg-surface-2 border border-border-soft rounded-[9px]"
+                  >
                     <FileText className="w-4 h-4 text-text-muted flex-none" />
                     <span className="flex-1 font-mono text-[12.5px]">{file}</span>
                     <button
@@ -2004,7 +2124,10 @@ services:
               <h4 className="text-[13.5px] font-semibold text-text-strong mb-3">Port mappings</h4>
               <div className="space-y-3 mb-3">
                 {ports.map((port, index) => (
-                  <div key={index} className="grid grid-cols-8 gap-3 items-center p-[14px] bg-surface-2 rounded-[10px] border border-border-soft">
+                  <div
+                    key={index}
+                    className="grid grid-cols-8 gap-3 items-center p-[14px] bg-surface-2 rounded-[10px] border border-border-soft"
+                  >
                     <div className="col-span-2">
                       <input
                         type="number"
@@ -2061,7 +2184,10 @@ services:
               <h4 className="text-[13.5px] font-semibold text-text-strong mb-3">Volume mounts</h4>
               <div className="space-y-3 mb-3">
                 {volumes.map((volume, index) => (
-                  <div key={index} className="grid grid-cols-8 gap-3 items-center p-[14px] bg-surface-2 rounded-[10px] border border-border-soft">
+                  <div
+                    key={index}
+                    className="grid grid-cols-8 gap-3 items-center p-[14px] bg-surface-2 rounded-[10px] border border-border-soft"
+                  >
                     <div className="col-span-3">
                       <input
                         type="text"
@@ -2148,7 +2274,12 @@ services:
                     <CheckRow key={`e-${index}`} status="fail" title={err.field} message={err.message} />
                   ))}
                   {validationResult.warnings.map((warning, index) => (
-                    <CheckRow key={`w-${index}`} status="warn" title={warning.field || 'Warning'} message={warning.message} />
+                    <CheckRow
+                      key={`w-${index}`}
+                      status="warn"
+                      title={warning.field || 'Warning'}
+                      message={warning.message}
+                    />
                   ))}
                   {validationResult.ok && validationResult.errors.length === 0 && (
                     <CheckRow status="pass" title="Configuration valid" message="All configuration checks passed" />
@@ -2198,22 +2329,21 @@ services:
                   who never enrolled. Either way there must be a real choice on
                   offer: an app the catalog publishes on exactly one channel
                   renders nothing, even when reached via ?channel=. */}
-              {((enrolled && availableChannels.length > 1) || searchParams.has('channel')) && channelOptions.length > 1 && (
-                <div>
-                  <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Channel</h4>
-                  <div className={channelSwitching ? 'pointer-events-none opacity-50' : undefined}>
-                    <RadioGroup
-                      name="channel"
-                      value={followedChannel}
-                      onChange={(next) => void switchChannel(next)}
-                      options={channelOptions}
-                    />
+              {((enrolled && availableChannels.length > 1) || searchParams.has('channel')) &&
+                channelOptions.length > 1 && (
+                  <div>
+                    <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Channel</h4>
+                    <div className={channelSwitching ? 'pointer-events-none opacity-50' : undefined}>
+                      <RadioGroup
+                        name="channel"
+                        value={followedChannel}
+                        onChange={(next) => void switchChannel(next)}
+                        options={channelOptions}
+                      />
+                    </div>
+                    {channelSwitchError && <div className="mt-1.5 text-[12.5px] text-danger">{channelSwitchError}</div>}
                   </div>
-                  {channelSwitchError && (
-                    <div className="mt-1.5 text-[12.5px] text-danger">{channelSwitchError}</div>
-                  )}
-                </div>
-              )}
+                )}
 
               {/* Restore-on-install (spec 007, FR-041): unconditional summary
                   acknowledgement whenever a restore is happening — naming
@@ -2233,7 +2363,11 @@ services:
               )}
 
               {platformRefusal && (
-                <div role="alert" data-testid="platform-compat-notice" className="flex items-start gap-2 px-3 py-2 rounded-[10px] bg-danger/10 text-[13px] text-text-strong">
+                <div
+                  role="alert"
+                  data-testid="platform-compat-notice"
+                  className="flex items-start gap-2 px-3 py-2 rounded-[10px] bg-danger/10 text-[13px] text-text-strong"
+                >
                   <AlertTriangle className="w-4 h-4 text-danger flex-none mt-px" />
                   <span>
                     {platformRefusal.detail ?? 'This app version needs a newer version of Hola.'}{' '}
@@ -2247,7 +2381,10 @@ services:
                 <input
                   type="text"
                   value={instanceName}
-                  onChange={(e) => { setInstanceName(e.target.value); setNameTouched(true); }}
+                  onChange={(e) => {
+                    setInstanceName(e.target.value);
+                    setNameTouched(true);
+                  }}
                   placeholder={app.name}
                   className="w-full h-[38px] px-3 bg-surface-2 border border-border rounded-[10px] text-sm outline-none focus:border-primary transition"
                 />
@@ -2255,9 +2392,13 @@ services:
                   <span className="text-text-muted">Address:</span>
                   {availability ? (
                     <>
-                      <span className="font-mono text-text-strong">https://{availability.host || `${subdomain || '…'}.…`}</span>
+                      <span className="font-mono text-text-strong">
+                        https://{availability.host || `${subdomain || '…'}.…`}
+                      </span>
                       {availability.available ? (
-                        <span className="inline-flex items-center gap-1 text-success"><Check className="w-3.5 h-3.5" /> available</span>
+                        <span className="inline-flex items-center gap-1 text-success">
+                          <Check className="w-3.5 h-3.5" /> available
+                        </span>
                       ) : (
                         <span className="text-danger">
                           {availability.reason === 'taken'
@@ -2282,16 +2423,19 @@ services:
                   <div className="mt-2 flex items-start gap-2 px-3 py-2 rounded-[10px] bg-info/10 text-[12.5px] text-text-muted">
                     <AlertTriangle className="w-4 h-4 text-info flex-none mt-px" />
                     <span>
-                      This copy follows the {followedChannel} channel: it receives {followedChannel} releases
-                      as well as stable ones, and starts with empty data. Give it a distinct
-                      name so it gets its own address.
+                      This copy follows the {followedChannel} channel: it receives {followedChannel} releases as well as
+                      stable ones, and starts with empty data. Give it a distinct name so it gets its own address.
                     </span>
                   </div>
-                ) : allowMultiple && (
-                  <div className="mt-2 flex items-start gap-2 px-3 py-2 rounded-[10px] bg-warning/10 text-[12.5px] text-text-muted">
-                    <AlertTriangle className="w-4 h-4 text-warning flex-none mt-px" />
-                    <span>Installing an additional instance. Give it a distinct name so it gets its own address and data.</span>
-                  </div>
+                ) : (
+                  allowMultiple && (
+                    <div className="mt-2 flex items-start gap-2 px-3 py-2 rounded-[10px] bg-warning/10 text-[12.5px] text-text-muted">
+                      <AlertTriangle className="w-4 h-4 text-warning flex-none mt-px" />
+                      <span>
+                        Installing an additional instance. Give it a distinct name so it gets its own address and data.
+                      </span>
+                    </div>
+                  )
                 )}
               </div>
 
@@ -2313,7 +2457,8 @@ services:
                     }}
                   />
                   <p className="mt-1.5 text-[12px] text-text-muted">
-                    Enabling an optional service starts extra containers and uses more resources. You can change these later on the app's page.
+                    Enabling an optional service starts extra containers and uses more resources. You can change these
+                    later on the app's page.
                   </p>
                 </div>
               )}
@@ -2323,10 +2468,13 @@ services:
                 {Object.keys(systemOverrides).length > 0 ? (
                   <div className="bg-surface-2 border border-border-soft rounded-[11px] overflow-hidden">
                     {Object.entries(systemOverrides).map(([key, value]) => (
-                      <div key={key} className="flex justify-between items-center px-4 py-3 border-b border-border-soft last:border-b-0">
+                      <div
+                        key={key}
+                        className="flex justify-between items-center px-4 py-3 border-b border-border-soft last:border-b-0"
+                      >
                         <span className="text-[13px] text-text-muted">{key}</span>
                         <span className="text-[13px] font-mono">
-                          {systemEnvVars.find(v => v.key === key)?.isSecret ? '••••••••' : value}
+                          {systemEnvVars.find((v) => v.key === key)?.isSecret ? '••••••••' : value}
                         </span>
                       </div>
                     ))}
@@ -2338,14 +2486,19 @@ services:
 
               <div>
                 <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Application variables</h4>
-                {envVars.filter(env => env.key).length > 0 ? (
+                {envVars.filter((env) => env.key).length > 0 ? (
                   <div className="bg-surface-2 border border-border-soft rounded-[11px] overflow-hidden">
-                    {envVars.filter(env => env.key).map((env, index) => (
-                      <div key={index} className="flex justify-between items-center px-4 py-3 border-b border-border-soft last:border-b-0">
-                        <span className="text-[13px] text-text-muted">{env.key}</span>
-                        <span className="text-[13px] font-mono">{env.isSecret ? '••••••••' : env.value}</span>
-                      </div>
-                    ))}
+                    {envVars
+                      .filter((env) => env.key)
+                      .map((env, index) => (
+                        <div
+                          key={index}
+                          className="flex justify-between items-center px-4 py-3 border-b border-border-soft last:border-b-0"
+                        >
+                          <span className="text-[13px] text-text-muted">{env.key}</span>
+                          <span className="text-[13px] font-mono">{env.isSecret ? '••••••••' : env.value}</span>
+                        </div>
+                      ))}
                   </div>
                 ) : (
                   <div className="text-[13px] text-text-muted">No application variables configured</div>
@@ -2354,14 +2507,21 @@ services:
 
               <div>
                 <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Port mappings</h4>
-                {ports.filter(port => port.host && port.container).length > 0 ? (
+                {ports.filter((port) => port.host && port.container).length > 0 ? (
                   <div className="bg-surface-2 border border-border-soft rounded-[11px] overflow-hidden">
-                    {ports.filter(port => port.host && port.container).map((port, index) => (
-                      <div key={index} className="flex justify-between items-center px-4 py-3 border-b border-border-soft last:border-b-0">
-                        <span className="text-[13px] font-mono">{port.host}:{port.container}</span>
-                        <span className="text-[13px] text-text-muted uppercase">{port.protocol}</span>
-                      </div>
-                    ))}
+                    {ports
+                      .filter((port) => port.host && port.container)
+                      .map((port, index) => (
+                        <div
+                          key={index}
+                          className="flex justify-between items-center px-4 py-3 border-b border-border-soft last:border-b-0"
+                        >
+                          <span className="text-[13px] font-mono">
+                            {port.host}:{port.container}
+                          </span>
+                          <span className="text-[13px] text-text-muted uppercase">{port.protocol}</span>
+                        </div>
+                      ))}
                   </div>
                 ) : (
                   <div className="text-[13px] text-text-muted">No port mappings configured</div>
@@ -2370,14 +2530,23 @@ services:
 
               <div>
                 <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Volume mounts</h4>
-                {volumes.filter(volume => volume.containerPath).length > 0 ? (
+                {volumes.filter((volume) => volume.containerPath).length > 0 ? (
                   <div className="bg-surface-2 border border-border-soft rounded-[11px] overflow-hidden">
-                    {volumes.filter(volume => volume.containerPath).map((volume, index) => (
-                      <div key={index} className="flex justify-between items-center px-4 py-3 border-b border-border-soft last:border-b-0">
-                        <span className="text-[13px] font-mono">{volume.hostPath || '<auto>'}:{volume.containerPath}</span>
-                        <span className="text-[13px] text-text-muted">{volume.readOnly ? 'READ-ONLY' : 'READ-WRITE'}</span>
-                      </div>
-                    ))}
+                    {volumes
+                      .filter((volume) => volume.containerPath)
+                      .map((volume, index) => (
+                        <div
+                          key={index}
+                          className="flex justify-between items-center px-4 py-3 border-b border-border-soft last:border-b-0"
+                        >
+                          <span className="text-[13px] font-mono">
+                            {volume.hostPath || '<auto>'}:{volume.containerPath}
+                          </span>
+                          <span className="text-[13px] text-text-muted">
+                            {volume.readOnly ? 'READ-ONLY' : 'READ-WRITE'}
+                          </span>
+                        </div>
+                      ))}
                   </div>
                 ) : (
                   <div className="text-[13px] text-text-muted">No volume mounts configured</div>
@@ -2386,61 +2555,76 @@ services:
             </div>
 
             {installPreflight && (
-              <div role="alert" data-testid="install-preflight-blocked" className="flex items-start gap-3 px-4 py-[14px] rounded-[11px] bg-danger-weak border border-danger/20 text-danger mb-4">
+              <div
+                role="alert"
+                data-testid="install-preflight-blocked"
+                className="flex items-start gap-3 px-4 py-[14px] rounded-[11px] bg-danger-weak border border-danger/20 text-danger mb-4"
+              >
                 <AlertTriangle className="w-5 h-5 flex-none mt-0.5" />
                 <div>
                   <div className="text-[13.5px] font-semibold">
-                    {'error' in installPreflight ? 'Could not run preflight' : `Preflight failed for ${subdomain ? `'${subdomain}'` : 'this install'}`}
+                    {'error' in installPreflight
+                      ? 'Could not run preflight'
+                      : `Preflight failed for ${subdomain ? `'${subdomain}'` : 'this install'}`}
                   </div>
                   {'error' in installPreflight ? (
                     <div className="text-[12.5px] text-text-muted mt-0.5">{installPreflight.error}</div>
-                  ) : installPreflight.failed.map((check) => (
-                    <div key={check.name} className="text-[12.5px] text-text-muted mt-0.5">
-                      <span className="font-mono">{check.name}</span>: {check.detail ?? 'failed'}
-                      {check.remediation ? ` ${check.remediation}` : ''}
-                    </div>
-                  ))}
+                  ) : (
+                    installPreflight.failed.map((check) => (
+                      <div key={check.name} className="text-[12.5px] text-text-muted mt-0.5">
+                        <span className="font-mono">{check.name}</span>: {check.detail ?? 'failed'}
+                        {check.remediation ? ` ${check.remediation}` : ''}
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}
 
-            {draftFinalization.error && (() => {
-              const alreadyInstalled = asAlreadyInstalled(draftFinalization.errorDetails);
-              return (
-                <div className="flex items-start gap-3 px-4 py-[14px] rounded-[11px] bg-danger-weak border border-danger/20 text-danger mb-4">
-                  <AlertTriangle className="w-5 h-5 flex-none mt-0.5" />
-                  <div>
-                    <div className="text-[13.5px] font-semibold">Could not install</div>
-                    {alreadyInstalled ? (
-                      // spec 005 US4: the server refused a conflicting single-instance
-                      // install — turn it into Switch / Open / Install-separate rather
-                      // than a dead-end message.
-                      <AlreadyInstalledPanel
-                        details={alreadyInstalled}
-                        requestedChannel={followedChannel}
-                        onSwitch={handleSwitchExisting}
-                        onInstallSeparate={handleInstallSeparate}
-                      />
-                    ) : (
-                      <>
-                        <div className="text-[12.5px] text-text-muted mt-0.5">{draftFinalization.error}</div>
-                        {/* spec 004: a 409 PROVIDER_EXISTS names the deployment already
+            {draftFinalization.error &&
+              (() => {
+                const alreadyInstalled = asAlreadyInstalled(draftFinalization.errorDetails);
+                return (
+                  <div className="flex items-start gap-3 px-4 py-[14px] rounded-[11px] bg-danger-weak border border-danger/20 text-danger mb-4">
+                    <AlertTriangle className="w-5 h-5 flex-none mt-0.5" />
+                    <div>
+                      <div className="text-[13.5px] font-semibold">Could not install</div>
+                      {alreadyInstalled ? (
+                        // spec 005 US4: the server refused a conflicting single-instance
+                        // install — turn it into Switch / Open / Install-separate rather
+                        // than a dead-end message.
+                        <AlreadyInstalledPanel
+                          details={alreadyInstalled}
+                          requestedChannel={followedChannel}
+                          onSwitch={handleSwitchExisting}
+                          onInstallSeparate={handleInstallSeparate}
+                        />
+                      ) : (
+                        <>
+                          <div className="text-[12.5px] text-text-muted mt-0.5">{draftFinalization.error}</div>
+                          {/* spec 004: a 409 PROVIDER_EXISTS names the deployment already
                             providing the contract — link straight to it. */}
-                        {(() => {
-                          const details = draftFinalization.errorDetails as { code?: string; existing?: { id?: string; name?: string } } | null;
-                          if (details?.code !== 'PROVIDER_EXISTS' || !details.existing?.id) return null;
-                          return (
-                            <Link to={`/deployments/${details.existing.id}`} className="inline-block mt-1.5 text-primary hover:underline text-[12.5px]">
-                              View {details.existing.name ?? 'the existing install'} →
-                            </Link>
-                          );
-                        })()}
-                      </>
-                    )}
+                          {(() => {
+                            const details = draftFinalization.errorDetails as {
+                              code?: string;
+                              existing?: { id?: string; name?: string };
+                            } | null;
+                            if (details?.code !== 'PROVIDER_EXISTS' || !details.existing?.id) return null;
+                            return (
+                              <Link
+                                to={`/deployments/${details.existing.id}`}
+                                className="inline-block mt-1.5 text-primary hover:underline text-[12.5px]"
+                              >
+                                View {details.existing.name ?? 'the existing install'} →
+                              </Link>
+                            );
+                          })()}
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })()}
+                );
+              })()}
 
             <div className="flex items-start gap-3 px-4 py-[14px] rounded-[11px] bg-info/10">
               <div className="w-5 h-5 bg-info rounded-full flex items-center justify-center flex-none mt-0.5">
@@ -2449,7 +2633,8 @@ services:
               <div>
                 <div className="text-[13.5px] font-semibold text-info">Ready to install</div>
                 <div className="text-[12.5px] text-text-muted mt-0.5">
-                  The installation will begin immediately after confirmation. You can monitor progress in the deployments section.
+                  The installation will begin immediately after confirmation. You can monitor progress in the
+                  deployments section.
                 </div>
               </div>
             </div>
@@ -2523,15 +2708,21 @@ services:
                     onClick={clickable ? () => setCurrentStep(index) : undefined}
                     className={`flex items-center gap-[9px] flex-none ${clickable ? 'cursor-pointer' : ''}`}
                   >
-                    <div className={`w-7 h-7 flex-none rounded-full flex items-center justify-center text-[12.5px] font-semibold font-mono border-[1.5px] ${circleClass}`}>
+                    <div
+                      className={`w-7 h-7 flex-none rounded-full flex items-center justify-center text-[12.5px] font-semibold font-mono border-[1.5px] ${circleClass}`}
+                    >
                       {done ? <Check className="w-[14px] h-[14px]" /> : index + 1}
                     </div>
-                    <span className={`hidden md:block text-[12.5px] font-medium whitespace-nowrap ${active || done ? 'text-text-strong' : 'text-text-faint'}`}>
+                    <span
+                      className={`hidden md:block text-[12.5px] font-medium whitespace-nowrap ${active || done ? 'text-text-strong' : 'text-text-faint'}`}
+                    >
                       {step.name}
                     </span>
                   </div>
                   {index < steps.length - 1 && (
-                    <div className={`flex-1 h-[2px] mx-[10px] rounded min-w-[14px] ${index < currentStep ? 'bg-success' : 'bg-border'}`} />
+                    <div
+                      className={`flex-1 h-[2px] mx-[10px] rounded min-w-[14px] ${index < currentStep ? 'bg-success' : 'bg-border'}`}
+                    />
                   )}
                 </React.Fragment>
               );

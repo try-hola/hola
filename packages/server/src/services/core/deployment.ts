@@ -1604,7 +1604,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     this.assertMcpAnswersValid(app, declaration, ids);
   }
 
-  /** `MCP_ENDPOINT_INVALID` for an answered id the declaration declares but does not resolve `ok`. */
+  /**
+   * `MCP_ENDPOINT_UNUSED` for an answered id whose optional bound setting is empty (#767), and
+   * `MCP_ENDPOINT_INVALID` for any other declared id that does not resolve `ok`.
+   */
   private assertMcpAnswersValid(
     app: string,
     declaration: Pick<TargetDeclaration, 'accepts' | 'mcp' | 'mcpResolution'>,
@@ -1615,11 +1618,24 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       declaredMcpEndpoints({ accepts: declaration.accepts, mcp: declaration.mcp }).map((e) => e.id),
     );
     const consentable = new Set(consentableMcpEndpoints(declaration).map((c) => c.endpoint.id));
-    const invalid = [...new Set(ids)].filter((id) => declared.has(id) && !consentable.has(id));
+    const refused = [...new Set(ids)].filter((id) => declared.has(id) && !consentable.has(id));
+    const unusedSettings = new Map<string, string>();
+    for (const id of refused) {
+      const r = declaration.mcpResolution?.[id];
+      if (r?.status === 'unused') unusedSettings.set(id, r.setting);
+    }
+    const invalid = refused.filter((id) => !unusedSettings.has(id));
     if (invalid.length > 0) {
       throw new ValidationError(
         `MCP endpoint ${invalid.map((i) => `'${i}'`).join(', ')} of '${app}' cannot be consented to: it does not resolve against the release's compose. Fix the bundle or read its resolution on the draft.`,
         { code: 'MCP_ENDPOINT_INVALID', endpoints: invalid },
+      );
+    }
+    if (unusedSettings.size > 0) {
+      const unused = [...unusedSettings.keys()];
+      throw new ValidationError(
+        `MCP endpoint ${unused.map((i) => `'${i}'`).join(', ')} of '${app}' is not in use: its setting ${[...new Set(unusedSettings.values())].join(', ')} is empty. Set a value first, then consent.`,
+        { code: 'MCP_ENDPOINT_UNUSED', endpoints: unused },
       );
     }
   }
@@ -9758,9 +9774,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * never create duplicate clients. Throws on provisioning failure so the lifecycle
    * job fails before any container starts.
    */
-  private async provisionAuth(
-    deployment: EnhancedDeploymentDetail,
-  ): Promise<{
+  private async provisionAuth(deployment: EnhancedDeploymentDetail): Promise<{
     env: Record<string, string>;
     credentials?: ProvisionCredentials;
     auth: NonNullable<FinalizedManifest['auth']>;

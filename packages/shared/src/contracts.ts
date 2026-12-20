@@ -50,7 +50,19 @@
  */
 
 import { appDnsNameProblem } from './compose-validate';
-import type { AppBackupConfig, AppBackupDeclaration, AppBackupHook, AppBackupParticipation, AppMcpEndpoint, AppRestoreDeclaration, BackupCoverageState, ContractCoverage, RestoreCoverage, RestoreCoverageState } from './index';
+import type {
+  AppBackupConfig,
+  AppBackupDeclaration,
+  AppBackupHook,
+  AppEnvVar,
+  AppBackupParticipation,
+  AppMcpEndpoint,
+  AppRestoreDeclaration,
+  BackupCoverageState,
+  ContractCoverage,
+  RestoreCoverage,
+  RestoreCoverageState,
+} from './index';
 
 /**
  * How a contract's two sides actually exchange (ADR 0004 §5).
@@ -169,7 +181,7 @@ export const CONTRACTS: readonly ContractDefinition[] = [
         'apps keep on disk. It needs this to back them up. Grant it only to an app you trust with ' +
         'everything on this host.',
     },
-    summary: 'Consistent capture of an app\'s data, with optional pre/post hooks around the file capture.',
+    summary: "Consistent capture of an app's data, with optional pre/post hooks around the file capture.",
   },
   {
     id: 'push',
@@ -178,7 +190,7 @@ export const CONTRACTS: readonly ContractDefinition[] = [
     providerKind: 'platform',
     participation: 'declared',
     acceptorBlock: 'push',
-    summary: 'Bulk data loaded into declared directories under the app\'s data root.',
+    summary: "Bulk data loaded into declared directories under the app's data root.",
   },
   {
     id: 'container-logs',
@@ -195,7 +207,7 @@ export const CONTRACTS: readonly ContractDefinition[] = [
         'labelled. It cannot start, stop or reach into them. Grant it only to a log collector you trust ' +
         'with everything on this host.',
     },
-    summary: 'Continuous read access to every container\'s logs for a trusted collector; every install is a subject.',
+    summary: "Continuous read access to every container's logs for a trusted collector; every install is a subject.",
   },
   {
     id: 'restore',
@@ -308,7 +320,9 @@ export function providerGrantsFor(provides: string[] | undefined): Array<{ ref: 
  */
 export function missingGrantConsents(provides: string[] | undefined, consented: string[] | undefined): string[] {
   const ok = new Set(consented ?? []);
-  return providerGrantsFor(provides).filter((g) => !ok.has(g.ref)).map((g) => g.ref);
+  return providerGrantsFor(provides)
+    .filter((g) => !ok.has(g.ref))
+    .map((g) => g.ref);
 }
 
 /**
@@ -479,6 +493,27 @@ export const MCP_PATH_MAX_LENGTH = 256;
 export const MCP_PARAM_NAME_PATTERN = /^[a-z][a-z0-9]{0,15}$/;
 /** The value a path placeholder may take once resolved from the app's env. */
 export const MCP_PARAM_VALUE_PATTERN = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$/;
+/**
+ * An empty value of an optional setting (non-secret and not `required: true`, the param-validate rule)
+ * that a `params` entry binds: the endpoint is unused, not invalid (spec 002, #767). A required setting
+ * left empty, or any non-empty value outside {@link MCP_PARAM_VALUE_PATTERN}, stays `param-value-invalid`.
+ */
+export function isUnusedMcpParamValue(row: Pick<AppEnvVar, 'value' | 'isSecret' | 'required'>): boolean {
+  return !row.isSecret && row.value === '' && row.required !== true;
+}
+
+/** The first bound setting that leaves `endpoint` unused in `env`, or `undefined` when none does. */
+export function unusedMcpParamSetting(
+  endpoint: Pick<AppMcpEndpoint, 'params'>,
+  env: readonly Pick<AppEnvVar, 'key' | 'value' | 'isSecret' | 'required'>[],
+): string | undefined {
+  for (const param of Object.values(endpoint.params ?? {})) {
+    const row = env.find((e) => e.key === param.env);
+    if (row && isUnusedMcpParamValue(row)) return param.env;
+  }
+  return undefined;
+}
+
 /** An env key named by `auth.secretEnv` or `params.<name>.env`. */
 export const MCP_ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 export const MCP_MAX_ENDPOINTS = 8;
@@ -506,15 +541,18 @@ export type McpEndpointCheck = { ok: true; endpoint: AppMcpEndpoint } | { ok: fa
  */
 export function checkMcpEndpoint(raw: unknown): McpEndpointCheck {
   if (!isRecord(raw)) return { ok: false, reason: 'not an object' };
-  if (!onlyKeys(raw, ['id', 'transport', 'service', 'port', 'path', 'params', 'auth'])) return { ok: false, reason: 'unknown key' };
+  if (!onlyKeys(raw, ['id', 'transport', 'service', 'port', 'path', 'params', 'auth']))
+    return { ok: false, reason: 'unknown key' };
   const { id, transport, service, port, path, params, auth } = raw;
   if (typeof id !== 'string' || !MCP_ID_PATTERN.test(id)) return { ok: false, reason: 'invalid id' };
   if (transport !== 'streamable-http') return { ok: false, reason: 'invalid transport' };
   if (typeof service !== 'string' || !MCP_SERVICE_PATTERN.test(service) || appDnsNameProblem(service) !== undefined) {
     return { ok: false, reason: 'invalid service' };
   }
-  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, reason: 'invalid port' };
-  if (typeof path !== 'string' || path.length > MCP_PATH_MAX_LENGTH || !MCP_PATH_PATTERN.test(path)) return { ok: false, reason: 'invalid path' };
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535)
+    return { ok: false, reason: 'invalid port' };
+  if (typeof path !== 'string' || path.length > MCP_PATH_MAX_LENGTH || !MCP_PATH_PATTERN.test(path))
+    return { ok: false, reason: 'invalid path' };
 
   const placeholders = mcpPathPlaceholders(path);
   let endpointParams: Record<string, { env: string }> | undefined;
@@ -525,8 +563,10 @@ export function checkMcpEndpoint(raw: unknown): McpEndpointCheck {
     endpointParams = {};
     for (const name of names) {
       const p = params[name];
-      if (!MCP_PARAM_NAME_PATTERN.test(name) || !isRecord(p) || !onlyKeys(p, ['env'])) return { ok: false, reason: 'invalid param' };
-      if (typeof p.env !== 'string' || !MCP_ENV_KEY_PATTERN.test(p.env)) return { ok: false, reason: 'invalid param env' };
+      if (!MCP_PARAM_NAME_PATTERN.test(name) || !isRecord(p) || !onlyKeys(p, ['env']))
+        return { ok: false, reason: 'invalid param' };
+      if (typeof p.env !== 'string' || !MCP_ENV_KEY_PATTERN.test(p.env))
+        return { ok: false, reason: 'invalid param env' };
       endpointParams[name] = { env: p.env };
     }
   }
@@ -544,7 +584,8 @@ export function checkMcpEndpoint(raw: unknown): McpEndpointCheck {
     endpointAuth = { mode: 'none' };
   } else if (auth.mode === 'bearer') {
     if (!onlyKeys(auth, ['mode', 'secretEnv'])) return { ok: false, reason: 'invalid auth' };
-    if (typeof auth.secretEnv !== 'string' || !MCP_ENV_KEY_PATTERN.test(auth.secretEnv)) return { ok: false, reason: 'invalid secretEnv' };
+    if (typeof auth.secretEnv !== 'string' || !MCP_ENV_KEY_PATTERN.test(auth.secretEnv))
+      return { ok: false, reason: 'invalid secretEnv' };
     endpointAuth = { mode: 'bearer', secretEnv: auth.secretEnv };
   } else {
     return { ok: false, reason: 'invalid auth mode' };
@@ -664,8 +705,22 @@ export function isDatabaseImage(imageRef: string): boolean {
  * pull request alongside `DATABASE_IMAGE_FAMILIES`.
  */
 const COMPANION_ROLE_WORDS: ReadonlySet<string> = new Set([
-  'adminer', 'admin', 'agent', 'backup', 'backups', 'cli', 'client', 'dump',
-  'exporter', 'express', 'init', 'operator', 'proxy', 'restore', 'ui', 'web',
+  'adminer',
+  'admin',
+  'agent',
+  'backup',
+  'backups',
+  'cli',
+  'client',
+  'dump',
+  'exporter',
+  'express',
+  'init',
+  'operator',
+  'proxy',
+  'restore',
+  'ui',
+  'web',
 ]);
 
 /** Whether any hyphen-separated word of the remainder names a companion role. */

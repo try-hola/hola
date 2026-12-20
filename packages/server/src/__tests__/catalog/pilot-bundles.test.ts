@@ -126,14 +126,14 @@ describe('the pilot manifests through the real coercers', () => {
     }
   });
 
-  test('a filled install resolves: Omnigraph graphs ok; Hindsight bank1 ok, empty bank2/bank3 invalid (P7)', () => {
+  test('a filled install resolves: Omnigraph graphs ok; Hindsight bank1 ok, empty optional bank2/bank3 unused (P7, #767)', () => {
     const og = resolveMcpEndpoints(endpoints('omnigraph'), text('omnigraph/compose.yaml'), filled(rows('omnigraph')));
     expect(og).toEqual({ graphs: { status: 'ok', path: '/mcp' } });
     const hs = resolveMcpEndpoints(endpoints('hindsight'), text('hindsight/compose.yaml'), filled(rows('hindsight')));
     expect(hs).toEqual({
       bank1: { status: 'ok', path: '/mcp/default/' },
-      bank2: { status: 'invalid', reason: 'param-value-invalid' },
-      bank3: { status: 'invalid', reason: 'param-value-invalid' },
+      bank2: { status: 'unused', setting: 'HINDSIGHT_MCP_BANK_2' },
+      bank3: { status: 'unused', setting: 'HINDSIGHT_MCP_BANK_3' },
     });
   });
 

@@ -98,7 +98,7 @@ name.
 | `HINDSIGHT_MCP_TOKEN` | `isSecret: true`, `required: true`, `generate: { kind: "hex", length: 32 }`, label "MCP Gateway Token" | The MCP-only token (`HINDSIGHT_API_MCP_AUTH_TOKEN`) Hola's gateway uses. Description states it cannot use the REST API **and that it can reach every memory bank over MCP**; which banks are reachable through Hola is decided by the gateway profile, which is not Hindsight's own bank isolation |
 | `HINDSIGHT_MCP_DIRECT_ROUTE` | as Omnigraph's; default **[OPEN-2]** | Description adds: Hola's gateway can use Hindsight only in `gateway-only` mode, because Hindsight accepts one MCP credential at a time |
 | `HINDSIGHT_MCP_BANK_1` | `type: "string"`, `value: "default"`, `required: true`, `pattern: "^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$"`, `maxLength: 64` | Bank offered as endpoint `bank1`. Description: a name that does not exist is created on the first write |
-| `HINDSIGHT_MCP_BANK_2`, `HINDSIGHT_MCP_BANK_3` | as `_1` with `value: ""`, `required: false`, `advanced: true` | Empty means the slot is unused; Hola lists it as `invalid` (`param-value-invalid`) and it cannot be consented |
+| `HINDSIGHT_MCP_BANK_2`, `HINDSIGHT_MCP_BANK_3` | as `_1` with `value: ""`, `required: false`, `advanced: true` | Empty means the slot is unused; ~~Hola lists it as `invalid` (`param-value-invalid`)~~ *(amended 2026-12-20, #767)* Hola lists it as `unused` (neutral, not a problem) and it cannot be consented |
 | `HINDSIGHT_API_KEY` (changed text) | unchanged spec | "Bearer key for the REST API (`/v1/`), and for this app's own `/mcp` only while the direct route is open" |
 
 ### `mcp` block

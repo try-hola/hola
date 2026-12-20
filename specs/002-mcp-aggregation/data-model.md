@@ -42,11 +42,14 @@ Any other key in an entry or in `auth` drops the entry.
 |---|---|
 | ok | `{ status: 'ok'; path: string }` — `path` concrete (placeholders substituted) |
 | invalid | `{ status: 'invalid'; reason: McpInvalidReason }` |
+| unused *(added 2026-12-20, #767)* | `{ status: 'unused'; setting: string }` — an optional (non-secret, not `required: true`) setting a `params` entry binds is exactly empty and nothing else is wrong; `setting` is the env key. Not a fault; never consentable |
 
 `McpInvalidReason`: `service-missing` · `multi-replica` (`deploy.replicas` or `scale` > 1) ·
 `network-mode` (`network_mode` set) · `not-on-default-network` · `secret-not-declared` (no
 `isSecret` entry) · `secret-empty` · `param-not-declared` (missing or secret entry) ·
-`param-value-invalid` (outside `^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$`).
+`param-value-invalid` (outside `^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$`; since 2026-12-20, #767,
+an empty value counts here only when its setting is `required: true` — an empty optional one is
+`unused`).
 
 ## 4. `McpSnapshot` — what consent freezes
 
@@ -92,6 +95,7 @@ unique host-wide; no field holds a secret value.
 | State | When |
 |---|---|
 | `declared` | release declares it; deployment not enabled |
+| `unused` *(added 2026-12-20, #767)* | `mcpResolution` unused: an optional bound setting is empty. Neutral: not offered for consent, not a problem; takes precedence over every state below |
 | `invalid` | `mcpResolution` invalid (reason attached) |
 | `pending-consent` | enabled; no consent with an equal snapshot |
 | `consented` | equal-snapshot consent; attachment conditions met (slice 03 turns it `active`/`degraded`) |
