@@ -1,6 +1,6 @@
 /**
  * Database-backed Config Service - Phase 2
- * 
+ *
  * Manages system and backup settings with validation and database persistence.
  * Replaces file-based storage with database repository pattern.
  */
@@ -31,15 +31,15 @@ export interface DatabaseConfigService extends HealthCheckable {
   // System settings
   getSystemSettings(): Promise<SystemSettings>;
   updateSystemSettings(updates: Partial<SystemSettings>): Promise<SystemSettings>;
-  
+
   // Backup settings
   getBackupSettings(): Promise<BackupSettings>;
   updateBackupSettings(updates: Partial<BackupSettings>): Promise<BackupSettings>;
-  
+
   // Validation
   validateSystemSettings(settings: Partial<SystemSettings>): Promise<string[]>;
   validateBackupSettings(settings: Partial<BackupSettings>): Promise<string[]>;
-  
+
   // Initialization
   initialize(): Promise<void>;
 }
@@ -94,7 +94,7 @@ export class RealDatabaseConfigService implements DatabaseConfigService {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.logger.error('Database config health check failed', error as Error);
-      
+
       return {
         healthy: false,
         lastCheck: new Date(),
@@ -109,7 +109,7 @@ export class RealDatabaseConfigService implements DatabaseConfigService {
       if (!this.initialized) {
         await this.initialize();
       }
-      
+
       const settings = await this.repository.getSystemSettings();
       this.logger.debug('System settings retrieved from database');
       return settings;
@@ -124,9 +124,9 @@ export class RealDatabaseConfigService implements DatabaseConfigService {
       if (!this.initialized) {
         await this.initialize();
       }
-      
+
       const current = await this.getSystemSettings();
-      
+
       // Merge updates with current settings
       const updated: SystemSettings = {
         ...current,
@@ -135,10 +135,10 @@ export class RealDatabaseConfigService implements DatabaseConfigService {
         ...(updates.docker && { docker: { ...current.docker, ...updates.docker } }),
         ...(updates.tls && { tls: { ...current.tls, ...updates.tls } }),
         ...(updates.notifications && {
-          notifications: { ...current.notifications, ...updates.notifications }
+          notifications: { ...current.notifications, ...updates.notifications },
         }),
         ...(updates.channels && {
-          channels: { ...current.channels, ...updates.channels }
+          channels: { ...current.channels, ...updates.channels },
         }),
         // System env requires special handling to maintain array structure.
         // A FULL REPLACE, so a withheld secret sent back from a redacted form
@@ -171,7 +171,7 @@ export class RealDatabaseConfigService implements DatabaseConfigService {
       if (!this.initialized) {
         await this.initialize();
       }
-      
+
       const settings = await this.repository.getBackupSettings();
       this.logger.debug('Backup settings retrieved from database');
       return settings;
@@ -186,7 +186,7 @@ export class RealDatabaseConfigService implements DatabaseConfigService {
       if (!this.initialized) {
         await this.initialize();
       }
-      
+
       const current = await this.getBackupSettings();
       const updated = { ...current, ...updates };
 

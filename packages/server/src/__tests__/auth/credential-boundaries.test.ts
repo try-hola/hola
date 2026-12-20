@@ -27,12 +27,30 @@ import { route } from '../../server';
 import { ClientAddressResolver, TrustedProxies, recordPeerAddress } from '../../services/auth/client-address';
 import { getServices } from '../../services/simple-factory';
 import type { Principal } from '../../services/auth/auth-service';
-import { REDACTED, redactKnownSecrets, secretsFromCompose, secretsFromDotenv } from '../../services/core/secret-redaction';
+import {
+  REDACTED,
+  redactKnownSecrets,
+  secretsFromCompose,
+  secretsFromDotenv,
+} from '../../services/core/secret-redaction';
 import { MCP_VOLUMES } from '../../services/core/mcp/types';
 import { composeDoc } from '../mcp/compose-helpers';
 
-const ADMIN: Principal = { id: 'admin', type: 'user', name: 'Administrator', roles: ['admin'], capabilities: ['*'], metadata: { provider: 'admin-key' } };
-const READONLY: Principal = { id: 'user-1', type: 'user', name: 'Viewer', roles: ['user'], capabilities: [...READONLY_CAPABILITIES] };
+const ADMIN: Principal = {
+  id: 'admin',
+  type: 'user',
+  name: 'Administrator',
+  roles: ['admin'],
+  capabilities: ['*'],
+  metadata: { provider: 'admin-key' },
+};
+const READONLY: Principal = {
+  id: 'user-1',
+  type: 'user',
+  name: 'Viewer',
+  roles: ['user'],
+  capabilities: [...READONLY_CAPABILITIES],
+};
 
 function withPrincipal(req: Request, principal: Principal): Request {
   (req as Request & { authContext?: unknown }).authContext = { isAuthenticated: true, principal };
@@ -64,7 +82,8 @@ describe('credential boundaries', () => {
   describe('the session cookie', () => {
     const middleware = createAuthMiddleware();
     const ok = async () => new Response('ok');
-    const get = (cookie: string) => new Request(`${TEST_BASE_URL}/api/deployments`, { headers: { cookie: `${SESSION_COOKIE}=${cookie}` } });
+    const get = (cookie: string) =>
+      new Request(`${TEST_BASE_URL}/api/deployments`, { headers: { cookie: `${SESSION_COOKIE}=${cookie}` } });
 
     test('a cookie holding a credential the API accepts is NOT a session', async () => {
       featureFlags.useAuth = true;
@@ -86,7 +105,11 @@ describe('credential boundaries', () => {
     // It was a public, unauthenticated "for testing" route that reflected its
     // body on every production host. It is gone, and so is its exemption.
     const echo = () =>
-      new Request(`${TEST_BASE_URL}/api/echo`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"a":1}' });
+      new Request(`${TEST_BASE_URL}/api/echo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"a":1}',
+      });
 
     test('an unauthenticated request is refused when auth is on', async () => {
       featureFlags.useAuth = true;
@@ -125,7 +148,11 @@ describe('credential boundaries', () => {
       // The test graph's auth accepts anything as `mock-user` — a non-admin principal.
       const res = await login('hct_contract-token-from-an-app', '203.0.113.1');
       expect(res.status).toBe(401);
-      expect(res.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=`) && !c.startsWith(`${SESSION_COOKIE}=;`))).toBe(false);
+      expect(
+        res.headers
+          .getSetCookie()
+          .some((c) => c.startsWith(`${SESSION_COOKIE}=`) && !c.startsWith(`${SESSION_COOKIE}=;`)),
+      ).toBe(false);
     });
 
     test('the admin key opens an opaque session: the cookie is not the key, and it resolves', async () => {
@@ -134,7 +161,9 @@ describe('credential boundaries', () => {
       const key = 'the-real-admin-key-value';
       const res = await login(key, '203.0.113.2');
       expect(res.status).toBe(200);
-      const set = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`) && !c.startsWith(`${SESSION_COOKIE}=;`))!;
+      const set = res.headers
+        .getSetCookie()
+        .find((c) => c.startsWith(`${SESSION_COOKIE}=`) && !c.startsWith(`${SESSION_COOKIE}=;`))!;
       const value = decodeURIComponent(set.slice(SESSION_COOKIE.length + 1).split(';')[0]);
       expect(value).not.toContain(key);
       expect((await getServices().sessions.resolve(value))?.id).toBe('admin');
@@ -186,7 +215,10 @@ describe('credential boundaries', () => {
       const { token } = await getServices().sessions.create(ADMIN);
       await route(
         new URL(`${TEST_BASE_URL}${AUTH_API.logout}`),
-        new Request(`${TEST_BASE_URL}${AUTH_API.logout}`, { method: 'POST', headers: { cookie: `${SESSION_COOKIE}=${token}` } }),
+        new Request(`${TEST_BASE_URL}${AUTH_API.logout}`, {
+          method: 'POST',
+          headers: { cookie: `${SESSION_COOKIE}=${token}` },
+        }),
       );
       expect(await getServices().sessions.resolve(token)).toBeNull();
     });
@@ -228,12 +260,20 @@ describe('credential boundaries', () => {
 
     function stubSecrets() {
       const d = getServices().deployments;
-      stub(d, 'getConfig', async () => ({ appEnv: [{ key: 'DB_PASSWORD', value: SECRET, isSecret: true }], systemOverrides: {} }));
+      stub(d, 'getConfig', async () => ({
+        appEnv: [{ key: 'DB_PASSWORD', value: SECRET, isSecret: true }],
+        systemOverrides: {},
+      }));
       stub(d, 'getDeploymentLogs', async () => ({
         items: [{ timestamp: 't', service: 'db', level: 'info', message: `connecting with ${SECRET} and ${TOKEN}` }],
       }));
       stub(getServices().storage, 'fileExists', async (p: string) => p.endsWith('docker-compose.yml'));
-      stub(getServices().storage, 'readFileAsString', async () => `services:\n  app:\n    image: a:1\n    environment:\n      HOLA_CONTRACT_TOKEN: ${TOKEN}\n      PORT: "8080"\n`);
+      stub(
+        getServices().storage,
+        'readFileAsString',
+        async () =>
+          `services:\n  app:\n    image: a:1\n    environment:\n      HOLA_CONTRACT_TOKEN: ${TOKEN}\n      PORT: "8080"\n`,
+      );
     }
 
     const read = async (principal: Principal) => {
@@ -257,9 +297,16 @@ describe('credential boundaries', () => {
 
     // Review finding: a job's `error` carries Compose and lifecycle output and
     // was returned verbatim by the job routes (FR-047).
-    test('a failed job\'s error is redacted on the job and job-list routes', async () => {
+    test("a failed job's error is redacted on the job and job-list routes", async () => {
       stubSecrets();
-      const failed = { id: 'job-1', type: 'start', status: 'failed', startedAt: 't', deploymentId: 'dep-1', error: `compose failed: DB_PASSWORD=${SECRET}` };
+      const failed = {
+        id: 'job-1',
+        type: 'start',
+        status: 'failed',
+        startedAt: 't',
+        deploymentId: 'dep-1',
+        error: `compose failed: DB_PASSWORD=${SECRET}`,
+      };
       stub(getServices().jobs, 'getJob', async () => failed);
       stub(getServices().jobs, 'listJobs', async () => [failed]);
       for (const path of ['/api/jobs/job-1', '/api/jobs']) {
@@ -314,7 +361,9 @@ describe('credential boundaries', () => {
     test('job logs are redacted too', async () => {
       stubSecrets();
       stub(getServices().jobs, 'getJob', async () => ({ id: 'job-1', deploymentId: 'dep-1' }));
-      stub(getServices().logging, 'recentLogs', () => [{ timestamp: 't', service: 's', level: 'info', message: `env DB_PASSWORD=${SECRET}` }]);
+      stub(getServices().logging, 'recentLogs', () => [
+        { timestamp: 't', service: 's', level: 'info', message: `env DB_PASSWORD=${SECRET}` },
+      ]);
       const req = withPrincipal(new Request(`${TEST_BASE_URL}/api/jobs/job-1/logs`), READONLY);
       const body = JSON.stringify(await (await route(new URL(req.url), req)).json());
       expect(body).not.toContain(SECRET);
@@ -327,7 +376,9 @@ describe('credential boundaries', () => {
       expect(redactKnownSecrets('port 8080 true', ['8080', 'true'])).toBe('port 8080 true');
     });
     test('secrets are read from secret-looking keys only', () => {
-      expect(secretsFromCompose('services:\n  a:\n    environment:\n      - CLIENT_SECRET=s3cr3t-value\n      - PORT=80\n')).toEqual(['s3cr3t-value']);
+      expect(
+        secretsFromCompose('services:\n  a:\n    environment:\n      - CLIENT_SECRET=s3cr3t-value\n      - PORT=80\n'),
+      ).toEqual(['s3cr3t-value']);
       expect(secretsFromDotenv('DB_PASSWORD="quoted-pass"\nHOST=db\n')).toEqual(['quoted-pass']);
     });
   });
@@ -383,7 +434,13 @@ describe('non-admin authorization sweep', () => {
   });
 
   test('grant changes need manage:grants, not merely write:deployments', () => {
-    const operator: Principal = { id: 'op', type: 'user', name: 'Operator', roles: ['user'], capabilities: ['read:deployments', 'write:deployments'] };
+    const operator: Principal = {
+      id: 'op',
+      type: 'user',
+      name: 'Operator',
+      roles: ['user'],
+      capabilities: ['read:deployments', 'write:deployments'],
+    };
     expect(decide(operator, 'POST', '/api/deployments/x1/grants')).toBe('missing-capability');
     expect(decide(operator, 'DELETE', '/api/deployments/x1/grants/privileged:runner')).toBe('missing-capability');
     expect(decide(operator, 'GET', '/api/auth/sessions')).toBe('missing-capability');
@@ -420,17 +477,35 @@ describe('non-admin authorization sweep', () => {
   // Spec 002, slice 02: MCP consent rides the existing grant routes, so it needs the same
   // capability; no new route exists to forget to protect.
   test('MCP consent, revoke and disable need manage:grants on the existing routes', () => {
-    const operator: Principal = { id: 'op', type: 'user', name: 'Operator', roles: ['user'], capabilities: ['read:deployments', 'write:deployments'] };
+    const operator: Principal = {
+      id: 'op',
+      type: 'user',
+      name: 'Operator',
+      roles: ['user'],
+      capabilities: ['read:deployments', 'write:deployments'],
+    };
     expect(decide(operator, 'POST', '/api/deployments/x1/grants')).toBe('missing-capability');
-    expect(decide(operator, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:notes')}`)).toBe('missing-capability');
-    expect(decide(operator, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:*')}`)).toBe('missing-capability');
-    expect(decide(READONLY, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:*')}`)).toBe('missing-capability');
+    expect(decide(operator, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:notes')}`)).toBe(
+      'missing-capability',
+    );
+    expect(decide(operator, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:*')}`)).toBe(
+      'missing-capability',
+    );
+    expect(decide(READONLY, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:*')}`)).toBe(
+      'missing-capability',
+    );
     expect(decide(ADMIN, 'DELETE', `/api/deployments/x1/grants/${encodeURIComponent('mcp:*')}`)).toBe('allow');
   });
 });
 
 describe('consent answers in install and upgrade bodies need manage:grants', () => {
-  const OPERATOR: Principal = { id: 'op', type: 'user', name: 'Operator', roles: ['user'], capabilities: ['read:deployments', 'write:deployments'] };
+  const OPERATOR: Principal = {
+    id: 'op',
+    type: 'user',
+    name: 'Operator',
+    roles: ['user'],
+    capabilities: ['read:deployments', 'write:deployments'],
+  };
   const originals: Array<[Record<string, unknown>, string, unknown]> = [];
   const stub = (obj: unknown, key: string, value: unknown) => {
     const o = obj as Record<string, unknown>;
@@ -452,7 +527,11 @@ describe('consent answers in install and upgrade bodies need manage:grants', () 
 
   const post = async (path: string, body: unknown, principal: Principal) => {
     const req = withPrincipal(
-      new Request(`${TEST_BASE_URL}${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+      new Request(`${TEST_BASE_URL}${path}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+        headers: { 'content-type': 'application/json' },
+      }),
       principal,
     );
     return route(new URL(req.url), req);
@@ -474,13 +553,17 @@ describe('consent answers in install and upgrade bodies need manage:grants', () 
     stubDeployments();
     const res = await post('/api/deployments', { draftId: 'x', grants: ['backup@1'] }, OPERATOR);
     expect(res.status).toBe(403);
-    expect((await post('/api/deployments', { draftId: 'x', elevatedConsents: ['privileged:runner'] }, OPERATOR)).status).toBe(403);
+    expect(
+      (await post('/api/deployments', { draftId: 'x', elevatedConsents: ['privileged:runner'] }, OPERATOR)).status,
+    ).toBe(403);
     expect(reached).toEqual([]);
   });
 
   test('a malformed (non-list) answer is still an answer: the operator is refused', async () => {
     stubDeployments();
-    expect((await post('/api/deployments', { draftId: 'x', elevatedConsents: 'privileged:runner' }, OPERATOR)).status).toBe(403);
+    expect(
+      (await post('/api/deployments', { draftId: 'x', elevatedConsents: 'privileged:runner' }, OPERATOR)).status,
+    ).toBe(403);
     expect((await post('/api/deployments/d1/promote', { grants: 'backup@1' }, OPERATOR)).status).toBe(403);
     expect(reached).toEqual([]);
   });
@@ -527,7 +610,9 @@ describe('consent answers in install and upgrade bodies need manage:grants', () 
   // substring-matched against the declared refs.
   test('install answers must be lists of strings too, even for the administrator', async () => {
     stubDeployments();
-    expect((await post('/api/deployments', { draftId: 'x', elevatedConsents: 'privileged:runner' }, ADMIN)).status).toBe(400);
+    expect(
+      (await post('/api/deployments', { draftId: 'x', elevatedConsents: 'privileged:runner' }, ADMIN)).status,
+    ).toBe(400);
     expect((await post('/api/deployments', { draftId: 'x', grants: 'backup@1,restore@1' }, ADMIN)).status).toBe(400);
     expect(reached).toEqual([]);
   });
@@ -561,9 +646,14 @@ describe('credential boundaries: MCP runtime volumes', () => {
       const mounts = (svc.volumes ?? []) as string[];
       if (!mounts.some((v) => MCP_VOLUME_NAMES.includes(mountSource(v)))) continue;
       expect(mounts.map(mountSource), `${name} must not mount hola-data`).not.toContain('hola-data');
-      expect(mounts.some((v) => v.includes('docker.sock')), `${name} must not mount the Docker socket`).toBe(false);
+      expect(
+        mounts.some((v) => v.includes('docker.sock')),
+        `${name} must not mount the Docker socket`,
+      ).toBe(false);
       const env = ((svc.environment ?? []) as string[]).join('\n');
-      expect(env, `${name} must not receive the admin API key`).not.toMatch(/HOLA_API_KEY|HOLA_ADMIN|AUTHENTIK_BOOTSTRAP|AUTHENTIK_SECRET_KEY/);
+      expect(env, `${name} must not receive the admin API key`).not.toMatch(
+        /HOLA_API_KEY|HOLA_ADMIN|AUTHENTIK_BOOTSTRAP|AUTHENTIK_SECRET_KEY/,
+      );
       expect(svc.env_file, `${name} must not load an env file`).toBeUndefined();
     }
   });
@@ -594,7 +684,9 @@ describe('credential boundaries: MCP runtime volumes', () => {
   });
 
   test('the server mounts the MCP volumes only beneath the data root, never over it', () => {
-    const mounts = (composeDoc().services.server!.volumes as string[]).filter((v) => MCP_VOLUME_NAMES.includes(mountSource(v)));
+    const mounts = (composeDoc().services.server!.volumes as string[]).filter((v) =>
+      MCP_VOLUME_NAMES.includes(mountSource(v)),
+    );
     expect(mounts).toHaveLength(MCP_VOLUME_NAMES.length);
     for (const v of mounts) expect(v.split(':')[1]).toMatch(/^\/data\/runtime\/mcp\/[a-z]+$/);
   });

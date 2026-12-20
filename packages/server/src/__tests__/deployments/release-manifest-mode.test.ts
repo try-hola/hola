@@ -82,7 +82,15 @@ describe('release manifest.json mode (#735)', () => {
     const jobs = new RealJobService(database, logging);
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
     const drafts = new RealDraftService(storage, catalog, validation);
-    const deployments = new RealDeploymentService(storage, jobs, new MockDockerService(), drafts, routing, logging, new MockProvisionerService());
+    const deployments = new RealDeploymentService(
+      storage,
+      jobs,
+      new MockDockerService(),
+      drafts,
+      routing,
+      logging,
+      new MockProvisionerService(),
+    );
     return { jobs, drafts, deployments };
   }
 
@@ -94,13 +102,22 @@ describe('release manifest.json mode (#735)', () => {
     const created = await system.deployments.createFromDraft({ draftId, name: APP_ID, options: { autoStart: true } });
     await waitForJob(system.jobs, created.jobId!);
     expect(created.releaseId).toBeTruthy();
-    const manifestPath = join(dataRoot, 'deployments', created.deploymentId, 'releases', created.releaseId!, 'manifest.json');
+    const manifestPath = join(
+      dataRoot,
+      'deployments',
+      created.deploymentId,
+      'releases',
+      created.releaseId!,
+      'manifest.json',
+    );
     return { ...system, deploymentId: created.deploymentId, manifestPath };
   }
 
   test('a new release writes manifest.json 0600, and it holds the secret it protects', async () => {
     const { manifestPath } = await install();
-    const manifest = JSON.parse(await Bun.file(manifestPath).text()) as { appEnv?: Array<{ key: string; value: string }> };
+    const manifest = JSON.parse(await Bun.file(manifestPath).text()) as {
+      appEnv?: Array<{ key: string; value: string }>;
+    };
     expect(manifest.appEnv?.find((e) => e.key === 'DB_PASSWORD')?.value).toBe('seeded-secret-value');
     expect(await modeOf(manifestPath)).toBe(0o600);
   });
@@ -108,7 +125,9 @@ describe('release manifest.json mode (#735)', () => {
   test('a settings update rewrites manifest.json 0600 rather than inheriting its mode', async () => {
     const { deployments, jobs, deploymentId, manifestPath } = await install();
     await chmod(manifestPath, 0o644);
-    const res = await deployments.updateDeployment(deploymentId, { env: [{ key: 'DB_PASSWORD', value: 'rotated-value-123', isSecret: true }] });
+    const res = await deployments.updateDeployment(deploymentId, {
+      env: [{ key: 'DB_PASSWORD', value: 'rotated-value-123', isSecret: true }],
+    });
     if (res.jobId) await waitForJob(jobs, res.jobId);
     expect(await Bun.file(manifestPath).text()).toContain('rotated-value-123');
     expect(await modeOf(manifestPath)).toBe(0o600);

@@ -1,6 +1,6 @@
 /**
  * Docker service for container management operations
- * 
+ *
  * Provides Docker availability checks, version information, compose operations,
  * and log streaming capabilities with graceful degradation when Docker is unavailable.
  */
@@ -75,14 +75,23 @@ export function parseComposeHealthLines(stdout: string): ComposeHealthContainer[
     const t = line.trim();
     if (!t) continue;
     let row: Record<string, unknown>;
-    try { row = JSON.parse(t) as Record<string, unknown>; } catch { continue; }
+    try {
+      row = JSON.parse(t) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
     const status = typeof row.Status === 'string' ? row.Status : '';
     const labels = typeof row.Labels === 'string' ? row.Labels : '';
     const svc = /(?:^|,)com\.docker\.compose\.service=([^,]+)/.exec(labels)?.[1];
     const release = /(?:^|,)sh\.hola\.release=([^,]+)/.exec(labels)?.[1];
     const rawState = (typeof row.State === 'string' ? row.State : '').toLowerCase();
     const state: ComposeService['state'] =
-      rawState === 'running' || rawState === 'restarting' || rawState === 'exited' || rawState === 'dead' || rawState === 'created' || rawState === 'paused'
+      rawState === 'running' ||
+      rawState === 'restarting' ||
+      rawState === 'exited' ||
+      rawState === 'dead' ||
+      rawState === 'created' ||
+      rawState === 'paused'
         ? rawState
         : 'stopped';
     const exit = /^Exited \((-?\d+)\)/.exec(status);
@@ -153,12 +162,17 @@ export interface DockerService {
   // Docker availability and info
   getDockerInfo(): Promise<DockerInfo>;
   checkDockerAvailability(): Promise<boolean>;
-  
+
   // Compose operations
   /** Pull all images for a project ahead of `up`, with a generous timeout.
    *  Image pulls for large multi-service apps (e.g. Postiz) routinely exceed the
    *  short `up` timeout; pulling first means `up` only has to start local images. */
-  composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
+  composePull(
+    projectPath: string,
+    projectName: string,
+    registryAuth?: PullCredentials[],
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }>;
   /**
    * `options.services` starts only the named services (default: every service in
    * the project, today's behaviour). `options.wait` adds `--wait`, blocking until
@@ -178,7 +192,11 @@ export interface DockerService {
     profiles?: ComposeProfiles,
     options?: { services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean },
   ): Promise<{ success: boolean; output: string }>;
-  composeDown(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
+  composeDown(
+    projectPath: string,
+    projectName: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }>;
   /**
    * The FULLY RESOLVED configuration Compose would execute — every `${VAR}`
    * interpolated, every short-syntax mount normalised — as parsed JSON.
@@ -190,7 +208,11 @@ export interface DockerService {
    * text in `output` and leaves `config` undefined; a caller gating a deploy on
    * containment must treat that as a refusal, not a pass (F02a).
    */
-  composeConfig(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string; config?: unknown }>;
+  composeConfig(
+    projectPath: string,
+    projectName: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string; config?: unknown }>;
   composePs(projectPath: string, projectName: string): Promise<ComposeProject>;
   /**
    * Every container of the project in ANY state, with exit code and health
@@ -200,7 +222,12 @@ export interface DockerService {
   composeHealth(projectName: string): Promise<ComposeHealthContainer[]>;
   /** Remove one image by reference. Never forced: an image still used by a container is kept. */
   removeImage(ref: string): Promise<{ success: boolean; output: string }>;
-  composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
+  composeRestart(
+    projectPath: string,
+    projectName: string,
+    serviceName?: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }>;
   /** Run a command inside a running compose service (no shell). Used for post-deploy
    *  auth setup (e.g. `gitea admin auth add-oauth`). */
   composeExec(
@@ -208,12 +235,17 @@ export interface DockerService {
     projectName: string,
     service: string,
     command: string[],
-    opts?: ComposeExecOptions
+    opts?: ComposeExecOptions,
   ): Promise<{ success: boolean; output: string }>;
   /** Stop and remove ONE service container (`compose rm -sf <service>`). Compose never
    *  removes a service that was dropped from the file, so this is how a platform-injected
    *  companion is taken out (spec 010). Succeeds when the container is already absent. */
-  composeRemoveService(projectPath: string, projectName: string, service: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }>;
+  composeRemoveService(
+    projectPath: string,
+    projectName: string,
+    service: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }>;
   /**
    * Stop and remove every container of the project's `service` by its Compose
    * labels (`docker rm -f`), for a service the compose file no longer declares,
@@ -286,14 +318,17 @@ export interface DockerService {
 
   // Log operations
   getContainerLogs(containerName: string, since?: string, tail?: number): Promise<DockerLogs>;
-  streamContainerLogs(containerName: string, callback: (log: DockerLogs['entries'][0]) => void): Promise<{ stop: () => void }>;
+  streamContainerLogs(
+    containerName: string,
+    callback: (log: DockerLogs['entries'][0]) => void,
+  ): Promise<{ stop: () => void }>;
   /** Recent logs across every service in a compose project, merged + timestamp-sorted. */
   composeLogs(projectPath: string, projectName: string, options?: { tail?: number }): Promise<DockerLogs>;
   /** Live stream of every service's stdout in a compose project (`docker compose logs -f`). */
   streamComposeLogs(
     projectPath: string,
     projectName: string,
-    callback: (log: DockerLogs['entries'][0]) => void
+    callback: (log: DockerLogs['entries'][0]) => void,
   ): Promise<{ stop: () => void }>;
 
   // Health checking
@@ -387,7 +422,10 @@ export function selectedProfilesOf(profiles: ComposeProfiles | undefined): strin
   return [...(isProfileSet(profiles) ? profiles.selected : profiles)];
 }
 
-function mockProfileRecord(profiles: ComposeProfiles | undefined): { profiles?: string[]; declaredProfiles?: string[] } {
+function mockProfileRecord(profiles: ComposeProfiles | undefined): {
+  profiles?: string[];
+  declaredProfiles?: string[];
+} {
   if (profiles === undefined) return {};
   return isProfileSet(profiles)
     ? { profiles: [...profiles.selected], declaredProfiles: [...profiles.declared] }
@@ -470,9 +508,12 @@ export function endpointFromInspect(raw: unknown, network: string): NetworkEndpo
     Name?: unknown;
     State?: { Status?: unknown };
     Config?: { Hostname?: unknown; Domainname?: unknown; Labels?: Record<string, unknown> | null };
-    NetworkSettings?: { Networks?: Record<string, { Aliases?: unknown; DNSNames?: unknown; IPAddress?: unknown } | null> | null };
+    NetworkSettings?: {
+      Networks?: Record<string, { Aliases?: unknown; DNSNames?: unknown; IPAddress?: unknown } | null> | null;
+    };
   };
-  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const strings = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
   const str = (v: unknown): string => (typeof v === 'string' ? v : '');
   const labels = r.Config?.Labels ?? {};
   const ep = r.NetworkSettings?.Networks?.[network] ?? undefined;
@@ -499,24 +540,24 @@ export class RealDockerService implements DockerService, HealthCheckable {
   async getDockerInfo(): Promise<DockerInfo> {
     try {
       this.logger.debug('Getting Docker info');
-      
+
       const { stdout } = await execAsync('docker version --format "{{.Client.Version}}"');
       const clientVersion = stdout.trim();
-      
+
       try {
         const { stdout: serverOut } = await execAsync('docker version --format "{{.Server.Version}}"');
         const serverVersion = serverOut.trim();
-        
+
         const { stdout: apiOut } = await execAsync('docker version --format "{{.Server.APIVersion}}"');
         const apiVersion = apiOut.trim();
-        
+
         this.dockerAvailable = true;
         this.logger.info('Docker info retrieved successfully', {
           clientVersion,
           serverVersion,
           apiVersion,
         });
-        
+
         return {
           available: true,
           version: clientVersion,
@@ -530,7 +571,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
           clientVersion,
           error: serverError instanceof Error ? serverError.message : String(serverError),
         });
-        
+
         return {
           available: false,
           version: clientVersion,
@@ -541,7 +582,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
       this.dockerAvailable = false;
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.logger.warn('Docker not available', { error: errorMessage });
-      
+
       return {
         available: false,
         error: errorMessage,
@@ -553,7 +594,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     if (this.dockerAvailable !== null) {
       return this.dockerAvailable;
     }
-    
+
     const info = await this.getDockerInfo();
     return info.available;
   }
@@ -576,7 +617,12 @@ export class RealDockerService implements DockerService, HealthCheckable {
     return { dir };
   }
 
-  async composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
+  async composePull(
+    projectPath: string,
+    projectName: string,
+    registryAuth?: PullCredentials[],
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }> {
     const { dir } = this.makeRegistryAuthDir(registryAuth);
     const env = appComposeEnv({ dockerConfigDir: dir, profiles });
     try {
@@ -593,11 +639,11 @@ export class RealDockerService implements DockerService, HealthCheckable {
       // `runBounded` (spec 014 FR-041, #573) settles on process EXIT rather than
       // stdio close and escalates SIGTERM -> SIGKILL on timeout, so a pull that
       // fails on a full disk while a grandchild holds the pipes cannot hang the job.
-      const r = await runBounded(
-        'docker',
-        ['compose', '-f', composeFile, '-p', projectName, 'pull', '--quiet'],
-        { cwd: projectPath, timeoutMs: PULL_TIMEOUT_MS, env }
-      );
+      const r = await runBounded('docker', ['compose', '-f', composeFile, '-p', projectName, 'pull', '--quiet'], {
+        cwd: projectPath,
+        timeoutMs: PULL_TIMEOUT_MS,
+        env,
+      });
       const output = [r.stdout, r.stderr].filter(Boolean).join('\n');
       if (r.code === 0 && !r.timedOut) {
         this.logger.info('Compose images pulled', { projectName, output: output.substring(0, 1000) });
@@ -615,7 +661,13 @@ export class RealDockerService implements DockerService, HealthCheckable {
       this.logger.error('Failed to pull compose images', error instanceof Error ? error : undefined, { projectName });
       return { success: false, output };
     } finally {
-      if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } }
+      if (dir) {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch {
+          /* best effort */
+        }
+      }
     }
   }
 
@@ -629,7 +681,12 @@ export class RealDockerService implements DockerService, HealthCheckable {
     const { dir } = this.makeRegistryAuthDir(registryAuth);
     const env = appComposeEnv({ dockerConfigDir: dir, profiles });
     try {
-      this.logger.info('Starting compose project', { projectPath, projectName, services: options?.services, wait: options?.wait });
+      this.logger.info('Starting compose project', {
+        projectPath,
+        projectName,
+        services: options?.services,
+        wait: options?.wait,
+      });
 
       const composeFile = join(projectPath, 'docker-compose.yml');
       if (!existsSync(composeFile)) {
@@ -679,11 +736,21 @@ export class RealDockerService implements DockerService, HealthCheckable {
 
       return { success: false, output: errorMessage };
     } finally {
-      if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } }
+      if (dir) {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch {
+          /* best effort */
+        }
+      }
     }
   }
 
-  async composeDown(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
+  async composeDown(
+    projectPath: string,
+    projectName: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }> {
     try {
       this.logger.info('Stopping compose project', { projectPath, projectName });
 
@@ -696,15 +763,15 @@ export class RealDockerService implements DockerService, HealthCheckable {
       // too — without them Compose leaves profiled containers orphaned (#162).
       const { stdout, stderr } = await execAsync(
         `docker compose -f "${composeFile}" -p "${projectName}" down`,
-        { cwd: projectPath, timeout: 60000, env: appComposeEnv({ profiles }) } // 1 minute timeout
+        { cwd: projectPath, timeout: 60000, env: appComposeEnv({ profiles }) }, // 1 minute timeout
       );
-      
+
       const output = [stdout, stderr].filter(Boolean).join('\n');
       this.logger.info('Compose project stopped successfully', {
         projectName,
         output: output.substring(0, 1000),
       });
-      
+
       return { success: true, output };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -712,12 +779,16 @@ export class RealDockerService implements DockerService, HealthCheckable {
         projectPath,
         projectName,
       });
-      
+
       return { success: false, output: errorMessage };
     }
   }
 
-  async composeConfig(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string; config?: unknown }> {
+  async composeConfig(
+    projectPath: string,
+    projectName: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string; config?: unknown }> {
     const composeFile = join(projectPath, 'docker-compose.yml');
     try {
       if (!existsSync(composeFile)) {
@@ -760,7 +831,10 @@ export class RealDockerService implements DockerService, HealthCheckable {
 
   async removeImage(ref: string): Promise<{ success: boolean; output: string }> {
     try {
-      const { stdout, stderr } = await execFileAsync('docker', ['image', 'rm', ref], { timeout: 120000, env: appComposeEnv({}) });
+      const { stdout, stderr } = await execFileAsync('docker', ['image', 'rm', ref], {
+        timeout: 120000,
+        env: appComposeEnv({}),
+      });
       return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
     } catch (error) {
       const e = error as { stderr?: string; message?: string };
@@ -771,17 +845,20 @@ export class RealDockerService implements DockerService, HealthCheckable {
   async composePs(projectPath: string, projectName: string): Promise<ComposeProject> {
     try {
       this.logger.debug('Getting compose project status', { projectPath, projectName });
-      
+
       const composeFile = join(projectPath, 'docker-compose.yml');
-      
-      const { stdout } = await execAsync(
-        `docker compose -f "${composeFile}" -p "${projectName}" ps --format json`,
-        { cwd: projectPath, env: appComposeEnv() }
-      );
-      
-      const lines = stdout.trim().split('\n').filter(line => line.trim());
+
+      const { stdout } = await execAsync(`docker compose -f "${composeFile}" -p "${projectName}" ps --format json`, {
+        cwd: projectPath,
+        env: appComposeEnv(),
+      });
+
+      const lines = stdout
+        .trim()
+        .split('\n')
+        .filter((line) => line.trim());
       const services: ComposeService[] = [];
-      
+
       for (const line of lines) {
         try {
           const serviceData = JSON.parse(line);
@@ -800,7 +877,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
           });
         }
       }
-      
+
       return {
         name: projectName,
         services,
@@ -811,7 +888,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
         projectPath,
         projectName,
       });
-      
+
       // Return empty project on error
       return {
         name: projectName,
@@ -821,7 +898,12 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
-  async composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
+  async composeRestart(
+    projectPath: string,
+    projectName: string,
+    serviceName?: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }> {
     try {
       this.logger.info('Restarting compose service(s)', { projectPath, projectName, serviceName });
 
@@ -830,16 +912,16 @@ export class RealDockerService implements DockerService, HealthCheckable {
 
       const { stdout, stderr } = await execAsync(
         `docker compose -f "${composeFile}" -p "${projectName}" restart${serviceArg}`,
-        { cwd: projectPath, timeout: 60000, env: appComposeEnv({ profiles }) }
+        { cwd: projectPath, timeout: 60000, env: appComposeEnv({ profiles }) },
       );
-      
+
       const output = [stdout, stderr].filter(Boolean).join('\n');
       this.logger.info('Compose service(s) restarted successfully', {
         projectName,
         serviceName,
         output: output.substring(0, 1000),
       });
-      
+
       return { success: true, output };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -848,7 +930,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
         projectName,
         serviceName,
       });
-      
+
       return { success: false, output: errorMessage };
     }
   }
@@ -858,7 +940,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     projectName: string,
     service: string,
     command: string[],
-    opts?: ComposeExecOptions
+    opts?: ComposeExecOptions,
   ): Promise<{ success: boolean; output: string }> {
     const composeFile = join(projectPath, 'docker-compose.yml');
     // Build argv directly (no shell) so provisioned values can't be injected.
@@ -894,7 +976,12 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
-  async composeRemoveService(projectPath: string, projectName: string, service: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
+  async composeRemoveService(
+    projectPath: string,
+    projectName: string,
+    service: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }> {
     const composeFile = join(projectPath, 'docker-compose.yml');
     try {
       this.logger.info('Removing compose service', { projectName, service });
@@ -916,14 +1003,27 @@ export class RealDockerService implements DockerService, HealthCheckable {
   async removeServiceContainers(projectName: string, service: string): Promise<{ success: boolean; output: string }> {
     const env = appComposeEnv({});
     try {
-      this.logger.info('Removing the containers of a service the compose file no longer declares', { projectName, service });
+      this.logger.info('Removing the containers of a service the compose file no longer declares', {
+        projectName,
+        service,
+      });
       // argv, no shell: the service name comes from an app's compose file.
       const { stdout } = await execFileAsync(
         'docker',
-        ['ps', '-aq', '--filter', `label=com.docker.compose.project=${projectName}`, '--filter', `label=com.docker.compose.service=${service}`],
+        [
+          'ps',
+          '-aq',
+          '--filter',
+          `label=com.docker.compose.project=${projectName}`,
+          '--filter',
+          `label=com.docker.compose.service=${service}`,
+        ],
         { timeout: 30000, env },
       );
-      const ids = stdout.split('\n').map((id) => id.trim()).filter(Boolean);
+      const ids = stdout
+        .split('\n')
+        .map((id) => id.trim())
+        .filter(Boolean);
       if (ids.length === 0) return { success: true, output: '' };
       // No `-v`: the service's volumes stay, as with `compose rm -s -f`.
       const { stdout: out, stderr } = await execFileAsync('docker', ['rm', '-f', ...ids], { timeout: 60000, env });
@@ -931,7 +1031,11 @@ export class RealDockerService implements DockerService, HealthCheckable {
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; message?: string };
       const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
-      this.logger.warn('Failed to remove the containers of a service', { projectName, service, output: output.substring(0, 1000) });
+      this.logger.warn('Failed to remove the containers of a service', {
+        projectName,
+        service,
+        output: output.substring(0, 1000),
+      });
       return { success: false, output };
     }
   }
@@ -947,13 +1051,21 @@ export class RealDockerService implements DockerService, HealthCheckable {
   async networkExists(name: string): Promise<boolean> {
     // Exact match: `network ls --filter name=` is a substring match. Throws on a
     // failed `docker`: the caller must not read "could not ask" as "absent".
-    const { stdout } = await execFileAsync('docker', ['network', 'ls', '--filter', `name=${name}`, '--format', '{{.Name}}'], { timeout: 30000, env: appComposeEnv({}) });
+    const { stdout } = await execFileAsync(
+      'docker',
+      ['network', 'ls', '--filter', `name=${name}`, '--format', '{{.Name}}'],
+      { timeout: 30000, env: appComposeEnv({}) },
+    );
     return stdout.split('\n').some((n) => n.trim() === name);
   }
 
   async containersOnNetwork(name: string): Promise<NetworkContainer[]> {
-    const format = '{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.State}}';
-    const { stdout } = await execFileAsync('docker', ['ps', '-a', '--filter', `network=${name}`, '--format', format], { timeout: 30000, env: appComposeEnv({}) });
+    const format =
+      '{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.State}}';
+    const { stdout } = await execFileAsync('docker', ['ps', '-a', '--filter', `network=${name}`, '--format', format], {
+      timeout: 30000,
+      env: appComposeEnv({}),
+    });
     return stdout
       .split('\n')
       .map((l) => l.trim())
@@ -969,19 +1081,29 @@ export class RealDockerService implements DockerService, HealthCheckable {
     if (ids.length === 0) return [];
     let stdout: string;
     try {
-      ({ stdout } = await execFileAsync('docker', ['inspect', '--type', 'container', '--format', '{{json .}}', ...ids], { timeout: 30000, env: appComposeEnv({}), maxBuffer: 16 * 1024 * 1024 }));
+      ({ stdout } = await execFileAsync(
+        'docker',
+        ['inspect', '--type', 'container', '--format', '{{json .}}', ...ids],
+        { timeout: 30000, env: appComposeEnv({}), maxBuffer: 16 * 1024 * 1024 },
+      ));
     } catch (error) {
       // `docker inspect a b` exits non-zero when ANY id is gone, and still
       // prints the others. Only "no such object" is tolerated, and only for
       // the ids it names: everything else is a failure to read, never an
       // empty answer.
       const e = error as { stdout?: string; stderr?: string };
-      const problems = (e.stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+      const problems = (e.stderr ?? '')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
       if (problems.length === 0 || !problems.every((l) => /no such (object|container)/i.test(l))) throw error;
       stdout = e.stdout ?? '';
     }
     const out: NetworkEndpoint[] = [];
-    for (const line of stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    for (const line of stdout
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)) {
       const ep = endpointFromInspect(JSON.parse(line), name);
       if (!ep) throw new Error(`docker inspect returned an unreadable record for a container on ${name}`);
       out.push(ep);
@@ -989,7 +1111,11 @@ export class RealDockerService implements DockerService, HealthCheckable {
     return out;
   }
 
-  async connectNetwork(network: string, container: string, aliases: string[] = []): Promise<{ success: boolean; output: string }> {
+  async connectNetwork(
+    network: string,
+    container: string,
+    aliases: string[] = [],
+  ): Promise<{ success: boolean; output: string }> {
     try {
       const args = ['network', 'connect', ...aliases.flatMap((a) => ['--alias', a]), network, container];
       const { stdout, stderr } = await execFileAsync('docker', args, { timeout: 30000, env: appComposeEnv({}) });
@@ -998,21 +1124,33 @@ export class RealDockerService implements DockerService, HealthCheckable {
       const e = error as { stdout?: string; stderr?: string; message?: string };
       const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
       // Docker phrases an existing endpoint differently across versions.
-      if (/already exists in network|endpoint with name .* already exists|is already attached/i.test(output)) return { success: true, output };
-      this.logger.warn('Failed to connect container to network', { network, container, output: output.substring(0, 500) });
+      if (/already exists in network|endpoint with name .* already exists|is already attached/i.test(output))
+        return { success: true, output };
+      this.logger.warn('Failed to connect container to network', {
+        network,
+        container,
+        output: output.substring(0, 500),
+      });
       return { success: false, output };
     }
   }
 
   async disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
     try {
-      const { stdout, stderr } = await execFileAsync('docker', ['network', 'disconnect', network, container], { timeout: 30000, env: appComposeEnv({}) });
+      const { stdout, stderr } = await execFileAsync('docker', ['network', 'disconnect', network, container], {
+        timeout: 30000,
+        env: appComposeEnv({}),
+      });
       return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; message?: string };
       const output = [e.stdout, e.stderr, e.message].filter(Boolean).join('\n');
       if (/is not connected|no such (network|container)|not found/i.test(output)) return { success: true, output };
-      this.logger.warn('Failed to disconnect container from network', { network, container, output: output.substring(0, 500) });
+      this.logger.warn('Failed to disconnect container from network', {
+        network,
+        container,
+        output: output.substring(0, 500),
+      });
       return { success: false, output };
     }
   }
@@ -1035,9 +1173,14 @@ export class RealDockerService implements DockerService, HealthCheckable {
   }
 
   async networkSubnets(name: string): Promise<string[]> {
-    const { stdout } = await execFileAsync('docker', ['network', 'inspect', '--format', '{{json .IPAM.Config}}', name], { timeout: 30000, env: appComposeEnv({}) });
+    const { stdout } = await execFileAsync(
+      'docker',
+      ['network', 'inspect', '--format', '{{json .IPAM.Config}}', name],
+      { timeout: 30000, env: appComposeEnv({}) },
+    );
     const parsed = JSON.parse(stdout.trim() || 'null') as Array<{ Subnet?: unknown }> | null;
-    if (parsed !== null && !Array.isArray(parsed)) throw new Error(`docker network inspect returned an unreadable IPAM record for ${name}`);
+    if (parsed !== null && !Array.isArray(parsed))
+      throw new Error(`docker network inspect returned an unreadable IPAM record for ${name}`);
     const subnets = (parsed ?? [])
       .map((c) => c?.Subnet)
       .filter((v): v is string => typeof v === 'string' && /^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(v));
@@ -1045,32 +1188,60 @@ export class RealDockerService implements DockerService, HealthCheckable {
   }
 
   async runEphemeral(options: RunEphemeralOptions): Promise<{ exitCode: number; lastLine: string }> {
-    if (!options.image || options.image.startsWith('-') || /\s/.test(options.image)) throw new Error('runEphemeral: the image reference is not valid');
+    if (!options.image || options.image.startsWith('-') || /\s/.test(options.image))
+      throw new Error('runEphemeral: the image reference is not valid');
     for (const v of options.readOnlyVolumes) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(v.volume) || !/^\/[A-Za-z0-9_./-]*$/.test(v.target)) throw new Error('runEphemeral: a volume mount is not valid');
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(v.volume) || !/^\/[A-Za-z0-9_./-]*$/.test(v.target))
+        throw new Error('runEphemeral: a volume mount is not valid');
     }
-    if (!/^\d+:\d+$/.test(options.user) || options.groupAdd.some((g) => !Number.isInteger(g) || g < 0)) throw new Error('runEphemeral: the user or group is not valid');
+    if (!/^\d+:\d+$/.test(options.user) || options.groupAdd.some((g) => !Number.isInteger(g) || g < 0))
+      throw new Error('runEphemeral: the user or group is not valid');
     const args = [
-      'run', '--rm', '--network', 'none', '--user', options.user,
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '--user',
+      options.user,
       ...options.groupAdd.flatMap((g) => ['--group-add', String(g)]),
-      '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+      '--read-only',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges',
       ...options.readOnlyVolumes.flatMap((v) => ['-v', `${v.volume}:${v.target}:ro`]),
-      options.image, ...options.args,
+      options.image,
+      ...options.args,
     ];
-    const last = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
+    const last = (text: string) =>
+      text
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .pop() ?? '';
     try {
-      const { stdout, stderr } = await execFileAsync('docker', args, { timeout: options.timeoutMs ?? 60000, env: appComposeEnv({}), maxBuffer: 4 * 1024 * 1024 });
+      const { stdout, stderr } = await execFileAsync('docker', args, {
+        timeout: options.timeoutMs ?? 60000,
+        env: appComposeEnv({}),
+        maxBuffer: 4 * 1024 * 1024,
+      });
       return { exitCode: 0, lastLine: last(stdout) || last(stderr) };
     } catch (error) {
       const e = error as { code?: unknown; stdout?: string; stderr?: string; message?: string };
       const code = typeof e.code === 'number' ? e.code : 125;
-      return { exitCode: code === 0 ? 125 : code, lastLine: last(e.stderr ?? '') || last(e.stdout ?? '') || last(e.message ?? '') };
+      return {
+        exitCode: code === 0 ? 125 : code,
+        lastLine: last(e.stderr ?? '') || last(e.stdout ?? '') || last(e.message ?? ''),
+      };
     }
   }
 
   async stopContainer(container: string): Promise<{ success: boolean; output: string }> {
     try {
-      const { stdout, stderr } = await execFileAsync('docker', ['stop', '--time', '5', container], { timeout: 30000, env: appComposeEnv({}) });
+      const { stdout, stderr } = await execFileAsync('docker', ['stop', '--time', '5', container], {
+        timeout: 30000,
+        env: appComposeEnv({}),
+      });
       return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; message?: string };
@@ -1083,7 +1254,10 @@ export class RealDockerService implements DockerService, HealthCheckable {
 
   async startContainer(container: string): Promise<{ success: boolean; output: string }> {
     try {
-      const { stdout, stderr } = await execFileAsync('docker', ['start', container], { timeout: 30000, env: appComposeEnv({}) });
+      const { stdout, stderr } = await execFileAsync('docker', ['start', container], {
+        timeout: 30000,
+        env: appComposeEnv({}),
+      });
       return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; message?: string };
@@ -1095,7 +1269,11 @@ export class RealDockerService implements DockerService, HealthCheckable {
 
   async containerRunState(container: string): Promise<'running' | 'stopped' | 'absent'> {
     try {
-      const { stdout } = await execFileAsync('docker', ['inspect', '--type', 'container', '--format', '{{.State.Running}}', container], { timeout: 30000, env: appComposeEnv({}) });
+      const { stdout } = await execFileAsync(
+        'docker',
+        ['inspect', '--type', 'container', '--format', '{{.State.Running}}', container],
+        { timeout: 30000, env: appComposeEnv({}) },
+      );
       return stdout.trim() === 'true' ? 'running' : 'stopped';
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; message?: string };
@@ -1106,9 +1284,15 @@ export class RealDockerService implements DockerService, HealthCheckable {
   }
 
   /** `docker <kind> rm <name>`, treating "no such object" as success (idempotent cleanup). */
-  private async removeDockerObject(kind: 'volume' | 'network', name: string): Promise<{ success: boolean; output: string }> {
+  private async removeDockerObject(
+    kind: 'volume' | 'network',
+    name: string,
+  ): Promise<{ success: boolean; output: string }> {
     try {
-      const { stdout, stderr } = await execFileAsync('docker', [kind, 'rm', name], { timeout: 30000, env: appComposeEnv({}) });
+      const { stdout, stderr } = await execFileAsync('docker', [kind, 'rm', name], {
+        timeout: 30000,
+        env: appComposeEnv({}),
+      });
       return { success: true, output: [stdout, stderr].filter(Boolean).join('\n') };
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; message?: string };
@@ -1122,7 +1306,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
   async getContainerLogs(containerName: string, since?: string, tail?: number): Promise<DockerLogs> {
     try {
       this.logger.debug('Getting container logs', { containerName, since, tail });
-      
+
       let cmd = `docker logs ${containerName}`;
       if (since) {
         cmd += ` --since "${since}"`;
@@ -1131,10 +1315,10 @@ export class RealDockerService implements DockerService, HealthCheckable {
         cmd += ` --tail ${tail}`;
       }
       cmd += ' --timestamps';
-      
+
       const { stdout } = await execAsync(cmd);
       const entries = this.parseDockerLogs(stdout, containerName);
-      
+
       return {
         entries,
         hasMore: tail ? entries.length >= tail : false,
@@ -1146,7 +1330,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
         since,
         tail,
       });
-      
+
       return {
         entries: [],
         hasMore: false,
@@ -1154,36 +1338,39 @@ export class RealDockerService implements DockerService, HealthCheckable {
     }
   }
 
-  async streamContainerLogs(containerName: string, callback: (log: DockerLogs['entries'][0]) => void): Promise<{ stop: () => void }> {
+  async streamContainerLogs(
+    containerName: string,
+    callback: (log: DockerLogs['entries'][0]) => void,
+  ): Promise<{ stop: () => void }> {
     this.logger.info('Starting container log stream', { containerName });
-    
+
     const { spawn } = await import('child_process');
     const dockerProcess = spawn('docker', ['logs', '-f', '--timestamps', containerName]);
-    
+
     let stopped = false;
-    
+
     dockerProcess.stdout?.on('data', (data: Buffer) => {
       if (stopped) return;
-      
+
       const logs = this.parseDockerLogs(data.toString(), containerName);
       logs.forEach(callback);
     });
-    
+
     dockerProcess.stderr?.on('data', (data: Buffer) => {
       if (stopped) return;
-      
+
       const logs = this.parseDockerLogs(data.toString(), containerName);
       logs.forEach(callback);
     });
-    
+
     dockerProcess.on('error', (error) => {
       this.logger.error('Docker log stream error', error, { containerName });
     });
-    
+
     dockerProcess.on('exit', (code) => {
       this.logger.info('Docker log stream ended', { containerName, code });
     });
-    
+
     return {
       stop: () => {
         stopped = true;
@@ -1193,11 +1380,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     };
   }
 
-  async composeLogs(
-    projectPath: string,
-    projectName: string,
-    options?: { tail?: number }
-  ): Promise<DockerLogs> {
+  async composeLogs(projectPath: string, projectName: string, options?: { tail?: number }): Promise<DockerLogs> {
     const tail = options?.tail ?? 200;
     // A deployment that never reached `compose up` has no runtime directory.
     // That is "no containers yet", not an error: spawning with a missing cwd
@@ -1212,7 +1395,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
       const { stdout } = await execFileAsync(
         'docker',
         ['compose', '-f', composeFile, '-p', projectName, 'logs', '--no-color', '--timestamps', '--tail', String(tail)],
-        { cwd: projectPath, maxBuffer: 16 * 1024 * 1024, env: appComposeEnv() }
+        { cwd: projectPath, maxBuffer: 16 * 1024 * 1024, env: appComposeEnv() },
       );
       return { entries: parseComposeLogs(stdout), hasMore: false };
     } catch (error) {
@@ -1229,17 +1412,18 @@ export class RealDockerService implements DockerService, HealthCheckable {
   async streamComposeLogs(
     projectPath: string,
     projectName: string,
-    callback: (log: DockerLogs['entries'][0]) => void
+    callback: (log: DockerLogs['entries'][0]) => void,
   ): Promise<{ stop: () => void }> {
     this.logger.info('Starting compose log stream', { projectPath, projectName });
     const composeFile = join(projectPath, 'docker-compose.yml');
     const { spawn } = await import('child_process');
     // `--tail 0`: the snapshot endpoint already serves history, so the live
     // stream only carries new lines (no duplicate flood on connect).
-    const proc = spawn('docker', [
-      'compose', '-f', composeFile, '-p', projectName,
-      'logs', '-f', '--no-color', '--timestamps', '--tail', '0',
-    ], { cwd: projectPath, env: appComposeEnv() });
+    const proc = spawn(
+      'docker',
+      ['compose', '-f', composeFile, '-p', projectName, 'logs', '-f', '--no-color', '--timestamps', '--tail', '0'],
+      { cwd: projectPath, env: appComposeEnv() },
+    );
 
     let stopped = false;
     const onData = (data: Buffer) => {
@@ -1268,7 +1452,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     try {
       const info = await this.getDockerInfo();
       this.lastHealthCheck = new Date();
-      
+
       return {
         healthy: info.available,
         lastCheck: this.lastHealthCheck,
@@ -1277,7 +1461,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
     } catch (error) {
       this.lastHealthCheck = new Date();
       const errorMessage = error instanceof Error ? error.message : String(error);
-      
+
       return {
         healthy: false,
         lastCheck: this.lastHealthCheck,
@@ -1289,38 +1473,42 @@ export class RealDockerService implements DockerService, HealthCheckable {
   // Helper methods
   private normalizeContainerState(state: string): ComposeService['state'] {
     const lowercaseState = state.toLowerCase();
-    
+
     if (lowercaseState.includes('running')) return 'running';
     if (lowercaseState.includes('stopped') || lowercaseState.includes('exited')) return 'stopped';
     if (lowercaseState.includes('restarting')) return 'restarting';
     if (lowercaseState.includes('dead')) return 'dead';
     if (lowercaseState.includes('created')) return 'created';
     if (lowercaseState.includes('paused')) return 'paused';
-    
+
     return 'exited'; // Default fallback
   }
 
-  private parsePortMappings(publishers: Array<{ PublishedPort?: number; TargetPort?: number; [key: string]: unknown }>): string[] {
-    return publishers.map((pub) => {
-      if (pub.PublishedPort && pub.TargetPort) {
-        return `${pub.PublishedPort}:${pub.TargetPort}`;
-      }
-      return String(pub);
-    }).filter(Boolean);
+  private parsePortMappings(
+    publishers: Array<{ PublishedPort?: number; TargetPort?: number; [key: string]: unknown }>,
+  ): string[] {
+    return publishers
+      .map((pub) => {
+        if (pub.PublishedPort && pub.TargetPort) {
+          return `${pub.PublishedPort}:${pub.TargetPort}`;
+        }
+        return String(pub);
+      })
+      .filter(Boolean);
   }
 
   private parseDockerLogs(logOutput: string, serviceName: string): DockerLogs['entries'] {
-    const lines = logOutput.split('\n').filter(line => line.trim());
+    const lines = logOutput.split('\n').filter((line) => line.trim());
     const entries: DockerLogs['entries'] = [];
-    
+
     for (const line of lines) {
       // Docker log format: 2023-12-15T10:30:00.123456789Z message
       const timestampMatch = line.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z)\s+(.*)$/);
-      
+
       if (timestampMatch) {
         const [, timestamp, message] = timestampMatch;
         const level = this.detectLogLevel(message);
-        
+
         entries.push({
           timestamp,
           service: serviceName,
@@ -1337,7 +1525,7 @@ export class RealDockerService implements DockerService, HealthCheckable {
         });
       }
     }
-    
+
     return entries;
   }
 
@@ -1423,13 +1611,27 @@ export class MockDockerService implements DockerService {
    * would let a suite go green over a restore that started the wrong
    * containers (plan.md's "Known trap", Constitution IV).
    */
-  readonly composeUpCalls: Array<{ projectName: string; services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean }> = [];
+  readonly composeUpCalls: Array<{
+    projectName: string;
+    services?: string[];
+    wait?: boolean;
+    timeoutMs?: number;
+    forceRecreate?: boolean;
+  }> = [];
   /**
    * Networks that exist, and the containers referencing them, for the
    * network-migration paths. An entry may also carry the DNS names Docker
    * records for it on that network (`networkEndpoints`).
    */
-  readonly existingNetworks = new Map<string, Array<NetworkContainer & Partial<Pick<NetworkEndpoint, 'hostname' | 'domainname' | 'aliases' | 'dnsNames' | 'ipv4Address' | 'deploymentLabel'>>>>();
+  readonly existingNetworks = new Map<
+    string,
+    Array<
+      NetworkContainer &
+        Partial<
+          Pick<NetworkEndpoint, 'hostname' | 'domainname' | 'aliases' | 'dnsNames' | 'ipv4Address' | 'deploymentLabel'>
+        >
+    >
+  >();
   /** Make `networkExists` / `containersOnNetwork` fail, as when the daemon cannot be asked. */
   failNetworkChecks = false;
   /** Make only `networkEndpoints` fail (the listing still answers). */
@@ -1475,8 +1677,18 @@ export class MockDockerService implements DockerService {
     return true;
   }
 
-  async composePull(projectPath: string, projectName: string, registryAuth?: PullCredentials[], profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
-    this.logger.debug('Mock compose pull', { projectPath, projectName, authenticated: Boolean(registryAuth?.length), profiles });
+  async composePull(
+    projectPath: string,
+    projectName: string,
+    registryAuth?: PullCredentials[],
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }> {
+    this.logger.debug('Mock compose pull', {
+      projectPath,
+      projectName,
+      authenticated: Boolean(registryAuth?.length),
+      profiles,
+    });
     this.composeCalls.push({ command: 'pull', projectPath, projectName, ...mockProfileRecord(profiles) });
     return { success: true, output: `[mock] Project ${projectName} images pulled` };
   }
@@ -1488,21 +1700,41 @@ export class MockDockerService implements DockerService {
     profiles?: ComposeProfiles,
     options?: { services?: string[]; wait?: boolean; timeoutMs?: number; forceRecreate?: boolean },
   ): Promise<{ success: boolean; output: string }> {
-    this.logger.debug('Mock compose up', { projectPath, projectName, authenticated: Boolean(registryAuth?.length), profiles, services: options?.services, wait: options?.wait });
-    this.composeUpCalls.push({ projectName, services: options?.services, wait: options?.wait, timeoutMs: options?.timeoutMs, forceRecreate: options?.forceRecreate });
+    this.logger.debug('Mock compose up', {
+      projectPath,
+      projectName,
+      authenticated: Boolean(registryAuth?.length),
+      profiles,
+      services: options?.services,
+      wait: options?.wait,
+    });
+    this.composeUpCalls.push({
+      projectName,
+      services: options?.services,
+      wait: options?.wait,
+      timeoutMs: options?.timeoutMs,
+      forceRecreate: options?.forceRecreate,
+    });
     // A forced recreate moves the project's RUNNING containers off any network they were on; an
     // exited holder stands for an orphan (a service the release no longer has), which Compose
     // does not touch.
     if (options?.forceRecreate) {
       for (const [net, holders] of this.existingNetworks) {
-        this.existingNetworks.set(net, holders.filter((h) => !(h.project === projectName && h.state !== 'exited')));
+        this.existingNetworks.set(
+          net,
+          holders.filter((h) => !(h.project === projectName && h.state !== 'exited')),
+        );
       }
     }
     this.composeCalls.push({ command: 'up', projectPath, projectName, ...mockProfileRecord(profiles) });
     return { success: true, output: `[mock] Project ${projectName} created and started` };
   }
 
-  async composeDown(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
+  async composeDown(
+    projectPath: string,
+    projectName: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }> {
     this.logger.debug('Mock compose down', { projectPath, projectName, profiles });
     this.composeCalls.push({ command: 'down', projectPath, projectName, ...mockProfileRecord(profiles) });
     return { success: true, output: `[mock] Project ${projectName} stopped and removed` };
@@ -1519,7 +1751,11 @@ export class MockDockerService implements DockerService {
    * behaviour is covered by unit tests over the pure functions in
    * `compose-resolved-guard.ts` and by a stub that returns a resolved document.
    */
-  async composeConfig(projectPath: string, projectName: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string; config?: unknown }> {
+  async composeConfig(
+    projectPath: string,
+    projectName: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string; config?: unknown }> {
     this.logger.debug('Mock compose config', { projectPath, projectName, profiles });
     return { success: true, output: `[mock] Project ${projectName} configuration resolved`, config: { services: {} } };
   }
@@ -1544,14 +1780,17 @@ export class MockDockerService implements DockerService {
   async composePs(_projectPath: string, projectName: string): Promise<ComposeProject> {
     return {
       name: projectName,
-      services: [
-        { name: 'app', state: 'running', status: 'Up (mock)', image: 'mock:latest', ports: [] },
-      ],
+      services: [{ name: 'app', state: 'running', status: 'Up (mock)', image: 'mock:latest', ports: [] }],
       configFiles: [],
     };
   }
 
-  async composeRestart(projectPath: string, projectName: string, serviceName?: string, profiles?: ComposeProfiles): Promise<{ success: boolean; output: string }> {
+  async composeRestart(
+    projectPath: string,
+    projectName: string,
+    serviceName?: string,
+    profiles?: ComposeProfiles,
+  ): Promise<{ success: boolean; output: string }> {
     this.logger.debug('Mock compose restart', { projectPath, projectName, serviceName, profiles });
     this.composeCalls.push({ command: 'restart', projectPath, projectName, ...mockProfileRecord(profiles) });
     return { success: true, output: `[mock] Project ${projectName} restarted` };
@@ -1572,9 +1811,17 @@ export class MockDockerService implements DockerService {
     timeoutMs?: number;
   }> = [];
   /** Optional scripted exec result; return undefined to fall through to the default success. */
-  execHandler?: (call: { service: string; command: string[]; input?: string }) => { success: boolean; output: string } | undefined;
+  execHandler?: (call: {
+    service: string;
+    command: string[];
+    input?: string;
+  }) => { success: boolean; output: string } | undefined;
   /** Order-preserving log of the spec 010 removal calls. */
-  readonly removalCalls: Array<{ kind: 'service' | 'container' | 'volume' | 'network'; name: string; projectName?: string }> = [];
+  readonly removalCalls: Array<{
+    kind: 'service' | 'container' | 'volume' | 'network';
+    name: string;
+    projectName?: string;
+  }> = [];
   /** Optional failure injection for removals, by kind. */
   failRemoval?: (kind: 'service' | 'container' | 'volume' | 'network', name: string) => boolean;
 
@@ -1583,18 +1830,30 @@ export class MockDockerService implements DockerService {
     projectName: string,
     service: string,
     command: string[],
-    opts?: ComposeExecOptions
+    opts?: ComposeExecOptions,
   ): Promise<{ success: boolean; output: string }> {
     // Never log argv/input here: a Mock that logged what Real must not would hide a leak.
     this.logger.debug('Mock compose exec', { projectName, service, quiet: opts?.quiet });
     this.composeCalls.push({ command: 'exec', projectPath, projectName, ...mockProfileRecord(opts?.profiles) });
-    this.composeExecCalls.push({ projectName, service, command, input: opts?.input, quiet: opts?.quiet, user: opts?.user, timeoutMs: opts?.timeoutMs });
+    this.composeExecCalls.push({
+      projectName,
+      service,
+      command,
+      input: opts?.input,
+      quiet: opts?.quiet,
+      user: opts?.user,
+      timeoutMs: opts?.timeoutMs,
+    });
     const scripted = this.execHandler?.({ service, command, input: opts?.input });
     if (scripted) return scripted;
     return { success: true, output: `[mock] exec ${service}: ${command.join(' ')}` };
   }
 
-  async composeRemoveService(_projectPath: string, projectName: string, service: string): Promise<{ success: boolean; output: string }> {
+  async composeRemoveService(
+    _projectPath: string,
+    projectName: string,
+    service: string,
+  ): Promise<{ success: boolean; output: string }> {
     this.removalCalls.push({ kind: 'service', name: service, projectName });
     if (this.failRemoval?.('service', service)) return { success: false, output: '[mock] rm failed' };
     return { success: true, output: `[mock] removed ${service}` };
@@ -1658,7 +1917,11 @@ export class MockDockerService implements DockerService {
     });
   }
 
-  async connectNetwork(network: string, container: string, aliases: string[] = []): Promise<{ success: boolean; output: string }> {
+  async connectNetwork(
+    network: string,
+    container: string,
+    aliases: string[] = [],
+  ): Promise<{ success: boolean; output: string }> {
     this.networkAttachCalls.push({ op: 'connect', network, container });
     if (this.failAttach?.('connect', network, container)) return { success: false, output: '[mock] connect failed' };
     if (aliases.length) this.attachAliases.set(`${container}@${network}`, [...aliases]);
@@ -1670,7 +1933,8 @@ export class MockDockerService implements DockerService {
 
   async disconnectNetwork(network: string, container: string): Promise<{ success: boolean; output: string }> {
     this.networkAttachCalls.push({ op: 'disconnect', network, container });
-    if (this.failAttach?.('disconnect', network, container)) return { success: false, output: '[mock] disconnect failed' };
+    if (this.failAttach?.('disconnect', network, container))
+      return { success: false, output: '[mock] disconnect failed' };
     this.containerAttachments.get(container)?.delete(network);
     return { success: true, output: `[mock] disconnected ${container} from ${network}` };
   }
@@ -1685,7 +1949,9 @@ export class MockDockerService implements DockerService {
   ephemeralResult: { exitCode: number; lastLine: string } = { exitCode: 0, lastLine: 'Configuration is valid!' };
   readonly ephemeralRuns: RunEphemeralOptions[] = [];
   /** Sets what `runEphemeral` does instead of answering `ephemeralResult` (tests that need to look at disk at that moment). */
-  onEphemeral?: (options: RunEphemeralOptions) => Promise<{ exitCode: number; lastLine: string } | undefined> | { exitCode: number; lastLine: string } | undefined;
+  onEphemeral?: (
+    options: RunEphemeralOptions,
+  ) => Promise<{ exitCode: number; lastLine: string } | undefined> | { exitCode: number; lastLine: string } | undefined;
   /** The IPv4 subnets per network (`networkSubnets`); a network absent from the map is unknown. */
   readonly networkSubnetList = new Map<string, string[]>();
   /** Containers `stopContainer` stopped and `startContainer` has not restarted. */
@@ -1738,13 +2004,23 @@ export class MockDockerService implements DockerService {
     if (planted) {
       const kept = tail ? planted.slice(-tail) : planted;
       return {
-        entries: kept.map((message, i) => ({ timestamp: new Date(Date.UTC(2026, 0, 1) + i).toISOString(), service: containerName, level: 'info' as const, message })),
+        entries: kept.map((message, i) => ({
+          timestamp: new Date(Date.UTC(2026, 0, 1) + i).toISOString(),
+          service: containerName,
+          level: 'info' as const,
+          message,
+        })),
         hasMore: tail ? planted.length >= tail : false,
       };
     }
     return {
       entries: [
-        { timestamp: new Date().toISOString(), service: containerName, level: 'info', message: '[mock] container log line' },
+        {
+          timestamp: new Date().toISOString(),
+          service: containerName,
+          level: 'info',
+          message: '[mock] container log line',
+        },
       ],
       hasMore: false,
     };
@@ -1752,9 +2028,14 @@ export class MockDockerService implements DockerService {
 
   async streamContainerLogs(
     containerName: string,
-    callback: (log: DockerLogs['entries'][0]) => void
+    callback: (log: DockerLogs['entries'][0]) => void,
   ): Promise<{ stop: () => void }> {
-    callback({ timestamp: new Date().toISOString(), service: containerName, level: 'info', message: '[mock] streaming log line' });
+    callback({
+      timestamp: new Date().toISOString(),
+      service: containerName,
+      level: 'info',
+      message: '[mock] streaming log line',
+    });
     return { stop: () => {} };
   }
 

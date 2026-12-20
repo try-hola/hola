@@ -85,7 +85,14 @@ describe('RealDockerService.composeExec (spec 010)', () => {
     // argv; execFile's error message repeats the whole command line.
     const project = setup(`echo "app not ready" >&2\nexit 2`);
     const svc = new RealDockerService();
-    const r = await svc.composeExec(project, 'proj', 'svc', ['gitea', 'admin', 'auth', 'add-oauth', '--secret', SECRET]);
+    const r = await svc.composeExec(project, 'proj', 'svc', [
+      'gitea',
+      'admin',
+      'auth',
+      'add-oauth',
+      '--secret',
+      SECRET,
+    ]);
     expect(r.success).toBe(false);
     expect(r.output).not.toContain(SECRET);
     expect(r.output).toContain('app not ready');
@@ -123,7 +130,9 @@ describe('RealDockerService.composeExec (spec 010)', () => {
 describe('RealDockerService removals (spec 010)', () => {
   test('composeRemoveService runs `compose rm -s -f <service>` with argv', async () => {
     const project = setup(`:`);
-    writeFileSync(join(root, 'bin', 'docker'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${join(root, 'argv')}'\n`, { mode: 0o755 });
+    writeFileSync(join(root, 'bin', 'docker'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${join(root, 'argv')}'\n`, {
+      mode: 0o755,
+    });
     const r = await new RealDockerService().composeRemoveService(project, 'proj', 'hola-tailscale');
     expect(r.success).toBe(true);
     const argv = readFileSync(join(root, 'argv'), 'utf8').trim().split('\n');
@@ -141,7 +150,9 @@ describe('RealDockerService removals (spec 010)', () => {
 
   test('removeVolume passes the name as one argv element', async () => {
     setup(`:`);
-    writeFileSync(join(root, 'bin', 'docker'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${join(root, 'argv')}'\n`, { mode: 0o755 });
+    writeFileSync(join(root, 'bin', 'docker'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${join(root, 'argv')}'\n`, {
+      mode: 0o755,
+    });
     await new RealDockerService().removeVolume('proj_hola-ts-state');
     expect(readFileSync(join(root, 'argv'), 'utf8').trim().split('\n')).toEqual(['volume', 'rm', 'proj_hola-ts-state']);
     expect(existsSync(join(root, 'argv'))).toBe(true);
@@ -154,7 +165,12 @@ describe('MockDockerService (spec 010)', () => {
     m.execHandler = (c) => (c.command[0] === 'fail' ? { success: false, output: 'nope' } : undefined);
     await m.composeExec('/p', 'proj', 'hola-tailscale', ['a', 'b'], { input: 'in', quiet: true });
     expect((await m.composeExec('/p', 'proj', 's', ['fail'])).success).toBe(false);
-    expect(m.composeExecCalls[0]).toMatchObject({ service: 'hola-tailscale', command: ['a', 'b'], input: 'in', quiet: true });
+    expect(m.composeExecCalls[0]).toMatchObject({
+      service: 'hola-tailscale',
+      command: ['a', 'b'],
+      input: 'in',
+      quiet: true,
+    });
     await m.composeRemoveService('/p', 'proj', 'hola-tailscale');
     await m.removeVolume('v');
     await m.removeNetwork('n');

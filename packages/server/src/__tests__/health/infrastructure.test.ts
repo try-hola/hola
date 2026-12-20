@@ -1,6 +1,6 @@
 /**
  * Health and Infrastructure Tests
- * 
+ *
  * Verifies that the foundational infrastructure works correctly
  * and maintains API compatibility.
  */
@@ -24,10 +24,10 @@ describe('Health and Infrastructure', () => {
   describe('Health and Infrastructure Endpoints', () => {
     it('should have healthy health check endpoint', async () => {
       const response = await fetch(`${BASE_URL}/healthz`);
-      
+
       expect(response.status).toBe(200);
       expect(response.headers.get('content-type')).toContain('application/json');
-      
+
       const data = await response.json();
       expect(data).toHaveProperty('status', 'healthy');
       expect(data).toHaveProperty('timestamp');
@@ -37,10 +37,10 @@ describe('Health and Infrastructure', () => {
 
     it('should have ready readiness check endpoint', async () => {
       const response = await fetch(`${BASE_URL}/readyz`);
-      
+
       expect(response.status).toBe(200);
       expect(response.headers.get('content-type')).toContain('application/json');
-      
+
       const data = await response.json();
       expect(data).toHaveProperty('status', 'ready');
       expect(data).toHaveProperty('timestamp');
@@ -49,10 +49,10 @@ describe('Health and Infrastructure', () => {
 
     it('should provide metrics endpoint', async () => {
       const response = await fetch(`${BASE_URL}/metrics`);
-      
+
       expect(response.status).toBe(200);
       expect(response.headers.get('content-type')).toContain('application/json');
-      
+
       const data = await response.json();
       expect(typeof data).toBe('object');
       // Should have some metrics
@@ -63,11 +63,11 @@ describe('Health and Infrastructure', () => {
   describe('Standard API Endpoints', () => {
     it('should respond to health endpoint with correct format', async () => {
       const response = await fetch(`${BASE_URL}${API.health}`);
-      
+
       expect(response.status).toBe(200);
       expect(response.headers.get('x-request-id')).toBeTruthy();
       expect(response.headers.get('content-type')).toContain('application/json');
-      
+
       const data = await response.json();
       expect(data).toHaveProperty('ok', true);
       expect(data).toHaveProperty('ts');
@@ -76,11 +76,11 @@ describe('Health and Infrastructure', () => {
 
     it('should respond to hello endpoint with correct format', async () => {
       const response = await fetch(`${BASE_URL}${API.hello}`);
-      
+
       expect(response.status).toBe(200);
       expect(response.headers.get('x-request-id')).toBeTruthy();
       expect(response.headers.get('content-type')).toContain('application/json');
-      
+
       const data = await response.json();
       expect(data).toHaveProperty('message');
       expect(data.message).toContain('Phase 0');
@@ -90,7 +90,7 @@ describe('Health and Infrastructure', () => {
   describe('Request ID Middleware', () => {
     it('should add request ID to response headers', async () => {
       const response = await fetch(`${BASE_URL}${API.hello}`);
-      
+
       const requestId = response.headers.get('x-request-id');
       expect(requestId).toBeTruthy();
       expect(requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -98,13 +98,13 @@ describe('Health and Infrastructure', () => {
 
     it('should preserve provided request ID', async () => {
       const testRequestId = 'test-' + crypto.randomUUID();
-      
+
       const response = await fetch(`${BASE_URL}${API.hello}`, {
         headers: {
           'x-request-id': testRequestId,
         },
       });
-      
+
       expect(response.headers.get('x-request-id')).toBe(testRequestId);
     });
   });
@@ -114,7 +114,7 @@ describe('Health and Infrastructure', () => {
       const response = await fetch(`${BASE_URL}${API.hello}`, {
         method: 'OPTIONS',
       });
-      
+
       expect(response.status).toBe(204);
       expect(response.headers.get('access-control-allow-origin')).toBe('*');
       expect(response.headers.get('access-control-allow-methods')).toContain('GET');
@@ -123,7 +123,7 @@ describe('Health and Infrastructure', () => {
 
     it('should include CORS headers in responses', async () => {
       const response = await fetch(`${BASE_URL}${API.hello}`);
-      
+
       expect(response.headers.get('access-control-allow-origin')).toBe('*');
     });
   });
@@ -131,11 +131,11 @@ describe('Health and Infrastructure', () => {
   describe('Error Handling', () => {
     it('should return 404 for unknown endpoints', async () => {
       const response = await fetch(`${BASE_URL}/api/unknown-endpoint`);
-      
+
       expect(response.status).toBe(404);
       expect(response.headers.get('x-request-id')).toBeTruthy();
       expect(response.headers.get('content-type')).toContain('application/json');
-      
+
       const data = await response.json();
       expect(data).toHaveProperty('error');
       expect(data.error).toHaveProperty('code', 'NOT_FOUND');
@@ -146,16 +146,16 @@ describe('Health and Infrastructure', () => {
   describe('Phase 0 Specific Endpoints', () => {
     it('should provide feature flags information', async () => {
       const response = await fetch(`${BASE_URL}/api/phase0/features`);
-      
+
       expect(response.status).toBe(200);
       expect(response.headers.get('content-type')).toContain('application/json');
-      
+
       const data = await response.json();
       expect(data).toHaveProperty('phase', 'Phase 0 - Foundations');
       expect(data).toHaveProperty('featureFlags');
       expect(data).toHaveProperty('config');
       expect(data).toHaveProperty('services');
-      
+
       // Verify service infrastructure is available
       expect(data.services).toHaveProperty('logging', true);
       expect(data.services).toHaveProperty('metrics', true);
@@ -165,7 +165,7 @@ describe('Health and Infrastructure', () => {
 
     it('should provide service factory status', async () => {
       const response = await fetch(`${BASE_URL}/api/phase0/services`);
-      
+
       expect(response.status).toBe(200);
       expect(response.headers.get('content-type')).toContain('application/json');
 
@@ -174,7 +174,6 @@ describe('Health and Infrastructure', () => {
       expect(data).toHaveProperty('services');
       expect(Array.isArray(data.services)).toBe(true);
     });
-
   });
 
   describe('Observability', () => {
@@ -183,31 +182,33 @@ describe('Health and Infrastructure', () => {
       await fetch(`${BASE_URL}${API.hello}`);
       await fetch(`${BASE_URL}${API.health}`);
       await fetch(`${BASE_URL}/api/unknown`); // 404
-      
+
       const metricsResponse = await fetch(`${BASE_URL}/metrics`);
       const metrics = await metricsResponse.json();
-      
+
       // Should have HTTP request counters
       expect(metrics).toHaveProperty('http_requests');
-      
+
       const httpRequestMetrics = metrics.http_requests;
       expect(typeof httpRequestMetrics).toBe('object');
-      
+
       // Should have tracked some requests
-      const totalRequests = Object.values(httpRequestMetrics as Record<string, number>)
-        .reduce((sum, count) => sum + count, 0);
+      const totalRequests = Object.values(httpRequestMetrics as Record<string, number>).reduce(
+        (sum, count) => sum + count,
+        0,
+      );
       expect(totalRequests).toBeGreaterThan(0);
     });
 
     it('should track memory usage', async () => {
       const metricsResponse = await fetch(`${BASE_URL}/metrics`);
       const metrics = await metricsResponse.json();
-      
+
       expect(metrics).toHaveProperty('memory_usage');
-      
+
       const memoryMetrics = metrics.memory_usage;
       expect(typeof memoryMetrics).toBe('object');
-      
+
       // Memory metrics might be empty if not yet collected, which is acceptable
       if (Object.keys(memoryMetrics).length > 0) {
         // Keys are currently emitted in the form type=heap_used, type=heap_total, etc.
