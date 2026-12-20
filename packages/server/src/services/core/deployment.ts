@@ -10642,6 +10642,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /** Jobs whose SSO wait already ran its whole bound once (#774); their later attempts probe once. */
   private readonly ssoWaitExhausted = new Set<string>();
+  /**
+   * Set when any SSO wait ran out its bound, cleared the first time Authentik answers
+   * (#774). While set, a deferrable job that has not waited yet probes once and defers
+   * instead of waiting the whole bound itself: N queued re-apply restarts would
+   * otherwise each hold a concurrency slot for the full bound in turn, starving every
+   * other job (an unrelated app's deploy, an operator's stop) for N/slots bounds.
+   */
+  private ssoKnownDown = false;
   /** How long a deferred re-apply job waits before it probes SSO again (#774). */
   private readonly ssoRetryIntervalMs = SSO_RETRY_INTERVAL_MS;
 
@@ -10683,16 +10691,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   ): Promise<void> {
     if (!(await this.provisionsSso(deployment))) return;
     const jobId = ctx.job.id;
+    const deferrable = deferrableReasonOf(action, ctx.payload) !== undefined;
     const retrying = this.ssoWaitExhausted.has(jobId);
+    const probeOnce = retrying || (deferrable && this.ssoKnownDown);
     const readiness = await this.provisioner.waitUntilReady({
-      ...(retrying ? { timeoutMs: 0 } : {}),
+      ...(probeOnce ? { timeoutMs: 0 } : {}),
       onWaiting: async (detail) => {
-        if (retrying) return;
+        if (probeOnce) return;
         await this.setWaitingOnSso(deployment, `The ${action} is waiting for SSO (Authentik) to answer (${detail}).`);
         await logBoth('warn', `Waiting for SSO (Authentik) to answer before the ${action} runs (${detail}).`);
       },
     });
+    // The wait can be long: a job cancelled (or its deployment force-deleted)
+    // meanwhile stops here, before anything is touched, and says nothing is waiting.
+    if (ctx.isCancelled()) {
+      this.ssoWaitExhausted.delete(jobId);
+      await this.clearWaitingOn(deployment);
+      throw new JobCancelledError();
+    }
     if (readiness.ready) {
+      this.ssoKnownDown = false;
       this.ssoWaitExhausted.delete(jobId);
       if (deployment.waitingOn) {
         await this.clearWaitingOn(deployment);
@@ -10703,11 +10721,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
     const bound = `${Math.round(readiness.boundMs / 1000)} s (HOLA_AUTHENTIK_READY_TIMEOUT_MS)`;
     const detail = readiness.detail ?? 'no answer';
-    if (deferrableReasonOf(action, ctx.payload)) {
+    this.ssoKnownDown = true;
+    if (deferrable) {
       this.ssoWaitExhausted.add(jobId);
       const retryS = Math.round(this.ssoRetryIntervalMs / 1000);
+      // A single probe has no bound of its own to report ("within 0 s"): it follows
+      // a wait that already ran the full HOLA_AUTHENTIK_READY_TIMEOUT_MS.
+      const why = probeOnce
+        ? `it is still not answering after a wait of the full HOLA_AUTHENTIK_READY_TIMEOUT_MS (${detail})`
+        : `it did not answer within ${bound} (${detail})`;
       const message =
-        `The ${action} stays queued until SSO (Authentik) answers: it did not answer within ${bound} (${detail}). ` +
+        `The ${action} stays queued until SSO (Authentik) answers: ${why}. ` +
         `It is retried every ${retryS} s; the app keeps running its current containers.`;
       await this.setWaitingOnSso(deployment, message);
       if (retrying)
@@ -10724,6 +10748,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /** Record that queued work waits on SSO (#774), keeping when the wait began. */
   private async setWaitingOnSso(deployment: EnhancedDeploymentDetail, message: string): Promise<void> {
+    // A deployment force-deleted while its job waited must not be written back.
+    if (!this.deployments.has(deployment.id)) return;
     deployment.waitingOn = {
       dependency: 'sso',
       since: deployment.waitingOn?.since ?? new Date().toISOString(),
@@ -10734,7 +10760,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   private async clearWaitingOn(deployment: EnhancedDeploymentDetail): Promise<void> {
-    if (!deployment.waitingOn) return;
+    if (!deployment.waitingOn || !this.deployments.has(deployment.id)) return;
     delete deployment.waitingOn;
     this.deployments.set(deployment.id, deployment);
     await this.persistDeployment(deployment);
@@ -11139,6 +11165,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // Deferred by the SSO gate before anything ran: the job is queued again
       // and the record already says why (#774). Not a failure.
       if (error instanceof JobDeferredError) throw error;
+      // Force-deleted while the job ran (it stops at its next cancellation
+      // checkpoint, e.g. after the SSO wait): writing the record back would
+      // resurrect the deployment the operator just removed.
+      if (!this.deployments.has(deploymentId)) throw error;
       this.tsInvalidate(deploymentId);
       deployment.status = 'error';
       deployment.lastUpdated = new Date().toISOString();

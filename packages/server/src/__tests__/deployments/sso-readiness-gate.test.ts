@@ -270,6 +270,11 @@ describe('lifecycle work waits for SSO (#774)', () => {
     for (let i = 0; i < 400 && deferred.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
     expect(deferred.length).toBe(1);
     expect((await second.jobs.getJob(job.id))!.status).toBe('queued');
+    // A single probe reports no bound of its own ("within 0 s"); the record still says why.
+    detail = await second.deployments.getDeployment(id);
+    expect(detail.waitingOn?.message).toContain('stays queued until SSO (Authentik) answers');
+    expect(detail.waitingOn?.message).toContain('HOLA_AUTHENTIK_READY_TIMEOUT_MS');
+    expect(detail.waitingOn?.message).not.toContain('within 0 s');
 
     // Authentik answers: the next attempt runs the restart.
     fake.downUntil = 0;
@@ -296,6 +301,96 @@ describe('lifecycle work waits for SSO (#774)', () => {
     expect(sys.docker.composeCalls.length).toBe(callsBefore);
     expect((await sys.deployments.getDeployment(id)).waitingOn).toBeUndefined();
   });
+
+  test('once one wait has run out its bound, later re-apply restarts probe once instead of each holding a slot for the bound', async () => {
+    const prevConcurrency = process.env.HOLA_JOBS_CONCURRENCY;
+    process.env.HOLA_JOBS_CONCURRENCY = '1';
+    try {
+      const first = makeSystem({ auth: FORWARD_AUTH });
+      const ids = [await install(first, 'alpha'), await install(first, 'bravo'), await install(first, 'charlie')];
+
+      fake.downUntil = Infinity;
+      const docker = upgradedDocker(ids);
+      const second = makeSystem({ auth: FORWARD_AUTH, docker, provisioner: authentik({ readyTimeoutMs: 60_000 }) });
+      const deferred: Array<{ fn: () => void; ms: number }> = [];
+      second.jobs.deferScheduler = (fn, ms) => {
+        deferred.push({ fn, ms });
+        return setTimeout(() => undefined, 0);
+      };
+      const bootAt = clock;
+      await second.deployments.listDeployments({});
+      await second.deployments.networkIsolationStarted();
+
+      for (let i = 0; i < 600 && deferred.length < 3; i++) await new Promise((r) => setTimeout(r, 5));
+      expect(deferred.length).toBe(3);
+      // One slot, three restarts: only the first waits the 60 s bound. Before, each
+      // waited it in turn (3 × 60 s) while every other job sat behind them.
+      expect(clock - bootAt).toBeLessThan(120_000);
+      for (const id of ids) {
+        const detail = await second.deployments.getDeployment(id);
+        expect(detail.status).not.toBe('error');
+        expect(detail.waitingOn?.message).toContain('stays queued until SSO (Authentik) answers');
+        expect(detail.waitingOn?.message).not.toContain('within 0 s');
+      }
+      expect(docker.composeCalls).toEqual([]);
+
+      // Authentik answers: every deferred restart runs.
+      fake.downUntil = 0;
+      for (const d of deferred.splice(0)) d.fn();
+      for (const id of ids) {
+        expect((await waitForJob(second.jobs, (await migrationJob(second, id)).id)).status).toBe('completed');
+        expect((await second.deployments.getDeployment(id)).waitingOn).toBeUndefined();
+      }
+    } finally {
+      if (prevConcurrency === undefined) delete process.env.HOLA_JOBS_CONCURRENCY;
+      else process.env.HOLA_JOBS_CONCURRENCY = prevConcurrency;
+    }
+  });
+
+  /** An Authentik backend whose next SSO wait is held open until the test releases it. */
+  function heldAuthentik(config: Partial<AuthConfig> = {}) {
+    const inner = authentik(config);
+    let open!: () => void;
+    let entered!: () => void;
+    const held = new Promise<void>((r) => (open = r));
+    const reached = new Promise<void>((r) => (entered = r));
+    let armed = false;
+    const provisioner = Object.assign(Object.create(inner) as RealAuthentikProvisionerService, {
+      waitUntilReady: async (opts?: Parameters<ProvisionerService['waitUntilReady']>[0]) => {
+        if (armed) {
+          armed = false;
+          entered();
+          await held;
+        }
+        return inner.waitUntilReady(opts);
+      },
+    });
+    return { provisioner, arm: () => (armed = true), reached, release: () => open() };
+  }
+
+  for (const outcome of ['answers', 'stays down'] as const) {
+    test(`an app force-deleted while its job waits for SSO is not brought back (Authentik ${outcome})`, async () => {
+      const held = heldAuthentik({ readyTimeoutMs: 60_000 });
+      const sys = makeSystem({ auth: FORWARD_AUTH, provisioner: held.provisioner });
+      const id = await install(sys, 'alpha');
+
+      fake.downUntil = Infinity;
+      held.arm();
+      const { jobId } = await sys.deployments.executeAction(id, { action: 'restart' });
+      await held.reached;
+      await sys.deployments.deleteDeployment(id, { force: true });
+      const callsAfterDelete = sys.docker.composeCalls.length;
+      if (outcome === 'answers') fake.downUntil = 0;
+      held.release();
+
+      await waitForJob(sys.jobs, jobId!, ['completed', 'failed', 'cancelled']);
+      // Nothing ran for the removed app, and its record was not written back.
+      expect(sys.docker.composeCalls.slice(callsAfterDelete).filter((c) => c.command === 'up')).toEqual([]);
+      expect((await sys.deployments.listDeployments({})).items.map((d) => d.id)).not.toContain(id);
+      await expect(sys.deployments.getDeployment(id)).rejects.toThrow();
+      expect(await sys.storage.fileExists(`deployments/${id}`)).toBe(false);
+    });
+  }
 
   test('an app that provisions no SSO never waits, even while Authentik is down', async () => {
     const sys = makeSystem({ auth: undefined });

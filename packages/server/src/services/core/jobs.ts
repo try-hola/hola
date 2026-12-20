@@ -179,6 +179,9 @@ export class JobCancelledError extends Error {
   }
 }
 
+/** A job an executor deferred, waiting to re-enter the queue; `timer` once its return is armed. */
+type DeferredEntry = { deploymentId?: string; timer?: ReturnType<typeof setTimeout> };
+
 /**
  * Thrown by an executor whose job cannot run YET (#774): a dependency it needs
  * (the SSO backend) is not answering, and nothing has been touched. The job
@@ -392,7 +395,7 @@ export class RealJobService implements JobService {
    */
   deferScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
   /** Jobs an executor deferred (#774), waiting to re-enter the queue. Still `pending` in the table. */
-  private deferred = new Map<string, { deploymentId?: string; timer: ReturnType<typeof setTimeout> }>();
+  private deferred = new Map<string, DeferredEntry>();
 
   /** Drop a deferred job's pending return to the queue; true if it was deferred. */
   private dropDeferred(id: string): boolean {
@@ -626,17 +629,41 @@ export class RealJobService implements JobService {
    * and a restart resumes it like any other pending job.
    */
   private async deferJob(id: string, deploymentId: string | undefined, error: JobDeferredError): Promise<void> {
-    await this.repo.update(id, { status: 'pending', progress: 0 });
-    this.notify(id, { id, status: 'queued', progress: 0 });
-    await this.logging.logJob(id, 'warn', error.message, { retryInMs: error.delayMs });
-    const timer = this.deferScheduler(
+    // Registered BEFORE the first await: the deployment lock is already free, so
+    // from this instant the job must read busy, and a cancel or discard arriving
+    // while the writes below are in flight must find it (and drop it) here.
+    const entry: DeferredEntry = deploymentId ? { deploymentId } : {};
+    this.deferred.set(id, entry);
+    try {
+      await this.repo.update(id, { status: 'pending', progress: 0 });
+      this.notify(id, { id, status: 'queued', progress: 0 });
+      await this.logging.logJob(id, 'warn', error.message, { retryInMs: error.delayMs });
+    } catch (err) {
+      if (this.deferred.get(id) === entry) this.deferred.delete(id);
+      throw err;
+    }
+    // Cancelled while the deferral was recorded: either `cancelJob` read the row
+    // `running` and only raised the flag (which `runJob`'s `finally` would clear),
+    // or it/`discardDeploymentJobs` read `pending`, dropped the entry and wrote
+    // `cancelled`, which the `pending` write above may have overwritten. Either
+    // way nothing ran, and the job must end cancelled rather than come back.
+    if (this.deferred.get(id) !== entry || this.cancelled.has(id)) {
+      if (this.deferred.get(id) === entry) this.deferred.delete(id);
+      await this.repo.updateStatus(id, 'cancelled');
+      this.notify(id, { id, status: 'failed', finishedAt: new Date().toISOString() });
+      await this.logging.logJob(id, 'warn', 'Job cancelled');
+      return;
+    }
+    entry.timer = this.deferScheduler(
       () => {
-        if (!this.deferred.delete(id)) return;
+        if (this.deferred.get(id) !== entry) return;
+        this.deferred.delete(id);
         this.enqueue(id, deploymentId);
       },
       Math.max(0, error.delayMs),
     );
-    this.deferred.set(id, { ...(deploymentId ? { deploymentId } : {}), timer });
+    // A pending retry is no reason to hold the process open (like the deadline timer).
+    entry.timer?.unref?.();
   }
 
   /**
