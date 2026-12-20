@@ -1684,10 +1684,10 @@ either app's upstream tool set (Q6).
   `graph_list` is optional with its disclosure. · No arbitrary global graph access: a graph without
   a policy naming `hola-mcp` refuses it (OG-ACT-2, OG-ACT-6). · Rejected: a bundle-shipped default
   graph policy (there are no graphs to bind; a policy cannot target "all graphs").
-- **D06-3 Omnigraph Host allow-list built at start [OPEN-1].** A start-up wrapper allow-lists the
+- **D06-3 Omnigraph Host allow-list built at start (OPEN-1 decided: option (a), 2026-12-20).** A start-up wrapper allow-lists the
   container's own addresses, plus `HOLA_APP_HOST` only in `direct` mode, then runs the image's own
-  entrypoint (OG-HOST-4). Exact entries, never a wildcard, never a disabled check. Valid only if the
-  gateway sends `<ip>:<port>` (OPEN-1 (a)). · Rejected: allow-listing `HOLA_MCP_DOMAIN` (not exposed
+  entrypoint (OG-HOST-4). Exact entries, never a wildcard, never a disabled check. Valid because the
+  gateway sends the target's own `<ip>:<port>` (OPEN-1 (a), decided by the owner 2026-12-20). · Rejected: allow-listing `HOLA_MCP_DOMAIN` (not exposed
   to bundles, client-controlled, and differs from the operator listing's Host, GW-HOST-1).
 - **D06-4 Omnigraph closes direct `/mcp` by Host (owner decision on Pending 6).** `gateway-only`
   leaves the public host out of the allow-list: `/mcp` through the public route → 403, REST through
@@ -1715,9 +1715,10 @@ either app's upstream tool set (Q6).
   (HS-KEY-2), so in `direct` mode the gateway's token is not configured and the target answers 401
   (and #744 lets the upstream body reach the client). Said in the setting, the consent text and the
   README; the qualification record lists it as a limitation.
-- **D06-9 Upgrade semantics [OPEN-2].** The settings and wrappers above are built so that only the
-  default value of the two `*_MCP_DIRECT_ROUTE` settings (and, for option A, one manifest field)
-  depends on the decision.
+- **D06-9 Upgrade semantics (OPEN-2 decided: option (A), 2026-12-20).** A generic `defaultEnv` field
+  `upgradeValue`, applied by `mergeUpgradeAppEnv` only to a key the running release did not declare
+  and that declares it. Both `*_MCP_DIRECT_ROUTE` settings default `gateway-only` with
+  `upgradeValue: "direct"`; the wrappers above read the setting as before.
 - **D06-10 Tool guidance, no upstream narrowing (Q6).** README tables: Omnigraph read-only = its 16
   `readOnlyHint` tools; read-write adds `mutate`, `load`; the branch/commit/blob writes only if the
   graph policy allows them anyway. Hindsight minimal = `retain`, `sync_retain`, `recall`, `reflect`,
@@ -1756,7 +1757,10 @@ either app's upstream tool set (Q6).
   touches only rendered targets; OPEN-2 (A) only keys that declare the new field). The pilot suite
   asserts a third deployment without `mcp` renders byte-identical compose and gets no attachment.
 
-### OPEN for the owner (designed around, not decided here)
+### Decided by the owner 2026-12-20 (formerly OPEN-1 and OPEN-2)
+
+**Decisions: OPEN-1 option (a); OPEN-2 option (A).** The option tables are kept as the record of what
+was weighed.
 
 **OPEN-1 — the Host the gateway sends an upstream (spec Pending 11).** Measured: v1.8.1 passes the
 client's Host to an IP-addressed target (GW-HOST-1); a target policy can set it (GW-HOST-3).
@@ -1777,8 +1781,7 @@ client's Host to an IP-addressed target (GW-HOST-1); a target policy can set it 
 | (C) Upgrades close the route too: `upgrade.breaking: true` and notes telling the operator to set `direct` to keep existing clients | the two bundles | None in hola; existing direct clients stop until the operator acts, after an explicit acknowledgement | Only if the owner amends decision 2 |
 | (D) `direct` by default everywhere | the two bundles | none | No (contradicts gateway-only by default) |
 
-Until both are decided: Omnigraph's wrapper (D06-3) and both direct-route settings are **blocked**
-tasks; everything else proceeds.
+Both are decided (above); no task is blocked on them.
 
 ### Design by flow
 

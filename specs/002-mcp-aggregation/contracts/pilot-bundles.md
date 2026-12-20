@@ -1,9 +1,10 @@
 # Contract: the slice 06 pilot bundles (Omnigraph, Hindsight)
 
 > **PROPOSED 2026-12-20 (slice 06 design). Not shipped, not published.** This is what the try-hola/apps
-> pilot pull request builds. It depends on two open platform questions (spec § Owner Decisions
-> Pending 11 and 12; plan.md § Slice 06, OPEN-1 and OPEN-2): rows marked **[OPEN-1]** or **[OPEN-2]**
-> are built only after the owner decides them, and their final values follow that decision. Do not
+> pilot pull request builds. The two platform questions (spec § Owner Decisions Pending 11 and 12;
+> plan.md § Slice 06, OPEN-1 and OPEN-2) were **decided by the owner 2026-12-20**: OPEN-1 option (a)
+> (the gateway sends each target's own `<ip>:<port>` as Host) and OPEN-2 option (A) (a generic
+> `upgradeValue` field). Rows marked **[OPEN-1]** or **[OPEN-2]** follow those options. Do not
 > copy a snippet into a published bundle or user documentation as if it were supported.
 
 Evidence for every rule: [research.md § Slice 06 research](../research.md#slice-06-research-mcp-gateway-06-catalog-pilot-2026-12-20).
@@ -18,12 +19,12 @@ Block grammar: [mcp-manifest-block.md](./mcp-manifest-block.md) (slice 02, uncha
   each adds settings and changes the direct `/mcp` default). A pre-release version would publish from
   the pull request (`build-and-publish.yml`), so none is used.
 - `minHolaVersion` (both) and apps `MCP_MIN_HOLA_VERSION`: the first Hola **release** that honours
-  `mcp@1` and carries the platform changes OPEN-1 (and OPEN-2 option A) need. Unknown today
+  `mcp@1` and carries the platform changes OPEN-1 (a) and OPEN-2 (A) need. Unknown today
   (`0.11.0-rc.19`); the pull request stays a draft until it exists.
 - Direct-route setting values: `gateway-only` (label "Hola MCP gateway only") and `direct` (label
   "Direct /mcp open as well"). **Any value other than the exact string `direct` behaves as
-  `gateway-only`** in every script and config that reads it (fail closed). Default: **[OPEN-2]**
-  (`gateway-only` for fresh installs; what an upgraded install gets is the open question).
+  `gateway-only`** in every script and config that reads it (fail closed). Default `gateway-only`
+  with `upgradeValue: "direct"` (**[OPEN-2] (A)**: fresh installs closed, upgraded installs keep direct `/mcp`).
 - Start-up wrappers are `/bin/sh` scripts inline in `compose.yaml` (`$$` escapes), end in `exec` of the
   image's own entrypoint or command, and exit non-zero when a required input is missing, so a
   misconfiguration stops the container instead of widening access.
@@ -68,7 +69,7 @@ the mode, so it names the condition).
   addresses (portless entries, which match any port, OG-HOST-2), plus `PILOT_PUBLIC_HOST` only
   when `PILOT_MCP_DIRECT_ROUTE` is exactly `direct`; unsets the two `PILOT_*` inputs; and
   `exec /usr/local/bin/omnigraph-entrypoint`. It never adds a wildcard and never disables the check.
-  Valid only if the gateway sends the target's own `<ip>:<port>` (OPEN-1 option (a)).
+  Valid because the gateway sends the target's own `<ip>:<port>` (OPEN-1 option (a), decided).
 - `omnigraph-init` is unchanged: the initial cluster policy still names only `hola-admin`, so
   `hola-mcp` starts with no rights anywhere (OG-ACT-7).
 
