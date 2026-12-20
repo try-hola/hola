@@ -273,3 +273,24 @@ As slices 03 and 04, plus `bun run --cwd packages/release docs check` after the 
 
 Named MCP clients, a real host, public reachability and the launch verdict (slice 07); the
 pilot apps' identities (slice 06); group-level OAuth bindings (OPEN for the owner).
+
+## Slice 06
+
+*(Added 2026-12-20, design; nothing below has run as a slice 06 check yet.)* The pilot's checks, in
+the order the tasks run them:
+
+1. **apps (every pull request)**, in the try-hola/apps worktree:
+   `node bin/validate-manifest.mjs src/omnigraph/src/manifest.json`, the same for Hindsight,
+   `bash bin/validators.selftest.sh`, `bash bin/build-catalog.selftest.sh`,
+   `node bin/validate-qualification.mjs`.
+2. **hola hermetic**: `bun run test` (includes the pilot fixture-sync check and, once decided, the
+   OPEN-1/OPEN-2 unit tests).
+3. **hola Docker-gated pilot suite**: `bun test packages/server/src/__tests__/integration/mcp-pilot.it.ts`.
+   It pulls the pinned images named in [research.md § Slice 06 research](./research.md#slice-06-research-mcp-gateway-06-catalog-pilot-2026-12-20),
+   runs them on a private network, and removes what it created. Without Docker it reports skipped,
+   which is NOT RUN, never a pass.
+4. **Disposable Hola host** (P11, P13): install the published bundles, upgrade to the locally built
+   pilot bundles, roll back, back up and restore; record the run in both qualification records as
+   non-qualifying.
+5. **Repository gates**: `bun run --cwd packages/release docs check`, `launch claims check`,
+   `ledger check`, `decision check`.

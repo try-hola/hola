@@ -2357,6 +2357,14 @@ Rows there are planned; the coverage table below records what passed. Rows that 
 (O11, O12) are Docker- or Authentik-gated and stay NOT RUN until run with the output recorded;
 named-client rows stay slice 07.
 
+### Slice 06 planned coverage (added 2026-12-20, design)
+
+Slice 06's requirement → task map is [tasks-slice06.md § Requirement map](./tasks-slice06.md#requirement-map),
+with acceptance rows P1–P17 in [plan.md § Slice 06 acceptance](./plan.md#slice-06-acceptance-p1p17).
+All rows are planned; none has passed. Rows that need the real pinned images (P3–P10, P12, P14) are
+Docker-gated; rows that need Hola's lifecycle (P11, P13) run on a disposable Hola host. Rows that
+depend on Pending 11 (OPEN-1) or Pending 12 (OPEN-2) are blocked until the owner answers.
+
 ### Slice 05 coverage (added 2026-12-19)
 
 Tests are under `packages/<package>/src/__tests__/`; every hermetic row passed in the full `bun run test` of
