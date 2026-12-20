@@ -385,6 +385,11 @@ const INSTALL_ENV_ROOT_DIR = INSTALL_MARKERS_DIR;
  *  files are `0600`, and a traversable parent would otherwise let an
  *  unprivileged local reader at least enumerate which installs exist. */
 const INSTALL_ENV_DIR_MODE = 0o700;
+/** A release's `manifest.json` holds the resolved app settings, generated and
+ *  provider-supplied secrets included, so it is `0600` like `runtime/.env`
+ *  (#735). Always, not only when a secret is present: a later settings update
+ *  can add one, and the rewrite re-asserts this mode. */
+const RELEASE_MANIFEST_MODE = 0o600;
 const INSTANCE_RECORD_FILE = 'instance.json';
 const ENV_RECORD_FILE = 'env.json';
 /** One-shot fence for the spec 012 legacy elevated-permission migration. */
@@ -5652,7 +5657,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       manifest.systemOverrides = request.systemOverrides;
     }
 
-    await this.storageService.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+    await this.storageService.writeFile(manifestPath, JSON.stringify(manifest, null, 2), RELEASE_MANIFEST_MODE);
 
     // Everything that could reject has passed — now the channel change is safe
     // to apply alongside the env rewrite in the same persist.
@@ -10047,6 +10052,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
               const release = JSON.parse(await this.storageService.readFileAsString(relPath)) as Release;
               this.releases.set(release.id, release);
             }
+            // Releases written before #735 got the process umask (usually
+            // 0644). Best effort: a failure must not stop the load, and a
+            // release without a manifest on disk has nothing to restrict.
+            await chmod(this.storageService.resolveHolaPath(releasesDir, releaseId, 'manifest.json'), RELEASE_MANIFEST_MODE).catch((err: unknown) => {
+              if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return;
+              this.logger.warn('Could not restrict a release manifest', { deploymentId, releaseId, error: err instanceof Error ? err.message : String(err) });
+            });
           }
         }
 
@@ -10946,7 +10958,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Persist the source manifest alongside the release for traceability.
     await this.storageService.writeFile(
       `${releaseDir}/manifest.json`,
-      JSON.stringify(artifacts.manifest, null, 2)
+      JSON.stringify(artifacts.manifest, null, 2),
+      RELEASE_MANIFEST_MODE
     );
   }
 
