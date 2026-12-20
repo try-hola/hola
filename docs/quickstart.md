@@ -2,7 +2,7 @@
 
 Hola installs and manages self-hosted apps on **one Linux server you own**. You control the
 server from your laptop with the `hola` command and a web dashboard. Every app gets its own
-HTTPS address, and you sign in once for all of them.
+HTTPS address. The dashboard and apps that declare SSO use the same Hola sign-in.
 
 Hola is a **single-host, single-operator public beta**. The latest tagged stable release is
 `cli-v0.10.0`. Newer work on `main` is merged but not yet in a tagged release.
@@ -88,9 +88,9 @@ Every problem `hola doctor` reports comes with what to do about it.
   a backup app from the catalog (Backrest), and a new install can restore from it. Backing up
   Hola itself is a manual procedure. See the [operator handbook](operator-handbook.md#backup).
 - **No notifications.**
-- **No platform-wide MCP endpoint.** Some catalog apps serve their own MCP endpoint, but
-  aggregating them is a draft design that is not shipped
-  ([details](mcp-clients.md)).
+- **Platform-wide MCP aggregation is unshipped.** The implementation on `main` is off by
+  default and awaiting release qualification. Some catalog apps serve their own MCP endpoint.
+  See [MCP client setup](mcp-clients.md).
 - **Private Tailscale access is experimental.** It has not been verified on a real tailnet.
 
 ## Next
