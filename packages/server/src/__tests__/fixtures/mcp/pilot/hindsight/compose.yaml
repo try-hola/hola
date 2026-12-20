@@ -1,0 +1,213 @@
+# Hindsight — long-term memory for AI agents (https://github.com/vectorize-io/hindsight, MIT).
+# Packaged for Hola: Traefik-only ingress (no host ports), all persistence under
+# ${HOLA_APP_DATA}.
+#
+# Five services:
+#   hindsight      nginx, the one ingress Hola routes to. Upstream serves the API and the
+#                  UI on two ports; Hola gives an app one, so this splits by path:
+#                    /v1/…  and  /mcp…   → hindsight-api  (agents: REST + MCP)
+#                    everything else     → hindsight-ui   (the web control plane)
+#   hindsight-api  the memory server. Stateless apart from Postgres: the embedding and
+#                  reranking models are baked into the image (full tag, not -slim), so the
+#                  only thing that needs a key is the LLM.
+#   hindsight-ui   upstream's control plane (Next.js). It calls the API server-side with
+#                  the API key, so the browser never holds it.
+#   hindsight-db   Postgres 18 with pgvector.
+#   hindsight-api-init  one-shot: hands the SuperGrok credential directory
+#                  (${HOLA_APP_DATA}/llm-auth) to the API's unprivileged user.
+#
+# Auth is split by path (manifest auth.forwardAuth.bypassPaths):
+#   - The UI is behind Authentik forward-auth, like any other Hola app.
+#   - /v1/ and /mcp bypass the gate, because agents can't do a browser SSO login. They are
+#     NOT open: Hindsight's ApiKeyTenantExtension requires `Authorization: Bearer <key>`
+#     on every REST call and, unless HINDSIGHT_API_TENANT_MCP_AUTH_DISABLED is set (it is
+#     not, here), on MCP too. The key is HINDSIGHT_API_KEY, generated per install.
+#   - Hola's MCP gateway uses a separate MCP-only token (HINDSIGHT_MCP_TOKEN, exported to the
+#     API as HINDSIGHT_API_MCP_AUTH_TOKEN). In `gateway-only` mode nginx answers 404 on /mcp, so
+#     the app's own public /mcp is closed; `direct` keeps it open for existing clients.
+services:
+  hindsight:
+    image: docker.io/nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+    configs:
+      - source: hindsight-nginx
+        target: /etc/nginx/conf.d/default.conf
+    expose:
+      - "8080"
+    # Not read_only: Compose writes an inline (`content:`) config into the container's
+    # filesystem, which it refuses to do for a read-only service.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      hindsight-api:
+        condition: service_healthy
+      hindsight-ui:
+        condition: service_healthy
+
+  hindsight-api:
+    image: ghcr.io/vectorize-io/hindsight-api:1.2.1@sha256:662109ece429871a81e036427fb93fbb09ba9dc4b01d320d356f114c0e1aedd8
+    # MCP credential. Hindsight accepts ONE credential on /mcp at a time: while
+    # HINDSIGHT_API_MCP_AUTH_TOKEN is set it is the only one that works there (the REST key then
+    # stops working on /mcp), and an EMPTY value would fall back to the REST key. So in
+    # `gateway-only` mode this wrapper refuses to start without a token and exports it; in `direct`
+    # mode it sets nothing (today's behavior: the Agent API Key works on /mcp). Any mode other than
+    # the exact string `direct` behaves as `gateway-only`. The image has no Entrypoint; its Cmd is
+    # /app/start-all.sh.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ "$${PILOT_MCP_DIRECT_ROUTE:-}" != "direct" ]; then
+          if [ -z "$${PILOT_MCP_TOKEN:-}" ]; then
+            echo "[hola] the MCP gateway token is empty; refusing to start (an empty token would fall back to the REST key on /mcp)" >&2
+            exit 1
+          fi
+          export HINDSIGHT_API_MCP_AUTH_TOKEN="$$PILOT_MCP_TOKEN"
+        fi
+        unset PILOT_MCP_TOKEN PILOT_MCP_DIRECT_ROUTE
+        exec /app/start-all.sh
+    environment:
+      PILOT_MCP_TOKEN: "${HINDSIGHT_MCP_TOKEN}"
+      PILOT_MCP_DIRECT_ROUTE: "${HINDSIGHT_MCP_DIRECT_ROUTE}"
+      HINDSIGHT_API_DATABASE_URL: "postgresql://hindsight:${DB_PASSWORD}@hindsight-db:5432/hindsight"
+      # The LLM that extracts facts, consolidates and reflects. `anthropic` takes an
+      # Anthropic API key directly. An empty model means the provider's default
+      # (claude-haiku-4-5 for anthropic). LLM_BASE_URL is only for OpenAI-compatible
+      # servers and local runtimes (ollama, lmstudio, llamacpp).
+      HINDSIGHT_API_LLM_PROVIDER: "${LLM_PROVIDER:-anthropic}"
+      HINDSIGHT_API_LLM_API_KEY: "${LLM_API_KEY:-}"
+      HINDSIGHT_API_LLM_MODEL: "${LLM_MODEL:-}"
+      HINDSIGHT_API_LLM_BASE_URL: "${LLM_BASE_URL:-}"
+      # The SuperGrok subscription (provider xai-oauth) keeps a device-code OAuth
+      # credential that Hindsight REWRITES on every refresh (xAI rotates the refresh
+      # token), so it lives on a writable app-data mount rather than in the container,
+      # where a recreate (config change, upgrade, restore) would lose it. Unused by
+      # every other provider. Sign-in: see the README.
+      HINDSIGHT_API_XAI_OAUTH_TOKEN_PATH: "/var/lib/hindsight/llm-auth/xai_oauth.json"
+      # Bearer-key auth on the REST API and MCP (see the header).
+      HINDSIGHT_API_TENANT_EXTENSION: "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension"
+      HINDSIGHT_API_TENANT_API_KEY: "${HINDSIGHT_API_KEY}"
+    volumes:
+      - ${HOLA_APP_DATA}/llm-auth:/var/lib/hindsight/llm-auth
+    expose:
+      - "8888"
+    healthcheck:
+      # /health/live is upstream's liveness probe; /health also checks the database.
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8888/health', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First boot runs the schema migrations and loads the local models.
+      start_period: 120s
+    depends_on:
+      hindsight-db:
+        condition: service_healthy
+      hindsight-api-init:
+        condition: service_completed_successfully
+
+  hindsight-api-init:
+    # The API image runs as the unprivileged `hindsight` user and never chowns a
+    # directory itself, while Docker creates a missing bind source root-owned. Hand
+    # the credential directory to that user before the API starts. Same image, so
+    # nothing extra to pull. `restart: "no"` is REQUIRED: Hola applies a default
+    # restart policy to services that declare none, which would restart this after
+    # it exits 0, so it would never reach service_completed_successfully.
+    image: ghcr.io/vectorize-io/hindsight-api:1.2.1@sha256:662109ece429871a81e036427fb93fbb09ba9dc4b01d320d356f114c0e1aedd8
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        chown hindsight:hindsight /var/lib/hindsight/llm-auth
+        chmod 700 /var/lib/hindsight/llm-auth
+        echo "[hola] /var/lib/hindsight/llm-auth is owned by the hindsight user"
+    volumes:
+      - ${HOLA_APP_DATA}/llm-auth:/var/lib/hindsight/llm-auth
+
+  hindsight-ui:
+    image: ghcr.io/vectorize-io/hindsight-control-plane:1.2.1@sha256:74a113e1f02ace9e8feed954e6b42282e9e3d33b7e0b6d528158d05902552a9a
+    environment:
+      HINDSIGHT_CP_DATAPLANE_API_URL: "http://hindsight-api:8888"
+      HINDSIGHT_CP_DATAPLANE_API_KEY: "${HINDSIGHT_API_KEY}"
+      # HINDSIGHT_CP_ACCESS_KEY is deliberately unset: Authentik already gates the UI, and
+      # setting it would add a second login screen behind the SSO one.
+    expose:
+      - "9999"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9999/api/health').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      hindsight-api:
+        condition: service_healthy
+
+  hindsight-db:
+    image: docker.io/pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+    environment:
+      POSTGRES_USER: "hindsight"
+      POSTGRES_PASSWORD: "${DB_PASSWORD}"
+      POSTGRES_DB: "hindsight"
+    volumes:
+      # Postgres 18 images keep PGDATA at /var/lib/postgresql/18/docker, under this mount.
+      - ${HOLA_APP_DATA}/postgres:/var/lib/postgresql
+      # backup@1 pre-hook writes the dump here; the restore hook reads it.
+      - ${HOLA_APP_DATA}/backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hindsight -d hindsight"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+configs:
+  hindsight-nginx:
+    # `$$` is Compose's escape for a literal `$` (nginx variables).
+    content: |
+      server {
+        listen 8080;
+        absolute_redirect off;
+        server_tokens off;
+
+        # Document uploads go through both the API and the UI.
+        client_max_body_size 100m;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$host;
+        proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $$host;
+        # MCP's streamable HTTP and recall/reflect can stream or run long: no
+        # buffering, generous read timeout.
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+
+        location = /healthz {
+          access_log off;
+          default_type text/plain;
+          return 200 "ok\n";
+        }
+
+        location /v1/ {
+          proxy_pass http://hindsight-api:8888;
+        }
+
+        # Closed unless the setting is exactly `direct`: in `gateway-only` mode MCP is reachable
+        # only through Hola's gateway, which talks to the API over the app's private network.
+        location /mcp {
+          set $$hola_mcp_route "${HINDSIGHT_MCP_DIRECT_ROUTE}";
+          if ($$hola_mcp_route != "direct") {
+            return 404;
+          }
+          proxy_pass http://hindsight-api:8888;
+        }
+
+        location / {
+          proxy_pass http://hindsight-ui:9999;
+        }
+      }

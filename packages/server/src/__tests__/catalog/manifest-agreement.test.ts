@@ -20,7 +20,7 @@ import { coerceManifestPlatformFields } from '../../services/core/manifest-platf
  * try-hola/apps commit the fixture was copied from: `main` at the merge of the `mcp`
  * schema change (spec 002 slice 02, try-hola/apps#268).
  */
-const APPS_FIXTURE_REF = '32e16ea5239be8bab13290c31653c8e154c3ad46';
+const APPS_FIXTURE_REF = '45b4e31708dd64b7f64c8f96ee6fc770d3d68a68';
 const FIXTURE_PATH = join(import.meta.dir, '../fixtures/apps-manifest.schema.json');
 const FIXTURE_TEXT = readFileSync(FIXTURE_PATH, 'utf8');
 

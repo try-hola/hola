@@ -1,0 +1,292 @@
+{
+  "name": "hindsight",
+  "version": "0.3.0",
+  "title": "Hindsight",
+  "description": "Long-term memory for AI agents. Agents retain, recall and reflect on what they learn through a REST API or MCP (Claude Code, Cursor and others), with a web UI to browse memory banks. Uses an LLM of your choice, such as an Anthropic API key; embeddings run locally.",
+  "icon": "https://raw.githubusercontent.com/try-hola/apps/main/icons/hindsight.svg",
+  "category": "developer-tools",
+  "tags": [
+    "ai",
+    "memory",
+    "agents",
+    "mcp",
+    "llm"
+  ],
+  "ingress": {
+    "service": "hindsight",
+    "port": 8080
+  },
+  "defaults": {
+    "ports": [
+      {
+        "container": 8080,
+        "protocol": "tcp"
+      }
+    ]
+  },
+  "defaultEnv": [
+    {
+      "key": "LLM_PROVIDER",
+      "value": "anthropic",
+      "isSecret": false,
+      "label": "LLM Provider",
+      "description": "Who runs the model Hindsight uses to extract, consolidate and reflect on memories. Embeddings and reranking run locally either way. xAI Grok on a SuperGrok subscription needs no key: after install, run the one-time sign-in in the README.",
+      "type": "enum",
+      "options": [
+        {
+          "value": "anthropic",
+          "label": "Anthropic"
+        },
+        {
+          "value": "openai",
+          "label": "OpenAI"
+        },
+        {
+          "value": "gemini",
+          "label": "Google Gemini"
+        },
+        {
+          "value": "groq",
+          "label": "Groq"
+        },
+        {
+          "value": "xai-oauth",
+          "label": "xAI Grok, SuperGrok subscription (sign in after install)"
+        },
+        {
+          "value": "ollama",
+          "label": "Ollama (set the Base URL)"
+        },
+        {
+          "value": "lmstudio",
+          "label": "LM Studio (set the Base URL)"
+        },
+        {
+          "value": "none",
+          "label": "None: store and search raw text, no fact extraction"
+        }
+      ]
+    },
+    {
+      "key": "LLM_API_KEY",
+      "value": "",
+      "isSecret": true,
+      "required": false,
+      "label": "LLM API Key",
+      "description": "API key for the provider above, e.g. an Anthropic key (sk-ant-…). Leave empty for a local runtime such as Ollama, or for the SuperGrok subscription."
+    },
+    {
+      "key": "LLM_MODEL",
+      "value": "",
+      "isSecret": false,
+      "advanced": true,
+      "label": "LLM Model",
+      "description": "Model name. Empty uses the provider's default (claude-haiku-4-5 for Anthropic)."
+    },
+    {
+      "key": "LLM_BASE_URL",
+      "value": "",
+      "isSecret": false,
+      "advanced": true,
+      "type": "url",
+      "label": "LLM Base URL",
+      "description": "Only for Ollama, LM Studio or an OpenAI-compatible server, e.g. http://ollama.example.lan:11434/v1. Empty for hosted providers."
+    },
+    {
+      "key": "HINDSIGHT_API_KEY",
+      "value": "",
+      "isSecret": true,
+      "required": true,
+      "label": "Agent API Key",
+      "description": "Bearer key for the REST API (/v1/), and for this app's own /mcp/<bank>/ only while the direct route is open. It reaches every memory bank. Generated for you; find it later under this app's configuration.",
+      "generate": {
+        "kind": "hex",
+        "length": 32
+      }
+    },
+    {
+      "key": "HINDSIGHT_MCP_TOKEN",
+      "value": "",
+      "isSecret": true,
+      "required": true,
+      "label": "MCP Gateway Token",
+      "description": "The MCP-only credential Hola's MCP gateway uses against this app. It cannot use the REST API, but Hindsight has no per-bank key, so it can reach every memory bank over MCP. Which banks are reachable through Hola is decided by the gateway profile that grants the bank endpoints below; that limits Hola's endpoint, it is not isolation inside Hindsight. Generated for you; rotate it by changing this value and redeploying.",
+      "generate": {
+        "kind": "hex",
+        "length": 32
+      }
+    },
+    {
+      "key": "HINDSIGHT_MCP_DIRECT_ROUTE",
+      "value": "gateway-only",
+      "isSecret": false,
+      "advanced": true,
+      "type": "enum",
+      "label": "MCP access",
+      "upgradeValue": "direct",
+      "description": "Whether MCP clients may also reach this app's own /mcp at its public host with the Agent API Key. `gateway-only` closes it: MCP is then reachable only through Hola's MCP gateway. Hola's gateway works only in `gateway-only`: Hindsight accepts one MCP credential at a time, so in `direct` mode the gateway's token is not configured and its calls are refused. Installs that predate this setting keep `direct` until you change it; while it is open, Hola's gateway does not protect that route and it is protected only by the Agent API Key. REST (/v1/) and the web UI are not affected.",
+      "options": [
+        {
+          "value": "gateway-only",
+          "label": "Hola MCP gateway only"
+        },
+        {
+          "value": "direct",
+          "label": "Direct /mcp open as well"
+        }
+      ]
+    },
+    {
+      "key": "HINDSIGHT_MCP_BANK_1",
+      "value": "default",
+      "isSecret": false,
+      "type": "string",
+      "required": true,
+      "label": "MCP memory bank 1",
+      "pattern": "^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$",
+      "maxLength": 64,
+      "description": "Memory bank offered to Hola's MCP gateway as endpoint bank1. A name that does not exist yet is created on the first write, so check the spelling. Letters, digits, `_`, `~`, `-` and `.`, up to 64 characters."
+    },
+    {
+      "key": "HINDSIGHT_MCP_BANK_2",
+      "value": "",
+      "isSecret": false,
+      "type": "string",
+      "required": false,
+      "label": "MCP memory bank 2",
+      "pattern": "^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$",
+      "maxLength": 64,
+      "advanced": true,
+      "description": "Optional extra memory bank offered as endpoint bank2. Leave empty to leave the slot unused (Hola lists it as unavailable). A name that does not exist yet is created on the first write."
+    },
+    {
+      "key": "HINDSIGHT_MCP_BANK_3",
+      "value": "",
+      "isSecret": false,
+      "type": "string",
+      "required": false,
+      "label": "MCP memory bank 3",
+      "pattern": "^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$",
+      "maxLength": 64,
+      "advanced": true,
+      "description": "Optional extra memory bank offered as endpoint bank3. Leave empty to leave the slot unused (Hola lists it as unavailable). A name that does not exist yet is created on the first write."
+    },
+    {
+      "key": "DB_PASSWORD",
+      "value": "",
+      "isSecret": true,
+      "required": true,
+      "advanced": true,
+      "label": "Database Password",
+      "description": "Password for the internal Postgres database. Generated for you.",
+      "generate": {
+        "kind": "hex",
+        "length": 24
+      }
+    }
+  ],
+  "auth": {
+    "mode": "forward-auth",
+    "forwardAuth": {
+      "bypassPaths": [
+        "/v1/",
+        "/mcp"
+      ]
+    }
+  },
+  "backup": {
+    "preHook": {
+      "service": "hindsight-db",
+      "command": [
+        "sh",
+        "-c",
+        "pg_dump -U hindsight -d hindsight -f /backups/hindsight.sql"
+      ]
+    },
+    "postHook": {
+      "service": "hindsight-db",
+      "command": [
+        "sh",
+        "-c",
+        "rm -f /backups/hindsight.sql"
+      ]
+    }
+  },
+  "restore": [
+    {
+      "id": "default",
+      "discard": [
+        "postgres"
+      ],
+      "hook": {
+        "service": "hindsight-db",
+        "command": [
+          "sh",
+          "-c",
+          "psql -v ON_ERROR_STOP=1 -U hindsight -d hindsight -f /backups/hindsight.sql"
+        ]
+      }
+    }
+  ],
+  "upgrade": {
+    "preUpgradeBackup": "recommended",
+    "upgradeNotesUrl": "https://github.com/vectorize-io/hindsight/releases"
+  },
+  "accepts": [
+    "backup@1",
+    "restore@1",
+    "auth@1",
+    "mcp@1"
+  ],
+  "minHolaVersion": "0.11.0",
+  "mcp": [
+    {
+      "id": "bank1",
+      "transport": "streamable-http",
+      "service": "hindsight-api",
+      "port": 8888,
+      "path": "/mcp/{bank}/",
+      "params": {
+        "bank": {
+          "env": "HINDSIGHT_MCP_BANK_1"
+        }
+      },
+      "auth": {
+        "mode": "bearer",
+        "secretEnv": "HINDSIGHT_MCP_TOKEN"
+      }
+    },
+    {
+      "id": "bank2",
+      "transport": "streamable-http",
+      "service": "hindsight-api",
+      "port": 8888,
+      "path": "/mcp/{bank}/",
+      "params": {
+        "bank": {
+          "env": "HINDSIGHT_MCP_BANK_2"
+        }
+      },
+      "auth": {
+        "mode": "bearer",
+        "secretEnv": "HINDSIGHT_MCP_TOKEN"
+      }
+    },
+    {
+      "id": "bank3",
+      "transport": "streamable-http",
+      "service": "hindsight-api",
+      "port": 8888,
+      "path": "/mcp/{bank}/",
+      "params": {
+        "bank": {
+          "env": "HINDSIGHT_MCP_BANK_3"
+        }
+      },
+      "auth": {
+        "mode": "bearer",
+        "secretEnv": "HINDSIGHT_MCP_TOKEN"
+      }
+    }
+  ]
+}

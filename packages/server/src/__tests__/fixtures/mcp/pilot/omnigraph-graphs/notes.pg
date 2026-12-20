@@ -1,0 +1,4 @@
+node Note {
+  slug: String @key
+  body: String
+}

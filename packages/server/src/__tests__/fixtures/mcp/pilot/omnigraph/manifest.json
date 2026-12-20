@@ -1,0 +1,96 @@
+{
+  "name": "omnigraph",
+  "version": "0.2.0",
+  "title": "Omnigraph",
+  "description": "A typed graph database for AI agents, with git-style branches and merges, graph, vector and full-text search in one query, and Cedar access policies. Agents connect over MCP; people use the omnigraph CLI, the TypeScript SDK or the Omnigraph Studio desktop app. Starts empty: you add graphs with `omnigraph cluster apply`.",
+  "icon": "https://raw.githubusercontent.com/try-hola/apps/main/icons/omnigraph.svg",
+  "category": "developer-tools",
+  "tags": [
+    "graph",
+    "database",
+    "agents",
+    "mcp",
+    "ai"
+  ],
+  "ingress": {
+    "service": "omnigraph",
+    "port": 8080
+  },
+  "defaults": {
+    "ports": [
+      {
+        "container": 8080,
+        "protocol": "tcp"
+      }
+    ]
+  },
+  "defaultEnv": [
+    {
+      "key": "OMNIGRAPH_TOKEN",
+      "value": "",
+      "isSecret": true,
+      "required": true,
+      "label": "Admin Token",
+      "description": "Bearer token for the server's `hola-admin` actor, used by the omnigraph CLI, SDKs and Studio, and by MCP clients only while the direct /mcp route is open. It can change the cluster's configuration and, under the graph policies you apply, read and write graphs. Generated for you; find it later under this app's configuration.",
+      "generate": {
+        "kind": "hex",
+        "length": 32
+      }
+    },
+    {
+      "key": "OMNIGRAPH_MCP_TOKEN",
+      "value": "",
+      "isSecret": true,
+      "required": true,
+      "label": "MCP Gateway Token",
+      "description": "Token of the `hola-mcp` actor, used only by Hola's MCP gateway. It holds no cluster rights and reaches only the graphs whose graph policy names `hola-mcp`; it also works against the REST API under that same policy. Generated for you; rotate it by changing this value and redeploying.",
+      "generate": {
+        "kind": "hex",
+        "length": 32
+      }
+    },
+    {
+      "key": "OMNIGRAPH_MCP_DIRECT_ROUTE",
+      "value": "gateway-only",
+      "isSecret": false,
+      "advanced": true,
+      "type": "enum",
+      "label": "MCP access",
+      "upgradeValue": "direct",
+      "description": "Whether MCP clients may also reach this app's own /mcp at its public host with the admin token. `gateway-only` closes it: MCP is then reachable only through Hola's MCP gateway. Installs that predate this setting keep `direct` until you change it. Hola's gateway does not protect the direct route while it is open; it is protected only by the admin token. REST, the CLI, SDKs and Studio are not affected.",
+      "options": [
+        {
+          "value": "gateway-only",
+          "label": "Hola MCP gateway only"
+        },
+        {
+          "value": "direct",
+          "label": "Direct /mcp open as well"
+        }
+      ]
+    }
+  ],
+  "upgrade": {
+    "preUpgradeBackup": "recommended",
+    "upgradeNotesUrl": "https://github.com/ModernRelay/omnigraph/releases"
+  },
+  "accepts": [
+    "backup@1",
+    "restore@1",
+    "mcp@1"
+  ],
+  "minHolaVersion": "0.11.0",
+  "mcp": [
+    {
+      "id": "graphs",
+      "transport": "streamable-http",
+      "service": "omnigraph",
+      "port": 8080,
+      "path": "/mcp",
+      "auth": {
+        "mode": "bearer",
+        "secretEnv": "OMNIGRAPH_MCP_TOKEN"
+      }
+    }
+  ]
+}

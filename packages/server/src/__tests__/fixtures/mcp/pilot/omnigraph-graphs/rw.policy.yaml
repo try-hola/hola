@@ -1,0 +1,14 @@
+version: 1
+groups:
+  admins: [hola-admin]
+  agents: [hola-mcp]
+rules:
+  - id: admins-all
+    allow:
+      actors: { group: admins }
+      actions: [read, export, change, schema_apply, branch_create, branch_delete, branch_merge, invoke_query]
+  - id: agents-read-write
+    allow:
+      actors: { group: agents }
+      actions: [read, change]
+      branch_scope: any

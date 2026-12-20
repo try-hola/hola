@@ -1,0 +1,8 @@
+version: 1
+groups:
+  admins: [hola-admin]
+rules:
+  - id: admins-all
+    allow:
+      actors: { group: admins }
+      actions: [read, export, change, schema_apply, branch_create, branch_delete, branch_merge, invoke_query]

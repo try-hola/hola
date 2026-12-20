@@ -896,6 +896,10 @@
           "type": "boolean",
           "description": "url type."
         },
+        "upgradeValue": {
+          "type": "string",
+          "description": "The value an upgrade gives this key when the running release did not declare it; a fresh install gets `value`. Lets a bundle add a setting whose new-install default would change what an existing install does. Must be a valid value of this key (enum option, pattern, length, required); never on a secret; needs minHolaVersion at or above the release that honours it. Hola 0.11.0 or later."
+        },
         "generate": {
           "$ref": "#/$defs/paramGenerate",
           "description": "Only meaningful when isSecret is true."
