@@ -36,7 +36,8 @@ type VersionShape = { provides?: string[]; security?: AppSecurityConfig; compose
 const PLAIN = 'services:\n  app:\n    image: nginx:1.27\n';
 const RUNNER = 'services:\n  app:\n    image: nginx:1.27\n  runner:\n    image: docker:27-dind\n    privileged: true\n';
 /** RUNNER as a later release ships it: same privilege, a different app image, so a render tells the two apart. */
-const RUNNER_V2 = 'services:\n  app:\n    image: nginx:1.28\n  runner:\n    image: docker:27-dind\n    privileged: true\n';
+const RUNNER_V2 =
+  'services:\n  app:\n    image: nginx:1.28\n  runner:\n    image: docker:27-dind\n    privileged: true\n';
 /** Declares the privilege (see PRIVILEGED_RUNNER) but runs without it: a release a decline can still start. */
 const RUNNER_UNPRIVILEGED = 'services:\n  app:\n    image: nginx:1.28\n  runner:\n    image: docker:27-dind\n';
 const PRIVILEGED_RUNNER: AppSecurityConfig = {
@@ -48,7 +49,12 @@ function makeCatalog(versions: Record<string, VersionShape>): CatalogArg {
     getApp: async (appId: string) => ({ id: appId, name: appId, icon: '📦' }),
     getVersionDetail: async (appId: string, version: string) => {
       const shape = versions[`${appId}@${version}`] ?? {};
-      return { defaultEnv: [], defaults: { ports: [], volumes: [] }, provides: shape.provides, security: shape.security };
+      return {
+        defaultEnv: [],
+        defaults: { ports: [], volumes: [] },
+        provides: shape.provides,
+        security: shape.security,
+      };
     },
   } as unknown as CatalogArg;
 }
@@ -104,7 +110,15 @@ describe('grant lifecycle (spec 012)', () => {
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
     const drafts = new RealDraftService(storage, makeCatalog(versions), makeValidation());
     const docker = new MockDockerService();
-    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new NoneProvisionerService());
+    const deployments = new RealDeploymentService(
+      storage,
+      jobs,
+      docker,
+      drafts,
+      routing,
+      logging,
+      new NoneProvisionerService(),
+    );
     return { storage, jobs, drafts, docker, deployments, logging, versions };
   }
   type System = ReturnType<typeof makeSystem>;
@@ -117,14 +131,23 @@ describe('grant lifecycle (spec 012)', () => {
   /** The grant-bearing fields of a persisted record, absent ones absent. */
   function grantFields(rec: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    for (const k of ['grantedContracts', 'grantedPrivileges', 'legacyGrantedPrivileges', 'grantedElevated', 'legacyElevated']) {
+    for (const k of [
+      'grantedContracts',
+      'grantedPrivileges',
+      'legacyGrantedPrivileges',
+      'grantedElevated',
+      'legacyElevated',
+    ]) {
       if (k in rec) out[k] = rec[k];
     }
     return out;
   }
 
   function deploymentLog(sys: System, id: string): string {
-    return sys.logging.recentLogs({ kind: 'deployment', id }).map((l) => l.message).join('\n');
+    return sys.logging
+      .recentLogs({ kind: 'deployment', id })
+      .map((l) => l.message)
+      .join('\n');
   }
 
   /**
@@ -155,7 +178,9 @@ describe('grant lifecycle (spec 012)', () => {
     await sys.storage.writeFile(path, JSON.stringify(rec));
     await sys.storage.deleteFile('config/legacy-elevated-migration.json');
     const after = makeSystem(versions);
-    expect((await after.deployments.getDeployment(id)).contracts?.legacyElevated).toEqual([{ type: 'privileged', service: 'runner' }]);
+    expect((await after.deployments.getDeployment(id)).contracts?.legacyElevated).toEqual([
+      { type: 'privileged', service: 'runner' },
+    ]);
     return after;
   }
 
@@ -171,7 +196,13 @@ describe('grant lifecycle (spec 012)', () => {
     return sys.deployments.createFromDraft({ draftId, name: appId, ...answers });
   }
 
-  async function promote(sys: System, id: string, appId: string, version: string, answers: PromoteDeploymentRequest = {}) {
+  async function promote(
+    sys: System,
+    id: string,
+    appId: string,
+    version: string,
+    answers: PromoteDeploymentRequest = {},
+  ) {
     const draftId = await finalizedDraft(sys, appId, version);
     return sys.deployments.promote(id, { draftId, ...answers, principal: 'admin@example.test' });
   }
@@ -182,7 +213,9 @@ describe('grant lifecycle (spec 012)', () => {
     const sys = makeSystem({ 'gitea@1.0.0': { security: PRIVILEGED_RUNNER, compose: RUNNER } });
 
     expect(codeOf(await rejection(install(sys, 'gitea')))).toBe('ELEVATED_CONSENT_REQUIRED');
-    expect(codeOf(await rejection(install(sys, 'gitea', { elevatedConsents: ['privileged:app'] })))).toBe('ELEVATED_CONSENT_UNKNOWN');
+    expect(codeOf(await rejection(install(sys, 'gitea', { elevatedConsents: ['privileged:app'] })))).toBe(
+      'ELEVATED_CONSENT_UNKNOWN',
+    );
 
     const created = await install(sys, 'gitea', { elevatedConsents: ['privileged:runner'] });
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
@@ -223,7 +256,11 @@ describe('grant lifecycle (spec 012)', () => {
 
     // Start it again under the new state, then re-grant on the running app.
     await sys.deployments.executeAction(id, { action: 'start' });
-    const regranted = await sys.deployments.addGrants(id, { elevatedConsents: ['privileged:runner'] }, 'admin@example.test');
+    const regranted = await sys.deployments.addGrants(
+      id,
+      { elevatedConsents: ['privileged:runner'] },
+      'admin@example.test',
+    );
     if (regranted.jobId) expect((await waitForJob(sys.jobs, regranted.jobId)).status).toBe('completed');
 
     detail = await sys.deployments.getDeployment(id);
@@ -260,6 +297,7 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.contracts?.declaredNotGranted).toEqual(['backup@1']);
 
     const added = await sys.deployments.addGrants(id, { grants: ['backup@1'] }, 'admin@example.test');
+    expect(added.outcome).toBe('restart-queued');
     expect((await waitForJob(sys.jobs, added.jobId!)).status).toBe('completed');
     detail = await sys.deployments.getDeployment(id);
     expect(detail.contracts?.granted).toEqual(['backup@1']);
@@ -311,6 +349,7 @@ describe('grant lifecycle (spec 012)', () => {
     await waitForJob(sys.jobs, stop.jobId!);
     const revoked = await sys.deployments.revokeGrant(created.deploymentId, 'privileged:runner');
     expect(revoked.jobId).toBeUndefined();
+    expect(revoked.outcome).toBe('next-start');
   });
 
   test('a grant change on an `autoStart: false` deployment never started queues nothing; `start` then runs it (#723)', async () => {
@@ -378,17 +417,23 @@ describe('grant lifecycle (spec 012)', () => {
 
     const refused = await rejection(promote(sys, id, 'backrest', '2.0.0'));
     expect(codeOf(refused)).toBe('GRANT_CONSENT_REQUIRED');
-    expect((refused as { details: { unanswered: Array<{ id: string }> } }).details.unanswered.map((g) => g.id)).toEqual(['backup@1']);
+    expect((refused as { details: { unanswered: Array<{ id: string }> } }).details.unanswered.map((g) => g.id)).toEqual(
+      ['backup@1'],
+    );
     expect((await sys.deployments.getDeployment(id)).version).toBe(before);
 
-    expect(codeOf(await rejection(promote(sys, id, 'backrest', '2.0.0', { grants: ['restore@1'] })))).toBe('GRANT_ANSWER_UNKNOWN');
+    expect(codeOf(await rejection(promote(sys, id, 'backrest', '2.0.0', { grants: ['restore@1'] })))).toBe(
+      'GRANT_ANSWER_UNKNOWN',
+    );
 
     const ok = await promote(sys, id, 'backrest', '2.0.0', { grants: ['backup@1'] });
     expect((await waitForJob(sys.jobs, ok.jobId!)).status).toBe('completed');
     const detail = await sys.deployments.getDeployment(id);
     expect(detail.version).toBe('2.0.0');
     expect(detail.contracts?.granted).toEqual(['backup@1']);
-    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}:${h.principal}`)).toEqual(['consented:backup@1:admin@example.test']);
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}:${h.principal}`)).toEqual([
+      'consented:backup@1:admin@example.test',
+    ]);
   });
 
   // Spec 014 × 012: the new release needs the declined privilege, so its job
@@ -413,7 +458,10 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.version).toBe('1.0.0');
     expect(detail.contracts?.elevated).toBeUndefined();
     expect('grantedElevated' in (await record(sys, id))).toBe(false);
-    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual(['declined:privileged:runner', 'reverted:*']);
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual([
+      'declined:privileged:runner',
+      'reverted:*',
+    ]);
 
     // A later run of the restored release holds nothing elevated either.
     const restart = await sys.deployments.executeAction(id, { action: 'restart' });
@@ -423,7 +471,9 @@ describe('grant lifecycle (spec 012)', () => {
     // And a later upgrade asks again: the decline (or its revert) never turned into a grant.
     const unanswered = await rejection(promote(sys, id, 'gitea', '3.0.0'));
     expect(codeOf(unanswered)).toBe('GRANT_CONSENT_REQUIRED');
-    expect((unanswered as { details: { unanswered: Array<{ id: string }> } }).details.unanswered.map((g) => g.id)).toEqual(['privileged:runner']);
+    expect(
+      (unanswered as { details: { unanswered: Array<{ id: string }> } }).details.unanswered.map((g) => g.id),
+    ).toEqual(['privileged:runner']);
 
     // Declined on a release that can run without it: not granted, and visible as declared-not-granted.
     const ok = await promote(sys, id, 'gitea', '3.0.0', { declinedElevated: ['privileged:runner'] });
@@ -468,7 +518,7 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.version).toBe('1.0.0');
     expect(detail.status).toBe('running');
     const log = deploymentLog(sys, id);
-    expect(log).toContain('the running release\'s containers were not touched');
+    expect(log).toContain("the running release's containers were not touched");
     expect(log).toContain('is active again and still running');
   });
 
@@ -484,7 +534,10 @@ describe('grant lifecycle (spec 012)', () => {
     await waitForJob(sys.jobs, res.jobId!);
     const detail = await sys.deployments.getDeployment(created.deploymentId);
     expect(detail.contracts?.granted).toEqual(['backup@1']);
-    expect(detail.grantHistory?.slice(2).map((h) => `${h.action}:${h.grant}`)).toEqual(['carried:backup@1', 'dropped:restore@1']);
+    expect(detail.grantHistory?.slice(2).map((h) => `${h.action}:${h.grant}`)).toEqual([
+      'carried:backup@1',
+      'dropped:restore@1',
+    ]);
   });
 
   // ---- Legacy migration -----------------------------------------------------
@@ -558,7 +611,11 @@ describe('grant lifecycle (spec 012)', () => {
   // grants (below), so the legacy record is only gone for good once an upgrade
   // has actually happened.
   for (const [label, v2, answers] of [
-    ['declines it', { security: PRIVILEGED_RUNNER, compose: RUNNER_UNPRIVILEGED }, { declinedElevated: ['privileged:runner'] }],
+    [
+      'declines it',
+      { security: PRIVILEGED_RUNNER, compose: RUNNER_UNPRIVILEGED },
+      { declinedElevated: ['privileged:runner'] },
+    ],
     ['no longer declares it', { compose: PLAIN }, {}],
   ] as Array<[string, VersionShape, PromoteDeploymentRequest]>) {
     test(`a legacy elevated grant ends at the first upgrade (the upgrade ${label}): a rollback to its release does not revive it`, async () => {
@@ -649,7 +706,11 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.contracts?.granted).toEqual(['backup@1', 'restore@1']);
     expect(grantFields(await record(sys, id))).toEqual(before);
     // The upgrade's answers stay on record; the revert is recorded after them.
-    expect(detail.grantHistory?.slice(2).map((h) => `${h.action}:${h.grant}`)).toEqual(['carried:backup@1', 'dropped:restore@1', 'reverted:*']);
+    expect(detail.grantHistory?.slice(2).map((h) => `${h.action}:${h.grant}`)).toEqual([
+      'carried:backup@1',
+      'dropped:restore@1',
+      'reverted:*',
+    ]);
   });
 
   test('an upgrade that never starts takes back a grant consented for it', async () => {
@@ -691,7 +752,10 @@ describe('grant lifecycle (spec 012)', () => {
   // promote and its job's failure. Restoring the pre-promote snapshot blindly
   // would hand back a grant the operator had just taken away.
   test('a grant revoked while the reverted upgrade was in flight stays revoked', async () => {
-    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] }, 'backrest@2.0.0': { provides: ['backup@1'] } });
+    const sys = makeSystem({
+      'backrest@1.0.0': { provides: ['backup@1'] },
+      'backrest@2.0.0': { provides: ['backup@1'] },
+    });
     const created = await install(sys, 'backrest', { grants: ['backup@1'] });
     await waitForJob(sys.jobs, created.jobId!);
     const id = created.deploymentId;
@@ -710,14 +774,22 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.contracts?.granted).toBeUndefined();
     expect(detail.contracts?.declaredNotGranted).toEqual(['backup@1']);
     expect(grantFields(await record(sys, id))).toEqual({});
-    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual(['consented:backup@1', 'carried:backup@1', 'revoked:backup@1', 'reverted:*']);
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual([
+      'consented:backup@1',
+      'carried:backup@1',
+      'revoked:backup@1',
+      'reverted:*',
+    ]);
     expect(detail.grantHistory?.at(-1)?.note).toContain('revoked after the upgrade was recorded: backup@1');
     if (revoked.jobId) await waitForJob(sys.jobs, revoked.jobId);
     expect((await sys.deployments.getDeployment(id)).contracts?.granted).toBeUndefined();
   });
 
   test('a grant revoked and granted again while the reverted upgrade was in flight is held', async () => {
-    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] }, 'backrest@2.0.0': { provides: ['backup@1'] } });
+    const sys = makeSystem({
+      'backrest@1.0.0': { provides: ['backup@1'] },
+      'backrest@2.0.0': { provides: ['backup@1'] },
+    });
     const created = await install(sys, 'backrest', { grants: ['backup@1'] });
     await waitForJob(sys.jobs, created.jobId!);
     const id = created.deploymentId;
@@ -746,7 +818,10 @@ describe('grant lifecycle (spec 012)', () => {
   // the stale delta, which carried the revoked grant back.
 
   test('a grant revoked after the upgrade was checked is not carried back: the upgrade asks again', async () => {
-    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] }, 'backrest@2.0.0': { provides: ['backup@1'] } });
+    const sys = makeSystem({
+      'backrest@1.0.0': { provides: ['backup@1'] },
+      'backrest@2.0.0': { provides: ['backup@1'] },
+    });
     const created = await install(sys, 'backrest', { grants: ['backup@1'] });
     await waitForJob(sys.jobs, created.jobId!);
     const id = created.deploymentId;
@@ -761,17 +836,25 @@ describe('grant lifecycle (spec 012)', () => {
     const refused = await rejection(promote(sys, id, 'backrest', '2.0.0'));
     expect(codeOf(refused)).toBe('GRANT_CONSENT_REQUIRED');
     expect((refused as Error).message).toContain('changed while this upgrade was being prepared');
-    expect((refused as { details: { unanswered: Array<{ id: string }> } }).details.unanswered.map((g) => g.id)).toEqual(['backup@1']);
+    expect((refused as { details: { unanswered: Array<{ id: string }> } }).details.unanswered.map((g) => g.id)).toEqual(
+      ['backup@1'],
+    );
 
     const detail = await sys.deployments.getDeployment(id);
     expect(detail.version).toBe('1.0.0');
     expect(detail.contracts?.granted).toBeUndefined();
     expect(grantFields(await record(sys, id))).toEqual({});
-    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual(['consented:backup@1', 'revoked:backup@1']);
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual([
+      'consented:backup@1',
+      'revoked:backup@1',
+    ]);
   });
 
   test('a grant revoked while the upgrade records its answers waits, then applies: it stays revoked', async () => {
-    const sys = makeSystem({ 'backrest@1.0.0': { provides: ['backup@1'] }, 'backrest@2.0.0': { provides: ['backup@1'] } });
+    const sys = makeSystem({
+      'backrest@1.0.0': { provides: ['backup@1'] },
+      'backrest@2.0.0': { provides: ['backup@1'] },
+    });
     const created = await install(sys, 'backrest', { grants: ['backup@1'] });
     await waitForJob(sys.jobs, created.jobId!);
     const id = created.deploymentId;
@@ -796,7 +879,11 @@ describe('grant lifecycle (spec 012)', () => {
     expect(detail.version).toBe('2.0.0');
     expect(detail.contracts?.granted).toBeUndefined();
     expect(grantFields(await record(sys, id))).toEqual({});
-    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual(['consented:backup@1', 'carried:backup@1', 'revoked:backup@1']);
+    expect(detail.grantHistory?.map((h) => `${h.action}:${h.grant}`)).toEqual([
+      'consented:backup@1',
+      'carried:backup@1',
+      'revoked:backup@1',
+    ]);
   });
 
   test('a malformed grant snapshot in the job payload is not restored, and the operator is told', async () => {
@@ -808,7 +895,8 @@ describe('grant lifecycle (spec 012)', () => {
     const createJob = sys.jobs.createJob.bind(sys.jobs);
     sys.jobs.createJob = (async (params: Parameters<typeof createJob>[0]) => {
       const payload = params.payload as Record<string, unknown> | undefined;
-      if (payload?.revertGrants) payload.revertGrants = { held: { grantedContracts: 'backup@1' }, historyStart: 0, historyMark: 1 };
+      if (payload?.revertGrants)
+        payload.revertGrants = { held: { grantedContracts: 'backup@1' }, historyStart: 0, historyMark: 1 };
       return createJob(params);
     }) as typeof sys.jobs.createJob;
     failPulls(sys);
@@ -822,7 +910,9 @@ describe('grant lifecycle (spec 012)', () => {
     expect(grantFields(rec)).toEqual({ grantedContracts: ['backup@1'], grantedPrivileges: ['apps-data'] });
     expect((rec.grantHistory as Array<{ action: string }>).map((h) => h.action)).toEqual(['consented']);
     const log = deploymentLog(sys, id);
-    expect(log).toContain('Could not restore the grants held before the upgrade to 2.0.0: grantedContracts is not a list of contract refs');
+    expect(log).toContain(
+      'Could not restore the grants held before the upgrade to 2.0.0: grantedContracts is not a list of contract refs',
+    );
     expect(log).toContain(`hola grants list ${id}`);
   });
 });

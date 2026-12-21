@@ -28,7 +28,16 @@ const DETAIL = {
   name: 'gitea',
   contracts: {
     granted: ['backup@1'],
-    elevated: [{ id: 'privileged:runner', type: 'privileged', service: 'runner', reason: 'Docker-in-Docker', consentedAt: 't', consentedBy: 'admin' }],
+    elevated: [
+      {
+        id: 'privileged:runner',
+        type: 'privileged',
+        service: 'runner',
+        reason: 'Docker-in-Docker',
+        consentedAt: 't',
+        consentedBy: 'admin',
+      },
+    ],
     declaredNotGranted: ['restore@1'],
   },
   grantHistory: [{ at: '2026-12-15T00:00:00Z', action: 'consented', grant: 'privileged:runner', principal: 'admin' }],
@@ -49,7 +58,12 @@ describe('grants on the CLI', () => {
     const sdk = makeSdk();
     await runUpgrade(
       'dep1',
-      { noStream: true, grant: ['backup@1'], declineGrant: 'restore@1', acceptElevated: 'privileged:runner,privileged:builder' },
+      {
+        noStream: true,
+        grant: ['backup@1'],
+        declineGrant: 'restore@1',
+        acceptElevated: 'privileged:runner,privileged:builder',
+      },
       { sdk: sdk as unknown as HolaSdk },
     );
     expect(sdk.deployments.promote).toHaveBeenCalledWith('dep1', {
@@ -67,7 +81,7 @@ describe('grants on the CLI', () => {
           details: {
             code: 'GRANT_CONSENT_REQUIRED',
             unanswered: [
-              { id: 'backup@1', kind: 'contract', impact: 'Reads every app\'s data.' },
+              { id: 'backup@1', kind: 'contract', impact: "Reads every app's data." },
               { id: 'privileged:runner', kind: 'elevated', impact: 'Can take over the host.' },
             ],
           },
@@ -101,6 +115,61 @@ describe('grants on the CLI', () => {
     await runGrants('revoke', 'dep1', 'mcp:main', { noStream: true, yes: true }, { sdk: sdk as unknown as HolaSdk });
     expect(sdk.deployments.grants.revoke).toHaveBeenCalledWith('dep1', 'mcp:main');
     expect(process.exitCode).toBe(0);
+  });
+
+  // #780: the closing line follows the server's outcome; a missing jobId alone never means "not running".
+  const addPrints = async (
+    response: Record<string, unknown>,
+    deploymentStatus = 'running',
+    opts: Record<string, unknown> = {},
+  ) => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+      lines.push(String(m));
+    });
+    const sdk = makeSdk({
+      byId: vi.fn(async () => ({ ...DETAIL, status: deploymentStatus })),
+      grants: { add: vi.fn(async () => ({ deploymentId: 'dep1', ...response })), revoke: vi.fn() },
+    });
+    await runGrants('add', 'dep1', 'mcp:main', { noStream: true, ...opts }, { sdk: sdk as unknown as HolaSdk });
+    return { lines, sdk };
+  };
+
+  it('grants add on a running app with a queued restart says the restart was queued', async () => {
+    const { lines } = await addPrints({ jobId: 'j2', outcome: 'restart-queued' });
+    expect(lines.at(-1)).toBe('Done (restart queued).');
+  });
+
+  it('grants add on a running app applied without a job says it applied', async () => {
+    const { lines } = await addPrints({ outcome: 'applied' });
+    expect(lines.at(-1)).toBe('Done (applied without a restart).');
+    expect(lines.join('\n')).not.toContain('not running');
+  });
+
+  it('grants add of something already held says nothing changed', async () => {
+    const { lines } = await addPrints({ outcome: 'unchanged' });
+    expect(lines.at(-1)).toBe('Nothing changed (already held).');
+  });
+
+  it('grants add on a stopped app says it applies at the next start', async () => {
+    const { lines } = await addPrints({ outcome: 'next-start' }, 'stopped');
+    expect(lines.at(-1)).toBe('Done (the app is not running; it applies at the next start).');
+  });
+
+  it('a server without an outcome: the deployment status read after the change decides', async () => {
+    const running = await addPrints({});
+    expect(running.lines.at(-1)).toBe('Done (no restart was needed).');
+    expect(running.sdk.deployments.byId).toHaveBeenCalledWith('dep1');
+    vi.restoreAllMocks();
+    const stopped = await addPrints({}, 'stopped');
+    expect(stopped.lines.at(-1)).toBe('Done (the app is not running; it applies at the next start).');
+  });
+
+  it('grants add --json is one document with the response fields and reads nothing more', async () => {
+    const { lines, sdk } = await addPrints({ outcome: 'applied' }, 'running', { json: true });
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toEqual({ deploymentId: 'dep1', outcome: 'applied' });
+    expect(sdk.deployments.byId).not.toHaveBeenCalled();
   });
 
   it('mcp:* is refused for add with a usage message and no request; revoke allows it', async () => {
@@ -146,12 +215,20 @@ describe('grants on the CLI', () => {
       ...DETAIL,
       grantHistory: [
         ...(DETAIL.grantHistory ?? []),
-        { at: '2026-12-15T01:00:00Z', action: 'reverted', grant: '*', releaseId: 'r2', note: 'The upgrade to 2.0.0 never started; its grant changes no longer apply.' },
+        {
+          at: '2026-12-15T01:00:00Z',
+          action: 'reverted',
+          grant: '*',
+          releaseId: 'r2',
+          note: 'The upgrade to 2.0.0 never started; its grant changes no longer apply.',
+        },
       ],
     } as DeploymentDetail;
     const history = describeGrants(detail).join('\n');
     expect(history).toMatch(/consented\s+privileged:runner\s+by admin\n/);
-    expect(history).toContain('2026-12-15T01:00:00Z  reverted        *  — The upgrade to 2.0.0 never started; its grant changes no longer apply.');
+    expect(history).toContain(
+      '2026-12-15T01:00:00Z  reverted        *  — The upgrade to 2.0.0 never started; its grant changes no longer apply.',
+    );
   });
 
   it('grants add / revoke call the API and report a queued restart', async () => {
@@ -167,9 +244,17 @@ describe('grants on the CLI', () => {
   it('grants revoke without a terminal and without --yes refuses and revokes nothing (#616)', async () => {
     const sdk = makeSdk();
     const errs: string[] = [];
-    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => { errs.push(String(m)); });
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => {
+      errs.push(String(m));
+    });
     try {
-      await runGrants('revoke', 'dep1', 'backup@1', { noStream: true }, { sdk: sdk as unknown as HolaSdk, isTTY: false });
+      await runGrants(
+        'revoke',
+        'dep1',
+        'backup@1',
+        { noStream: true },
+        { sdk: sdk as unknown as HolaSdk, isTTY: false },
+      );
       expect(sdk.deployments.grants.revoke).not.toHaveBeenCalled();
       expect(process.exitCode).toBe(1);
       expect(errs).toContain('refusing to revoke grants on dep1 non-interactively; pass --yes');
