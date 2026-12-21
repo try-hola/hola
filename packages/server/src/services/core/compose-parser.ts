@@ -28,8 +28,31 @@ export interface ParsedDefaults {
  * Parse compose.yaml to extract default ports, volumes, and environment variables
  */
 export function parseComposeDefaults(bundlePath: string): ParsedDefaults {
+  let composeContent: string;
+  try {
+    composeContent = readFileSync(join(bundlePath, 'compose.yaml'), 'utf8');
+  } catch (error) {
+    getLogger()
+      .child({ service: 'ComposeParser' })
+      .warn('Failed to parse compose.yaml', {
+        bundlePath,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    return { ports: [], volumes: [], environment: [] };
+  }
+  return parseComposeDefaultsFromText(composeContent, bundlePath);
+}
+
+/**
+ * The same harvest as `parseComposeDefaults`, from compose TEXT rather than a
+ * bundle directory. A release stores the compose it was installed from
+ * (`FinalizedManifest.composeOverride`), so this is how the upgrade path learns
+ * which `autoDetected` rows a release was seeded with (hola#781).
+ * `bundlePath` only labels the log lines.
+ */
+export function parseComposeDefaultsFromText(composeContent: string, bundlePath = '<compose text>'): ParsedDefaults {
   const logger = getLogger().child({ service: 'ComposeParser' });
-  
+
   const result: ParsedDefaults = {
     ports: [],
     volumes: [],
@@ -37,8 +60,6 @@ export function parseComposeDefaults(bundlePath: string): ParsedDefaults {
   };
 
   try {
-    const composePath = join(bundlePath, 'compose.yaml');
-    const composeContent = readFileSync(composePath, 'utf8');
     const compose: ComposeFile = parseYAML(composeContent) as ComposeFile;
 
     if (!compose.services || typeof compose.services !== 'object') {
@@ -73,7 +94,11 @@ export function parseComposeDefaults(bundlePath: string): ParsedDefaults {
               });
             }
           } catch (error) {
-            logger.debug('Failed to parse port', { serviceName, port, error: error instanceof Error ? error.message : String(error) });
+            logger.debug('Failed to parse port', {
+              serviceName,
+              port,
+              error: error instanceof Error ? error.message : String(error),
+            });
           }
         }
       }
@@ -100,7 +125,11 @@ export function parseComposeDefaults(bundlePath: string): ParsedDefaults {
               });
             }
           } catch (error) {
-            logger.debug('Failed to parse volume', { serviceName, volume, error: error instanceof Error ? error.message : String(error) });
+            logger.debug('Failed to parse volume', {
+              serviceName,
+              volume,
+              error: error instanceof Error ? error.message : String(error),
+            });
           }
         }
       }
@@ -138,7 +167,10 @@ export function parseComposeDefaults(bundlePath: string): ParsedDefaults {
             }
           }
         } catch (error) {
-          logger.debug('Failed to parse environment', { serviceName, error: error instanceof Error ? error.message : String(error) });
+          logger.debug('Failed to parse environment', {
+            serviceName,
+            error: error instanceof Error ? error.message : String(error),
+          });
         }
       }
     }
@@ -154,9 +186,11 @@ export function parseComposeDefaults(bundlePath: string): ParsedDefaults {
       volumes: result.volumes.length,
       environment: result.environment.length,
     });
-
   } catch (error) {
-    logger.warn('Failed to parse compose.yaml', { bundlePath, error: error instanceof Error ? error.message : String(error) });
+    logger.warn('Failed to parse compose.yaml', {
+      bundlePath,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 
   return result;
@@ -168,7 +202,7 @@ export function parseComposeDefaults(bundlePath: string): ParsedDefaults {
 export function mergeDefaults(
   composeDefaults: ParsedDefaults,
   manifestDefaults: DraftDefaults,
-  manifestEnv: AppEnvVar[]
+  manifestEnv: AppEnvVar[],
 ): { defaults: DraftDefaults; defaultEnv: AppEnvVar[] } {
   // Start with compose defaults, overlay manifest
   const ports = [...composeDefaults.ports];
@@ -177,7 +211,7 @@ export function mergeDefaults(
 
   // Add manifest ports (prefer manifest if same container port)
   for (const manifestPort of manifestDefaults.ports || []) {
-    const existingIndex = ports.findIndex(p => p.container === manifestPort.container);
+    const existingIndex = ports.findIndex((p) => p.container === manifestPort.container);
     if (existingIndex >= 0) {
       ports[existingIndex] = manifestPort; // Replace with manifest version
     } else {
@@ -187,7 +221,7 @@ export function mergeDefaults(
 
   // Add manifest volumes (prefer manifest if same container path)
   for (const manifestVolume of manifestDefaults.volumes || []) {
-    const existingIndex = volumes.findIndex(v => v.containerPath === manifestVolume.containerPath);
+    const existingIndex = volumes.findIndex((v) => v.containerPath === manifestVolume.containerPath);
     if (existingIndex >= 0) {
       volumes[existingIndex] = manifestVolume; // Replace with manifest version
     } else {
@@ -197,7 +231,7 @@ export function mergeDefaults(
 
   // Add manifest environment (prefer manifest if same key)
   for (const manifestEnvVar of manifestEnv || []) {
-    const existingIndex = environment.findIndex(e => e.key === manifestEnvVar.key);
+    const existingIndex = environment.findIndex((e) => e.key === manifestEnvVar.key);
     if (existingIndex >= 0) {
       environment[existingIndex] = manifestEnvVar; // Replace with manifest version
     } else {
@@ -229,7 +263,7 @@ function generateEnvDescription(key: string): string | undefined {
     MYSQL_PASSWORD: 'MySQL password',
     MYSQL_ROOT_PASSWORD: 'MySQL root password',
     REDIS_PASSWORD: 'Redis password',
-    
+
     // Common app settings
     TZ: 'Timezone',
     DOMAIN: 'Domain name',
@@ -238,21 +272,21 @@ function generateEnvDescription(key: string): string | undefined {
     APP_NAME: 'Application name',
     APP_ENV: 'Application environment',
     DEBUG: 'Debug mode',
-    
+
     // Authentication
     ADMIN_USER: 'Admin username',
     ADMIN_PASSWORD: 'Admin password',
     ADMIN_EMAIL: 'Admin email',
     JWT_SECRET: 'JWT secret key',
     SESSION_SECRET: 'Session secret key',
-    
+
     // Email/SMTP
     SMTP_HOST: 'SMTP server host',
     SMTP_PORT: 'SMTP server port',
     SMTP_USER: 'SMTP username',
     SMTP_PASSWORD: 'SMTP password',
     MAIL_FROM: 'Email from address',
-    
+
     // SSL/TLS
     SSL_CERT: 'SSL certificate path',
     SSL_KEY: 'SSL private key path',
@@ -261,9 +295,11 @@ function generateEnvDescription(key: string): string | undefined {
   return descriptions[key.toUpperCase()];
 }
 
-function removeDuplicatePorts(ports: Array<{ host?: number; container: number; protocol: 'tcp' | 'udp' }>): Array<{ host?: number; container: number; protocol: 'tcp' | 'udp' }> {
+function removeDuplicatePorts(
+  ports: Array<{ host?: number; container: number; protocol: 'tcp' | 'udp' }>,
+): Array<{ host?: number; container: number; protocol: 'tcp' | 'udp' }> {
   const seen = new Set<string>();
-  return ports.filter(port => {
+  return ports.filter((port) => {
     const key = `${port.container}:${port.protocol}`;
     if (seen.has(key)) return false;
     seen.add(key);
@@ -271,9 +307,11 @@ function removeDuplicatePorts(ports: Array<{ host?: number; container: number; p
   });
 }
 
-function removeDuplicateVolumes(volumes: Array<{ hostPath?: string; containerPath: string; readOnly?: boolean }>): Array<{ hostPath?: string; containerPath: string; readOnly?: boolean }> {
+function removeDuplicateVolumes(
+  volumes: Array<{ hostPath?: string; containerPath: string; readOnly?: boolean }>,
+): Array<{ hostPath?: string; containerPath: string; readOnly?: boolean }> {
   const seen = new Set<string>();
-  return volumes.filter(volume => {
+  return volumes.filter((volume) => {
     const key = volume.containerPath;
     if (seen.has(key)) return false;
     seen.add(key);
@@ -283,7 +321,7 @@ function removeDuplicateVolumes(volumes: Array<{ hostPath?: string; containerPat
 
 function removeDuplicateEnvVars(envVars: AppEnvVar[]): AppEnvVar[] {
   const seen = new Set<string>();
-  return envVars.filter(envVar => {
+  return envVars.filter((envVar) => {
     if (seen.has(envVar.key)) return false;
     seen.add(envVar.key);
     return true;
