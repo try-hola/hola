@@ -82,6 +82,18 @@ const COMPOSE_BY_VERSION: Record<string, string> = {
     FEATURE_FLAG: '${FEATURE_FLAG:-b}',
     PUBLIC_URL: 'https://files.${HOLA_BASE_DOMAIN}/v2',
   }),
+  // A bundle that hard-coded a database password and an admin address in its compose…
+  '1.0.0': compose('1.0.0', {
+    [TOKENS_KEY]: TOKENS_011,
+    DB_PASSWORD: 'changeme',
+    ADMIN_EMAIL: 'admin@example.com',
+  }),
+  // …and its next release, which turns both into declared settings the compose interpolates.
+  '1.1.0': compose('1.1.0', {
+    [TOKENS_KEY]: TOKENS_020,
+    DB_PASSWORD: '${DB_PASSWORD}',
+    ADMIN_EMAIL: '${ADMIN_EMAIL}',
+  }),
 };
 
 const ADMIN_TOKEN: AppEnvVar = {
@@ -106,6 +118,12 @@ const MANIFEST_ENV_BY_VERSION: Record<string, AppEnvVar[]> = {
   '0.1.1': [ADMIN_TOKEN],
   '0.2.0': [ADMIN_TOKEN, MCP_TOKEN, MODE],
   '0.2.1': [ADMIN_TOKEN, MCP_TOKEN, MODE],
+  '1.0.0': [ADMIN_TOKEN],
+  '1.1.0': [
+    ADMIN_TOKEN,
+    { key: 'DB_PASSWORD', value: '', isSecret: true, required: true, generate: { kind: 'hex', length: 32 } },
+    { key: 'ADMIN_EMAIL', value: '', isSecret: false, required: true },
+  ],
 };
 
 /** The catalog serves what `RealCatalogService.getVersionDetail` builds: compose harvest + manifest, merged. */
@@ -196,7 +214,12 @@ describe('an upgrade shows and stores the new bundle’s harvested settings (#78
     const draft = await sys.drafts.createDraft({ appId: 'omnigraph', version });
     const carried = await sys.deployments.getActiveConfig(deploymentId);
     const draftDetail = await sys.drafts.getDraft(draft.draftId);
-    const mergedAppEnv = mergeUpgradeAppEnv(draftDetail.appEnv ?? [], carried.appEnv, carried.retainedAppEnv);
+    const mergedAppEnv = mergeUpgradeAppEnv(
+      draftDetail.appEnv ?? [],
+      carried.appEnv,
+      carried.retainedAppEnv,
+      carried.harvestedAppEnv,
+    );
     const patch: PatchDraftRequest = {};
     if (mergedAppEnv.length > 0) patch.appEnv = mergedAppEnv;
     if (Object.keys(patch).length > 0) await sys.drafts.updateDraft(draft.draftId, patch);
@@ -288,6 +311,18 @@ describe('an upgrade shows and stores the new bundle’s harvested settings (#78
     // `${FEATURE_FLAG:-b}` is the compose's own fallback; a carried `FEATURE_FLAG="a"` would override it.
     expect(dotenv).not.toMatch(/^FEATURE_FLAG=/m);
     expect(dotenv).not.toContain('"a"');
+  });
+
+  test('a harvested value the new release DECLARES is carried: no rotated secret, no emptied required key', async () => {
+    const sys = makeSystem();
+    const dep = await install(sys, '1.0.0');
+    const up = await upgrade(sys, dep.deploymentId, '1.1.0');
+    // The database was initialised with `changeme`; a freshly generated password would lock the app out of it.
+    expect(await storedValue(dep.deploymentId, up.releaseId, 'DB_PASSWORD')).toBe('changeme');
+    // A now-required key keeps the value the app ran with instead of an empty one finalize would refuse.
+    expect(await storedValue(dep.deploymentId, up.releaseId, 'ADMIN_EMAIL')).toBe('admin@example.com');
+    // A key the new release still harvests moves to the new bundle's value, as before.
+    expect(await storedValue(dep.deploymentId, up.releaseId, TOKENS_KEY)).toBe(TOKENS_020);
   });
 
   test('an upgrade repairs a record an earlier upgrade already left at an older bundle’s value', async () => {

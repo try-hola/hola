@@ -284,6 +284,10 @@ describe('the MCP core route follows the preconditions (D03-9)', () => {
     };
     return doc.http.services['hola-mcp']!.loadBalancer.servers.map((s) => s.url).join(',');
   };
+  /** Waits (bounded) for a background reconcile: the change itself is what is under test, not a direct call. */
+  const until = async (done: () => Promise<boolean>): Promise<void> => {
+    for (let i = 0; i < 100 && !(await done()); i++) await new Promise((r) => setTimeout(r, 20));
+  };
   const holaGateway = () => sys.docker.existingNetworks.get('hola')!.find((c) => c.name === 'hola-mcp-gateway')!;
 
   test('everything in place: the route file is written and the gateway is told it is emitted', async () => {
@@ -307,6 +311,26 @@ describe('the MCP core route follows the preconditions (D03-9)', () => {
     holaGateway().ipv4Address = '172.18.0.77';
     await next.requestMcpReconcile();
     expect(await routeUrl()).toBe('http://172.18.0.77:3000');
+  });
+
+  test('a gateway that stops loses the route at the next runtime change, and gets it back at its new address (#779)', async () => {
+    setEnv({ HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' });
+    const { gateway, next } = await started({ adapter: true });
+    const runtime = (next as unknown as { mcpRuntime: McpRuntime }).mcpRuntime;
+    expect(await routeUrl()).toBe(`http://${MCP_GATEWAY_HOLA_IP}:3000`);
+    // Stopped (a fail-closed stop inside a gateway pass): Docker has released the address, which another
+    // container may be given. No periodic pass runs here (stopPlatformAttachments): the change alone acts.
+    holaGateway().state = 'exited';
+    gateway.calls.length = 0;
+    runtime.notifyChange();
+    await until(async () => !(await sys.storage.fileExists(ROUTE_FILE)));
+    expect(await sys.storage.fileExists(ROUTE_FILE)).toBe(false);
+    expect(gateway.calls).toContain('route:withheld');
+    // Started again, on another address.
+    Object.assign(holaGateway(), { state: 'running', ipv4Address: '172.18.0.91' });
+    runtime.notifyChange();
+    await until(async () => (await sys.storage.fileExists(ROUTE_FILE)) && (await routeUrl()).includes('172.18.0.91'));
+    expect(await routeUrl()).toBe('http://172.18.0.91:3000');
   });
 
   test.each([

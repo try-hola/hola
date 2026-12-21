@@ -32,6 +32,16 @@ import { parseComposeDefaultsFromText } from './compose-parser';
  *  1. **The running release declares the key** → its value wins. The operator's
  *     configuration survives the upgrade; the new version's catalog default is
  *     only a default.
+ *  1'. **The running release held the key only as its bundle's untouched
+ *     harvested default (`harvestedAppEnv`, hola#781) and the new version
+ *     DECLARES it in its manifest** (the new row is not `autoDetected`) → that
+ *     running value, when it is valid for the new spec. #781 lets a new
+ *     bundle's HARVESTED value replace an old harvested one; it does not let a
+ *     bundle that turns a compose literal into a declared setting swap the
+ *     value the app has been running with for a freshly generated secret (case
+ *     2: a database initialised with the old password stops accepting the app)
+ *     or leave a now-required key empty (case 3: the upgrade is refused with no
+ *     way to supply it). That is what every upgrade before #781 did.
  *  1a. **The key is remembered from an earlier release, and the remembered value
  *     is valid for the new version's spec of the key** (`validateParamValue`) →
  *     that value (hola#770). Without it an operator who set
@@ -71,10 +81,17 @@ export function mergeUpgradeAppEnv(
   draftAppEnv: AppEnvVar[],
   carriedAppEnv: Record<string, string>,
   rememberedAppEnv: Record<string, string> = {},
+  harvestedAppEnv: Record<string, string> = {},
 ): AppEnvVar[] {
   return draftAppEnv.map((entry) => {
     if (Object.prototype.hasOwnProperty.call(carriedAppEnv, entry.key)) {
       return { ...entry, value: carriedAppEnv[entry.key] };
+    }
+    if (entry.autoDetected !== true && Object.prototype.hasOwnProperty.call(harvestedAppEnv, entry.key)) {
+      const running = harvestedAppEnv[entry.key];
+      if (validateParamValue(entry, running).every((i) => i.severity !== 'error')) {
+        return { ...entry, value: running };
+      }
     }
     if (Object.prototype.hasOwnProperty.call(rememberedAppEnv, entry.key)) {
       const remembered = rememberedAppEnv[entry.key];

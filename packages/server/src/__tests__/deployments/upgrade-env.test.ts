@@ -228,3 +228,39 @@ describe('isUntouchedAutoDetected (#781)', () => {
     expect(isUntouchedAutoDetected(row('https://files.other.test'), seeded)).toBe(false);
   });
 });
+
+describe('mergeUpgradeAppEnv — untouched harvested values (#781)', () => {
+  const harvested = { DB_PASSWORD: 'changeme' };
+
+  test('a key the new release declares keeps the running harvested value instead of a minted secret', () => {
+    const entry: AppEnvVar = {
+      key: 'DB_PASSWORD',
+      value: '',
+      isSecret: true,
+      required: true,
+      generate: { kind: 'hex', length: 32 },
+    };
+    expect(mergeUpgradeAppEnv([entry], {}, {}, harvested)[0]?.value).toBe('changeme');
+  });
+
+  test('a key the new release still harvests takes the new bundle value', () => {
+    const entry: AppEnvVar = { key: 'DB_PASSWORD', value: 'changed', isSecret: true, autoDetected: true };
+    expect(mergeUpgradeAppEnv([entry], {}, {}, harvested)[0]?.value).toBe('changed');
+  });
+
+  test('a running value the new spec refuses falls through to the usual cases', () => {
+    const entry: AppEnvVar = {
+      key: 'DB_PASSWORD',
+      value: '',
+      isSecret: true,
+      upgradeValue: 'abcdefgh1',
+      pattern: '^[a-z0-9]{9,}$',
+    };
+    expect(mergeUpgradeAppEnv([entry], {}, {}, harvested)[0]?.value).toBe('abcdefgh1');
+  });
+
+  test("the operator's carried value still wins", () => {
+    const entry: AppEnvVar = { key: 'DB_PASSWORD', value: '', isSecret: true };
+    expect(mergeUpgradeAppEnv([entry], { DB_PASSWORD: 'mine' }, {}, harvested)[0]?.value).toBe('mine');
+  });
+});

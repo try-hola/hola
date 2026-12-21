@@ -117,8 +117,17 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   addressed the gateway by its container name, which Docker resolves to the gateway's address on
   an app network the two share, and the gateway admits connections only from the `hola` network.
   The route now names the gateway's own address on `hola`, read from Docker on every reconcile
-  pass, and is withheld while that address cannot be read. The gateway's admitted sources are
-  unchanged, so containers on app networks are still refused.
+  pass and whenever the gateway's state changes, and is withheld while that address cannot be
+  read. The gateway's admitted sources are unchanged, so containers on app networks are still
+  refused.
+- `hola mcp target enable` and `hola grants add|revoke` no longer say "the app is not running"
+  for a running app (#780). A grant change now reports what it did (`outcome`: a restart was
+  queued, it applied without a restart, it applies at the next start, or nothing changed), and
+  `hola mcp target disable` no longer says the app is restarted.
+- After an upgrade, `hola config` and the Configuration tab no longer show the previous
+  release's value for a setting harvested from the app's Compose file that nobody changed
+  (#781). The new release's value is stored and used. A harvested setting the operator edited is
+  kept, and so is the running value of one the new release turns into a declared setting.
 
 ### Security
 

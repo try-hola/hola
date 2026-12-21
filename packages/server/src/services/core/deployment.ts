@@ -955,6 +955,11 @@ export interface ActiveConfig {
   /** The last value of each setting the active release does not declare but an earlier release did
    *  (hola#770). Never rendered; `mergeUpgradeAppEnv` uses it only for a key the new release declares. */
   retainedAppEnv: Record<string, string>;
+  /** The values left out of `appEnv` and `retainedAppEnv` as a bundle's untouched harvested default
+   *  (hola#781), by key. `mergeUpgradeAppEnv` still gives one to a new release that DECLARES the key
+   *  in its manifest rather than harvesting it again: a running value is not swapped for a freshly
+   *  generated secret, nor left empty for a now-required key. Absent when there are none. */
+  harvestedAppEnv?: Record<string, string>;
 }
 
 export interface DeploymentService extends HealthCheckable {
@@ -4259,6 +4264,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // The rollup's provider state and each endpoint's participation follow the gateway's own status.
     if (mcp && mcpRuntime) mcp.setGatewaySource(() => mcpRuntime.status().gateway);
     if (mcp && mcpRuntime) mcp.setOperatorSource(() => mcpRuntime.providerSwitch);
+    // The route names the gateway's address on `hola` (#779), which Docker releases when the container
+    // stops and may hand to another container. A gateway pass (which can stop the gateway for safety, or
+    // start it again) or a switch change re-reads it at once rather than at the next periodic pass.
+    mcpRuntime?.onChange(() => void this.reconcileMcpRoute());
     this.tailscale = tailscaleIngress ?? new RealTailscaleIngressService(dockerService);
     this.platformAttachments = new PlatformAttachmentReconciler(
       dockerService,
@@ -4692,13 +4701,28 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   private lastMcpRoute: string | undefined;
+  private mcpRouteChain: Promise<void> = Promise.resolve();
+  private mcpRouteQueued: Promise<void> | undefined;
 
   /**
    * Publish (or withdraw) the MCP core route (D03-9) and tell the gateway whether it is out. Evaluated
-   * at start-up and on every periodic pass; the file is only rewritten when the decision changes.
-   * Never throws: a route that cannot be written is withheld and said so.
+   * at start-up, on every periodic pass and on every MCP runtime change; the file is only rewritten when
+   * the decision changes. One evaluation at a time, so an older read never overwrites a newer one; calls
+   * that arrive while one is waiting share it (it starts after all of them). Never throws: a route that
+   * cannot be written is withheld and said so.
    */
-  private async reconcileMcpRoute(): Promise<void> {
+  private reconcileMcpRoute(): Promise<void> {
+    if (this.mcpRouteQueued) return this.mcpRouteQueued;
+    const queued = this.mcpRouteChain.then(() => {
+      this.mcpRouteQueued = undefined;
+      return this.reconcileMcpRouteOnce();
+    });
+    this.mcpRouteQueued = queued;
+    this.mcpRouteChain = queued;
+    return queued;
+  }
+
+  private async reconcileMcpRouteOnce(): Promise<void> {
     const rt = this.mcpRuntime;
     if (!rt) return;
     try {
@@ -6065,17 +6089,20 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const declared = new Set((manifest.appEnv ?? []).map((e) => e.key));
     const seeded = await this.readAutoDetectedSeedValues(deployment, manifest);
     const appEnv: Record<string, string> = {};
+    const harvested: Record<string, string> = {};
     for (const e of manifest.appEnv ?? []) {
       // hola#781: a compose-harvested row still at its bundle's value is not
       // the operator's configuration; leaving it out lets the new release's
       // own harvested value apply. See `isUntouchedAutoDetected`.
-      if (isUntouchedAutoDetected(e, seeded)) continue;
-      appEnv[e.key] = e.value ?? '';
+      if (isUntouchedAutoDetected(e, seeded)) harvested[e.key] = e.value ?? '';
+      else appEnv[e.key] = e.value ?? '';
     }
+    const retainedAppEnv = await this.readRetainedAppEnv(deployment, declared, seeded, harvested);
     return {
       appEnv,
       systemOverrides: manifest.systemOverrides ?? {},
-      retainedAppEnv: await this.readRetainedAppEnv(deployment, declared, seeded),
+      retainedAppEnv,
+      ...(Object.keys(harvested).length > 0 ? { harvestedAppEnv: harvested } : {}),
     };
   }
 
@@ -6116,6 +6143,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     deployment: EnhancedDeploymentDetail,
     activeKeys: Set<string>,
     seeded: Map<string, Set<string>>,
+    /** Receives each remembered value left out as an untouched harvested default. */
+    harvested: Record<string, string> = {},
   ): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     const manifests = new Map<string, Map<string, AppEnvVar> | undefined>();
@@ -6127,7 +6156,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
       const row = manifests.get(releaseId)?.get(key);
       // A bundle's unchanged harvested default is not remembered either (hola#781).
-      if (row !== undefined && !isUntouchedAutoDetected(row, seeded)) out[key] = row.value ?? '';
+      if (row === undefined) continue;
+      if (isUntouchedAutoDetected(row, seeded)) harvested[key] = row.value ?? '';
+      else out[key] = row.value ?? '';
     }
     return out;
   }
