@@ -16,11 +16,7 @@ import { ValidationError, DraftValidationError } from '../../middleware/error-ma
 function makeValidationService(): RealValidationService {
   // validateDraft only exercises env/port/compose checks — docker/system/routing
   // dependencies are unused on this path, so minimal stubs are sufficient.
-  return new RealValidationService(
-    {} as never,
-    {} as never,
-    new MockStorageService(),
-  );
+  return new RealValidationService({} as never, {} as never, new MockStorageService());
 }
 
 function draftWith(composeOverride: string): Draft {
@@ -119,9 +115,7 @@ describe('RealValidationService.validateEnvironment (typed params, #ADR-0003)', 
 
   test('an empty secret with required left unset still blocks (legacy rule preserved)', async () => {
     const svc = makeValidationService();
-    const issues = await svc.validateEnvironment([
-      { key: 'ADMIN_PASSWORD', value: '', isSecret: true },
-    ]);
+    const issues = await svc.validateEnvironment([{ key: 'ADMIN_PASSWORD', value: '', isSecret: true }]);
     expect(issues.some((i) => i.code === 'PARAM_REQUIRED_MISSING')).toBe(true);
     // The old ad hoc code must not also fire (would double-report the same row).
     expect(issues.some((i) => i.code === 'MISSING_SECRET_VALUE')).toBe(false);
@@ -137,9 +131,7 @@ describe('RealValidationService.validateEnvironment (typed params, #ADR-0003)', 
 
   test('INVALID_ENV_KEY still fires for a badly-cased key (unrelated concern, unchanged)', async () => {
     const svc = makeValidationService();
-    const issues = await svc.validateEnvironment([
-      { key: 'lower_case', value: 'x', isSecret: false },
-    ]);
+    const issues = await svc.validateEnvironment([{ key: 'lower_case', value: 'x', isSecret: false }]);
     expect(issues.some((i) => i.code === 'INVALID_ENV_KEY')).toBe(true);
   });
 });
@@ -241,7 +233,8 @@ describe('RealDraftService.updateDraft — appEnv spec hardening (PR2, ADR 0003)
       appEnv: [{ key: 'NEW_CUSTOM_VAR', value: 'hello', isSecret: false }],
     });
     const custom = result.draft.appEnv.find((e) => e.key === 'NEW_CUSTOM_VAR');
-    expect(custom).toEqual({ key: 'NEW_CUSTOM_VAR', value: 'hello', isSecret: false });
+    // Unmodified apart from the server-owned edit provenance: the operator added it (hola#781).
+    expect(custom).toEqual({ key: 'NEW_CUSTOM_VAR', value: 'hello', isSecret: false, operatorSet: true });
   });
 
   test('a PATCH that omits appEnv entirely leaves the stored env untouched', async () => {
@@ -257,7 +250,11 @@ describe('RealDraftService.updateDraft — appEnv spec hardening (PR2, ADR 0003)
 describe('RealDraftService.finalizeDraft — structured validation error (PR2)', () => {
   type ValidationArg = ConstructorParameters<typeof RealDraftService>[2];
 
-  function makeDraftServiceWithValidation(result: { ok: boolean; errors: Array<{ code: string; severity: 'error' | 'warning'; message: string }>; warnings: unknown[] }): RealDraftService {
+  function makeDraftServiceWithValidation(result: {
+    ok: boolean;
+    errors: Array<{ code: string; severity: 'error' | 'warning'; message: string }>;
+    warnings: unknown[];
+  }): RealDraftService {
     const validation = {
       validateDraft: async () => result,
       preflightCheck: async () => ({ ok: true, checks: [] }),
@@ -277,7 +274,13 @@ describe('RealDraftService.finalizeDraft — structured validation error (PR2)',
 
   test('finalizeDraft throws a DraftValidationError (422) carrying the validation issues', async () => {
     const issues = [
-      { code: 'PARAM_REQUIRED_MISSING', severity: 'error' as const, field: 'env.TOKEN', path: 'env.TOKEN', message: "'Token' is required" },
+      {
+        code: 'PARAM_REQUIRED_MISSING',
+        severity: 'error' as const,
+        field: 'env.TOKEN',
+        path: 'env.TOKEN',
+        message: "'Token' is required",
+      },
     ];
     const svc = makeDraftServiceWithValidation({ ok: false, errors: issues, warnings: [] });
 
@@ -301,7 +304,8 @@ describe('RealDraftService.finalizeDraft — structured validation error (PR2)',
 // does not have was accepted, putting a consent for a service that never runs
 // in front of the operator.
 describe('RealValidationService.validateDraft: elevated declarations name real services (FR-020)', () => {
-  const RUNNER = 'services:\n  app:\n    image: nginx:1.27\n  runner:\n    image: docker:27-dind\n    privileged: true\n';
+  const RUNNER =
+    'services:\n  app:\n    image: nginx:1.27\n  runner:\n    image: docker:27-dind\n    privileged: true\n';
 
   test('a privileged declaration naming a missing service is rejected', async () => {
     const report = await makeValidationService().validateDraft({

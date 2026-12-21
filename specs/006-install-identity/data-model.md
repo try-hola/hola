@@ -126,6 +126,7 @@ in a `0700` directory (both levels of the reserved tree are `0700`) ·
 | `writtenAt` | `string` (ISO 8601) | yes | `new Date().toISOString()` | |
 | `deploymentId` | `string` | yes | `deployment.id` | The link back to the data root. Not redundant with the path: the record's parent directory is named for the install, but the record no longer sits *inside* that install's data folder, so this is what pairs the two in a capture. |
 | `env` | `Record<string, string>` | yes | `appEnvOf(manifest)` — same flattening as `readActiveAppEnv`, from the manifest already read | The install's own resolved app environment. `{}` when the manifest declares none. |
+| `operatorSet` | `string[]` | no | keys of the manifest's `appEnv` rows marked `operatorSet` (hola#781) | Which `env` keys the operator set, so a restore-on-install that carries `env` keeps the edit provenance. Keys only, never values. Omitted when none is marked, and absent from records written before Hola recorded provenance (read as "none marked"). Additive: `schema` stays `1`. |
 
 **What `env` contains.** Manifest `defaultEnv` values merged with operator input,
 flattened to `key → value` with `value ?? ''`. Exactly what

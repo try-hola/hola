@@ -203,7 +203,7 @@ describe('isUntouchedAutoDetected (#781)', () => {
     "      PUBLIC_URL: 'https://files.${HOLA_BASE_DOMAIN}'",
     '',
   ].join('\n');
-  const seeded = autoDetectedSeedValues([compose], 'example.test');
+  const seeded = autoDetectedSeedValues(compose, 'example.test');
 
   test("a harvested row still at its bundle value is the bundle's", () => {
     expect(
@@ -219,6 +219,15 @@ describe('isUntouchedAutoDetected (#781)', () => {
 
   test("a manifest-declared row is never the bundle's, even at the same value", () => {
     expect(isUntouchedAutoDetected(env({ key: 'TOKENS_JSON', value: '{"admin":"${TOKEN}"}' }), seeded)).toBe(false);
+  });
+
+  test('a harvested row the operator set is theirs, even at the bundle value (hola#781 provenance)', () => {
+    expect(
+      isUntouchedAutoDetected(
+        env({ key: 'TOKENS_JSON', value: '{"admin":"${TOKEN}"}', autoDetected: true, operatorSet: true }),
+        seeded,
+      ),
+    ).toBe(false);
   });
 
   test('the base domain counts both as harvested and as a draft resolves it', () => {
@@ -262,5 +271,48 @@ describe('mergeUpgradeAppEnv — untouched harvested values (#781)', () => {
   test("the operator's carried value still wins", () => {
     const entry: AppEnvVar = { key: 'DB_PASSWORD', value: '', isSecret: true };
     expect(mergeUpgradeAppEnv([entry], { DB_PASSWORD: 'mine' }, {}, harvested)[0]?.value).toBe('mine');
+  });
+});
+
+describe('mergeUpgradeAppEnv — edit provenance (#781)', () => {
+  test('a carried value the operator set keeps its mark; one they did not set stays unmarked', () => {
+    const merged = mergeUpgradeAppEnv(
+      [env({ key: 'LOG_LEVEL', value: 'debug', autoDetected: true }), env({ key: 'TZ', value: 'UTC' })],
+      { LOG_LEVEL: 'info', TZ: 'Europe/Paris' },
+      {},
+      {},
+      new Set(['LOG_LEVEL']),
+    );
+    expect(merged).toEqual([
+      env({ key: 'LOG_LEVEL', value: 'info', autoDetected: true, operatorSet: true }),
+      env({ key: 'TZ', value: 'Europe/Paris' }),
+    ]);
+  });
+
+  test('a remembered value the operator set keeps its mark', () => {
+    const merged = mergeUpgradeAppEnv([env({ key: 'MODE', value: 'a' })], {}, { MODE: 'b' }, {}, new Set(['MODE']));
+    expect(merged[0]).toEqual(env({ key: 'MODE', value: 'b', operatorSet: true }));
+  });
+
+  test("values Hola writes are never marked, whatever the new draft's row claims", () => {
+    const merged = mergeUpgradeAppEnv(
+      [
+        env({ key: 'UP', value: 'fresh', upgradeValue: 'kept', operatorSet: true }),
+        env({ key: 'GEN', value: '', isSecret: true, generate: { kind: 'hex', length: 16 } }),
+        env({ key: 'DECLARED', value: '', isSecret: true, generate: { kind: 'hex', length: 16 } }),
+        env({ key: 'PLAIN', value: 'default', operatorSet: true }),
+      ],
+      {},
+      {},
+      { DECLARED: 'running' },
+      new Set(['UP', 'GEN', 'DECLARED', 'PLAIN']),
+    );
+    expect(merged.map((m) => [m.key, m.value, m.operatorSet])).toEqual([
+      ['UP', 'kept', undefined],
+      ['GEN', merged[1]?.value, undefined],
+      ['DECLARED', 'running', undefined],
+      ['PLAIN', 'default', undefined],
+    ]);
+    expect(merged.every((m) => !Object.prototype.hasOwnProperty.call(m, 'operatorSet'))).toBe(true);
   });
 });

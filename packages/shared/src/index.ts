@@ -1942,6 +1942,25 @@ export type AppEnvVar = {
    * hola#770) comes before this one.
    */
   upgradeValue?: string;
+  // --- provenance ---
+  /**
+   * Edit provenance (hola#781): `true` once an operator has given this row a
+   * value — changed it in the install wizard or the Configuration tab, set it
+   * with `hola config --set`, or added the key. Absent on everything Hola writes
+   * itself (a harvested or declared default, a generated secret, an
+   * `upgradeValue`) and on rows stored before Hola recorded provenance.
+   *
+   * Server-owned: the write path derives it from what changed and ignores any
+   * value a client sends, so a client cannot set or clear it. Once set it
+   * stays on the row through upgrades, rollbacks and restore-on-install. An
+   * upgrade always carries a marked row's value; an unmarked compose-harvested
+   * (`autoDetected`) row still at the value its release's own bundle harvested
+   * is the bundle's, and takes the new bundle's value instead
+   * (`isUntouchedAutoDetected` in the server's `upgrade-env.ts`).
+   *
+   * Carries no value, so it is returned as-is when a secret is redacted.
+   */
+  operatorSet?: true;
   /**
    * RESPONSE-ONLY marker (F03): this row's `value` was withheld, because the
    * reading principal does not hold `read:secrets`. `value` is `''` — which is
@@ -1990,6 +2009,17 @@ export function withoutRedactionMarker(row: AppEnvVar): AppEnvVar {
   const { valueRedacted: _redacted, ...rest } = row;
   void _redacted;
   return rest;
+}
+
+/**
+ * `row` with its edit provenance ({@link AppEnvVar.operatorSet}) set to
+ * `operatorSet`: marked when true, the marker removed when false, so an
+ * unmarked row never carries `operatorSet: false` into a stored record.
+ */
+export function withOperatorSet(row: AppEnvVar, operatorSet: boolean): AppEnvVar {
+  const { operatorSet: _mark, ...rest } = row;
+  void _mark;
+  return operatorSet ? { ...rest, operatorSet: true } : rest;
 }
 
 /**

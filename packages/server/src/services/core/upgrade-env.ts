@@ -6,7 +6,7 @@
  * merge decides what an upgrade does with every key the NEW version declares,
  * and getting it wrong either loses an operator's value or refuses the upgrade.
  */
-import type { AppEnvVar } from '@hola/shared';
+import { withOperatorSet, type AppEnvVar } from '@hola/shared';
 import { BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
 import { generateSecretValue, validateParamValue } from '@hola/shared/param-validate';
 
@@ -17,9 +17,10 @@ import { parseComposeDefaultsFromText } from './compose-parser';
  * `appEnv`, by key.
  *
  * `carriedAppEnv` is what the running release declares (its manifest's values),
- * minus every compose-harvested (`autoDetected`) row still at a value its bundle
- * seeded (hola#781, `isUntouchedAutoDetected`): that text is the bundle's, not
- * the operator's, so case 3 gives the key the new bundle's harvested value.
+ * minus every compose-harvested (`autoDetected`) row the operator never set
+ * that is still at the value its own release's bundle harvested (hola#781,
+ * `isUntouchedAutoDetected`): that text is the bundle's, not the operator's, so
+ * case 3 gives the key the new bundle's harvested value.
  * `rememberedAppEnv` is the last value of each key the running release does NOT
  * declare but an earlier release of this deployment did (hola#770): a rollback,
  * or an upgrade, to a release without the key leaves it there, read from that
@@ -74,6 +75,14 @@ import { parseComposeDefaultsFromText } from './compose-parser';
  * fresh-install default (for the MCP pilot's direct-route setting,
  * `gateway-only`). That is deliberate (hola#770, case 2): it fails closed.
  *
+ * Edit provenance (`AppEnvVar.operatorSet`, hola#781): `operatorSet` names the
+ * carried and remembered keys the operator set. A row whose value comes from
+ * case 1 or 1a keeps that mark, so it is carried again by every later upgrade,
+ * rollback and restore; every other row is written by Hola (the running value
+ * of an untouched harvested default, `upgradeValue`, a minted secret, a
+ * default) and is left unmarked. The caller writes the result with
+ * `EnvWriteProvenance` `carried`, which keeps these marks as given.
+ *
  * Ports are deliberately not handled here — the new version's compose defines
  * its own.
  */
@@ -82,10 +91,13 @@ export function mergeUpgradeAppEnv(
   carriedAppEnv: Record<string, string>,
   rememberedAppEnv: Record<string, string> = {},
   harvestedAppEnv: Record<string, string> = {},
+  operatorSet: ReadonlySet<string> = new Set(),
 ): AppEnvVar[] {
-  return draftAppEnv.map((entry) => {
+  return draftAppEnv.map((seeded) => {
+    const entry = withOperatorSet(seeded, false);
+    const carried = (value: string) => withOperatorSet({ ...entry, value }, operatorSet.has(entry.key));
     if (Object.prototype.hasOwnProperty.call(carriedAppEnv, entry.key)) {
-      return { ...entry, value: carriedAppEnv[entry.key] };
+      return carried(carriedAppEnv[entry.key]);
     }
     if (entry.autoDetected !== true && Object.prototype.hasOwnProperty.call(harvestedAppEnv, entry.key)) {
       const running = harvestedAppEnv[entry.key];
@@ -96,7 +108,7 @@ export function mergeUpgradeAppEnv(
     if (Object.prototype.hasOwnProperty.call(rememberedAppEnv, entry.key)) {
       const remembered = rememberedAppEnv[entry.key];
       if (validateParamValue(entry, remembered).every((i) => i.severity !== 'error')) {
-        return { ...entry, value: remembered };
+        return carried(remembered);
       }
     }
     if (entry.upgradeValue !== undefined) {
@@ -111,7 +123,7 @@ export function mergeUpgradeAppEnv(
 
 /**
  * Every value a bundle seeded into an `autoDetected` row, by key, harvested
- * from the compose texts of a deployment's releases (hola#781).
+ * from one release's stored compose text (hola#781).
  *
  * An `autoDetected` row is not something the operator configured: the draft
  * harvested it from the bundle's own compose `environment:` block
@@ -127,32 +139,41 @@ export function mergeUpgradeAppEnv(
  * resolved, the way a draft seeds it (`RealDraftService.resolvePlatformTokens`
  * resolves it when the draft service knows the base domain).
  */
-export function autoDetectedSeedValues(composeTexts: Iterable<string>, baseDomain?: string): Map<string, Set<string>> {
+export function autoDetectedSeedValues(composeText: string, baseDomain?: string): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
-  for (const text of composeTexts) {
-    if (!text.trim()) continue;
-    for (const row of parseComposeDefaultsFromText(text, 'release compose').environment) {
-      const values = out.get(row.key) ?? new Set<string>();
-      values.add(row.value);
-      if (baseDomain && row.value.includes(BASE_DOMAIN_TOKEN)) {
-        values.add(row.value.replaceAll(BASE_DOMAIN_TOKEN, baseDomain));
-      }
-      out.set(row.key, values);
+  if (!composeText.trim()) return out;
+  for (const row of parseComposeDefaultsFromText(composeText, 'release compose').environment) {
+    const values = out.get(row.key) ?? new Set<string>();
+    values.add(row.value);
+    if (baseDomain && row.value.includes(BASE_DOMAIN_TOKEN)) {
+      values.add(row.value.replaceAll(BASE_DOMAIN_TOKEN, baseDomain));
     }
+    out.set(row.key, values);
   }
   return out;
 }
 
 /**
- * Whether a stored row is a compose-harvested default nobody changed: it is
- * `autoDetected` and still holds a value one of the deployment's bundles seeded
- * for its key (`autoDetectedSeedValues`). Such a row is the bundle's, not the
- * operator's, so an upgrade must not carry it (hola#781): the new release's own
- * harvested value applies. A row the operator edited (Configuration tab, PATCH)
- * holds some other value and is carried as before. Comparing against EVERY
- * release, not only the running one, also lets the next upgrade repair a record
- * an earlier upgrade already left stale.
+ * Whether a stored row is a compose-harvested default nobody changed, which an
+ * upgrade must not carry (hola#781): the new release's own harvested value
+ * applies instead.
+ *
+ * `seeded` is what the bundle of the release that HOLDS the row harvested
+ * (`autoDetectedSeedValues` of that release's compose): for the running
+ * release's rows, the running release's own bundle. The row is untouched when
+ * it is `autoDetected`, not marked `operatorSet`, and still at that value.
+ *
+ * - A row marked `operatorSet` is the operator's, whatever its value: an
+ *   operator who pinned `LOG_LEVEL=info` keeps it even after the bundle moved
+ *   to `debug` and back.
+ * - A row with no mark is either one Hola wrote or one stored before Hola
+ *   recorded provenance. Both are judged only against the holding release's
+ *   own bundle, never against any other release's: a legacy row an operator set
+ *   to a value some OLDER bundle happened to use cannot be told apart from one
+ *   an earlier upgrade carried there by mistake, so it is kept. That gives up
+ *   repairing records the pre-#781 rule left at an older bundle's value, so as
+ *   never to drop a value an operator chose.
  */
 export function isUntouchedAutoDetected(row: AppEnvVar, seeded: Map<string, Set<string>>): boolean {
-  return row.autoDetected === true && (seeded.get(row.key)?.has(row.value ?? '') ?? false);
+  return row.autoDetected === true && row.operatorSet !== true && (seeded.get(row.key)?.has(row.value ?? '') ?? false);
 }

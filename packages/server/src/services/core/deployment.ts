@@ -631,6 +631,10 @@ interface InstallEnvRecord {
   writtenAt: string;
   deploymentId: string;
   env: Record<string, string>;
+  /** The keys of `env` the operator set (`AppEnvVar.operatorSet`, hola#781), so a restore-on-install
+   *  that carries `env` keeps the marks. Keys only. Absent when none is marked, and in a record
+   *  written before Hola recorded provenance. */
+  operatorSet?: string[];
 }
 
 /**
@@ -948,8 +952,9 @@ export interface DeleteDeploymentResult {
 /** The promote carry-forward source (`getActiveConfig`). Values only, keyed by setting. */
 export interface ActiveConfig {
   /** The active release's app env, secrets included — minus each compose-harvested (`autoDetected`)
-   *  row still at a value its bundle seeded, which is the bundle's, not the operator's, so the new
-   *  release's own value applies to it (hola#781, `isUntouchedAutoDetected`). */
+   *  row the operator never set that is still at the active release's own harvested value, which is
+   *  the bundle's, not the operator's, so the new release's own value applies to it (hola#781,
+   *  `isUntouchedAutoDetected`). */
   appEnv: Record<string, string>;
   systemOverrides: Record<string, string>;
   /** The last value of each setting the active release does not declare but an earlier release did
@@ -960,6 +965,10 @@ export interface ActiveConfig {
    *  in its manifest rather than harvesting it again: a running value is not swapped for a freshly
    *  generated secret, nor left empty for a now-required key. Absent when there are none. */
   harvestedAppEnv?: Record<string, string>;
+  /** The keys of `appEnv` and `retainedAppEnv` whose rows the operator set (`AppEnvVar.operatorSet`,
+   *  hola#781), so the upgrade keeps the mark on the values it carries. Keys only, never values.
+   *  Absent when there are none. */
+  operatorSet?: string[];
 }
 
 export interface DeploymentService extends HealthCheckable {
@@ -6087,48 +6096,36 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const manifest = await this.readReleaseManifest(deployment.id, releaseId);
     if (!manifest) return empty;
     const declared = new Set((manifest.appEnv ?? []).map((e) => e.key));
-    const seeded = await this.readAutoDetectedSeedValues(deployment, manifest);
+    const seeded = this.autoDetectedSeedValuesOf(manifest);
     const appEnv: Record<string, string> = {};
     const harvested: Record<string, string> = {};
+    const operatorSet = new Set<string>();
     for (const e of manifest.appEnv ?? []) {
-      // hola#781: a compose-harvested row still at its bundle's value is not
-      // the operator's configuration; leaving it out lets the new release's
-      // own harvested value apply. See `isUntouchedAutoDetected`.
+      // hola#781: a compose-harvested row the operator never set, still at the
+      // value this release's own bundle harvested, is not the operator's
+      // configuration; leaving it out lets the new release's own harvested
+      // value apply. See `isUntouchedAutoDetected`.
       if (isUntouchedAutoDetected(e, seeded)) harvested[e.key] = e.value ?? '';
       else appEnv[e.key] = e.value ?? '';
+      if (e.operatorSet === true) operatorSet.add(e.key);
     }
-    const retainedAppEnv = await this.readRetainedAppEnv(deployment, declared, seeded, harvested);
+    const retainedAppEnv = await this.readRetainedAppEnv(deployment, declared, harvested, operatorSet);
     return {
       appEnv,
       systemOverrides: manifest.systemOverrides ?? {},
       retainedAppEnv,
       ...(Object.keys(harvested).length > 0 ? { harvestedAppEnv: harvested } : {}),
+      ...(operatorSet.size > 0 ? { operatorSet: [...operatorSet] } : {}),
     };
   }
 
   /**
-   * The values this deployment's bundles seeded into `autoDetected` rows
-   * (hola#781), harvested from the compose each of its releases stored. The
-   * active release's manifest is passed in (it was just read, and a corrupt
-   * one has already thrown); any other release is best effort, since this only
-   * decides whether an unchanged bundle default is carried, and a release that
-   * cannot be read just contributes nothing.
+   * The values one release's bundle seeded into `autoDetected` rows (hola#781),
+   * harvested from the compose that release stored. Only the release holding
+   * a row is ever compared against: see `isUntouchedAutoDetected`.
    */
-  private async readAutoDetectedSeedValues(
-    deployment: EnhancedDeploymentDetail,
-    activeManifest: FinalizedManifest,
-  ): Promise<Map<string, Set<string>>> {
-    const composeTexts = [activeManifest.composeOverride ?? ''];
-    for (const release of this.releases.values()) {
-      if (release.deploymentId !== deployment.id || release.id === deployment.currentReleaseId) continue;
-      try {
-        const manifest = await this.readReleaseManifest(deployment.id, release.id);
-        if (manifest?.composeOverride) composeTexts.push(manifest.composeOverride);
-      } catch {
-        // Logged by readReleaseManifest; see above.
-      }
-    }
-    return autoDetectedSeedValues(composeTexts, this.routingService.baseDomain());
+  private autoDetectedSeedValuesOf(manifest: FinalizedManifest): Map<string, Set<string>> {
+    return autoDetectedSeedValues(manifest.composeOverride ?? '', this.routingService.baseDomain());
   }
 
   /**
@@ -6138,27 +6135,43 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * release or manifest entry is gone, which leaves the upgrade on its existing
    * rule. A corrupt manifest throws, as for the active one: the result decides
    * what the upgrade writes.
+   *
+   * A remembered row that is its own release's untouched harvested default
+   * (hola#781) goes to `harvested` instead, judged against the bundle of the
+   * release that holds it, as the active release's rows are against theirs; a
+   * remembered row the operator set adds its key to `operatorSet`.
    */
   private async readRetainedAppEnv(
     deployment: EnhancedDeploymentDetail,
     activeKeys: Set<string>,
-    seeded: Map<string, Set<string>>,
     /** Receives each remembered value left out as an untouched harvested default. */
-    harvested: Record<string, string> = {},
+    harvested: Record<string, string>,
+    /** Receives each remembered key the operator set. */
+    operatorSet: Set<string>,
   ): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
-    const manifests = new Map<string, Map<string, AppEnvVar> | undefined>();
+    const manifests = new Map<string, { rows: Map<string, AppEnvVar>; seeded: Map<string, Set<string>> } | undefined>();
     for (const [key, releaseId] of Object.entries(deployment.retainedAppEnv ?? {})) {
       if (activeKeys.has(key)) continue;
       if (!manifests.has(releaseId)) {
         const manifest = await this.readReleaseManifest(deployment.id, releaseId);
-        manifests.set(releaseId, manifest ? new Map((manifest.appEnv ?? []).map((e) => [e.key, e])) : undefined);
+        manifests.set(
+          releaseId,
+          manifest
+            ? {
+                rows: new Map((manifest.appEnv ?? []).map((e) => [e.key, e])),
+                seeded: this.autoDetectedSeedValuesOf(manifest),
+              }
+            : undefined,
+        );
       }
-      const row = manifests.get(releaseId)?.get(key);
+      const held = manifests.get(releaseId);
+      const row = held?.rows.get(key);
+      if (!held || row === undefined) continue;
       // A bundle's unchanged harvested default is not remembered either (hola#781).
-      if (row === undefined) continue;
-      if (isUntouchedAutoDetected(row, seeded)) harvested[key] = row.value ?? '';
+      if (isUntouchedAutoDetected(row, held.seeded)) harvested[key] = row.value ?? '';
       else out[key] = row.value ?? '';
+      if (row.operatorSet === true) operatorSet.add(key);
     }
     return out;
   }
@@ -9808,11 +9821,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.storageService.ensureDir(`${this.appsBindRoot()}/${INSTALL_ENV_ROOT_DIR}`, INSTALL_ENV_DIR_MODE);
       await this.storageService.ensureDir(envDir, INSTALL_ENV_DIR_MODE);
       const env = appEnvOf(manifest);
+      const operatorSet = (manifest?.appEnv ?? []).filter((e) => e.operatorSet === true).map((e) => e.key);
       const envRecord: InstallEnvRecord = {
         schema: ENV_RECORD_SCHEMA,
         writtenAt: new Date().toISOString(),
         deploymentId: deployment.id,
         env,
+        ...(operatorSet.length > 0 ? { operatorSet } : {}),
       };
       await this.storageService.writeFile(`${envDir}/${ENV_RECORD_FILE}`, JSON.stringify(envRecord, null, 2), 0o600);
     } catch (error) {

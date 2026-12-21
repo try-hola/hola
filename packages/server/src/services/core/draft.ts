@@ -37,7 +37,7 @@ import type {
 
 import { createHash } from 'crypto';
 
-import { STABLE_CHANNEL, withoutRedactionMarker } from '@hola/shared';
+import { STABLE_CHANNEL, withOperatorSet, withoutRedactionMarker } from '@hola/shared';
 import { getLogger } from '../../lib/logger';
 import {
   NotFoundError,
@@ -222,7 +222,8 @@ export interface DraftService extends HealthCheckable {
   // CRUD operations
   createDraft(request: CreateDraftRequest): Promise<CreateDraftResponse>;
   getDraft(draftId: string): Promise<GetDraftResponse>;
-  updateDraft(draftId: string, patch: PatchDraftRequest): Promise<PatchDraftResponse>;
+  /** `options` is for Hola's own callers; the HTTP PATCH route never passes it (an operator's write). */
+  updateDraft(draftId: string, patch: PatchDraftRequest, options?: UpdateDraftOptions): Promise<PatchDraftResponse>;
   deleteDraft(draftId: string): Promise<void>;
 
   // File operations
@@ -243,6 +244,12 @@ export interface DraftService extends HealthCheckable {
 
   // Internal helpers
   getDraftDefaults(appId: string, version?: string): Promise<{ env: AppEnvVar[]; defaults: DraftDefaults }>;
+}
+
+/** How `DraftService.updateDraft` treats a patch. */
+export interface UpdateDraftOptions {
+  /** Who is writing the patch's `appEnv` (hola#781, `EnvWriteProvenance`). Default `operator`. */
+  envProvenance?: EnvWriteProvenance;
 }
 
 /**
@@ -299,18 +306,56 @@ function assertComposeParses(content: string, source: string): void {
  * every save silently blank the app's secrets. The flag is stripped either way,
  * so it never reaches a persisted record.
  *
+ * Edit provenance (`operatorSet`, hola#781) is set here too, per
+ * `provenance` (see `EnvWriteProvenance`): never taken from what a client sent.
+ *
  * Exported: `RealDeploymentService.updateDeployment` (deployment.ts) reuses the
  * exact same re-imposition semantics for a live deployment's config PATCH — a
  * client only ever owns `value` there either, never the manifest-declared spec.
  */
-export function hardenAppEnv(storedEnv: AppEnvVar[], incomingEnv: AppEnvVar[]): AppEnvVar[] {
+export function hardenAppEnv(
+  storedEnv: AppEnvVar[],
+  incomingEnv: AppEnvVar[],
+  provenance: EnvWriteProvenance = 'operator',
+): AppEnvVar[] {
   const byKey = new Map(storedEnv.map((e) => [e.key, e]));
   return incomingEnv.map((incoming) => {
     const stored = byKey.get(incoming.key);
-    if (!stored) return withoutRedactionMarker(incoming);
+    if (!stored) {
+      // A key the operator added; a carried row keeps the mark it was carried with.
+      const row = withoutRedactionMarker(incoming);
+      return withOperatorSet(row, provenance === 'operator' || incoming.operatorSet === true);
+    }
     if (incoming.valueRedacted) return stored;
-    return { ...stored, value: incoming.value };
+    return withOperatorSet(
+      { ...stored, value: incoming.value },
+      provenance === 'operator' ? operatorEdited(stored, incoming.value) : incoming.operatorSet === true,
+    );
   });
+}
+
+/**
+ * Who is writing an env row set, which decides its edit provenance
+ * (`AppEnvVar.operatorSet`, hola#781). `operator`: a client's PATCH (the
+ * install wizard, `hola install --set`, the Configuration tab, `hola config`);
+ * the mark is DERIVED — a row is marked when the write changes its value, and a
+ * row already marked stays marked — and whatever the client sent for it is
+ * ignored, so a client can neither claim nor shed it. `carried`: Hola carrying
+ * rows forward onto a new release (the promote route, after
+ * `mergeUpgradeAppEnv`), where the mark each row arrives with is the one the
+ * running release held, so it is kept as given rather than inferred from a
+ * value that differs from the new bundle's default only because it was carried.
+ */
+export type EnvWriteProvenance = 'operator' | 'carried';
+
+/**
+ * Whether an operator's write of `value` over `stored` makes the row theirs:
+ * it already was, or the write changes its value. Writing back the value a row
+ * already holds (the wizard and the Configuration tab send every row on save)
+ * is not an edit, so an untouched harvested default stays the bundle's.
+ */
+function operatorEdited(stored: AppEnvVar, value: string): boolean {
+  return stored.operatorSet === true || value !== stored.value;
 }
 
 /**
@@ -328,6 +373,10 @@ export function hardenAppEnv(storedEnv: AppEnvVar[], incomingEnv: AppEnvVar[]): 
  * though the key had been omitted — see `hardenAppEnv` above for why. An
  * explicit `removeKeys` entry still wins over it: withholding a value on read
  * must not make a secret undeletable.
+ *
+ * Every write here is an operator's (the Configuration tab, `hola config`), so
+ * an upsert that changes a row's value, and every added key, is marked
+ * `operatorSet` (hola#781) — see `operatorEdited`.
  */
 export function mergeAppEnv(storedEnv: AppEnvVar[], upserts: AppEnvVar[], removeKeys: string[] = []): AppEnvVar[] {
   const remove = new Set(removeKeys);
@@ -340,12 +389,17 @@ export function mergeAppEnv(storedEnv: AppEnvVar[], upserts: AppEnvVar[], remove
   for (const stored of storedEnv) {
     if (remove.has(stored.key)) continue;
     const up = upsertByKey.get(stored.key);
-    result.push(up && !up.valueRedacted ? { ...stored, value: up.value } : stored);
+    result.push(
+      up && !up.valueRedacted
+        ? withOperatorSet({ ...stored, value: up.value }, operatorEdited(stored, up.value))
+        : stored,
+    );
   }
   // Brand-new keys (not already stored), minus any also flagged for removal.
+  // The operator added them, so they are theirs (hola#781).
   for (const up of upserts) {
     if (storedKeys.has(up.key) || remove.has(up.key)) continue;
-    result.push(withoutRedactionMarker(up));
+    result.push(withOperatorSet(withoutRedactionMarker(up), true));
   }
   return result;
 }
@@ -420,18 +474,30 @@ export class RealDraftService implements DraftService {
    * unparseable, or malformed — carrying nothing is a legitimate candidate
    * state (`carriesEnv: false`), never a draft-creation failure (FR-008).
    */
-  private async readRestoreEnvRecord(candidateId: string): Promise<Record<string, string> | null> {
+  private async readRestoreEnvRecord(
+    candidateId: string,
+  ): Promise<{ env: Record<string, string>; operatorSet: Set<string> } | null> {
     if (!RealDraftService.isSafeEnvRecordKey(candidateId)) return null;
     const path = this.restoreEnvRecordPath(candidateId);
     if (!(await this.storageService.fileExists(path))) return null;
     try {
-      const raw = JSON.parse(await this.storageService.readFileAsString(path)) as { env?: unknown };
+      const raw = JSON.parse(await this.storageService.readFileAsString(path)) as {
+        env?: unknown;
+        operatorSet?: unknown;
+      };
       if (!raw || typeof raw.env !== 'object' || raw.env === null) return null;
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(raw.env as Record<string, unknown>)) {
         if (typeof v === 'string') env[k] = v;
       }
-      return env;
+      // Which of those the operator set (hola#781). Absent in a record written
+      // before Hola recorded provenance: nothing is marked, and the restored
+      // install's next upgrade applies the rule for unmarked rows.
+      const operatorSet = new Set<string>();
+      if (Array.isArray(raw.operatorSet)) {
+        for (const k of raw.operatorSet) if (typeof k === 'string' && Object.hasOwn(env, k)) operatorSet.add(k);
+      }
+      return { env, operatorSet };
     } catch (error) {
       this.logger.warn('Unreadable restore environment record', {
         candidateId,
@@ -532,7 +598,8 @@ export class RealDraftService implements DraftService {
     // path it has no business naming.
     if (choice.carryEnv && parsed.kind === 'deployment') {
       const carried = await this.readRestoreEnvRecord(parsed.deploymentId);
-      if (carried) mergedEnv = mergeUpgradeAppEnv(appEnv, carried);
+      // The operator's marks ride along with their values (hola#781).
+      if (carried) mergedEnv = mergeUpgradeAppEnv(appEnv, carried.env, {}, {}, carried.operatorSet);
     }
 
     return { appEnv: mergedEnv };
@@ -996,7 +1063,11 @@ export class RealDraftService implements DraftService {
     return { ...record.draft };
   }
 
-  async updateDraft(draftId: string, patch: PatchDraftRequest): Promise<PatchDraftResponse> {
+  async updateDraft(
+    draftId: string,
+    patch: PatchDraftRequest,
+    options: UpdateDraftOptions = {},
+  ): Promise<PatchDraftResponse> {
     await this.ensureLoaded();
     const record = this.requireRecord(draftId);
     // Only operator-editable fields survive a PATCH (spec 012, #648).
@@ -1019,7 +1090,7 @@ export class RealDraftService implements DraftService {
     // the patch actually carries one — spreading an explicit `appEnv: undefined`
     // key into the merge below would wipe the stored env entirely.
     const hardenedPatch: PatchDraftRequest = patch.appEnv
-      ? { ...patch, appEnv: hardenAppEnv(record.draft.appEnv, patch.appEnv) }
+      ? { ...patch, appEnv: hardenAppEnv(record.draft.appEnv, patch.appEnv, options.envProvenance) }
       : patch;
     // The route hands the request body through uncast-checked, so a PATCH could
     // carry the bundle-seeded fields spec 015 enforces on. They are read-only:
@@ -1566,6 +1637,7 @@ export class MockDraftService implements DraftService {
     return { ...draft, files };
   }
 
+  // The mock keeps no provenance, so it takes no `UpdateDraftOptions`.
   async updateDraft(draftId: string, patch: PatchDraftRequest): Promise<PatchDraftResponse> {
     patch = operatorDraftPatch(patch);
     this.logger.info('Mock: Updating draft', { draftId, patch });

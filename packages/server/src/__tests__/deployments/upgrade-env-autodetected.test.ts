@@ -23,7 +23,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-import { redactSecretEnvValues, type AppEnvVar, type PatchDraftRequest } from '@hola/shared';
+import { redactSecretEnvValues, withOperatorSet, type AppEnvVar, type PatchDraftRequest } from '@hola/shared';
 import { RealDeploymentService } from '../../services/core/deployment';
 import { MockProvisionerService } from '../../services/core/provisioner';
 import { RealDraftService } from '../../services/core/draft';
@@ -82,6 +82,14 @@ const COMPOSE_BY_VERSION: Record<string, string> = {
     FEATURE_FLAG: '${FEATURE_FLAG:-b}',
     PUBLIC_URL: 'https://files.${HOLA_BASE_DOMAIN}/v2',
   }),
+  // A later release that moves the log level again.
+  '0.3.0': compose('0.3.0', {
+    [TOKENS_KEY]: TOKENS_021,
+    LOG_LEVEL: 'error',
+    RUST_BACKTRACE: '1',
+    FEATURE_FLAG: '${FEATURE_FLAG:-b}',
+    PUBLIC_URL: 'https://files.${HOLA_BASE_DOMAIN}/v2',
+  }),
   // A bundle that hard-coded a database password and an admin address in its compose…
   '1.0.0': compose('1.0.0', {
     [TOKENS_KEY]: TOKENS_011,
@@ -118,6 +126,7 @@ const MANIFEST_ENV_BY_VERSION: Record<string, AppEnvVar[]> = {
   '0.1.1': [ADMIN_TOKEN],
   '0.2.0': [ADMIN_TOKEN, MCP_TOKEN, MODE],
   '0.2.1': [ADMIN_TOKEN, MCP_TOKEN, MODE],
+  '0.3.0': [ADMIN_TOKEN, MCP_TOKEN, MODE],
   '1.0.0': [ADMIN_TOKEN],
   '1.1.0': [
     ADMIN_TOKEN,
@@ -219,10 +228,11 @@ describe('an upgrade shows and stores the new bundle’s harvested settings (#78
       carried.appEnv,
       carried.retainedAppEnv,
       carried.harvestedAppEnv,
+      new Set(carried.operatorSet),
     );
     const patch: PatchDraftRequest = {};
     if (mergedAppEnv.length > 0) patch.appEnv = mergedAppEnv;
-    if (Object.keys(patch).length > 0) await sys.drafts.updateDraft(draft.draftId, patch);
+    if (Object.keys(patch).length > 0) await sys.drafts.updateDraft(draft.draftId, patch, { envProvenance: 'carried' });
     await sys.drafts.finalizeDraft(draft.draftId);
     const res = await sys.deployments.promote(deploymentId, { draftId: draft.draftId, options: { autoStart } });
     if (autoStart) {
@@ -325,18 +335,177 @@ describe('an upgrade shows and stores the new bundle’s harvested settings (#78
     expect(await storedValue(dep.deploymentId, up.releaseId, TOKENS_KEY)).toBe(TOKENS_020);
   });
 
-  test('an upgrade repairs a record an earlier upgrade already left at an older bundle’s value', async () => {
+  // Owner-approved change of rule (hola#781, "track edits"): an unmarked row is
+  // judged only against its own release's harvested value. A record the
+  // pre-#781 rule left at an older bundle's value cannot be told apart from an
+  // operator who chose that value, so it is now kept rather than repaired.
+  test('a legacy row at only an older bundle’s value is kept; one at the running bundle’s value moves on', async () => {
     const sys = makeSystem();
     const dep = await install(sys, '0.1.1');
     const up = await upgrade(sys, dep.deploymentId, '0.2.0');
-    // What an upgrade before this fix wrote: 0.1.1's template on the 0.2.0 release.
-    const path = manifestPath(dep.deploymentId, up.releaseId);
-    const manifest = JSON.parse(await readFile(path, 'utf8')) as { appEnv: AppEnvVar[] };
-    manifest.appEnv = manifest.appEnv.map((e) => (e.key === TOKENS_KEY ? { ...e, value: TOKENS_011 } : e));
-    await writeFile(path, JSON.stringify(manifest), { mode: 0o600 });
+    // What an upgrade before this fix wrote: 0.1.1's template on the 0.2.0 release, and no provenance.
+    await editStoredRows(dep.deploymentId, up.releaseId, (e) =>
+      e.key === TOKENS_KEY ? withOperatorSet({ ...e, value: TOKENS_011 }, false) : withOperatorSet(e, false),
+    );
     expect((await configRow(sys, dep.deploymentId, TOKENS_KEY))?.value).toBe(TOKENS_011);
+    expect((await configRow(sys, dep.deploymentId, 'LOG_LEVEL'))?.value).toBe('warn');
 
-    await upgrade(sys, dep.deploymentId, '0.2.1');
-    expect((await configRow(sys, dep.deploymentId, TOKENS_KEY))?.value).toBe(TOKENS_021);
+    await upgrade(sys, dep.deploymentId, '0.3.0');
+    // Equal only to an OLDER release's harvested value: carried.
+    expect((await configRow(sys, dep.deploymentId, TOKENS_KEY))?.value).toBe(TOKENS_011);
+    // Equal to the running (0.2.0) release's own harvested value: the new bundle's value applies.
+    expect((await configRow(sys, dep.deploymentId, 'LOG_LEVEL'))?.value).toBe('error');
+  });
+
+  /** Rewrite a stored release's rows, as a record written by an earlier Hola would hold them. */
+  async function editStoredRows(deploymentId: string, releaseId: string, edit: (e: AppEnvVar) => AppEnvVar) {
+    const path = manifestPath(deploymentId, releaseId);
+    const manifest = JSON.parse(await readFile(path, 'utf8')) as { appEnv: AppEnvVar[] };
+    manifest.appEnv = manifest.appEnv.map(edit);
+    await writeFile(path, JSON.stringify(manifest), { mode: 0o600 });
+  }
+
+  async function storedRow(deploymentId: string, releaseId: string, key: string): Promise<AppEnvVar | undefined> {
+    const manifest = JSON.parse(await readFile(manifestPath(deploymentId, releaseId), 'utf8')) as {
+      appEnv: AppEnvVar[];
+    };
+    return manifest.appEnv.find((e) => e.key === key);
+  }
+
+  async function rollback(sys: System, deploymentId: string, targetReleaseId: string) {
+    const rb = await sys.deployments.rollback(deploymentId, { targetReleaseId });
+    expect((await waitForJob(sys.jobs, rb.jobId)).status).toBe('completed');
+  }
+
+  describe('edit provenance', () => {
+    test('an operator who pins a harvested setting to an older release’s default keeps it across upgrades', async () => {
+      const sys = makeSystem();
+      const dep = await install(sys, '0.1.1');
+      await upgrade(sys, dep.deploymentId, '0.2.0');
+      expect((await configRow(sys, dep.deploymentId, 'LOG_LEVEL'))?.value).toBe('warn');
+      // The operator wants 0.1.1's level back (Configuration tab / `hola config --set`).
+      await sys.deployments.updateDeployment(dep.deploymentId, {
+        env: [{ key: 'LOG_LEVEL', value: 'info', isSecret: false }],
+      });
+
+      await upgrade(sys, dep.deploymentId, '0.2.1');
+      const up = await upgrade(sys, dep.deploymentId, '0.3.0');
+
+      const row = await configRow(sys, dep.deploymentId, 'LOG_LEVEL');
+      expect(row?.value).toBe('info');
+      expect(row?.operatorSet).toBe(true);
+      expect((await storedRow(dep.deploymentId, up.releaseId, 'LOG_LEVEL'))?.operatorSet).toBe(true);
+      // The untouched harvested setting beside it still moves.
+      expect((await configRow(sys, dep.deploymentId, TOKENS_KEY))?.value).toBe(TOKENS_021);
+    });
+
+    test('a config PATCH marks what it changes or adds, and only that; a client cannot claim or shed the mark', async () => {
+      const sys = makeSystem();
+      const dep = await install(sys, '0.1.1');
+      const tokens = await configRow(sys, dep.deploymentId, TOKENS_KEY);
+      await sys.deployments.updateDeployment(dep.deploymentId, {
+        env: [
+          { key: 'LOG_LEVEL', value: 'debug', isSecret: false },
+          // Sent back unchanged, as the Configuration tab sends every row, claiming the mark.
+          { ...(tokens as AppEnvVar), operatorSet: true },
+          { key: 'EXTRA', value: 'x', isSecret: false },
+        ],
+      });
+      expect((await configRow(sys, dep.deploymentId, 'LOG_LEVEL'))?.operatorSet).toBe(true);
+      expect((await configRow(sys, dep.deploymentId, 'EXTRA'))?.operatorSet).toBe(true);
+      expect(await configRow(sys, dep.deploymentId, TOKENS_KEY)).not.toHaveProperty('operatorSet');
+      expect(await configRow(sys, dep.deploymentId, 'RUST_BACKTRACE')).not.toHaveProperty('operatorSet');
+
+      // Setting a marked row back to the bundle's own value keeps it the operator's.
+      await sys.deployments.updateDeployment(dep.deploymentId, {
+        env: [{ key: 'LOG_LEVEL', value: 'info', isSecret: false }],
+      });
+      expect((await configRow(sys, dep.deploymentId, 'LOG_LEVEL'))?.operatorSet).toBe(true);
+      await upgrade(sys, dep.deploymentId, '0.2.0');
+      expect((await configRow(sys, dep.deploymentId, 'LOG_LEVEL'))?.value).toBe('info');
+    });
+
+    test('an install answer the operator typed is marked and kept; a seeded value sent back unchanged is not', async () => {
+      const sys = makeSystem();
+      const { draftId } = await sys.drafts.createDraft({ appId: 'omnigraph', version: '0.1.1' });
+      const detail = await sys.drafts.getDraft(draftId);
+      // The wizard sends every row; the operator changed only the log level.
+      const appEnv = (detail.appEnv ?? []).map((e) =>
+        e.key === 'LOG_LEVEL' ? { ...e, value: 'warn' } : e.generate && !e.value ? { ...e, value: 'a'.repeat(64) } : e,
+      );
+      const patched = await sys.drafts.updateDraft(draftId, { appEnv });
+      expect(patched.draft.appEnv.find((e) => e.key === 'LOG_LEVEL')?.operatorSet).toBe(true);
+      expect(patched.draft.appEnv.find((e) => e.key === TOKENS_KEY)).not.toHaveProperty('operatorSet');
+      // A later save that leaves it alone keeps the mark.
+      await sys.drafts.updateDraft(draftId, { appEnv: patched.draft.appEnv.map((e) => withOperatorSet(e, false)) });
+      await sys.drafts.finalizeDraft(draftId);
+      const dep = await sys.deployments.createFromDraft({ draftId, name: 'omnigraph', options: { autoStart: false } });
+      expect(await storedRow(dep.deploymentId, dep.releaseId, 'LOG_LEVEL')).toMatchObject({
+        value: 'warn',
+        operatorSet: true,
+      });
+
+      // 0.2.0 harvests `warn` too and 0.3.0 `error`: the operator's `warn` is theirs through both.
+      await upgrade(sys, dep.deploymentId, '0.2.0');
+      await upgrade(sys, dep.deploymentId, '0.3.0');
+      expect((await configRow(sys, dep.deploymentId, 'LOG_LEVEL'))?.value).toBe('warn');
+    });
+
+    test('rows Hola writes carry no mark: harvested and declared defaults, upgradeValue, minted secrets', async () => {
+      const sys = makeSystem();
+      const dep = await install(sys, '0.1.1');
+      const up = await upgrade(sys, dep.deploymentId, '0.2.0');
+      for (const key of [
+        TOKENS_KEY,
+        'LOG_LEVEL',
+        'RUST_BACKTRACE',
+        'FEATURE_FLAG',
+        'PUBLIC_URL',
+        MODE.key,
+        MCP_TOKEN.key,
+      ]) {
+        expect(await storedRow(dep.deploymentId, up.releaseId, key)).not.toHaveProperty('operatorSet');
+      }
+    });
+
+    test('the running value Hola keeps for a harvested key the new release declares (case 1′) is not marked', async () => {
+      const sys = makeSystem();
+      const dep = await install(sys, '1.0.0');
+      const up = await upgrade(sys, dep.deploymentId, '1.1.0');
+      expect(await storedRow(dep.deploymentId, up.releaseId, 'DB_PASSWORD')).toMatchObject({ value: 'changeme' });
+      expect(await storedRow(dep.deploymentId, up.releaseId, 'DB_PASSWORD')).not.toHaveProperty('operatorSet');
+    });
+
+    test('the mark survives upgrade → rollback → upgrade', async () => {
+      const sys = makeSystem();
+      const dep = await install(sys, '0.1.1');
+      const second = await upgrade(sys, dep.deploymentId, '0.2.0');
+      await sys.deployments.updateDeployment(dep.deploymentId, {
+        env: [{ key: 'LOG_LEVEL', value: 'info', isSecret: false }],
+      });
+      await upgrade(sys, dep.deploymentId, '0.2.1');
+      expect((await configRow(sys, dep.deploymentId, 'LOG_LEVEL'))?.value).toBe('info');
+
+      await rollback(sys, dep.deploymentId, second.releaseId);
+      expect(await configRow(sys, dep.deploymentId, 'LOG_LEVEL')).toMatchObject({ value: 'info', operatorSet: true });
+
+      const last = await upgrade(sys, dep.deploymentId, '0.3.0');
+      expect(await storedRow(dep.deploymentId, last.releaseId, 'LOG_LEVEL')).toMatchObject({
+        value: 'info',
+        operatorSet: true,
+      });
+    });
+
+    test('the mark is not a value: redaction is unchanged for a marked secret', async () => {
+      const sys = makeSystem();
+      const dep = await install(sys, '0.1.1');
+      await sys.deployments.updateDeployment(dep.deploymentId, {
+        env: [{ key: TOKENS_KEY, value: '{"me":"x"}', isSecret: true }],
+      });
+      const row = redactSecretEnvValues((await sys.deployments.getConfig(dep.deploymentId)).appEnv).find(
+        (e) => e.key === TOKENS_KEY,
+      );
+      expect(row).toMatchObject({ value: '', valueRedacted: true, operatorSet: true });
+    });
   });
 });

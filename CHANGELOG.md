@@ -126,8 +126,15 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   `hola mcp target disable` no longer says the app is restarted.
 - After an upgrade, `hola config` and the Configuration tab no longer show the previous
   release's value for a setting harvested from the app's Compose file that nobody changed
-  (#781). The new release's value is stored and used. A harvested setting the operator edited is
-  kept, and so is the running value of one the new release turns into a declared setting.
+  (#781). The new release's value is stored and used. Hola now records which settings an operator
+  set: a value changed or added in the install wizard, the Configuration tab or `hola config
+  --set` is marked as the operator's (`operatorSet` on the setting), and the mark is kept through
+  upgrades, rollbacks and restore-on-install. An upgrade always keeps a marked value, even one
+  that equals some release's default, and keeps the running value of a harvested setting the new
+  release turns into a declared one. An unmarked harvested setting, including every setting
+  stored before this release, takes the new release's value only when it still equals the value
+  the running release's own Compose file sets. A setting an earlier upgrade left at an older
+  release's value is therefore kept, not repaired.
 
 ### Security
 
