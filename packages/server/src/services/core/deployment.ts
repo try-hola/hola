@@ -215,6 +215,7 @@ import {
 } from './profile-change';
 import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draft';
 import { mergeAppEnv } from './draft';
+import { autoDetectedSeedValues, isUntouchedAutoDetected } from './upgrade-env';
 import type { RegistryCredentialService } from './registry-credentials';
 import type { PullCredentials } from './bundles';
 import type { DeploymentSignature } from '@hola/shared';
@@ -945,7 +946,9 @@ export interface DeleteDeploymentResult {
 
 /** The promote carry-forward source (`getActiveConfig`). Values only, keyed by setting. */
 export interface ActiveConfig {
-  /** The active release's app env, secrets included. */
+  /** The active release's app env, secrets included — minus each compose-harvested (`autoDetected`)
+   *  row still at a value its bundle seeded, which is the bundle's, not the operator's, so the new
+   *  release's own value applies to it (hola#781, `isUntouchedAutoDetected`). */
   appEnv: Record<string, string>;
   systemOverrides: Record<string, string>;
   /** The last value of each setting the active release does not declare but an earlier release did
@@ -6050,40 +6053,72 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // release with none of the operator's env or secrets.
     const manifest = await this.readReleaseManifest(deployment.id, releaseId);
     if (!manifest) return empty;
+    const declared = new Set((manifest.appEnv ?? []).map((e) => e.key));
+    const seeded = await this.readAutoDetectedSeedValues(deployment, manifest);
     const appEnv: Record<string, string> = {};
-    for (const e of manifest.appEnv ?? []) appEnv[e.key] = e.value ?? '';
+    for (const e of manifest.appEnv ?? []) {
+      // hola#781: a compose-harvested row still at its bundle's value is not
+      // the operator's configuration; leaving it out lets the new release's
+      // own harvested value apply. See `isUntouchedAutoDetected`.
+      if (isUntouchedAutoDetected(e, seeded)) continue;
+      appEnv[e.key] = e.value ?? '';
+    }
     return {
       appEnv,
       systemOverrides: manifest.systemOverrides ?? {},
-      retainedAppEnv: await this.readRetainedAppEnv(deployment, appEnv),
+      retainedAppEnv: await this.readRetainedAppEnv(deployment, declared, seeded),
     };
+  }
+
+  /**
+   * The values this deployment's bundles seeded into `autoDetected` rows
+   * (hola#781), harvested from the compose each of its releases stored. The
+   * active release's manifest is passed in (it was just read, and a corrupt
+   * one has already thrown); any other release is best effort, since this only
+   * decides whether an unchanged bundle default is carried, and a release that
+   * cannot be read just contributes nothing.
+   */
+  private async readAutoDetectedSeedValues(
+    deployment: EnhancedDeploymentDetail,
+    activeManifest: FinalizedManifest,
+  ): Promise<Map<string, Set<string>>> {
+    const composeTexts = [activeManifest.composeOverride ?? ''];
+    for (const release of this.releases.values()) {
+      if (release.deploymentId !== deployment.id || release.id === deployment.currentReleaseId) continue;
+      try {
+        const manifest = await this.readReleaseManifest(deployment.id, release.id);
+        if (manifest?.composeOverride) composeTexts.push(manifest.composeOverride);
+      } catch {
+        // Logged by readReleaseManifest; see above.
+      }
+    }
+    return autoDetectedSeedValues(composeTexts, this.routingService.baseDomain());
   }
 
   /**
    * Resolve `deployment.retainedAppEnv` (key → release id, hola#770) to values,
    * read from the release manifests that hold them. A key the active release
-   * declares is skipped (its own value is the carried one); so is a key whose
+   * declares is skipped (its own value, or the new bundle's, is the one used); so is a key whose
    * release or manifest entry is gone, which leaves the upgrade on its existing
    * rule. A corrupt manifest throws, as for the active one: the result decides
    * what the upgrade writes.
    */
   private async readRetainedAppEnv(
     deployment: EnhancedDeploymentDetail,
-    activeAppEnv: Record<string, string>,
+    activeKeys: Set<string>,
+    seeded: Map<string, Set<string>>,
   ): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
-    const manifests = new Map<string, Map<string, string> | undefined>();
+    const manifests = new Map<string, Map<string, AppEnvVar> | undefined>();
     for (const [key, releaseId] of Object.entries(deployment.retainedAppEnv ?? {})) {
-      if (Object.prototype.hasOwnProperty.call(activeAppEnv, key)) continue;
+      if (activeKeys.has(key)) continue;
       if (!manifests.has(releaseId)) {
         const manifest = await this.readReleaseManifest(deployment.id, releaseId);
-        manifests.set(
-          releaseId,
-          manifest ? new Map((manifest.appEnv ?? []).map((e) => [e.key, e.value ?? ''])) : undefined,
-        );
+        manifests.set(releaseId, manifest ? new Map((manifest.appEnv ?? []).map((e) => [e.key, e])) : undefined);
       }
-      const value = manifests.get(releaseId)?.get(key);
-      if (value !== undefined) out[key] = value;
+      const row = manifests.get(releaseId)?.get(key);
+      // A bundle's unchanged harvested default is not remembered either (hola#781).
+      if (row !== undefined && !isUntouchedAutoDetected(row, seeded)) out[key] = row.value ?? '';
     }
     return out;
   }

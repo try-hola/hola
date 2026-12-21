@@ -7,13 +7,19 @@
  * and getting it wrong either loses an operator's value or refuses the upgrade.
  */
 import type { AppEnvVar } from '@hola/shared';
+import { BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
 import { generateSecretValue, validateParamValue } from '@hola/shared/param-validate';
+
+import { parseComposeDefaultsFromText } from './compose-parser';
 
 /**
  * Merge the deployment's current env values onto the new version's declared
  * `appEnv`, by key.
  *
- * `carriedAppEnv` is what the running release declares (its manifest's values).
+ * `carriedAppEnv` is what the running release declares (its manifest's values),
+ * minus every compose-harvested (`autoDetected`) row still at a value its bundle
+ * seeded (hola#781, `isUntouchedAutoDetected`): that text is the bundle's, not
+ * the operator's, so case 3 gives the key the new bundle's harvested value.
  * `rememberedAppEnv` is the last value of each key the running release does NOT
  * declare but an earlier release of this deployment did (hola#770): a rollback,
  * or an upgrade, to a release without the key leaves it there, read from that
@@ -84,4 +90,52 @@ export function mergeUpgradeAppEnv(
     }
     return entry;
   });
+}
+
+/**
+ * Every value a bundle seeded into an `autoDetected` row, by key, harvested
+ * from the compose texts of a deployment's releases (hola#781).
+ *
+ * An `autoDetected` row is not something the operator configured: the draft
+ * harvested it from the bundle's own compose `environment:` block
+ * (`parseComposeDefaults`), template text included (Omnigraph's
+ * `OMNIGRAPH_SERVER_BEARER_TOKENS_JSON: '{"hola-admin":"${OMNIGRAPH_TOKEN}"}'`).
+ * Carried forward by `mergeUpgradeAppEnv` case 1 like an operator's value, the
+ * previous bundle's text outlived every upgrade that changed it: the new
+ * release's record (and so `hola config` and the Configuration tab) kept it,
+ * and `materializeCompose` wrote it to `runtime/.env`, where a compose that
+ * interpolates the key (`${KEY:-new default}`) would hand it to the container.
+ *
+ * Each value is recorded both as harvested and with `${HOLA_BASE_DOMAIN}`
+ * resolved, the way a draft seeds it (`RealDraftService.resolvePlatformTokens`
+ * resolves it when the draft service knows the base domain).
+ */
+export function autoDetectedSeedValues(composeTexts: Iterable<string>, baseDomain?: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const text of composeTexts) {
+    if (!text.trim()) continue;
+    for (const row of parseComposeDefaultsFromText(text, 'release compose').environment) {
+      const values = out.get(row.key) ?? new Set<string>();
+      values.add(row.value);
+      if (baseDomain && row.value.includes(BASE_DOMAIN_TOKEN)) {
+        values.add(row.value.replaceAll(BASE_DOMAIN_TOKEN, baseDomain));
+      }
+      out.set(row.key, values);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether a stored row is a compose-harvested default nobody changed: it is
+ * `autoDetected` and still holds a value one of the deployment's bundles seeded
+ * for its key (`autoDetectedSeedValues`). Such a row is the bundle's, not the
+ * operator's, so an upgrade must not carry it (hola#781): the new release's own
+ * harvested value applies. A row the operator edited (Configuration tab, PATCH)
+ * holds some other value and is carried as before. Comparing against EVERY
+ * release, not only the running one, also lets the next upgrade repair a record
+ * an earlier upgrade already left stale.
+ */
+export function isUntouchedAutoDetected(row: AppEnvVar, seeded: Map<string, Set<string>>): boolean {
+  return row.autoDetected === true && (seeded.get(row.key)?.has(row.value ?? '') ?? false);
 }

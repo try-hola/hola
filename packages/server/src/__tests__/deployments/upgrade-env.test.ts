@@ -11,7 +11,7 @@
 import { describe, test, expect } from 'bun:test';
 import type { AppEnvVar } from '@hola/shared';
 
-import { mergeUpgradeAppEnv } from '../../services/core/upgrade-env';
+import { autoDetectedSeedValues, isUntouchedAutoDetected, mergeUpgradeAppEnv } from '../../services/core/upgrade-env';
 
 const env = (over: Partial<AppEnvVar> & { key: string }): AppEnvVar => ({
   value: '',
@@ -190,5 +190,41 @@ describe('mergeUpgradeAppEnv — remembered values (#770)', () => {
       { OMNIGRAPH_MCP_DIRECT_ROUTE: 'gateway-only' },
     );
     expect(merged.map((m) => m.key)).toEqual(['TZ']);
+  });
+});
+
+describe('isUntouchedAutoDetected (#781)', () => {
+  const compose = [
+    'services:',
+    '  app:',
+    '    image: example/app:1.0.0',
+    '    environment:',
+    '      TOKENS_JSON: \'{"admin":"${TOKEN}"}\'',
+    "      PUBLIC_URL: 'https://files.${HOLA_BASE_DOMAIN}'",
+    '',
+  ].join('\n');
+  const seeded = autoDetectedSeedValues([compose], 'example.test');
+
+  test("a harvested row still at its bundle value is the bundle's", () => {
+    expect(
+      isUntouchedAutoDetected(env({ key: 'TOKENS_JSON', value: '{"admin":"${TOKEN}"}', autoDetected: true }), seeded),
+    ).toBe(true);
+  });
+
+  test('a harvested row the operator changed is theirs', () => {
+    expect(
+      isUntouchedAutoDetected(env({ key: 'TOKENS_JSON', value: '{"admin":"x"}', autoDetected: true }), seeded),
+    ).toBe(false);
+  });
+
+  test("a manifest-declared row is never the bundle's, even at the same value", () => {
+    expect(isUntouchedAutoDetected(env({ key: 'TOKENS_JSON', value: '{"admin":"${TOKEN}"}' }), seeded)).toBe(false);
+  });
+
+  test('the base domain counts both as harvested and as a draft resolves it', () => {
+    const row = (value: string) => env({ key: 'PUBLIC_URL', value, autoDetected: true });
+    expect(isUntouchedAutoDetected(row('https://files.${HOLA_BASE_DOMAIN}'), seeded)).toBe(true);
+    expect(isUntouchedAutoDetected(row('https://files.example.test'), seeded)).toBe(true);
+    expect(isUntouchedAutoDetected(row('https://files.other.test'), seeded)).toBe(false);
   });
 });
