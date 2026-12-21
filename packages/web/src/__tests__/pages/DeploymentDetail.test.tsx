@@ -110,7 +110,9 @@ function tsOff(over: Partial<GetTailscaleIngressResponse['defaults']> = {}): Get
     status: { state: 'off', message: 'Private ingress is off.', observedAt: '2026-11-20T00:00:00.000Z' },
     guidance: {
       prerequisites: ['A tailnet with HTTPS enabled.'],
-      steps: [{ title: 'Define the Service', detail: 'Define svc:myapp on port 443.', snippet: '{"autoApprovers":{}}' }],
+      steps: [
+        { title: 'Define the Service', detail: 'Define svc:myapp on port 443.', snippet: '{"autoApprovers":{}}' },
+      ],
       exampleGrant: '{}',
       exampleAutoApprover: '{}',
       notes: ['Tailnet policy is additive: the grant adds access, it does not remove any.'],
@@ -118,7 +120,10 @@ function tsOff(over: Partial<GetTailscaleIngressResponse['defaults']> = {}): Get
   };
 }
 
-function tsOn(state: GetTailscaleIngressResponse['status']['state'], extra: Partial<GetTailscaleIngressResponse['status']> = {}): GetTailscaleIngressResponse {
+function tsOn(
+  state: GetTailscaleIngressResponse['status']['state'],
+  extra: Partial<GetTailscaleIngressResponse['status']> = {},
+): GetTailscaleIngressResponse {
   return {
     ...tsOff(),
     setting: tsSetting,
@@ -133,16 +138,18 @@ const deploymentsApi = {
   // Declare the real parameters: `vi.fn(async () => ...)` infers a zero-argument
   // function, which makes `mock.calls[n]` an empty tuple and hides every
   // assertion made about what the component actually sent.
-  update: vi.fn(
-    async (_deploymentId: string, _body: PatchDeploymentRequest): Promise<PatchDeploymentResponse> => ({
-      ok: true as const,
-    })
-  ),
+  update: vi.fn(async (_deploymentId: string, _body: PatchDeploymentRequest): Promise<PatchDeploymentResponse> => ({
+    ok: true as const,
+  })),
   history: vi.fn(async () => ({ items: [], page: 1, limit: 10, total: 0 })),
   action: vi.fn(),
   promote: vi.fn(),
   remove: vi.fn(),
-  rollback: vi.fn(async (_deploymentId: string, _body: RollbackRequest) => ({ jobId: 'j1', targetReleaseId: 'r1', previousReleaseId: 'r2' })),
+  rollback: vi.fn(async (_deploymentId: string, _body: RollbackRequest) => ({
+    jobId: 'j1',
+    targetReleaseId: 'r1',
+    previousReleaseId: 'r2',
+  })),
   updateCheck: vi.fn(),
   // #702: optional Compose profiles. This app declares none, so the card stays empty.
   profiles: {
@@ -154,10 +161,15 @@ const deploymentsApi = {
   tailscaleIngress: {
     get: vi.fn(async (_id: string): Promise<GetTailscaleIngressResponse> => tsOff()),
     set: vi.fn(async (_id: string, _body: SetTailscaleIngressRequest): Promise<SetTailscaleIngressResponse> => ({
-      ok: true as const, jobId: 'job-ts', setting: tsSetting, credentialHeld: true,
+      ok: true as const,
+      jobId: 'job-ts',
+      setting: tsSetting,
+      credentialHeld: true,
     })),
     disable: vi.fn(async (_id: string): Promise<DisableTailscaleIngressResponse> => ({
-      ok: true as const, jobId: 'job-ts-off', removal: { nodeName: 'hola-myapp', signedOut: null, message: 'Device removal pending.' },
+      ok: true as const,
+      jobId: 'job-ts-off',
+      removal: { nodeName: 'hola-myapp', signedOut: null, message: 'Device removal pending.' },
     })),
   },
 };
@@ -165,8 +177,17 @@ const deploymentsApi = {
 // #428: DeploymentDetail's Channel select reads the app's declared channels.
 const catalogApi = {
   appById: vi.fn(async () => ({
-    id: 'myapp', name: 'My App', description: '', icon: '📦', category: 'apps',
-    rating: 0, downloads: 0, tags: [], featured: false, source: 'hola', trust: 'verified' as const,
+    id: 'myapp',
+    name: 'My App',
+    description: '',
+    icon: '📦',
+    category: 'apps',
+    rating: 0,
+    downloads: 0,
+    tags: [],
+    featured: false,
+    source: 'hola',
+    trust: 'verified' as const,
     channels: ['stable', 'rc'],
   })),
 };
@@ -236,7 +257,7 @@ function renderDetail(queryClient: QueryClient = new QueryClient({ defaultOption
           <Route path="/deployments" element={<DeploymentsListSentinel />} />
         </Routes>
       </MemoryRouter>
-    </QueryClientProvider>
+    </QueryClientProvider>,
   );
   return { ...utils, queryClient };
 }
@@ -293,7 +314,7 @@ describe('DeploymentDetail Configuration tab', () => {
     expect(payload.removeEnvKeys).toBeUndefined();
   });
 
-  it('shows the server\'s warning after saving the configuration of a stopped app', async () => {
+  it("shows the server's warning after saving the configuration of a stopped app", async () => {
     deploymentsApi.update.mockResolvedValueOnce({
       ok: true as const,
       warnings: ['The app is stopped; the change takes effect the next time it starts.'],
@@ -305,7 +326,9 @@ describe('DeploymentDetail Configuration tab', () => {
     fireEvent.change(await screen.findByDisplayValue('admin'), { target: { value: 'root' } });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
-    expect(await screen.findByText('The app is stopped; the change takes effect the next time it starts.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('The app is stopped; the change takes effect the next time it starts.'),
+    ).toBeInTheDocument();
   });
 
   it('sends removeEnvKeys for a var deleted from the working copy (merge-by-key, #332)', async () => {
@@ -566,7 +589,12 @@ describe('DeploymentDetail richer update check (#299)', () => {
       breaking: true,
       preUpgradeBackup: 'required',
       upgradeNotesUrl: 'https://notes.example/v2',
-      path: { ok: false, code: 'waypoint-required', suggestedVersion: '1.5.0', message: 'Must pass through 1.5.0 first.' },
+      path: {
+        ok: false,
+        code: 'waypoint-required',
+        suggestedVersion: '1.5.0',
+        message: 'Must pass through 1.5.0 first.',
+      },
     });
     renderDetail();
 
@@ -691,7 +719,7 @@ describe('DeploymentDetail release channels (spec 005)', () => {
             <Route path="/deployments" element={<DeploymentsListSentinel />} />
           </Routes>
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
   }
 
@@ -747,7 +775,10 @@ describe('DeploymentDetail release channels (spec 005)', () => {
 
     it('rc track, rc build: build-pill', async () => {
       deploymentsApi.byId.mockResolvedValue({
-        ...deployment, version: '1.1.0-rc.1', channel: 'rc', versionChannel: 'rc',
+        ...deployment,
+        version: '1.1.0-rc.1',
+        channel: 'rc',
+        versionChannel: 'rc',
       });
       renderOverview();
       await waitFor(() => expect(screen.getByText('Follows: rc')).toBeInTheDocument());
@@ -757,7 +788,10 @@ describe('DeploymentDetail release channels (spec 005)', () => {
 
     it('stable track, rc build (leaving rc): build-pill, no Leave (already stable)', async () => {
       deploymentsApi.byId.mockResolvedValue({
-        ...deployment, version: '1.1.0-rc.1', channel: 'stable', versionChannel: 'rc',
+        ...deployment,
+        version: '1.1.0-rc.1',
+        channel: 'stable',
+        versionChannel: 'rc',
       });
       renderOverview();
       await waitFor(() => expect(screen.getByText('Follows: stable')).toBeInTheDocument());
@@ -783,8 +817,17 @@ describe('DeploymentDetail release channels (spec 005)', () => {
     it('a copy following rc keeps its pill and Leave action with enrolment off', async () => {
       setEnrolled(false);
       catalogApi.appById.mockResolvedValueOnce({
-        id: 'myapp', name: 'My App', description: '', icon: '📦', category: 'apps',
-        rating: 0, downloads: 0, tags: [], featured: false, source: 'hola', trust: 'verified' as const,
+        id: 'myapp',
+        name: 'My App',
+        description: '',
+        icon: '📦',
+        category: 'apps',
+        rating: 0,
+        downloads: 0,
+        tags: [],
+        featured: false,
+        source: 'hola',
+        trust: 'verified' as const,
         channels: ['stable', 'rc', 'beta'],
       });
       deploymentsApi.byId.mockResolvedValue({ ...deployment, channel: 'rc', versionChannel: 'rc' });
@@ -839,9 +882,11 @@ describe('DeploymentDetail release channels (spec 005)', () => {
 
       fireEvent.click(await screen.findByRole('button', { name: 'Join rc' }));
       const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByText(
-        'This copy will receive rc releases as well as stable ones. You can leave the channel at any time.'
-      )).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          'This copy will receive rc releases as well as stable ones. You can leave the channel at any time.',
+        ),
+      ).toBeInTheDocument();
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Join rc' }));
       await waitFor(() => expect(deploymentsApi.update).toHaveBeenCalledWith(deploymentId, { channel: 'rc' }));
@@ -849,16 +894,21 @@ describe('DeploymentDetail release channels (spec 005)', () => {
 
     it('Leave dialog states the running build stays put when it is not eligible on stable', async () => {
       deploymentsApi.byId.mockResolvedValue({
-        ...deployment, version: '1.3.0-rc.1', channel: 'rc', versionChannel: 'rc',
+        ...deployment,
+        version: '1.3.0-rc.1',
+        channel: 'rc',
+        versionChannel: 'rc',
       });
       deploymentsApi.update.mockResolvedValueOnce({ ok: true as const });
       renderOverview();
 
       fireEvent.click(await screen.findByRole('button', { name: 'Leave rc' }));
       const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByText(
-        'This copy will receive only stable releases. Stays on 1.3.0-rc.1 until a stable release at or above it is published.'
-      )).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          'This copy will receive only stable releases. Stays on 1.3.0-rc.1 until a stable release at or above it is published.',
+        ),
+      ).toBeInTheDocument();
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Leave rc' }));
       await waitFor(() => expect(deploymentsApi.update).toHaveBeenCalledWith(deploymentId, { channel: 'stable' }));
@@ -878,9 +928,11 @@ describe('DeploymentDetail release channels (spec 005)', () => {
       renderOverview();
       fireEvent.click(await screen.findByRole('button', { name: 'Leave rc' }));
       const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByText(
-        'This copy will receive only stable releases. Stays on 1.0.0 until a stable release at or above it is published.'
-      )).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          'This copy will receive only stable releases. Stays on 1.0.0 until a stable release at or above it is published.',
+        ),
+      ).toBeInTheDocument();
     });
 
     it('confirming invalidates the detail query (refetches byId)', async () => {
@@ -1048,7 +1100,7 @@ describe('DeploymentDetail backup coverage + grants (spec 004)', () => {
             <Route path="/deployments/:deploymentId" element={<DeploymentDetail />} />
           </Routes>
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
   }
 
@@ -1130,7 +1182,7 @@ describe('DeploymentDetail backup coverage + grants (spec 004)', () => {
             <Route path="/deployments/:deploymentId" element={<DeploymentDetail />} />
           </Routes>
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
 
     expect(await screen.findByText('Grants')).toBeInTheDocument();
@@ -1146,7 +1198,7 @@ describe('DeploymentDetail backup coverage + grants (spec 004)', () => {
             <Route path="/deployments/:deploymentId" element={<DeploymentDetail />} />
           </Routes>
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
 
     await screen.findByText('App'); // details card has rendered
@@ -1169,15 +1221,13 @@ describe('DeploymentDetail backup coverage + grants (spec 004)', () => {
             <Route path="/deployments/:deploymentId" element={<DeploymentDetail />} />
           </Routes>
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
 
     expect(await screen.findByText('Legacy grants')).toBeInTheDocument();
     // The privilege is named in the same words the consent step uses, and the
     // row says the thing the operator could not previously know.
-    expect(
-      screen.getByText(/Read the data of every installed app.*never consented to/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Read the data of every installed app.*never consented to/)).toBeInTheDocument();
     // Never folded into "Grants" — nobody approved this one.
     expect(screen.queryByText('Grants')).not.toBeInTheDocument();
   });
@@ -1190,7 +1240,13 @@ describe('DeploymentDetail Permissions tab (#662)', () => {
       ...deployment,
       contracts: { granted: ['container-logs@1'], declaredNotGranted: ['backup@1'] },
       grantHistory: [
-        { at: '2026-12-03T00:00:00.000Z', action: 'reverted', grant: '*', releaseId: 'rel-2', note: 'upgrade never started' },
+        {
+          at: '2026-12-03T00:00:00.000Z',
+          action: 'reverted',
+          grant: '*',
+          releaseId: 'rel-2',
+          note: 'upgrade never started',
+        },
       ],
     });
     render(
@@ -1200,11 +1256,13 @@ describe('DeploymentDetail Permissions tab (#662)', () => {
             <Route path="/deployments/:deploymentId" element={<DeploymentDetail />} />
           </Routes>
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
 
     const panel = await screen.findByTestId('grants-panel');
-    expect(within(panel).getByRole('button', { name: 'Revoke Read the logs of every container on this host' })).toBeInTheDocument();
+    expect(
+      within(panel).getByRole('button', { name: 'Revoke Read the logs of every container on this host' }),
+    ).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: /^Grant / })).toBeInTheDocument();
     expect(within(panel).getByText('upgrade never started')).toBeInTheDocument();
   });
@@ -1243,8 +1301,11 @@ describe('DeploymentDetail remove confirmation (#446)', () => {
     await waitFor(() => expect(screen.getByText('Deployments List')).toBeInTheDocument());
   });
 
-  it('carries the server\'s removal warnings (the tailnet device to delete) to the list page', async () => {
-    deploymentsApi.remove.mockResolvedValue({ ok: true, warnings: ["Delete the device 'hola-my-app' in the Tailscale admin console."] });
+  it("carries the server's removal warnings (the tailnet device to delete) to the list page", async () => {
+    deploymentsApi.remove.mockResolvedValue({
+      ok: true,
+      warnings: ["Delete the device 'hola-my-app' in the Tailscale admin console."],
+    });
     renderDetail();
 
     fireEvent.click(await screen.findByRole('button', { name: /^remove$/i }));
@@ -1429,7 +1490,6 @@ describe('DeploymentDetail rollback dialog (#584)', () => {
   });
 });
 
-
 describe('private Tailscale ingress (spec 010)', () => {
   const SECRET = 'tskey-auth-kABC123-VERYSECRETVALUE';
 
@@ -1442,7 +1502,7 @@ describe('private Tailscale ingress (spec 010)', () => {
             <Route path="/deployments/:deploymentId" element={<DeploymentDetail />} />
           </Routes>
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
   }
 
@@ -1479,7 +1539,8 @@ describe('private Tailscale ingress (spec 010)', () => {
     cleanup();
 
     deploymentsApi.tailscaleIngress.get.mockImplementation(async () =>
-      tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443 }));
+      tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443 }),
+    );
     renderOverview();
     c = await card();
     expect(await c.findByTestId('tailscale-experimental')).toBeInTheDocument();
@@ -1487,7 +1548,8 @@ describe('private Tailscale ingress (spec 010)', () => {
 
   it('connected shows the address and the Edit/Disable/credential controls', async () => {
     deploymentsApi.tailscaleIngress.get.mockImplementation(async () =>
-      tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443, addresses: ['100.64.0.1'] }));
+      tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443, addresses: ['100.64.0.1'] }),
+    );
     renderOverview();
     const c = await card();
     expect(await c.findByText('https://myapp.example.ts.net')).toBeInTheDocument();
@@ -1499,7 +1561,8 @@ describe('private Tailscale ingress (spec 010)', () => {
 
   it('waiting for approval shows the action text', async () => {
     deploymentsApi.tailscaleIngress.get.mockImplementation(async () =>
-      tsOn('waiting-for-approval', { action: 'Approve this host for svc:myapp in the admin console.' }));
+      tsOn('waiting-for-approval', { action: 'Approve this host for svc:myapp in the admin console.' }),
+    );
     renderOverview();
     const c = await card();
     expect(await c.findByText('Approve this host for svc:myapp in the admin console.')).toBeInTheDocument();
@@ -1560,7 +1623,11 @@ describe('private Tailscale ingress (spec 010)', () => {
     deploymentsApi.tailscaleIngress.get.mockImplementation(async () => ({
       ...tsOff(),
       setting: { ...tsSetting, enabled: false, removalPending: true },
-      status: { state: 'off', message: "Disabling: the device 'hola-myapp' will be signed out when the app restarts.", observedAt: 'x' },
+      status: {
+        state: 'off',
+        message: "Disabling: the device 'hola-myapp' will be signed out when the app restarts.",
+        observedAt: 'x',
+      },
     }));
     renderOverview();
     const c = await card();
@@ -1592,7 +1659,9 @@ describe('private Tailscale ingress (spec 010)', () => {
     cleanup();
 
     // Required: checkbox, and submitting without it is refused client-side.
-    deploymentsApi.tailscaleIngress.get.mockImplementation(async () => tsOff({ requiresForwardAuthAcknowledgement: true }));
+    deploymentsApi.tailscaleIngress.get.mockImplementation(async () =>
+      tsOff({ requiresForwardAuthAcknowledgement: true }),
+    );
     renderOverview();
     c = await card();
     fireEvent.click(await c.findByRole('button', { name: 'Enable' }));
@@ -1618,11 +1687,18 @@ describe('private Tailscale ingress (spec 010)', () => {
     fireEvent.change(dialog.getByLabelText('Tailscale credential'), { target: { value: SECRET } });
     fireEvent.click(dialog.getByRole('button', { name: 'Save credential' }));
     await waitFor(() => expect(deploymentsApi.tailscaleIngress.set).toHaveBeenCalledTimes(1));
-    expect(lastSetBody()).toMatchObject({ serviceName: 'svc:myapp', tag: 'tag:hola-ingress', backend: { service: 'web', port: 8080 }, authKey: SECRET });
+    expect(lastSetBody()).toMatchObject({
+      serviceName: 'svc:myapp',
+      tag: 'tag:hola-ingress',
+      backend: { service: 'web', port: 8080 },
+      authKey: SECRET,
+    });
   });
 
   it('shows a server refusal inline and keeps the dialog open', async () => {
-    deploymentsApi.tailscaleIngress.set.mockRejectedValueOnce(new Error('That service name is already used by another app.'));
+    deploymentsApi.tailscaleIngress.set.mockRejectedValueOnce(
+      new Error('That service name is already used by another app.'),
+    );
     renderOverview();
     const c = await card();
     fireEvent.click(await c.findByRole('button', { name: 'Enable' }));
@@ -1634,7 +1710,9 @@ describe('private Tailscale ingress (spec 010)', () => {
   });
 
   it('disable confirm names the device to delete, then disables', async () => {
-    deploymentsApi.tailscaleIngress.get.mockImplementation(async () => tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443 }));
+    deploymentsApi.tailscaleIngress.get.mockImplementation(async () =>
+      tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443 }),
+    );
     renderOverview();
     const c = await card();
     fireEvent.click(await c.findByRole('button', { name: 'Disable' }));
@@ -1659,7 +1737,10 @@ describe('private Tailscale ingress (spec 010)', () => {
     spy.mockRestore();
   });
   describe('Tailscale-only exposure (#596)', () => {
-    const connectedOn = (setting: Partial<TailscaleIngressSetting> = {}, over: Partial<GetTailscaleIngressResponse['defaults']> = {}) => {
+    const connectedOn = (
+      setting: Partial<TailscaleIngressSetting> = {},
+      over: Partial<GetTailscaleIngressResponse['defaults']> = {},
+    ) => {
       deploymentsApi.tailscaleIngress.get.mockImplementation(async () => ({
         ...tsOn('connected', { dnsName: 'myapp.example.ts.net', port: 443 }),
         setting: { ...tsSetting, ...setting },
@@ -1675,15 +1756,25 @@ describe('private Tailscale ingress (spec 010)', () => {
     it('the card states the exposure plainly in both modes', async () => {
       connectedOn();
       renderOverview();
-      expect(await (await card()).findByTestId('tailscale-exposure')).toHaveTextContent('Reachable: public hostname and Tailscale');
+      expect(await (await card()).findByTestId('tailscale-exposure')).toHaveTextContent(
+        'Reachable: public hostname and Tailscale',
+      );
       cleanup();
       connectedOn({ exposure: 'tailscale-only' });
       renderOverview();
-      expect(await (await card()).findByTestId('tailscale-exposure')).toHaveTextContent('Reachable: Tailscale only — no public hostname');
+      expect(await (await card()).findByTestId('tailscale-exposure')).toHaveTextContent(
+        'Reachable: Tailscale only — no public hostname',
+      );
     });
 
     it('the choice is disabled with the reason when the app signs in through its hostname', async () => {
-      connectedOn({}, { tailscaleOnlySupported: false, tailscaleOnlyUnsupportedReason: 'This app signs in with native-oidc, which is tied to its public hostname.' });
+      connectedOn(
+        {},
+        {
+          tailscaleOnlySupported: false,
+          tailscaleOnlyUnsupportedReason: 'This app signs in with native-oidc, which is tied to its public hostname.',
+        },
+      );
       renderOverview();
       const dialog = await openEdit();
       expect(dialog.getByLabelText(/Tailscale only/)).toBeDisabled();
@@ -1745,7 +1836,11 @@ describe('private Tailscale ingress (spec 010)', () => {
       fireEvent.change(dialog.getByLabelText('Tailscale credential'), { target: { value: SECRET } });
       fireEvent.click(dialog.getByRole('button', { name: 'Save credential' }));
       await waitFor(() => expect(deploymentsApi.tailscaleIngress.set).toHaveBeenCalledTimes(1));
-      expect(lastSetBody()).toMatchObject({ exposure: 'tailscale-only', acknowledgeTailscaleOnly: true, authKey: SECRET });
+      expect(lastSetBody()).toMatchObject({
+        exposure: 'tailscale-only',
+        acknowledgeTailscaleOnly: true,
+        authKey: SECRET,
+      });
     });
 
     describe('the page address / Open link', () => {
@@ -1766,7 +1861,10 @@ describe('private Tailscale ingress (spec 010)', () => {
 
       it('is hidden when tailscale-only and not connected', async () => {
         withUrl('https://myapp.example.ts.net', 'tailscale-only');
-        deploymentsApi.tailscaleIngress.get.mockImplementation(async () => ({ ...tsOn('disconnected'), setting: { ...tsSetting, exposure: 'tailscale-only' as const } }));
+        deploymentsApi.tailscaleIngress.get.mockImplementation(async () => ({
+          ...tsOn('disconnected'),
+          setting: { ...tsSetting, exposure: 'tailscale-only' as const },
+        }));
         renderOverview();
         await card();
         await waitFor(() => expect(screen.getByTestId('tailscale-state')).toHaveTextContent('Disconnected'));
@@ -1780,5 +1878,65 @@ describe('private Tailscale ingress (spec 010)', () => {
         expect((await screen.findAllByText('https://myapp.local.hola')).length).toBeGreaterThan(0);
       });
     });
+  });
+});
+
+// #774: while a lifecycle job waits for SSO (Authentik), the detail carries
+// `waitingOn`. The page explains it under the header as a pause, with the
+// server's message and how long it has been waiting, and drops it on refresh.
+describe('DeploymentDetail waiting on SSO (#774)', () => {
+  const MESSAGE = 'The restart stays queued and retries every 60 s until SSO (Authentik) answers.';
+  const waitingDeployment = (): GetDeploymentResponse => ({
+    ...deployment,
+    status: 'installing',
+    waitingOn: { dependency: 'sso', since: new Date(Date.now() - 5 * 60_000).toISOString(), message: MESSAGE },
+  });
+
+  afterEach(() => {
+    deploymentsApi.byId.mockImplementation(async () => deployment);
+  });
+
+  it('shows the notice with the message and since when, without an error state', async () => {
+    deploymentsApi.byId.mockImplementation(async () => waitingDeployment());
+    renderDetail();
+
+    const notice = await screen.findByRole('status', { name: 'Waiting for SSO' });
+    expect(notice).toHaveTextContent('Waiting for SSO');
+    expect(notice).toHaveTextContent('since 5 minutes ago');
+    expect(notice).toHaveTextContent(MESSAGE);
+    expect(notice).toHaveTextContent(/pause, not a failure/);
+    // The status still reads as in progress, not as an error.
+    expect(screen.getByText('Installing')).toBeInTheDocument();
+    expect(screen.queryByText('Error')).not.toBeInTheDocument();
+  });
+
+  it('shows no notice when waitingOn is absent', async () => {
+    renderDetail();
+    await waitFor(() => expect(screen.getByText('Running')).toBeInTheDocument());
+    expect(screen.queryByRole('status', { name: 'Waiting for SSO' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for SSO/)).not.toBeInTheDocument();
+  });
+
+  it('appears and disappears as deployment_update refreshes the detail', async () => {
+    const { queryClient } = renderDetail();
+    await waitFor(() => expect(screen.getByText('Running')).toBeInTheDocument());
+    expect(screen.queryByRole('status', { name: 'Waiting for SSO' })).not.toBeInTheDocument();
+
+    const update = () =>
+      act(() => {
+        handleGlobalEvent(queryClient, {
+          type: 'deployment_update',
+          data: { deploymentId, status: 'running', lastUpdated: new Date(Date.now() + 1000).toISOString() },
+        });
+      });
+
+    // The notice follows `waitingOn`, not the status beside it.
+    deploymentsApi.byId.mockImplementation(async () => ({ ...waitingDeployment(), status: 'running' }));
+    update();
+    expect(await screen.findByRole('status', { name: 'Waiting for SSO' })).toHaveTextContent(MESSAGE);
+
+    deploymentsApi.byId.mockImplementation(async () => deployment);
+    update();
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Waiting for SSO' })).not.toBeInTheDocument());
   });
 });

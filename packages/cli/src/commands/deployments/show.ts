@@ -3,6 +3,7 @@ import type { GetDeploymentResponse, NetworkIsolationMode } from '@hola/shared';
 
 import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { signatureLines } from '../../lib/signature-text';
+import { waitingOnDetail } from '../../lib/waiting-on-text';
 import { connectionHint } from '../../lib/saved-credentials';
 
 export interface ShowOptions {
@@ -15,7 +16,8 @@ export interface ShowOptions {
  */
 export function isolationText(mode: NetworkIsolationMode | undefined): string | undefined {
   if (mode === 'enforce') return 'enforced (this app runs on its own network)';
-  if (mode === 'legacy') return 'OFF (host-wide legacy mode: every app shares the hola network; HOLA_APP_NETWORK_ISOLATION=legacy)';
+  if (mode === 'legacy')
+    return 'OFF (host-wide legacy mode: every app shares the hola network; HOLA_APP_NETWORK_ISOLATION=legacy)';
   return undefined;
 }
 
@@ -42,6 +44,8 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
       ['URL', d.url],
     ];
     for (const [k, v] of rows) if (v) console.log(`${`${k}:`.padEnd(13)}${v}`);
+    // #774: why the status has not moved, when queued work waits on SSO.
+    if (d.waitingOn) console.log(`${'Waiting:'.padEnd(13)}${waitingOnDetail(d.waitingOn)}`);
     const isolation = isolationText(d.networkIsolation?.mode);
     if (isolation) console.log(`${'Isolation:'.padEnd(13)}${isolation}`);
     for (const line of signatureLines(d.signature)) console.log(line);

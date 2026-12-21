@@ -18,7 +18,7 @@ const mockDeployments: DeploymentListItem[] = [
     resources: { cpu: '12%', memory: '256MB' },
     ports: ['8080:80', '8443:443'],
     lastUpdated: '2 days ago',
-    url: 'https://nextcloud.local'
+    url: 'https://nextcloud.local',
   },
   {
     id: 'grafana-monitoring',
@@ -31,8 +31,8 @@ const mockDeployments: DeploymentListItem[] = [
     resources: { cpu: '0%', memory: '0MB' },
     ports: ['3000:3000'],
     lastUpdated: '1 hour ago',
-    url: 'https://grafana.local'
-  }
+    url: 'https://grafana.local',
+  },
 ];
 
 // Test the SDK adapter deployments functionality directly
@@ -48,7 +48,7 @@ describe('Deployments - SDK Adapter', () => {
       items: mockDeployments,
       page: 1,
       limit: 10,
-      total: 2
+      total: 2,
     };
 
     mockFetch.mockResolvedValueOnce(createMockResponse(mockResponse));
@@ -66,19 +66,19 @@ describe('Deployments - SDK Adapter', () => {
 
   it('handles API error gracefully', async () => {
     const errorResponse = createMockResponse(
-      { 
-        error: { 
-          code: 'PERMISSION_DENIED', 
-          message: 'Permission denied' 
-        } 
+      {
+        error: {
+          code: 'PERMISSION_DENIED',
+          message: 'Permission denied',
+        },
       },
-      { status: 403, ok: false }
+      { status: 403, ok: false },
     );
 
     mockFetch.mockResolvedValueOnce(errorResponse);
 
     const params: GetDeploymentsRequest = { page: 1, limit: 10 };
-    
+
     await expect(sdkAdapter.deployments.list(params)).rejects.toThrow('Permission denied');
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
@@ -88,7 +88,7 @@ describe('Deployments - SDK Adapter', () => {
       items: [mockDeployments[0]], // Only running deployment
       page: 1,
       limit: 10,
-      total: 1
+      total: 1,
     };
 
     mockFetch.mockResolvedValueOnce(createMockResponse(filteredMockResponse));
@@ -100,7 +100,7 @@ describe('Deployments - SDK Adapter', () => {
     expect(result.items[0].status).toBe('running');
     expect(mockFetch).toHaveBeenCalledWith(
       expect.stringContaining('/api/deployments?page=1&limit=10&status=running'),
-      expect.any(Object)
+      expect.any(Object),
     );
   });
 
@@ -109,7 +109,7 @@ describe('Deployments - SDK Adapter', () => {
       items: [],
       page: 1,
       limit: 10,
-      total: 0
+      total: 0,
     };
 
     mockFetch.mockResolvedValueOnce(createMockResponse(emptyResponse));
@@ -127,23 +127,23 @@ describe('Deployments - SDK Adapter', () => {
       items: mockDeployments,
       page: 2,
       limit: 5,
-      total: 2
+      total: 2,
     };
 
     mockFetch.mockResolvedValueOnce(createMockResponse(mockResponse));
 
-    const params: GetDeploymentsRequest = { 
-      page: 2, 
-      limit: 5, 
+    const params: GetDeploymentsRequest = {
+      page: 2,
+      limit: 5,
       q: 'nextcloud',
-      status: 'running'
+      status: 'running',
     };
-    
+
     await sdkAdapter.deployments.list(params);
 
     expect(mockFetch).toHaveBeenCalledWith(
       expect.stringContaining('/api/deployments?page=2&limit=5&q=nextcloud&status=running'),
-      expect.any(Object)
+      expect.any(Object),
     );
   });
 });
@@ -189,7 +189,7 @@ describe('Deployments - channel pill (#428)', () => {
         <MemoryRouter>
           <Deployments />
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
   }
 
@@ -220,13 +220,15 @@ describe('Deployments - channel pill (#428)', () => {
   });
 
   it('the update pill names a non-stable target channel (#428, US3)', async () => {
-    await renderList([{
-      ...mockDeployments[0],
-      channel: 'rc',
-      updateAvailable: true,
-      latestVersion: '1.3.0-rc.2',
-      latestVersionChannel: 'rc',
-    }]);
+    await renderList([
+      {
+        ...mockDeployments[0],
+        channel: 'rc',
+        updateAvailable: true,
+        latestVersion: '1.3.0-rc.2',
+        latestVersionChannel: 'rc',
+      },
+    ]);
     expect(await screen.findByText(/1\.3\.0-rc\.2 \(rc\)/)).toBeInTheDocument();
     cleanup();
   });
@@ -294,7 +296,7 @@ describe('Deployments - channel pill (#428)', () => {
         <MemoryRouter>
           <Deployments />
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
     await screen.findByText('App 0');
     expect(listApi).toHaveBeenCalledTimes(1);
@@ -333,7 +335,7 @@ describe('Deployments - remove confirmation (#446)', () => {
         <MemoryRouter>
           <Deployments />
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
   }
 
@@ -353,7 +355,7 @@ describe('Deployments - remove confirmation (#446)', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Remove Nextcloud?')).toBeInTheDocument();
     expect(
-      within(dialog).getByText(/This permanently removes the deployment: it stops and deletes the containers/)
+      within(dialog).getByText(/This permanently removes the deployment: it stops and deletes the containers/),
     ).toBeInTheDocument();
 
     // The destructive confirm carries ConfirmDialog's `danger` styling.
@@ -400,6 +402,79 @@ describe('Deployments - remove confirmation (#446)', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(removeApi).not.toHaveBeenCalled();
+    cleanup();
+  });
+});
+
+// #774: queued work waiting on SSO (Authentik) carries `waitingOn` on the list
+// item. The row shows it beside the status pill as a pause, not an error, and
+// drops it when a refresh returns the record without it.
+describe('Deployments - waiting on SSO (#774)', () => {
+  const MESSAGE = 'The restart is waiting for SSO (Authentik) to answer (connection refused).';
+  const waiting = (): DeploymentListItem => ({
+    ...mockDeployments[0],
+    status: 'installing',
+    waitingOn: { dependency: 'sso', since: new Date(Date.now() - 3 * 60_000).toISOString(), message: MESSAGE },
+  });
+
+  async function renderList(
+    items: DeploymentListItem[],
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  ) {
+    listApi.mockResolvedValueOnce({ items, page: 1, limit: 100, total: items.length });
+    const { Deployments } = await import('../../pages/Deployments');
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <Deployments />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return queryClient;
+  }
+
+  beforeEach(() => {
+    listApi.mockReset();
+    prereleaseEnrolled.mockReturnValue(false);
+  });
+
+  it('shows "Waiting for SSO" with the server message and how long, beside the status', async () => {
+    await renderList([waiting()]);
+    const badge = await screen.findByTestId('waiting-on-badge');
+    expect(badge).toHaveTextContent('Waiting for SSO');
+    // The accessible sentence carries the relative start and the server's message…
+    expect(badge).toHaveTextContent(`since 3 minutes ago: ${MESSAGE}`);
+    // …and the tooltip the message too.
+    expect(badge.getAttribute('title')).toContain(MESSAGE);
+    // The status pill still says what the deployment is doing; nothing reads as an error.
+    const statusCell = badge.parentElement!;
+    expect(within(statusCell).getByText('Installing')).toBeInTheDocument();
+    expect(within(statusCell).queryByText('Error')).not.toBeInTheDocument();
+    cleanup();
+  });
+
+  it('shows nothing when waitingOn is absent', async () => {
+    await renderList([mockDeployments[0]]);
+    await screen.findByText(mockDeployments[0].name);
+    expect(screen.queryByTestId('waiting-on-badge')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for SSO/)).not.toBeInTheDocument();
+    cleanup();
+  });
+
+  it('drops the indicator when a deployment_update refresh returns the record without it', async () => {
+    const qc = await renderList([waiting()]);
+    await screen.findByTestId('waiting-on-badge');
+
+    listApi.mockResolvedValue({ items: [{ ...mockDeployments[0] }], page: 1, limit: 100, total: 1 });
+    const { handleGlobalEvent } = await import('../../state/useGlobalQueryEvents');
+    handleGlobalEvent(qc, {
+      type: 'deployment_update',
+      data: { deploymentId: mockDeployments[0].id, status: 'running', lastUpdated: new Date().toISOString() },
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('waiting-on-badge')).not.toBeInTheDocument());
+    const row = screen.getByText(mockDeployments[0].name).closest('[class*="cursor-pointer"]') as HTMLElement;
+    expect(within(row).getByText('Running')).toBeInTheDocument();
     cleanup();
   });
 });

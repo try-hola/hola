@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../utils/api-hybrid'; // Use hybrid API
 import { queryKeys } from '../state/queryKeys';
+import { FALLBACK_POLL_MS, needsFallbackPoll } from './useDeploymentsApi';
 import type {
   AppMcpEndpoint,
   GetCatalogAppVersionDetailResponse,
@@ -11,7 +12,7 @@ import type {
   PatchDeploymentRequest,
   PostDeploymentActionRequest,
   PromoteDeploymentRequest,
-  RollbackRequest
+  RollbackRequest,
 } from '@hola/shared';
 
 /**
@@ -26,12 +27,11 @@ export function useDeploymentDetailApi(deploymentId: string | undefined) {
     queryFn: () => api.deployments.byId(deploymentId!) as Promise<GetDeploymentResponse>,
     enabled: !!deploymentId,
     // Fallback poll (T028): while a deployment is mid-transition
-    // (installing/updating), poll so the status converges to its terminal state
-    // even if the SSE stream isn't driving convergence.
-    refetchInterval: (q) => {
-      const status = (q.state.data as GetDeploymentResponse | undefined)?.status;
-      return status === 'installing' || status === 'updating' ? 4000 : false;
-    },
+    // (installing/updating) or its queued work waits on SSO (#774), poll so the
+    // status and the "Waiting for SSO" notice converge even if the SSE stream
+    // isn't driving convergence.
+    refetchInterval: (q) =>
+      needsFallbackPoll(q.state.data as GetDeploymentResponse | undefined) ? FALLBACK_POLL_MS : false,
   });
 
   // Update configuration
@@ -78,8 +78,7 @@ export function useDeploymentDetailApi(deploymentId: string | undefined) {
       qc.invalidateQueries({ queryKey: queryKeys.summary });
     },
   });
-  const upgradeDeployment = (body?: PromoteDeploymentRequest) =>
-    upgradeDeploymentMutation.mutateAsync(body);
+  const upgradeDeployment = (body?: PromoteDeploymentRequest) => upgradeDeploymentMutation.mutateAsync(body);
 
   // Roll back to a previous release (#584) via POST /api/deployments/:id/rollback.
   // `restoreData` also restores the pre-upgrade data snapshot; `imageOnly`
@@ -181,7 +180,10 @@ export function useDeploymentConfigApi(deploymentId: string | undefined) {
     // always bypasses staleTime and goes to the network, so the boolean is a
     // no-op that satisfies the old "force" semantics. The refetch promise is
     // returned so `await refetchConfig(true)` waits for the fresh config.
-    refetch: (force?: boolean) => { void force; return query.refetch(); },
+    refetch: (force?: boolean) => {
+      void force;
+      return query.refetch();
+    },
   };
 }
 

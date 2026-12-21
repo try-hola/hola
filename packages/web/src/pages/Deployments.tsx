@@ -11,13 +11,13 @@ import {
   ChevronRight,
   AlertTriangle,
   ArrowUp,
-  Check
+  Check,
 } from 'lucide-react';
 import type {
   DeploymentStatus,
   PostDeploymentActionRequest,
   PostDeploymentActionResponse,
-  GetDeploymentsRequest
+  GetDeploymentsRequest,
 } from '@hola/shared';
 import { STABLE_CHANNEL } from '@hola/shared';
 import { api } from '../utils/api';
@@ -25,6 +25,7 @@ import { useDeploymentsApi } from '../hooks/useDeploymentsApi';
 import { usePrereleaseEnrolment } from '../hooks/usePrereleaseEnrolment';
 import { AppIcon } from '../components/ui/AppIcon';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { WaitingOnBadge } from '../components/ui/WaitingOn';
 import { TransientNotice } from '../components/ui/TransientNotice';
 import { ChannelPill, pillFor } from '../components/ui/ChannelPill';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -32,7 +33,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 // Copy for the destructive remove confirmation (mirrored on the deployment
 // detail page, which offers the same action).
 const REMOVE_DIALOG_BODY =
-  "This permanently removes the deployment: it stops and deletes the containers, " +
+  'This permanently removes the deployment: it stops and deletes the containers, ' +
   "deprovisions SSO, releases the route, and deletes its data. This can't be undone.";
 
 const STATUS_FILTERS: { value: DeploymentStatus | 'all'; label: string }[] = [
@@ -41,11 +42,10 @@ const STATUS_FILTERS: { value: DeploymentStatus | 'all'; label: string }[] = [
   { value: 'installing', label: 'Installing' },
   { value: 'stopped', label: 'Stopped' },
   { value: 'updating', label: 'Updating' },
-  { value: 'error', label: 'Error' }
+  { value: 'error', label: 'Error' },
 ];
 
-const GRID_COLS =
-  'grid grid-cols-[1.8fr_1fr_1.4fr_1.1fr_130px] gap-[14px] px-[18px]';
+const GRID_COLS = 'grid grid-cols-[1.8fr_1fr_1.4fr_1.1fr_130px] gap-[14px] px-[18px]';
 
 export const Deployments: React.FC = () => {
   const navigate = useNavigate();
@@ -56,14 +56,10 @@ export const Deployments: React.FC = () => {
   // deployment being viewed is deleted elsewhere. Captured into local state
   // once, then the router state is cleared so a refresh or later re-navigation
   // to this route doesn't re-show a stale notice.
-  const [notice, setNotice] = useState<string | null>(
-    (location.state as { notice?: string } | null)?.notice ?? null
-  );
+  const [notice, setNotice] = useState<string | null>((location.state as { notice?: string } | null)?.notice ?? null);
   // A notice carrying an action the operator must take (e.g. the tailnet device
   // record left after an uninstall) is not auto-dismissed on a short timer.
-  const [noticeSticky] = useState<boolean>(
-    (location.state as { sticky?: boolean } | null)?.sticky === true
-  );
+  const [noticeSticky] = useState<boolean>((location.state as { sticky?: boolean } | null)?.sticky === true);
 
   useEffect(() => {
     if ((location.state as { notice?: string } | null)?.notice) {
@@ -87,20 +83,18 @@ export const Deployments: React.FC = () => {
   const [limit] = useState(12); // Number of deployments per page
 
   // Load deployments from API with search and filters using working StrictMode-compatible hook
-  const params: GetDeploymentsRequest = React.useMemo(() => ({
-    page,
-    limit,
-    q: searchTerm || undefined,
-    status: statusFilter === 'all' ? undefined : statusFilter,
-    prerelease: prerelease || undefined
-  }), [page, limit, searchTerm, statusFilter, prerelease]);
+  const params: GetDeploymentsRequest = React.useMemo(
+    () => ({
+      page,
+      limit,
+      q: searchTerm || undefined,
+      status: statusFilter === 'all' ? undefined : statusFilter,
+      prerelease: prerelease || undefined,
+    }),
+    [page, limit, searchTerm, statusFilter, prerelease],
+  );
 
-  const {
-    data: deploymentsResponse,
-    loading,
-    error,
-    refetch
-  } = useDeploymentsApi(params);
+  const { data: deploymentsResponse, loading, error, refetch } = useDeploymentsApi(params);
 
   const deployments = deploymentsResponse?.items || [];
   const totalDeployments = deploymentsResponse?.total || 0;
@@ -116,23 +110,26 @@ export const Deployments: React.FC = () => {
   const prereleaseEnrolled = usePrereleaseEnrolment();
   const showPrereleaseChip = prerelease || prereleaseEnrolled || deployments.some((d) => pillFor(d) !== null);
 
-  const handleAction = useCallback(async (deploymentId: string, action: 'start' | 'stop' | 'restart') => {
-    try {
-      const request: PostDeploymentActionRequest = { action };
-      const result = await api.deployments.action(deploymentId, request) as PostDeploymentActionResponse;
+  const handleAction = useCallback(
+    async (deploymentId: string, action: 'start' | 'stop' | 'restart') => {
+      try {
+        const request: PostDeploymentActionRequest = { action };
+        const result = (await api.deployments.action(deploymentId, request)) as PostDeploymentActionResponse;
 
-      // If a job was created, track it
-      if (result.jobId) {
-        console.log(`Job ${result.jobId} started for ${action} on ${deploymentId}`);
+        // If a job was created, track it
+        if (result.jobId) {
+          console.log(`Job ${result.jobId} started for ${action} on ${deploymentId}`);
+        }
+
+        // Refresh deployments list
+        await refetch();
+      } catch (error) {
+        console.error(`Error performing ${action}:`, error);
+        // In a real app, you'd show a toast notification here
       }
-
-      // Refresh deployments list
-      await refetch();
-    } catch (error) {
-      console.error(`Error performing ${action}:`, error);
-      // In a real app, you'd show a toast notification here
-    }
-  }, [refetch]);
+    },
+    [refetch],
+  );
 
   // Removal is destructive (full teardown + record deletion), so it's gated
   // behind a confirmation dialog rather than firing on the first click.
@@ -196,7 +193,13 @@ export const Deployments: React.FC = () => {
 
   return (
     <div className="animate-fadein">
-      {notice && <TransientNotice message={notice} duration={noticeSticky ? 10 * 60 * 1000 : undefined} onDismiss={() => setNotice(null)} />}
+      {notice && (
+        <TransientNotice
+          message={notice}
+          duration={noticeSticky ? 10 * 60 * 1000 : undefined}
+          onDismiss={() => setNotice(null)}
+        />
+      )}
 
       {/* Removal confirmation dialog */}
       <ConfirmDialog
@@ -218,8 +221,11 @@ export const Deployments: React.FC = () => {
         <div>
           <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Deployments</h1>
           <p className="mt-1.5 text-text-muted text-sm">
-            Status, logs, and lifecycle controls for all {totalDeployments} installed apps. To just
-            open an app, head to <Link to="/apps" className="text-primary hover:underline">Your apps</Link>.
+            Status, logs, and lifecycle controls for all {totalDeployments} installed apps. To just open an app, head to{' '}
+            <Link to="/apps" className="text-primary hover:underline">
+              Your apps
+            </Link>
+            .
           </p>
         </div>
         <div className="flex-1" />
@@ -242,7 +248,9 @@ export const Deployments: React.FC = () => {
             {checkState === 'checking'
               ? 'Checking…'
               : checkState === 'done'
-                ? (deployments.some(d => d.updateAvailable) ? 'Updates available' : 'Up to date')
+                ? deployments.some((d) => d.updateAvailable)
+                  ? 'Updates available'
+                  : 'Up to date'
                 : checkState === 'error'
                   ? 'Check failed'
                   : 'Check for updates'}
@@ -286,9 +294,7 @@ export const Deployments: React.FC = () => {
                   setPage(1); // Reset to first page when filtering
                 }}
                 className={`h-[30px] px-[13px] flex items-center rounded-[7px] text-[13px] font-medium cursor-pointer ${
-                  active
-                    ? 'bg-primary-weak text-primary'
-                    : 'text-text-muted hover:text-text-strong'
+                  active ? 'bg-primary-weak text-primary' : 'text-text-muted hover:text-text-strong'
                 }`}
               >
                 {f.label}
@@ -346,9 +352,7 @@ export const Deployments: React.FC = () => {
       )}
 
       {/* Loading state */}
-      {loading && deployments.length === 0 && (
-        <div className="text-text-muted text-sm">Loading deployments…</div>
-      )}
+      {loading && deployments.length === 0 && <div className="text-text-muted text-sm">Loading deployments…</div>}
 
       {/* Deployments table */}
       {!loading && (
@@ -371,76 +375,78 @@ export const Deployments: React.FC = () => {
             const displayName = deployment.name || deployment.app;
             const displayIcon = deployment.icon;
             return (
-            <div
-              key={deployment.id}
-              onClick={() => navigate(`/deployments/${deployment.id}`)}
-              className={`${GRID_COLS} py-[13px] border-b border-border-soft items-center cursor-pointer hover:bg-surface-2`}
-            >
-              <div className="flex items-center gap-[11px] min-w-0">
-                <AppIcon name={displayName} emoji={displayIcon} size={34} />
-                <span className="font-semibold text-sm truncate">{displayName}</span>
-              </div>
-              <div>
-                <StatusBadge status={deployment.status} />
-              </div>
-              <div className="font-mono text-[12.5px] text-text-muted flex items-center gap-1.5 min-w-0">
-                {/* #428 / spec 005: channel pill — running build wins over the
+              <div
+                key={deployment.id}
+                onClick={() => navigate(`/deployments/${deployment.id}`)}
+                className={`${GRID_COLS} py-[13px] border-b border-border-soft items-center cursor-pointer hover:bg-surface-2`}
+              >
+                <div className="flex items-center gap-[11px] min-w-0">
+                  <AppIcon name={displayName} emoji={displayIcon} size={34} />
+                  <span className="font-semibold text-sm truncate">{displayName}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <StatusBadge status={deployment.status} />
+                  {/* #774: queued work waiting on SSO — a pause beside the status, not an error. */}
+                  {deployment.waitingOn && <WaitingOnBadge waitingOn={deployment.waitingOn} />}
+                </div>
+                <div className="font-mono text-[12.5px] text-text-muted flex items-center gap-1.5 min-w-0">
+                  {/* #428 / spec 005: channel pill — running build wins over the
                     followed channel when known (pillFor, data-model.md). */}
-                {(() => {
-                  const pill = pillFor(deployment);
-                  return pill && <ChannelPill channel={pill.channel} kind={pill.kind} />;
-                })()}
-                <span className="whitespace-nowrap">{deployment.version || '—'}</span>
-                {deployment.updateAvailable && deployment.latestVersion && (
-                  <span
-                    title={`Update available: ${deployment.latestVersion}${deployment.latestVersionChannel && deployment.latestVersionChannel !== STABLE_CHANNEL ? ` (${deployment.latestVersionChannel})` : ''}`}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-primary-weak text-primary text-[10.5px] font-semibold whitespace-nowrap flex-none"
+                  {(() => {
+                    const pill = pillFor(deployment);
+                    return pill && <ChannelPill channel={pill.channel} kind={pill.kind} />;
+                  })()}
+                  <span className="whitespace-nowrap">{deployment.version || '—'}</span>
+                  {deployment.updateAvailable && deployment.latestVersion && (
+                    <span
+                      title={`Update available: ${deployment.latestVersion}${deployment.latestVersionChannel && deployment.latestVersionChannel !== STABLE_CHANNEL ? ` (${deployment.latestVersionChannel})` : ''}`}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-primary-weak text-primary text-[10.5px] font-semibold whitespace-nowrap flex-none"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                      {deployment.latestVersion}
+                      {deployment.latestVersionChannel && deployment.latestVersionChannel !== STABLE_CHANNEL
+                        ? ` (${deployment.latestVersionChannel})`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[12.5px] text-text-faint truncate">{deployment.lastUpdated}</div>
+                <div className="flex items-center gap-1 justify-end">
+                  {deployment.status === 'running' && deployment.url && (
+                    <a
+                      href={deployment.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open"
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-primary hover:bg-primary-weak transition-colors"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  )}
+                  <button
+                    title="Restart"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleAction(deployment.id, 'restart');
+                    }}
+                    className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-text-strong hover:bg-surface-3 transition-colors"
                   >
-                    <ArrowUp className="w-3 h-3" />
-                    {deployment.latestVersion}
-                    {deployment.latestVersionChannel && deployment.latestVersionChannel !== STABLE_CHANNEL ? ` (${deployment.latestVersionChannel})` : ''}
-                  </span>
-                )}
-              </div>
-              <div className="text-[12.5px] text-text-faint truncate">
-                {deployment.lastUpdated}
-              </div>
-              <div className="flex items-center gap-1 justify-end">
-                {deployment.status === 'running' && deployment.url && (
-                  <a
-                    href={deployment.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Open"
-                    onClick={(e) => e.stopPropagation()}
-                    className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-primary hover:bg-primary-weak transition-colors"
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                  <button
+                    title="Remove"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeleteError(null);
+                      setPendingDelete({ id: deployment.id, name: deployment.name });
+                    }}
+                    className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-danger hover:bg-danger-weak transition-colors"
                   >
-                    <ExternalLink className="w-4 h-4" />
-                  </a>
-                )}
-                <button
-                  title="Restart"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleAction(deployment.id, 'restart');
-                  }}
-                  className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-text-strong hover:bg-surface-3 transition-colors"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
-                <button
-                  title="Remove"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDeleteError(null);
-                    setPendingDelete({ id: deployment.id, name: deployment.name });
-                  }}
-                  className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-danger hover:bg-danger-weak transition-colors"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-            </div>
             );
           })}
 
@@ -481,12 +487,7 @@ export const Deployments: React.FC = () => {
       )}
 
       {/* Click outside to close dropdown */}
-      {openDropdown && (
-        <div
-          className="fixed inset-0 z-0"
-          onClick={() => setOpenDropdown(null)}
-        />
-      )}
+      {openDropdown && <div className="fixed inset-0 z-0" onClick={() => setOpenDropdown(null)} />}
     </div>
   );
 };
