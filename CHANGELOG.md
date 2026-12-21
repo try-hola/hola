@@ -135,6 +135,13 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   stored before this release, takes the new release's value only when it still equals the value
   the running release's own Compose file sets. A setting an earlier upgrade left at an older
   release's value is therefore kept, not repaired.
+- Restore-on-install with the source's configuration carried no longer keeps the source
+  release's value for a setting harvested from the app's Compose file that nobody changed
+  (#784). It follows the upgrade rule above: such a setting takes the installed release's value,
+  while settings the operator set, declared settings and generated secrets are carried as before.
+  A value is judged against the release the source install is running, including in an
+  environment record written before Hola recorded which settings an operator set. When that
+  release cannot be read, every recorded value is carried.
 
 ### Security
 

@@ -29,7 +29,7 @@ import type {
   RestoreCandidate,
   RestoreChoice,
 } from '@hola/shared';
-import { checkUpgradePath, slugifySubdomain } from '@hola/shared';
+import { checkUpgradePath, redactSecretEnvValues, slugifySubdomain } from '@hola/shared';
 
 import { RealDeploymentService } from '../../services/core/deployment';
 import { MockProvisionerService } from '../../services/core/provisioner';
@@ -631,7 +631,7 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
 
   async function install(
     system: ReturnType<typeof makeSystem>,
-    opts: { name: string; version?: string; restoreFrom?: RestoreChoice; allowMultiple?: boolean },
+    opts: { name: string; version?: string; restoreFrom?: RestoreChoice; allowMultiple?: boolean; compose?: string },
   ) {
     const { drafts, deployments, jobs } = system;
     const { draftId } = await drafts.createDraft({
@@ -639,7 +639,7 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
       version: opts.version ?? '1.0.0',
       ...(opts.restoreFrom ? { restoreFrom: opts.restoreFrom } : {}),
     });
-    await drafts.updateDraft(draftId, { composeOverride: COMPOSE_WITH_DATA });
+    await drafts.updateDraft(draftId, { composeOverride: opts.compose ?? COMPOSE_WITH_DATA });
     await drafts.finalizeDraft(draftId);
     const created = await deployments.createFromDraft({
       draftId,
@@ -1656,5 +1656,164 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
       await readFile(join(appsRoot, '.hola', restored.deploymentId, 'env.json'), 'utf8'),
     );
     expect(restoredRecord.operatorSet).toEqual(['LOG_LEVEL']);
+  });
+
+  // =========================================================================
+  // hola#784: restore applies the upgrade's rule to harvested defaults
+  // =========================================================================
+
+  describe('hola#784: a harvested default nobody changed takes the installed bundle value', () => {
+    /** One bundle compose per version; its `environment:` block is what the catalog harvests. */
+    function bundleCompose(env: Record<string, string>): string {
+      return [
+        'services:',
+        '  demoapp:',
+        '    image: demoapp:latest',
+        '    volumes:',
+        '      - ${HOLA_APP_DATA}:/data',
+        '    environment:',
+        ...Object.entries(env).map(([k, v]) => `      ${k}: '${v}'`),
+        '',
+      ].join('\n');
+    }
+    /** The secret bundle N's install holds (what the wizard minted); bundle N+1 would mint a new one. */
+    const SOURCE_PASSWORD = '5e3c1a9f0b7d24e6';
+    const ADMIN_PASSWORD: AppEnvVar = { key: 'ADMIN_PASSWORD', value: '', isSecret: true, generate: { kind: 'hex' } };
+    /** Bundle N harvests `LOG_LEVEL=info` and `CACHE_MODE=lru`; bundle N+1 changes both defaults. */
+    const BUNDLE = {
+      '1.0.0': { LOG_LEVEL: 'info', CACHE_MODE: 'lru' },
+      '1.1.0': { LOG_LEVEL: 'warn', CACHE_MODE: 'arc' },
+    } as const;
+    function seedBundle(version: keyof typeof BUNDLE): { version: string; compose: string } {
+      defaultEnv = [
+        ...Object.entries(BUNDLE[version]).map(([key, value]) => ({ key, value, isSecret: false, autoDetected: true })),
+        version === '1.0.0' ? { ...ADMIN_PASSWORD, value: SOURCE_PASSWORD } : ADMIN_PASSWORD,
+      ];
+      return { version, compose: bundleCompose(BUNDLE[version]) };
+    }
+
+    async function installSource(system: ReturnType<typeof makeSystem>) {
+      const source = await install(system, { name: 'source', ...seedBundle('1.0.0') });
+      expect(source.job?.status).toBe('completed');
+      await writeExtraData(source.deploymentId, 'note.txt', 'hello');
+      return source;
+    }
+    function envRecordPath(deploymentId: string): string {
+      return join(appsRoot, '.hola', deploymentId, 'env.json');
+    }
+    async function readEnvRecord(
+      deploymentId: string,
+    ): Promise<{ env: Record<string, string>; operatorSet?: string[] }> {
+      return JSON.parse(await readFile(envRecordPath(deploymentId), 'utf8'));
+    }
+    async function restoreOntoNextBundle(system: ReturnType<typeof makeSystem>, sourceId: string) {
+      const restored = await install(system, {
+        name: 'restored',
+        ...seedBundle('1.1.0'),
+        restoreFrom: { candidateId: sourceId, carryEnv: true },
+      });
+      expect(restored.job?.status).toBe('completed');
+      return restored;
+    }
+    async function configRow(system: ReturnType<typeof makeSystem>, deploymentId: string, key: string) {
+      return (await system.deployments.getConfig(deploymentId)).appEnv.find((e) => e.key === key);
+    }
+
+    test('the new default applies, an operator-edited harvested value is kept, and secrets carry redacted', async () => {
+      const system = makeSystem();
+      const source = await installSource(system);
+      // The operator sets the cache mode on the running source; LOG_LEVEL stays the bundle's.
+      const res = await system.deployments.updateDeployment(source.deploymentId, {
+        env: [{ key: 'CACHE_MODE', value: 'fifo', isSecret: false }],
+      });
+      if (res.jobId) expect((await waitForJob(system.jobs, res.jobId)).status).toBe('completed');
+      const record = await readEnvRecord(source.deploymentId);
+      expect(record.env).toMatchObject({ LOG_LEVEL: 'info', CACHE_MODE: 'fifo' });
+      expect(record.operatorSet).toEqual(['CACHE_MODE']);
+      expect(record.env.ADMIN_PASSWORD).toBe(SOURCE_PASSWORD);
+
+      const restored = await restoreOntoNextBundle(system, source.deploymentId);
+
+      // The installed bundle's harvested default, written by Hola: no mark.
+      const logLevel = await configRow(system, restored.deploymentId, 'LOG_LEVEL');
+      expect(logLevel?.value).toBe('warn');
+      expect(logLevel).not.toHaveProperty('operatorSet');
+      // The operator's value and its mark survive.
+      expect(await configRow(system, restored.deploymentId, 'CACHE_MODE')).toMatchObject({
+        value: 'fifo',
+        operatorSet: true,
+      });
+      // The generated secret is the source's, and served redacted.
+      expect((await configRow(system, restored.deploymentId, 'ADMIN_PASSWORD'))?.value).toBe(SOURCE_PASSWORD);
+      const redacted = redactSecretEnvValues((await system.deployments.getConfig(restored.deploymentId)).appEnv);
+      expect(redacted.find((e) => e.key === 'ADMIN_PASSWORD')).toMatchObject({ value: '', valueRedacted: true });
+      // The restored install's own record holds the new default, so the next restore does too.
+      expect((await readEnvRecord(restored.deploymentId)).env).toMatchObject({
+        LOG_LEVEL: 'warn',
+        CACHE_MODE: 'fifo',
+        ADMIN_PASSWORD: SOURCE_PASSWORD,
+      });
+    });
+
+    test('a record written before Hola recorded provenance is judged against the source release bundle', async () => {
+      const system = makeSystem();
+      const source = await installSource(system);
+      // A legacy record: no `operatorSet`. LOG_LEVEL is still bundle N's harvested value; CACHE_MODE
+      // differs from it, so it was set by someone and is kept.
+      const legacy = await readEnvRecord(source.deploymentId);
+      delete legacy.operatorSet;
+      legacy.env.CACHE_MODE = 'fifo';
+      await writeFile(envRecordPath(source.deploymentId), JSON.stringify(legacy), { mode: 0o600 });
+
+      const { draftId } = await system.drafts.createDraft({
+        ...seedBundle('1.1.0'),
+        appId: APP_ID,
+        restoreFrom: { candidateId: source.deploymentId, carryEnv: true },
+      });
+      const draft = await system.drafts.getDraft(draftId);
+      expect(draft.appEnv.find((e) => e.key === 'LOG_LEVEL')?.value).toBe('warn');
+      expect(draft.appEnv.find((e) => e.key === 'CACHE_MODE')?.value).toBe('fifo');
+      expect(draft.appEnv.find((e) => e.key === 'ADMIN_PASSWORD')?.value).toBe(SOURCE_PASSWORD);
+      // Nothing is marked: the record named no operator setting.
+      expect(draft.appEnv.filter((e) => e.operatorSet === true)).toEqual([]);
+    });
+
+    test('a value the record marks is kept even when it equals the source bundle default', async () => {
+      const system = makeSystem();
+      const source = await installSource(system);
+      const record = await readEnvRecord(source.deploymentId);
+      expect(record.env.LOG_LEVEL).toBe('info');
+      await writeFile(envRecordPath(source.deploymentId), JSON.stringify({ ...record, operatorSet: ['LOG_LEVEL'] }), {
+        mode: 0o600,
+      });
+
+      const { draftId } = await system.drafts.createDraft({
+        ...seedBundle('1.1.0'),
+        appId: APP_ID,
+        restoreFrom: { candidateId: source.deploymentId, carryEnv: true },
+      });
+      const draft = await system.drafts.getDraft(draftId);
+      expect(draft.appEnv.find((e) => e.key === 'LOG_LEVEL')).toMatchObject({ value: 'info', operatorSet: true });
+    });
+
+    test('with the source release unreadable, every recorded value is kept and the draft is still created', async () => {
+      const system = makeSystem();
+      const source = await installSource(system);
+      expect(source.releaseId).toBeTruthy();
+      await writeFile(
+        join(dataRoot, 'deployments', source.deploymentId, 'releases', source.releaseId, 'manifest.json'),
+        '{ not json',
+      );
+
+      const { draftId } = await system.drafts.createDraft({
+        ...seedBundle('1.1.0'),
+        appId: APP_ID,
+        restoreFrom: { candidateId: source.deploymentId, carryEnv: true },
+      });
+      const draft = await system.drafts.getDraft(draftId);
+      // Nothing can be judged untouched without the bundle that wrote the record: kept.
+      expect(draft.appEnv.find((e) => e.key === 'LOG_LEVEL')?.value).toBe('info');
+      expect(draft.appEnv.find((e) => e.key === 'CACHE_MODE')?.value).toBe('lru');
+    });
   });
 });
