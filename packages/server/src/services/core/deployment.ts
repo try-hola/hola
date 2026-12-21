@@ -204,7 +204,7 @@ import { rm, chmod } from 'node:fs/promises';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
 import type { JobService, JobContext } from './jobs';
-import { JobCancelledError, DeploymentLocks } from './jobs';
+import { JobCancelledError, JobDeferredError, DeploymentLocks } from './jobs';
 import type { ComposeProfileSet, ComposeProfiles, DockerService } from './docker';
 import {
   composeServiceProfiles,
@@ -389,6 +389,19 @@ const DEFERRED_ON_STOP_MESSAGES: Record<DeferrableReason, string> = {
     'The network isolation move was not run: the app was stopped after it was queued. It applies the next time the app starts.',
   'boot-heal': 'The boot health restart was not run: the app was stopped after it was queued.',
 };
+
+/** How often a re-apply job deferred on SSO probes Authentik again (#774). */
+const SSO_RETRY_INTERVAL_MS = 60_000;
+
+/**
+ * Whether an app's declared auth makes its lifecycle jobs provision SSO objects:
+ * any mode but `none`, and `none` when it asks for a forward-auth fallback gate.
+ */
+function authNeedsProvisioning(auth: FinalizedManifest['auth']): boolean {
+  if (!auth) return false;
+  const wantsFallback = auth.fallback === 'forward-auth' && auth.mode !== 'forward-auth';
+  return auth.mode !== 'none' || wantsFallback;
+}
 
 /** The {@link DeferrableReason} of a lifecycle job, if it has one. */
 function deferrableReasonOf(action: string, payload: Record<string, unknown>): DeferrableReason | undefined {
@@ -1224,6 +1237,7 @@ function toListItem(d: EnhancedDeploymentDetail): DeploymentListItem {
     ports: d.ports,
     lastUpdated: d.lastUpdated,
     url: publishedUrl(d),
+    ...(d.waitingOn ? { waitingOn: d.waitingOn } : {}),
     // Release channel this deployment follows (#428); a record written before
     // this feature carries no `channel` and reads as `stable` (no migration).
     channel: d.channel ?? STABLE_CHANNEL,
@@ -1247,6 +1261,7 @@ function toDetailResponse(d: EnhancedDeploymentDetail): GetDeploymentResponse {
     resources: d.resources,
     ports: d.ports,
     lastUpdated: d.lastUpdated,
+    ...(d.waitingOn ? { waitingOn: d.waitingOn } : {}),
     // Release channel (#428); see toListItem.
     channel: d.channel ?? STABLE_CHANNEL,
     ...(d.instanceReason ? { instanceReason: d.instanceReason } : {}),
@@ -9883,8 +9898,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   } | null> {
     const auth = await this.readActiveAuth(deployment);
     // Nothing to do for `none` unless it's explicitly gated by a forward-auth fallback.
-    const wantsFallback = auth?.fallback === 'forward-auth' && auth.mode !== 'forward-auth';
-    if (!auth || (auth.mode === 'none' && !wantsFallback)) return null;
+    if (!auth || !authNeedsProvisioning(auth)) return null;
+    const wantsFallback = auth.fallback === 'forward-auth' && auth.mode !== 'forward-auth';
 
     // `protectedBypassPaths` gates on an app-declared secret (an ordinary
     // defaultEnv entry, `isSecret: true` + `generate`), not a platform-managed
@@ -10625,6 +10640,132 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     this.tsInvalidate(deployment.id);
   }
 
+  /** Jobs whose SSO wait already ran its whole bound once (#774); their later attempts probe once. */
+  private readonly ssoWaitExhausted = new Set<string>();
+  /**
+   * Set when any SSO wait ran out its bound, cleared the first time Authentik answers
+   * (#774). While set, a deferrable job that has not waited yet probes once and defers
+   * instead of waiting the whole bound itself: N queued re-apply restarts would
+   * otherwise each hold a concurrency slot for the full bound in turn, starving every
+   * other job (an unrelated app's deploy, an operator's stop) for N/slots bounds.
+   */
+  private ssoKnownDown = false;
+  /** How long a deferred re-apply job waits before it probes SSO again (#774). */
+  private readonly ssoRetryIntervalMs = SSO_RETRY_INTERVAL_MS;
+
+  /** Whether running this deployment provisions SSO objects, as {@link provisionAuth} decides. */
+  private async provisionsSso(deployment: EnhancedDeploymentDetail): Promise<boolean> {
+    let auth: FinalizedManifest['auth'];
+    try {
+      auth = await this.readActiveAuth(deployment);
+    } catch {
+      // An unreadable manifest is reported by the job's own provisioning step.
+      return false;
+    }
+    return authNeedsProvisioning(auth);
+  }
+
+  /**
+   * Hold lifecycle work that provisions SSO until the SSO backend answers (#774).
+   *
+   * An upgrade restarts Authentik next to the server, and the server queues
+   * work at boot (the isolation-migration restarts, boot heals, resumed jobs).
+   * That work used to run straight into a restarting Authentik, fail its first
+   * provisioning call and leave the deployment in `error` while its old
+   * containers kept running. So the job first waits, bounded by
+   * `HOLA_AUTHENTIK_READY_TIMEOUT_MS`, for Authentik to answer. Past the bound:
+   *  - a re-apply job (a restart the platform queued for a running app, or a
+   *    profile change, see {@link deferrableReasonOf}) is DEFERRED: queued again,
+   *    retried every {@link ssoRetryIntervalMs}, the app keeps its containers and
+   *    the record's `waitingOn` says why;
+   *  - any other action (an operator's start, a deploy) fails, naming Authentik
+   *    and the setting, before anything was changed.
+   * Deployments that provision no SSO, and `HOLA_AUTH_MODE=none` (whose backend
+   * has nothing to wait for), never wait.
+   */
+  private async awaitSsoBeforeRun(
+    ctx: JobContext,
+    deployment: EnhancedDeploymentDetail,
+    action: string,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    if (!(await this.provisionsSso(deployment))) return;
+    const jobId = ctx.job.id;
+    const deferrable = deferrableReasonOf(action, ctx.payload) !== undefined;
+    const retrying = this.ssoWaitExhausted.has(jobId);
+    const probeOnce = retrying || (deferrable && this.ssoKnownDown);
+    const readiness = await this.provisioner.waitUntilReady({
+      ...(probeOnce ? { timeoutMs: 0 } : {}),
+      onWaiting: async (detail) => {
+        if (probeOnce) return;
+        await this.setWaitingOnSso(deployment, `The ${action} is waiting for SSO (Authentik) to answer (${detail}).`);
+        await logBoth('warn', `Waiting for SSO (Authentik) to answer before the ${action} runs (${detail}).`);
+      },
+    });
+    // The wait can be long: a job cancelled (or its deployment force-deleted)
+    // meanwhile stops here, before anything is touched, and says nothing is waiting.
+    if (ctx.isCancelled()) {
+      this.ssoWaitExhausted.delete(jobId);
+      await this.clearWaitingOn(deployment);
+      throw new JobCancelledError();
+    }
+    if (readiness.ready) {
+      this.ssoKnownDown = false;
+      this.ssoWaitExhausted.delete(jobId);
+      if (deployment.waitingOn) {
+        await this.clearWaitingOn(deployment);
+        await logBoth('info', `SSO (Authentik) is answering; running the ${action}.`);
+      }
+      return;
+    }
+
+    const bound = `${Math.round(readiness.boundMs / 1000)} s (HOLA_AUTHENTIK_READY_TIMEOUT_MS)`;
+    const detail = readiness.detail ?? 'no answer';
+    this.ssoKnownDown = true;
+    if (deferrable) {
+      this.ssoWaitExhausted.add(jobId);
+      const retryS = Math.round(this.ssoRetryIntervalMs / 1000);
+      // A single probe has no bound of its own to report ("within 0 s"): it follows
+      // a wait that already ran the full HOLA_AUTHENTIK_READY_TIMEOUT_MS.
+      const why = probeOnce
+        ? `it is still not answering after a wait of the full HOLA_AUTHENTIK_READY_TIMEOUT_MS (${detail})`
+        : `it did not answer within ${bound} (${detail})`;
+      const message =
+        `The ${action} stays queued until SSO (Authentik) answers: ${why}. ` +
+        `It is retried every ${retryS} s; the app keeps running its current containers.`;
+      await this.setWaitingOnSso(deployment, message);
+      if (retrying)
+        await ctx.log('info', `SSO (Authentik) is still not answering (${detail}); retrying in ${retryS} s.`);
+      else await logBoth('warn', message);
+      throw new JobDeferredError(message, this.ssoRetryIntervalMs);
+    }
+    this.ssoWaitExhausted.delete(jobId);
+    throw new Error(
+      `SSO (Authentik) did not answer within ${bound}: ${detail}. The ${action} was not attempted and no container ` +
+        `was changed; retry it once Authentik is up.`,
+    );
+  }
+
+  /** Record that queued work waits on SSO (#774), keeping when the wait began. */
+  private async setWaitingOnSso(deployment: EnhancedDeploymentDetail, message: string): Promise<void> {
+    // A deployment force-deleted while its job waited must not be written back.
+    if (!this.deployments.has(deployment.id)) return;
+    deployment.waitingOn = {
+      dependency: 'sso',
+      since: deployment.waitingOn?.since ?? new Date().toISOString(),
+      message,
+    };
+    this.deployments.set(deployment.id, deployment);
+    await this.persistDeployment(deployment);
+  }
+
+  private async clearWaitingOn(deployment: EnhancedDeploymentDetail): Promise<void> {
+    if (!deployment.waitingOn || !this.deployments.has(deployment.id)) return;
+    delete deployment.waitingOn;
+    this.deployments.set(deployment.id, deployment);
+    await this.persistDeployment(deployment);
+  }
+
   private jobTypeToAction(type: Job['type']): string {
     switch (type) {
       case 'stop':
@@ -10684,10 +10825,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       throw new Error(refusal);
     }
 
-    if (await this.deferOnStoppedApp(deployment, action, ctx.payload, logBoth)) return true;
-
-    await logBoth('info', `Starting deployment action: ${action}`);
-    await ctx.setProgress(10);
+    if (await this.deferOnStoppedApp(deployment, action, ctx.payload, logBoth)) {
+      await this.clearWaitingOn(deployment);
+      return true;
+    }
 
     // Set just before the deploy branch's `composeUp`: until then no container
     // of this deployment has been touched (spec 014, revertUnstartedPromote).
@@ -10695,6 +10836,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // neither applies to a promote's `deploy` action.
     let reachedUp = false;
     try {
+      // SSO readiness first (#774), before anything touches a container or a
+      // provisioned object: it may defer the job, which then starts over.
+      if (action !== 'stop' && action !== 'delete') await this.awaitSsoBeforeRun(ctx, deployment, action, logBoth);
+
+      await logBoth('info', `Starting deployment action: ${action}`);
+      await ctx.setProgress(10);
+
       let output: string;
       let nextStatus: EnhancedDeploymentDetail['status'];
       let nextLifecycle: EnhancedDeploymentDetail['lifecycleState'];
@@ -11000,6 +11148,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       deployment.status = nextStatus;
       deployment.lifecycleState = nextLifecycle;
       deployment.lastUpdated = new Date().toISOString();
+      delete deployment.waitingOn;
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
       // `compose up` succeeded: the identity record may now name this release
@@ -11013,9 +11162,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       if (action === 'deploy') await this.applyImageRetention(deployment, logBoth);
       return true;
     } catch (error) {
+      // Deferred by the SSO gate before anything ran: the job is queued again
+      // and the record already says why (#774). Not a failure.
+      if (error instanceof JobDeferredError) throw error;
+      // Force-deleted while the job ran (it stops at its next cancellation
+      // checkpoint, e.g. after the SSO wait): writing the record back would
+      // resurrect the deployment the operator just removed.
+      if (!this.deployments.has(deploymentId)) throw error;
       this.tsInvalidate(deploymentId);
       deployment.status = 'error';
       deployment.lastUpdated = new Date().toISOString();
+      delete deployment.waitingOn;
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
       await logBoth(

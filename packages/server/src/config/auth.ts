@@ -44,8 +44,19 @@ export interface AuthConfig {
    * the set includes `assign_user_permissions`, and Hola never takes a grant back.
    */
   reconcilePinnedAccount?: boolean;
-  /** Network timeout for Authentik API calls. */
+  /**
+   * Network timeout for ONE Authentik API call (`HOLA_AUTHENTIK_FETCH_TIMEOUT_MS`).
+   * Idempotent calls that time out, or that Authentik answers with 429/502/503/504,
+   * are retried with backoff (#775), so this bounds each attempt, not the whole call.
+   */
   fetchTimeoutMs: number;
+  /**
+   * How long lifecycle work that needs SSO waits for Authentik to answer before it
+   * runs (`HOLA_AUTHENTIK_READY_TIMEOUT_MS`, #774). Past it, a re-apply restart of a
+   * running app stays queued and keeps retrying; any other action fails, saying why.
+   * Defaults to {@link DEFAULT_AUTHENTIK_READY_TIMEOUT_MS} when absent.
+   */
+  readyTimeoutMs?: number;
   /** LDAP outpost service host apps bind to (compose DNS name). */
   ldapHost: string;
   /** LDAP outpost port (3389 plain / 6636 TLS). */
@@ -66,6 +77,15 @@ export interface AuthConfig {
   adminName?: string;
 }
 
+/** Default bound on the wait for Authentik to answer (#774): a restarting Authentik migrates first. */
+export const DEFAULT_AUTHENTIK_READY_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** A non-negative integer of milliseconds from the environment, else `fallback`. */
+function envMs(raw: string | undefined, fallback: number): number {
+  const parsed = Number(raw?.trim());
+  return raw?.trim() && Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function stripTrailingSlash(url: string | undefined): string | undefined {
   if (!url) return undefined;
   return url.replace(/\/+$/, '');
@@ -75,12 +95,14 @@ export const defaultAuthConfig: AuthConfig = {
   mode: (process.env.HOLA_AUTH_MODE as AuthBackendMode) || 'none',
   authentikUrl: stripTrailingSlash(process.env.HOLA_AUTHENTIK_URL),
   authentikPublicUrl:
-    stripTrailingSlash(process.env.HOLA_AUTHENTIK_PUBLIC_URL) ||
-    stripTrailingSlash(process.env.HOLA_AUTHENTIK_URL),
+    stripTrailingSlash(process.env.HOLA_AUTHENTIK_PUBLIC_URL) || stripTrailingSlash(process.env.HOLA_AUTHENTIK_URL),
   authentikApiToken: process.env.HOLA_AUTHENTIK_API_TOKEN || undefined,
   authentikBootstrapToken: process.env.HOLA_AUTHENTIK_BOOTSTRAP_TOKEN || undefined,
-  reconcilePinnedAccount: ['1', 'true'].includes((process.env.HOLA_AUTHENTIK_RECONCILE_PINNED ?? '').trim().toLowerCase()),
+  reconcilePinnedAccount: ['1', 'true'].includes(
+    (process.env.HOLA_AUTHENTIK_RECONCILE_PINNED ?? '').trim().toLowerCase(),
+  ),
   fetchTimeoutMs: Number(process.env.HOLA_AUTHENTIK_FETCH_TIMEOUT_MS) || 5000,
+  readyTimeoutMs: envMs(process.env.HOLA_AUTHENTIK_READY_TIMEOUT_MS, DEFAULT_AUTHENTIK_READY_TIMEOUT_MS),
   ldapHost: process.env.HOLA_AUTHENTIK_LDAP_HOST || 'authentik-ldap',
   ldapPort: process.env.HOLA_AUTHENTIK_LDAP_PORT || '3389',
   ldapBaseDn: process.env.HOLA_AUTHENTIK_LDAP_BASE_DN || 'dc=hola,dc=internal',

@@ -18,7 +18,7 @@
 import { randomBytes, randomUUID } from 'crypto';
 import { getLogger } from '../../lib/logger';
 import { ProvisioningError } from '../../middleware/error-mapping';
-import type { AuthConfig } from '../../config/auth';
+import { DEFAULT_AUTHENTIK_READY_TIMEOUT_MS, type AuthConfig } from '../../config/auth';
 import { DEFAULT_ADMIN_GROUP } from '../../config/oidc';
 import type { AuthMode, ProvisionedAuthRef, ForwardAuthMiddleware } from '@hola/shared';
 import { APP_HOST_TOKEN } from '@hola/shared/compose-validate';
@@ -123,8 +123,33 @@ export interface BootstrapAdminResult {
   identity?: NamedAdminIdentity;
 }
 
+/** Outcome of {@link ProvisionerService.waitUntilReady}. */
+export interface SsoReadiness {
+  /** The auth backend answered (or there is no backend to wait for). */
+  ready: boolean;
+  /** What the wait was bounded by, in ms. */
+  boundMs: number;
+  /** Why the last probe did not count as an answer; set when `ready` is false. */
+  detail?: string;
+}
+
+export interface WaitUntilReadyOptions {
+  /** Upper bound on the wait; defaults to the backend's configured bound. `0` probes once. */
+  timeoutMs?: number;
+  /** Called once, the first time a probe finds the backend not answering. */
+  onWaiting?: (detail: string) => void | Promise<void>;
+}
+
 export interface ProvisionerService extends HealthCheckable {
   provision(input: ProvisionInput): Promise<ProvisionResult>;
+  /**
+   * Wait, bounded, until the auth backend answers (#774). Lifecycle work that
+   * provisions SSO calls this first, so work queued while the backend restarts
+   * (an upgrade restarts Authentik next to the server) waits for it instead of
+   * failing its first provisioning call. Never throws. Backends with nothing to
+   * wait for resolve `ready` at once.
+   */
+  waitUntilReady(opts?: WaitUntilReadyOptions): Promise<SsoReadiness>;
   deprovision(input: DeprovisionInput): Promise<void>;
   /**
    * Synchronously assert this backend CAN provision `mode` for `appName`, with no
@@ -353,25 +378,153 @@ function deploymentSuffix(deploymentId: string): string {
 function buildRedirectUris(
   host: string,
   primary: string,
-  extras?: string[]
+  extras?: string[],
 ): Array<{ matching_mode: 'strict'; url: string }> {
-  const urls = [primary, ...(extras ?? []).map(u => u.replaceAll(APP_HOST_TOKEN, host))];
+  const urls = [primary, ...(extras ?? []).map((u) => u.replaceAll(APP_HOST_TOKEN, host))];
   const seen = new Set<string>();
-  const deduped = urls.filter(u => (seen.has(u) ? false : (seen.add(u), true)));
-  return deduped.map(url => ({ matching_mode: 'strict', url }));
+  const deduped = urls.filter((u) => (seen.has(u) ? false : (seen.add(u), true)));
+  return deduped.map((url) => ({ matching_mode: 'strict', url }));
+}
+
+/**
+ * Retry policy for Authentik calls (#775). A freshly restarted Authentik, or one
+ * serving several concurrent starts, answers slowly or with a gateway error for a
+ * while; one longer timeout would still fail under concurrency, so an IDEMPOTENT
+ * call is retried with exponential backoff instead. Each attempt keeps its own
+ * `fetchTimeoutMs` bound.
+ */
+const AUTHENTIK_MAX_ATTEMPTS = 4;
+const AUTHENTIK_RETRY_BASE_MS = 1000;
+/** Statuses that mean "not now" rather than "no": overload and gateway errors. */
+const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+/** Readiness polling (#774): starts at 1 s, doubles, capped at 10 s. */
+const READY_POLL_MIN_MS = 1000;
+const READY_POLL_MAX_MS = 10_000;
+/** Authentik's unauthenticated readiness endpoint: 204 once its database and cache answer. */
+const AUTHENTIK_READY_PATH = '/-/health/ready/';
+
+/**
+ * POSTs that are safe to repeat: they set a state rather than create an object
+ * (assigning permissions, adding or removing a group member, setting a password
+ * to the same value). Every other POST creates something, so a retry after an
+ * ambiguous failure (a timeout, a 502 from a proxy that may have forwarded it)
+ * could create it twice. Those are never retried: the lookups in front of them
+ * make the next attempt of the whole action find what an earlier one created.
+ */
+const IDEMPOTENT_POST_PATHS: readonly RegExp[] = [
+  /^\/api\/v3\/rbac\/permissions\/assigned_by_users\/\d+\/assign\/$/,
+  /^\/api\/v3\/core\/groups\/[^/]+\/(add_user|remove_user)\/$/,
+  /^\/api\/v3\/core\/users\/\d+\/set_password\/$/,
+];
+
+/** Whether repeating `method path` with the same body leaves Authentik as one call would (#775). */
+export function isIdempotentAuthentikCall(method: string, path: string): boolean {
+  const m = method.toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'PUT' || m === 'PATCH' || m === 'DELETE') return true;
+  if (m !== 'POST') return false;
+  const pathname = path.split('?')[0];
+  return IDEMPOTENT_POST_PATHS.some((re) => re.test(pathname));
+}
+
+/**
+ * Failures a later attempt of the same call may not see (a timeout, a refused
+ * connection, a 429/502/503/504). A set rather than a ProvisioningError subclass:
+ * this module and the error module import each other, so a class extending the
+ * import at load time would see it uninitialised.
+ */
+const transientFailures = new WeakSet<Error>();
+
+/** One failed Authentik call, marked transient when a retry may succeed. */
+function authentikCallError(message: string, details: unknown, transient: boolean): ProvisioningError {
+  const error = new ProvisioningError(message, details);
+  if (transient) transientFailures.add(error);
+  return error;
+}
+
+/** Clock and randomness the Authentik backend uses, injectable so tests never sleep. */
+export interface AuthentikProvisionerDeps {
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  random?: () => number;
 }
 
 export class RealAuthentikProvisionerService implements ProvisionerService {
   private logger = getLogger().child({ service: 'RealAuthentikProvisionerService' });
+  private readonly sleepFn?: (ms: number) => Promise<void>;
+  private readonly now: () => number;
+  private readonly random: () => number;
 
-  constructor(private config: AuthConfig) {}
+  constructor(
+    private config: AuthConfig,
+    deps: AuthentikProvisionerDeps = {},
+  ) {
+    this.sleepFn = deps.sleep;
+    this.now = deps.now ?? Date.now;
+    this.random = deps.random ?? Math.random;
+  }
 
   async healthCheck(): Promise<ServiceHealth> {
     try {
-      await this.api('GET', '/api/v3/admin/version/');
+      // A health read reports the state now; retrying would only delay the answer.
+      await this.request(await this.getApiToken(), 'GET', '/api/v3/admin/version/', undefined, { retry: false });
       return { healthy: true, lastCheck: new Date() };
     } catch (error) {
       return { healthy: false, lastCheck: new Date(), error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  async waitUntilReady(opts: WaitUntilReadyOptions = {}): Promise<SsoReadiness> {
+    const boundMs = opts.timeoutMs ?? this.config.readyTimeoutMs ?? DEFAULT_AUTHENTIK_READY_TIMEOUT_MS;
+    const start = this.now();
+    let delay = READY_POLL_MIN_MS;
+    let notified = false;
+    for (;;) {
+      const notReady = await this.probeReady();
+      if (notReady === undefined) return { ready: true, boundMs };
+      if (!notified) {
+        notified = true;
+        await opts.onWaiting?.(notReady);
+      }
+      const elapsed = this.now() - start;
+      if (elapsed >= boundMs) return { ready: false, boundMs, detail: notReady };
+      await this.sleep(Math.min(delay, boundMs - elapsed));
+      delay = Math.min(delay * 2, READY_POLL_MAX_MS);
+    }
+  }
+
+  /** In-flight readiness probe, shared by every concurrent waiter. */
+  private readyProbe?: Promise<string | undefined>;
+
+  /** `undefined` when Authentik answers; otherwise why it does not count as an answer. */
+  private probeReady(): Promise<string | undefined> {
+    this.readyProbe ??= this.probeReadyOnce().finally(() => {
+      this.readyProbe = undefined;
+    });
+    return this.readyProbe;
+  }
+
+  private async probeReadyOnce(): Promise<string | undefined> {
+    // Without a URL there is nothing to wait for; provisioning reports the gap itself.
+    if (!this.config.authentikUrl) return undefined;
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), this.config.fetchTimeoutMs);
+    try {
+      const res = await fetch(`${this.config.authentikUrl}${AUTHENTIK_READY_PATH}`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      await res.text().catch(() => '');
+      // Any other answer (204, or 404 from an Authentik without the endpoint) is
+      // an answer: the provisioning calls report a real error themselves.
+      if (res.status >= 500 || res.status === 429) return `Authentik answered ${res.status}`;
+      return undefined;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        return `Authentik did not answer within ${this.config.fetchTimeoutMs} ms`;
+      }
+      return `Authentik is unreachable: ${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      clearTimeout(tid);
     }
   }
 
@@ -429,14 +582,20 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       if (ref.providerPk != null) {
         await this.apiDeleteIgnoreMissing(`/api/v3/providers/proxy/${ref.providerPk}/`);
       }
-      this.logger.info('Deprovisioned forward-auth provider', { deploymentId: input.deploymentId, providerPk: ref.providerPk });
+      this.logger.info('Deprovisioned forward-auth provider', {
+        deploymentId: input.deploymentId,
+        providerPk: ref.providerPk,
+      });
       return;
     }
     if (ref.mode === 'native-ldap') {
       if (ref.bindAccountPk != null) {
         await this.apiDeleteIgnoreMissing(`/api/v3/core/users/${ref.bindAccountPk}/`);
       }
-      this.logger.info('Deprovisioned LDAP bind account', { deploymentId: input.deploymentId, bindAccountPk: ref.bindAccountPk });
+      this.logger.info('Deprovisioned LDAP bind account', {
+        deploymentId: input.deploymentId,
+        bindAccountPk: ref.bindAccountPk,
+      });
     }
   }
 
@@ -466,14 +625,22 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       }
       await this.apiDeleteIgnoreMissing(`/api/v3/core/applications/${encodeURIComponent(slug)}/`);
       if (pk != null) await this.apiDeleteIgnoreMissing(`/api/v3/providers/proxy/${pk}/`);
-      this.logger.info('Best-effort deprovisioned forward-auth provider by name', { deploymentId, providerName, providerPk: pk });
+      this.logger.info('Best-effort deprovisioned forward-auth provider by name', {
+        deploymentId,
+        providerName,
+        providerPk: pk,
+      });
       return;
     }
     if (mode === 'native-ldap') {
       const username = slugify(`hola-${appName}-${suffix}-ldap`);
       const pk = await this.findUserPkByUsername(username);
       if (pk != null) await this.apiDeleteIgnoreMissing(`/api/v3/core/users/${pk}/`);
-      this.logger.info('Best-effort deprovisioned LDAP bind account by name', { deploymentId, username, bindAccountPk: pk });
+      this.logger.info('Best-effort deprovisioned LDAP bind account by name', {
+        deploymentId,
+        username,
+        bindAccountPk: pk,
+      });
     }
   }
 
@@ -481,12 +648,15 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   private async findProviderPkByName(kind: 'oauth2' | 'proxy', name: string): Promise<number | undefined> {
     try {
       const list = await this.api<{ results?: Array<{ pk: number; name: string }> }>(
-        'GET', `/api/v3/providers/${kind}/?name__iexact=${encodeURIComponent(name)}`
+        'GET',
+        `/api/v3/providers/${kind}/?name__iexact=${encodeURIComponent(name)}`,
       );
-      return list.results?.find(p => p.name === name)?.pk;
+      return list.results?.find((p) => p.name === name)?.pk;
     } catch (error) {
       this.logger.warn('Failed to look up provider by name; skipping', {
-        kind, name, error: error instanceof Error ? error.message : String(error),
+        kind,
+        name,
+        error: error instanceof Error ? error.message : String(error),
       });
       return undefined;
     }
@@ -496,12 +666,14 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   private async findUserPkByUsername(username: string): Promise<number | undefined> {
     try {
       const list = await this.api<{ results?: Array<{ pk: number; username: string }> }>(
-        'GET', `/api/v3/core/users/?username=${encodeURIComponent(username)}`
+        'GET',
+        `/api/v3/core/users/?username=${encodeURIComponent(username)}`,
       );
-      return list.results?.find(u => u.username === username)?.pk;
+      return list.results?.find((u) => u.username === username)?.pk;
     } catch (error) {
       this.logger.warn('Failed to look up user by username; skipping', {
-        username, error: error instanceof Error ? error.message : String(error),
+        username,
+        error: error instanceof Error ? error.message : String(error),
       });
       return undefined;
     }
@@ -511,7 +683,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   private async findEmbeddedOutpostPk(): Promise<number | undefined> {
     try {
       const list = await this.api<{ results?: Array<{ pk: number }> }>(
-        'GET', `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent('authentik Embedded Outpost')}`
+        'GET',
+        `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent('authentik Embedded Outpost')}`,
       );
       return list.results?.[0]?.pk;
     } catch (error) {
@@ -535,7 +708,10 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     // Idempotent re-provision: reuse the existing client, refresh its redirect URIs.
     const existing = input.existingRef;
     if (existing && existing.mode === 'native-oidc' && existing.providerPk != null) {
-      const provider = await this.api<AuthentikOAuth2Provider>('GET', `/api/v3/providers/oauth2/${existing.providerPk}/`);
+      const provider = await this.api<AuthentikOAuth2Provider>(
+        'GET',
+        `/api/v3/providers/oauth2/${existing.providerPk}/`,
+      );
       const reuseSlug = existing.applicationSlug ?? slug;
       // Self-heal on every redeploy: re-resolve the standard scope mappings and the
       // role-claim mapping and (re)attach them. An app first provisioned during a
@@ -560,10 +736,18 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
         property_mappings: [...desired],
         ...(signingKey ? { signing_key: signingKey } : {}),
       });
-      this.logger.info('Reused existing OIDC client', { deploymentId: input.deploymentId, providerPk: existing.providerPk });
+      this.logger.info('Reused existing OIDC client', {
+        deploymentId: input.deploymentId,
+        providerPk: existing.providerPk,
+      });
       return {
         env: this.oidcEnv(oidc, provider.client_id, provider.client_secret, redirectUri, reuseSlug),
-        credentials: { clientId: provider.client_id, clientSecret: provider.client_secret, issuer: this.issuerUrl(reuseSlug), redirectUri },
+        credentials: {
+          clientId: provider.client_id,
+          clientSecret: provider.client_secret,
+          issuer: this.issuerUrl(reuseSlug),
+          redirectUri,
+        },
         ref: existing,
       };
     }
@@ -714,9 +898,12 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       );
       return res.results?.[0]?.pk;
     } catch (error) {
-      this.logger.warn('Could not resolve a signing key for the OIDC client; id_tokens may fall back to HS256 with an empty JWKS', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      this.logger.warn(
+        'Could not resolve a signing key for the OIDC client; id_tokens may fall back to HS256 with an empty JWKS',
+        {
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
       return undefined;
     }
   }
@@ -733,7 +920,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       this.ensureNamedGroup(MCP_GROUP),
     ]);
     void groupPk;
-    const audience = await this.ensureScopeMappingByName(MCP_AUDIENCE_MAPPING, 'hola:mcp', `return {"aud": ${JSON.stringify(input.resource)}}`);
+    const audience = await this.ensureScopeMappingByName(
+      MCP_AUDIENCE_MAPPING,
+      'hola:mcp',
+      `return {"aud": ${JSON.stringify(input.resource)}}`,
+    );
     const desired = {
       name: MCP_APP_SLUG,
       authorization_flow: authFlow,
@@ -754,20 +945,29 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     let provider: AuthentikOAuth2Provider;
     if (application?.provider != null) {
       provider = await this.api<AuthentikOAuth2Provider>('GET', `/api/v3/providers/oauth2/${application.provider}/`);
-      const drift = (Object.keys(desired) as Array<keyof typeof desired>).filter((k) => JSON.stringify((provider as unknown as Record<string, unknown>)[k]) !== JSON.stringify(desired[k]));
+      const drift = (Object.keys(desired) as Array<keyof typeof desired>).filter(
+        (k) => JSON.stringify((provider as unknown as Record<string, unknown>)[k]) !== JSON.stringify(desired[k]),
+      );
       if (drift.length > 0) {
         await this.api('PATCH', `/api/v3/providers/oauth2/${application.provider}/`, desired);
         this.logger.warn('MCP OAuth provider drifted; corrected', { fields: drift });
       }
     } else {
-      provider = await this.api<AuthentikOAuth2Provider>('POST', '/api/v3/providers/oauth2/', { ...desired, client_id: randomUUID() });
+      provider = await this.api<AuthentikOAuth2Provider>('POST', '/api/v3/providers/oauth2/', {
+        ...desired,
+        client_id: randomUUID(),
+      });
       try {
-        application = await this.api<{ pk: string; provider: number | null; policy_engine_mode?: string }>('POST', '/api/v3/core/applications/', {
-          name: 'Hola MCP',
-          slug: MCP_APP_SLUG,
-          provider: provider.pk,
-          policy_engine_mode: 'all',
-        });
+        application = await this.api<{ pk: string; provider: number | null; policy_engine_mode?: string }>(
+          'POST',
+          '/api/v3/core/applications/',
+          {
+            name: 'Hola MCP',
+            slug: MCP_APP_SLUG,
+            provider: provider.pk,
+            policy_engine_mode: 'all',
+          },
+        );
       } catch (error) {
         await this.apiDeleteIgnoreMissing(`/api/v3/providers/oauth2/${provider.pk}/`);
         throw new ProvisioningError('failed to create the MCP Authentik application', error);
@@ -775,7 +975,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     }
     if (application.policy_engine_mode !== 'all') {
       await this.api('PATCH', `/api/v3/core/applications/${MCP_APP_SLUG}/`, { policy_engine_mode: 'all' });
-      if (application.policy_engine_mode !== undefined) this.logger.warn('MCP application policy mode drifted; corrected');
+      if (application.policy_engine_mode !== undefined)
+        this.logger.warn('MCP application policy mode drifted; corrected');
     }
 
     const pkce = await this.ensureExpressionPolicy(MCP_PKCE_POLICY, MCP_PKCE_EXPRESSION);
@@ -784,10 +985,19 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     await this.ensurePolicyBinding(application.pk, pkce, 1);
 
     this.logger.info('Ensured MCP OAuth resource', { clientId: provider.client_id });
-    return { issuer, applicationSlug: MCP_APP_SLUG, clientId: provider.client_id, clientSecret: provider.client_secret };
+    return {
+      issuer,
+      applicationSlug: MCP_APP_SLUG,
+      clientId: provider.client_id,
+      clientSecret: provider.client_secret,
+    };
   }
 
-  private async findMcpApplication(): Promise<{ pk: string; provider: number | null; policy_engine_mode?: string } | null> {
+  private async findMcpApplication(): Promise<{
+    pk: string;
+    provider: number | null;
+    policy_engine_mode?: string;
+  } | null> {
     try {
       return await this.api('GET', `/api/v3/core/applications/${MCP_APP_SLUG}/`);
     } catch (error) {
@@ -798,14 +1008,24 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   }
 
   private async ensureNamedGroup(name: string): Promise<string> {
-    const found = (await this.api<{ results: Array<{ pk: string; name: string }> }>('GET', `/api/v3/core/groups/?name=${encodeURIComponent(name)}`)).results?.find((g) => g.name === name);
+    const found = (
+      await this.api<{ results: Array<{ pk: string; name: string }> }>(
+        'GET',
+        `/api/v3/core/groups/?name=${encodeURIComponent(name)}`,
+      )
+    ).results?.find((g) => g.name === name);
     if (found) return found.pk;
     return (await this.api<{ pk: string }>('POST', '/api/v3/core/groups/', { name })).pk;
   }
 
   /** Looked up by NAME on the polymorphic endpoint: `?managed=` only accepts existing values (hola#730). */
   private async ensureScopeMappingByName(name: string, scopeName: string, expression: string): Promise<string> {
-    const found = (await this.api<{ results: Array<{ pk: string; name: string; expression?: string; scope_name?: string }> }>('GET', `/api/v3/propertymappings/all/?name=${encodeURIComponent(name)}`)).results?.find((m) => m.name === name);
+    const found = (
+      await this.api<{ results: Array<{ pk: string; name: string; expression?: string; scope_name?: string }> }>(
+        'GET',
+        `/api/v3/propertymappings/all/?name=${encodeURIComponent(name)}`,
+      )
+    ).results?.find((m) => m.name === name);
     const body = { name, scope_name: scopeName, expression };
     if (!found) return (await this.api<{ pk: string }>('POST', '/api/v3/propertymappings/provider/scope/', body)).pk;
     if (found.expression !== expression || found.scope_name !== scopeName) {
@@ -816,8 +1036,20 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   }
 
   private async ensureExpressionPolicy(name: string, expression: string): Promise<string> {
-    const found = (await this.api<{ results: Array<{ pk: string; name: string; expression?: string }> }>('GET', `/api/v3/policies/expression/?name=${encodeURIComponent(name)}`)).results?.find((p) => p.name === name);
-    if (!found) return (await this.api<{ pk: string }>('POST', '/api/v3/policies/expression/', { name, expression, execution_logging: true })).pk;
+    const found = (
+      await this.api<{ results: Array<{ pk: string; name: string; expression?: string }> }>(
+        'GET',
+        `/api/v3/policies/expression/?name=${encodeURIComponent(name)}`,
+      )
+    ).results?.find((p) => p.name === name);
+    if (!found)
+      return (
+        await this.api<{ pk: string }>('POST', '/api/v3/policies/expression/', {
+          name,
+          expression,
+          execution_logging: true,
+        })
+      ).pk;
     if (found.expression !== expression) {
       await this.api('PATCH', `/api/v3/policies/expression/${found.pk}/`, { expression });
       this.logger.warn('MCP policy drifted; corrected', { name });
@@ -826,13 +1058,26 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   }
 
   private async ensurePolicyBinding(target: string, policy: string, order: number): Promise<void> {
-    const existing = await this.api<{ results: Array<{ policy: string | null }> }>('GET', `/api/v3/policies/bindings/?target=${encodeURIComponent(target)}`);
+    const existing = await this.api<{ results: Array<{ policy: string | null }> }>(
+      'GET',
+      `/api/v3/policies/bindings/?target=${encodeURIComponent(target)}`,
+    );
     if (existing.results?.some((b) => b.policy === policy)) return;
-    await this.api('POST', '/api/v3/policies/bindings/', { target, policy, order, enabled: true, negate: false, timeout: 30 });
+    await this.api('POST', '/api/v3/policies/bindings/', {
+      target,
+      policy,
+      order,
+      enabled: true,
+      negate: false,
+      timeout: 30,
+    });
   }
 
   private async findUserByUuid(userUuid: string): Promise<{ pk: number; username?: string }> {
-    const res = await this.api<{ results: Array<{ pk: number; uuid?: string; username?: string }> }>('GET', `/api/v3/core/users/?uuid=${encodeURIComponent(userUuid)}`);
+    const res = await this.api<{ results: Array<{ pk: number; uuid?: string; username?: string }> }>(
+      'GET',
+      `/api/v3/core/users/?uuid=${encodeURIComponent(userUuid)}`,
+    );
     const user = res.results?.find((u) => u.uuid?.toLowerCase() === userUuid.toLowerCase());
     if (!user) throw new ProvisioningError('Authentik user not found for the MCP binding');
     return user;
@@ -856,18 +1101,25 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   async deleteMcpAccessTokens(userUuid: string): Promise<void> {
     const admin = this.config.authentikBootstrapToken;
     if (!admin) {
-      throw new ProvisioningError('Deleting a user\'s MCP tokens needs HOLA_AUTHENTIK_BOOTSTRAP_TOKEN: Authentik lets only a token\'s owner or a superuser delete it');
+      throw new ProvisioningError(
+        "Deleting a user's MCP tokens needs HOLA_AUTHENTIK_BOOTSTRAP_TOKEN: Authentik lets only a token's owner or a superuser delete it",
+      );
     }
     const application = await this.findMcpApplication();
     if (application?.provider == null) return;
     const user = await this.findUserByUuid(userUuid);
     for (const kind of ['access_tokens', 'refresh_tokens'] as const) {
-      const list = await this.request<{ results: Array<{ pk: number }> }>(admin, 'GET', `/api/v3/oauth2/${kind}/?user=${user.pk}&provider=${application.provider}&page_size=100`);
+      const list = await this.request<{ results: Array<{ pk: number }> }>(
+        admin,
+        'GET',
+        `/api/v3/oauth2/${kind}/?user=${user.pk}&provider=${application.provider}&page_size=100`,
+      );
       for (const t of list.results ?? []) {
         try {
           await this.request(admin, 'DELETE', `/api/v3/oauth2/${kind}/${t.pk}/`);
         } catch (error) {
-          const status = error instanceof ProvisioningError ? (error.details as { status?: number })?.status : undefined;
+          const status =
+            error instanceof ProvisioningError ? (error.details as { status?: number })?.status : undefined;
           if (status !== 404) throw error;
         }
       }
@@ -923,11 +1175,19 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       const reuseSlug = existing.applicationSlug ?? slug;
       // Re-reconcile the group restriction so it tracks manifest changes across redeploys.
       await this.reconcileForwardAuthGroups(reuseSlug, input.forwardAuth?.allowedGroups ?? []);
-      this.logger.info('Reused existing forward-auth provider', { deploymentId: input.deploymentId, providerPk: existing.providerPk });
+      this.logger.info('Reused existing forward-auth provider', {
+        deploymentId: input.deploymentId,
+        providerPk: existing.providerPk,
+      });
       return {
         env: {},
         ref: existing,
-        middleware: this.forwardAuthMiddleware(reuseSlug, input.forwardAuth?.bypassPaths, protectedBypassPaths, bypassAuthSecret),
+        middleware: this.forwardAuthMiddleware(
+          reuseSlug,
+          input.forwardAuth?.bypassPaths,
+          protectedBypassPaths,
+          bypassAuthSecret,
+        ),
       };
     }
 
@@ -976,12 +1236,22 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       throw new ProvisioningError(`failed to apply forward-auth group restriction: ${cause}`, error);
     }
 
-    this.logger.info('Provisioned forward-auth provider', { deploymentId: input.deploymentId, providerPk: provider.pk, slug, outpostPk });
+    this.logger.info('Provisioned forward-auth provider', {
+      deploymentId: input.deploymentId,
+      providerPk: provider.pk,
+      slug,
+      outpostPk,
+    });
 
     return {
       env: {},
       ref: { mode: 'forward-auth', providerPk: provider.pk, applicationSlug: slug, outpostPk },
-      middleware: this.forwardAuthMiddleware(slug, input.forwardAuth?.bypassPaths, protectedBypassPaths, bypassAuthSecret),
+      middleware: this.forwardAuthMiddleware(
+        slug,
+        input.forwardAuth?.bypassPaths,
+        protectedBypassPaths,
+        bypassAuthSecret,
+      ),
     };
   }
 
@@ -993,11 +1263,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * Named groups are created if absent (empty), which fails closed until an
    * operator populates them.
    */
-  private async reconcileForwardAuthGroups(
-    slug: string,
-    groupNames: string[],
-    applicationPk?: string,
-  ): Promise<void> {
+  private async reconcileForwardAuthGroups(slug: string, groupNames: string[], applicationPk?: string): Promise<void> {
     const names = groupNames.map((g) => g.trim()).filter(Boolean);
     // No group restriction declared → nothing to reconcile; leave the app open to
     // any authenticated user (the documented default). Return BEFORE querying
@@ -1021,10 +1287,12 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
 
     // Existing group-type bindings on this application (ignore policy/user bindings).
     const bindings =
-      (await this.bindingsApi<{ results: Array<{ pk: string; group: string | null }> }>(
-        'GET',
-        `/api/v3/policies/bindings/?target=${encodeURIComponent(appPk)}`,
-      )).results ?? [];
+      (
+        await this.bindingsApi<{ results: Array<{ pk: string; group: string | null }> }>(
+          'GET',
+          `/api/v3/policies/bindings/?target=${encodeURIComponent(appPk)}`,
+        )
+      ).results ?? [];
     const boundGroups = new Map<string, string>(); // groupPk -> bindingPk
     for (const b of bindings) if (b.group) boundGroups.set(b.group, b.pk);
 
@@ -1095,8 +1363,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
           `"Could not reconcile permissions" warning in the server log). Fix that token, or ${manual.charAt(0).toLowerCase()}${manual.slice(1)}`;
         break;
       case 'granted':
-        remedy =
-          `Hola granted them at start but Authentik still answers 403; check the account's permissions and roles in Authentik`;
+        remedy = `Hola granted them at start but Authentik still answers 403; check the account's permissions and roles in Authentik`;
         break;
       default:
         remedy = manual;
@@ -1108,8 +1375,21 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     );
   }
 
-  /** Find a group by exact name, creating it (empty) if absent; returns its pk. */
-  private async findOrCreateGroupPk(name: string): Promise<string> {
+  /**
+   * Find a group by exact name, creating it (empty) if absent; returns its pk.
+   * Concurrent calls for one name share a single lookup-then-create, so two apps
+   * restricted to the same group and started at once cannot both create it (#775).
+   */
+  private findOrCreateGroupPk(name: string): Promise<string> {
+    const inFlight = this.groupLookups.get(name);
+    if (inFlight) return inFlight;
+    const lookup = this.findOrCreateGroupPkNow(name).finally(() => this.groupLookups.delete(name));
+    this.groupLookups.set(name, lookup);
+    return lookup;
+  }
+  private groupLookups = new Map<string, Promise<string>>();
+
+  private async findOrCreateGroupPkNow(name: string): Promise<string> {
     const found = await this.api<{ results: Array<{ pk: string }> }>(
       'GET',
       `/api/v3/core/groups/?name=${encodeURIComponent(name)}`,
@@ -1126,7 +1406,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     try {
       // Find or create the group.
       const found = await this.api<{ results: Array<{ pk: string; users: number[] }> }>(
-        'GET', `/api/v3/core/groups/?name=${encodeURIComponent(name)}`
+        'GET',
+        `/api/v3/core/groups/?name=${encodeURIComponent(name)}`,
       );
       let group = found.results?.[0];
       if (!group) {
@@ -1136,15 +1417,16 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
 
       // Seed all current superusers so platform admins are members (and thus
       // satisfy any app/dashboard admin-group mapping that points here).
-      const supers = await this.api<{ results: Array<{ pk: number }> }>(
-        'GET', '/api/v3/core/users/?is_superuser=true'
-      );
-      const superPks = (supers.results ?? []).map(u => u.pk);
+      const supers = await this.api<{ results: Array<{ pk: number }> }>('GET', '/api/v3/core/users/?is_superuser=true');
+      const superPks = (supers.results ?? []).map((u) => u.pk);
       const current = group.users ?? [];
       const merged = Array.from(new Set([...current, ...superPks]));
       if (merged.length !== current.length) {
         await this.api('PATCH', `/api/v3/core/groups/${group.pk}/`, { users: merged });
-        this.logger.info('Seeded superusers into platform admin group', { name, added: merged.length - current.length });
+        this.logger.info('Seeded superusers into platform admin group', {
+          name,
+          added: merged.length - current.length,
+        });
       }
     } catch (error) {
       this.logger.warn('Could not ensure platform admin group; admin mapping may have no members yet', {
@@ -1168,22 +1450,26 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       // Find (by email) or create the internal user.
       type AkUser = { pk: number; username?: string; name?: string; last_login: string | null };
       const found = await this.api<{ results: AkUser[] }>(
-        'GET', `/api/v3/core/users/?email=${encodeURIComponent(email)}`
+        'GET',
+        `/api/v3/core/users/?email=${encodeURIComponent(email)}`,
       );
       let user = found.results?.[0];
       let created = false;
       if (!user) {
         user = await this.api<AkUser>('POST', '/api/v3/core/users/', {
-          username, email, name, type: 'internal', is_active: true, path: 'users',
+          username,
+          email,
+          name,
+          type: 'internal',
+          is_active: true,
+          path: 'users',
         });
         created = true;
         this.logger.info('Provisioned named admin user', { email, username, pk: user.pk });
       }
 
       await this.addUserToGroup(adminGroup, user.pk);
-      const identity = user.username
-        ? { username: user.username, email, name: user.name || name }
-        : undefined;
+      const identity = user.username ? { username: user.username, email, name: user.name || name } : undefined;
 
       // Only mint a recovery link until they've logged in once, so we don't emit a
       // fresh one on every restart after they're set up.
@@ -1191,12 +1477,16 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
 
       const recoveryLink = await this.mintRecoveryLink(user.pk);
       if (!recoveryLink) {
-        this.logger.warn('Could not mint admin recovery link; set the password via akadmin or configure a recovery flow', { email });
+        this.logger.warn(
+          'Could not mint admin recovery link; set the password via akadmin or configure a recovery flow',
+          { email },
+        );
       }
       return { created, recoveryLink, identity };
     } catch (error) {
       this.logger.warn('Could not ensure bootstrap admin user', {
-        email, error: error instanceof Error ? error.message : String(error),
+        email,
+        error: error instanceof Error ? error.message : String(error),
       });
       return { created: false };
     }
@@ -1205,7 +1495,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   /** Add a single user to a group by name (creating the group if needed). */
   private async addUserToGroup(groupName: string, userPk: number): Promise<void> {
     const found = await this.api<{ results: Array<{ pk: string; users: number[] }> }>(
-      'GET', `/api/v3/core/groups/?name=${encodeURIComponent(groupName)}`
+      'GET',
+      `/api/v3/core/groups/?name=${encodeURIComponent(groupName)}`,
     );
     let group = found.results?.[0];
     if (!group) {
@@ -1217,8 +1508,9 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     }
   }
 
-  /** Overridable indirection so tests can exercise the retry loop without waiting. */
+  /** Overridable indirection (or `deps.sleep`) so tests can exercise the retry loops without waiting. */
   protected sleep(ms: number): Promise<void> {
+    if (this.sleepFn) return this.sleepFn(ms);
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
@@ -1310,9 +1602,9 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    */
   private async ensureBrandRecoveryFlow(): Promise<boolean> {
     try {
-      let flowPk: string | undefined = (await this.api<{ results: Array<{ pk: string }> }>(
-        'GET', '/api/v3/flows/instances/?designation=recovery'
-      )).results?.[0]?.pk;
+      let flowPk: string | undefined = (
+        await this.api<{ results: Array<{ pk: string }> }>('GET', '/api/v3/flows/instances/?designation=recovery')
+      ).results?.[0]?.pk;
       if (!flowPk) flowPk = await this.createRecoveryFlow();
       if (!flowPk) return false; // couldn't find or create one yet — retry later
       // Self-heal: make sure the flow ends by logging the user in. Runs for an
@@ -1320,7 +1612,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       // flow was built with the wrong terminal stage converge without a rebuild.
       await this.ensureRecoveryFlowAutoLogin(flowPk);
       const brands = await this.api<{ results: Array<{ brand_uuid: string; flow_recovery: string | null }> }>(
-        'GET', '/api/v3/core/brands/?default=true'
+        'GET',
+        '/api/v3/core/brands/?default=true',
       );
       const brand = brands.results?.[0];
       if (!brand) return false;
@@ -1349,18 +1642,22 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    */
   private async createRecoveryFlow(): Promise<string | undefined> {
     const slug = 'hola-recovery';
-    const existing = (await this.api<{ results: Array<{ pk: string }> }>(
-      'GET', `/api/v3/flows/instances/?slug=${slug}`
-    )).results?.[0]?.pk;
+    const existing = (
+      await this.api<{ results: Array<{ pk: string }> }>('GET', `/api/v3/flows/instances/?slug=${slug}`)
+    ).results?.[0]?.pk;
     if (existing) return existing;
     // Reuse the password-change flow's stages (prompt for a new password + write it).
-    const pwFlowPk = (await this.api<{ results: Array<{ pk: string }> }>(
-      'GET', '/api/v3/flows/instances/?slug=default-password-change'
-    )).results?.[0]?.pk;
+    const pwFlowPk = (
+      await this.api<{ results: Array<{ pk: string }> }>('GET', '/api/v3/flows/instances/?slug=default-password-change')
+    ).results?.[0]?.pk;
     if (!pwFlowPk) return undefined; // default blueprints not applied yet
-    const bindings = (await this.api<{ results: Array<{ stage: string; order: number }> }>(
-      'GET', `/api/v3/flows/bindings/?target=${pwFlowPk}`
-    )).results ?? [];
+    const bindings =
+      (
+        await this.api<{ results: Array<{ stage: string; order: number }> }>(
+          'GET',
+          `/api/v3/flows/bindings/?target=${pwFlowPk}`,
+        )
+      ).results ?? [];
     if (!bindings.length) return undefined;
     const flow = await this.api<{ pk: string }>('POST', '/api/v3/flows/instances/', {
       name: 'Hola Recovery',
@@ -1399,9 +1696,12 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * operator unauthenticated after set-password and bounced to a login screen.
    */
   private async ensureRecoveryFlowAutoLogin(flowPk: string): Promise<void> {
-    const bindings = (await this.api<{
-      results: Array<{ pk: string; order: number; stage_obj?: { component?: string } }>;
-    }>('GET', `/api/v3/flows/bindings/?target=${flowPk}&ordering=order`)).results ?? [];
+    const bindings =
+      (
+        await this.api<{
+          results: Array<{ pk: string; order: number; stage_obj?: { component?: string } }>;
+        }>('GET', `/api/v3/flows/bindings/?target=${flowPk}&ordering=order`)
+      ).results ?? [];
 
     let changed = false;
     // Drop stray credential stages (e.g. the mis-bound password stage).
@@ -1419,7 +1719,9 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       const loginStagePk = await this.resolveLoginStagePk();
       if (loginStagePk) {
         const keptMaxOrder = bindings
-          .filter((b) => !RealAuthentikProvisionerService.STRAY_RECOVERY_STAGE_COMPONENTS.has(b.stage_obj?.component ?? ''))
+          .filter(
+            (b) => !RealAuthentikProvisionerService.STRAY_RECOVERY_STAGE_COMPONENTS.has(b.stage_obj?.component ?? ''),
+          )
           .reduce((max, b) => Math.max(max, b.order), -1);
         await this.api('POST', '/api/v3/flows/bindings/', {
           target: flowPk,
@@ -1452,23 +1754,41 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * and prefer the one named `default-authentication-login`.
    */
   private async resolveLoginStagePk(): Promise<string | undefined> {
-    const all = (await this.api<{ results: Array<{ pk: string; name?: string; component?: string }> }>(
-      'GET', '/api/v3/stages/all/'
-    )).results ?? [];
+    const all =
+      (
+        await this.api<{ results: Array<{ pk: string; name?: string; component?: string }> }>(
+          'GET',
+          '/api/v3/stages/all/',
+        )
+      ).results ?? [];
     const logins = all.filter((s) => s.component === RealAuthentikProvisionerService.LOGIN_STAGE_COMPONENT);
     if (!logins.length) return undefined;
     const preferred = logins.find((s) => (s.name ?? '').toLowerCase() === 'default-authentication-login');
     return (preferred ?? logins[0]).pk;
   }
 
+  /**
+   * Serialize this process's read-modify-writes of an outpost's provider list.
+   * Each one GETs the list and PATCHes it back whole, so two forward-auth starts
+   * running at once (a boot pass, an upgrade's restarts) would each write the list
+   * they read, and the later write would drop the other's provider (#775).
+   */
+  private withOutpostLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.outpostQueue.then(fn, fn);
+    this.outpostQueue = run.catch(() => undefined);
+    return run;
+  }
+  private outpostQueue: Promise<unknown> = Promise.resolve();
+
   /** Add a proxy provider to the embedded outpost; returns the outpost pk. */
-  private async addProviderToEmbeddedOutpost(providerPk: number): Promise<number | undefined> {
+  private addProviderToEmbeddedOutpost(providerPk: number): Promise<number | undefined> {
+    return this.withOutpostLock(() => this.addProviderToEmbeddedOutpostNow(providerPk));
+  }
+
+  private async addProviderToEmbeddedOutpostNow(providerPk: number): Promise<number | undefined> {
     const list = await this.api<{
       results: Array<{ pk: number; providers: number[]; config?: Record<string, unknown> }>;
-    }>(
-      'GET',
-      `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent('authentik Embedded Outpost')}`
-    );
+    }>('GET', `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent('authentik Embedded Outpost')}`);
     const outpost = list.results?.[0];
     if (!outpost) {
       this.logger.warn('Embedded outpost not found; forward-auth will not enforce until bound');
@@ -1504,15 +1824,20 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     opts: { rollback?: boolean } = {},
   ): Promise<void> {
     try {
-      const outpost = await this.api<{ providers: number[] }>('GET', `/api/v3/outposts/instances/${outpostPk}/`);
-      const providers = (outpost.providers ?? []).filter(p => p !== providerPk);
-      await this.api('PATCH', `/api/v3/outposts/instances/${outpostPk}/`, { providers });
+      await this.withOutpostLock(async () => {
+        const outpost = await this.api<{ providers: number[] }>('GET', `/api/v3/outposts/instances/${outpostPk}/`);
+        const providers = (outpost.providers ?? []).filter((p) => p !== providerPk);
+        await this.api('PATCH', `/api/v3/outposts/instances/${outpostPk}/`, { providers });
+      });
     } catch (error) {
       const detail = { outpostPk, providerPk, error: error instanceof Error ? error.message : String(error) };
       if (opts.rollback) {
         // Cleanup after an install already failed for another reason; the provider
         // is deleted right after, which detaches it anyway. Not the cause.
-        this.logger.info('Rollback cleanup: could not detach provider from outpost (secondary to the install error)', detail);
+        this.logger.info(
+          'Rollback cleanup: could not detach provider from outpost (secondary to the install error)',
+          detail,
+        );
       } else {
         this.logger.warn('Failed to detach provider from outpost; continuing', detail);
       }
@@ -1688,7 +2013,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   /** resolveFlowPk against an explicit token (the scoped one may not exist yet). */
   private async resolveFlowPkWith(token: string, slug: string, designation: string): Promise<string> {
     try {
-      const flow = await this.request<{ pk: string }>(token, 'GET', `/api/v3/flows/instances/${encodeURIComponent(slug)}/`);
+      const flow = await this.request<{ pk: string }>(
+        token,
+        'GET',
+        `/api/v3/flows/instances/${encodeURIComponent(slug)}/`,
+      );
       return flow.pk;
     } catch (error) {
       const list = await this.request<{ results: Array<{ pk: string }> }>(
@@ -1721,7 +2050,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     clientId: string,
     clientSecret: string,
     redirectUri: string,
-    slug: string
+    slug: string,
   ): Record<string, string> {
     const out: Record<string, string> = {};
     const names = oidc?.env;
@@ -1761,7 +2090,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     } catch (error) {
       const list = await this.api<{ results: Array<{ pk: string }> }>(
         'GET',
-        `/api/v3/flows/instances/?designation=${encodeURIComponent(designation)}&ordering=slug`
+        `/api/v3/flows/instances/?designation=${encodeURIComponent(designation)}&ordering=slug`,
       );
       if (list.results?.[0]?.pk) return list.results[0].pk;
       throw error;
@@ -1837,7 +2166,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   private async ensureRoleClaimMapping(
     roleClaim: NonNullable<ProvisionInput['oidc']>['roleClaim'],
     slug: string,
-    requestedScopes: string[]
+    requestedScopes: string[],
   ): Promise<string | undefined> {
     if (!roleClaim) return undefined;
     const claim = roleClaim.claim;
@@ -1861,7 +2190,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     try {
       const found = await this.api<{ results: Array<{ pk: string }> }>(
         'GET',
-        `/api/v3/propertymappings/all/?managed=${encodeURIComponent(managed)}`
+        `/api/v3/propertymappings/all/?managed=${encodeURIComponent(managed)}`,
       );
       const existing = found.results?.[0];
       if (existing) {
@@ -1894,14 +2223,16 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       return this.config.authentikApiToken;
     }
     if (this.config.authentikBootstrapToken) {
-      this.scopedTokenPromise ??= this.bootstrapScopedToken(this.config.authentikBootstrapToken).catch(err => {
+      this.scopedTokenPromise ??= this.bootstrapScopedToken(this.config.authentikBootstrapToken).catch((err) => {
         // Don't cache a failed bootstrap — allow a later call to retry.
         this.scopedTokenPromise = undefined;
         throw err;
       });
       return this.scopedTokenPromise;
     }
-    throw new ProvisioningError('no Authentik token configured (set HOLA_AUTHENTIK_API_TOKEN or HOLA_AUTHENTIK_BOOTSTRAP_TOKEN)');
+    throw new ProvisioningError(
+      'no Authentik token configured (set HOLA_AUTHENTIK_API_TOKEN or HOLA_AUTHENTIK_BOOTSTRAP_TOKEN)',
+    );
   }
   private scopedTokenPromise?: Promise<string>;
   private pinnedReconcilePromise?: Promise<void>;
@@ -1995,13 +2326,18 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     const existing = await this.request<{ results: Array<{ pk: number }> }>(
       bootstrapToken,
       'GET',
-      `/api/v3/core/users/?username=${encodeURIComponent(PROVISIONER_USERNAME)}`
+      `/api/v3/core/users/?username=${encodeURIComponent(PROVISIONER_USERNAME)}`,
     );
     if (existing.results?.[0]?.pk != null) return existing.results[0].pk;
-    const created = await this.request<{ user_pk: number }>(bootstrapToken, 'POST', '/api/v3/core/users/service_account/', {
-      name: PROVISIONER_USERNAME,
-      create_group: false,
-    });
+    const created = await this.request<{ user_pk: number }>(
+      bootstrapToken,
+      'POST',
+      '/api/v3/core/users/service_account/',
+      {
+        name: PROVISIONER_USERNAME,
+        create_group: false,
+      },
+    );
     return created.user_pk;
   }
 
@@ -2032,9 +2368,55 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     return this.request<T>(await this.getApiToken(), method, path, body);
   }
 
-  private async request<T = unknown>(token: string, method: string, path: string, body?: unknown): Promise<T> {
+  /**
+   * One Authentik API call. An idempotent call ({@link isIdempotentAuthentikCall})
+   * that times out, cannot connect, or is answered 429/502/503/504 is retried up
+   * to {@link AUTHENTIK_MAX_ATTEMPTS} times with exponential backoff (#775); any
+   * other failure, and every failure of a creating POST, is reported at once.
+   */
+  private async request<T = unknown>(
+    token: string,
+    method: string,
+    path: string,
+    body?: unknown,
+    opts: { retry?: boolean } = {},
+  ): Promise<T> {
     if (!this.config.authentikUrl) throw new ProvisioningError('HOLA_AUTHENTIK_URL is not configured');
+    const retryable = opts.retry !== false && isIdempotentAuthentikCall(method, path);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.requestOnce<T>(token, method, path, body);
+      } catch (error) {
+        if (!(error instanceof ProvisioningError) || !transientFailures.has(error)) throw error;
+        const timeoutHint = `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS=${this.config.fetchTimeoutMs} ms`;
+        if (!retryable) {
+          throw new ProvisioningError(
+            `${error.message} (not retried: the call is not idempotent and may already have been applied; ` +
+              `each attempt is bounded by ${timeoutHint})`,
+            error.details,
+          );
+        }
+        if (attempt >= AUTHENTIK_MAX_ATTEMPTS) {
+          throw new ProvisioningError(
+            `${error.message} (gave up after ${attempt} attempts; each attempt is bounded by ${timeoutHint})`,
+            error.details,
+          );
+        }
+        const base = AUTHENTIK_RETRY_BASE_MS * 2 ** (attempt - 1);
+        const delayMs = Math.round(base + this.random() * base * 0.25);
+        this.logger.warn('Authentik call failed transiently; retrying', {
+          method,
+          path,
+          attempt,
+          delayMs,
+          error: error.message,
+        });
+        await this.sleep(delayMs);
+      }
+    }
+  }
 
+  private async requestOnce<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
     const controller = new AbortController();
     const tid = setTimeout(() => controller.abort(), this.config.fetchTimeoutMs);
     try {
@@ -2050,7 +2432,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       });
       if (!res.ok) {
         const text = await res.text().catch(() => '');
-        throw new ProvisioningError(`Authentik ${method} ${path} failed: ${res.status}`, { status: res.status, body: text });
+        throw authentikCallError(
+          `Authentik ${method} ${path} failed: ${res.status}`,
+          { status: res.status, body: text },
+          TRANSIENT_STATUSES.has(res.status),
+        );
       }
       if (res.status === 204) return undefined as T;
       const text = await res.text();
@@ -2058,9 +2444,20 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     } catch (error) {
       if (error instanceof ProvisioningError) throw error;
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new ProvisioningError(`Authentik ${method} ${path} timed out`);
+        throw authentikCallError(
+          `Authentik ${method} ${path} timed out after ${this.config.fetchTimeoutMs} ms`,
+          { timedOut: true },
+          true,
+        );
       }
-      throw new ProvisioningError(`Authentik ${method} ${path} error: ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof SyntaxError) {
+        throw new ProvisioningError(`Authentik ${method} ${path} error: ${error.message}`);
+      }
+      throw authentikCallError(
+        `Authentik ${method} ${path} error: ${error instanceof Error ? error.message : String(error)}`,
+        undefined,
+        true,
+      );
     } finally {
       clearTimeout(tid);
     }
@@ -2094,6 +2491,11 @@ export class MockProvisionerService implements ProvisionerService {
 
   async healthCheck(): Promise<ServiceHealth> {
     return { healthy: true, lastCheck: new Date() };
+  }
+
+  /** No backend to wait for. */
+  async waitUntilReady(): Promise<SsoReadiness> {
+    return { ready: true, boundMs: 0 };
   }
 
   assertCanProvisionAuthMode(mode: AuthMode, appName: string): void {
@@ -2183,7 +2585,12 @@ export class MockProvisionerService implements ProvisionerService {
 
   async ensureMcpResource(input: McpResourceInput): Promise<McpResourceResult> {
     this.mcpCalls.push(`ensure:${input.resource}`);
-    return { issuer: `https://auth.mock/application/o/${MCP_APP_SLUG}/`, applicationSlug: MCP_APP_SLUG, clientId: 'mock-mcp-client', clientSecret: 'mock-mcp-client-secret' };
+    return {
+      issuer: `https://auth.mock/application/o/${MCP_APP_SLUG}/`,
+      applicationSlug: MCP_APP_SLUG,
+      clientId: 'mock-mcp-client',
+      clientSecret: 'mock-mcp-client-secret',
+    };
   }
 
   async setMcpAccess(userUuid: string, member: boolean): Promise<{ username?: string }> {
@@ -2216,7 +2623,7 @@ const MODES_REQUIRING_BACKEND: ReadonlySet<AuthMode> = new Set(['forward-auth', 
 function assertModeRunnableWithoutBackend(mode: AuthMode, appName: string): void {
   if (MODES_REQUIRING_BACKEND.has(mode)) {
     throw new ProvisioningError(
-      `App "${appName}" requires auth mode "${mode}", which needs an auth backend. Set HOLA_AUTH_MODE=authentik to install it.`
+      `App "${appName}" requires auth mode "${mode}", which needs an auth backend. Set HOLA_AUTH_MODE=authentik to install it.`,
     );
   }
 }
@@ -2241,6 +2648,11 @@ export class NoneProvisionerService implements ProvisionerService {
 
   async healthCheck(): Promise<ServiceHealth> {
     return { healthy: true, lastCheck: new Date() };
+  }
+
+  /** `HOLA_AUTH_MODE=none`: no backend, so nothing ever waits on one (#774). */
+  async waitUntilReady(): Promise<SsoReadiness> {
+    return { ready: true, boundMs: 0 };
   }
 
   assertCanProvisionAuthMode(mode: AuthMode, appName: string): void {

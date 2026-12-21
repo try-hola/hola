@@ -14,13 +14,29 @@ import type { EventBus } from './event-bus';
 import type { Job as SharedJob, JobStatus as SharedJobStatus, JobType as SharedJobType } from '@hola/shared';
 
 // Simple in-process pub-sub for job updates
- type Listener<T> = (event: T) => void;
- class Bus<TopicKey, Payload> {
+type Listener<T> = (event: T) => void;
+class Bus<TopicKey, Payload> {
   private listeners = new Map<string, Set<Listener<Payload>>>();
-  private key(topic: TopicKey): string { return String(topic); }
-  emit(topic: TopicKey, payload: Payload) { this.listeners.get(this.key(topic))?.forEach(fn => fn(payload)); }
-  on(topic: TopicKey, listener: Listener<Payload>) { const k = this.key(topic); if (!this.listeners.has(k)) this.listeners.set(k, new Set()); this.listeners.get(k)!.add(listener); return { unsubscribe: () => { const s = this.listeners.get(k); if (!s) return; s.delete(listener); if (s.size === 0) this.listeners.delete(k); } }; }
- }
+  private key(topic: TopicKey): string {
+    return String(topic);
+  }
+  emit(topic: TopicKey, payload: Payload) {
+    this.listeners.get(this.key(topic))?.forEach((fn) => fn(payload));
+  }
+  on(topic: TopicKey, listener: Listener<Payload>) {
+    const k = this.key(topic);
+    if (!this.listeners.has(k)) this.listeners.set(k, new Set());
+    this.listeners.get(k)!.add(listener);
+    return {
+      unsubscribe: () => {
+        const s = this.listeners.get(k);
+        if (!s) return;
+        s.delete(listener);
+        if (s.size === 0) this.listeners.delete(k);
+      },
+    };
+  }
+}
 
 export type JobUpdate = { id: string; status: SharedJobStatus; progress?: number; finishedAt?: string };
 
@@ -163,6 +179,26 @@ export class JobCancelledError extends Error {
   }
 }
 
+/** A job an executor deferred, waiting to re-enter the queue; `timer` once its return is armed. */
+type DeferredEntry = { deploymentId?: string; timer?: ReturnType<typeof setTimeout> };
+
+/**
+ * Thrown by an executor whose job cannot run YET (#774): a dependency it needs
+ * (the SSO backend) is not answering, and nothing has been touched. The job
+ * service puts the job back in the queue, `queued` again, and dispatches it after
+ * `delayMs`, with its concurrency slot and deployment lock free in between, so the
+ * wait holds up nothing else. The message is written to the job log.
+ */
+export class JobDeferredError extends Error {
+  constructor(
+    message: string,
+    readonly delayMs: number,
+  ) {
+    super(message);
+    this.name = 'JobDeferredError';
+  }
+}
+
 export interface CreateJobParams {
   type: SharedJobType;
   payload?: Record<string, unknown>;
@@ -284,7 +320,11 @@ export class RealJobService implements JobService {
   private baseBackoffMs = Number(process.env.HOLA_JOBS_BACKOFF_MS || 500);
   private executor?: JobExecutor;
 
-  constructor(db: DatabaseService, logging: LoggingService, private eventBus?: EventBus) {
+  constructor(
+    db: DatabaseService,
+    logging: LoggingService,
+    private eventBus?: EventBus,
+  ) {
     this.db = db;
     this.repo = new DatabaseJobRepository(this.db);
     this.logging = logging;
@@ -335,14 +375,35 @@ export class RealJobService implements JobService {
       if (index === -1) return;
       const [entry] = this.queue.splice(index, 1);
       if (entry.deploymentId) this.locks.tryAcquire(entry.deploymentId);
-      this.runJob(entry.id, entry.deploymentId).catch(err => {
+      this.runJob(entry.id, entry.deploymentId).catch((err) => {
         this.logger.error('Job execution crashed', err as Error, { jobId: entry.id });
       });
     }
   }
 
   isDeploymentBusy(deploymentId: string): boolean {
-    return this.locks.isHeld(deploymentId) || this.queue.some((e) => e.deploymentId === deploymentId);
+    return (
+      this.locks.isHeld(deploymentId) ||
+      this.queue.some((e) => e.deploymentId === deploymentId) ||
+      [...this.deferred.values()].some((d) => d.deploymentId === deploymentId)
+    );
+  }
+
+  /**
+   * Schedules a deferred job's return to the queue. A field so tests can
+   * capture and fire it deterministically, like {@link deadlineScheduler}.
+   */
+  deferScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
+  /** Jobs an executor deferred (#774), waiting to re-enter the queue. Still `pending` in the table. */
+  private deferred = new Map<string, DeferredEntry>();
+
+  /** Drop a deferred job's pending return to the queue; true if it was deferred. */
+  private dropDeferred(id: string): boolean {
+    const entry = this.deferred.get(id);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    this.deferred.delete(id);
+    return true;
   }
 
   runExclusive<T>(deploymentId: string, fn: () => Promise<T>): Promise<T> {
@@ -377,6 +438,11 @@ export class RealJobService implements JobService {
   async discardDeploymentJobs(deploymentId: string): Promise<void> {
     const queued = this.queue.filter((e) => e.deploymentId === deploymentId);
     this.queue = this.queue.filter((e) => e.deploymentId !== deploymentId);
+    for (const [id, entry] of [...this.deferred]) {
+      if (entry.deploymentId !== deploymentId) continue;
+      this.dropDeferred(id);
+      queued.push({ id, deploymentId });
+    }
     for (const entry of queued) {
       this.cancelled.add(entry.id);
       await this.repo.updateStatus(entry.id, 'cancelled').catch(() => undefined);
@@ -474,12 +540,7 @@ export class RealJobService implements JobService {
       }
 
       // Simulated steps with logs and progress (fallback for unhandled job types)
-      const steps = [
-        'Initializing task',
-        'Preparing environment',
-        'Executing operation',
-        'Finalizing',
-      ];
+      const steps = ['Initializing task', 'Preparing environment', 'Executing operation', 'Finalizing'];
 
       for (let i = 0; i < steps.length; i++) {
         // Cooperative cancellation before each step
@@ -523,8 +584,13 @@ export class RealJobService implements JobService {
       await this.logging.logJob(id, 'info', 'Job completed');
     } catch (error) {
       releaseDeployment();
+      if (error instanceof JobDeferredError && !this.cancelled.has(id)) {
+        await this.deferJob(id, deploymentId, error);
+        return;
+      }
       const finishedAt = new Date().toISOString();
-      if (error instanceof JobCancelledError) {
+      // A deferral of a job cancelled while it ran ends it as cancelled: nothing ran.
+      if (error instanceof JobCancelledError || error instanceof JobDeferredError) {
         await this.repo.updateStatus(id, 'cancelled');
         this.cancelled.delete(id);
         this.notify(id, { id, status: 'failed', finishedAt });
@@ -532,7 +598,9 @@ export class RealJobService implements JobService {
       } else {
         await this.repo.update(id, { status: 'failed', error: error instanceof Error ? error.message : String(error) });
         this.notify(id, { id, status: 'failed', finishedAt });
-        await this.logging.logJob(id, 'error', 'Job failed', { error: error instanceof Error ? error.message : String(error) });
+        await this.logging.logJob(id, 'error', 'Job failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     } finally {
       if (this.slotReleased.delete(id)) {
@@ -554,6 +622,51 @@ export class RealJobService implements JobService {
   }
 
   /**
+   * Put a job an executor deferred back to `pending` and re-enqueue it after its
+   * delay (#774). Its slot and deployment lock are already free (the caller
+   * released the lock; `finally` frees the slot), so other work runs meanwhile.
+   * It stays visible to {@link isDeploymentBusy} and cancellable while it waits,
+   * and a restart resumes it like any other pending job.
+   */
+  private async deferJob(id: string, deploymentId: string | undefined, error: JobDeferredError): Promise<void> {
+    // Registered BEFORE the first await: the deployment lock is already free, so
+    // from this instant the job must read busy, and a cancel or discard arriving
+    // while the writes below are in flight must find it (and drop it) here.
+    const entry: DeferredEntry = deploymentId ? { deploymentId } : {};
+    this.deferred.set(id, entry);
+    try {
+      await this.repo.update(id, { status: 'pending', progress: 0 });
+      this.notify(id, { id, status: 'queued', progress: 0 });
+      await this.logging.logJob(id, 'warn', error.message, { retryInMs: error.delayMs });
+    } catch (err) {
+      if (this.deferred.get(id) === entry) this.deferred.delete(id);
+      throw err;
+    }
+    // Cancelled while the deferral was recorded: either `cancelJob` read the row
+    // `running` and only raised the flag (which `runJob`'s `finally` would clear),
+    // or it/`discardDeploymentJobs` read `pending`, dropped the entry and wrote
+    // `cancelled`, which the `pending` write above may have overwritten. Either
+    // way nothing ran, and the job must end cancelled rather than come back.
+    if (this.deferred.get(id) !== entry || this.cancelled.has(id)) {
+      if (this.deferred.get(id) === entry) this.deferred.delete(id);
+      await this.repo.updateStatus(id, 'cancelled');
+      this.notify(id, { id, status: 'failed', finishedAt: new Date().toISOString() });
+      await this.logging.logJob(id, 'warn', 'Job cancelled');
+      return;
+    }
+    entry.timer = this.deferScheduler(
+      () => {
+        if (this.deferred.get(id) !== entry) return;
+        this.deferred.delete(id);
+        this.enqueue(id, deploymentId);
+      },
+      Math.max(0, error.delayMs),
+    );
+    // A pending retry is no reason to hold the process open (like the deadline timer).
+    entry.timer?.unref?.();
+  }
+
+  /**
    * Race an executor against the job deadline (spec 014, FR-040, #573).
    *
    * On expiry the job is failed and its CONCURRENCY SLOT is released at once,
@@ -563,7 +676,11 @@ export class RealJobService implements JobService {
    * be touching, which is the F10 defect in a new place. A wedged deployment's
    * own later jobs therefore wait; force removal is the operator's way out.
    */
-  private async raceDeadline<T>(id: string, deploymentId: string | undefined, work: Promise<T>): Promise<T | typeof DEADLINE_EXCEEDED> {
+  private async raceDeadline<T>(
+    id: string,
+    deploymentId: string | undefined,
+    work: Promise<T>,
+  ): Promise<T | typeof DEADLINE_EXCEEDED> {
     const limit = jobDeadlineMs();
     if (limit <= 0) return work;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -606,7 +723,10 @@ export class RealJobService implements JobService {
       this.notify(id, { id, status: 'failed', finishedAt: new Date().toISOString() });
       await this.logging.logJob(id, 'error', message, deploymentId ? { deploymentId } : undefined);
     } catch (err) {
-      this.logger.warn('Could not record a job deadline failure', { id, error: err instanceof Error ? err.message : String(err) });
+      this.logger.warn('Could not record a job deadline failure', {
+        id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
     this.tick();
     return DEADLINE_EXCEEDED;
@@ -636,7 +756,9 @@ export class RealJobService implements JobService {
   private ensureStarted(): Promise<void> {
     if (this.started) return Promise.resolve();
     if (!this.startup) {
-      this.startup = this.recoverAndStart().finally(() => { this.startup = undefined; });
+      this.startup = this.recoverAndStart().finally(() => {
+        this.startup = undefined;
+      });
     }
     return this.startup;
   }
@@ -686,7 +808,11 @@ export class RealJobService implements JobService {
       // showing an in-progress job that never resolves.
       for (const j of orphaned) {
         await this.repo.update(j.id, { status: 'failed', error: 'Interrupted by server restart' });
-        this.interrupted.push({ id: j.id, deploymentId: (j.payload?.deploymentId as string | undefined) || undefined, payload: { ...(j.payload ?? {}) } });
+        this.interrupted.push({
+          id: j.id,
+          deploymentId: (j.payload?.deploymentId as string | undefined) || undefined,
+          payload: { ...(j.payload ?? {}) },
+        });
         this.notify(j.id, { id: j.id, status: 'failed', finishedAt: new Date().toISOString() });
         await this.logging.logJob(j.id, 'error', 'Job failed: interrupted by server restart');
       }
@@ -739,7 +865,8 @@ export class RealJobService implements JobService {
     }
     // Flag for cooperative cancellation and drop it from the queue if still waiting.
     this.cancelled.add(id);
-    this.queue = this.queue.filter(j => j.id !== id);
+    this.queue = this.queue.filter((j) => j.id !== id);
+    this.dropDeferred(id);
     if (entity.status === 'running') {
       // A running job is finalized by runJob once a cooperative checkpoint observes
       // the flag (it throws JobCancelledError) — writing a terminal status here would
@@ -775,7 +902,7 @@ export class RealJobService implements JobService {
       items = await this.repo.findAll();
     }
     const mapped = items.map(toShared);
-    return filter?.deploymentId ? mapped.filter(j => j.deploymentId === filter.deploymentId) : mapped;
+    return filter?.deploymentId ? mapped.filter((j) => j.deploymentId === filter.deploymentId) : mapped;
   }
 
   async interruptedAtStartup(): Promise<readonly InterruptedJob[]> {
@@ -825,7 +952,9 @@ export class RealJobService implements JobService {
     }
   }
 
-  private sleep(ms: number) { return new Promise(res => setTimeout(res, ms)); }
+  private sleep(ms: number) {
+    return new Promise((res) => setTimeout(res, ms));
+  }
 }
 
 export class MockJobService implements JobService {
@@ -902,8 +1031,8 @@ export class MockJobService implements JobService {
 
   async listJobs(filter?: { deploymentId?: string; status?: SharedJobStatus }): Promise<SharedJob[]> {
     let items = Array.from(this.jobs.values());
-    if (filter?.status) items = items.filter(j => j.status === filter.status);
-    if (filter?.deploymentId) items = items.filter(j => j.deploymentId === filter.deploymentId);
+    if (filter?.status) items = items.filter((j) => j.status === filter.status);
+    if (filter?.deploymentId) items = items.filter((j) => j.deploymentId === filter.deploymentId);
     // Sort newest first
     return items.sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
   }
@@ -916,7 +1045,10 @@ export class MockJobService implements JobService {
       if (filter?.status && j.status !== filter.status) continue;
       if (filter?.deploymentId && j.deploymentId !== filter.deploymentId) continue;
       const timer = this.timers.get(id);
-      if (timer) { clearInterval(timer); this.timers.delete(id); }
+      if (timer) {
+        clearInterval(timer);
+        this.timers.delete(id);
+      }
       this.jobs.delete(id);
       removed++;
     }

@@ -6,7 +6,7 @@ import { camelKeys, parseOpts, streamOpts } from './lib/opts';
 import { loadSavedCredentialsIntoEnv } from './lib/saved-credentials';
 
 // Lazy command loaders to avoid unnecessary dependencies until invoked
-const load = async <T,>(p: Promise<T>): Promise<T> => p;
+const load = async <T>(p: Promise<T>): Promise<T> => p;
 
 const prog = sade('hola');
 
@@ -43,7 +43,11 @@ prog
   .option('--env-file', 'Use an existing .env (skip the wizard)')
   .option('--skip-checks', 'Skip live DNS/credential/catalog validation', false)
   .option('--reinstall', 'Wipe an existing install (volumes + data) and reinstall from scratch', false)
-  .option('--allow-unverified', 'Install a release that is unsigned or cannot be verified (a FAILED verification is never allowed)', false)
+  .option(
+    '--allow-unverified',
+    'Install a release that is unsigned or cannot be verified (a FAILED verification is never allowed)',
+    false,
+  )
   .option('--dry-run', 'Print the plan without connecting', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {
@@ -66,7 +70,11 @@ prog
   .option('--no-backup', 'Skip the pre-upgrade snapshot (.env + traefik/acme + hola-data volume)')
   .option('--backup-app-data', 'Also include the (large) app-data bind root in the pre-upgrade snapshot', false)
   .option('--check', 'Report CLI / installed / latest versions without changing anything', false)
-  .option('--allow-unverified', 'Proceed when a release is unsigned or cannot be verified (a FAILED verification is never allowed)', false)
+  .option(
+    '--allow-unverified',
+    'Proceed when a release is unsigned or cannot be verified (a FAILED verification is never allowed)',
+    false,
+  )
   .option('--dry-run', 'Print the plan without connecting', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {
@@ -166,12 +174,15 @@ prog
   .option('--url', 'URL of the source catalog.json')
   .option('--registry', 'Registry host for private packages (with --cred)')
   .option('--cred', 'Stored registry credential id (with --registry)')
-  .option('--allow-registry', 'Registry glob to permit for this source (repeatable or comma-separated; e.g. ghcr.io/acme/*)')
+  .option(
+    '--allow-registry',
+    'Registry glob to permit for this source (repeatable or comma-separated; e.g. ghcr.io/acme/*)',
+  )
   // update-only: `--clear-allow-registry` is how you empty the list, since an
   // omitted --allow-registry means "leave it alone" (a patch, not a replace).
-  .option('--clear-allow-registry', 'On update: clear this source\'s allowed registries', false)
+  .option('--clear-allow-registry', "On update: clear this source's allowed registries", false)
   .option('--enable', 'On update: re-enable a disabled source', false)
-  .option('--disable', 'On update: stop aggregating this source\'s apps', false)
+  .option('--disable', "On update: stop aggregating this source's apps", false)
   .option('--json', 'Print raw JSON output', false)
   .action(async (action, id, opts) => {
     const { runSource } = await load(import('./commands/source/source'));
@@ -193,28 +204,55 @@ prog
   .option('--app-version', 'App version to install (or use <appId>@<version>; default: latest)')
   .option('--name', 'Deployment name (default: the app id); sets the subdomain <name>.<base>')
   .option('--as', 'Alias of --name')
-  .option('--channel', 'Release channel to follow (default: stable, or the pinned version\'s channel)')
+  .option('--channel', "Release channel to follow (default: stable, or the pinned version's channel)")
   .option('--set', 'Override an env var, KEY=VALUE (repeatable)')
-  .option('--profile', 'Enable an optional Compose profile the app declares, e.g. elasticsearch (repeatable, or comma-separated)')
-  .option('--grant', 'Consent to a privileged capability contract the app declares, e.g. backup@1 (repeatable, or comma-separated)')
-  .option('--accept-elevated', 'Consent to an elevated container permission the app declares, e.g. privileged:gitea-runner (repeatable, or comma-separated)')
-  .option('--restore-from', 'Restore from an existing deployment of this app: a deployment id, or "latest" (refuses across two+ unrelated lineages)')
-  .option('--no-restore', 'Explicitly install with no restore (the default when no restore flag is given at all)', false)
+  .option(
+    '--profile',
+    'Enable an optional Compose profile the app declares, e.g. elasticsearch (repeatable, or comma-separated)',
+  )
+  .option(
+    '--grant',
+    'Consent to a privileged capability contract the app declares, e.g. backup@1 (repeatable, or comma-separated)',
+  )
+  .option(
+    '--accept-elevated',
+    'Consent to an elevated container permission the app declares, e.g. privileged:gitea-runner (repeatable, or comma-separated)',
+  )
+  .option(
+    '--restore-from',
+    'Restore from an existing deployment of this app: a deployment id, or "latest" (refuses across two+ unrelated lineages)',
+  )
+  .option(
+    '--no-restore',
+    'Explicitly install with no restore (the default when no restore flag is given at all)',
+    false,
+  )
   .option('--restore-list', 'List restore candidates for this app and exit — installs nothing', false)
   // Deliberately DEFAULTLESS, unlike every other boolean flag here: `carryEnv`
   // is tri-state and a `false` default would collapse "not asked" into "no"
   // (#488). The `parseOpts()` handed to `prog.parse` at the bottom of this file
   // is what stops mri treating it as value-taking; don't add a default here.
-  .option('--carry-env', 'Carry the restore candidate\'s configuration (default: on when it has an environment record)')
-  .option('--no-carry-env', 'Do not carry the restore candidate\'s configuration (needs --ack restore-env-not-carried)', false)
+  .option('--carry-env', "Carry the restore candidate's configuration (default: on when it has an environment record)")
+  .option(
+    '--no-carry-env',
+    "Do not carry the restore candidate's configuration (needs --ack restore-env-not-carried)",
+    false,
+  )
   .option('--ack', 'Acknowledge a restore risk by code, e.g. restore-env-not-carried (repeatable, or comma-separated)')
   .option('--allow-multiple', 'Install a second instance of a single-instance app (needs a distinct --name)', false)
   .option('--source', 'Catalog source id to install from (default: hola)')
-  .option('--registry-cred', 'Stored registry credential id for the app\'s private image (catalog or OCI reference install)')
+  .option(
+    '--registry-cred',
+    "Stored registry credential id for the app's private image (catalog or OCI reference install)",
+  )
   .option('--strict', 'Fail on validation warnings', false)
   .option('--refresh', 'Refresh the catalog before resolving the app and version', false)
   .option('--no-stream', 'Do not watch the deployment job', false)
-  .option('--no-generate-secrets', 'Do not auto-fill empty secrets that have a generate recipe; fail validation instead', false)
+  .option(
+    '--no-generate-secrets',
+    'Do not auto-fill empty secrets that have a generate recipe; fail validation instead',
+    false,
+  )
   .option('--json', 'Print the result as JSON', false)
   .action(async (appId, opts) => {
     const { runInstall } = await load(import('./commands/install/install'));
@@ -270,7 +308,17 @@ prog
     await runDeploymentLogs(deploymentId, camelKeys(opts));
   });
 
-// stop / restart — lifecycle actions on a deployment
+// start / stop / restart — lifecycle actions on a deployment
+prog
+  .command('start <deploymentId>')
+  .describe('Start a deployment')
+  .option('--no-stream', 'Do not watch the action job', false)
+  .option('--json', 'Print the result as JSON', false)
+  .action(async (deploymentId, opts) => {
+    const { runDeploymentAction } = await load(import('./commands/deployments/actions'));
+    await runDeploymentAction('start', deploymentId, streamOpts(opts));
+  });
+
 prog
   .command('stop <deploymentId>')
   .describe('Stop a deployment')
@@ -311,8 +359,16 @@ prog
   .example('rollback gitea-ab12cd34 --restore-data   # and restore its pre-upgrade data snapshot')
   .option('--to', 'Target release id (default: the previous release)')
   .option('--reason', 'Reason recorded with the rollback')
-  .option('--restore-data', 'Also restore the pre-upgrade data snapshot taken when the target release was last active', false)
-  .option('--image-only', 'Roll back the containers only, even across a one-way (data-migrating) upgrade the server would otherwise refuse', false)
+  .option(
+    '--restore-data',
+    'Also restore the pre-upgrade data snapshot taken when the target release was last active',
+    false,
+  )
+  .option(
+    '--image-only',
+    'Roll back the containers only, even across a one-way (data-migrating) upgrade the server would otherwise refuse',
+    false,
+  )
   .option('--yes, -y', 'Skip the confirmation --restore-data asks for (required without a terminal)', false)
   .option('--no-stream', 'Do not watch the rollback job', false)
   .option('--json', 'Print the result as JSON', false)
@@ -332,7 +388,10 @@ prog
   .option('--snapshot', 'Force a pre-upgrade data snapshot even if the target does not require one', false)
   .option('--grant', 'Consent to a provider role the new version adds, e.g. backup@1 (repeatable, or comma-separated)')
   .option('--decline-grant', 'Decline a provider role the new version adds (repeatable, or comma-separated)')
-  .option('--accept-elevated', 'Consent to an elevated permission the new version adds, e.g. privileged:runner (repeatable)')
+  .option(
+    '--accept-elevated',
+    'Consent to an elevated permission the new version adds, e.g. privileged:runner (repeatable)',
+  )
   .option('--decline-elevated', 'Decline an elevated permission the new version adds (repeatable)')
   .option('--no-stream', 'Do not watch the upgrade job', false)
   .option('--json', 'Print the result as JSON', false)
@@ -392,12 +451,17 @@ prog
 // new set and watch the job that applies it.
 prog
   .command('profiles <deploymentId>')
-  .describe('Show or change the optional Compose profiles (services) an installed app runs (MCP connection profiles are `hola mcp profile`)')
+  .describe(
+    'Show or change the optional Compose profiles (services) an installed app runs (MCP connection profiles are `hola mcp profile`)',
+  )
   .example('profiles open-webui-ab12cd34                    # show')
   .example('profiles open-webui-ab12cd34 --enable ollama    # turn the bundled Ollama on')
   .example('profiles open-webui-ab12cd34 --disable ollama --yes')
   .option('--enable', 'Turn on a profile the app declares (repeatable, or comma-separated)')
-  .option('--disable', 'Turn off a profile; its services are stopped and removed, their data kept (repeatable, or comma-separated)')
+  .option(
+    '--disable',
+    'Turn off a profile; its services are stopped and removed, their data kept (repeatable, or comma-separated)',
+  )
   .option('--yes', 'Skip the confirmation when turning a profile off on a running app', false)
   .option('--no-stream', 'Do not watch the job that applies the change', false)
   .option('--json', 'Print the result as JSON', false)
@@ -410,7 +474,9 @@ prog
 // connection profiles (an MCP client's access; NOT the Compose profiles `hola profiles` manages), tokens, audit.
 prog
   .command('mcp <group> [action] [arg1] [arg2]')
-  .describe('MCP aggregation: status, enable, disable, exposure, reconcile, target, profile, token, binding, tools, audit, client-setup')
+  .describe(
+    'MCP aggregation: status, enable, disable, exposure, reconcile, target, profile, token, binding, tools, audit, client-setup',
+  )
   .example('mcp status')
   .example('mcp target enable gitea-ab12cd34 api')
   .example('mcp profile create dev --name Developers      # a connection profile, not `hola profiles`')
@@ -425,7 +491,10 @@ prog
   .option('--accept-all-tools-risk', 'Acknowledge the all-tools risk; --yes does not', false)
   .option('--accept-public-exposure', 'Acknowledge public exposure (exposure public); --yes does not', false)
   .option('--all-declared', 'Consent to every declared endpoint waiting for consent (target enable)', false)
-  .option('--token-file', 'Write a new token to this new file (token create | rotate), or read a credential from it or - (tools list)')
+  .option(
+    '--token-file',
+    'Write a new token to this new file (token create | rotate), or read a credential from it or - (tools list)',
+  )
   .option('--expires-in-days', 'Token lifetime in days (token create)')
   .option('--source', 'Audit source: control | decisions (audit)')
   .option('--limit', 'Audit page size, 1 to 500 (audit)')
@@ -435,7 +504,9 @@ prog
   .action(async (group, action, arg1, arg2, opts) => {
     const { runMcp } = await load(import('./commands/mcp'));
     const { _, ...flags } = streamOpts(opts) as Record<string, unknown> & { _?: unknown[] };
-    const words = [group, action, arg1, arg2, ...(Array.isArray(_) ? _ : [])].filter((w): w is string => typeof w === 'string' && w !== '');
+    const words = [group, action, arg1, arg2, ...(Array.isArray(_) ? _ : [])].filter(
+      (w): w is string => typeof w === 'string' && w !== '',
+    );
     await runMcp(words, flags);
   });
 
@@ -457,9 +528,15 @@ prog
 prog
   .command('tailscale enable <deploymentId>')
   .describe('[Experimental] Enable (or replace) private Tailscale ingress for a deployment')
-  .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --auth-key-file ./ts.key')
-  .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --auth-key-stdin --yes < ./ts.key')
-  .example('tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --exposure tailscale-only --ack-tailscale-only --yes')
+  .example(
+    'tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --auth-key-file ./ts.key',
+  )
+  .example(
+    'tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --auth-key-stdin --yes < ./ts.key',
+  )
+  .example(
+    'tailscale enable omnigraph-ab12cd34 --service svc:omnigraph --tag tag:hola-ingress --exposure tailscale-only --ack-tailscale-only --yes',
+  )
   .option('--service', 'Tailscale Service name (svc:<name>)')
   .option('--tag', 'Tag the device joins with (tag:<name>)')
   .option('--backend', 'Backend as <service>:<port> (default: the app ingress service)')
@@ -468,8 +545,15 @@ prog
   .option('--auth-key-file', 'Read the Tailscale credential from this file')
   .option('--auth-key-stdin', 'Read the Tailscale credential from standard input', false)
   .option('--ack-forward-auth', 'Acknowledge the private address bypasses forward-auth', false)
-  .option('--exposure', "both (default: normal address plus Tailscale) or tailscale-only (no public hostname; needs the ingress already connected)")
-  .option('--ack-tailscale-only', 'Acknowledge Tailscale-only leaves no other way in if the private address fails', false)
+  .option(
+    '--exposure',
+    'both (default: normal address plus Tailscale) or tailscale-only (no public hostname; needs the ingress already connected)',
+  )
+  .option(
+    '--ack-tailscale-only',
+    'Acknowledge Tailscale-only leaves no other way in if the private address fails',
+    false,
+  )
   .option('--yes', 'Skip the restart confirmation', false)
   .option('--no-stream', 'Do not watch the restart job', false)
   .option('--json', 'Print the result as JSON', false)

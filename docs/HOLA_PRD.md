@@ -161,7 +161,7 @@ while retaining full control of their infrastructure.
   Deployment APIs.
 - **Status:** `hola init`/`bootstrap` stand up a server; `hola catalog` browses the catalog and
   `hola install <appId>` runs draft → validate → finalize → deploy with SSE job-watch; `hola
-  deployments`/`logs`/`stop`/`restart`/`rollback`/`uninstall` manage the lifecycle.
+  deployments`/`logs`/`start`/`stop`/`restart`/`rollback`/`uninstall` manage the lifecycle.
 - Commands emphasize scriptability, colored output, optional JSON, and non-zero exit codes on
   failure.
 - **Note:** the legacy hand-authoring commands (`bundle validate`/`deploy`) were removed — apps are
@@ -271,7 +271,7 @@ implemented behavior while clearly marking future work.
   Depends on `@hola/sdk` and `@hola/shared` for shared contracts.
 - **Tooling:** Bun-driven dev, `bun build` to Node-target ESM, strict TypeScript, linting, and tests.
 - **Current surface:** `init`/`bootstrap` (server setup), `catalog` (browse), `install <appId>`
-  (draft → validate → finalize → deploy → SSE job-watch), and `deployments`/`logs`/`stop`/`restart`/
+  (draft → validate → finalize → deploy → SSE job-watch), and `deployments`/`logs`/`start`/`stop`/`restart`/
   `rollback`/`uninstall` (lifecycle).
 - **Planned:** richer catalog filtering and stable JSON output across all commands.
 - **Runtime expectations:** clear status-line UI, `<Static>` log rendering, environment variables
