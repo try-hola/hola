@@ -113,6 +113,12 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   each other's provider from Authentik's embedded outpost, and no longer create the same group
   twice. `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS` and the new `HOLA_AUTHENTIK_READY_TIMEOUT_MS` are
   now passed through the Compose file.
+- The MCP route no longer answers 502 under enforced app-network isolation (#779). Traefik
+  addressed the gateway by its container name, which Docker resolves to the gateway's address on
+  an app network the two share, and the gateway admits connections only from the `hola` network.
+  The route now names the gateway's own address on `hola`, read from Docker on every reconcile
+  pass, and is withheld while that address cannot be read. The gateway's admitted sources are
+  unchanged, so containers on app networks are still refused.
 
 ### Security
 

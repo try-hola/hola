@@ -319,7 +319,8 @@ import {
   resolveMcpProvider,
   type McpAggregationService,
 } from './mcp-aggregation';
-import { MCP_GATEWAY_PORT, resolveMcpAuthContainer } from './mcp/types';
+import { resolveMcpAuthContainer } from './mcp/types';
+import { readGatewayUrl } from './mcp/platform-address';
 import type { McpRuntime } from './mcp/types';
 import {
   BackupBrokerStateStore,
@@ -4697,14 +4698,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const providerOn =
         this.isolation.mode === 'enforce' &&
         (this.mcpService ? mcpProviderIsOn(this.mcpService.providerStatus().state) : resolveMcpProvider().enabled);
-      const gatewayName = resolveMcpGatewayContainer();
       const present = async (name: string) =>
         (await this.dockerService.containerNetworks(name).catch(() => null)) !== null;
+      // By its own address on `hola`, re-read every pass, never by name (#779): see `readGatewayUrl`.
+      const gateway = providerOn ? await readGatewayUrl(this.dockerService, resolveMcpGatewayContainer()) : undefined;
       const decision = mcpRouteDecision(process.env, {
         providerEnabled: providerOn,
-        gatewayContainer: providerOn ? await present(gatewayName) : false,
+        gatewayContainer: gateway?.ok === true,
         adapterContainer: providerOn ? await present(resolveMcpAuthContainer()) : false,
-        gatewayUrl: `http://${gatewayName}:${MCP_GATEWAY_PORT}`,
+        ...(gateway?.ok ? { gatewayUrl: gateway.url } : {}),
         // The operator's choice wins over HOLA_MCP_EXPOSURE (slice 05, D05-4).
         ...(rt.providerSwitch.exposure().source === 'operator' ? { exposure: rt.providerSwitch.exposure().mode } : {}),
       });
@@ -4713,7 +4715,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await this.routingService.emitMcpRoute?.(decision.state === 'emitted' ? decision.route : undefined);
         this.lastMcpRoute = key;
         if (decision.state === 'withheld' && providerOn)
-          this.logger.warn('The MCP route is withheld', { reason: decision.reason });
+          this.logger.warn('The MCP route is withheld', {
+            reason: decision.reason,
+            ...(gateway && !gateway.ok ? { gatewayAddress: gateway.reason } : {}),
+          });
       }
       (rt.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void }).setRoute?.(
         decision.state === 'emitted' ? { state: 'emitted' } : { state: 'withheld', reason: decision.reason },

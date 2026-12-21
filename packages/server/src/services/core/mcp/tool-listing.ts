@@ -13,8 +13,8 @@ import type { McpToolListing } from '@hola/shared';
 import { getLogger } from '../../../lib/logger';
 import type { DockerService } from '../docker';
 import { McpAccessError } from './access-store';
-import { readPlatformAddress } from './platform-address';
-import { MCP_GATEWAY_PORT, MCP_PLATFORM_NETWORK, MCP_TOKEN, type McpObservationStore } from './types';
+import { readGatewayUrl } from './platform-address';
+import { MCP_TOKEN, type McpObservationStore } from './types';
 
 export const MCP_LISTING_PROTOCOL = '2025-11-25';
 
@@ -25,7 +25,12 @@ export interface McpListingBounds {
   maxBytes: number;
 }
 
-export const DEFAULT_LISTING_BOUNDS: McpListingBounds = { timeoutMs: 10_000, maxPages: 20, maxTools: 2000, maxBytes: 4 * 1024 * 1024 };
+export const DEFAULT_LISTING_BOUNDS: McpListingBounds = {
+  timeoutMs: 10_000,
+  maxPages: 20,
+  maxTools: 2000,
+  maxBytes: 4 * 1024 * 1024,
+};
 
 export interface McpListingTarget {
   targetId: string;
@@ -45,21 +50,35 @@ const REASON_CODE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const PUBLIC_NAME_LIMIT = 64;
 
 const validation = (): McpAccessError =>
-  new McpAccessError('VALIDATION_ERROR', 'credential must be a Hola MCP token or an access token.', 400, undefined, { action: 'Paste a token created with `hola mcp token create`, or an MCP access token' });
+  new McpAccessError('VALIDATION_ERROR', 'credential must be a Hola MCP token or an access token.', 400, undefined, {
+    action: 'Paste a token created with `hola mcp token create`, or an MCP access token',
+  });
 const unavailable = (reason: string): McpAccessError =>
-  new McpAccessError('MCP_LISTING_UNAVAILABLE', 'The MCP gateway could not be asked for its tools.', 503, undefined, { action: 'Check the mcp-gateway result of `hola doctor`', reason });
+  new McpAccessError('MCP_LISTING_UNAVAILABLE', 'The MCP gateway could not be asked for its tools.', 503, undefined, {
+    action: 'Check the mcp-gateway result of `hola doctor`',
+    reason,
+  });
 const tooLarge = (): McpAccessError =>
-  new McpAccessError('MCP_LISTING_TOO_LARGE', 'The MCP gateway answered with more than the listing allows.', 502, undefined, { action: 'Grant tools by exact name; the listing is bounded', reason: 'listing-too-large' });
+  new McpAccessError(
+    'MCP_LISTING_TOO_LARGE',
+    'The MCP gateway answered with more than the listing allows.',
+    502,
+    undefined,
+    { action: 'Grant tools by exact name; the listing is bounded', reason: 'listing-too-large' },
+  );
 
 export function isListingCredential(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 8192 && (MCP_TOKEN.test(value) || JWT_SHAPE.test(value));
 }
 
 /** The gateway's own address on the platform network, read the way the gateway reads the adapter's. */
-export function gatewayEndpointResolver(docker: Pick<DockerService, 'networkEndpoints'>, container: string): () => Promise<McpListingEndpoint> {
+export function gatewayEndpointResolver(
+  docker: Pick<DockerService, 'networkEndpoints'>,
+  container: string,
+): () => Promise<McpListingEndpoint> {
   return async () => {
-    const address = await readPlatformAddress(docker, { network: MCP_PLATFORM_NETWORK, container, project: 'hola', service: 'mcp-gateway' });
-    return address.ok ? { ok: true, url: `http://${address.ip}:${MCP_GATEWAY_PORT}/mcp` } : { ok: false, reason: address.reason };
+    const gateway = await readGatewayUrl(docker, container);
+    return gateway.ok ? { ok: true, url: `${gateway.url}/mcp` } : { ok: false, reason: gateway.reason };
   };
 }
 
@@ -106,12 +125,27 @@ export class RealMcpToolListing implements McpToolListingService {
     const deadline = AbortSignal.timeout(this.bounds.timeoutMs);
     const session: Record<string, string> = {};
 
-    const init = await this.rpc(endpoint.url, credential, deadline, budget, session, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: MCP_LISTING_PROTOCOL, capabilities: {}, clientInfo: { name: 'hola-tool-listing', version: '1' } } });
-    const negotiated = typeof init.result?.protocolVersion === 'string' && /^[0-9-]{10}$/.test(init.result.protocolVersion) ? init.result.protocolVersion : MCP_LISTING_PROTOCOL;
+    const init = await this.rpc(endpoint.url, credential, deadline, budget, session, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: MCP_LISTING_PROTOCOL,
+        capabilities: {},
+        clientInfo: { name: 'hola-tool-listing', version: '1' },
+      },
+    });
+    const negotiated =
+      typeof init.result?.protocolVersion === 'string' && /^[0-9-]{10}$/.test(init.result.protocolVersion)
+        ? init.result.protocolVersion
+        : MCP_LISTING_PROTOCOL;
     const sessionId = init.headers.get('mcp-session-id');
     if (sessionId && /^[\x21-\x7e]{1,256}$/.test(sessionId)) session['mcp-session-id'] = sessionId;
     session['mcp-protocol-version'] = negotiated;
-    await this.rpc(endpoint.url, credential, deadline, budget, session, { jsonrpc: '2.0', method: 'notifications/initialized' });
+    await this.rpc(endpoint.url, credential, deadline, budget, session, {
+      jsonrpc: '2.0',
+      method: 'notifications/initialized',
+    });
 
     const names: string[] = [];
     let truncated = false;
@@ -121,7 +155,12 @@ export class RealMcpToolListing implements McpToolListingService {
         truncated = true;
         break;
       }
-      const answer = await this.rpc(endpoint.url, credential, deadline, budget, session, { jsonrpc: '2.0', id: page + 2, method: 'tools/list', ...(cursor ? { params: { cursor } } : {}) });
+      const answer = await this.rpc(endpoint.url, credential, deadline, budget, session, {
+        jsonrpc: '2.0',
+        id: page + 2,
+        method: 'tools/list',
+        ...(cursor ? { params: { cursor } } : {}),
+      });
       const tools = answer.result?.tools;
       if (!Array.isArray(tools)) throw unavailable('protocol-error');
       for (const tool of tools) {
@@ -155,12 +194,21 @@ export class RealMcpToolListing implements McpToolListingService {
     const generation = this.options.generation();
     const listedAt = this.now().toISOString();
     const seen = input.targets.filter((t) => (byTarget.get(t.targetId) ?? []).length > 0);
-    const allTools = profile && !truncated ? await (this.options.allToolsTargetsOf?.(profile) ?? Promise.resolve(new Set<string>())).catch(() => new Set<string>()) : new Set<string>();
+    const allTools =
+      profile && !truncated
+        ? await (this.options.allToolsTargetsOf?.(profile) ?? Promise.resolve(new Set<string>())).catch(
+            () => new Set<string>(),
+          )
+        : new Set<string>();
     await this.options.observations.record({
       generation,
       ...(profile ? { profile } : {}),
       observedAt: listedAt,
-      targets: seen.map((t) => ({ targetId: t.targetId, names: byTarget.get(t.targetId)!, complete: allTools.has(t.targetId) })),
+      targets: seen.map((t) => ({
+        targetId: t.targetId,
+        names: byTarget.get(t.targetId)!,
+        complete: allTools.has(t.targetId),
+      })),
     });
 
     return {
@@ -172,7 +220,11 @@ export class RealMcpToolListing implements McpToolListingService {
         targetId: t.targetId,
         deploymentId: t.deploymentId,
         endpointId: t.endpointId,
-        tools: byTarget.get(t.targetId)!.map((name) => ({ name, publicName: `${t.targetId}_${name}`, long: t.targetId.length + 1 + name.length > PUBLIC_NAME_LIMIT })),
+        tools: byTarget.get(t.targetId)!.map((name) => ({
+          name,
+          publicName: `${t.targetId}_${name}`,
+          long: t.targetId.length + 1 + name.length > PUBLIC_NAME_LIMIT,
+        })),
       })),
       unmatched,
       notCovered: input.targets.filter((t) => !byTarget.has(t.targetId)).map((t) => t.targetId),
@@ -182,18 +234,33 @@ export class RealMcpToolListing implements McpToolListingService {
   }
 
   /** One JSON-RPC POST. Never throws anything that carries upstream text or the credential. */
-  private async rpc(url: string, credential: string, signal: AbortSignal, budget: { bytes: number }, session: Record<string, string>, body: object): Promise<RpcResult> {
+  private async rpc(
+    url: string,
+    credential: string,
+    signal: AbortSignal,
+    budget: { bytes: number },
+    session: Record<string, string>,
+    body: object,
+  ): Promise<RpcResult> {
     let response: Response;
     try {
       response = await (this.options.fetchImpl ?? fetch)(url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${credential}`, ...session },
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: `Bearer ${credential}`,
+          ...session,
+        },
         body: JSON.stringify(body),
         signal,
         redirect: 'manual',
       });
     } catch (error) {
-      this.log.warn('The MCP gateway could not be reached for a tool listing', { reason: signal.aborted ? 'timeout' : 'unreachable', name: error instanceof Error ? error.name : 'Error' });
+      this.log.warn('The MCP gateway could not be reached for a tool listing', {
+        reason: signal.aborted ? 'timeout' : 'unreachable',
+        name: error instanceof Error ? error.name : 'Error',
+      });
       throw unavailable(signal.aborted ? 'timeout' : 'unreachable');
     }
 
@@ -206,11 +273,20 @@ export class RealMcpToolListing implements McpToolListingService {
       } catch {
         // No machine-readable reason: none is reported.
       }
-      this.log.warn('The MCP gateway refused the listing credential', { status: response.status, ...(reason ? { reason } : {}) });
-      throw new McpAccessError('MCP_LISTING_UNAUTHORIZED', 'The MCP gateway did not accept that credential.', 422, undefined, {
-        action: 'Use a current token, or sign in again, and list once more',
+      this.log.warn('The MCP gateway refused the listing credential', {
+        status: response.status,
         ...(reason ? { reason } : {}),
       });
+      throw new McpAccessError(
+        'MCP_LISTING_UNAUTHORIZED',
+        'The MCP gateway did not accept that credential.',
+        422,
+        undefined,
+        {
+          action: 'Use a current token, or sign in again, and list once more',
+          ...(reason ? { reason } : {}),
+        },
+      );
     }
     if (response.status === 202 && (body as { id?: unknown }).id === undefined) return { headers: response.headers };
     if (!response.ok) {
@@ -218,7 +294,8 @@ export class RealMcpToolListing implements McpToolListingService {
       throw unavailable('gateway-error');
     }
     const message = parseRpc(text, response.headers.get('content-type') ?? '', (body as { id?: number }).id);
-    if (!message || message.error !== undefined || typeof message.result !== 'object' || message.result === null) throw unavailable('protocol-error');
+    if (!message || message.error !== undefined || typeof message.result !== 'object' || message.result === null)
+      throw unavailable('protocol-error');
     return { result: message.result as Record<string, unknown>, headers: response.headers };
   }
 
@@ -290,14 +367,22 @@ export class MockMcpToolListing implements McpToolListingService {
     this.calls.push({ targets: input.targets });
     const seen = input.targets.filter((t) => (this.names.get(t.targetId) ?? []).length > 0);
     const listedAt = new Date().toISOString();
-    await this.observations?.record({ generation: this.generation, observedAt: listedAt, targets: seen.map((t) => ({ targetId: t.targetId, names: this.names.get(t.targetId)! })) });
+    await this.observations?.record({
+      generation: this.generation,
+      observedAt: listedAt,
+      targets: seen.map((t) => ({ targetId: t.targetId, names: this.names.get(t.targetId)! })),
+    });
     return {
       listedAt,
       generation: this.generation,
       protocolVersion: MCP_LISTING_PROTOCOL,
       targets: seen.map((t) => ({
         ...t,
-        tools: this.names.get(t.targetId)!.map((name) => ({ name, publicName: `${t.targetId}_${name}`, long: t.targetId.length + 1 + name.length > PUBLIC_NAME_LIMIT })),
+        tools: this.names.get(t.targetId)!.map((name) => ({
+          name,
+          publicName: `${t.targetId}_${name}`,
+          long: t.targetId.length + 1 + name.length > PUBLIC_NAME_LIMIT,
+        })),
       })),
       unmatched: 0,
       notCovered: input.targets.filter((t) => !seen.includes(t)).map((t) => t.targetId),

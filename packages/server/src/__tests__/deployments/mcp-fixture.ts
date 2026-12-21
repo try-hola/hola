@@ -28,6 +28,8 @@ type ValidationArg = ConstructorParameters<typeof RealDraftService>[2];
 
 /** A value no log, record or payload may ever contain. */
 export const MCP_SECRET_VALUE = 'tok-9f3c1d7a-do-not-leak-0b52e6a1';
+/** The gateway's address on `hola` in the Mock Docker (`platformUp`). */
+export const MCP_GATEWAY_HOLA_IP = '172.18.0.40';
 
 export interface McpAppDef {
   /** Per-version overrides of this definition (a release that moves, drops or adds an endpoint). */
@@ -274,6 +276,18 @@ export async function makeMcpSystem(
     platformUp() {
       for (const name of ['traefik', 'hola-mcp-gateway'])
         if (!docker.containerAttachments.has(name)) docker.containerAttachments.set(name, new Set());
+      // The gateway's own endpoint on `hola`: the MCP route addresses it by this IP (#779).
+      const hola = docker.existingNetworks.get('hola') ?? [];
+      if (!hola.some((c) => c.name === 'hola-mcp-gateway'))
+        hola.push({
+          id: 'hola-mcp-gateway-id',
+          name: 'hola-mcp-gateway',
+          project: 'hola',
+          service: 'mcp-gateway',
+          state: 'running',
+          ipv4Address: MCP_GATEWAY_HOLA_IP,
+        });
+      docker.existingNetworks.set('hola', hola);
     },
     serviceRunning(deploymentId, service = 'api', over = {}) {
       const network = projectNetworkName(deploymentId, 'default');

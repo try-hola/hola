@@ -165,6 +165,26 @@ describe('structure', () => {
     expect(JSON.stringify(mcpRoute(d).policies.authorization)).not.toContain('cidr(');
   });
 
+  test("the front rule admits a source on hola and refuses one on an app network, Traefik's own included (#779)", () => {
+    // The sources the rendered rule admits, evaluated as the gateway does: IPv4 containment in each CIDR.
+    const rule = doc(renderGatewayConfig(input({ frontCidrs: ['172.18.0.0/16'] }))).frontendPolicies
+      .networkAuthorization.rules;
+    expect(rule).toHaveLength(1);
+    const cidrs = [...rule[0]!.allow.matchAll(/cidr\("([^"]+)"\)\.containsIP\(source\.address\)/g)].map((m) => m[1]!);
+    expect(rule[0]!.allow).toBe(cidrs.map((c) => `cidr("${c}").containsIP(source.address)`).join(' || '));
+    expect(cidrs).toEqual(['172.18.0.0/16']);
+    const toInt = (ip: string) => ip.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+    const admits = (ip: string) =>
+      cidrs.some((c) => {
+        const [net, bits] = c.split('/');
+        const size = 2 ** (32 - Number(bits));
+        return Math.floor(toInt(ip) / size) === Math.floor(toInt(net!) / size);
+      });
+    expect(admits('172.18.0.2')).toBe(true); // Traefik on hola: the only way the MCP route reaches the gateway
+    expect(admits('172.21.0.3')).toBe(false); // Traefik on an app network it shares with the gateway
+    expect(admits('172.21.0.7')).toBe(false); // an app container on that network
+  });
+
   test('rule 3: extAuthz by the adapter address, 503 on failure, only authorization and x-api-key forwarded', () => {
     const e = mcpRoute(doc(renderGatewayConfig(input()))).policies.extAuthz;
     expect(e.host).toBe('172.18.0.9:9001');

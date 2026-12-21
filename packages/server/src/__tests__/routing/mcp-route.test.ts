@@ -6,17 +6,29 @@
 import { describe, test, expect } from 'bun:test';
 import { parse as parseYAML } from 'yaml';
 
-import { mcpRouteDecision, RealRoutingService, reservedCoreHosts, MockRoutingService, type McpRouteContext } from '../../services/core/routing';
+import {
+  mcpRouteDecision,
+  RealRoutingService,
+  reservedCoreHosts,
+  MockRoutingService,
+  type McpRouteContext,
+} from '../../services/core/routing';
 import { MockStorageService } from '../../services/core/storage';
 
-const READY: McpRouteContext = { providerEnabled: true, gatewayContainer: true, adapterContainer: true, gatewayUrl: 'http://hola-mcp-gateway:3000' };
+const READY: McpRouteContext = {
+  providerEnabled: true,
+  gatewayContainer: true,
+  adapterContainer: true,
+  gatewayUrl: 'http://172.18.0.5:3000',
+};
 const ENV = { HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' } as NodeJS.ProcessEnv;
-const decide = (env: Record<string, string> = {}, ctx: Partial<McpRouteContext> = {}) => mcpRouteDecision({ ...ENV, ...env } as NodeJS.ProcessEnv, { ...READY, ...ctx });
+const decide = (env: Record<string, string> = {}, ctx: Partial<McpRouteContext> = {}) =>
+  mcpRouteDecision({ ...ENV, ...env } as NodeJS.ProcessEnv, { ...READY, ...ctx });
 
 describe('mcpRouteDecision', () => {
   test('everything in place: emitted, private by default, with the private ranges', () => {
     const d = decide();
-    expect(d).toMatchObject({ state: 'emitted', route: { host: 'mcp.example.com', url: 'http://hola-mcp-gateway:3000' } });
+    expect(d).toMatchObject({ state: 'emitted', route: { host: 'mcp.example.com', url: 'http://172.18.0.5:3000' } });
     expect((d as { route: { sourceRange?: string[] } }).route.sourceRange).toContain('10.0.0.0/8');
   });
 
@@ -27,7 +39,9 @@ describe('mcpRouteDecision', () => {
   });
 
   test('operator-set sources replace the defaults', () => {
-    expect((decide({ HOLA_MCP_PRIVATE_SOURCES: '100.64.0.0/10' }) as { route: { sourceRange: string[] } }).route.sourceRange).toEqual(['100.64.0.0/10']);
+    expect(
+      (decide({ HOLA_MCP_PRIVATE_SOURCES: '100.64.0.0/10' }) as { route: { sourceRange: string[] } }).route.sourceRange,
+    ).toEqual(['100.64.0.0/10']);
   });
 
   test.each([
@@ -35,6 +49,8 @@ describe('mcpRouteDecision', () => {
     ['domain-unset', { HOLA_MCP_DOMAIN: '' }, {}],
     ['domain-invalid', { HOLA_MCP_DOMAIN: 'https://x' }, {}],
     ['gateway-absent', {}, { gatewayContainer: false }],
+    // No address on hola: never a name in its place (#779).
+    ['gateway-absent', {}, { gatewayUrl: undefined }],
     ['adapter-absent', {}, { adapterContainer: false }],
     ['exposure-unsupported', { HOLA_MCP_EXPOSURE: 'tailscale' }, {}],
     ['exposure-public-needs-auth', { HOLA_MCP_EXPOSURE: 'public', HOLA_AUTH_MODE: 'none' }, {}],
@@ -57,24 +73,32 @@ describe('emitMcpRoute', () => {
     await routing.emitMcpRoute(route);
     return { storage, routing };
   }
-  const privateRoute = { host: 'mcp.example.com', url: 'http://hola-mcp-gateway:3000', sourceRange: ['10.0.0.0/8', 'fc00::/7'] };
+  const privateRoute = {
+    host: 'mcp.example.com',
+    url: 'http://172.18.0.5:3000',
+    sourceRange: ['10.0.0.0/8', 'fc00::/7'],
+  };
 
   test('writes runtime/traefik/mcp.yml: both paths on the MCP host, websecure, the gateway service, an ipAllowList, no auth middleware', async () => {
     const { storage } = await emit(privateRoute);
     const doc = parseYAML(await storage.readFileAsString('runtime/traefik/mcp.yml'));
     const router = doc.http.routers['hola-mcp'];
-    expect(router.rule).toBe('Host(`mcp.example.com`) && (Path(`/mcp`) || Path(`/.well-known/oauth-protected-resource/mcp`))');
+    expect(router.rule).toBe(
+      'Host(`mcp.example.com`) && (Path(`/mcp`) || Path(`/.well-known/oauth-protected-resource/mcp`))',
+    );
     expect(router.entryPoints).toEqual(['websecure']);
     expect(router.service).toBe('hola-mcp');
     expect(router.tls).toBeDefined();
     expect(router.middlewares).toEqual(['hola-mcp-private']);
-    expect(doc.http.services['hola-mcp'].loadBalancer.servers).toEqual([{ url: 'http://hola-mcp-gateway:3000' }]);
-    expect(doc.http.middlewares['hola-mcp-private']).toEqual({ ipAllowList: { sourceRange: ['10.0.0.0/8', 'fc00::/7'] } });
+    expect(doc.http.services['hola-mcp'].loadBalancer.servers).toEqual([{ url: 'http://172.18.0.5:3000' }]);
+    expect(doc.http.middlewares['hola-mcp-private']).toEqual({
+      ipAllowList: { sourceRange: ['10.0.0.0/8', 'fc00::/7'] },
+    });
     expect(JSON.stringify(doc)).not.toMatch(/forwardAuth|basicAuth/i);
   });
 
   test('public: no middleware at all', async () => {
-    const { storage } = await emit({ host: 'mcp.example.com', url: 'http://hola-mcp-gateway:3000' });
+    const { storage } = await emit({ host: 'mcp.example.com', url: 'http://172.18.0.5:3000' });
     const doc = parseYAML(await storage.readFileAsString('runtime/traefik/mcp.yml'));
     expect(doc.http.routers['hola-mcp'].middlewares).toBeUndefined();
     expect(doc.http.middlewares).toBeUndefined();
@@ -105,6 +129,8 @@ describe('emitMcpRoute', () => {
 
 describe('reservedCoreHosts', () => {
   test('the MCP domain is reserved whether or not a route is emitted', () => {
-    expect(reservedCoreHosts({ HOLA_MCP_DOMAIN: 'mcp.example.com' } as NodeJS.ProcessEnv).has('mcp.example.com')).toBe(true);
+    expect(reservedCoreHosts({ HOLA_MCP_DOMAIN: 'mcp.example.com' } as NodeJS.ProcessEnv).has('mcp.example.com')).toBe(
+      true,
+    );
   });
 });

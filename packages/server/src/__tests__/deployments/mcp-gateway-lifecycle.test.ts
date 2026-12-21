@@ -5,11 +5,12 @@
  * first chained pass. Docker and the gateway are Mocks: the real withdrawal is proven by `mcp-gateway.it.ts`.
  */
 import { describe, test, expect, afterEach } from 'bun:test';
+import { parse as parseYAML } from 'yaml';
 
 import { MockMcpGatewayService } from '../../services/core/mcp/gateway';
 import { createMockMcpRuntime } from '../../services/core/mcp/runtime';
 import type { McpRuntime } from '../../services/core/mcp/types';
-import { makeMcpSystem, waitForJob, type McpSystem } from './mcp-fixture';
+import { MCP_GATEWAY_HOLA_IP, makeMcpSystem, waitForJob, type McpSystem } from './mcp-fixture';
 
 let sys: McpSystem;
 afterEach(async () => {
@@ -158,7 +159,9 @@ describe('after the attachment', () => {
 
   test('a background pass that runs while a stop is taking the app down does not undo the withdrawal', async () => {
     const { gateway, id } = await setup();
-    const background = sys.deployments as unknown as { reconcilePlatformAttachments(deploymentId: string): Promise<void> };
+    const background = sys.deployments as unknown as {
+      reconcilePlatformAttachments(deploymentId: string): Promise<void>;
+    };
     const down = sys.docker.composeDown.bind(sys.docker);
     let includedDuringStop = false;
     sys.docker.composeDown = async (...args) => {
@@ -178,7 +181,9 @@ describe('after the attachment', () => {
     await sys.promote(id, 'mcp-app', '4.0.0').then((r) => waitForJob(sys.jobs, (r as { jobId?: string }).jobId));
     sys.serviceRunning(id);
     gateway.calls.length = 0;
-    const background = sys.deployments as unknown as { reconcilePlatformAttachments(deploymentId: string): Promise<void> };
+    const background = sys.deployments as unknown as {
+      reconcilePlatformAttachments(deploymentId: string): Promise<void>;
+    };
     const down = sys.docker.composeDown.bind(sys.docker);
     let includedWhileDown: boolean | undefined;
     sys.docker.composeDown = async (...args) => {
@@ -195,7 +200,9 @@ describe('after the attachment', () => {
 
   test('a background pass on an idle, running deployment still includes it', async () => {
     const { gateway, id } = await setup();
-    const background = sys.deployments as unknown as { reconcilePlatformAttachments(deploymentId: string): Promise<void> };
+    const background = sys.deployments as unknown as {
+      reconcilePlatformAttachments(deploymentId: string): Promise<void>;
+    };
     await background.reconcilePlatformAttachments(id);
     expect(gateway.calls).toContain(`include:${id}`);
   });
@@ -268,14 +275,56 @@ describe('the MCP core route follows the preconditions (D03-9)', () => {
     if (opts.adapter) sys.docker.containerAttachments.set('hola-mcp-auth', new Set(['hola']));
     const next = await sys.restart();
     next.stopPlatformAttachments();
-    return { gateway };
+    return { gateway, next };
   }
+
+  const routeUrl = async (): Promise<string> => {
+    const doc = parseYAML(await sys.storage.readFileAsString(ROUTE_FILE)) as {
+      http: { services: Record<string, { loadBalancer: { servers: Array<{ url: string }> } }> };
+    };
+    return doc.http.services['hola-mcp']!.loadBalancer.servers.map((s) => s.url).join(',');
+  };
+  const holaGateway = () => sys.docker.existingNetworks.get('hola')!.find((c) => c.name === 'hola-mcp-gateway')!;
 
   test('everything in place: the route file is written and the gateway is told it is emitted', async () => {
     setEnv({ HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' });
     const { gateway } = await started({ adapter: true });
     expect(await sys.storage.fileExists(ROUTE_FILE)).toBe(true);
     expect(gateway.calls).toContain('route:emitted');
+  });
+
+  test('the route reaches the gateway by its own address on hola, never by its name (#779)', async () => {
+    setEnv({ HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' });
+    // Attached to an app network too, as under enforce, with an address there that the front rule refuses.
+    sys.docker.existingNetworks.set('app-notes', [{ ...holaGateway(), ipv4Address: '172.21.0.4' }]);
+    await started({ adapter: true });
+    expect(await routeUrl()).toBe(`http://${MCP_GATEWAY_HOLA_IP}:3000`);
+  });
+
+  test('a new address on hola (the gateway was recreated) is followed by the next pass', async () => {
+    setEnv({ HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' });
+    const { next } = await started({ adapter: true });
+    holaGateway().ipv4Address = '172.18.0.77';
+    await next.requestMcpReconcile();
+    expect(await routeUrl()).toBe('http://172.18.0.77:3000');
+  });
+
+  test.each([
+    ['not on hola at all', () => sys.docker.existingNetworks.set('hola', [])],
+    ['stopped', () => void (holaGateway().state = 'exited')],
+    ["not the stack's mcp-gateway service", () => void (holaGateway().service = 'web')],
+  ])('withheld, no file, when the gateway has no address on hola: %s', async (_name, breakIt) => {
+    setEnv({ HOLA_MCP_DOMAIN: 'mcp.example.com', HOLA_AUTH_MODE: 'authentik' });
+    sys = await makeMcpSystem({
+      provider: true,
+      runtime: Object.assign(createMockMcpRuntime(), { gateway: new MockMcpGatewayService() }),
+    });
+    sys.platformUp();
+    sys.docker.containerAttachments.set('hola-mcp-auth', new Set(['hola']));
+    breakIt();
+    const next = await sys.restart();
+    next.stopPlatformAttachments();
+    expect(await sys.storage.fileExists(ROUTE_FILE)).toBe(false);
   });
 
   test.each([
