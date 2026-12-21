@@ -108,7 +108,7 @@ export async function runTargetDisable(
   await confirmDestructive(
     ctx,
     `withdraw ${what} on ${id}`,
-    `Withdraw ${what} on ${id}? MCP clients lose those tools and the app is restarted.`,
+    `Withdraw ${what} on ${id}? MCP clients lose those tools; the app itself is not restarted.`,
   );
   const grants = names.length ? names.map((n) => `mcp:${n}`) : ['mcp:*'];
   const results: Array<{ grant: string; jobId?: string; status?: string; error?: string }> = [];
