@@ -45,10 +45,15 @@ beforeEach(() => {
   failWith = null;
 });
 
-function renderPanel(contracts?: DeploymentContracts, grantHistory?: GrantHistoryEntry[]) {
+function renderPanel(contracts?: DeploymentContracts, grantHistory?: GrantHistoryEntry[], deploymentStatus?: string) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <GrantsPanel deploymentId="dep-1" contracts={contracts} grantHistory={grantHistory} />
+      <GrantsPanel
+        deploymentId="dep-1"
+        contracts={contracts}
+        grantHistory={grantHistory}
+        deploymentStatus={deploymentStatus}
+      />
     </QueryClientProvider>,
   );
 }
@@ -102,8 +107,19 @@ describe('GrantsPanel (#662)', () => {
 
   it('renders the consent history newest first, with principal, release and note', () => {
     renderPanel({}, [
-      { at: '2026-12-01T00:00:00.000Z', action: 'consented', grant: 'backup@1', principal: 'admin', releaseId: 'rel-1' },
-      { at: '2026-12-02T00:00:00.000Z', action: 'legacy-migrated', grant: 'legacy:apps-data', note: 'migrated from consumes: apps-data' },
+      {
+        at: '2026-12-01T00:00:00.000Z',
+        action: 'consented',
+        grant: 'backup@1',
+        principal: 'admin',
+        releaseId: 'rel-1',
+      },
+      {
+        at: '2026-12-02T00:00:00.000Z',
+        action: 'legacy-migrated',
+        grant: 'legacy:apps-data',
+        note: 'migrated from consumes: apps-data',
+      },
       {
         at: '2026-12-03T00:00:00.000Z',
         action: 'reverted',
@@ -127,7 +143,8 @@ describe('GrantsPanel (#662)', () => {
   });
 
   it('revokes a held grant by its id after confirmation, and says when it applies', async () => {
-    renderPanel({ granted: ['container-logs@1'] });
+    revoke.mockResolvedValueOnce({ deploymentId: 'dep-1', outcome: 'next-start' });
+    renderPanel({ granted: ['container-logs@1'] }, undefined, 'stopped');
 
     fireEvent.click(screen.getByRole('button', { name: 'Revoke Read the logs of every container on this host' }));
     const dialog = screen.getByRole('dialog');
@@ -165,6 +182,43 @@ describe('GrantsPanel (#662)', () => {
     await waitFor(() => expect(add).toHaveBeenLastCalledWith('dep-1', { grants: ['backup@1'] }));
   });
 
+  // #780: the notice follows the server's outcome; a missing jobId is not "the app is not running".
+  const LOGS = 'Read the logs of every container on this host';
+  const revokeWith = async (res: Omit<DeploymentGrantChangeResponse, 'deploymentId'>, deploymentStatus?: string) => {
+    revoke.mockResolvedValueOnce({ deploymentId: 'dep-1', ...res });
+    renderPanel({ granted: ['container-logs@1'] }, undefined, deploymentStatus);
+    fireEvent.click(screen.getByRole('button', { name: `Revoke ${LOGS}` }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+    return (await screen.findByRole('status')).textContent;
+  };
+
+  it.each([
+    [{ outcome: 'restart-queued', jobId: 'job-9' }, `Revoked ${LOGS}. A restart was queued to apply it (job job-9).`],
+    [{ outcome: 'applied' }, `Revoked ${LOGS}. It took effect without a restart.`],
+    [{ outcome: 'next-start' }, `Revoked ${LOGS}. It applies the next time the app starts.`],
+    [{ outcome: 'unchanged' }, `Nothing changed: ${LOGS} was not held.`],
+  ] as const)('a running app: outcome %j says %s', async (res, text) => {
+    expect(await revokeWith(res, 'running')).toBe(text);
+  });
+
+  it('a grant already held says nothing changed, not that a restart applies it', async () => {
+    add.mockResolvedValueOnce({ deploymentId: 'dep-1', outcome: 'unchanged' });
+    renderPanel({ declaredNotGranted: ['backup@1'] }, undefined, 'running');
+    fireEvent.click(screen.getByRole('button', { name: /^Grant / }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Grant' }));
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Nothing changed: Read the data of every installed app was already granted.',
+    );
+  });
+
+  it('a server without an outcome: the deployment status decides, not the missing job', async () => {
+    expect(await revokeWith({}, 'running')).toBe(`Revoked ${LOGS}. No restart was needed.`);
+    cleanup();
+    expect(await revokeWith({}, 'stopped')).toBe(`Revoked ${LOGS}. It applies the next time the app starts.`);
+    cleanup();
+    expect(await revokeWith({})).toBe(`Revoked ${LOGS}.`);
+  });
+
   it('keeps the dialog open with the server refusal when the change fails', async () => {
     failWith = new Error('Forbidden: manage:grants is required');
     renderPanel({ granted: ['container-logs@1'] });
@@ -172,7 +226,9 @@ describe('GrantsPanel (#662)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Revoke / }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
 
-    expect(await within(screen.getByRole('dialog')).findByText('Forbidden: manage:grants is required')).toBeInTheDocument();
+    expect(
+      await within(screen.getByRole('dialog')).findByText('Forbidden: manage:grants is required'),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('status')).toBeNull();
   });
 

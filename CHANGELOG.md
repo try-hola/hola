@@ -134,7 +134,9 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   release turns into a declared one. An unmarked harvested setting, including every setting
   stored before this release, takes the new release's value only when it still equals the value
   the running release's own Compose file sets. A setting an earlier upgrade left at an older
-  release's value is therefore kept, not repaired.
+  release's value is therefore kept, not repaired. Bundle authors: changing a Compose literal
+  that persistent state depends on now reaches existing installs; see
+  [docs/MANIFEST_AGREEMENT.md](docs/MANIFEST_AGREEMENT.md).
 - Restore-on-install with the source's configuration carried no longer keeps the source
   release's value for a setting harvested from the app's Compose file that nobody changed
   (#784). It follows the upgrade rule above: such a setting takes the installed release's value,
@@ -142,6 +144,11 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   A value is judged against the release the source install is running, including in an
   environment record written before Hola recorded which settings an operator set. When that
   release cannot be read, every recorded value is carried.
+- The dashboard's Grants panel reports what a grant change did (#780 follow-up): a queued
+  restart, applied without a restart, applies at the next start, or nothing changed. It no
+  longer says a change applies at the next start for a running app. Against a server that
+  reports no outcome, the deployment's status decides. `hola mcp target disable --json` now
+  includes each result's `outcome` when the server sends one.
 
 ### Security
 
