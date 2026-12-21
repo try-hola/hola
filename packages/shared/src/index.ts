@@ -1452,7 +1452,22 @@ export type AddDeploymentGrantsRequest = {
   /** Endpoint ids (`mcp[].id`) to enable MCP aggregation for and consent to (spec 002, slice 02). */
   mcpConsents?: string[];
 };
-export type DeploymentGrantChangeResponse = { deploymentId: string; jobId?: string };
+/**
+ * What a grant change did to the deployment (#780). The answer the CLI and the dashboard
+ * report, so a missing `jobId` is never read as "the app is not running":
+ *  - `restart-queued`: a restart job re-applies it (`jobId` is set);
+ *  - `applied`: it takes effect without a restart (an MCP-only change: the gateway's
+ *    channel is reconciled, the app's containers do not change);
+ *  - `next-start`: the deployment is stopped or has never started; it applies when it next starts;
+ *  - `unchanged`: everything named was already held, so nothing changed.
+ */
+export type DeploymentGrantChangeOutcome = 'restart-queued' | 'applied' | 'next-start' | 'unchanged';
+export type DeploymentGrantChangeResponse = {
+  deploymentId: string;
+  jobId?: string;
+  /** Absent only from a server older than #780; a client then falls back to the deployment's status. */
+  outcome?: DeploymentGrantChangeOutcome;
+};
 
 /** One browser session, as listed to an administrator (spec 012). Never carries the session secret. */
 export type BrowserSessionSummary = {

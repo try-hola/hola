@@ -3301,7 +3301,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       }
     }
 
-    if (history.length === 0) return { deploymentId };
+    if (history.length === 0) return { deploymentId, outcome: 'unchanged' };
     deployment.grantHistory = [...(deployment.grantHistory ?? []), ...history];
     // An MCP-only change re-attaches a channel, it never restarts the app.
     if (history.every((h) => h.grant.startsWith('mcp:'))) {
@@ -3325,7 +3325,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     this.deployments.set(deployment.id, deployment);
     await this.persistDeployment(deployment);
     this.scheduleMcpReconcile(deployment.id);
-    return { deploymentId: deployment.id };
+    // A stopped (or never-started) app has no running service for the gateway to reach:
+    // the job that starts it attaches the channel after its `up`.
+    const outcome = isStopped(deployment) || !deployment.currentReleaseId ? 'next-start' : 'applied';
+    return { deploymentId: deployment.id, outcome };
   }
 
   /**
@@ -3454,9 +3457,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // `error` one can still have containers running; without a queued restart
     // a revoked privilege would keep running indefinitely. Jobs serialize per
     // deployment, so this restart runs after the one in flight.
-    if (deployment.status === 'stopped' || !deployment.currentReleaseId) return { deploymentId: deployment.id };
+    if (deployment.status === 'stopped' || !deployment.currentReleaseId)
+      return { deploymentId: deployment.id, outcome: 'next-start' };
     const { jobId } = await this.queueAction(deployment, 'restart', 'grants');
-    return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}) };
+    return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}), outcome: 'restart-queued' };
   }
 
   /** Create a start job for a (re)deployment unless autoStart was disabled. */

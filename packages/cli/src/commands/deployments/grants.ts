@@ -4,6 +4,7 @@ import type { DeploymentDetail, DeploymentGrantChangeResponse } from '@hola/shar
 import type { Prompter } from '../../install/prompter';
 import { requireConfirmation, reportConfirmationError } from '../../lib/confirm';
 import { reportDeployError, printJsonError, watchJob } from '../../lib/deploy-flow';
+import { grantChangeSummary } from '../../lib/grant-change';
 import { reportJobFailure } from '../../lib/job-failure';
 
 export interface GrantsOptions {
@@ -17,7 +18,11 @@ export interface GrantsOptions {
  * A provider role is a contract ref (`backup@1`); an MCP endpoint is `mcp:<endpointId>` (spec 002,
  * slice 05); an elevated permission is `<type>:<service>`.
  */
-export function grantRequestFor(grantId: string): { grants?: string[]; elevatedConsents?: string[]; mcpConsents?: string[] } {
+export function grantRequestFor(grantId: string): {
+  grants?: string[];
+  elevatedConsents?: string[];
+  mcpConsents?: string[];
+} {
   if (grantId.startsWith('mcp:') && grantId.length > 4) return { mcpConsents: [grantId.slice(4)] };
   return grantId.includes('@') ? { grants: [grantId] } : { elevatedConsents: [grantId] };
 }
@@ -31,10 +36,15 @@ export function describeGrants(detail: DeploymentDetail): string[] {
     for (const item of items) lines.push(`  ${item}`);
   };
   section('Provider roles granted', c.granted ?? []);
-  section('Elevated permissions granted', (c.elevated ?? []).map((g) => `${g.id} — ${g.reason}${g.consentedBy ? ` (by ${g.consentedBy})` : ''}`));
+  section(
+    'Elevated permissions granted',
+    (c.elevated ?? []).map((g) => `${g.id} — ${g.reason}${g.consentedBy ? ` (by ${g.consentedBy})` : ''}`),
+  );
   const legacy = [
     ...(c.legacyGranted ?? []).map((k) => `legacy:${k} — self-declared, never consented`),
-    ...(c.legacyElevated ?? []).map((g) => `legacy:${g.type}:${g.service} — in use before consent existed; ends at the next upgrade`),
+    ...(c.legacyElevated ?? []).map(
+      (g) => `legacy:${g.type}:${g.service} — in use before consent existed; ends at the next upgrade`,
+    ),
   ];
   if (legacy.length) section('Legacy (not consented)', legacy);
   if (c.declaredNotGranted?.length) section('Declared but not granted', c.declaredNotGranted);
@@ -43,7 +53,8 @@ export function describeGrants(detail: DeploymentDetail): string[] {
     // The note says why for entries no principal answered: a legacy migration,
     // or an upgrade that never started and was reverted (`reverted *`).
     (detail.grantHistory ?? []).map(
-      (h) => `${h.at}  ${h.action.padEnd(15)} ${h.grant}${h.principal ? `  by ${h.principal}` : ''}${h.note ? `  — ${h.note}` : ''}`,
+      (h) =>
+        `${h.at}  ${h.action.padEnd(15)} ${h.grant}${h.principal ? `  by ${h.principal}` : ''}${h.note ? `  — ${h.note}` : ''}`,
     ),
   );
   return lines;
@@ -70,7 +81,11 @@ export async function runGrants(
       const detail = (await sdk.deployments.byId(deploymentId)) as DeploymentDetail;
       if (opts.json) {
         console.log(
-          JSON.stringify({ deploymentId, contracts: detail.contracts ?? {}, grantHistory: detail.grantHistory ?? [] }, null, 2),
+          JSON.stringify(
+            { deploymentId, contracts: detail.contracts ?? {}, grantHistory: detail.grantHistory ?? [] },
+            null,
+            2,
+          ),
         );
       } else {
         for (const line of describeGrants(detail)) out(line);
@@ -86,7 +101,8 @@ export async function runGrants(
     }
     // `mcp:*` is the revoke-everything id; consenting names the endpoints one by one (FR-048).
     if (action === 'add' && grantId === 'mcp:*') {
-      const message = 'Name the endpoint to consent to: hola grants add <deploymentId> mcp:<endpointId>. `mcp:*` only revokes.';
+      const message =
+        'Name the endpoint to consent to: hola grants add <deploymentId> mcp:<endpointId>. `mcp:*` only revokes.';
       if (opts.json) printJsonError({ code: 'USAGE', message });
       else console.error(message);
       process.exitCode = 1;
@@ -110,8 +126,15 @@ export async function runGrants(
     let status: string | undefined;
     if (res.jobId && !opts.noStream) status = await watchJob(sdk, res.jobId, (m) => out(m));
     const failure = await reportJobFailure(sdk, res.jobId, status ?? '', { deploymentId, json: opts.json });
-    if (opts.json) console.log(JSON.stringify({ ...res, ...(status ? { status } : {}), ...(failure?.error ? { error: failure.error } : {}) }, null, 2));
-    else out(res.jobId ? `Done (${status ?? 'restart queued'}).` : 'Done (the app is not running; it applies at the next start).');
+    if (opts.json)
+      console.log(
+        JSON.stringify(
+          { ...res, ...(status ? { status } : {}), ...(failure?.error ? { error: failure.error } : {}) },
+          null,
+          2,
+        ),
+      );
+    else out(await grantChangeSummary(sdk, res, status));
     if (status === 'failed') process.exitCode = 1;
     return res;
   } catch (err) {
