@@ -215,6 +215,7 @@ import {
 } from './profile-change';
 import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draft';
 import { mergeAppEnv } from './draft';
+import { autoDetectedSeedValues, isUntouchedAutoDetected } from './upgrade-env';
 import type { RegistryCredentialService } from './registry-credentials';
 import type { PullCredentials } from './bundles';
 import type { DeploymentSignature } from '@hola/shared';
@@ -319,7 +320,8 @@ import {
   resolveMcpProvider,
   type McpAggregationService,
 } from './mcp-aggregation';
-import { MCP_GATEWAY_PORT, resolveMcpAuthContainer } from './mcp/types';
+import { resolveMcpAuthContainer } from './mcp/types';
+import { readGatewayUrl } from './mcp/platform-address';
 import type { McpRuntime } from './mcp/types';
 import {
   BackupBrokerStateStore,
@@ -629,6 +631,10 @@ interface InstallEnvRecord {
   writtenAt: string;
   deploymentId: string;
   env: Record<string, string>;
+  /** The keys of `env` the operator set (`AppEnvVar.operatorSet`, hola#781), so a restore-on-install
+   *  that carries `env` keeps the marks. Keys only. Absent when none is marked, and in a record
+   *  written before Hola recorded provenance. */
+  operatorSet?: string[];
 }
 
 /**
@@ -945,12 +951,24 @@ export interface DeleteDeploymentResult {
 
 /** The promote carry-forward source (`getActiveConfig`). Values only, keyed by setting. */
 export interface ActiveConfig {
-  /** The active release's app env, secrets included. */
+  /** The active release's app env, secrets included — minus each compose-harvested (`autoDetected`)
+   *  row the operator never set that is still at the active release's own harvested value, which is
+   *  the bundle's, not the operator's, so the new release's own value applies to it (hola#781,
+   *  `isUntouchedAutoDetected`). */
   appEnv: Record<string, string>;
   systemOverrides: Record<string, string>;
   /** The last value of each setting the active release does not declare but an earlier release did
    *  (hola#770). Never rendered; `mergeUpgradeAppEnv` uses it only for a key the new release declares. */
   retainedAppEnv: Record<string, string>;
+  /** The values left out of `appEnv` and `retainedAppEnv` as a bundle's untouched harvested default
+   *  (hola#781), by key. `mergeUpgradeAppEnv` still gives one to a new release that DECLARES the key
+   *  in its manifest rather than harvesting it again: a running value is not swapped for a freshly
+   *  generated secret, nor left empty for a now-required key. Absent when there are none. */
+  harvestedAppEnv?: Record<string, string>;
+  /** The keys of `appEnv` and `retainedAppEnv` whose rows the operator set (`AppEnvVar.operatorSet`,
+   *  hola#781), so the upgrade keeps the mark on the values it carries. Keys only, never values.
+   *  Absent when there are none. */
+  operatorSet?: string[];
 }
 
 export interface DeploymentService extends HealthCheckable {
@@ -3301,7 +3319,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       }
     }
 
-    if (history.length === 0) return { deploymentId };
+    if (history.length === 0) return { deploymentId, outcome: 'unchanged' };
     deployment.grantHistory = [...(deployment.grantHistory ?? []), ...history];
     // An MCP-only change re-attaches a channel, it never restarts the app.
     if (history.every((h) => h.grant.startsWith('mcp:'))) {
@@ -3325,7 +3343,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     this.deployments.set(deployment.id, deployment);
     await this.persistDeployment(deployment);
     this.scheduleMcpReconcile(deployment.id);
-    return { deploymentId: deployment.id };
+    // A stopped (or never-started) app has no running service for the gateway to reach:
+    // the job that starts it attaches the channel after its `up`.
+    const outcome = isStopped(deployment) || !deployment.currentReleaseId ? 'next-start' : 'applied';
+    return { deploymentId: deployment.id, outcome };
   }
 
   /**
@@ -3454,9 +3475,10 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // `error` one can still have containers running; without a queued restart
     // a revoked privilege would keep running indefinitely. Jobs serialize per
     // deployment, so this restart runs after the one in flight.
-    if (deployment.status === 'stopped' || !deployment.currentReleaseId) return { deploymentId: deployment.id };
+    if (deployment.status === 'stopped' || !deployment.currentReleaseId)
+      return { deploymentId: deployment.id, outcome: 'next-start' };
     const { jobId } = await this.queueAction(deployment, 'restart', 'grants');
-    return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}) };
+    return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}), outcome: 'restart-queued' };
   }
 
   /** Create a start job for a (re)deployment unless autoStart was disabled. */
@@ -4251,6 +4273,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // The rollup's provider state and each endpoint's participation follow the gateway's own status.
     if (mcp && mcpRuntime) mcp.setGatewaySource(() => mcpRuntime.status().gateway);
     if (mcp && mcpRuntime) mcp.setOperatorSource(() => mcpRuntime.providerSwitch);
+    // The route names the gateway's address on `hola` (#779), which Docker releases when the container
+    // stops and may hand to another container. A gateway pass (which can stop the gateway for safety, or
+    // start it again) or a switch change re-reads it at once rather than at the next periodic pass.
+    mcpRuntime?.onChange(() => void this.reconcileMcpRoute());
     this.tailscale = tailscaleIngress ?? new RealTailscaleIngressService(dockerService);
     this.platformAttachments = new PlatformAttachmentReconciler(
       dockerService,
@@ -4684,27 +4710,43 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   private lastMcpRoute: string | undefined;
+  private mcpRouteChain: Promise<void> = Promise.resolve();
+  private mcpRouteQueued: Promise<void> | undefined;
 
   /**
    * Publish (or withdraw) the MCP core route (D03-9) and tell the gateway whether it is out. Evaluated
-   * at start-up and on every periodic pass; the file is only rewritten when the decision changes.
-   * Never throws: a route that cannot be written is withheld and said so.
+   * at start-up, on every periodic pass and on every MCP runtime change; the file is only rewritten when
+   * the decision changes. One evaluation at a time, so an older read never overwrites a newer one; calls
+   * that arrive while one is waiting share it (it starts after all of them). Never throws: a route that
+   * cannot be written is withheld and said so.
    */
-  private async reconcileMcpRoute(): Promise<void> {
+  private reconcileMcpRoute(): Promise<void> {
+    if (this.mcpRouteQueued) return this.mcpRouteQueued;
+    const queued = this.mcpRouteChain.then(() => {
+      this.mcpRouteQueued = undefined;
+      return this.reconcileMcpRouteOnce();
+    });
+    this.mcpRouteQueued = queued;
+    this.mcpRouteChain = queued;
+    return queued;
+  }
+
+  private async reconcileMcpRouteOnce(): Promise<void> {
     const rt = this.mcpRuntime;
     if (!rt) return;
     try {
       const providerOn =
         this.isolation.mode === 'enforce' &&
         (this.mcpService ? mcpProviderIsOn(this.mcpService.providerStatus().state) : resolveMcpProvider().enabled);
-      const gatewayName = resolveMcpGatewayContainer();
       const present = async (name: string) =>
         (await this.dockerService.containerNetworks(name).catch(() => null)) !== null;
+      // By its own address on `hola`, re-read every pass, never by name (#779): see `readGatewayUrl`.
+      const gateway = providerOn ? await readGatewayUrl(this.dockerService, resolveMcpGatewayContainer()) : undefined;
       const decision = mcpRouteDecision(process.env, {
         providerEnabled: providerOn,
-        gatewayContainer: providerOn ? await present(gatewayName) : false,
+        gatewayContainer: gateway?.ok === true,
         adapterContainer: providerOn ? await present(resolveMcpAuthContainer()) : false,
-        gatewayUrl: `http://${gatewayName}:${MCP_GATEWAY_PORT}`,
+        ...(gateway?.ok ? { gatewayUrl: gateway.url } : {}),
         // The operator's choice wins over HOLA_MCP_EXPOSURE (slice 05, D05-4).
         ...(rt.providerSwitch.exposure().source === 'operator' ? { exposure: rt.providerSwitch.exposure().mode } : {}),
       });
@@ -4713,7 +4755,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await this.routingService.emitMcpRoute?.(decision.state === 'emitted' ? decision.route : undefined);
         this.lastMcpRoute = key;
         if (decision.state === 'withheld' && providerOn)
-          this.logger.warn('The MCP route is withheld', { reason: decision.reason });
+          this.logger.warn('The MCP route is withheld', {
+            reason: decision.reason,
+            ...(gateway && !gateway.ok ? { gatewayAddress: gateway.reason } : {}),
+          });
       }
       (rt.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void }).setRoute?.(
         decision.state === 'emitted' ? { state: 'emitted' } : { state: 'withheld', reason: decision.reason },
@@ -6050,40 +6095,83 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // release with none of the operator's env or secrets.
     const manifest = await this.readReleaseManifest(deployment.id, releaseId);
     if (!manifest) return empty;
+    const declared = new Set((manifest.appEnv ?? []).map((e) => e.key));
+    const seeded = this.autoDetectedSeedValuesOf(manifest);
     const appEnv: Record<string, string> = {};
-    for (const e of manifest.appEnv ?? []) appEnv[e.key] = e.value ?? '';
+    const harvested: Record<string, string> = {};
+    const operatorSet = new Set<string>();
+    for (const e of manifest.appEnv ?? []) {
+      // hola#781: a compose-harvested row the operator never set, still at the
+      // value this release's own bundle harvested, is not the operator's
+      // configuration; leaving it out lets the new release's own harvested
+      // value apply. See `isUntouchedAutoDetected`.
+      if (isUntouchedAutoDetected(e, seeded)) harvested[e.key] = e.value ?? '';
+      else appEnv[e.key] = e.value ?? '';
+      if (e.operatorSet === true) operatorSet.add(e.key);
+    }
+    const retainedAppEnv = await this.readRetainedAppEnv(deployment, declared, harvested, operatorSet);
     return {
       appEnv,
       systemOverrides: manifest.systemOverrides ?? {},
-      retainedAppEnv: await this.readRetainedAppEnv(deployment, appEnv),
+      retainedAppEnv,
+      ...(Object.keys(harvested).length > 0 ? { harvestedAppEnv: harvested } : {}),
+      ...(operatorSet.size > 0 ? { operatorSet: [...operatorSet] } : {}),
     };
+  }
+
+  /**
+   * The values one release's bundle seeded into `autoDetected` rows (hola#781),
+   * harvested from the compose that release stored. Only the release holding
+   * a row is ever compared against: see `isUntouchedAutoDetected`.
+   */
+  private autoDetectedSeedValuesOf(manifest: FinalizedManifest): Map<string, Set<string>> {
+    return autoDetectedSeedValues(manifest.composeOverride ?? '', this.routingService.baseDomain());
   }
 
   /**
    * Resolve `deployment.retainedAppEnv` (key → release id, hola#770) to values,
    * read from the release manifests that hold them. A key the active release
-   * declares is skipped (its own value is the carried one); so is a key whose
+   * declares is skipped (its own value, or the new bundle's, is the one used); so is a key whose
    * release or manifest entry is gone, which leaves the upgrade on its existing
    * rule. A corrupt manifest throws, as for the active one: the result decides
    * what the upgrade writes.
+   *
+   * A remembered row that is its own release's untouched harvested default
+   * (hola#781) goes to `harvested` instead, judged against the bundle of the
+   * release that holds it, as the active release's rows are against theirs; a
+   * remembered row the operator set adds its key to `operatorSet`.
    */
   private async readRetainedAppEnv(
     deployment: EnhancedDeploymentDetail,
-    activeAppEnv: Record<string, string>,
+    activeKeys: Set<string>,
+    /** Receives each remembered value left out as an untouched harvested default. */
+    harvested: Record<string, string>,
+    /** Receives each remembered key the operator set. */
+    operatorSet: Set<string>,
   ): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
-    const manifests = new Map<string, Map<string, string> | undefined>();
+    const manifests = new Map<string, { rows: Map<string, AppEnvVar>; seeded: Map<string, Set<string>> } | undefined>();
     for (const [key, releaseId] of Object.entries(deployment.retainedAppEnv ?? {})) {
-      if (Object.prototype.hasOwnProperty.call(activeAppEnv, key)) continue;
+      if (activeKeys.has(key)) continue;
       if (!manifests.has(releaseId)) {
         const manifest = await this.readReleaseManifest(deployment.id, releaseId);
         manifests.set(
           releaseId,
-          manifest ? new Map((manifest.appEnv ?? []).map((e) => [e.key, e.value ?? ''])) : undefined,
+          manifest
+            ? {
+                rows: new Map((manifest.appEnv ?? []).map((e) => [e.key, e])),
+                seeded: this.autoDetectedSeedValuesOf(manifest),
+              }
+            : undefined,
         );
       }
-      const value = manifests.get(releaseId)?.get(key);
-      if (value !== undefined) out[key] = value;
+      const held = manifests.get(releaseId);
+      const row = held?.rows.get(key);
+      if (!held || row === undefined) continue;
+      // A bundle's unchanged harvested default is not remembered either (hola#781).
+      if (isUntouchedAutoDetected(row, held.seeded)) harvested[key] = row.value ?? '';
+      else out[key] = row.value ?? '';
+      if (row.operatorSet === true) operatorSet.add(key);
     }
     return out;
   }
@@ -9733,11 +9821,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.storageService.ensureDir(`${this.appsBindRoot()}/${INSTALL_ENV_ROOT_DIR}`, INSTALL_ENV_DIR_MODE);
       await this.storageService.ensureDir(envDir, INSTALL_ENV_DIR_MODE);
       const env = appEnvOf(manifest);
+      const operatorSet = (manifest?.appEnv ?? []).filter((e) => e.operatorSet === true).map((e) => e.key);
       const envRecord: InstallEnvRecord = {
         schema: ENV_RECORD_SCHEMA,
         writtenAt: new Date().toISOString(),
         deploymentId: deployment.id,
         env,
+        ...(operatorSet.length > 0 ? { operatorSet } : {}),
       };
       await this.storageService.writeFile(`${envDir}/${ENV_RECORD_FILE}`, JSON.stringify(envRecord, null, 2), 0o600);
     } catch (error) {

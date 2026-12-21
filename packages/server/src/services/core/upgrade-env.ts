@@ -6,14 +6,21 @@
  * merge decides what an upgrade does with every key the NEW version declares,
  * and getting it wrong either loses an operator's value or refuses the upgrade.
  */
-import type { AppEnvVar } from '@hola/shared';
+import { withOperatorSet, type AppEnvVar } from '@hola/shared';
+import { BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
 import { generateSecretValue, validateParamValue } from '@hola/shared/param-validate';
+
+import { parseComposeDefaultsFromText } from './compose-parser';
 
 /**
  * Merge the deployment's current env values onto the new version's declared
  * `appEnv`, by key.
  *
- * `carriedAppEnv` is what the running release declares (its manifest's values).
+ * `carriedAppEnv` is what the running release declares (its manifest's values),
+ * minus every compose-harvested (`autoDetected`) row the operator never set
+ * that is still at the value its own release's bundle harvested (hola#781,
+ * `isUntouchedAutoDetected`): that text is the bundle's, not the operator's, so
+ * case 3 gives the key the new bundle's harvested value.
  * `rememberedAppEnv` is the last value of each key the running release does NOT
  * declare but an earlier release of this deployment did (hola#770): a rollback,
  * or an upgrade, to a release without the key leaves it there, read from that
@@ -26,6 +33,16 @@ import { generateSecretValue, validateParamValue } from '@hola/shared/param-vali
  *  1. **The running release declares the key** → its value wins. The operator's
  *     configuration survives the upgrade; the new version's catalog default is
  *     only a default.
+ *  1'. **The running release held the key only as its bundle's untouched
+ *     harvested default (`harvestedAppEnv`, hola#781) and the new version
+ *     DECLARES it in its manifest** (the new row is not `autoDetected`) → that
+ *     running value, when it is valid for the new spec. #781 lets a new
+ *     bundle's HARVESTED value replace an old harvested one; it does not let a
+ *     bundle that turns a compose literal into a declared setting swap the
+ *     value the app has been running with for a freshly generated secret (case
+ *     2: a database initialised with the old password stops accepting the app)
+ *     or leave a now-required key empty (case 3: the upgrade is refused with no
+ *     way to supply it). That is what every upgrade before #781 did.
  *  1a. **The key is remembered from an earlier release, and the remembered value
  *     is valid for the new version's spec of the key** (`validateParamValue`) →
  *     that value (hola#770). Without it an operator who set
@@ -58,6 +75,14 @@ import { generateSecretValue, validateParamValue } from '@hola/shared/param-vali
  * fresh-install default (for the MCP pilot's direct-route setting,
  * `gateway-only`). That is deliberate (hola#770, case 2): it fails closed.
  *
+ * Edit provenance (`AppEnvVar.operatorSet`, hola#781): `operatorSet` names the
+ * carried and remembered keys the operator set. A row whose value comes from
+ * case 1 or 1a keeps that mark, so it is carried again by every later upgrade,
+ * rollback and restore; every other row is written by Hola (the running value
+ * of an untouched harvested default, `upgradeValue`, a minted secret, a
+ * default) and is left unmarked. The caller writes the result with
+ * `EnvWriteProvenance` `carried`, which keeps these marks as given.
+ *
  * Ports are deliberately not handled here — the new version's compose defines
  * its own.
  */
@@ -65,15 +90,25 @@ export function mergeUpgradeAppEnv(
   draftAppEnv: AppEnvVar[],
   carriedAppEnv: Record<string, string>,
   rememberedAppEnv: Record<string, string> = {},
+  harvestedAppEnv: Record<string, string> = {},
+  operatorSet: ReadonlySet<string> = new Set(),
 ): AppEnvVar[] {
-  return draftAppEnv.map((entry) => {
+  return draftAppEnv.map((seeded) => {
+    const entry = withOperatorSet(seeded, false);
+    const carried = (value: string) => withOperatorSet({ ...entry, value }, operatorSet.has(entry.key));
     if (Object.prototype.hasOwnProperty.call(carriedAppEnv, entry.key)) {
-      return { ...entry, value: carriedAppEnv[entry.key] };
+      return carried(carriedAppEnv[entry.key]);
+    }
+    if (entry.autoDetected !== true && Object.prototype.hasOwnProperty.call(harvestedAppEnv, entry.key)) {
+      const running = harvestedAppEnv[entry.key];
+      if (validateParamValue(entry, running).every((i) => i.severity !== 'error')) {
+        return { ...entry, value: running };
+      }
     }
     if (Object.prototype.hasOwnProperty.call(rememberedAppEnv, entry.key)) {
       const remembered = rememberedAppEnv[entry.key];
       if (validateParamValue(entry, remembered).every((i) => i.severity !== 'error')) {
-        return { ...entry, value: remembered };
+        return carried(remembered);
       }
     }
     if (entry.upgradeValue !== undefined) {
@@ -84,4 +119,61 @@ export function mergeUpgradeAppEnv(
     }
     return entry;
   });
+}
+
+/**
+ * Every value a bundle seeded into an `autoDetected` row, by key, harvested
+ * from one release's stored compose text (hola#781).
+ *
+ * An `autoDetected` row is not something the operator configured: the draft
+ * harvested it from the bundle's own compose `environment:` block
+ * (`parseComposeDefaults`), template text included (Omnigraph's
+ * `OMNIGRAPH_SERVER_BEARER_TOKENS_JSON: '{"hola-admin":"${OMNIGRAPH_TOKEN}"}'`).
+ * Carried forward by `mergeUpgradeAppEnv` case 1 like an operator's value, the
+ * previous bundle's text outlived every upgrade that changed it: the new
+ * release's record (and so `hola config` and the Configuration tab) kept it,
+ * and `materializeCompose` wrote it to `runtime/.env`, where a compose that
+ * interpolates the key (`${KEY:-new default}`) would hand it to the container.
+ *
+ * Each value is recorded both as harvested and with `${HOLA_BASE_DOMAIN}`
+ * resolved, the way a draft seeds it (`RealDraftService.resolvePlatformTokens`
+ * resolves it when the draft service knows the base domain).
+ */
+export function autoDetectedSeedValues(composeText: string, baseDomain?: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  if (!composeText.trim()) return out;
+  for (const row of parseComposeDefaultsFromText(composeText, 'release compose').environment) {
+    const values = out.get(row.key) ?? new Set<string>();
+    values.add(row.value);
+    if (baseDomain && row.value.includes(BASE_DOMAIN_TOKEN)) {
+      values.add(row.value.replaceAll(BASE_DOMAIN_TOKEN, baseDomain));
+    }
+    out.set(row.key, values);
+  }
+  return out;
+}
+
+/**
+ * Whether a stored row is a compose-harvested default nobody changed, which an
+ * upgrade must not carry (hola#781): the new release's own harvested value
+ * applies instead.
+ *
+ * `seeded` is what the bundle of the release that HOLDS the row harvested
+ * (`autoDetectedSeedValues` of that release's compose): for the running
+ * release's rows, the running release's own bundle. The row is untouched when
+ * it is `autoDetected`, not marked `operatorSet`, and still at that value.
+ *
+ * - A row marked `operatorSet` is the operator's, whatever its value: an
+ *   operator who pinned `LOG_LEVEL=info` keeps it even after the bundle moved
+ *   to `debug` and back.
+ * - A row with no mark is either one Hola wrote or one stored before Hola
+ *   recorded provenance. Both are judged only against the holding release's
+ *   own bundle, never against any other release's: a legacy row an operator set
+ *   to a value some OLDER bundle happened to use cannot be told apart from one
+ *   an earlier upgrade carried there by mistake, so it is kept. That gives up
+ *   repairing records the pre-#781 rule left at an older bundle's value, so as
+ *   never to drop a value an operator chose.
+ */
+export function isUntouchedAutoDetected(row: AppEnvVar, seeded: Map<string, Set<string>>): boolean {
+  return row.autoDetected === true && row.operatorSet !== true && (seeded.get(row.key)?.has(row.value ?? '') ?? false);
 }

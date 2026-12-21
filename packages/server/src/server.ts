@@ -1852,11 +1852,21 @@ export async function route(url: URL, req: Request): Promise<Response> {
         // (#770); a key the NEW version introduces with a `generate` recipe is
         // minted here rather than refused (#458). See mergeUpgradeAppEnv for the
         // full rule.
-        const mergedAppEnv = mergeUpgradeAppEnv(draftDetail.appEnv ?? [], carried.appEnv, carried.retainedAppEnv);
+        const mergedAppEnv = mergeUpgradeAppEnv(
+          draftDetail.appEnv ?? [],
+          carried.appEnv,
+          carried.retainedAppEnv,
+          carried.harvestedAppEnv,
+          new Set(carried.operatorSet),
+        );
         const patch: PatchDraftRequest = {};
         if (mergedAppEnv.length > 0) patch.appEnv = mergedAppEnv;
         if (Object.keys(carried.systemOverrides).length > 0) patch.systemOverrides = carried.systemOverrides;
-        if (Object.keys(patch).length > 0) await services.drafts.updateDraft(draft.draftId, patch);
+        // Hola's write, not the operator's: each row keeps the edit provenance
+        // mergeUpgradeAppEnv gave it (hola#781) instead of being marked for
+        // differing from the new bundle's default.
+        if (Object.keys(patch).length > 0)
+          await services.drafts.updateDraft(draft.draftId, patch, { envProvenance: 'carried' });
         try {
           await services.drafts.finalizeDraft(draft.draftId);
         } catch (finalizeErr) {

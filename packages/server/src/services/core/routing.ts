@@ -16,7 +16,12 @@
  */
 
 import { stringify as stringifyYAML } from 'yaml';
-import type { TraefikRoutingRule, TraefikRoutingMap, RoutingConflict, GetSubdomainAvailabilityResponse } from '@hola/shared';
+import type {
+  TraefikRoutingRule,
+  TraefikRoutingMap,
+  RoutingConflict,
+  GetSubdomainAvailabilityResponse,
+} from '@hola/shared';
 import { slugifySubdomain, isValidSubdomain, HOLA_IDENTITY_SECRET_HEADER } from '@hola/shared';
 
 import { getLogger } from '../../lib/logger';
@@ -94,7 +99,7 @@ export function rootRedirectHost(env: NodeJS.ProcessEnv = process.env): string |
   // A platform service already answers on the bare name: a second router with
   // the same Host rule would make Traefik pick one arbitrarily, so the redirect
   // could shadow sign-in or the Traefik dashboard. Never emit it then.
-  const taken = [env.HOLA_AUTHENTIK_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN].map(h => h?.trim().toLowerCase());
+  const taken = [env.HOLA_AUTHENTIK_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN].map((h) => h?.trim().toLowerCase());
   if (taken.includes(base)) return undefined;
   return base;
 }
@@ -170,8 +175,14 @@ export function traefikDashboardStatus(env: NodeJS.ProcessEnv = process.env): Da
 export function reservedCoreHosts(env: NodeJS.ProcessEnv = process.env): Set<string> {
   // The bare base domain is reserved whether or not the redirect is on
   // (hola#603): no app may claim it, so opting back in never displaces one.
-  const hosts = [env.HOLA_DOMAIN, env.TRAEFIK_DASHBOARD_DOMAIN, env.HOLA_AUTHENTIK_DOMAIN, env.HOLA_BASE_DOMAIN, env.HOLA_MCP_DOMAIN]
-    .map(h => h?.trim())
+  const hosts = [
+    env.HOLA_DOMAIN,
+    env.TRAEFIK_DASHBOARD_DOMAIN,
+    env.HOLA_AUTHENTIK_DOMAIN,
+    env.HOLA_BASE_DOMAIN,
+    env.HOLA_MCP_DOMAIN,
+  ]
+    .map((h) => h?.trim())
     .filter((h): h is string => Boolean(h));
   return new Set(hosts);
 }
@@ -235,7 +246,7 @@ export interface RoutingService extends HealthCheckable {
 /** The MCP route: `Host(host)` for `/mcp` and its metadata path, served by the gateway. No auth middleware of its own. */
 export interface McpRoute {
   host: string;
-  /** The gateway's reserved container URL (`http://hola-mcp-gateway:3000`). */
+  /** The gateway's address on `hola` (`http://<ip>:3000`, `readGatewayUrl`), never its container name (#779). */
   url: string;
   /** Source ranges allowed to connect; absent = public exposure. */
   sourceRange?: string[];
@@ -249,7 +260,8 @@ export type McpRouteWithheldReason =
   | 'exposure-public-needs-auth'
   | McpSettingReason;
 
-export type McpRouteDecision = { state: 'emitted'; route: McpRoute } | { state: 'withheld'; reason: McpRouteWithheldReason };
+export type McpRouteDecision =
+  { state: 'emitted'; route: McpRoute } | { state: 'withheld'; reason: McpRouteWithheldReason };
 
 /** What the caller knows that the environment does not. */
 export interface McpRouteContext {
@@ -257,7 +269,12 @@ export interface McpRouteContext {
   /** The gateway and adapter containers exist. */
   gatewayContainer: boolean;
   adapterContainer: boolean;
-  gatewayUrl: string;
+  /**
+   * The gateway's URL by its own IPv4 on `hola` (`readGatewayUrl`); absent when it could not be read.
+   * Never the container name: under enforced isolation the name resolves to the gateway's address on
+   * an app network Traefik shares with it, which the gateway's front rule refuses (#779).
+   */
+  gatewayUrl?: string;
   /**
    * The operator's exposure choice (slice 05, D05-4). When given it wins over `HOLA_MCP_EXPOSURE`,
    * including an environment value that would otherwise be a problem.
@@ -278,12 +295,17 @@ export function mcpRouteDecision(env: NodeJS.ProcessEnv, ctx: McpRouteContext): 
   const problem = settings.problems.find((p) => !(ctx.exposure !== undefined && p.reason === 'exposure-unsupported'));
   if (problem) return { state: 'withheld', reason: problem.reason };
   if (!settings.domain) return { state: 'withheld', reason: 'domain-unset' };
-  if (exposure === 'public' && (env.HOLA_AUTH_MODE?.trim() || 'none') === 'none') return { state: 'withheld', reason: 'exposure-public-needs-auth' };
-  if (!ctx.gatewayContainer) return { state: 'withheld', reason: 'gateway-absent' };
+  if (exposure === 'public' && (env.HOLA_AUTH_MODE?.trim() || 'none') === 'none')
+    return { state: 'withheld', reason: 'exposure-public-needs-auth' };
+  if (!ctx.gatewayContainer || !ctx.gatewayUrl) return { state: 'withheld', reason: 'gateway-absent' };
   if (!ctx.adapterContainer) return { state: 'withheld', reason: 'adapter-absent' };
   return {
     state: 'emitted',
-    route: { host: settings.domain, url: ctx.gatewayUrl, ...(exposure === 'private' ? { sourceRange: settings.privateSources } : {}) },
+    route: {
+      host: settings.domain,
+      url: ctx.gatewayUrl,
+      ...(exposure === 'private' ? { sourceRange: settings.privateSources } : {}),
+    },
   };
 }
 
@@ -332,12 +354,14 @@ function buildRule(input: GenerateRuleInput, domain: string): TraefikRoutingRule
 function conflictsFor(rule: TraefikRoutingRule, map: TraefikRoutingMap): RoutingConflict[] {
   const existing = map[rule.host];
   if (existing && existing.deploymentId !== rule.deploymentId) {
-    return [{
-      conflictingDeploymentId: existing.deploymentId,
-      conflictingAppName: existing.appName,
-      conflictingHost: existing.host,
-      message: `Host '${rule.host}' is already in use by deployment ${existing.deploymentId}`,
-    }];
+    return [
+      {
+        conflictingDeploymentId: existing.deploymentId,
+        conflictingAppName: existing.appName,
+        conflictingHost: existing.host,
+        message: `Host '${rule.host}' is already in use by deployment ${existing.deploymentId}`,
+      },
+    ];
   }
   return [];
 }
@@ -496,7 +520,10 @@ export function parseUploadLaneReadTimeout(raw: string | undefined): UploadLaneR
   const bounds = `between ${UPLOAD_LANE_READ_TIMEOUT_MIN_SECONDS}s and ${UPLOAD_LANE_READ_TIMEOUT_MAX_SECONDS / 3600}h`;
   const match = /^([1-9][0-9]{0,5})([smh]?)$/.exec(value);
   if (!match) {
-    return { ok: false, message: `HOLA_UPLOAD_LANE_READ_TIMEOUT='${value}' is not a duration like 3600s, 90m or 2h; it must be ${bounds}` };
+    return {
+      ok: false,
+      message: `HOLA_UPLOAD_LANE_READ_TIMEOUT='${value}' is not a duration like 3600s, 90m or 2h; it must be ${bounds}`,
+    };
   }
   const unit = match[2] === 'h' ? 3600 : match[2] === 'm' ? 60 : 1;
   const seconds = Number(match[1]) * unit;
@@ -507,7 +534,12 @@ export function parseUploadLaneReadTimeout(raw: string | undefined): UploadLaneR
 }
 
 /** Render the Traefik file-provider dynamic config for a routing map (deterministic). */
-function renderDynamicConfig(map: TraefikRoutingMap, baseDomain: string, certResolver?: string, uploadLane = false): string {
+function renderDynamicConfig(
+  map: TraefikRoutingMap,
+  baseDomain: string,
+  certResolver?: string,
+  uploadLane = false,
+): string {
   const routers: Record<string, unknown> = {};
   const services: Record<string, unknown> = {};
   const middlewares: Record<string, unknown> = {};
@@ -769,10 +801,14 @@ export class RealRoutingService implements RoutingService {
       // hola#641: the same bound scripts/up.sh enforces. Traefik cannot refuse
       // the value itself, so a stack started around the script still never
       // gets traffic on a lane with an unvetted timeout.
-      const timeout = parseUploadLaneReadTimeout(options?.uploadLaneReadTimeout ?? process.env.HOLA_UPLOAD_LANE_READ_TIMEOUT);
+      const timeout = parseUploadLaneReadTimeout(
+        options?.uploadLaneReadTimeout ?? process.env.HOLA_UPLOAD_LANE_READ_TIMEOUT,
+      );
       if (!timeout.ok) {
         this.uploadLaneRefusal = timeout.message;
-        this.logger.error(`Upload lane refused: ${timeout.message}. Apps that declare ingress.largeUploads are served with the platform request timeout until it is fixed in .env and the stack is restarted`);
+        this.logger.error(
+          `Upload lane refused: ${timeout.message}. Apps that declare ingress.largeUploads are served with the platform request timeout until it is fixed in .env and the stack is restarted`,
+        );
       }
     }
   }
@@ -887,7 +923,7 @@ export class RealRoutingService implements RoutingService {
     await this.storageService.writeFile(CORE_CONFIG_PATH, renderCoreConfig(routes, this.domain, this.certResolver));
     this.logger.info('Emitted core Traefik routes', {
       count: routes.length,
-      hosts: routes.map(r => r.host),
+      hosts: routes.map((r) => r.host),
     });
   }
 
@@ -911,7 +947,9 @@ export class RealRoutingService implements RoutingService {
       // Degradable feature: the app is served on the standard entrypoint with
       // the platform defaults. Say so once per deployment rather than on every
       // re-emit.
-      const declaring = Object.values(ordered).filter(r => r.largeUploads === true && !r.held && !this.warnedLaneOff.has(r.deploymentId));
+      const declaring = Object.values(ordered).filter(
+        (r) => r.largeUploads === true && !r.held && !this.warnedLaneOff.has(r.deploymentId),
+      );
       if (declaring.length > 0) {
         for (const r of declaring) this.warnedLaneOff.add(r.deploymentId);
         const why = !this.uploadLane
@@ -919,12 +957,18 @@ export class RealRoutingService implements RoutingService {
           : this.uploadLaneRefusal
             ? `the upload lane is refused (${this.uploadLaneRefusal})`
             : 'the upload lane is not used with a wildcard (DNS-01) certificate, where browsers share one connection across app hosts';
-        this.logger.warn(`Apps declare ingress.largeUploads but ${why}; serving them with the platform request timeout`, {
-          deployments: declaring.map(r => r.deploymentId),
-        });
+        this.logger.warn(
+          `Apps declare ingress.largeUploads but ${why}; serving them with the platform request timeout`,
+          {
+            deployments: declaring.map((r) => r.deploymentId),
+          },
+        );
       }
     }
-    await this.storageService.writeFile(DYNAMIC_CONFIG_PATH, renderDynamicConfig(ordered, this.domain, this.certResolver, laneUsable));
+    await this.storageService.writeFile(
+      DYNAMIC_CONFIG_PATH,
+      renderDynamicConfig(ordered, this.domain, this.certResolver, laneUsable),
+    );
   }
 }
 

@@ -6,12 +6,26 @@
 import { describe, test, expect } from 'bun:test';
 
 import { MockDockerService } from '../../services/core/docker';
-import { readPlatformAddress } from '../../services/core/mcp/platform-address';
+import { readGatewayUrl, readPlatformAddress } from '../../services/core/mcp/platform-address';
 
-type Entry = ReturnType<MockDockerService['existingNetworks']['get']> extends infer T ? (T extends Array<infer E> ? E : never) : never;
+type Entry =
+  ReturnType<MockDockerService['existingNetworks']['get']> extends infer T
+    ? T extends Array<infer E>
+      ? E
+      : never
+    : never;
 
 const target = { network: 'hola', container: 'hola-mcp-auth', project: 'hola', service: 'mcp-auth' };
-const good = (over: Partial<Entry> = {}): Entry => ({ id: 'a'.repeat(64), name: 'hola-mcp-auth', project: 'hola', service: 'mcp-auth', state: 'running', ipv4Address: '172.20.0.9', ...over }) as Entry;
+const good = (over: Partial<Entry> = {}): Entry =>
+  ({
+    id: 'a'.repeat(64),
+    name: 'hola-mcp-auth',
+    project: 'hola',
+    service: 'mcp-auth',
+    state: 'running',
+    ipv4Address: '172.20.0.9',
+    ...over,
+  }) as Entry;
 
 function docker(entries: Entry[]): MockDockerService {
   const d = new MockDockerService();
@@ -21,7 +35,10 @@ function docker(entries: Entry[]): MockDockerService {
 
 describe('readPlatformAddress', () => {
   test('exactly one running endpoint with that name, project and service → ok with its IPv4', async () => {
-    const r = await readPlatformAddress(docker([good(), good({ id: 'b'.repeat(64), name: 'traefik', service: 'traefik', ipv4Address: '172.20.0.2' })]), target);
+    const r = await readPlatformAddress(
+      docker([good(), good({ id: 'b'.repeat(64), name: 'traefik', service: 'traefik', ipv4Address: '172.20.0.2' })]),
+      target,
+    );
     expect(r).toEqual({ ok: true, ip: '172.20.0.9' });
   });
 
@@ -70,5 +87,43 @@ describe('readPlatformAddress', () => {
   test('never returns a name: on success the value is a dotted quad', async () => {
     const r = await readPlatformAddress(docker([good()]), target);
     expect(r.ok && /^\d{1,3}(\.\d{1,3}){3}$/.test(r.ip)).toBe(true);
+  });
+});
+
+describe('readGatewayUrl (#779): the gateway by its own address on hola, never by name', () => {
+  const gw = (over: Partial<Entry> = {}): Entry =>
+    good({ id: 'e'.repeat(64), name: 'hola-mcp-gateway', service: 'mcp-gateway', ipv4Address: '172.20.0.5', ...over });
+
+  test('the URL is the IPv4 of its endpoint on hola, port 3000', async () => {
+    expect(await readGatewayUrl(docker([good(), gw()]), 'hola-mcp-gateway')).toEqual({
+      ok: true,
+      url: 'http://172.20.0.5:3000',
+    });
+  });
+
+  test('its address on an app network it is attached to is never used', async () => {
+    const d = docker([gw()]);
+    d.existingNetworks.set('app-notes', [gw({ ipv4Address: '172.21.0.4' })]);
+    expect(await readGatewayUrl(d, 'hola-mcp-gateway')).toEqual({ ok: true, url: 'http://172.20.0.5:3000' });
+  });
+
+  test('fails closed when it is only on an app network', async () => {
+    const d = docker([]);
+    d.existingNetworks.set('app-notes', [gw({ ipv4Address: '172.21.0.4' })]);
+    expect(await readGatewayUrl(d, 'hola-mcp-gateway')).toEqual({ ok: false, reason: 'not-found' });
+  });
+
+  test("fails closed on a container of that name that is not the stack's mcp-gateway service", async () => {
+    expect(await readGatewayUrl(docker([gw({ service: 'web' })]), 'hola-mcp-gateway')).toEqual({
+      ok: false,
+      reason: 'identity',
+    });
+  });
+
+  test('fails closed when it is stopped', async () => {
+    expect(await readGatewayUrl(docker([gw({ state: 'exited' })]), 'hola-mcp-gateway')).toEqual({
+      ok: false,
+      reason: 'not-running',
+    });
   });
 });

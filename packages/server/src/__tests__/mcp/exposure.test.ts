@@ -23,20 +23,31 @@ describe('public exposure', () => {
     const err = await sw.set({ exposure: 'public' }).catch((e) => e);
     expect(err).toMatchObject({ code: 'MCP_PUBLIC_UNACKNOWLEDGED', status: 400 });
     expect(err.action).toBeTruthy();
-    await expect(sw.set({ exposure: 'public', acknowledgePublicExposure: false })).rejects.toMatchObject({ code: 'MCP_PUBLIC_UNACKNOWLEDGED' });
+    await expect(sw.set({ exposure: 'public', acknowledgePublicExposure: false })).rejects.toMatchObject({
+      code: 'MCP_PUBLIC_UNACKNOWLEDGED',
+    });
     expect(sw.exposure().mode).toBe('private');
   });
 
   test('under HOLA_AUTH_MODE=none → MCP_PUBLIC_REFUSED (409), blank mode included', async () => {
     for (const mode of ['none', '', undefined]) {
-      const sw = await make({ HOLA_MCP_DOMAIN: 'mcp.example.test', ...(mode === undefined ? {} : { HOLA_AUTH_MODE: mode }) });
-      await expect(sw.set({ exposure: 'public', acknowledgePublicExposure: true })).rejects.toMatchObject({ code: 'MCP_PUBLIC_REFUSED', status: 409 });
+      const sw = await make({
+        HOLA_MCP_DOMAIN: 'mcp.example.test',
+        ...(mode === undefined ? {} : { HOLA_AUTH_MODE: mode }),
+      });
+      await expect(sw.set({ exposure: 'public', acknowledgePublicExposure: true })).rejects.toMatchObject({
+        code: 'MCP_PUBLIC_REFUSED',
+        status: 409,
+      });
     }
   });
 
   test('with HOLA_MCP_DOMAIN unset or blank → MCP_DOMAIN_UNSET (409) naming the setting', async () => {
     for (const domain of [undefined, '', '  ']) {
-      const sw = await make({ HOLA_AUTH_MODE: 'authentik', ...(domain === undefined ? {} : { HOLA_MCP_DOMAIN: domain }) });
+      const sw = await make({
+        HOLA_AUTH_MODE: 'authentik',
+        ...(domain === undefined ? {} : { HOLA_MCP_DOMAIN: domain }),
+      });
       const err = await sw.set({ exposure: 'public', acknowledgePublicExposure: true }).catch((e) => e);
       expect(err).toMatchObject({ code: 'MCP_DOMAIN_UNSET', status: 409 });
       expect(err.action).toContain('HOLA_MCP_DOMAIN');
@@ -58,7 +69,12 @@ describe('public exposure', () => {
 });
 
 describe('the MCP core route follows the effective exposure', () => {
-  const ctx = { providerEnabled: true, gatewayContainer: true, adapterContainer: true, gatewayUrl: 'http://hola-mcp-gateway:3000' };
+  const ctx = {
+    providerEnabled: true,
+    gatewayContainer: true,
+    adapterContainer: true,
+    gatewayUrl: 'http://172.18.0.5:3000',
+  };
   const env = { HOLA_MCP_DOMAIN: 'mcp.example.test', HOLA_AUTH_MODE: 'authentik', HOLA_MCP_EXPOSURE: 'public' };
 
   test('the operator value overrides the environment seed in both directions', () => {
@@ -82,6 +98,9 @@ describe('the MCP core route follows the effective exposure', () => {
   });
 
   test('public under none stays withheld whatever chose it', () => {
-    expect(mcpRouteDecision({ ...env, HOLA_AUTH_MODE: 'none' }, { ...ctx, exposure: 'public' })).toEqual({ state: 'withheld', reason: 'exposure-public-needs-auth' });
+    expect(mcpRouteDecision({ ...env, HOLA_AUTH_MODE: 'none' }, { ...ctx, exposure: 'public' })).toEqual({
+      state: 'withheld',
+      reason: 'exposure-public-needs-auth',
+    });
   });
 });

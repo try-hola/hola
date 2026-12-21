@@ -59,7 +59,10 @@ describe('consent at install', () => {
     const d = await sys.deployments.getDeployment(created.deploymentId);
     expect(d.mcpEnabled).toBeUndefined();
     expect(d.mcpConsents).toBeUndefined();
-    expect(d.contracts?.mcp?.participation.map((p) => [p.endpointId, p.state])).toEqual([['notes', 'declared'], ['broken', 'invalid']]);
+    expect(d.contracts?.mcp?.participation.map((p) => [p.endpointId, p.state])).toEqual([
+      ['notes', 'declared'],
+      ['broken', 'invalid'],
+    ]);
   });
 
   test('consent while the provider is off is recorded and reads denied: provider-disabled', async () => {
@@ -67,7 +70,11 @@ describe('consent at install', () => {
     const created = await sys.install('mcp-app', { mcpConsents: ['notes'] });
     const d = await sys.deployments.getDeployment(created.deploymentId);
     expect(d.mcpConsents).toHaveLength(1);
-    expect(d.contracts?.mcp?.participation[0]).toEqual({ endpointId: 'notes', state: 'denied', reason: 'provider-disabled' });
+    expect(d.contracts?.mcp?.participation[0]).toEqual({
+      endpointId: 'notes',
+      state: 'denied',
+      reason: 'provider-disabled',
+    });
   });
 
   for (const [name, appId, ids, code] of [
@@ -89,7 +96,9 @@ describe('consent at install', () => {
     await sys.cleanup();
     sys = await makeMcpSystem({ isolation: 'legacy', provider: true });
     const draftId = await sys.finalized('mcp-app');
-    expect(await codeOf(sys.deployments.createFromDraft({ draftId, name: 'x', mcpConsents: ['notes'] }))).toBe('MCP_LEGACY_ISOLATION');
+    expect(await codeOf(sys.deployments.createFromDraft({ draftId, name: 'x', mcpConsents: ['notes'] }))).toBe(
+      'MCP_LEGACY_ISOLATION',
+    );
     expect((await sys.deployments.listDeployments({})).items).toHaveLength(0);
     // Declaring without consenting stays possible under legacy.
     const ok = await sys.install('mcp-app');
@@ -103,13 +112,17 @@ describe('consent on a running deployment', () => {
     sys = await makeMcpSystem({ provider: true });
   });
 
-  const jobCount = async (id: string) => (await sys.jobs.listJobs?.({ deploymentId: id } as never).catch(() => undefined))?.length;
+  const jobCount = async (id: string) =>
+    (await sys.jobs.listJobs?.({ deploymentId: id } as never).catch(() => undefined))?.length;
 
   test('addGrants consents, enables MCP and queues no restart', async () => {
     const created = await sys.install('mcp-app');
     const before = await jobCount(created.deploymentId);
     const res = await sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['notes'] }, 'admin-key');
     expect(res.jobId).toBeUndefined();
+    // No job is not "not running": the change applies live (#780).
+    expect((await sys.deployments.getDeployment(created.deploymentId)).status).toBe('running');
+    expect(res.outcome).toBe('applied');
     await sys.deployments.settleMcpReconciles();
     const d = await sys.deployments.getDeployment(created.deploymentId);
     expect(d.mcpEnabled).toBe(true);
@@ -118,11 +131,21 @@ describe('consent on a running deployment', () => {
     expect(await jobCount(created.deploymentId)).toBe(before);
   });
 
+  test('consenting on a stopped deployment queues nothing and says it applies at the next start (#780)', async () => {
+    const created = await sys.install('mcp-app');
+    const stop = await sys.deployments.executeAction(created.deploymentId, { action: 'stop' });
+    await waitForJob(sys.jobs, stop.jobId!);
+    expect((await sys.deployments.getDeployment(created.deploymentId)).status).toBe('stopped');
+    const res = await sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['notes'] });
+    expect(res).toEqual({ deploymentId: created.deploymentId, outcome: 'next-start' });
+  });
+
   test('consenting twice is a no-op and keeps the target id', async () => {
     const created = await sys.install('mcp-app');
     await sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['notes'] });
     const first = (await sys.deployments.getDeployment(created.deploymentId)).mcpConsents![0]!.targetId;
-    await sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['notes'] });
+    const again = await sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['notes'] });
+    expect(again).toEqual({ deploymentId: created.deploymentId, outcome: 'unchanged' });
     const d = await sys.deployments.getDeployment(created.deploymentId);
     expect(d.mcpConsents).toHaveLength(1);
     expect(d.mcpConsents![0]!.targetId).toBe(first);
@@ -132,8 +155,12 @@ describe('consent on a running deployment', () => {
   test('refusals persist nothing', async () => {
     const created = await sys.install('mcp-app');
     const before = JSON.stringify((await sys.deployments.getDeployment(created.deploymentId)).grantHistory ?? []);
-    expect(await codeOf(sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['nope'] }))).toBe('GRANT_NOT_DECLARED');
-    expect(await codeOf(sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['broken'] }))).toBe('MCP_ENDPOINT_INVALID');
+    expect(await codeOf(sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['nope'] }))).toBe(
+      'GRANT_NOT_DECLARED',
+    );
+    expect(await codeOf(sys.deployments.addGrants(created.deploymentId, { mcpConsents: ['broken'] }))).toBe(
+      'MCP_ENDPOINT_INVALID',
+    );
     const d = await sys.deployments.getDeployment(created.deploymentId);
     expect(d.mcpEnabled).toBeUndefined();
     expect(JSON.stringify(d.grantHistory ?? [])).toBe(before);
@@ -143,6 +170,7 @@ describe('consent on a running deployment', () => {
     const created = await sys.install('mcp-two', { mcpConsents: ['notes', 'tools'] });
     const res = await sys.deployments.revokeGrant(created.deploymentId, 'mcp:notes', 'admin-key');
     expect(res.jobId).toBeUndefined();
+    expect(res.outcome).toBe('applied');
     const d = await sys.deployments.getDeployment(created.deploymentId);
     expect(d.mcpConsents?.map((c) => c.endpointId)).toEqual(['tools']);
     expect(d.mcpEnabled).toBe(true);

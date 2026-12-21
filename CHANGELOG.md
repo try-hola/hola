@@ -113,6 +113,28 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   each other's provider from Authentik's embedded outpost, and no longer create the same group
   twice. `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS` and the new `HOLA_AUTHENTIK_READY_TIMEOUT_MS` are
   now passed through the Compose file.
+- The MCP route no longer answers 502 under enforced app-network isolation (#779). Traefik
+  addressed the gateway by its container name, which Docker resolves to the gateway's address on
+  an app network the two share, and the gateway admits connections only from the `hola` network.
+  The route now names the gateway's own address on `hola`, read from Docker on every reconcile
+  pass and whenever the gateway's state changes, and is withheld while that address cannot be
+  read. The gateway's admitted sources are unchanged, so containers on app networks are still
+  refused.
+- `hola mcp target enable` and `hola grants add|revoke` no longer say "the app is not running"
+  for a running app (#780). A grant change now reports what it did (`outcome`: a restart was
+  queued, it applied without a restart, it applies at the next start, or nothing changed), and
+  `hola mcp target disable` no longer says the app is restarted.
+- After an upgrade, `hola config` and the Configuration tab no longer show the previous
+  release's value for a setting harvested from the app's Compose file that nobody changed
+  (#781). The new release's value is stored and used. Hola now records which settings an operator
+  set: a value changed or added in the install wizard, the Configuration tab or `hola config
+  --set` is marked as the operator's (`operatorSet` on the setting), and the mark is kept through
+  upgrades, rollbacks and restore-on-install. An upgrade always keeps a marked value, even one
+  that equals some release's default, and keeps the running value of a harvested setting the new
+  release turns into a declared one. An unmarked harvested setting, including every setting
+  stored before this release, takes the new release's value only when it still equals the value
+  the running release's own Compose file sets. A setting an earlier upgrade left at an older
+  release's value is therefore kept, not repaired.
 
 ### Security
 

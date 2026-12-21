@@ -104,9 +104,7 @@ describe('redacted rows on the write path (F03)', () => {
   });
 
   test('mergeAppEnv: a forged marker on a brand-new key is stripped, not honoured', () => {
-    const merged = mergeAppEnv(stored, [
-      { key: 'NEW_SECRET', value: 'fresh', isSecret: true, valueRedacted: true },
-    ]);
+    const merged = mergeAppEnv(stored, [{ key: 'NEW_SECRET', value: 'fresh', isSecret: true, valueRedacted: true }]);
     const row = merged.find((e) => e.key === 'NEW_SECRET')!;
     expect(row.value).toBe('fresh');
     expect(row.valueRedacted).toBeUndefined();
@@ -124,9 +122,7 @@ describe('redacted rows on the write path (F03)', () => {
   test('hardenAppEnv: clearing a secret stays possible, and is explicit', () => {
     // `value: ''` with NO marker is a deliberate clear, and must not be
     // confused with a value that was never shown.
-    const hardened = hardenAppEnv(stored, [
-      { key: 'API_TOKEN', value: '', isSecret: true },
-    ]);
+    const hardened = hardenAppEnv(stored, [{ key: 'API_TOKEN', value: '', isSecret: true }]);
     expect(hardened.find((e) => e.key === 'API_TOKEN')?.value).toBe('');
   });
 });
@@ -179,7 +175,70 @@ describe('restoreWithheldEnvValues (F03)', () => {
   });
 
   test('a deleted row stays deleted — restoring values is not restoring rows', () => {
-    const saved = restoreWithheldEnvValues(host, redactSecretEnvValues(host).filter((e) => e.key === 'DOMAIN'));
+    const saved = restoreWithheldEnvValues(
+      host,
+      redactSecretEnvValues(host).filter((e) => e.key === 'DOMAIN'),
+    );
     expect(saved.map((e) => e.key)).toEqual(['DOMAIN']);
+  });
+});
+
+describe('edit provenance on the write path (hola#781)', () => {
+  const marked: AppEnvVar = { key: 'LOG_LEVEL', value: 'info', isSecret: false, autoDetected: true, operatorSet: true };
+  const plain: AppEnvVar = { key: 'LOG_LEVEL', value: 'info', isSecret: false, autoDetected: true };
+
+  test('mergeAppEnv: a changed value is marked; a value sent back unchanged is not, even if it claims the mark', () => {
+    const merged = mergeAppEnv(stored, [
+      { key: 'ADMIN_USER', value: 'root', isSecret: false },
+      { key: 'MAX_CONNECTIONS', value: '10', isSecret: false, operatorSet: true },
+    ]);
+    expect(merged.find((e) => e.key === 'ADMIN_USER')?.operatorSet).toBe(true);
+    expect(merged.find((e) => e.key === 'MAX_CONNECTIONS')).not.toHaveProperty('operatorSet');
+    expect(merged.find((e) => e.key === 'API_TOKEN')).not.toHaveProperty('operatorSet');
+  });
+
+  test('mergeAppEnv: a marked row stays marked, whatever value it is set to, and a client cannot clear it', () => {
+    const [row] = mergeAppEnv([marked], [{ ...plain, value: 'info' }]);
+    expect(row).toEqual(marked);
+  });
+
+  test('mergeAppEnv: an added key is the operator’s; a redacted echo changes nothing', () => {
+    const merged = mergeAppEnv(stored, [
+      { key: 'NEW', value: 'x', isSecret: false },
+      { key: 'API_TOKEN', value: '', isSecret: true, valueRedacted: true },
+    ]);
+    expect(merged.find((e) => e.key === 'NEW')?.operatorSet).toBe(true);
+    expect(merged.find((e) => e.key === 'API_TOKEN')).toEqual(stored[2]);
+  });
+
+  test('hardenAppEnv (operator): marks only what changed or was added, never trusting the client', () => {
+    const out = hardenAppEnv(
+      [plain, { key: 'TZ', value: 'UTC', isSecret: false }],
+      [
+        { ...plain, operatorSet: true },
+        { key: 'TZ', value: 'Europe/Paris', isSecret: false },
+        { key: 'CUSTOM', value: 'y', isSecret: false },
+      ],
+    );
+    expect(out.map((e) => [e.key, e.operatorSet])).toEqual([
+      ['LOG_LEVEL', undefined],
+      ['TZ', true],
+      ['CUSTOM', true],
+    ]);
+  });
+
+  test('hardenAppEnv (carried): keeps each row’s mark as Hola carried it, set or not', () => {
+    const out = hardenAppEnv(
+      [plain, { key: 'TZ', value: 'UTC', isSecret: false }],
+      [
+        { ...plain, value: 'debug', operatorSet: true },
+        { key: 'TZ', value: 'Europe/Paris', isSecret: false },
+      ],
+      'carried',
+    );
+    expect(out).toEqual([
+      { ...plain, value: 'debug', operatorSet: true },
+      { key: 'TZ', value: 'Europe/Paris', isSecret: false },
+    ]);
   });
 });

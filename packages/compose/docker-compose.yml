@@ -406,8 +406,9 @@ services:
   # are unix sockets in its own volume. It reads only its configuration (read-only), the
   # upstream credential files (read-only, through supplementary group 64990) and the socket
   # directory. Hola attaches it to each consenting app's own network; this file puts it on
-  # `hola` only, so it reaches no app until the platform attaches it. Traefik reaches it by
-  # name on `hola` (the MCP route is withheld until authentication is built).
+  # `hola` only, so it reaches no app until the platform attaches it. Traefik reaches it by its
+  # address on `hola`, never by name: once both are attached to an app network the name resolves
+  # there, and the gateway admits only `hola` (#779).
   mcp-gateway:
     image: ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
     container_name: hola-mcp-gateway

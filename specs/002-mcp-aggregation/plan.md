@@ -880,6 +880,12 @@ the VM run and release verdict (07). Tailscale exposure of the MCP route: not su
   Traefik reaches the gateway by its reserved container name, which the attachment refusal pass
   already refuses on every app network (D02-8, FR-060) — the same addressing as every other core
   route; addressing all core routes by IP is #734 item 1.
+  *(Amended 2026-12-21, #779: the service URL is the gateway's own IPv4 on `hola`
+  (`readGatewayUrl`, re-read every reconcile pass; unreadable → withheld `gateway-absent`), not the
+  name. Under enforce the gateway (row `mcp`) and Traefik (row `routing`) share each consenting,
+  routed app's network, Docker answers the name from that network (`app-*` sorts before `hola`),
+  and the connection then leaves from Traefik's app-network address, which the D03-10 front rule
+  refuses (502). The front rule is unchanged: it still admits `hola` only.)*
 - **D03-10 Front CIDR and adapter address.** `frontCidrs` = the IPv4 subnets of `hola` from a new
   `DockerService.networkSubnets('hola')`; empty → no render, status `degraded: front-cidr-unreadable`.
   `adapter.ip` from the foundation's `readPlatformAddress`; failure → no render (the running config

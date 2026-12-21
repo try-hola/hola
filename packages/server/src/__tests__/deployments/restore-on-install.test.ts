@@ -123,7 +123,9 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
     expect(twoLineages.requiresExplicitChoice).toBe(true);
     expect(twoLineages.defaultCandidateId).toBeNull();
     // Newest-first within the lineage.
-    expect(twoLineages.lineages.find(l => l.lineageId === 'lineage-a')!.candidates.map(x => x.deploymentId)).toEqual(['a2', 'a1']);
+    expect(
+      twoLineages.lineages.find((l) => l.lineageId === 'lineage-a')!.candidates.map((x) => x.deploymentId),
+    ).toEqual(['a2', 'a1']);
 
     // One lineage: newest supplies the default.
     const oneLineage = groupIntoLineages([
@@ -180,25 +182,65 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
     expect(required).toEqual(['restore-version-unknown']);
 
     const candidate: RestoreCandidate = {
-      candidateId: 'x', deploymentId: 'x', source: 'deployment', confidence: 'marker',
-      lineageId: 'x', app: 'demoapp', name: 'x', subdomain: null, host: null,
-      appVersion: null, channel: null, carriesEnv: true, capturedAt: null, hasIdentityRecord: true,
-      skew: { kind: 'unknown' }, requiredAcknowledgements: [], warnings: [],
+      candidateId: 'x',
+      deploymentId: 'x',
+      source: 'deployment',
+      confidence: 'marker',
+      lineageId: 'x',
+      app: 'demoapp',
+      name: 'x',
+      subdomain: null,
+      host: null,
+      appVersion: null,
+      channel: null,
+      carriesEnv: true,
+      capturedAt: null,
+      hasIdentityRecord: true,
+      skew: { kind: 'unknown' },
+      requiredAcknowledgements: [],
+      warnings: [],
     };
-    const withoutAck = validateRestoreChoice({ candidate, choice: { candidateId: 'x', carryEnv: true }, requiresEnv: false, envNotCarriedKeys: [] });
-    expect(withoutAck).toMatchObject({ ok: false, code: 'RESTORE_ACK_REQUIRED', details: { required: ['restore-version-unknown'] } });
+    const withoutAck = validateRestoreChoice({
+      candidate,
+      choice: { candidateId: 'x', carryEnv: true },
+      requiresEnv: false,
+      envNotCarriedKeys: [],
+    });
+    expect(withoutAck).toMatchObject({
+      ok: false,
+      code: 'RESTORE_ACK_REQUIRED',
+      details: { required: ['restore-version-unknown'] },
+    });
 
-    const withAck = validateRestoreChoice({ candidate, choice: { candidateId: 'x', carryEnv: true, acknowledge: ['restore-version-unknown'] }, requiresEnv: false, envNotCarriedKeys: [] });
+    const withAck = validateRestoreChoice({
+      candidate,
+      choice: { candidateId: 'x', carryEnv: true, acknowledge: ['restore-version-unknown'] },
+      requiresEnv: false,
+      envNotCarriedKeys: [],
+    });
     expect(withAck).toEqual({ ok: true, requiredAcknowledgements: ['restore-version-unknown'] });
   });
 
   // ---- Scenario 39: requiresEnv refuses rather than warns ----
   test('scenario 39: requiresEnv + no environment record refuses (RESTORE_ENV_REQUIRED), never just warns', () => {
     const candidate: RestoreCandidate = {
-      candidateId: 'x', deploymentId: 'x', source: 'deployment', confidence: 'marker',
-      lineageId: 'x', app: 'demoapp', name: 'x', subdomain: null, host: null,
-      appVersion: '1.0.0', channel: null, carriesEnv: false, capturedAt: null, hasIdentityRecord: true,
-      skew: { kind: 'ok' }, requiredAcknowledgements: [], warnings: [],
+      candidateId: 'x',
+      deploymentId: 'x',
+      source: 'deployment',
+      confidence: 'marker',
+      lineageId: 'x',
+      app: 'demoapp',
+      name: 'x',
+      subdomain: null,
+      host: null,
+      appVersion: '1.0.0',
+      channel: null,
+      carriesEnv: false,
+      capturedAt: null,
+      hasIdentityRecord: true,
+      skew: { kind: 'ok' },
+      requiredAcknowledgements: [],
+      warnings: [],
     };
     const result = validateRestoreChoice({
       candidate,
@@ -206,7 +248,11 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
       requiresEnv: true,
       envNotCarriedKeys: ['DB_PASSWORD'],
     });
-    expect(result).toMatchObject({ ok: false, code: 'RESTORE_ENV_REQUIRED', details: { missingKeys: ['DB_PASSWORD'] } });
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'RESTORE_ENV_REQUIRED',
+      details: { missingKeys: ['DB_PASSWORD'] },
+    });
     // Not acknowledgeable — no `acknowledge` array satisfies it.
     const withAckAnyway = validateRestoreChoice({
       candidate,
@@ -220,27 +266,67 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
   // ---- Scenario 41: every refusal carries details.code (+ suggestedVersion where applicable) ----
   test('scenario 41: every refusal path carries details.code, in the same shape', () => {
     const base: RestoreCandidate = {
-      candidateId: 'x', deploymentId: 'x', source: 'deployment', confidence: 'marker',
-      lineageId: 'x', app: 'demoapp', name: 'x', subdomain: null, host: null,
-      appVersion: '2.0.0', channel: null, carriesEnv: true, capturedAt: null, hasIdentityRecord: true,
-      skew: { kind: 'refused', code: 'RESTORE_SOURCE_NEWER', message: 'newer' }, requiredAcknowledgements: [], warnings: [],
+      candidateId: 'x',
+      deploymentId: 'x',
+      source: 'deployment',
+      confidence: 'marker',
+      lineageId: 'x',
+      app: 'demoapp',
+      name: 'x',
+      subdomain: null,
+      host: null,
+      appVersion: '2.0.0',
+      channel: null,
+      carriesEnv: true,
+      capturedAt: null,
+      hasIdentityRecord: true,
+      skew: { kind: 'refused', code: 'RESTORE_SOURCE_NEWER', message: 'newer' },
+      requiredAcknowledgements: [],
+      warnings: [],
     };
-    const r1 = validateRestoreChoice({ candidate: base, choice: { candidateId: 'x', carryEnv: true }, requiresEnv: false, envNotCarriedKeys: [], targetVersion: '1.0.0' });
+    const r1 = validateRestoreChoice({
+      candidate: base,
+      choice: { candidateId: 'x', carryEnv: true },
+      requiresEnv: false,
+      envNotCarriedKeys: [],
+      targetVersion: '1.0.0',
+    });
     expect(r1).toMatchObject({ ok: false, code: 'RESTORE_SOURCE_NEWER' });
 
-    const guarded: RestoreCandidate = { ...base, skew: { kind: 'refused', code: 'RESTORE_UPGRADE_PATH', message: 'guarded', suggestedVersion: '1.5.0' } };
-    const r2 = validateRestoreChoice({ candidate: guarded, choice: { candidateId: 'x', carryEnv: true }, requiresEnv: false, envNotCarriedKeys: [] });
+    const guarded: RestoreCandidate = {
+      ...base,
+      skew: { kind: 'refused', code: 'RESTORE_UPGRADE_PATH', message: 'guarded', suggestedVersion: '1.5.0' },
+    };
+    const r2 = validateRestoreChoice({
+      candidate: guarded,
+      choice: { candidateId: 'x', carryEnv: true },
+      requiresEnv: false,
+      envNotCarriedKeys: [],
+    });
     expect(r2).toMatchObject({ ok: false, code: 'RESTORE_UPGRADE_PATH', details: { suggestedVersion: '1.5.0' } });
 
     // Candidate gone / busy.
-    expect(checkCandidateStillEligible(undefined, 'demoapp', 'target-id')).toEqual({ ok: false, code: 'RESTORE_CANDIDATE_GONE' });
-    expect(checkCandidateStillEligible(fakeSource({ deployment: fakeDeployment({ status: 'installing' }) }), 'demoapp', 'target-id')).toEqual({ ok: false, code: 'RESTORE_CANDIDATE_BUSY' });
+    expect(checkCandidateStillEligible(undefined, 'demoapp', 'target-id')).toEqual({
+      ok: false,
+      code: 'RESTORE_CANDIDATE_GONE',
+    });
+    expect(
+      checkCandidateStillEligible(
+        fakeSource({ deployment: fakeDeployment({ status: 'installing' }) }),
+        'demoapp',
+        'target-id',
+      ),
+    ).toEqual({ ok: false, code: 'RESTORE_CANDIDATE_BUSY' });
   });
 
   // ---- Scenario 23 (HIGHEST VALUE): MockDockerService records services/wait ----
   test('scenario 23 (highest value): MockDockerService.composeUp records services + wait; a scoped call starts nothing else', async () => {
     const docker = new MockDockerService();
-    await docker.composeUp('/tmp/proj', 'proj', undefined, undefined, { services: ['db'], wait: true, timeoutMs: 900_000 });
+    await docker.composeUp('/tmp/proj', 'proj', undefined, undefined, {
+      services: ['db'],
+      wait: true,
+      timeoutMs: 900_000,
+    });
     expect(docker.composeUpCalls).toHaveLength(1);
     expect(docker.composeUpCalls[0]).toEqual({ projectName: 'proj', services: ['db'], wait: true, timeoutMs: 900_000 });
 
@@ -254,17 +340,24 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
   // ---- Scenario 31: the restore hook shape is AppBackupHook verbatim; manifest-restore coercion is additive ----
   test('scenario 31: coerceManifestRestore accepts AppBackupHook-shaped hooks and drops malformed entries', () => {
     const good = coerceManifestRestore([
-      { id: 'default', discard: ['postgres'], hook: { service: 'db', command: ['sh', '-c', 'psql -f /backups/x.sql'] }, requiresEnv: true },
+      {
+        id: 'default',
+        discard: ['postgres'],
+        hook: { service: 'db', command: ['sh', '-c', 'psql -f /backups/x.sql'] },
+        requiresEnv: true,
+      },
     ]);
     expect(good).toEqual([
-      { id: 'default', discard: ['postgres'], hook: { service: 'db', command: ['sh', '-c', 'psql -f /backups/x.sql'] }, requiresEnv: true },
+      {
+        id: 'default',
+        discard: ['postgres'],
+        hook: { service: 'db', command: ['sh', '-c', 'psql -f /backups/x.sql'] },
+        requiresEnv: true,
+      },
     ]);
 
     // No `id` -> dropped. Malformed hook (no command) -> hook dropped, declaration survives.
-    const mixed = coerceManifestRestore([
-      { discard: ['x'] },
-      { id: 'ok', hook: { service: 'db' } },
-    ]);
+    const mixed = coerceManifestRestore([{ discard: ['x'] }, { id: 'ok', hook: { service: 'db' } }]);
     expect(mixed).toEqual([{ id: 'ok' }]);
 
     // Not an array at all -> undefined (no legacy singular form for `restore`).
@@ -319,13 +412,36 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
 
   // ---- Description fallback (research R5, FR-003): identity record wins, deployment record falls back ----
   test('describeCandidate: identity record fields win; absence falls back to the deployment record', () => {
-    const withIdentity = describeCandidate(fakeSource({
-      identity: { lineageId: 'lineage-1', app: 'demoapp', appVersion: '2.0.0', channel: 'stable', subdomain: 'demo', host: 'demo.example.com', writtenAt: '2026-01-01T00:00:00.000Z' },
-    }));
-    expect(withIdentity).toMatchObject({ lineageId: 'lineage-1', appVersion: '2.0.0', subdomain: 'demo', host: 'demo.example.com', hasIdentityRecord: true });
+    const withIdentity = describeCandidate(
+      fakeSource({
+        identity: {
+          lineageId: 'lineage-1',
+          app: 'demoapp',
+          appVersion: '2.0.0',
+          channel: 'stable',
+          subdomain: 'demo',
+          host: 'demo.example.com',
+          writtenAt: '2026-01-01T00:00:00.000Z',
+        },
+      }),
+    );
+    expect(withIdentity).toMatchObject({
+      lineageId: 'lineage-1',
+      appVersion: '2.0.0',
+      subdomain: 'demo',
+      host: 'demo.example.com',
+      hasIdentityRecord: true,
+    });
 
-    const withoutIdentity = describeCandidate(fakeSource({ identity: null, deployment: fakeDeployment({ version: '1.2.3' }) }));
-    expect(withoutIdentity).toMatchObject({ lineageId: 'demoapp-aaaaaaaa', appVersion: '1.2.3', host: null, hasIdentityRecord: false });
+    const withoutIdentity = describeCandidate(
+      fakeSource({ identity: null, deployment: fakeDeployment({ version: '1.2.3' }) }),
+    );
+    expect(withoutIdentity).toMatchObject({
+      lineageId: 'demoapp-aaaaaaaa',
+      appVersion: '1.2.3',
+      host: null,
+      hasIdentityRecord: false,
+    });
   });
 
   // ---- env-not-carried keys: exactly isSecret && generate ----
@@ -360,7 +476,10 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
 
     // An identity record plus a carried env: still the defaults-accepted shape.
     const full = resolveListedCandidate(
-      fakeSource({ identity: { app: 'demoapp', appVersion: '1.0.0' }, carriesEnv: true }), '1.0.0', {}, appEnv,
+      fakeSource({ identity: { app: 'demoapp', appVersion: '1.0.0' }, carriesEnv: true }),
+      '1.0.0',
+      {},
+      appEnv,
     );
     expect(full.warnings).toEqual([]);
     expect(full.requiredAcknowledgements).toEqual([]);
@@ -370,16 +489,26 @@ describe('Restore-on-install (spec 007) — pure resolver', () => {
   test('judgeRestoreChoice composes eligibility + skew + acknowledgement into one verdict', () => {
     const source = fakeSource({ identity: { appVersion: '1.0.0' }, carriesEnv: true });
     const okResult = judgeRestoreChoice({
-      source, appId: 'demoapp', excludeDeploymentId: 'target-1',
+      source,
+      appId: 'demoapp',
+      excludeDeploymentId: 'target-1',
       choice: { candidateId: source.deployment.id, carryEnv: true },
-      targetVersion: '1.0.0', meta: {}, requiresEnv: false, envNotCarriedKeys: [],
+      targetVersion: '1.0.0',
+      meta: {},
+      requiresEnv: false,
+      envNotCarriedKeys: [],
     });
     expect(okResult.ok).toBe(true);
 
     const goneResult = judgeRestoreChoice({
-      source: undefined, appId: 'demoapp', excludeDeploymentId: 'target-1',
+      source: undefined,
+      appId: 'demoapp',
+      excludeDeploymentId: 'target-1',
       choice: { candidateId: 'nope', carryEnv: true },
-      targetVersion: '1.0.0', meta: {}, requiresEnv: false, envNotCarriedKeys: [],
+      targetVersion: '1.0.0',
+      meta: {},
+      requiresEnv: false,
+      envNotCarriedKeys: [],
     });
     expect(goneResult).toMatchObject({ ok: false, code: 'RESTORE_CANDIDATE_GONE' });
   });
@@ -483,7 +612,15 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     const jobs = new RealJobService(database, logging);
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
     const drafts = new RealDraftService(storage, makeCatalog(), makeValidation());
-    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new MockProvisionerService());
+    const deployments = new RealDeploymentService(
+      storage,
+      jobs,
+      docker,
+      drafts,
+      routing,
+      logging,
+      new MockProvisionerService(),
+    );
     // Restore-on-install (spec 007): the same post-construction wiring
     // simple-factory.ts does — drafts needs deployments to resolve/validate a
     // restoreFrom choice, and deployments takes drafts as a constructor arg,
@@ -564,7 +701,7 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     // No writeExtraData — the data root holds only what materializeCompose wrote.
 
     const sources = await system.deployments.listRestoreSources(APP_ID);
-    expect(sources.map(s => s.deployment.id)).not.toContain(source.deploymentId);
+    expect(sources.map((s) => s.deployment.id)).not.toContain(source.deploymentId);
   });
 
   test('scenario 4: an in-flight or error-state deployment is excluded; running/stopped are included', async () => {
@@ -572,10 +709,14 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     const source = await install(system, { name: 'source' });
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
 
-    expect((await system.deployments.listRestoreSources(APP_ID)).map(s => s.deployment.id)).toContain(source.deploymentId);
+    expect((await system.deployments.listRestoreSources(APP_ID)).map((s) => s.deployment.id)).toContain(
+      source.deploymentId,
+    );
 
     await system.deployments.executeAction(source.deploymentId, { action: 'stop' });
-    expect((await system.deployments.listRestoreSources(APP_ID)).map(s => s.deployment.id)).toContain(source.deploymentId);
+    expect((await system.deployments.listRestoreSources(APP_ID)).map((s) => s.deployment.id)).toContain(
+      source.deploymentId,
+    );
   });
 
   test('scenario 6: the candidates route answers with no backup provider installed anywhere on the host', async () => {
@@ -606,7 +747,11 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
 
     // Install-by-ref refuses — createDraftFromRef is exercised via ociRef.
     await expect(
-      system.drafts.createDraft({ appId: undefined, ociRef: 'ghcr.io/acme/demoapp:1.0.0', restoreFrom: { candidateId: source.deploymentId, carryEnv: false } } as never),
+      system.drafts.createDraft({
+        appId: undefined,
+        ociRef: 'ghcr.io/acme/demoapp:1.0.0',
+        restoreFrom: { candidateId: source.deploymentId, carryEnv: false },
+      } as never),
     ).rejects.toMatchObject({ code: 'CONFLICT', details: { code: 'RESTORE_NOT_SUPPORTED' } });
   });
 
@@ -619,7 +764,8 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     acceptsConfig = ['backup@1']; // declares backup, but never considered restore
     await expect(
       system.drafts.createDraft({
-        appId: APP_ID, version: '1.0.0',
+        appId: APP_ID,
+        version: '1.0.0',
         restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
       }),
     ).rejects.toMatchObject({ code: 'CONFLICT', details: { code: 'RESTORE_NOT_ACCEPTED' } });
@@ -635,7 +781,8 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     const plainFinal = await system.drafts.finalizeDraft(plain.draftId);
 
     const restoring = await system.drafts.createDraft({
-      appId: APP_ID, version: '1.0.0',
+      appId: APP_ID,
+      version: '1.0.0',
       restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
     });
     await system.drafts.updateDraft(restoring.draftId, { composeOverride: COMPOSE_WITH_DATA });
@@ -663,7 +810,7 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     expect((plainFinal.spec as { restoreFrom?: unknown }).restoreFrom).toBeUndefined();
   });
 
-  test('scenario 12, 13: the record carries restoreFrom + lineageId; a fresh install\'s lineageId is its own id, a restored one is the candidate\'s', async () => {
+  test("scenario 12, 13: the record carries restoreFrom + lineageId; a fresh install's lineageId is its own id, a restored one is the candidate's", async () => {
     const system = makeSystem();
     const source = await install(system, { name: 'source' });
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
@@ -750,13 +897,17 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     // builds (`type: 'start'`, `action: 'deploy'`), so this is the real
     // lifecycle path, not a re-implementation of it.
     const { draftId } = await system.drafts.createDraft({
-      appId: APP_ID, version: '1.0.0',
+      appId: APP_ID,
+      version: '1.0.0',
       restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
     });
     await system.drafts.updateDraft(draftId, { composeOverride: COMPOSE_WITH_DATA });
     await system.drafts.finalizeDraft(draftId);
     const created = await system.deployments.createFromDraft({
-      draftId, name: 'target', options: { autoStart: false }, allowMultiple: true,
+      draftId,
+      name: 'target',
+      options: { autoStart: false },
+      allowMultiple: true,
     });
     expect(created.jobId).toBeUndefined();
 
@@ -766,7 +917,9 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     await writeFile(join(appsRoot, created.deploymentId, 'pre-existing.txt'), 'do not clobber me');
 
     const job = await system.jobs.createJob({
-      type: 'start', deploymentId: created.deploymentId, payload: { releaseId: created.releaseId, action: 'deploy' },
+      type: 'start',
+      deploymentId: created.deploymentId,
+      payload: { releaseId: created.releaseId, action: 'deploy' },
     });
     const finished = await waitForJob(system.jobs, job.id);
     expect(finished.status).toBe('failed');
@@ -789,10 +942,13 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     // Pure half: the discriminator is `restoreStartedAt`, nothing else. Both
     // rows REFUSE — the difference is which state they name and which recovery
     // they hand the operator.
-    expect(classifyNonEmptyTarget({ deploymentId: 'd1', deploymentName: 'Target', restoreStartedAt: undefined }))
-      .toMatchObject({ code: 'RESTORE_TARGET_NOT_EMPTY', details: { deploymentId: 'd1' } });
+    expect(
+      classifyNonEmptyTarget({ deploymentId: 'd1', deploymentName: 'Target', restoreStartedAt: undefined }),
+    ).toMatchObject({ code: 'RESTORE_TARGET_NOT_EMPTY', details: { deploymentId: 'd1' } });
     const incomplete = classifyNonEmptyTarget({
-      deploymentId: 'd1', deploymentName: 'Target', restoreStartedAt: '2026-01-01T00:00:00.000Z',
+      deploymentId: 'd1',
+      deploymentName: 'Target',
+      restoreStartedAt: '2026-01-01T00:00:00.000Z',
     });
     expect(incomplete).toMatchObject({
       code: 'RESTORE_INCOMPLETE',
@@ -879,7 +1035,8 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
 
     const { draftId } = await system.drafts.createDraft({
-      appId: APP_ID, version: '1.0.0',
+      appId: APP_ID,
+      version: '1.0.0',
       restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
     });
     await system.drafts.updateDraft(draftId, { composeOverride: COMPOSE_WITH_DATA });
@@ -892,7 +1049,12 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     // candidate before creating any state, so this throws synchronously
     // rather than failing inside the job.
     await expect(
-      system.deployments.createFromDraft({ draftId, name: 'target', options: { autoStart: true }, allowMultiple: true }),
+      system.deployments.createFromDraft({
+        draftId,
+        name: 'target',
+        options: { autoStart: true },
+        allowMultiple: true,
+      }),
     ).rejects.toMatchObject({ code: 'CONFLICT', details: { code: 'RESTORE_CANDIDATE_GONE' } });
   });
 
@@ -981,7 +1143,7 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     expect(escaping.job?.status).toBe('failed');
   });
 
-  test('scenario 21: after a restore, .hola/instance.json describes the NEW install while lineageId is the source\'s', async () => {
+  test("scenario 21: after a restore, .hola/instance.json describes the NEW install while lineageId is the source's", async () => {
     const system = makeSystem();
     const source = await install(system, { name: 'source' });
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
@@ -1014,7 +1176,9 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     // file would have been destroyed by the restore's `rm -rf` extraction —
     // it only survives because T022 moved the write to AFTER extraction.
     expect(existsSync(join(appsRoot, restored.deploymentId, 'oidc.json'))).toBe(true);
-    const creds = JSON.parse(await readFile(join(appsRoot, restored.deploymentId, 'oidc.json'), 'utf8')) as { clientId?: string };
+    const creds = JSON.parse(await readFile(join(appsRoot, restored.deploymentId, 'oidc.json'), 'utf8')) as {
+      clientId?: string;
+    };
     expect(creds.clientId).toBeTruthy();
     // And the restored payload landed too — proving both writes coexist.
     expect(existsSync(join(appsRoot, restored.deploymentId, 'note.txt'))).toBe(true);
@@ -1040,7 +1204,7 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
 
     // Excluded from candidacy thereafter.
     const sources = await system.deployments.listRestoreSources(APP_ID);
-    expect(sources.map(s => s.deployment.id)).not.toContain(failed.deploymentId);
+    expect(sources.map((s) => s.deployment.id)).not.toContain(failed.deploymentId);
   });
 
   test('scenario 27 (HIGHEST VALUE, regression guard): with no restoreFrom, the deploy job is byte-for-byte what ran before this feature', async () => {
@@ -1081,7 +1245,9 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     await writeFile(join(appsRoot, source.deploymentId, 'pgdata', 'PG_VERSION'), '16');
 
     acceptsConfig = ['restore@1', 'backup@1'];
-    restoreConfig = [{ id: 'default', discard: ['pgdata'], hook: { service: 'demoapp', command: ['echo', 'restored'] } }];
+    restoreConfig = [
+      { id: 'default', discard: ['pgdata'], hook: { service: 'demoapp', command: ['echo', 'restored'] } },
+    ];
 
     const before = docker.composeUpCalls.length;
     const restored = await install(system, {
@@ -1126,7 +1292,11 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     const source = await install(system, { name: 'source' });
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
 
-    const restoreFrom: RestoreChoice = { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] };
+    const restoreFrom: RestoreChoice = {
+      candidateId: source.deploymentId,
+      carryEnv: false,
+      acknowledge: ['restore-env-not-carried'],
+    };
 
     // Without the override: refused — exactly as spec 005 specifies — but the
     // refusal now says a restore was in play, so a client can explain the
@@ -1182,7 +1352,13 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     // The SOURCE declares a backup participation: quiescing it before the
     // capture genuinely IS a backup preHook, and must keep saying so.
     acceptsConfig = ['restore@1', 'backup@1'];
-    backupConfig = [{ id: 'default', preHook: { service: 'demoapp', command: ['pg_dump'] }, postHook: { service: 'demoapp', command: ['rm', 'dump'] } }];
+    backupConfig = [
+      {
+        id: 'default',
+        preHook: { service: 'demoapp', command: ['pg_dump'] },
+        postHook: { service: 'demoapp', command: ['rm', 'dump'] },
+      },
+    ];
     const source = await install(system, { name: 'source' });
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
 
@@ -1272,18 +1448,24 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     const source = await install(system, { name: 'source-recipes' });
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
     const { draftId: draftId2 } = await system.drafts.createDraft({
-      appId: APP_ID, version: '1.0.0',
+      appId: APP_ID,
+      version: '1.0.0',
       restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
     });
     await system.drafts.updateDraft(draftId2, { composeOverride: COMPOSE_WITH_DATA });
     await system.drafts.finalizeDraft(draftId2);
-    const diverged = await system.deployments.createFromDraft({ draftId: draftId2, name: 'a-totally-different-name', options: { autoStart: true }, allowMultiple: true });
+    const diverged = await system.deployments.createFromDraft({
+      draftId: draftId2,
+      name: 'a-totally-different-name',
+      options: { autoStart: true },
+      allowMultiple: true,
+    });
     expect(diverged.warnings).toBeTruthy();
     expect(diverged.warnings?.[0]).toMatchObject({ code: 'host-divergence' });
     await waitForJob(system.jobs, diverged.jobId!);
   });
 
-  test('scenario 40a: with no name, the FR-035 default onto the live candidate\'s own address refuses RESTORE_ADDRESS_REQUIRED (#490)', async () => {
+  test("scenario 40a: with no name, the FR-035 default onto the live candidate's own address refuses RESTORE_ADDRESS_REQUIRED (#490)", async () => {
     // Pure half: the default resolves onto the address the candidate STILL
     // routes under, so it is refused rather than returned — no suffixed slug
     // is invented, because an address is an operator decision.
@@ -1335,7 +1517,8 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     const source = await install(system, { name: 'source-recipes' });
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
     const { draftId } = await system.drafts.createDraft({
-      appId: APP_ID, version: '1.0.0',
+      appId: APP_ID,
+      version: '1.0.0',
       restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
     });
     await system.drafts.updateDraft(draftId, { composeOverride: COMPOSE_WITH_DATA });
@@ -1356,10 +1539,14 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     // carryEnv: false with NO acknowledge -> RESTORE_ACK_REQUIRED (restore-env-not-carried required).
     await expect(
       system.drafts.createDraft({
-        appId: APP_ID, version: '1.0.0',
+        appId: APP_ID,
+        version: '1.0.0',
         restoreFrom: { candidateId: source.deploymentId, carryEnv: false },
       }),
-    ).rejects.toMatchObject({ code: 'CONFLICT', details: { code: 'RESTORE_ACK_REQUIRED', required: ['restore-env-not-carried'] } });
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { code: 'RESTORE_ACK_REQUIRED', required: ['restore-env-not-carried'] },
+    });
   });
 
   test('scenario 43: declining available configuration still warns and still requires the acknowledgement', async () => {
@@ -1369,25 +1556,39 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     await writeExtraData(source.deploymentId, 'note.txt', 'hello');
     // Write an env record so the candidate DOES carry configuration.
     await mkdir(join(appsRoot, '.hola', source.deploymentId), { recursive: true, mode: 0o700 });
-    await writeFile(join(appsRoot, '.hola', source.deploymentId, 'env.json'), JSON.stringify({ schema: 1, writtenAt: new Date().toISOString(), deploymentId: source.deploymentId, env: { ADMIN_PASSWORD: 'carried-value' } }), { mode: 0o600 });
+    await writeFile(
+      join(appsRoot, '.hola', source.deploymentId, 'env.json'),
+      JSON.stringify({
+        schema: 1,
+        writtenAt: new Date().toISOString(),
+        deploymentId: source.deploymentId,
+        env: { ADMIN_PASSWORD: 'carried-value' },
+      }),
+      { mode: 0o600 },
+    );
 
     // Decline it explicitly (carryEnv: false) despite it being available —
     // still requires the acknowledgement.
     await expect(
       system.drafts.createDraft({
-        appId: APP_ID, version: '1.0.0',
+        appId: APP_ID,
+        version: '1.0.0',
         restoreFrom: { candidateId: source.deploymentId, carryEnv: false },
       }),
-    ).rejects.toMatchObject({ code: 'CONFLICT', details: { code: 'RESTORE_ACK_REQUIRED', required: ['restore-env-not-carried'] } });
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { code: 'RESTORE_ACK_REQUIRED', required: ['restore-env-not-carried'] },
+    });
 
     // With the acknowledgement, it proceeds — and the value is NOT carried
     // (the operator's decline is honoured).
     const { draftId } = await system.drafts.createDraft({
-      appId: APP_ID, version: '1.0.0',
+      appId: APP_ID,
+      version: '1.0.0',
       restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
     });
     const draft = await system.drafts.getDraft(draftId);
-    expect(draft.appEnv.find(e => e.key === 'ADMIN_PASSWORD')?.value).not.toBe('carried-value');
+    expect(draft.appEnv.find((e) => e.key === 'ADMIN_PASSWORD')?.value).not.toBe('carried-value');
   });
 
   // =========================================================================
@@ -1402,16 +1603,58 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     await mkdir(join(appsRoot, '.hola', source.deploymentId), { recursive: true, mode: 0o700 });
     await writeFile(
       join(appsRoot, '.hola', source.deploymentId, 'env.json'),
-      JSON.stringify({ schema: 1, writtenAt: new Date().toISOString(), deploymentId: source.deploymentId, env: { ADMIN_PASSWORD: 'carried-secret-value' } }),
+      JSON.stringify({
+        schema: 1,
+        writtenAt: new Date().toISOString(),
+        deploymentId: source.deploymentId,
+        env: { ADMIN_PASSWORD: 'carried-secret-value' },
+      }),
       { mode: 0o600 },
     );
 
     const { draftId } = await system.drafts.createDraft({
-      appId: APP_ID, version: '1.0.0',
+      appId: APP_ID,
+      version: '1.0.0',
       restoreFrom: { candidateId: source.deploymentId, carryEnv: true },
     });
     const draft = await system.drafts.getDraft(draftId);
     // Carried value equals the source's exactly (SC-003).
-    expect(draft.appEnv.find(e => e.key === 'ADMIN_PASSWORD')?.value).toBe('carried-secret-value');
+    expect(draft.appEnv.find((e) => e.key === 'ADMIN_PASSWORD')?.value).toBe('carried-secret-value');
+    // A record written before Hola recorded provenance marks nothing (hola#781).
+    expect(draft.appEnv.find((e) => e.key === 'ADMIN_PASSWORD')).not.toHaveProperty('operatorSet');
+  });
+
+  test('hola#781: a value the operator set keeps its edit provenance through restore-on-install', async () => {
+    defaultEnv = [
+      { key: 'LOG_LEVEL', value: 'info', isSecret: false, autoDetected: true },
+      { key: 'TZ', value: 'UTC', isSecret: false },
+    ];
+    const system = makeSystem();
+    const source = await install(system, { name: 'source' });
+    await writeExtraData(source.deploymentId, 'note.txt', 'hello');
+    // The operator sets the level on the running source; the restart rewrites its environment record.
+    const res = await system.deployments.updateDeployment(source.deploymentId, {
+      env: [{ key: 'LOG_LEVEL', value: 'debug', isSecret: false }],
+    });
+    if (res.jobId) expect((await waitForJob(system.jobs, res.jobId)).status).toBe('completed');
+    const record = JSON.parse(await readFile(join(appsRoot, '.hola', source.deploymentId, 'env.json'), 'utf8'));
+    expect(record.env).toEqual({ LOG_LEVEL: 'debug', TZ: 'UTC' });
+    // Keys only: the mark adds no value to the record.
+    expect(record.operatorSet).toEqual(['LOG_LEVEL']);
+
+    const restored = await install(system, {
+      name: 'restored',
+      restoreFrom: { candidateId: source.deploymentId, carryEnv: true },
+    });
+    expect(restored.job?.status).toBe('completed');
+    const config = await system.deployments.getConfig(restored.deploymentId);
+    expect(config.appEnv.find((e) => e.key === 'LOG_LEVEL')).toMatchObject({ value: 'debug', operatorSet: true });
+    // Carried, but Hola's value, not the operator's: no mark.
+    expect(config.appEnv.find((e) => e.key === 'TZ')).not.toHaveProperty('operatorSet');
+    // And the restored install's own record keeps it for the next restore.
+    const restoredRecord = JSON.parse(
+      await readFile(join(appsRoot, '.hola', restored.deploymentId, 'env.json'), 'utf8'),
+    );
+    expect(restoredRecord.operatorSet).toEqual(['LOG_LEVEL']);
   });
 });

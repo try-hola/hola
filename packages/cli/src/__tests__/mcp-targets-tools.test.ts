@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { runMcp } from '../commands/mcp';
-import { apiError, capture, makeWorld, TOKEN } from './mcp-world';
+import { apiError, capture, DETAIL, makeWorld, TOKEN } from './mcp-world';
 
 let dir: string;
 beforeEach(() => {
@@ -53,7 +53,10 @@ describe('target enable', () => {
   it('--all-declared names every consentable endpoint explicitly (not the active one)', async () => {
     const w = makeWorld();
     await runMcp(['target', 'enable', 'gitea-ab12cd34'], { allDeclared: true, noStream: true }, capture().injected(w));
-    expect(w.calls.find((x) => x.fn === 'grants.add')!.args).toEqual(['gitea-ab12cd34', { mcpConsents: ['api', 'admin'] }]);
+    expect(w.calls.find((x) => x.fn === 'grants.add')!.args).toEqual([
+      'gitea-ab12cd34',
+      { mcpConsents: ['api', 'admin'] },
+    ]);
   });
 
   it('neither endpoints nor --all-declared, or both, is USAGE with no request', async () => {
@@ -94,14 +97,82 @@ describe('target enable', () => {
 
   it('--json is one document (the change response) and the disclosure still goes to stderr', async () => {
     const c = capture();
-    await runMcp(['target', 'enable', 'gitea-ab12cd34', 'admin'], { noStream: true, json: true }, c.injected(makeWorld()));
+    await runMcp(
+      ['target', 'enable', 'gitea-ab12cd34', 'admin'],
+      { noStream: true, json: true },
+      c.injected(makeWorld()),
+    );
     expect(c.out).toHaveLength(1);
     expect(JSON.parse(c.out[0]!).deploymentId).toBe('gitea-ab12cd34');
     expect(c.stderr()).toMatch(/upstream credential/i);
   });
 
+  // #780: a response with no job is not "the app is not running". The server's outcome decides.
+  const enableWith = async (
+    response: Record<string, unknown>,
+    opts: Record<string, unknown> = {},
+    deploymentStatus = 'running',
+  ) => {
+    const w = makeWorld({
+      deployments: {
+        ...makeWorld().raw.deployments,
+        byId: vi.fn(async () => ({ ...(DETAIL as object), status: deploymentStatus })),
+        grants: { add: vi.fn(async () => ({ deploymentId: 'gitea-ab12cd34', ...response })), revoke: vi.fn() },
+      },
+    });
+    const c = capture();
+    await runMcp(['target', 'enable', 'gitea-ab12cd34', 'api'], { noStream: true, ...opts }, c.injected(w));
+    return c;
+  };
+
+  it('a running app with a queued restart says the restart was queued', async () => {
+    const c = await enableWith({ jobId: 'job-1', outcome: 'restart-queued' });
+    expect(c.stdout()).toBe('Done (restart queued).');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('a running app applied without a job says it applied, never that the app is not running', async () => {
+    const c = await enableWith({ outcome: 'applied' });
+    expect(c.stdout()).toBe('Done (applied without a restart).');
+    expect(c.stdout()).not.toContain('not running');
+  });
+
+  it('a consent already held says nothing changed', async () => {
+    const c = await enableWith({ outcome: 'unchanged' });
+    expect(c.stdout()).toBe('Nothing changed (already held).');
+  });
+
+  it('a stopped app says it applies at the next start', async () => {
+    const c = await enableWith({ outcome: 'next-start' }, {}, 'stopped');
+    expect(c.stdout()).toBe('Done (the app is not running; it applies at the next start).');
+  });
+
+  it('a server without an outcome: the deployment status decides, not the missing job', async () => {
+    const running = await enableWith({});
+    expect(running.stdout()).toBe('Done (no restart was needed).');
+    vi.restoreAllMocks();
+    const stopped = await enableWith({}, {}, 'stopped');
+    expect(stopped.stdout()).toBe('Done (the app is not running; it applies at the next start).');
+  });
+
+  it('--json stays one document carrying the response fields, outcome included', async () => {
+    const c = await enableWith({ outcome: 'applied' }, { json: true });
+    expect(c.out).toHaveLength(1);
+    expect(JSON.parse(c.out[0]!)).toEqual({ deploymentId: 'gitea-ab12cd34', outcome: 'applied' });
+  });
+
   it('a server refusal is exit 1 with its code', async () => {
-    const w = makeWorld({ deployments: { ...makeWorld().raw.deployments, grants: { add: vi.fn(async () => { throw apiError(409, 'MCP_DISABLED', 'off', { action: 'Enable MCP first' }); }), revoke: vi.fn() } } });
+    const w = makeWorld({
+      deployments: {
+        ...makeWorld().raw.deployments,
+        grants: {
+          add: vi.fn(async () => {
+            throw apiError(409, 'MCP_DISABLED', 'off', { action: 'Enable MCP first' });
+          }),
+          revoke: vi.fn(),
+        },
+      },
+    });
     const c = capture();
     await runMcp(['target', 'enable', 'gitea-ab12cd34', 'api'], { noStream: true }, c.injected(w));
     expect(c.stderr()).toContain('MCP_DISABLED');
@@ -119,7 +190,11 @@ describe('target disable', () => {
 
   it('named endpoints revoke mcp:<id> each; none revokes mcp:*', async () => {
     const w = makeWorld();
-    await runMcp(['target', 'disable', 'gitea-ab12cd34', 'api', 'admin'], { yes: true, noStream: true }, capture().injected(w));
+    await runMcp(
+      ['target', 'disable', 'gitea-ab12cd34', 'api', 'admin'],
+      { yes: true, noStream: true },
+      capture().injected(w),
+    );
     expect(w.calls.filter((x) => x.fn === 'grants.revoke').map((x) => x.args)).toEqual([
       ['gitea-ab12cd34', 'mcp:api'],
       ['gitea-ab12cd34', 'mcp:admin'],
@@ -211,7 +286,20 @@ describe('tools list', () => {
   it('a refused listing is exit 1 with the reason and no credential', async () => {
     const path = join(dir, 'cred');
     writeFileSync(path, TOKEN, { mode: 0o600 });
-    const w = makeWorld({ mcp: { ...makeWorld().raw.mcp, tools: { ...makeWorld().raw.mcp.tools, list: vi.fn(async () => { throw apiError(422, 'MCP_LISTING_UNAUTHORIZED', 'refused', { reason: 'token-revoked', action: 'Use a current token' }); }) } } });
+    const w = makeWorld({
+      mcp: {
+        ...makeWorld().raw.mcp,
+        tools: {
+          ...makeWorld().raw.mcp.tools,
+          list: vi.fn(async () => {
+            throw apiError(422, 'MCP_LISTING_UNAUTHORIZED', 'refused', {
+              reason: 'token-revoked',
+              action: 'Use a current token',
+            });
+          }),
+        },
+      },
+    });
     const c = capture();
     await runMcp(['tools', 'list'], { tokenFile: path }, c.injected(w));
     expect(c.stderr()).toContain('MCP_LISTING_UNAUTHORIZED');

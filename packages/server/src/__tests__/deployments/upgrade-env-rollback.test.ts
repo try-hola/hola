@@ -145,10 +145,16 @@ describe('an operator value survives rollback → upgrade (#770)', () => {
     const draft = await sys.drafts.createDraft({ appId: 'omnigraph', version });
     const carried = await sys.deployments.getActiveConfig(deploymentId);
     const draftDetail = await sys.drafts.getDraft(draft.draftId);
-    const mergedAppEnv = mergeUpgradeAppEnv(draftDetail.appEnv ?? [], carried.appEnv, carried.retainedAppEnv);
+    const mergedAppEnv = mergeUpgradeAppEnv(
+      draftDetail.appEnv ?? [],
+      carried.appEnv,
+      carried.retainedAppEnv,
+      carried.harvestedAppEnv,
+      new Set(carried.operatorSet),
+    );
     const patch: PatchDraftRequest = { composeOverride: COMPOSE };
     if (mergedAppEnv.length > 0) patch.appEnv = mergedAppEnv;
-    await sys.drafts.updateDraft(draft.draftId, patch);
+    await sys.drafts.updateDraft(draft.draftId, patch, { envProvenance: 'carried' });
     await sys.drafts.finalizeDraft(draft.draftId);
     return sys.deployments.promote(deploymentId, { draftId: draft.draftId, options: { autoStart: false } });
   }
