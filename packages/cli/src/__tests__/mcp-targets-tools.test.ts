@@ -204,6 +204,55 @@ describe('target disable', () => {
     expect(w2.calls.filter((x) => x.fn === 'grants.revoke').map((x) => x.args)).toEqual([['gitea-ab12cd34', 'mcp:*']]);
     expect(process.exitCode).toBe(0);
   });
+
+  // #780 follow-up: each --json result carries the server's outcome, and an older server's
+  // missing outcome is left out rather than guessed.
+  const disableWith = async (responses: Array<Record<string, unknown>>, opts: Record<string, unknown> = {}) => {
+    const queue = [...responses];
+    const w = makeWorld({
+      deployments: {
+        ...makeWorld().raw.deployments,
+        grants: {
+          add: vi.fn(),
+          revoke: vi.fn(async () => ({ deploymentId: 'gitea-ab12cd34', ...queue.shift() })),
+        },
+      },
+    });
+    const c = capture();
+    await runMcp(
+      ['target', 'disable', 'gitea-ab12cd34', 'api', 'admin'],
+      { yes: true, noStream: true, ...opts },
+      c.injected(w),
+    );
+    return c;
+  };
+
+  it('--json is one document whose results carry each outcome the server sent', async () => {
+    const c = await disableWith([{ outcome: 'applied' }, { outcome: 'unchanged' }], { json: true });
+    expect(c.out).toHaveLength(1);
+    expect(JSON.parse(c.out[0]!)).toEqual({
+      deploymentId: 'gitea-ab12cd34',
+      results: [
+        { grant: 'mcp:api', outcome: 'applied' },
+        { grant: 'mcp:admin', outcome: 'unchanged' },
+      ],
+    });
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('--json against a server without an outcome leaves it out of the results', async () => {
+    const c = await disableWith([{}, {}], { json: true });
+    expect(c.out).toHaveLength(1);
+    expect(JSON.parse(c.out[0]!)).toEqual({
+      deploymentId: 'gitea-ab12cd34',
+      results: [{ grant: 'mcp:api' }, { grant: 'mcp:admin' }],
+    });
+  });
+
+  it('text output stays a single line that claims no restart', async () => {
+    const c = await disableWith([{ outcome: 'applied' }, { outcome: 'applied' }]);
+    expect(c.stdout()).toBe('Done.');
+  });
 });
 
 describe('tools list', () => {

@@ -84,6 +84,17 @@ if it is still a valid value of the key. So an operator who set the MCP direct-r
 restore without carry-forward is a fresh install as far as settings go and gets `value` (for that
 setting, `gateway-only`, which fails closed).
 
+**Compose literals reach existing installs (hola#781).** A setting the server harvested from the
+bundle's compose `environment:` block, rather than declared in `defaultEnv`, is not carried by an
+upgrade while it is untouched (not set by the operator and still at the value the running release's
+bundle harvested): the key takes the new bundle's value. A restore with carry-forward follows the
+same rule (hola#784). So changing such a literal changes it on every existing install, and if
+persistent state depends on it (a database password baked into a volume at first start), the app
+breaks. Leave such a literal unchanged, or declare the key in `defaultEnv` in the release that
+changes it: an upgrade to a release that declares a key the running release only harvested keeps
+the running value when it is valid for the new declaration (`mergeUpgradeAppEnv` case 1'), so only
+fresh installs get the new default.
+
 ## `defaultEnv[].generate.kind` (hola#707)
 
 The server keeps a `generate` recipe only when its `kind` is in `GENERATE_KINDS`

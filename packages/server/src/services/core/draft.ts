@@ -49,7 +49,7 @@ import {
 } from '../../middleware/error-mapping';
 import { validateComposeDocument, BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
 import { assertPlatformCompat } from './platform-compat';
-import { mergeUpgradeAppEnv } from './upgrade-env';
+import { mergeUpgradeAppEnv, splitRestoreEnvRecord } from './upgrade-env';
 import { resolveSpecMcp } from './manifest-mcp';
 import {
   deriveEnvNotCarriedKeys,
@@ -491,8 +491,9 @@ export class RealDraftService implements DraftService {
         if (typeof v === 'string') env[k] = v;
       }
       // Which of those the operator set (hola#781). Absent in a record written
-      // before Hola recorded provenance: nothing is marked, and the restored
-      // install's next upgrade applies the rule for unmarked rows.
+      // before Hola recorded provenance: nothing is marked, so the restore
+      // (`splitRestoreEnvRecord`) and the restored install's next upgrade both
+      // apply the rule for unmarked rows.
       const operatorSet = new Set<string>();
       if (Array.isArray(raw.operatorSet)) {
         for (const k of raw.operatorSet) if (typeof k === 'string' && Object.hasOwn(env, k)) operatorSet.add(k);
@@ -504,6 +505,26 @@ export class RealDraftService implements DraftService {
         error: error instanceof Error ? error.message : String(error),
       });
       return null;
+    }
+  }
+
+  /**
+   * The untouched harvested defaults of a restore source's active release
+   * (`ActiveConfig.harvestedAppEnv`, hola#781): what `splitRestoreEnvRecord`
+   * judges the source's environment record against (hola#784). `undefined`
+   * when the release cannot be read: nothing is then judged untouched, so
+   * every recorded value is carried, as before — a draft is never refused,
+   * and an operator's value never dropped, because a manifest is unreadable.
+   */
+  private async restoreSourceHarvestedEnv(deploymentId: string): Promise<Record<string, string> | undefined> {
+    try {
+      return (await this.deploymentsService?.getActiveConfig(deploymentId))?.harvestedAppEnv;
+    } catch (error) {
+      this.logger.warn('Unreadable restore source release; carrying its environment record as recorded', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
     }
   }
 
@@ -598,8 +619,15 @@ export class RealDraftService implements DraftService {
     // path it has no business naming.
     if (choice.carryEnv && parsed.kind === 'deployment') {
       const carried = await this.readRestoreEnvRecord(parsed.deploymentId);
-      // The operator's marks ride along with their values (hola#781).
-      if (carried) mergedEnv = mergeUpgradeAppEnv(appEnv, carried.env, {}, {}, carried.operatorSet);
+      if (carried) {
+        // The upgrade's rule (hola#784): a harvested default nobody changed is
+        // the source bundle's, not the operator's, so the installed bundle's
+        // value applies; the operator's marks ride along with their values
+        // (hola#781). See `splitRestoreEnvRecord`.
+        const sourceHarvested = await this.restoreSourceHarvestedEnv(parsed.deploymentId);
+        const { carried: values, harvested } = splitRestoreEnvRecord(carried.env, carried.operatorSet, sourceHarvested);
+        mergedEnv = mergeUpgradeAppEnv(appEnv, values, {}, harvested, carried.operatorSet);
+      }
     }
 
     return { appEnv: mergedEnv };

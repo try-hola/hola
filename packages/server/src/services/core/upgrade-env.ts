@@ -70,7 +70,9 @@ import { parseComposeDefaultsFromText } from './compose-parser';
  *     (an external API token, an email address) must not be fabricated.
  *
  * A restore-on-install with carry-forward (`draft.ts`) merges the source
- * install's environment record as `carriedAppEnv` and remembers nothing; a
+ * install's environment record as `carriedAppEnv`, minus the untouched
+ * harvested defaults `splitRestoreEnvRecord` moves to `harvestedAppEnv`
+ * (hola#784), and remembers nothing; a
  * restore WITHOUT carry-forward does not merge at all, so every key gets the
  * fresh-install default (for the MCP pilot's direct-route setting,
  * `gateway-only`). That is deliberate (hola#770, case 2): it fails closed.
@@ -176,4 +178,46 @@ export function autoDetectedSeedValues(composeText: string, baseDomain?: string)
  */
 export function isUntouchedAutoDetected(row: AppEnvVar, seeded: Map<string, Set<string>>): boolean {
   return row.autoDetected === true && row.operatorSet !== true && (seeded.get(row.key)?.has(row.value ?? '') ?? false);
+}
+
+/**
+ * Split a restore source's environment record (`env.json`) into what a
+ * restore-on-install carries (`mergeUpgradeAppEnv`'s `carriedAppEnv`) and the
+ * untouched harvested defaults it does not (its `harvestedAppEnv`), so a
+ * restore applies the upgrade's rule (hola#784, after hola#781).
+ *
+ * The record holds values only: it does not say which rows were harvested from
+ * the bundle's compose. That is judged on the source deployment's active
+ * release, the one the record is written from: `sourceHarvested` is its
+ * `ActiveConfig.harvestedAppEnv`, the rows `isUntouchedAutoDetected` found
+ * there. A record value is untouched when the record does not mark its key
+ * (`recordOperatorSet`) and it equals that release's untouched value for the
+ * key. Any other value is carried as before:
+ *
+ * - a key the record marks is the operator's, whatever the release says;
+ * - a value that differs from the release's row (a record written by an
+ *   earlier release than the active one) cannot be judged against a bundle
+ *   that did not write it, so it is kept, as `isUntouchedAutoDetected` keeps a
+ *   row judged against any release but its own;
+ * - with no `sourceHarvested` (the source release's manifest could not be
+ *   read) nothing can be judged, so every value is kept.
+ *
+ * A record written before Hola recorded provenance marks nothing: its values
+ * are judged like the unmarked rows of the release that wrote it, exactly as
+ * an upgrade of that release would judge them.
+ */
+export function splitRestoreEnvRecord(
+  env: Record<string, string>,
+  recordOperatorSet: ReadonlySet<string>,
+  sourceHarvested: Record<string, string> = {},
+): { carried: Record<string, string>; harvested: Record<string, string> } {
+  const carried: Record<string, string> = {};
+  const harvested: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    const untouched =
+      !recordOperatorSet.has(key) && Object.hasOwn(sourceHarvested, key) && sourceHarvested[key] === value;
+    if (untouched) harvested[key] = value;
+    else carried[key] = value;
+  }
+  return { carried, harvested };
 }

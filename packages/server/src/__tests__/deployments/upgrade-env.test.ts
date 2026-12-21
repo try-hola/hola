@@ -11,7 +11,12 @@
 import { describe, test, expect } from 'bun:test';
 import type { AppEnvVar } from '@hola/shared';
 
-import { autoDetectedSeedValues, isUntouchedAutoDetected, mergeUpgradeAppEnv } from '../../services/core/upgrade-env';
+import {
+  autoDetectedSeedValues,
+  isUntouchedAutoDetected,
+  mergeUpgradeAppEnv,
+  splitRestoreEnvRecord,
+} from '../../services/core/upgrade-env';
 
 const env = (over: Partial<AppEnvVar> & { key: string }): AppEnvVar => ({
   value: '',
@@ -314,5 +319,51 @@ describe('mergeUpgradeAppEnv — edit provenance (#781)', () => {
       ['PLAIN', 'default', undefined],
     ]);
     expect(merged.every((m) => !Object.prototype.hasOwnProperty.call(m, 'operatorSet'))).toBe(true);
+  });
+});
+
+describe('splitRestoreEnvRecord (#784)', () => {
+  const record = { LOG_LEVEL: 'info', CACHE_MODE: 'fifo', DB_PASSWORD: 'changeme', SECRET: 'abc' };
+  // The source release's untouched harvested rows (`ActiveConfig.harvestedAppEnv`).
+  const sourceHarvested = { LOG_LEVEL: 'info', CACHE_MODE: 'lru', DB_PASSWORD: 'changeme', RETAINED: 'x' };
+
+  test('an unmarked value equal to the source release untouched value is harvested; others are carried', () => {
+    expect(splitRestoreEnvRecord(record, new Set(), sourceHarvested)).toEqual({
+      carried: { CACHE_MODE: 'fifo', SECRET: 'abc' },
+      harvested: { LOG_LEVEL: 'info', DB_PASSWORD: 'changeme' },
+    });
+  });
+
+  test('a key the record marks is carried, whatever the source release says', () => {
+    const { carried, harvested } = splitRestoreEnvRecord(record, new Set(['LOG_LEVEL']), sourceHarvested);
+    expect(carried.LOG_LEVEL).toBe('info');
+    expect(harvested).not.toHaveProperty('LOG_LEVEL');
+  });
+
+  test('with nothing known about the source release, every value is carried', () => {
+    expect(splitRestoreEnvRecord(record, new Set())).toEqual({ carried: record, harvested: {} });
+  });
+
+  test('through the merge: the new default applies, and a key the new bundle declares keeps the running value', () => {
+    const { carried, harvested } = splitRestoreEnvRecord(record, new Set(['CACHE_MODE']), sourceHarvested);
+    const merged = mergeUpgradeAppEnv(
+      [
+        env({ key: 'LOG_LEVEL', value: 'warn', autoDetected: true }),
+        env({ key: 'CACHE_MODE', value: 'arc', autoDetected: true }),
+        // Bundle N+1 turns the harvested literal into a declared, generated secret (case 1').
+        env({ key: 'DB_PASSWORD', isSecret: true, required: true, generate: { kind: 'hex', length: 32 } }),
+        env({ key: 'SECRET', isSecret: true, generate: { kind: 'hex' } }),
+      ],
+      carried,
+      {},
+      harvested,
+      new Set(['CACHE_MODE']),
+    );
+    expect(merged.map((e) => [e.key, e.value, e.operatorSet])).toEqual([
+      ['LOG_LEVEL', 'warn', undefined],
+      ['CACHE_MODE', 'fifo', true],
+      ['DB_PASSWORD', 'changeme', undefined],
+      ['SECRET', 'abc', undefined],
+    ]);
   });
 });
