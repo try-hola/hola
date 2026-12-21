@@ -25,7 +25,8 @@ function mockApi(deployments: unknown[]) {
     const url = String(input);
     if (url.includes(API.deployments.base)) {
       return new Response(JSON.stringify({ items: deployments, page: 1, limit: 100, total: deployments.length }), {
-        status: 200, headers: { 'Content-Type': 'application/json' },
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
       });
     }
     return new Response('Not Found', { status: 404 });
@@ -37,16 +38,27 @@ const renderApps = () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter><Apps /></MemoryRouter>
-    </QueryClientProvider>
+      <MemoryRouter>
+        <Apps />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 };
 
 describe('Apps landing', () => {
   it('renders the persisted app name + icon and launches the public URL', async () => {
-    mockApi(
-      [{ id: 'gitea-abc12345', name: 'Gitea', app: 'gitea', icon: '🍵', status: 'running', ports: [], lastUpdated: 'now', url: 'https://gitea.local.hola' }],
-    );
+    mockApi([
+      {
+        id: 'gitea-abc12345',
+        name: 'Gitea',
+        app: 'gitea',
+        icon: '🍵',
+        status: 'running',
+        ports: [],
+        lastUpdated: 'now',
+        url: 'https://gitea.local.hola',
+      },
+    ]);
 
     renderApps();
 
@@ -62,12 +74,19 @@ describe('Apps landing', () => {
   });
 
   it('renders every installed app; running launches externally, others route to detail', async () => {
-    mockApi(
-      [
-        { id: 'a-1', name: 'Alpha', app: 'a', icon: '📦', status: 'running', ports: [], lastUpdated: 'now', url: 'https://a.local.hola' },
-        { id: 'b-1', name: 'Bravo', app: 'b', icon: '📦', status: 'stopped', ports: [], lastUpdated: 'now' },
-      ],
-    );
+    mockApi([
+      {
+        id: 'a-1',
+        name: 'Alpha',
+        app: 'a',
+        icon: '📦',
+        status: 'running',
+        ports: [],
+        lastUpdated: 'now',
+        url: 'https://a.local.hola',
+      },
+      { id: 'b-1', name: 'Bravo', app: 'b', icon: '📦', status: 'stopped', ports: [], lastUpdated: 'now' },
+    ]);
 
     renderApps();
 
@@ -76,9 +95,7 @@ describe('Apps landing', () => {
   });
 
   it('shows the manage shortcut on a non-running (e.g. failed) app too, not just running ones', async () => {
-    mockApi(
-      [{ id: 'c-1', name: 'Charlie', app: 'c', icon: '📦', status: 'error', ports: [], lastUpdated: 'now' }],
-    );
+    mockApi([{ id: 'c-1', name: 'Charlie', app: 'c', icon: '📦', status: 'error', ports: [], lastUpdated: 'now' }]);
 
     renderApps();
 
@@ -88,9 +105,9 @@ describe('Apps landing', () => {
   });
 
   it('falls back to the app id when the deployment has no display name', async () => {
-    mockApi(
-      [{ id: 'x-1', name: '', app: 'uptime-kuma', icon: '📦', status: 'installing', ports: [], lastUpdated: 'now' }],
-    );
+    mockApi([
+      { id: 'x-1', name: '', app: 'uptime-kuma', icon: '📦', status: 'installing', ports: [], lastUpdated: 'now' },
+    ]);
 
     renderApps();
 
@@ -99,12 +116,28 @@ describe('Apps landing', () => {
   });
 
   it('filters the grid by the search box', async () => {
-    mockApi(
-      [
-        { id: 'a-1', name: 'Alpha', app: 'a', icon: '📦', status: 'running', ports: [], lastUpdated: 'now', url: 'https://a.local.hola' },
-        { id: 'b-1', name: 'Bravo', app: 'b', icon: '📦', status: 'running', ports: [], lastUpdated: 'now', url: 'https://b.local.hola' },
-      ],
-    );
+    mockApi([
+      {
+        id: 'a-1',
+        name: 'Alpha',
+        app: 'a',
+        icon: '📦',
+        status: 'running',
+        ports: [],
+        lastUpdated: 'now',
+        url: 'https://a.local.hola',
+      },
+      {
+        id: 'b-1',
+        name: 'Bravo',
+        app: 'b',
+        icon: '📦',
+        status: 'running',
+        ports: [],
+        lastUpdated: 'now',
+        url: 'https://b.local.hola',
+      },
+    ]);
 
     renderApps();
 
@@ -129,8 +162,15 @@ describe('Apps landing', () => {
 // enrolment gating here — an installed non-stable copy always says so.
 describe('Apps landing — pre-release channel pill', () => {
   const tile = (over: Record<string, unknown>) => ({
-    id: 'gitea-abc12345', name: 'Gitea', app: 'gitea', icon: '🍵', status: 'running',
-    ports: [], lastUpdated: 'now', url: 'https://gitea.local.hola', ...over,
+    id: 'gitea-abc12345',
+    name: 'Gitea',
+    app: 'gitea',
+    icon: '🍵',
+    status: 'running',
+    ports: [],
+    lastUpdated: 'now',
+    url: 'https://gitea.local.hola',
+    ...over,
   });
 
   it('labels a copy following a pre-release channel when the running build’s channel is unknown', async () => {
@@ -172,5 +212,38 @@ describe('Apps landing — pre-release channel pill', () => {
     expect(await screen.findByTitle('Open Gitea')).toHaveAttribute('href', 'https://gitea.local.hola');
     expect(screen.getByText('Open')).toBeInTheDocument();
     expect(screen.queryByTitle(/Follows the|Running a/)).not.toBeInTheDocument();
+  });
+});
+
+// #774: a tile whose queued work waits on SSO says so; others do not.
+describe('Apps landing - waiting on SSO (#774)', () => {
+  const MESSAGE = 'The restart is waiting for SSO (Authentik) to answer.';
+  const tile = (extra: Record<string, unknown>) => ({
+    id: 'gitea-abc12345',
+    name: 'Gitea',
+    app: 'gitea',
+    icon: '🍵',
+    status: 'running',
+    ports: [],
+    lastUpdated: 'now',
+    url: 'https://gitea.local.hola',
+    ...extra,
+  });
+
+  it('shows the waiting badge, with the message, on a tile that carries waitingOn', async () => {
+    mockApi([tile({ waitingOn: { dependency: 'sso', since: new Date().toISOString(), message: MESSAGE } })]);
+    renderApps();
+    const badge = await screen.findByTestId('waiting-on-badge');
+    expect(badge).toHaveTextContent('Waiting for SSO');
+    expect(badge).toHaveTextContent(`since just now: ${MESSAGE}`);
+    // The app keeps serving meanwhile: the tile still launches it.
+    expect(screen.getByTitle('Open Gitea')).toHaveAttribute('href', 'https://gitea.local.hola');
+  });
+
+  it('shows no waiting badge without waitingOn', async () => {
+    mockApi([tile({})]);
+    renderApps();
+    await screen.findByTitle('Open Gitea');
+    expect(screen.queryByTestId('waiting-on-badge')).not.toBeInTheDocument();
   });
 });

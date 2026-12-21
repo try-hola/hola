@@ -500,6 +500,15 @@ answering yet:
   `Waiting for SSO (Authentik) to answer…`, and the deployment carries a
   `waitingOn` entry that says why. Apps without SSO, and `HOLA_AUTH_MODE=none`,
   never wait.
+- **Where you see it.** While the entry is set, the dashboard shows an amber
+  **Waiting for SSO** badge next to the app's status on the Deployments list and on
+  its tile on the Apps page (hover it for Hola's message and when the wait began),
+  and the deployment's page shows a notice with the message and how long it has
+  been waiting. `hola deployments` prints a `waiting for SSO since …: <message>`
+  line under the app's row, and `hola show <deploymentId>` prints a `Waiting:`
+  line; with `--json`, both pass the `waitingOn` field through. It is a pause, not
+  a failure: the status usually stays `installing`, and the indicator goes away
+  when the job runs or ends.
 - **Past the bound.** A restart Hola queued for a running app (and a profile change)
   stays queued and is retried every minute, and the app keeps running its current
   containers. Any other action, such as an operator's start, fails with an error

@@ -25,12 +25,9 @@ import {
   ChevronRight,
   ChevronDown,
   Copy,
-  ArrowUpCircle
+  ArrowUpCircle,
 } from 'lucide-react';
-import type {
-  AppEnvVar,
-  ValidationIssue
-} from '@hola/shared';
+import type { AppEnvVar, ValidationIssue } from '@hola/shared';
 import { STABLE_CHANNEL } from '@hola/shared';
 import type { GrantRef } from '@hola/shared';
 import { validateParams, generateSecretValue, hasParamSpec } from '@hola/shared/param-validate';
@@ -40,12 +37,19 @@ import { McpConsentBlock } from '../components/mcp/McpConsentBlock';
 import { toggled } from '../components/mcp/format';
 import { AppIcon } from '../components/ui/AppIcon';
 import { StatusDot, StatusBadge } from '../components/ui/StatusBadge';
+import { WaitingOnNotice } from '../components/ui/WaitingOn';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { defaultRestoreData } from '../utils/rollback';
 import { ChannelPill, pillFor } from '../components/ui/ChannelPill';
 import { SignatureBadge } from '../components/ui/SignatureBadge';
 import { ParamField } from '../components/ui/fields/ParamField';
-import { useDeploymentDetailApi, useDeploymentHistoryApi, useDeploymentConfigApi, useDeploymentUpdateCheckApi, useVersionMcpEndpoints } from '../hooks/useDeploymentDetailApi';
+import {
+  useDeploymentDetailApi,
+  useDeploymentHistoryApi,
+  useDeploymentConfigApi,
+  useDeploymentUpdateCheckApi,
+  useVersionMcpEndpoints,
+} from '../hooks/useDeploymentDetailApi';
 import { useCatalogAppApi } from '../hooks/useCatalogApi';
 import { usePrereleaseEnrolment } from '../hooks/usePrereleaseEnrolment';
 import { TransientNotice } from '../components/ui/TransientNotice';
@@ -65,7 +69,7 @@ import { subscribeDeploymentDeleted } from '../state/useGlobalQueryEvents';
 // Copy for the destructive remove confirmation (mirrored on the deployments
 // list, which offers the same action per row).
 const REMOVE_DIALOG_BODY =
-  "This permanently removes the deployment: it stops and deletes the containers, " +
+  'This permanently removes the deployment: it stops and deletes the containers, ' +
   "deprovisions SSO, releases the route, and deletes its data. This can't be undone.";
 
 // Operator-facing label for a raw privilege KIND (F06's `legacyGranted` reports
@@ -138,7 +142,7 @@ export const DeploymentDetail: React.FC = () => {
     executeAction,
     upgradeDeployment,
     removeDeployment,
-    rollbackDeployment
+    rollbackDeployment,
   } = useDeploymentDetailApi(deploymentId);
 
   // Private-ingress status (spec 010), shared with the overview card through
@@ -194,12 +198,23 @@ export const DeploymentDetail: React.FC = () => {
   const [upgradeAnswers, setUpgradeAnswers] = useState<Record<string, 'grant' | 'decline'>>({});
   // Slice 05: MCP endpoints ticked in the upgrade dialog; none unless the operator ticks them.
   const [upgradeMcpTicked, setUpgradeMcpTicked] = useState<Set<string>>(new Set());
-  const targetMcp = useVersionMcpEndpoints(deployment?.app, upgradeTargetVersion, showUpgradeConfirm && !!deployment?.updateAvailable);
+  const targetMcp = useVersionMcpEndpoints(
+    deployment?.app,
+    upgradeTargetVersion,
+    showUpgradeConfirm && !!deployment?.updateAvailable,
+  );
   // What the target version adds or changes, against what this release declares today.
   const upgradeMcpOffer = (() => {
     if (!targetMcp.endpoints) return [];
-    const held = new Map((deployment?.contracts?.mcp?.endpoints ?? []).map((e) => [e.id, JSON.stringify([e.service, e.port, e.path, e.auth, e.params ?? null])]));
-    return targetMcp.endpoints.filter((e) => held.get(e.id) !== JSON.stringify([e.service, e.port, e.path, e.auth, e.params ?? null]));
+    const held = new Map(
+      (deployment?.contracts?.mcp?.endpoints ?? []).map((e) => [
+        e.id,
+        JSON.stringify([e.service, e.port, e.path, e.auth, e.params ?? null]),
+      ]),
+    );
+    return targetMcp.endpoints.filter(
+      (e) => held.get(e.id) !== JSON.stringify([e.service, e.port, e.path, e.auth, e.params ?? null]),
+    );
   })();
   // Rollback dialog (#584). `restoreData` is seeded from the server's
   // assessment each time the dialog opens (see `defaultRestoreData`).
@@ -210,7 +225,7 @@ export const DeploymentDetail: React.FC = () => {
   const {
     data: historyData,
     loading: historyLoading,
-    refetch: refetchHistory
+    refetch: refetchHistory,
   } = useDeploymentHistoryApi(deploymentId, historyPage);
 
   // Spec 005: the app's declared (published) channels, for the Overview
@@ -233,8 +248,8 @@ export const DeploymentDetail: React.FC = () => {
 
   // Form state
   const [isEditing, setIsEditing] = useState(false);
-  const [showSecrets, setShowSecrets] = useState<{[key: string]: boolean}>({});
-  const [operationLoading, setOperationLoading] = useState<{[key: string]: boolean}>({});
+  const [showSecrets, setShowSecrets] = useState<{ [key: string]: boolean }>({});
+  const [operationLoading, setOperationLoading] = useState<{ [key: string]: boolean }>({});
   // Collapses `advanced`/`autoDetected` env rows out of view by default (mirrors InstallWizard).
   const [showAdvancedConfig, setShowAdvancedConfig] = useState(false);
 
@@ -252,7 +267,7 @@ export const DeploymentDetail: React.FC = () => {
   // arrives and we're NOT mid-edit, so a background refetch never clobbers
   // in-progress changes.
   const [envVars, setEnvVars] = useState<AppEnvVar[]>([]);
-  const [systemOverrides, setSystemOverrides] = useState<{[key: string]: string}>({});
+  const [systemOverrides, setSystemOverrides] = useState<{ [key: string]: string }>({});
   // Keys the operator has actually touched this session — a field's validation
   // error only surfaces after it's been edited (mirrors InstallWizard step 0).
   const [touchedKeys, setTouchedKeys] = useState<Set<string>>(new Set());
@@ -343,7 +358,7 @@ export const DeploymentDetail: React.FC = () => {
     updated[index] = { ...updated[index], [field]: value };
     setEnvVars(updated);
     const key = updated[index].key;
-    if (key) setTouchedKeys(prev => (prev.has(key) ? prev : new Set(prev).add(key)));
+    if (key) setTouchedKeys((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
   };
 
   // Only a row with no manifest-declared spec can be removed from the editor —
@@ -365,12 +380,12 @@ export const DeploymentDetail: React.FC = () => {
     // A specless secret (no `generate` recipe) falls back to 32 random bytes as
     // hex — exactly what generateSecretValue({ kind: 'hex' }) mints by default.
     const value = generateSecretValue(spec?.generate ?? { kind: 'hex' });
-    if (spec?.key) setShowSecrets(prev => ({ ...prev, [spec.key]: true }));
+    if (spec?.key) setShowSecrets((prev) => ({ ...prev, [spec.key]: true }));
     updateDeploymentEnvVar(index, 'value', value);
   };
 
   const toggleSecretVisibility = (key: string) => {
-    setShowSecrets(prev => ({ ...prev, [key]: !prev[key] }));
+    setShowSecrets((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   // System overrides are an arbitrary operator-set key/value map (no fixed
@@ -405,7 +420,7 @@ export const DeploymentDetail: React.FC = () => {
     if (!deployment) return;
 
     const operationKey = `action-${action}`;
-    setOperationLoading(prev => ({ ...prev, [operationKey]: true }));
+    setOperationLoading((prev) => ({ ...prev, [operationKey]: true }));
 
     try {
       await executeAction(action);
@@ -414,7 +429,7 @@ export const DeploymentDetail: React.FC = () => {
       console.error(`Error performing ${action}:`, error);
       // TODO: Show error message to user
     } finally {
-      setOperationLoading(prev => ({ ...prev, [operationKey]: false }));
+      setOperationLoading((prev) => ({ ...prev, [operationKey]: false }));
     }
   };
 
@@ -427,7 +442,7 @@ export const DeploymentDetail: React.FC = () => {
       return;
     }
     setUpgradeError(null);
-    setOperationLoading(prev => ({ ...prev, upgrade: true }));
+    setOperationLoading((prev) => ({ ...prev, upgrade: true }));
     try {
       // #299: for a guided upgrade the target latest is unreachable in one hop
       // (server skip-guard rejects it), so promote to the next safe waypoint
@@ -435,7 +450,9 @@ export const DeploymentDetail: React.FC = () => {
       // Spec 012: once the server has named the grants this upgrade adds, send
       // the operator's answer to each — consent or decline, never implied.
       const answered = (kind: 'contract' | 'elevated', answer: 'grant' | 'decline') =>
-        (upgradeGrants ?? []).filter((g) => (g.kind === 'elevated') === (kind === 'elevated') && upgradeAnswers[g.id] === answer).map((g) => g.id);
+        (upgradeGrants ?? [])
+          .filter((g) => (g.kind === 'elevated') === (kind === 'elevated') && upgradeAnswers[g.id] === answer)
+          .map((g) => g.id);
       const answers = upgradeGrants
         ? {
             grants: answered('contract', 'grant'),
@@ -462,7 +479,7 @@ export const DeploymentDetail: React.FC = () => {
         setUpgradeError(error instanceof Error ? error.message : 'Upgrade failed');
       }
     } finally {
-      setOperationLoading(prev => ({ ...prev, upgrade: false }));
+      setOperationLoading((prev) => ({ ...prev, upgrade: false }));
     }
   };
 
@@ -483,7 +500,7 @@ export const DeploymentDetail: React.FC = () => {
     const target = deployment?.rollbackTarget;
     if (!target) return;
     setRollbackError(null);
-    setOperationLoading(prev => ({ ...prev, rollback: true }));
+    setOperationLoading((prev) => ({ ...prev, rollback: true }));
     try {
       // Unticking the restore across a one-way upgrade, with the warning shown,
       // IS the acknowledgement the server asks for (`imageOnly`). Anywhere
@@ -497,7 +514,7 @@ export const DeploymentDetail: React.FC = () => {
       console.error('Error rolling back deployment:', error);
       setRollbackError(error instanceof Error ? error.message : 'Rollback failed');
     } finally {
-      setOperationLoading(prev => ({ ...prev, rollback: false }));
+      setOperationLoading((prev) => ({ ...prev, rollback: false }));
     }
   };
 
@@ -515,9 +532,12 @@ export const DeploymentDetail: React.FC = () => {
       // the operator must still delete. Carry it to the list page, where it
       // stays until dismissed rather than auto-dismissing like a plain notice.
       const warnings = res?.warnings ?? [];
-      navigate('/deployments', warnings.length
-        ? { state: { notice: `${deployment.name} was removed. ${warnings.join(' ')}`, sticky: true } }
-        : undefined);
+      navigate(
+        '/deployments',
+        warnings.length
+          ? { state: { notice: `${deployment.name} was removed. ${warnings.join(' ')}`, sticky: true } }
+          : undefined,
+      );
     } catch (error) {
       console.error('Error removing deployment:', error);
       const message = error instanceof Error ? error.message : 'Failed to remove deployment';
@@ -548,7 +568,7 @@ export const DeploymentDetail: React.FC = () => {
       return;
     }
 
-    setOperationLoading(prev => ({ ...prev, 'save-config': true }));
+    setOperationLoading((prev) => ({ ...prev, 'save-config': true }));
 
     try {
       // The server PATCH merges by key (issue #332): the rows we send are
@@ -557,9 +577,7 @@ export const DeploymentDetail: React.FC = () => {
       // now gone from the working copy) and drop any half-added blank-key rows
       // from the upserts.
       const currentKeys = new Set(envVars.map((e) => e.key));
-      const removeEnvKeys = (configData?.appEnv ?? [])
-        .map((e) => e.key)
-        .filter((k) => k && !currentKeys.has(k));
+      const removeEnvKeys = (configData?.appEnv ?? []).map((e) => e.key).filter((k) => k && !currentKeys.has(k));
 
       // F03: a withheld secret left blank keeps its `valueRedacted` flag, which
       // the server reads as "no new value supplied" and preserves the stored
@@ -575,7 +593,9 @@ export const DeploymentDetail: React.FC = () => {
         systemOverrides,
       });
       setSaveNotice(res?.warnings?.length ? res.warnings.join(' ') : null);
-      setMcpReconsent((res?.mcpWarnings ?? []).filter((w) => w.code === 'MCP_RECONSENT_REQUIRED').map((w) => w.endpointId));
+      setMcpReconsent(
+        (res?.mcpWarnings ?? []).filter((w) => w.code === 'MCP_RECONSENT_REQUIRED').map((w) => w.endpointId),
+      );
       setIsEditing(false);
       // Force a fresh read: updateConfiguration only invalidates the
       // deployment-detail cache, so a plain refetch would serve the still-valid
@@ -586,7 +606,7 @@ export const DeploymentDetail: React.FC = () => {
       console.error('Error saving configuration:', error);
       setSaveError(error instanceof Error ? error.message : 'Failed to save configuration');
     } finally {
-      setOperationLoading(prev => ({ ...prev, 'save-config': false }));
+      setOperationLoading((prev) => ({ ...prev, 'save-config': false }));
     }
   };
 
@@ -621,7 +641,7 @@ export const DeploymentDetail: React.FC = () => {
   // channel, regardless of enrolment (FR-007).
   const followedChannel = deployment.channel ?? STABLE_CHANNEL;
   const publishedNonStableChannels = (catalogApp?.channels ?? []).filter(
-    (c) => c !== STABLE_CHANNEL && c !== followedChannel
+    (c) => c !== STABLE_CHANNEL && c !== followedChannel,
   );
   const channelPill = pillFor({ channel: deployment.channel, versionChannel: deployment.versionChannel });
   // Leaving-note condition (data-model.md): show the "stays on <version>"
@@ -631,14 +651,16 @@ export const DeploymentDetail: React.FC = () => {
   const leavingKeepsCurrentBuild = deployment.versionChannel !== STABLE_CHANNEL;
   // The offered upgrade's own channel suffix, shared by the header button and
   // its confirm dialog's title/label (FR-009).
-  const upgradeChannelSuffix = deployment.latestVersionChannel && deployment.latestVersionChannel !== STABLE_CHANNEL
-    ? ` (${deployment.latestVersionChannel})`
-    : '';
+  const upgradeChannelSuffix =
+    deployment.latestVersionChannel && deployment.latestVersionChannel !== STABLE_CHANNEL
+      ? ` (${deployment.latestVersionChannel})`
+      : '';
 
   // The address the page offers (#596). A `tailscale-only` app has no public
   // hostname, so the offered address is its tailnet one, and only while the
   // private ingress is actually connected: a dead link is worse than none.
-  const tailscaleOnly = deployment.tailscaleIngress?.enabled === true && deployment.tailscaleIngress.exposure === 'tailscale-only';
+  const tailscaleOnly =
+    deployment.tailscaleIngress?.enabled === true && deployment.tailscaleIngress.exposure === 'tailscale-only';
   const tsStatus = tsData?.status;
   const openUrl: string | undefined = !tailscaleOnly
     ? deployment.url
@@ -655,18 +677,22 @@ export const DeploymentDetail: React.FC = () => {
     { label: 'Status', value: deployment.status },
     ...(deployment.version ? [{ label: 'Version', value: deployment.version, mono: true }] : []),
     ...(deployment.updateAvailable && deployment.latestVersion
-      ? [{
-          label: 'Latest',
-          // #299: at-a-glance kind of update, not just "available".
-          // #428: name the target's channel too when it's not stable, so
-          // e.g. an rc deployment's offer reads "1.3.0-rc.2 (rc)".
-          value: `${deployment.latestVersion}${upgradeChannelSuffix} ${
-            guidedPath ? `(upgrade via ${guidedPath.suggestedVersion} first)`
-              : updateCheck?.breaking ? '(breaking update)'
-              : '(update available)'
-          }`,
-          mono: true,
-        }]
+      ? [
+          {
+            label: 'Latest',
+            // #299: at-a-glance kind of update, not just "available".
+            // #428: name the target's channel too when it's not stable, so
+            // e.g. an rc deployment's offer reads "1.3.0-rc.2 (rc)".
+            value: `${deployment.latestVersion}${upgradeChannelSuffix} ${
+              guidedPath
+                ? `(upgrade via ${guidedPath.suggestedVersion} first)`
+                : updateCheck?.breaking
+                  ? '(breaking update)'
+                  : '(update available)'
+            }`,
+            mono: true,
+          },
+        ]
       : []),
     // Spec 005: the followed channel and the Instance fact both moved into the
     // Overview's Channel block (replaces #428/#433) — the followed channel is
@@ -674,21 +700,21 @@ export const DeploymentDetail: React.FC = () => {
     ...(deployment.uptime ? [{ label: 'Uptime', value: deployment.uptime }] : []),
     { label: 'Last updated', value: deployment.lastUpdated },
     ...(openUrl ? [{ label: 'URL', value: openUrl, mono: true }] : []),
-    ...(deployment.ports.length
-      ? [{ label: 'Ports', value: deployment.ports.join(', '), mono: true }]
-      : []),
+    ...(deployment.ports.length ? [{ label: 'Ports', value: deployment.ports.join(', '), mono: true }] : []),
     // Spec 004: the privileged grants this install actually holds (declared ∩
     // consented), named in the operator's terms — there was no visibility into
     // this on the detail page before. A ref with no matching grant (shouldn't
     // happen for a well-formed contract, but never worth a blank row) falls
     // back to the raw ref.
     ...((deployment.contracts?.granted?.length ?? 0) > 0
-      ? [{
-          label: 'Grants',
-          value: (deployment.contracts!.granted ?? [])
-            .map((ref) => providerGrantsFor([ref])[0]?.grant.label ?? ref)
-            .join(', '),
-        }]
+      ? [
+          {
+            label: 'Grants',
+            value: (deployment.contracts!.granted ?? [])
+              .map((ref) => providerGrantsFor([ref])[0]?.grant.label ?? ref)
+              .join(', '),
+          },
+        ]
       : []),
     // F06: privilege this install holds through the retired `consumes` route,
     // carried forward by the one-time migration so a working backup keeps
@@ -696,12 +722,14 @@ export const DeploymentDetail: React.FC = () => {
     // these, and that is the fact worth showing. Before F06 the page said
     // nothing at all about them.
     ...((deployment.contracts?.legacyGranted?.length ?? 0) > 0
-      ? [{
-          label: 'Legacy grants',
-          value: `${(deployment.contracts!.legacyGranted ?? [])
-            .map((kind) => LEGACY_GRANT_LABELS[kind] ?? kind)
-            .join(', ')} — never consented to; re-install this app to put it under consent`,
-        }]
+      ? [
+          {
+            label: 'Legacy grants',
+            value: `${(deployment.contracts!.legacyGranted ?? [])
+              .map((kind) => LEGACY_GRANT_LABELS[kind] ?? kind)
+              .join(', ')} — never consented to; re-install this app to put it under consent`,
+          },
+        ]
       : []),
   ];
 
@@ -766,18 +794,25 @@ export const DeploymentDetail: React.FC = () => {
 
               {(followedChannel !== STABLE_CHANNEL || (enrolled && publishedNonStableChannels.length > 0)) && (
                 <div className="flex flex-wrap gap-2 mt-4">
-                  {enrolled && publishedNonStableChannels.map((c) => (
-                    <button
-                      key={c}
-                      onClick={() => { setChannelError(null); setChannelDialog({ mode: 'join', channel: c }); }}
-                      className="h-[34px] px-[13px] flex items-center gap-[7px] bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
-                    >
-                      {`Join ${c}`}
-                    </button>
-                  ))}
+                  {enrolled &&
+                    publishedNonStableChannels.map((c) => (
+                      <button
+                        key={c}
+                        onClick={() => {
+                          setChannelError(null);
+                          setChannelDialog({ mode: 'join', channel: c });
+                        }}
+                        className="h-[34px] px-[13px] flex items-center gap-[7px] bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
+                      >
+                        {`Join ${c}`}
+                      </button>
+                    ))}
                   {followedChannel !== STABLE_CHANNEL && (
                     <button
-                      onClick={() => { setChannelError(null); setChannelDialog({ mode: 'leave', channel: followedChannel }); }}
+                      onClick={() => {
+                        setChannelError(null);
+                        setChannelDialog({ mode: 'leave', channel: followedChannel });
+                      }}
                       className="h-[34px] px-[13px] flex items-center gap-[7px] bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
                     >
                       {`Leave ${followedChannel}`}
@@ -803,9 +838,7 @@ export const DeploymentDetail: React.FC = () => {
               )}
             </div>
 
-            {channelWarning && (
-              <TransientNotice message={channelWarning} onDismiss={() => setChannelWarning(null)} />
-            )}
+            {channelWarning && <TransientNotice message={channelWarning} onDismiss={() => setChannelWarning(null)} />}
 
             {/* Optional Compose profiles (#702); nothing for an app with none. */}
             {/* `running`: the server applies a change at once on any app that is
@@ -823,9 +856,7 @@ export const DeploymentDetail: React.FC = () => {
                   {facts.map((f) => (
                     <div key={f.label}>
                       <div className="text-xs text-text-faint mb-1">{f.label}</div>
-                      <div
-                        className={`text-[13.5px] font-medium break-all ${f.mono ? 'font-mono' : ''}`}
-                      >
+                      <div className={`text-[13.5px] font-medium break-all ${f.mono ? 'font-mono' : ''}`}>
                         {f.value}
                       </div>
                     </div>
@@ -844,10 +875,7 @@ export const DeploymentDetail: React.FC = () => {
                     </div>
                     {percentWidth(m.val) && (
                       <div className="h-[7px] rounded bg-surface-3 overflow-hidden">
-                        <div
-                          className="h-full rounded"
-                          style={{ width: percentWidth(m.val)!, background: m.color }}
-                        />
+                        <div className="h-full rounded" style={{ width: percentWidth(m.val)!, background: m.color }} />
                       </div>
                     )}
                   </div>
@@ -896,16 +924,10 @@ export const DeploymentDetail: React.FC = () => {
         return (
           <div className="animate-fadein grid grid-cols-2 gap-4">
             {resourceBars.map((m) => (
-              <div
-                key={m.label}
-                className="bg-surface-1 border border-border rounded-card p-[18px]"
-              >
+              <div key={m.label} className="bg-surface-1 border border-border rounded-card p-[18px]">
                 <div className="flex justify-between items-baseline mb-[14px]">
                   <span className="text-[13.5px] text-text-muted font-medium">{m.label}</span>
-                  <span
-                    className="font-mono text-base font-semibold"
-                    style={{ color: m.color }}
-                  >
+                  <span className="font-mono text-base font-semibold" style={{ color: m.color }}>
                     {m.val}
                   </span>
                 </div>
@@ -1013,7 +1035,11 @@ export const DeploymentDetail: React.FC = () => {
                     <span>••••••••</span>
                     <span className="ml-2 text-[11.5px] text-text-faint not-italic">hidden</span>
                   </>
-                ) : showValue ? '••••••••' : (envVar.value || '(empty)')}
+                ) : showValue ? (
+                  '••••••••'
+                ) : (
+                  envVar.value || '(empty)'
+                )}
               </span>
               {envVar.isSecret && !withheld && (
                 <button
@@ -1050,23 +1076,33 @@ export const DeploymentDetail: React.FC = () => {
               >
                 <Edit className="w-4 h-4" />
                 <span>
-                  {operationLoading['save-config'] ? 'Saving...' : (isEditing ? 'Save Changes' : 'Edit Configuration')}
+                  {operationLoading['save-config'] ? 'Saving...' : isEditing ? 'Save Changes' : 'Edit Configuration'}
                 </span>
               </button>
             </div>
 
-            {saveNotice && (
-              <TransientNotice message={saveNotice} onDismiss={() => setSaveNotice(null)} />
-            )}
+            {saveNotice && <TransientNotice message={saveNotice} onDismiss={() => setSaveNotice(null)} />}
 
             {mcpReconsent.length > 0 && (
-              <div data-testid="mcp-reconsent-warning" className="flex items-start gap-2 text-sm text-warning bg-warning/10 border border-warning/30 rounded-[9px] p-3">
+              <div
+                data-testid="mcp-reconsent-warning"
+                className="flex items-start gap-2 text-sm text-warning bg-warning/10 border border-warning/30 rounded-[9px] p-3"
+              >
                 <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                 <div className="min-w-0 text-text-muted">
-                  <span className="font-semibold text-text-strong">MCP needs your consent again.</span>{' '}
-                  This change moved the path of {mcpReconsent.length === 1 ? 'endpoint' : 'endpoints'}{' '}
-                  <span className="font-mono">{mcpReconsent.join(', ')}</span>, so {mcpReconsent.length === 1 ? 'it is' : 'they are'} withdrawn from the gateway until you consent again on the{' '}
-                  <button type="button" onClick={() => setActiveTab('permissions')} className="text-primary hover:underline">Permissions tab</button>.
+                  <span className="font-semibold text-text-strong">MCP needs your consent again.</span> This change
+                  moved the path of {mcpReconsent.length === 1 ? 'endpoint' : 'endpoints'}{' '}
+                  <span className="font-mono">{mcpReconsent.join(', ')}</span>, so{' '}
+                  {mcpReconsent.length === 1 ? 'it is' : 'they are'} withdrawn from the gateway until you consent again
+                  on the{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('permissions')}
+                    className="text-primary hover:underline"
+                  >
+                    Permissions tab
+                  </button>
+                  .
                 </div>
               </div>
             )}
@@ -1113,9 +1149,7 @@ export const DeploymentDetail: React.FC = () => {
               )}
 
               {isEditing ? (
-                <div className="p-[18px] space-y-3">
-                  {basicEnvVars.map(renderEditableRow)}
-                </div>
+                <div className="p-[18px] space-y-3">{basicEnvVars.map(renderEditableRow)}</div>
               ) : (
                 basicEnvVars.map(renderReadOnlyRow)
               )}
@@ -1124,19 +1158,18 @@ export const DeploymentDetail: React.FC = () => {
                 <div className={isEditing ? 'px-[18px] pb-[18px]' : 'border-t border-border-soft'}>
                   <button
                     type="button"
-                    onClick={() => setShowAdvancedConfig(v => !v)}
+                    onClick={() => setShowAdvancedConfig((v) => !v)}
                     className={`flex items-center gap-2 text-[13px] font-semibold text-text-strong ${isEditing ? 'pt-1 pb-3' : 'w-full px-[18px] py-[11px]'}`}
                   >
                     {showAdvancedConfig ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                     <span>Advanced ({advancedEnvVars.length})</span>
                   </button>
-                  {showAdvancedConfig && (
-                    isEditing ? (
+                  {showAdvancedConfig &&
+                    (isEditing ? (
                       <div className="space-y-3">{advancedEnvVars.map(renderEditableRow)}</div>
                     ) : (
                       advancedEnvVars.map(renderReadOnlyRow)
-                    )
-                  )}
+                    ))}
                 </div>
               )}
             </div>
@@ -1191,7 +1224,9 @@ export const DeploymentDetail: React.FC = () => {
                       </>
                     ) : (
                       <>
-                        <span className="font-mono text-[12.5px] text-text-muted w-[200px] flex-none break-all">{key}</span>
+                        <span className="font-mono text-[12.5px] text-text-muted w-[200px] flex-none break-all">
+                          {key}
+                        </span>
                         <span className="flex-1 font-mono text-[12.5px] break-all">{value || '(empty)'}</span>
                       </>
                     )}
@@ -1204,8 +1239,7 @@ export const DeploymentDetail: React.FC = () => {
             <div className="bg-surface-1 border border-border rounded-card overflow-hidden">
               <div className="flex items-center justify-between px-[18px] py-[14px] border-b border-border-soft">
                 <div className="font-semibold text-[15px]">
-                  Materialized Compose{' '}
-                  <span className="text-xs text-text-faint font-normal">· read-only</span>
+                  Materialized Compose <span className="text-xs text-text-faint font-normal">· read-only</span>
                 </div>
                 <button
                   type="button"
@@ -1295,9 +1329,7 @@ export const DeploymentDetail: React.FC = () => {
                       <div className="text-[13.5px] font-medium capitalize">
                         {item.type} {item.status === 'failed' ? 'failed' : 'completed'}
                       </div>
-                      <div className="text-xs text-text-faint mt-0.5">
-                        Started {formatDateTime(item.startedAt)}
-                      </div>
+                      <div className="text-xs text-text-faint mt-0.5">Started {formatDateTime(item.startedAt)}</div>
                     </div>
                     {item.finishedAt && (
                       <span className="font-mono text-xs text-text-faint">
@@ -1325,7 +1357,8 @@ export const DeploymentDetail: React.FC = () => {
                 {historyData && historyData.total > 10 && (
                   <div className="px-4 py-3 bg-surface-2 border-t border-border flex items-center justify-between">
                     <div className="text-sm text-text-muted">
-                      Showing {((historyPage - 1) * 10) + 1} to {Math.min(historyPage * 10, historyData.total)} of {historyData.total} activities
+                      Showing {(historyPage - 1) * 10 + 1} to {Math.min(historyPage * 10, historyData.total)} of{' '}
+                      {historyData.total} activities
                     </div>
 
                     <div className="flex items-center space-x-2">
@@ -1393,11 +1426,19 @@ export const DeploymentDetail: React.FC = () => {
         busy={operationLoading.upgrade}
         error={upgradeError}
         onConfirm={() => confirmUpgrade(guidedPath ? guidedPath.suggestedVersion : undefined)}
-        onCancel={() => { setShowUpgradeConfirm(false); setUpgradeGrants(null); setUpgradeAnswers({}); setUpgradeMcpTicked(new Set()); }}
+        onCancel={() => {
+          setShowUpgradeConfirm(false);
+          setUpgradeGrants(null);
+          setUpgradeAnswers({});
+          setUpgradeMcpTicked(new Set());
+        }}
       >
         {/* Spec 012: the privileges this upgrade adds, each answered explicitly. */}
         {upgradeGrants && (
-          <div className="mt-4 border border-danger/40 bg-danger-weak rounded-[9px] p-3 space-y-3" data-testid="upgrade-grants">
+          <div
+            className="mt-4 border border-danger/40 bg-danger-weak rounded-[9px] p-3 space-y-3"
+            data-testid="upgrade-grants"
+          >
             {upgradeGrants.map((g) => (
               <fieldset key={g.id} className="text-sm">
                 <legend className="font-semibold text-text-strong font-mono">{g.id}</legend>
@@ -1428,7 +1469,9 @@ export const DeploymentDetail: React.FC = () => {
               endpoints={upgradeMcpOffer}
               ticked={upgradeMcpTicked}
               onToggle={(id, on) => setUpgradeMcpTicked((prev) => toggled(prev, id, on))}
-              noteFor={(id) => ((deployment.contracts?.mcp?.endpoints ?? []).some((e) => e.id === id) ? 'changed' : 'new')}
+              noteFor={(id) =>
+                (deployment.contracts?.mcp?.endpoints ?? []).some((e) => e.id === id) ? 'changed' : 'new'
+              }
             />
           </div>
         )}
@@ -1441,8 +1484,8 @@ export const DeploymentDetail: React.FC = () => {
               <div className="font-semibold text-text-strong">Guided upgrade</div>
               <p className="mt-0.5 text-text-muted">{guidedPath.message}</p>
               <p className="mt-1 text-text-muted">
-                Upgrade to <span className="font-mono text-text-strong">{guidedPath.suggestedVersion}</span> now,
-                let it settle, then repeat toward <span className="font-mono">{deployment.latestVersion}</span>.
+                Upgrade to <span className="font-mono text-text-strong">{guidedPath.suggestedVersion}</span> now, let it
+                settle, then repeat toward <span className="font-mono">{deployment.latestVersion}</span>.
               </p>
             </div>
           </div>
@@ -1452,8 +1495,8 @@ export const DeploymentDetail: React.FC = () => {
           <div className="mt-3 flex items-start gap-2 text-sm bg-danger-weak border border-danger/30 rounded-[9px] p-3">
             <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-danger" />
             <div className="min-w-0 text-text-muted">
-              <span className="font-semibold text-text-strong">Breaking change.</span>{' '}
-              This release migrates data or changes behavior.
+              <span className="font-semibold text-text-strong">Breaking change.</span> This release migrates data or
+              changes behavior.
               {updateCheck.upgradeNotesUrl ? (
                 <>
                   {' '}
@@ -1477,64 +1520,72 @@ export const DeploymentDetail: React.FC = () => {
       </ConfirmDialog>
 
       {/* Rollback confirmation dialog (#584). */}
-      {deployment.rollbackTarget && (() => {
-        const target = deployment.rollbackTarget;
-        const oneWay = target.boundary === 'one-way';
-        const label = target.version ?? 'the previous release';
-        return (
-          <ConfirmDialog
-            open={showRollbackConfirm}
-            title={`Roll ${deployment.name} back to ${label}?`}
-            body={
-              <>
-                {target.fromVersion ? `This replaces ${target.fromVersion} with ${label}.` : `This replaces the running release with ${label}.`}
-                {' '}Your settings carry over from that release.
-              </>
-            }
-            confirmLabel={
-              operationLoading.rollback
-                ? 'Rolling back…'
-                : oneWay && !rollbackRestoreData
-                  ? 'Roll back containers only'
-                  : 'Roll back'
-            }
-            busy={operationLoading.rollback}
-            error={rollbackError}
-            danger={oneWay && !rollbackRestoreData}
-            onConfirm={confirmRollback}
-            onCancel={() => { setShowRollbackConfirm(false); setRollbackError(null); }}
-          >
-            <label className="mt-4 flex items-start gap-2 text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                className="mt-[3px] w-4 h-4 accent-primary flex-none"
-                checked={rollbackRestoreData}
-                disabled={!target.snapshotAvailable}
-                onChange={(e) => setRollbackRestoreData(e.target.checked)}
-              />
-              <span className="min-w-0">
-                <span className="font-medium text-text-strong">Also restore the pre-upgrade data snapshot</span>
-                <span className="block text-text-muted">
-                  {target.snapshotAvailable
-                    ? `Puts the app's data back to how it was when ${label} was last running. Changes made since are lost.`
-                    : `No pre-upgrade snapshot exists for ${label}, so only the containers can be rolled back.`}
+      {deployment.rollbackTarget &&
+        (() => {
+          const target = deployment.rollbackTarget;
+          const oneWay = target.boundary === 'one-way';
+          const label = target.version ?? 'the previous release';
+          return (
+            <ConfirmDialog
+              open={showRollbackConfirm}
+              title={`Roll ${deployment.name} back to ${label}?`}
+              body={
+                <>
+                  {target.fromVersion
+                    ? `This replaces ${target.fromVersion} with ${label}.`
+                    : `This replaces the running release with ${label}.`}{' '}
+                  Your settings carry over from that release.
+                </>
+              }
+              confirmLabel={
+                operationLoading.rollback
+                  ? 'Rolling back…'
+                  : oneWay && !rollbackRestoreData
+                    ? 'Roll back containers only'
+                    : 'Roll back'
+              }
+              busy={operationLoading.rollback}
+              error={rollbackError}
+              danger={oneWay && !rollbackRestoreData}
+              onConfirm={confirmRollback}
+              onCancel={() => {
+                setShowRollbackConfirm(false);
+                setRollbackError(null);
+              }}
+            >
+              <label className="mt-4 flex items-start gap-2 text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-[3px] w-4 h-4 accent-primary flex-none"
+                  checked={rollbackRestoreData}
+                  disabled={!target.snapshotAvailable}
+                  onChange={(e) => setRollbackRestoreData(e.target.checked)}
+                />
+                <span className="min-w-0">
+                  <span className="font-medium text-text-strong">Also restore the pre-upgrade data snapshot</span>
+                  <span className="block text-text-muted">
+                    {target.snapshotAvailable
+                      ? `Puts the app's data back to how it was when ${label} was last running. Changes made since are lost.`
+                      : `No pre-upgrade snapshot exists for ${label}, so only the containers can be rolled back.`}
+                  </span>
                 </span>
-              </span>
-            </label>
-            {oneWay && !rollbackRestoreData && (
-              <div className="mt-3 flex items-start gap-2 text-sm bg-danger-weak border border-danger/30 rounded-[9px] p-3">
-                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-danger" />
-                <div className="min-w-0 text-text-muted">
-                  <span className="font-semibold text-text-strong">One-way upgrade.</span>{' '}
-                  {target.boundaryVersions?.length ? `The upgrade to ${target.boundaryVersions.join(', ')}` : 'An upgrade since this release'}{' '}
-                  migrated the app&apos;s data. {label} will most likely fail to start against it without
-                  the data restore. Continue only if you know it can read the migrated data.
+              </label>
+              {oneWay && !rollbackRestoreData && (
+                <div className="mt-3 flex items-start gap-2 text-sm bg-danger-weak border border-danger/30 rounded-[9px] p-3">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-danger" />
+                  <div className="min-w-0 text-text-muted">
+                    <span className="font-semibold text-text-strong">One-way upgrade.</span>{' '}
+                    {target.boundaryVersions?.length
+                      ? `The upgrade to ${target.boundaryVersions.join(', ')}`
+                      : 'An upgrade since this release'}{' '}
+                    migrated the app&apos;s data. {label} will most likely fail to start against it without the data
+                    restore. Continue only if you know it can read the migrated data.
+                  </div>
                 </div>
-              </div>
-            )}
-          </ConfirmDialog>
-        );
-      })()}
+              )}
+            </ConfirmDialog>
+          );
+        })()}
 
       {/* Join/Leave-a-channel confirmation dialog (spec 005, Channel block). */}
       <ConfirmDialog
@@ -1563,7 +1614,10 @@ export const DeploymentDetail: React.FC = () => {
         busy={channelSaving}
         error={channelError}
         onConfirm={() => handleChannelChange(channelDialog?.mode === 'join' ? channelDialog.channel : STABLE_CHANNEL)}
-        onCancel={() => { setChannelDialog(null); setChannelError(null); }}
+        onCancel={() => {
+          setChannelDialog(null);
+          setChannelError(null);
+        }}
       />
 
       {/* Removal confirmation dialog */}
@@ -1582,7 +1636,11 @@ export const DeploymentDetail: React.FC = () => {
         icon={<AlertTriangle className="w-[18px] h-[18px]" />}
         confirmIcon={<Trash2 className="w-4 h-4" />}
         onConfirm={() => handleRemove(canForceRemove)}
-        onCancel={() => { setShowRemoveConfirm(false); setRemoveError(null); setCanForceRemove(false); }}
+        onCancel={() => {
+          setShowRemoveConfirm(false);
+          setRemoveError(null);
+          setCanForceRemove(false);
+        }}
       />
 
       {/* Header card */}
@@ -1613,13 +1671,18 @@ export const DeploymentDetail: React.FC = () => {
           <div className="flex gap-2 flex-wrap">
             {deployment.updateAvailable && deployment.latestVersion && (
               <button
-                onClick={() => { setUpgradeError(null); setShowUpgradeConfirm(true); }}
+                onClick={() => {
+                  setUpgradeError(null);
+                  setShowUpgradeConfirm(true);
+                }}
                 disabled={operationLoading.upgrade}
                 title={`Upgrade to ${deployment.latestVersion}${upgradeChannelSuffix}`}
                 className="h-[38px] px-[14px] flex items-center gap-[7px] bg-primary text-white border border-primary rounded-[9px] text-[13.5px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-60"
               >
                 <ArrowUpCircle className="w-4 h-4" />
-                {operationLoading.upgrade ? 'Upgrading…' : `Upgrade to ${deployment.latestVersion}${upgradeChannelSuffix}`}
+                {operationLoading.upgrade
+                  ? 'Upgrading…'
+                  : `Upgrade to ${deployment.latestVersion}${upgradeChannelSuffix}`}
               </button>
             )}
             <button
@@ -1639,14 +1702,19 @@ export const DeploymentDetail: React.FC = () => {
             <button
               onClick={openRollback}
               disabled={operationLoading.rollback}
-              title={deployment.rollbackTarget?.version ? `Roll back to ${deployment.rollbackTarget.version}` : undefined}
+              title={
+                deployment.rollbackTarget?.version ? `Roll back to ${deployment.rollbackTarget.version}` : undefined
+              }
               className="h-[38px] px-[14px] flex items-center gap-[7px] bg-surface-2 text-text-strong border border-border rounded-[9px] text-[13.5px] font-semibold hover:border-primary transition-colors disabled:opacity-60"
             >
               <RotateCw className="w-4 h-4" />
               Rollback
             </button>
             <button
-              onClick={() => { setRemoveError(null); setShowRemoveConfirm(true); }}
+              onClick={() => {
+                setRemoveError(null);
+                setShowRemoveConfirm(true);
+              }}
               className="h-[38px] px-[14px] flex items-center gap-[7px] bg-danger-weak text-danger border border-transparent rounded-[9px] text-[13.5px] font-semibold hover:bg-danger hover:text-white transition-colors"
             >
               <Trash2 className="w-4 h-4" />
@@ -1675,6 +1743,9 @@ export const DeploymentDetail: React.FC = () => {
           })}
         </div>
       </div>
+
+      {/* #774: queued work waiting on SSO. Shown on every tab, under the status it explains. */}
+      {deployment.waitingOn && <WaitingOnNotice waitingOn={deployment.waitingOn} />}
 
       {/* Tab Content */}
       <div>{renderTabContent()}</div>

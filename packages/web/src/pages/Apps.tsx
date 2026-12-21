@@ -6,6 +6,7 @@ import { useDeploymentsApi } from '../hooks/useDeploymentsApi';
 import { AppIcon } from '../components/ui/AppIcon';
 import { ChannelPill, pillFor } from '../components/ui/ChannelPill';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { WaitingOnBadge } from '../components/ui/WaitingOn';
 import type { GetDeploymentsRequest } from '@hola/shared';
 
 /**
@@ -32,10 +33,7 @@ export const Apps: React.FC = () => {
   const [query, setQuery] = React.useState('');
 
   const apps = React.useMemo(() => deploymentsData?.items ?? [], [deploymentsData]);
-  const runningCount = React.useMemo(
-    () => apps.filter((a) => a.status === 'running').length,
-    [apps],
-  );
+  const runningCount = React.useMemo(() => apps.filter((a) => a.status === 'running').length, [apps]);
 
   // Client-side filter over the app name and id.
   const visibleApps = React.useMemo(() => {
@@ -50,9 +48,7 @@ export const Apps: React.FC = () => {
         <div>
           <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Your apps</h1>
           <p className="mt-1.5 text-text-muted text-sm">
-            {apps.length === 0
-              ? 'Nothing installed yet.'
-              : `${runningCount} running · ${apps.length} installed`}
+            {apps.length === 0 ? 'Nothing installed yet.' : `${runningCount} running · ${apps.length} installed`}
           </p>
         </div>
         <div className="flex-1" />
@@ -162,6 +158,8 @@ export const Apps: React.FC = () => {
                     <StatusBadge status={app.status} />
                   )}
                   {pill && <ChannelPill channel={pill.channel} kind={pill.kind} />}
+                  {/* #774: queued work waiting on SSO (a running app keeps serving meanwhile). */}
+                  {app.waitingOn && <WaitingOnBadge waitingOn={app.waitingOn} />}
                 </div>
               </div>
             );
@@ -183,8 +181,8 @@ export const Apps: React.FC = () => {
           </div>
           <h2 className="m-0 text-[19px] font-semibold">No apps installed yet</h2>
           <p className="mt-2 mb-5 text-text-muted text-sm max-w-[380px]">
-            Browse the catalog to install your first app. Pick something, configure it, and Hola
-            brings it up at its own subdomain.
+            Browse the catalog to install your first app. Pick something, configure it, and Hola brings it up at its own
+            subdomain.
           </p>
           <Link
             to="/catalog"

@@ -12,6 +12,13 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
 
 ### Added
 
+- **"Waiting for SSO" in the dashboard and the CLI** (#774): when an app's queued start,
+  restart or deploy is waiting for Authentik to answer, the Deployments list and the Apps page
+  show an amber **Waiting for SSO** badge beside the status, and the deployment's page shows a
+  notice with Hola's message and how long it has been waiting. `hola deployments` adds a
+  `waiting for SSO since …` line under the row and `hola show` a `Waiting:` line. Until now the
+  `waitingOn` field was only in the API. The dashboard keeps refreshing while it is shown, so
+  the indicator clears when the job runs.
 - **`hola start <deploymentId>`** (#776): starts a deployment through the same lifecycle action
   the dashboard uses, with `--no-stream` and `--json` like `stop` and `restart`. Use it on an
   app left in `error` after a failed restart, instead of calling the API directly.

@@ -1,11 +1,7 @@
 import React from 'react';
-import { 
-  Activity, 
-  CheckCircle, 
-  XCircle, 
-  Clock
-} from 'lucide-react';
+import { Activity, CheckCircle, XCircle, Clock } from 'lucide-react';
 import type { Job, JobStatus as JobStatusType, JobType } from '@hola/shared';
+import { formatRelativeTime } from '../utils/relative-time';
 
 interface JobStatusProps {
   job: Job;
@@ -17,7 +13,7 @@ interface JobStatusProps {
 
 const getJobStatusIcon = (status: JobStatusType, size: string = 'md') => {
   const sizeClass = size === 'sm' ? 'w-3 h-3' : size === 'lg' ? 'w-5 h-5' : 'w-4 h-4';
-  
+
   switch (status) {
     case 'running':
       return <Activity className={`${sizeClass} text-info animate-pulse`} />;
@@ -72,7 +68,7 @@ const formatDuration = (startedAt: string, finishedAt?: string): string => {
   const start = new Date(startedAt);
   const end = finishedAt ? new Date(finishedAt) : new Date();
   const duration = Math.floor((end.getTime() - start.getTime()) / 1000);
-  
+
   if (duration < 60) {
     return `${duration}s`;
   } else if (duration < 3600) {
@@ -84,31 +80,12 @@ const formatDuration = (startedAt: string, finishedAt?: string): string => {
   }
 };
 
-const formatRelativeTime = (timestamp: string): string => {
-  const now = new Date();
-  const date = new Date(timestamp);
-  const diffMs = now.getTime() - date.getTime();
-  const diffMinutes = Math.floor(diffMs / (1000 * 60));
-  const diffHours = Math.floor(diffMinutes / 60);
-  const diffDays = Math.floor(diffHours / 24);
-
-  if (diffMinutes < 1) {
-    return 'Just now';
-  } else if (diffMinutes < 60) {
-    return `${diffMinutes} minute${diffMinutes === 1 ? '' : 's'} ago`;
-  } else if (diffHours < 24) {
-    return `${diffHours} hour${diffHours === 1 ? '' : 's'} ago`;
-  } else {
-    return `${diffDays} day${diffDays === 1 ? '' : 's'} ago`;
-  }
-};
-
 export const JobStatus: React.FC<JobStatusProps> = ({
   job,
   showProgress = true,
   showDetails = true,
   size = 'md',
-  onClick
+  onClick,
 }) => {
   const containerClasses = `
     ${onClick ? 'cursor-pointer hover:bg-surface-1/50 transition-colors' : ''}
@@ -137,7 +114,9 @@ export const JobStatus: React.FC<JobStatusProps> = ({
               )}
             </div>
             {showDetails && (
-              <div className={`flex items-center space-x-2 mt-1 ${size === 'lg' ? 'text-sm' : 'text-xs'} text-text-muted`}>
+              <div
+                className={`flex items-center space-x-2 mt-1 ${size === 'lg' ? 'text-sm' : 'text-xs'} text-text-muted`}
+              >
                 <span>Started {formatRelativeTime(job.startedAt)}</span>
                 {job.finishedAt && (
                   <>
@@ -151,21 +130,22 @@ export const JobStatus: React.FC<JobStatusProps> = ({
                 it a failure is just a red pill and the operator has to go digging
                 in the logs for something the UI already knows. */}
             {showDetails && job.status === 'failed' && job.error && (
-              <div className={`mt-1 break-words text-danger ${size === 'lg' ? 'text-sm' : 'text-xs'}`} title={job.error}>
+              <div
+                className={`mt-1 break-words text-danger ${size === 'lg' ? 'text-sm' : 'text-xs'}`}
+                title={job.error}
+              >
                 {job.error}
               </div>
             )}
           </div>
         </div>
-        
+
         <div className="flex items-center space-x-2">
           <span className={`px-2 py-1 text-xs rounded border capitalize ${getJobStatusStyle(job.status)}`}>
             {job.status}
           </span>
           {showProgress && job.progress !== undefined && job.status === 'running' && (
-            <span className={`text-text-muted ${size === 'lg' ? 'text-sm' : 'text-xs'}`}>
-              {job.progress}%
-            </span>
+            <span className={`text-text-muted ${size === 'lg' ? 'text-sm' : 'text-xs'}`}>{job.progress}%</span>
           )}
         </div>
       </div>
@@ -174,7 +154,7 @@ export const JobStatus: React.FC<JobStatusProps> = ({
       {showProgress && job.status === 'running' && job.progress !== undefined && (
         <div className="mt-3">
           <div className="w-full bg-surface-0 rounded-full h-2">
-            <div 
+            <div
               className="bg-info h-2 rounded-full transition-all duration-300"
               style={{ width: `${job.progress}%` }}
             />

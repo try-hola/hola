@@ -6,6 +6,7 @@ import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { streamSSE } from '../../lib/sse';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
 import { signatureCell } from '../../lib/signature-text';
+import { waitingOnLine } from '../../lib/waiting-on-text';
 import { redactForDisplay } from '../../lib/redact';
 import { connectionHint } from '../../lib/saved-credentials';
 
@@ -15,10 +16,7 @@ export interface DeploymentsListOptions {
 }
 
 /** List deployments (GET /api/deployments). */
-export async function runDeploymentsList(
-  opts: DeploymentsListOptions,
-  injected?: { sdk?: HolaSdk }
-): Promise<void> {
+export async function runDeploymentsList(opts: DeploymentsListOptions, injected?: { sdk?: HolaSdk }): Promise<void> {
   const sdk = injected?.sdk ?? new HolaSdk();
   try {
     const res = (await sdk.deployments.list({
@@ -35,17 +33,19 @@ export async function runDeploymentsList(
       await maybeNotifyUpdate(sdk, opts);
       return;
     }
-    const idWidth = Math.max(2, ...res.items.map(d => d.id.length));
+    const idWidth = Math.max(2, ...res.items.map((d) => d.id.length));
     // #428: ` [<channel>]` suffix for a non-stable row widens the name column
     // it's padded against, so the rest of the table stays aligned.
     const nameCell = (d: GetDeploymentsResponse['items'][number]) =>
       d.channel && d.channel !== STABLE_CHANNEL ? `${d.name} [${d.channel}]` : d.name;
-    const nameWidth = Math.max(4, ...res.items.map(d => nameCell(d).length));
+    const nameWidth = Math.max(4, ...res.items.map((d) => nameCell(d).length));
     for (const d of res.items) {
       const url = d.url ? `  ${d.url}` : '';
       // Spec 013: bundle signature verdict of the active release.
       const trust = `  ${signatureCell(d.signature).padEnd(10)}`;
       console.log(`${d.id.padEnd(idWidth)}  ${nameCell(d).padEnd(nameWidth)}  ${d.status.padEnd(10)}${trust}${url}`);
+      // #774: indented under its row so the table's columns stay aligned.
+      if (d.waitingOn) console.log(`${' '.repeat(idWidth + 2)}${waitingOnLine(d.waitingOn)}`);
     }
     console.log(`\n${res.total} deployment(s).`);
     await maybeNotifyUpdate(sdk, opts);
@@ -66,7 +66,7 @@ type Streamer = typeof streamSSE;
 export async function runDeploymentLogs(
   deploymentId: string,
   opts: DeploymentLogsOptions,
-  injected?: { sdk?: HolaSdk; stream?: Streamer }
+  injected?: { sdk?: HolaSdk; stream?: Streamer },
 ): Promise<void> {
   if (opts.follow) {
     return followDeploymentLogs(deploymentId, injected?.stream ?? streamSSE);
@@ -86,7 +86,9 @@ export async function runDeploymentLogs(
     if (opts.json) {
       // The job error is redacted here as in text mode (FR-016); container
       // lines are the app's own output and pass through in both modes.
-      const out = res?.lastJobError ? { ...res, lastJobError: { ...res.lastJobError, error: redactForDisplay(res.lastJobError.error) } } : res;
+      const out = res?.lastJobError
+        ? { ...res, lastJobError: { ...res.lastJobError, error: redactForDisplay(res.lastJobError.error) } }
+        : res;
       console.log(JSON.stringify(out ?? {}, null, 2));
       return;
     }
@@ -145,7 +147,7 @@ async function followDeploymentLogs(deploymentId: string, stream: Streamer): Pro
         } catch {
           // ignore non-JSON frames (heartbeats)
         }
-      }
+      },
     );
   } catch (err) {
     if (!controller.signal.aborted) reportListError(err);
