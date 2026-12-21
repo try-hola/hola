@@ -99,16 +99,46 @@ type Pending = { kind: 'grant' | 'revoke'; row: Row };
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-const outcomeText = (verb: string, title: string, res: DeploymentGrantChangeResponse): string =>
-  res.jobId
-    ? `${verb} ${title}. A restart was queued to apply it (job ${res.jobId}).`
-    : `${verb} ${title}. It applies the next time the app starts.`;
+/**
+ * The notice after a grant change, from the server's `outcome` (#780): a missing `jobId` is
+ * not "the app is not running" (an MCP-only change never restarts the app, and a change to
+ * something already in place changes nothing). Only a server older than #780 omits
+ * `outcome`; the deployment's status then decides, and without it the notice claims nothing
+ * about when the change applies. Same rule as the CLI's `grantChangeSummary`.
+ */
+const outcomeText = (
+  kind: 'grant' | 'revoke',
+  title: string,
+  res: DeploymentGrantChangeResponse,
+  deploymentStatus?: string,
+): string => {
+  const done = `${kind === 'grant' ? 'Granted' : 'Revoked'} ${title}.`;
+  if (res.jobId) return `${done} A restart was queued to apply it (job ${res.jobId}).`;
+  switch (res.outcome) {
+    case 'restart-queued':
+      return `${done} A restart was queued to apply it.`;
+    case 'applied':
+      return `${done} It took effect without a restart.`;
+    case 'next-start':
+      return `${done} It applies the next time the app starts.`;
+    case 'unchanged':
+      return kind === 'grant'
+        ? `Nothing changed: ${title} was already granted.`
+        : `Nothing changed: ${title} was not held.`;
+  }
+  if (deploymentStatus === undefined) return done;
+  return deploymentStatus === 'stopped'
+    ? `${done} It applies the next time the app starts.`
+    : `${done} No restart was needed.`;
+};
 
 const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => {
   const id = useId();
   return (
     <section aria-labelledby={id} className="py-3 border-t border-border-soft first:border-t-0 first:pt-0">
-      <h3 id={id} className="m-0 text-[13.5px] font-semibold">{title}</h3>
+      <h3 id={id} className="m-0 text-[13.5px] font-semibold">
+        {title}
+      </h3>
       {hint && <p className="mt-0.5 mb-0 text-[12.5px] text-text-muted">{hint}</p>}
       <div className="mt-2">{children}</div>
     </section>
@@ -119,7 +149,9 @@ export const GrantsPanel: React.FC<{
   deploymentId: string;
   contracts?: DeploymentContracts;
   grantHistory?: GrantHistoryEntry[];
-}> = ({ deploymentId, contracts, grantHistory }) => {
+  /** The deployment's status: decides the notice only when the server sends no `outcome`. */
+  deploymentStatus?: string;
+}> = ({ deploymentId, contracts, grantHistory, deploymentStatus }) => {
   const { grant, revoke } = useGrantsApi(deploymentId);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -164,7 +196,7 @@ export const GrantsPanel: React.FC<{
     setError(null);
     try {
       const res = pending.kind === 'grant' ? await grant(pending.row.id) : await revoke(pending.row.id);
-      setNotice(outcomeText(pending.kind === 'grant' ? 'Granted' : 'Revoked', pending.row.title, res));
+      setNotice(outcomeText(pending.kind, pending.row.title, res, deploymentStatus));
       setPending(null);
     } catch (e) {
       setError(messageOf(e));
@@ -211,19 +243,27 @@ export const GrantsPanel: React.FC<{
       )}
 
       <Section title="Held by consent">
-        {held.length ? <ul className="m-0 p-0 list-none">{held.map((r) => renderRow(r, 'revoke'))}</ul> : (
+        {held.length ? (
+          <ul className="m-0 p-0 list-none">{held.map((r) => renderRow(r, 'revoke'))}</ul>
+        ) : (
           <p className="m-0 text-[13px] text-text-muted">This app holds no grants.</p>
         )}
       </Section>
 
       {legacy.length > 0 && (
-        <Section title="Legacy — never consented" hint="Carried forward from before consent existed. Revoke it, or grant the role the app now declares.">
+        <Section
+          title="Legacy — never consented"
+          hint="Carried forward from before consent existed. Revoke it, or grant the role the app now declares."
+        >
           <ul className="m-0 p-0 list-none">{legacy.map((r) => renderRow(r, 'revoke'))}</ul>
         </Section>
       )}
 
       {declared.length > 0 && (
-        <Section title="Declared, not granted" hint="The running release asks for these; the app runs without them until granted.">
+        <Section
+          title="Declared, not granted"
+          hint="The running release asks for these; the app runs without them until granted."
+        >
           <ul className="m-0 p-0 list-none">{declared.map((r) => renderRow(r, 'grant'))}</ul>
         </Section>
       )}
@@ -232,13 +272,20 @@ export const GrantsPanel: React.FC<{
         {history.length ? (
           <ol className="m-0 p-0 list-none" aria-label="Consent history, newest first">
             {history.map((h, i) => (
-              <li key={`${h.at}-${h.action}-${h.grant}-${i}`} className="py-2 border-b border-border-soft last:border-b-0">
+              <li
+                key={`${h.at}-${h.action}-${h.grant}-${i}`}
+                className="py-2 border-b border-border-soft last:border-b-0"
+              >
                 <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                  <span className={`inline-flex px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold ${ACTION_TONE[h.action] ?? 'text-text-muted bg-surface-2'}`}>
+                  <span
+                    className={`inline-flex px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold ${ACTION_TONE[h.action] ?? 'text-text-muted bg-surface-2'}`}
+                  >
                     {ACTION_LABEL[h.action] ?? h.action}
                   </span>
                   <span className="font-medium">
-                    {h.grant === GRANT_HISTORY_ALL_GRANTS ? 'Every grant change of that upgrade' : describeGrant(h.grant).title}
+                    {h.grant === GRANT_HISTORY_ALL_GRANTS
+                      ? 'Every grant change of that upgrade'
+                      : describeGrant(h.grant).title}
                   </span>
                   {h.grant !== GRANT_HISTORY_ALL_GRANTS && (
                     <span className="font-mono text-[12px] text-text-faint">{h.grant}</span>
@@ -247,7 +294,12 @@ export const GrantsPanel: React.FC<{
                 <div className="text-[12px] text-text-faint mt-0.5">
                   <time dateTime={h.at}>{formatAt(h.at)}</time>
                   {h.principal && ` · by ${h.principal}`}
-                  {h.releaseId && <> · release <span className="font-mono">{h.releaseId}</span></>}
+                  {h.releaseId && (
+                    <>
+                      {' '}
+                      · release <span className="font-mono">{h.releaseId}</span>
+                    </>
+                  )}
                 </div>
                 {h.note && <div className="text-[12.5px] text-text-muted mt-0.5">{h.note}</div>}
               </li>
@@ -272,7 +324,10 @@ export const GrantsPanel: React.FC<{
         busy={busy}
         error={error}
         onConfirm={confirm}
-        onCancel={() => { setPending(null); setError(null); }}
+        onCancel={() => {
+          setPending(null);
+          setError(null);
+        }}
       >
         {pending?.kind === 'grant' && pending.row.impact && (
           <p className="mt-3 mb-0 text-sm text-text-strong">{pending.row.impact}</p>

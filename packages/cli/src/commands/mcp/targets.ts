@@ -1,4 +1,4 @@
-import type { DeploymentDetail, DeploymentGrantChangeResponse } from '@hola/shared';
+import type { DeploymentDetail, DeploymentGrantChangeOutcome, DeploymentGrantChangeResponse } from '@hola/shared';
 
 import { watchJob } from '../../lib/deploy-flow';
 import { grantChangeSummary } from '../../lib/grant-change';
@@ -111,7 +111,15 @@ export async function runTargetDisable(
     `Withdraw ${what} on ${id}? MCP clients lose those tools; the app itself is not restarted.`,
   );
   const grants = names.length ? names.map((n) => `mcp:${n}`) : ['mcp:*'];
-  const results: Array<{ grant: string; jobId?: string; status?: string; error?: string }> = [];
+  // Each result carries the server's `outcome` (#780) when it sent one; a server older than
+  // #780 sends none, and the result then omits it rather than guessing.
+  const results: Array<{
+    grant: string;
+    jobId?: string;
+    outcome?: DeploymentGrantChangeOutcome;
+    status?: string;
+    error?: string;
+  }> = [];
   for (const grant of grants) {
     if (!ctx.json) ctx.err(`Withdrawing ${grant} on ${id}…`);
     const res = await ctx.sdk.deployments.grants.revoke(id, grant);
@@ -119,6 +127,7 @@ export async function runTargetDisable(
     results.push({
       grant,
       ...(res.jobId ? { jobId: res.jobId } : {}),
+      ...(res.outcome ? { outcome: res.outcome } : {}),
       ...(status ? { status } : {}),
       ...(error ? { error } : {}),
     });

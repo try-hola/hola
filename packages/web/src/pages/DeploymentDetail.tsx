@@ -1283,6 +1283,7 @@ export const DeploymentDetail: React.FC = () => {
               deploymentId={deployment.id}
               contracts={deployment.contracts}
               grantHistory={deployment.grantHistory}
+              deploymentStatus={deployment.status}
             />
             {deployment.contracts?.mcp && (
               <DeploymentMcpSection
