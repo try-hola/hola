@@ -660,13 +660,18 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     }
   }, 60_000);
 
-  test('UPSTREAM-401 and NO-REDIRECT: an upstream challenge or redirect reaches the client without its header, and a redirect is not followed', async () => {
+  test('UPSTREAM-401 and NO-REDIRECT: an upstream challenge or redirect reaches the client as a neutral 502, without its status, header or body, and a redirect is not followed', async () => {
     await resetStats();
     await control(UP1, APP1, '/__control/mode', { mode: 'challenge' });
     try {
       const r = await rpc('key-alpha', 'tools/call', { name: `${T1}_search`, arguments: {} });
       expect(r.headers.get('www-authenticate')).toBeNull();
       expect(r.text).not.toContain('invalid_token');
+      // #744: the status and body are the gateway's, not the upstream's.
+      expect(r.status).toBe(502);
+      expect(r.headers.get('content-type')).toBe('application/json');
+      expect(r.text).not.toContain('upstream-challenge');
+      expect(JSON.parse(r.text)).toEqual({ error: 'mcp-upstream-error' });
     } finally {
       await control(UP1, APP1, '/__control/mode', { mode: 'ok' });
     }
@@ -674,9 +679,15 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     try {
       const r = await rpc('key-alpha', 'tools/call', { name: `${T1}_search`, arguments: {} });
       expect(r.headers.get('location')).toBeNull();
+      expect(r.status).toBe(502);
+      expect(JSON.parse(r.text)).toEqual({ error: 'mcp-upstream-error' });
     } finally {
       await control(UP1, APP1, '/__control/mode', { mode: 'ok' });
     }
+    // A healthy call afterwards is untouched by the transformation.
+    const ok = await rpc('key-alpha', 'tools/call', { name: `${T1}_search`, arguments: { query: 'x' } });
+    expect(ok.status).toBe(200);
+    expect(JSON.stringify(ok.body)).toContain('upstream=one');
   });
 
   test('adding and removing a target is visible on the next discovery request within 10 s (SC-003, FR-018)', async () => {

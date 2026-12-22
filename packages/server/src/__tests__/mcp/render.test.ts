@@ -13,9 +13,13 @@ import { parse as parseYAML } from 'yaml';
 
 import {
   MCP_ALLOWED_METHODS,
+  MCP_NEUTRALIZED_UPSTREAM_STATUSES,
   MCP_ROUTE_STRIP_HEADERS,
   MCP_STRIP_HEADERS,
+  MCP_UPSTREAM_ERROR_CODE,
+  MCP_UPSTREAM_ERROR_STATUS,
   longToolNames,
+  renderBootstrapConfig,
   renderGatewayConfig,
 } from '../../services/core/mcp/render';
 import type { McpRenderInput } from '../../services/core/mcp/types';
@@ -374,6 +378,65 @@ describe('structure', () => {
     });
   });
 
+  // #744: the pinned gateway relays an upstream's status and body on a failed call; only headers were stripped.
+  describe('an upstream auth response or redirect never reaches the client as it is (#744)', () => {
+    const route = () => mcpRoute(doc(renderGatewayConfig(input())));
+    const response = () => route().policies.transformations?.response as Record<string, any> | undefined;
+
+    test('the /mcp route carries a response transformation, and the metadata route does not', () => {
+      expect(response()).toBeDefined();
+      expect(route().policies.transformations.request).toBeUndefined();
+      const prm = doc(
+        renderGatewayConfig(
+          input({
+            prm: {
+              resource: 'https://mcp.example.test/mcp',
+              authorizationServers: ['https://auth.example.test/o/'],
+              scopesSupported: ['hola:mcp'],
+            },
+          }),
+        ),
+      ).routes.find((r) => r.name === 'mcp-prm')!;
+      expect(prm.policies.transformations).toBeUndefined();
+    });
+
+    test('the verdict is taken once, on the upstream status: 401, 403, 407 and every 3xx', () => {
+      expect([...MCP_NEUTRALIZED_UPSTREAM_STATUSES]).toEqual([401, 403, 407]);
+      expect(response()!.metadata).toEqual({
+        holaUpstreamRefused:
+          'response.code == 401 || response.code == 403 || response.code == 407 || (response.code >= 300 && response.code <= 399)',
+      });
+    });
+
+    test('a refused response becomes a 502 with only a JSON content type and a fixed body', () => {
+      const r = response()!;
+      expect(MCP_UPSTREAM_ERROR_STATUS).toBe(502);
+      expect(r.set).toEqual({ ':status': `metadata.holaUpstreamRefused ? 502 : null` });
+      expect(r.replace).toBe('metadata.holaUpstreamRefused ? {"content-type": "application/json"} : null');
+      expect(r.body).toBe(`metadata.holaUpstreamRefused ? {"error": "${MCP_UPSTREAM_ERROR_CODE}"} : null`);
+    });
+
+    test('every other response is left as it is: each step reads the verdict and is null otherwise', () => {
+      const r = response()!;
+      for (const expr of [r.replace, r.set[':status'], r.body]) {
+        expect(expr).toStartWith('metadata.holaUpstreamRefused ? ');
+        expect(expr).toEndWith(' : null');
+      }
+      // A `set` on an ordinary header would REMOVE it when the expression is null; only the status pseudo-header is set.
+      expect(Object.keys(r.set)).toEqual([':status']);
+      // Nothing reads the body, so a streamed response is never buffered.
+      expect(JSON.stringify(r)).not.toContain('response.body');
+    });
+
+    test('the header strip stays: the transformation is in addition to it', () => {
+      expect(route().policies.responseHeaderModifier).toEqual({ remove: ['www-authenticate', 'location'] });
+    });
+
+    test('the bootstrap document is unchanged: it serves only its own 503', () => {
+      expect(renderBootstrapConfig()).not.toContain('transformations');
+    });
+  });
+
   test('targets are addressed by IP and port from the consented snapshot, never by a name', () => {
     const targets = mcpRoute(doc(renderGatewayConfig(input()))).backends![0]!.mcp.targets as {
       name: string;
@@ -589,6 +652,7 @@ describe('grammar refusals', () => {
       'requestHeaderModifier',
       'responseHeaderModifier',
       'timeout',
+      'transformations',
     ]);
   });
 });

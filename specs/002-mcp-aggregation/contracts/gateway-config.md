@@ -470,3 +470,35 @@ authority, what any direct HTTP client sends it (GW-HOST-3: the field validates 
 only an IPv4 literal, so the value is derived from already-validated fields, never from manifest data.
 Covered by `render.test.ts` (goldens regenerated) and `mcp-gateway.it.ts` (the upstream records the Host
 it receives for a request sent with a foreign Host).
+
+## Amendment (2026-12-22, #744): an upstream's auth response or redirect is replaced
+
+Supersedes amendment 4 of slice 03 and amendment 2 of the joint acceptance. The `/mcp` route carries a
+response transformation (`transformations.response`, agentgateway v1.8.1 `http/transformation_cel.rs`):
+
+```yaml
+    transformations:
+      response:
+        metadata:
+          holaUpstreamRefused: 'response.code == 401 || response.code == 403 || response.code == 407 || (response.code >= 300 && response.code <= 399)'
+        replace: 'metadata.holaUpstreamRefused ? {"content-type": "application/json"} : null'
+        set:
+          ':status': 'metadata.holaUpstreamRefused ? 502 : null'
+        body: 'metadata.holaUpstreamRefused ? {"error": "mcp-upstream-error"} : null'
+```
+
+- **Scope.** The gateway registers a route transformation only after `extAuthz`, the route
+  `authorization` rule and `localRateLimit` have passed (`proxy/httpproxy.rs`, request-policy order), so
+  the adapter's 401 challenge, the 403 for a profile without grants, a 429 and the 503 on adapter failure
+  never reach it. Inside the MCP handler the gateway's own refusals are 400 or a JSON-RPC error with 200.
+  What remains with those statuses is an upstream's answer (`mcp::Error::UpstreamError`, relayed verbatim).
+- **Order.** `metadata` is evaluated first, on the upstream's status; `replace`, `set` and `body` read that
+  verdict, because `set` changes the status before `body` runs. For any other response each step is a
+  no-op: a non-map `replace` leaves headers untouched, a null `:status` is ignored, a null `body` keeps the
+  body, and nothing reads `response.body`, so streams are not buffered. A `set` on an ordinary header is
+  never used: a null there removes the header.
+- **Why not Traefik.** Traefik's `errors` middleware forces one status per matched code and drops the
+  matched response's headers, so it cannot tell the adapter's 401 (which must keep its challenge for
+  OAuth discovery) from an upstream's.
+- The header strip (`responseHeaderModifier`) stays. Proven by `mcp-gateway.it.ts` (UPSTREAM-401,
+  NO-REDIRECT) and by the joint row J7 in `mcp-gateway-auth.it.ts`, now a plain `test`.

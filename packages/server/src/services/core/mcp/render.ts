@@ -74,6 +74,49 @@ export const MCP_ROUTE_STRIP_HEADERS: readonly string[] = ['authorization', ...M
  */
 export const MCP_RESPONSE_STRIP_HEADERS: readonly string[] = ['www-authenticate', 'location'];
 
+/**
+ * Upstream statuses that never reach the client as they are (#744): an authentication challenge or
+ * refusal (401, 403, 407) and any redirect (3xx). The route's response transformation replaces such a
+ * response — status, headers and body — with one neutral gateway error, so a client never takes an
+ * upstream's challenge for a verdict on its own Hola credential and never sees where a redirect pointed.
+ *
+ * Only an upstream's answer is affected: the gateway registers the route transformation after `extAuthz`,
+ * the route `authorization` rule and the rate limit, so the adapter's own 401 challenge, a 403 for a
+ * profile without grants, a 429 and a 503 on adapter failure are returned before it exists and reach the
+ * client unchanged (agentgateway v1.8.1 `proxy/httpproxy.rs`, request-policy order). Inside the MCP
+ * handler the gateway's own refusals are 400 or 200 (a JSON-RPC error), never one of these statuses.
+ */
+export const MCP_NEUTRALIZED_UPSTREAM_STATUSES: readonly number[] = [401, 403, 407];
+/** Every redirect, inclusive. */
+export const MCP_NEUTRALIZED_UPSTREAM_REDIRECTS = { min: 300, max: 399 } as const;
+/** What the client gets instead: a gateway error with a fixed JSON body. */
+export const MCP_UPSTREAM_ERROR_STATUS = 502;
+export const MCP_UPSTREAM_ERROR_CODE = 'mcp-upstream-error';
+
+/**
+ * The route's response transformation (agentgateway `transformations.response`). `metadata` is evaluated
+ * first, on the upstream's own status, and every later step reads that verdict: `set` rewrites the status
+ * before `body` runs, so `body` cannot test `response.code` itself. For any other response each step is a
+ * no-op: a `replace` that does not evaluate to a map leaves the headers untouched, a `:status` of `null` is
+ * ignored, and a `body` of `null` keeps the body (streams included; nothing here reads `response.body`, so
+ * nothing is buffered). A `set` on an ordinary header is NOT used: a `null` there removes the header.
+ */
+function upstreamErrorTransformation(): string[] {
+  const statuses = MCP_NEUTRALIZED_UPSTREAM_STATUSES.map((s) => `response.code == ${s}`).join(' || ');
+  const { min, max } = MCP_NEUTRALIZED_UPSTREAM_REDIRECTS;
+  const refused = 'metadata.holaUpstreamRefused';
+  return [
+    '    transformations:',
+    '      response:',
+    '        metadata:',
+    `          holaUpstreamRefused: '${statuses} || (response.code >= ${min} && response.code <= ${max})'`,
+    `        replace: '${refused} ? {"content-type": "application/json"} : null'`,
+    '        set:',
+    `          ':status': '${refused} ? ${MCP_UPSTREAM_ERROR_STATUS} : null'`,
+    `        body: '${refused} ? {"error": "${MCP_UPSTREAM_ERROR_CODE}"} : null'`,
+  ];
+}
+
 /** MCP methods the route lets through (DENY-METHODS): tools and the protocol's own plumbing. Everything else is refused. */
 export const MCP_ALLOWED_METHODS: readonly string[] = [
   'initialize',
@@ -406,6 +449,7 @@ export function renderGatewayConfig(input: McpRenderInput): string {
     `    timeout: { responseIdleTimeout: ${idle}s }`,
     '    responseHeaderModifier:',
     `      remove: ${yamlList(MCP_RESPONSE_STRIP_HEADERS)}`,
+    ...upstreamErrorTransformation(),
     '    requestHeaderModifier:',
     `      remove: ${yamlList(MCP_ROUTE_STRIP_HEADERS)}`,
     '  backends:',

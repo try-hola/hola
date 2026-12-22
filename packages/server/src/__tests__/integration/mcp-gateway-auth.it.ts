@@ -601,6 +601,9 @@ describe.skipIf(!dockerOk || !isRoot)('MCP gateway + auth adapter + Authentik, e
     // Anything but https is not served: the throwaway certificate answers on the TLS port.
     const noToken = await rpc({}, 'tools/list');
     expect(noToken.status).toBe(401);
+    // #744: the adapter's own challenge is a gateway-made denial and still reaches the client; only an
+    // upstream's 401 is replaced.
+    expect(noToken.headers['www-authenticate']).toBeDefined();
   });
 
   test('profiles, grants and tokens through the real access service', async () => {
@@ -769,9 +772,10 @@ describe.skipIf(!dockerOk || !isRoot)('MCP gateway + auth adapter + Authentik, e
     expect(await waitFor(async () => served(await rpc({ bearer: both.token }, 'tools/call', { name: `${T2}_search`, arguments: {} }), 'two'), 15_000, 200)).toBe(true);
     expect((await readFile(secretFile, 'utf8')).trim()).toBe(S2);
     // A rotation the upstream does NOT accept is a denial at the upstream, never a fallback to the old file.
+    // The client sees the gateway's neutral 502, not the upstream's 401 (#744).
     world.secrets[T2] = S2_NEXT;
     await applyNow();
-    const mismatch = await waitFor(async () => (await rpc({ bearer: both.token }, 'tools/call', { name: `${T2}_search`, arguments: {} })).status === 401, 15_000, 200);
+    const mismatch = await waitFor(async () => (await rpc({ bearer: both.token }, 'tools/call', { name: `${T2}_search`, arguments: {} })).status === 502, 15_000, 200);
     expect(mismatch).toBe(true);
     world.secrets[T2] = S2;
     await applyNow();
@@ -836,20 +840,37 @@ describe.skipIf(!dockerOk || !isRoot)('MCP gateway + auth adapter + Authentik, e
     expect(served(await rpc({ bearer: both.token }, 'tools/call', { name: `${T1}_search`, arguments: {} }), 'one')).toBe(true);
   }, 60_000);
 
-  // KNOWN BLOCKER (slice 03 follow-up 1, contracts/gateway-config.md amendment 4): the pinned gateway relays an upstream's HTTP
-  // status and body on a failed call. Hola can strip the headers (J7 above) but has no gateway feature to replace the response.
-  // `test.failing` runs the strong assertion on every run and turns red the day it holds, so the day it is fixed this must be
-  // changed to a plain `test`.
-  test.failing('J7 (T307) BLOCKER: an upstream 401 status and body never reach the client', async () => {
+  // Formerly a `test.failing` BLOCKER (slice 03 follow-up 1, contracts/gateway-config.md amendment 4): the pinned gateway relays
+  // an upstream's HTTP status and body on a failed call. #744: the route's response transformation replaces any upstream 401,
+  // 403, 407 or 3xx with a neutral 502 and a fixed body, after the adapter has run, so its own challenge is untouched.
+  test('J7 (T307): an upstream 401 or redirect status and body never reach the client; the client gets a neutral gateway error', async () => {
     await resetStats();
     await control(1, '/__control/mode', { mode: 'challenge' });
     try {
       const r = await rpc({ bearer: both.token }, 'tools/call', { name: `${T1}_search`, arguments: {} });
       expect(r.status).not.toBe(401);
+      expect(r.status).toBe(502);
       expect(r.text).not.toContain('upstream-challenge');
+      expect(JSON.parse(r.text)).toEqual({ error: 'mcp-upstream-error' });
+      expect(r.headers['www-authenticate']).toBeUndefined();
     } finally {
       await control(1, '/__control/mode', { mode: 'ok' });
     }
+    const two = await ipOf(UP2, APP2);
+    await control(1, '/__control/mode', { mode: 'redirect', location: `http://${two}:8080/mcp?followed=1` });
+    try {
+      const r = await rpc({ bearer: both.token }, 'tools/call', { name: `${T1}_search`, arguments: {} });
+      expect(r.status).toBe(502);
+      expect(r.headers.location).toBeUndefined();
+      expect(JSON.parse(r.text)).toEqual({ error: 'mcp-upstream-error' });
+    } finally {
+      await control(1, '/__control/mode', { mode: 'ok' });
+    }
+    // The adapter's own denial is not an upstream response: still a 401 with its challenge.
+    const denied = await rpc({ bearer: `hola_mcp_aaaaaaaaaaaa_${tokenSecret(dev.token)}` }, 'tools/list');
+    expect(denied.status).toBe(401);
+    expect(denied.headers['www-authenticate']).toBeDefined();
+    expect(served(await rpc({ bearer: both.token }, 'tools/call', { name: `${T1}_search`, arguments: {} }), 'one')).toBe(true);
   }, 60_000);
 
   test('J8 (T308): hostile tool descriptions and results pass as data, and no MCP request changes any Hola state', async () => {
