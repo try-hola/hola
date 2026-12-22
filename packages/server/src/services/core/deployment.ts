@@ -833,11 +833,37 @@ interface ReleaseProfileSwitch {
 }
 
 /**
- * Set on a promote's deploy job while the promote that created it is still
- * changing the record (#672); cleared by the final payload. A job that starts
- * with it set was left by a server that stopped part-way through the promote.
+ * Set on a promote's deploy job (#672) or a rollback's job (#792) while the
+ * operation that created it is still moving the active-release pointer and
+ * changing the record; cleared by the final payload. A job that starts with it
+ * set was left by a server that stopped part-way through, and is settled by
+ * `settleIncompletePointerMove` instead of run. A promote made with
+ * `autoStart: false` creates no job, so it writes the same payload as a
+ * pointer-move intent record instead (`pointerMoveIntentPath`).
  */
-const PROMOTE_INCOMPLETE = 'promoteIncomplete';
+const POINTER_MOVE_INCOMPLETE = 'pointerMoveIncomplete';
+
+/**
+ * The grant-history length a restart found when it first read an incomplete
+ * pointer-move job (#792), pinned into the job's payload before anything else
+ * can change the record. Every entry before it was written while the dead
+ * operation held the grant lock, so it is the operation's own; anything after
+ * it was an operator's change made while the job waited in the queue, and a
+ * settle must not take it for the operation's.
+ */
+const POINTER_MOVE_HISTORY_MARK = 'pointerMoveHistoryMark';
+
+/** What a crash-interrupted pointer move was: an upgrade (promote) or a rollback. */
+type PointerMoveKind = 'upgrade' | 'rollback';
+
+/** The release an incomplete pointer move was moving to, and which kind of move it was. */
+function pointerMoveOf(payload: Record<string, unknown>): { kind: PointerMoveKind; releaseId: string } | undefined {
+  if (payload.action === 'deploy' && typeof payload.releaseId === 'string')
+    return { kind: 'upgrade', releaseId: payload.releaseId };
+  if (payload.action === 'rollback' && typeof payload.targetReleaseId === 'string')
+    return { kind: 'rollback', releaseId: payload.targetReleaseId };
+  return undefined;
+}
 
 /** A promote's deploy-job payload: the release it brings up, what a failure before `up` restores, and the profile switch. */
 function promoteJobPayload(
@@ -846,6 +872,29 @@ function promoteJobPayload(
   profileSwitch: ReleaseProfileSwitch | undefined,
 ): Record<string, unknown> {
   return { releaseId, action: 'deploy', ...(revert ?? {}), ...(profileSwitch ?? {}) };
+}
+
+/**
+ * The revert a promote or rollback records before it changes anything: its
+ * grant-history mark is where the history stands now, because nothing of its
+ * own has been written yet. A settle of an incomplete move recomputes it.
+ */
+function initialRevert(base: {
+  revertToReleaseId: string;
+  revertPreviousReleaseId: string | null;
+  held: GrantState;
+  historyStart: number;
+}): PromoteRevert {
+  return {
+    revertToReleaseId: base.revertToReleaseId,
+    revertPreviousReleaseId: base.revertPreviousReleaseId,
+    revertGrants: { held: base.held, historyStart: base.historyStart, historyMark: base.historyStart },
+  };
+}
+
+/** A job payload marked as not yet final (`POINTER_MOVE_INCOMPLETE`). */
+function incompletePayload(payload: Record<string, unknown>): Record<string, unknown> {
+  return { ...payload, [POINTER_MOVE_INCOMPLETE]: true };
 }
 
 /** The {@link ReleaseProfileSwitch} a job payload carries, or undefined. */
@@ -3110,14 +3159,26 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         // `autoStart: false`. Now the job is the durable record of the
         // promote. It cannot be dispatched while this lock is held; one that
         // a restart finds still marked incomplete is settled by
-        // `settleIncompletePromote` instead of deploying.
+        // `settleIncompletePointerMove` instead of deploying.
+        const profileSwitchBase = fromReleaseId
+          ? { fromReleaseId, previousProfiles: [...(before.selectedProfiles ?? [])] }
+          : undefined;
         const pending = await this.createPromoteJob(
           deploymentId,
           releaseId,
           request.options?.autoStart,
           revertBase,
-          fromReleaseId ? { fromReleaseId, previousProfiles: [...(before.selectedProfiles ?? [])] } : undefined,
+          profileSwitchBase,
         );
+        // A promote made with `autoStart: false` has no job to be its durable
+        // record (#792), so it writes the same incomplete payload as an intent
+        // record, settled at startup by `settlePointerMoveIntents` if the
+        // server stops before it is cleared below.
+        const intent =
+          !pending && revertBase
+            ? incompletePayload(promoteJobPayload(releaseId, initialRevert(revertBase), profileSwitchBase))
+            : undefined;
+        if (intent) await this.writePointerMoveIntent(deploymentId, intent);
         try {
           // Atomically switch the active release to the new one, and fit the
           // selected profiles to what it declares (#711).
@@ -3139,15 +3200,18 @@ abstract class InMemoryDeploymentService implements DeploymentService {
           await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
 
           if (pending?.incomplete) {
-            await this.completePromoteJob(
+            await this.completePointerMoveJob(
               pending.id,
               promoteJobPayload(releaseId, revert, fromReleaseId ? { fromReleaseId, previousProfiles } : undefined),
             );
           }
+          if (intent) await this.clearPointerMoveIntent(deploymentId);
           return pending?.id;
         } catch (err) {
           // Nothing will complete it: the job must not run a promote that failed here.
           if (pending) await this.jobService.cancelJob(pending.id).catch(() => undefined);
+          // Nor may a restart settle it: the same holds for the intent record.
+          if (intent) await this.clearPointerMoveIntent(deploymentId).catch(() => undefined);
           throw err;
         }
       });
@@ -3531,8 +3595,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * Create a promote's deploy job before the promote changes anything (#672),
    * unless autoStart was disabled. When there is a release to go back to, the
    * job is created INCOMPLETE: it names what it would restore, with the grant
-   * history as it stands now, and `promoteIncomplete` until
-   * {@link completePromoteJob} replaces the payload with the final one. With
+   * history as it stands now, and `pointerMoveIncomplete` until
+   * {@link completePointerMoveJob} replaces the payload with the final one. With
    * nothing to go back to, the payload is final from the start.
    */
   private async createPromoteJob(
@@ -3545,36 +3609,45 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     profileSwitch: ReleaseProfileSwitch | undefined,
   ): Promise<{ id: string; incomplete: boolean } | undefined> {
     if (autoStart === false) return undefined;
-    const revert: PromoteRevert | undefined = revertBase && {
-      revertToReleaseId: revertBase.revertToReleaseId,
-      revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
-      revertGrants: {
-        held: revertBase.held,
-        historyStart: revertBase.historyStart,
-        historyMark: revertBase.historyStart,
-      },
-    };
+    const revert = revertBase && initialRevert(revertBase);
+    const payload = promoteJobPayload(releaseId, revert, profileSwitch);
     const job = await this.jobService.createJob({
       type: 'start',
       deploymentId,
-      payload: {
-        ...promoteJobPayload(releaseId, revert, profileSwitch),
-        ...(revert ? { [PROMOTE_INCOMPLETE]: true } : {}),
-      },
+      payload: revert ? incompletePayload(payload) : payload,
     });
     this.logger.info('Deployment job created', { deploymentId, releaseId, jobId: job.id });
     return { id: job.id, incomplete: Boolean(revert) };
   }
 
-  /** Give a promote's deploy job its final payload, which also clears `promoteIncomplete` (#672). */
-  private async completePromoteJob(jobId: string, payload: Record<string, unknown>): Promise<void> {
+  /**
+   * Give a promote's or rollback's job its final payload, which also clears
+   * `pointerMoveIncomplete` (#672, #792).
+   */
+  private async completePointerMoveJob(jobId: string, payload: Record<string, unknown>): Promise<void> {
     // The job is dispatched only once the caller's lock is released, so it is
     // still queued here; anything else means it can no longer be completed.
     if ((await this.jobService.replacePendingPayload?.(jobId, payload)) === false) {
+      const what = payload.action === 'rollback' ? 'rollback' : 'promote';
       throw new ServiceError(
-        `The deploy job ${jobId} started before its promote was recorded; the promote was not completed.`,
+        `The job ${jobId} started before its ${what} was recorded; the ${what} was not completed.`,
       );
     }
+  }
+
+  /**
+   * Durable record of a pointer move that has no job (#792): a promote made
+   * with `autoStart: false`. Written before the pointer moves, cleared once the
+   * promote is recorded; one a restart finds is settled by
+   * `settlePointerMoveIntents`. The in-memory service keeps nothing across a
+   * restart, so it has nothing to write.
+   */
+  protected async writePointerMoveIntent(deploymentId: string, payload: Record<string, unknown>): Promise<void> {
+    void deploymentId;
+    void payload;
+  }
+  protected async clearPointerMoveIntent(deploymentId: string): Promise<void> {
+    void deploymentId;
   }
 
   /** Create a start job for a (re)deployment unless autoStart was disabled. */
@@ -4083,42 +4156,44 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   }
 
   /**
-   * Drop the MCP consents the rolled-back-to release does not match (D02-4). Runs under the
-   * grant lock inside rollback's lifecycle lock, after the pointer moved, and only records
+   * Drop the MCP consents the rolled-back-to release does not match (D02-4). The caller holds
+   * the grant lock inside rollback's lifecycle lock; runs after the pointer moved, and only records
    * (no Docker): the attachments follow from the job's post-`up` reconcile and the read-time
    * intersection. A rollback only removes; re-enabling is a fresh consent. An unreadable
    * target declares nothing to compare against, so the records are left for the read-time
    * intersection (which opens nothing for it) rather than guessed at.
+   *
+   * What it drops is recorded in the grant history after the rollback job's `historyStart`,
+   * and the consents from before it are in the job's `revertGrants.held`, so a rollback a
+   * restart interrupts gets them back (`settleIncompletePointerMove`, #792).
    */
   private async pruneMcpConsentsAfterRollback(deploymentId: string, targetReleaseId: string): Promise<void> {
-    await this.grantLocks.runExclusive(deploymentId, async () => {
-      const deployment = this.requireDeployment(deploymentId);
-      if (!deployment.mcpConsents?.length) return;
-      const target = await this.readActiveDeclaration(deployment).catch(() => undefined);
-      if (!target) return;
-      const live = new Map(consentableMcpEndpoints(target).map((c) => [c.endpoint.id, c.snapshot]));
-      const kept = deployment.mcpConsents.filter((c) => {
-        const now = live.get(c.endpointId);
-        return now !== undefined && sameMcpSnapshot(now, c.snapshot);
-      });
-      if (kept.length === deployment.mcpConsents.length) return;
-      const at = new Date().toISOString();
-      const dropped = deployment.mcpConsents.filter((c) => !kept.includes(c));
-      deployment.grantHistory = [
-        ...(deployment.grantHistory ?? []),
-        ...dropped.map((c): GrantHistoryEntry => ({
-          at,
-          action: 'dropped',
-          grant: mcpGrantId(c.endpointId),
-          kinds: [c.snapshot.authMode],
-          releaseId: targetReleaseId,
-        })),
-      ];
-      if (kept.length) deployment.mcpConsents = kept;
-      else delete deployment.mcpConsents;
-      this.deployments.set(deploymentId, deployment);
-      await this.persistDeployment(deployment);
+    const deployment = this.requireDeployment(deploymentId);
+    if (!deployment.mcpConsents?.length) return;
+    const target = await this.readActiveDeclaration(deployment).catch(() => undefined);
+    if (!target) return;
+    const live = new Map(consentableMcpEndpoints(target).map((c) => [c.endpoint.id, c.snapshot]));
+    const kept = deployment.mcpConsents.filter((c) => {
+      const now = live.get(c.endpointId);
+      return now !== undefined && sameMcpSnapshot(now, c.snapshot);
     });
+    if (kept.length === deployment.mcpConsents.length) return;
+    const at = new Date().toISOString();
+    const dropped = deployment.mcpConsents.filter((c) => !kept.includes(c));
+    deployment.grantHistory = [
+      ...(deployment.grantHistory ?? []),
+      ...dropped.map((c): GrantHistoryEntry => ({
+        at,
+        action: 'dropped',
+        grant: mcpGrantId(c.endpointId),
+        kinds: [c.snapshot.authMode],
+        releaseId: targetReleaseId,
+      })),
+    ];
+    if (kept.length) deployment.mcpConsents = kept;
+    else delete deployment.mcpConsents;
+    this.deployments.set(deploymentId, deployment);
+    await this.persistDeployment(deployment);
   }
 
   async rollback(deploymentId: string, request: RollbackRequest): Promise<RollbackResponse> {
@@ -4213,26 +4288,15 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     // independent line: if this ordering is ever reverted, that turns the silent
     // wrong-release materialization into a failed job rather than a lie.
     // Pointer move, display sync and job creation under one hold of the
-    // deployment's lifecycle lock (spec 014 FR-019, #538), as in `promote`.
-    const job = await this.jobService.runExclusive(deploymentId, async () => {
-      const fromReleaseId = this.requireDeployment(deploymentId).currentReleaseId;
-      await this.promoteRelease(deploymentId, targetReleaseId);
-      // The selection follows the release rolled back TO (#711), as on promote.
-      const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, targetReleaseId);
-      // MCP consent never survives a rollback it does not match (D02-4): a consent whose
-      // endpoint the target does not declare with an equal snapshot is dropped; none is added.
-      await this.pruneMcpConsentsAfterRollback(deploymentId, targetReleaseId);
-
-      // The record now reports the release rolled back TO (#585), synced at the
-      // same point `promote` syncs it — see `syncReleaseDisplayFields` for why
-      // that is request time, not job success.
-      const targetFacts = await this.readReleaseFacts(deploymentId, targetReleaseId);
-      await this.syncReleaseDisplayFields(deploymentId, { version: targetFacts?.version, icon: targetFacts?.icon });
-
-      const created = await this.jobService.createJob({
-        type: 'start',
-        deploymentId,
-        payload: {
+    // deployment's lifecycle lock (spec 014 FR-019, #538), as in `promote` —
+    // and under the grant lock, because the MCP consents it prunes are part of
+    // what an interrupted rollback must be able to put back (#792).
+    const job = await this.jobService.runExclusive(deploymentId, () =>
+      this.grantLocks.runExclusive(deploymentId, async () => {
+        const before = this.requireDeployment(deploymentId);
+        const fromReleaseId = before.currentReleaseId;
+        const moves = Boolean(fromReleaseId && fromReleaseId !== targetReleaseId);
+        const rollbackPayload = (profileSwitch: ReleaseProfileSwitch | undefined): Record<string, unknown> => ({
           action: 'rollback',
           targetReleaseId,
           reason: request.reason,
@@ -4240,17 +4304,64 @@ abstract class InMemoryDeploymentService implements DeploymentService {
           // snapshot taken when this target was last active, so the old image isn't
           // booted against a forward-migrated schema. Handled in runLifecycleJob.
           restoreData: request.restoreData === true,
-          ...(fromReleaseId && fromReleaseId !== targetReleaseId ? { fromReleaseId, previousProfiles } : {}),
-        },
-      });
+          ...(profileSwitch ?? {}),
+        });
 
-      deployment.status = 'installing';
-      deployment.lifecycleState = 'releasing';
-      deployment.lastUpdated = new Date().toISOString();
-      this.deployments.set(deploymentId, deployment);
-      await this.persistDeployment(deployment);
-      return created;
-    });
+        // The job is created FIRST, before anything below changes the record
+        // (#792), exactly as a promote's (#672): it is the durable record of
+        // the rollback, and carries what an interrupted one must put back —
+        // the release being left, the rollback pointer, the profile selection
+        // and the grants (with the MCP consents the prune below may drop). It
+        // cannot be dispatched while this lock is held; one a restart finds
+        // still marked incomplete is settled by `settleIncompletePointerMove`
+        // instead of run.
+        const created = await this.jobService.createJob({
+          type: 'start',
+          deploymentId,
+          payload:
+            moves && fromReleaseId
+              ? incompletePayload({
+                  ...rollbackPayload({ fromReleaseId, previousProfiles: [...(before.selectedProfiles ?? [])] }),
+                  ...initialRevert({
+                    revertToReleaseId: fromReleaseId,
+                    revertPreviousReleaseId: before.previousReleaseId ?? null,
+                    held: captureGrantState(before),
+                    historyStart: before.grantHistory?.length ?? 0,
+                  }),
+                })
+              : rollbackPayload(undefined),
+        });
+        try {
+          await this.promoteRelease(deploymentId, targetReleaseId);
+          // The selection follows the release rolled back TO (#711), as on promote.
+          const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, targetReleaseId);
+          // MCP consent never survives a rollback it does not match (D02-4): a consent whose
+          // endpoint the target does not declare with an equal snapshot is dropped; none is added.
+          await this.pruneMcpConsentsAfterRollback(deploymentId, targetReleaseId);
+
+          // The record now reports the release rolled back TO (#585), synced at the
+          // same point `promote` syncs it — see `syncReleaseDisplayFields` for why
+          // that is request time, not job success.
+          const targetFacts = await this.readReleaseFacts(deploymentId, targetReleaseId);
+          await this.syncReleaseDisplayFields(deploymentId, { version: targetFacts?.version, icon: targetFacts?.icon });
+
+          if (moves && fromReleaseId) {
+            await this.completePointerMoveJob(created.id, rollbackPayload({ fromReleaseId, previousProfiles }));
+          }
+        } catch (err) {
+          // Nothing will complete it: the job must not run a rollback that failed here.
+          await this.jobService.cancelJob(created.id).catch(() => undefined);
+          throw err;
+        }
+
+        deployment.status = 'installing';
+        deployment.lifecycleState = 'releasing';
+        deployment.lastUpdated = new Date().toISOString();
+        this.deployments.set(deploymentId, deployment);
+        await this.persistDeployment(deployment);
+        return created;
+      }),
+    );
 
     return {
       jobId: job.id,
@@ -7817,47 +7928,20 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     deployment: EnhancedDeploymentDetail,
     payload: Record<string, unknown>,
     logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    kind: PointerMoveKind = 'upgrade',
   ): Promise<void> {
     // Only a PROMOTE's job knows what it replaced: `promote` records it in the
     // payload, under the lock, before moving the pointer. A first install's
     // deploy job has nothing to go back to. Reading `previousReleaseId` here
     // instead (as this did) would "revert" to whatever an earlier promote left
     // there, and leave the failed release as the rollback pointer (#647).
-    const previous = typeof payload.revertToReleaseId === 'string' ? payload.revertToReleaseId : undefined;
-    const failed = deployment.currentReleaseId;
-    if (!previous || !failed || previous === failed || !this.releases.has(previous)) return;
-    if (!this.deployments.has(deployment.id)) return; // removed (forced delete) meanwhile
-    const priorPrevious =
-      typeof payload.revertPreviousReleaseId === 'string' ? payload.revertPreviousReleaseId : undefined;
-    const failedVersion = deployment.version;
+    const previous = this.pointerMoveRevertTarget(deployment, payload);
+    if (!previous) return;
     // The failed job acts on the release it was created for (#538); everything
     // below acts on the one restored: its routes, its SSO wiring, its Compose file.
     await this.actingOn(deployment.id, previous, async () => {
       try {
-        await this.promoteRelease(deployment.id, previous);
-        // `promoteRelease` just recorded the failed release as the rollback
-        // pointer. Put back the one from before the promote (#647), and mark the
-        // release that never ran `failed` so the default rollback target never
-        // "rolls back" into the upgrade that just failed.
-        const failedRelease = this.releases.get(failed);
-        if (failedRelease) {
-          failedRelease.status = 'failed';
-          failedRelease.failedAt = new Date().toISOString();
-          this.releases.set(failed, failedRelease);
-          await this.persistRelease(failedRelease);
-        }
-        deployment.previousReleaseId = priorPrevious && this.releases.has(priorPrevious) ? priorPrevious : undefined;
-        deployment.rollbackAvailable = this.countReleases(deployment.id) > 1;
-        // The grants go back with the pointer, BEFORE the restored release is
-        // re-rendered below: its deploy-time gate must judge it by its own grants.
-        const grantOutcome = this.revertPromoteGrants(deployment, payload.revertGrants, failed, failedVersion);
-        // And the profile selection the promote re-resolved (#711).
-        restoreSwitchedProfiles(deployment, payload, previous);
-        this.deployments.set(deployment.id, deployment);
-        await this.persistDeployment(deployment);
-        if (grantOutcome) await logBoth(grantOutcome.level, grantOutcome.message);
-        const facts = await this.readReleaseFacts(deployment.id, previous);
-        await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
+        const facts = await this.restorePointerMoveRecord(deployment, payload, previous, kind, logBoth);
         // The failed job already rendered the NEW release into the runtime
         // project; a later stop/uninstall works from that file, so render the
         // restored release back before anything else touches the project.
@@ -7881,7 +7965,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await this.persistDeployment(deployment);
         await logBoth(
           'warn',
-          `The upgrade did not start any container; release ${previous}${facts?.version ? ` (${facts.version})` : ''} is active again${running ? ' and still running' : ''}.`,
+          `The ${kind} did not start any container; release ${previous}${facts?.version ? ` (${facts.version})` : ''} is active again${running ? ' and still running' : ''}.`,
         );
       } catch (err) {
         await logBoth(
@@ -7890,6 +7974,76 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         );
       }
     });
+  }
+
+  /**
+   * The release a pointer move recorded as the one it left (`revertToReleaseId`),
+   * if going back to it still makes sense: it exists, it is not the active one,
+   * and the deployment was not removed meanwhile.
+   */
+  private pointerMoveRevertTarget(
+    deployment: EnhancedDeploymentDetail,
+    payload: Record<string, unknown>,
+  ): string | undefined {
+    const previous = typeof payload.revertToReleaseId === 'string' ? payload.revertToReleaseId : undefined;
+    const moved = deployment.currentReleaseId;
+    if (!previous || !moved || previous === moved || !this.releases.has(previous)) return undefined;
+    if (!this.deployments.has(deployment.id)) return undefined; // removed (forced delete) meanwhile
+    return previous;
+  }
+
+  /**
+   * Put the record back as it was before a promote or rollback that never
+   * reached `up` (#562, #647, #792): the pointer, the rollback pointer, the
+   * grants (MCP consents a rollback pruned included), the profile selection
+   * and the display fields. A promoted release that never ran is marked
+   * `failed`, so the default rollback target never "rolls back" into it; a
+   * rollback's target is an older release that ran before, and is left as it
+   * is. Touches no container. Returns the restored release's facts.
+   */
+  private async restorePointerMoveRecord(
+    deployment: EnhancedDeploymentDetail,
+    payload: Record<string, unknown>,
+    previous: string,
+    kind: PointerMoveKind,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<ReleaseFacts | undefined> {
+    const moved = deployment.currentReleaseId as string;
+    const priorPrevious =
+      typeof payload.revertPreviousReleaseId === 'string' ? payload.revertPreviousReleaseId : undefined;
+    // Read from the release, not the record: a move interrupted before its
+    // display sync still shows the version it was leaving.
+    const movedVersion = (await this.readReleaseFacts(deployment.id, moved))?.version ?? deployment.version;
+    await this.promoteRelease(deployment.id, previous);
+    // `promoteRelease` just recorded the release left as the rollback pointer.
+    // Put back the one from before the move (#647).
+    if (kind === 'upgrade') {
+      const failedRelease = this.releases.get(moved);
+      if (failedRelease) {
+        failedRelease.status = 'failed';
+        failedRelease.failedAt = new Date().toISOString();
+        this.releases.set(moved, failedRelease);
+        await this.persistRelease(failedRelease);
+      }
+    }
+    deployment.previousReleaseId = priorPrevious && this.releases.has(priorPrevious) ? priorPrevious : undefined;
+    deployment.rollbackAvailable = this.countReleases(deployment.id) > 1;
+    // The grants go back with the pointer, BEFORE the restored release is
+    // re-rendered: its deploy-time gate must judge it by its own grants.
+    const mcpBefore = JSON.stringify([deployment.mcpEnabled ?? false, deployment.mcpConsents ?? []]);
+    const grantOutcome = this.revertPromoteGrants(deployment, payload.revertGrants, moved, movedVersion, kind);
+    // And the profile selection the move re-resolved (#711).
+    restoreSwitchedProfiles(deployment, payload, previous);
+    this.deployments.set(deployment.id, deployment);
+    await this.persistDeployment(deployment);
+    // A consent given back (or taken away) is served from now, not from the next periodic pass:
+    // a startup pass may already have read the record as the interrupted operation left it.
+    if (JSON.stringify([deployment.mcpEnabled ?? false, deployment.mcpConsents ?? []]) !== mcpBefore)
+      this.scheduleMcpReconcile(deployment.id);
+    if (grantOutcome) await logBoth(grantOutcome.level, grantOutcome.message);
+    const facts = await this.readReleaseFacts(deployment.id, previous);
+    await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
+    return facts;
   }
 
   /**
@@ -7926,55 +8080,182 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
-   * A promote's deploy job that starts still marked incomplete (#672): the
-   * server stopped while the promote was changing the record, so the job was
-   * never handed its final payload. It does not deploy, and it fails.
-   *
-   * - The pointer never moved: nothing else did either (every other change
-   *   comes after the move), so nothing is undone.
-   * - The pointer names some third release: left to the target guard.
-   * - The pointer names the job's release: the promote is undone like one
-   *   whose deploy job failed before `up` (`revertUnstartedPromote`): the
-   *   pointer, rollback pointer, profiles and grants go back, and the status
-   *   follows what Docker reports. The grant history mark was never recorded;
-   *   the promote held the grant lock until the server stopped, so every
-   *   entry after the job's `historyStart` is the promote's own.
+   * A promote's deploy job (#672) or a rollback's job (#792) that starts still
+   * marked incomplete: the server stopped while the operation was changing
+   * the record, so the job was never handed its final payload. It does not
+   * run, and it fails with what {@link settleIncompletePointerMove} reports.
    */
-  private async settleIncompletePromote(
+  private async settleIncompletePointerMoveJob(
     deployment: EnhancedDeploymentDetail,
     payload: Record<string, unknown>,
     logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<void> {
-    const releaseId = String(payload.releaseId);
+    const message = await this.settleIncompletePointerMove(deployment, payload, logBoth, { job: true });
+    if (message === undefined) return; // The pointer moved somewhere else entirely: the target guard refuses it.
+    await logBoth('error', message);
+    throw new Error(message);
+  }
+
+  /**
+   * Settle a pointer move a restart interrupted (#672, #792), from the
+   * incomplete payload its job (or, for a promote made with `autoStart:
+   * false`, its intent record) carries. Returns what to report, or undefined
+   * when the pointer names a third release and there is nothing to settle.
+   *
+   * - The pointer never moved: nothing else did either (every other change
+   *   comes after the move), so nothing is undone.
+   * - The pointer names the move's release: the move is undone. The pointer,
+   *   rollback pointer, profiles and grants go back (the MCP consents a
+   *   rollback pruned included); with a job, the runtime project is rendered
+   *   back and the status follows what Docker reports, as for a promote whose
+   *   deploy job failed before `up` (`revertUnstartedPromote`). Without one,
+   *   no container was ever meant to change, so only the record is restored.
+   *   The grant history mark was never recorded; the operation held the grant
+   *   lock until the server stopped, so every entry after the payload's
+   *   `historyStart` is its own.
+   */
+  private async settleIncompletePointerMove(
+    deployment: EnhancedDeploymentDetail,
+    payload: Record<string, unknown>,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    via: { job: boolean },
+  ): Promise<string | undefined> {
+    const move = pointerMoveOf(payload);
+    if (!move) return undefined;
+    const { kind, releaseId } = move;
     const previous = typeof payload.revertToReleaseId === 'string' ? payload.revertToReleaseId : undefined;
-    let message: string;
+    const what = `The ${kind} to release ${releaseId}`;
+    const again = `Run the ${kind} again.`;
     if (deployment.currentReleaseId === releaseId && previous) {
       const grants = payload.revertGrants;
       const completed: Record<string, unknown> = { ...payload };
       if (grants && typeof grants === 'object' && !Array.isArray(grants)) {
         const start = (grants as { historyStart?: unknown }).historyStart;
         const length = deployment.grantHistory?.length ?? 0;
+        const pinned = payload[POINTER_MOVE_HISTORY_MARK];
         completed.revertGrants = {
           ...grants,
-          historyMark: typeof start === 'number' && start > length ? start : length,
+          historyMark:
+            typeof pinned === 'number' && typeof start === 'number' && pinned >= start
+              ? pinned
+              : typeof start === 'number' && start > length
+                ? start
+                : length,
         };
       }
-      await this.revertUnstartedPromote(deployment, completed, logBoth);
-      message =
-        this.deployments.get(deployment.id)?.currentReleaseId === previous
-          ? `The upgrade to release ${releaseId} was interrupted by a server restart before its deploy job was ready; ` +
-            `release ${previous} is active again and nothing was deployed. Run the upgrade again.`
-          : `The upgrade to release ${releaseId} was interrupted by a server restart before its deploy job was ready, ` +
-            `and release ${previous} could not be made active again; see the deployment log.`;
-    } else if (deployment.currentReleaseId === previous) {
-      message =
-        `The upgrade to release ${releaseId} was interrupted by a server restart before it switched releases; ` +
-        `nothing changed. Run the upgrade again.`;
-    } else {
-      return; // The pointer moved somewhere else entirely: the target guard refuses it.
+      if (via.job) {
+        await this.revertUnstartedPromote(deployment, completed, logBoth, kind);
+      } else {
+        const target = this.pointerMoveRevertTarget(deployment, completed);
+        if (target) {
+          await this.actingOn(deployment.id, target, () =>
+            this.restorePointerMoveRecord(deployment, completed, target, kind, logBoth),
+          ).catch(async (err) => {
+            await logBoth(
+              'error',
+              `Could not restore the previous release as active: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+        }
+      }
+      const ready = via.job
+        ? `before its ${kind === 'upgrade' ? 'deploy job' : 'job'} was ready`
+        : 'before it was recorded';
+      return this.deployments.get(deployment.id)?.currentReleaseId === previous
+        ? `${what} was interrupted by a server restart ${ready}; release ${previous} is active again and nothing was deployed. ${again}`
+        : `${what} was interrupted by a server restart ${ready}, and release ${previous} could not be made active again; see the deployment log.`;
     }
-    await logBoth('error', message);
-    throw new Error(message);
+    if (deployment.currentReleaseId === previous) {
+      return `${what} was interrupted by a server restart before it switched releases; nothing changed. ${again}`;
+    }
+    return undefined;
+  }
+
+  /**
+   * Settle the pointer-move intent records a restart left (#792): a promote
+   * made with `autoStart: false` that stopped before it was recorded. Runs
+   * once at startup, before anything can move a pointer; each record is
+   * removed once settled. Best effort per deployment.
+   */
+  private async settlePointerMoveIntents(): Promise<void> {
+    for (const deployment of this.deployments.values()) {
+      const path = this.pointerMoveIntentPath(deployment.id);
+      try {
+        if (!(await this.storageService.fileExists(path))) continue;
+        const raw: unknown = JSON.parse(await this.storageService.readFileAsString(path));
+        const logBoth = async (level: 'info' | 'warn' | 'error' | 'debug', message: string) => {
+          await this.loggingService.logDeployment(deployment.id, level, message).catch(() => undefined);
+        };
+        const payload = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const message = await this.settleIncompletePointerMove(deployment, payload, logBoth, { job: false });
+        if (message !== undefined) {
+          await logBoth('error', message);
+          this.logger.warn('Settled an interrupted pointer move at startup', { deploymentId: deployment.id, message });
+        }
+        await this.storageService.deleteFile(path);
+      } catch (err) {
+        this.logger.warn('Could not settle an interrupted pointer move', {
+          deploymentId: deployment.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  /**
+   * Pin the grant-history mark of every pointer-move job the previous process
+   * left incomplete (#792), at startup, before any grant change can land: the
+   * job settles only when the queue reaches it, and an operator's revoke and
+   * re-consent made meanwhile would otherwise be read as the dead operation's
+   * own, and undone with it. A job already pinned (by an earlier restart) keeps
+   * its mark. Best effort per job: an unpinned job falls back to the history
+   * length when it settles.
+   */
+  private async pinIncompletePointerMoveMarks(): Promise<void> {
+    const read = this.jobService.pendingPayload?.bind(this.jobService);
+    const replace = this.jobService.replacePendingPayload?.bind(this.jobService);
+    if (!read || !replace) return;
+    let queued: Awaited<ReturnType<JobService['listJobs']>>;
+    try {
+      queued = await this.jobService.listJobs({ status: 'queued' });
+    } catch (err) {
+      this.logger.warn('Could not read the queued jobs to settle', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+    for (const job of queued) {
+      const deployment = job.deploymentId ? this.deployments.get(job.deploymentId) : undefined;
+      if (!deployment) continue;
+      try {
+        const payload = await read(job.id);
+        if (!payload || payload[POINTER_MOVE_INCOMPLETE] !== true || payload[POINTER_MOVE_HISTORY_MARK] !== undefined)
+          continue;
+        await replace(job.id, { ...payload, [POINTER_MOVE_HISTORY_MARK]: deployment.grantHistory?.length ?? 0 });
+      } catch (err) {
+        this.logger.warn('Could not pin an interrupted pointer move', {
+          deploymentId: deployment.id,
+          jobId: job.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  private pointerMoveIntentPath(deploymentId: string): string {
+    return `deployments/${deploymentId}/pointer-move-intent.json`;
+  }
+
+  protected override async writePointerMoveIntent(
+    deploymentId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.storageService.writeFile(this.pointerMoveIntentPath(deploymentId), JSON.stringify(payload, null, 2));
+  }
+
+  protected override async clearPointerMoveIntent(deploymentId: string): Promise<void> {
+    const path = this.pointerMoveIntentPath(deploymentId);
+    if (await this.storageService.fileExists(path)) await this.storageService.deleteFile(path);
   }
 
   /**
@@ -7995,8 +8276,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     raw: unknown,
     failedReleaseId: string,
     failedVersion: string | undefined,
+    kind: PointerMoveKind = 'upgrade',
   ): { level: 'warn' | 'error'; message: string } | undefined {
-    const upgrade = failedVersion ? `the upgrade to ${failedVersion}` : `the upgrade (release ${failedReleaseId})`;
+    const upgrade = failedVersion ? `the ${kind} to ${failedVersion}` : `the ${kind} (release ${failedReleaseId})`;
     const leftAsIs = `The grants were left as ${upgrade} recorded them; review them with \`hola grants list ${deployment.id}\`.`;
     if (raw === undefined) {
       this.logger.warn('Reverted promote carries no grant snapshot; grants not restored', {
@@ -8031,7 +8313,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     Object.assign(deployment, restored);
 
     const kept = withheld.length
-      ? ` Not restored, because they were revoked after the upgrade was recorded: ${withheld.join(', ')}.`
+      ? ` Not restored, because they were revoked after the ${kind} was recorded: ${withheld.join(', ')}.`
       : '';
     const note = `${upgrade[0].toUpperCase()}${upgrade.slice(1)} never started; its grant changes no longer apply and the grants held before it are restored.${kept}`;
     deployment.grantHistory = [
@@ -11220,9 +11502,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // naming a release that is not running — so it fails loudly instead.
     const targetReleaseId =
       (ctx.payload.targetReleaseId as string | undefined) ?? (ctx.payload.releaseId as string | undefined);
-    // A promote that did not finish recording itself never deploys (#672).
-    if (action === 'deploy' && ctx.payload[PROMOTE_INCOMPLETE] === true) {
-      await this.settleIncompletePromote(deployment, ctx.payload, logBoth);
+    // A promote (#672) or rollback (#792) that did not finish recording itself never runs.
+    if (ctx.payload[POINTER_MOVE_INCOMPLETE] === true) {
+      await this.settleIncompletePointerMoveJob(deployment, ctx.payload, logBoth);
     }
     if (targetReleaseId && deployment.currentReleaseId && deployment.currentReleaseId !== targetReleaseId) {
       const refusal =
@@ -11730,6 +12012,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // Spec 014 US4: settle deployments a restart interrupted mid-operation,
     // re-arm a backup prepare left open, and schedule the one post-boot
     // health pass. Housekeeping: none of it may stop the server loading.
+    // A promote made with `autoStart: false` has no job to settle it (#792).
+    await this.settlePointerMoveIntents();
+    await this.pinIncompletePointerMoveMarks();
     await this.reconcileInterruptedDeployments().catch((err) => {
       this.logger.warn('Startup reconciliation failed', { error: err instanceof Error ? err.message : String(err) });
     });

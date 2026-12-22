@@ -530,10 +530,14 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   guessed — so is one whose promote/rollback job the restart interrupted, and
   the containers' `sh.hola.release` label decides which release the pointer
   names (#655). Pointer moves (promote/rollback) run inside the same `runExclusive`
-  hold as capture and job creation (#538). A promote creates its deploy job BEFORE
-  the pointer moves, marked `promoteIncomplete` until `completePromoteJob` gives it
-  its final payload; a job that starts still marked was left by a crash and undoes
-  the promote (`settleIncompletePromote`, #672). A lifecycle job reads its release
+  hold as capture and job creation (#538). A promote or rollback creates its job
+  BEFORE the pointer moves, marked `pointerMoveIncomplete` until
+  `completePointerMoveJob` gives it its final payload; a job that starts still
+  marked was left by a crash and undoes the move — pointer, rollback pointer,
+  profiles, grants and the MCP consents a rollback prunes
+  (`settleIncompletePointerMove`, #672/#792). A promote with `autoStart: false`
+  has no job, so it writes the same payload to `pointer-move-intent.json`,
+  settled at startup (`settlePointerMoveIntents`). A lifecycle job reads its release
   through `actingReleaseId` (an `AsyncLocalStorage` scope set once at dispatch),
   never `deployment.currentReleaseId`; code inside a job that re-renders ANOTHER
   release wraps it in `actingOn` (#538). The backup broker never nests
