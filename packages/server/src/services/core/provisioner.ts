@@ -427,6 +427,22 @@ export function isIdempotentAuthentikCall(method: string, path: string): boolean
 }
 
 /**
+ * Authentik's answer to a `?managed=<value>` filter naming a value no object carries
+ * (a django-filter choice filter): 400 with a body keyed by the `managed` field.
+ */
+function isUnknownManagedChoice(error: unknown): boolean {
+  if (!(error instanceof ProvisioningError)) return false;
+  const details = error.details as { status?: number; body?: string } | undefined;
+  if (details?.status !== 400 || typeof details.body !== 'string') return false;
+  try {
+    const parsed: unknown = JSON.parse(details.body);
+    return typeof parsed === 'object' && parsed !== null && 'managed' in parsed;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Failures a later attempt of the same call may not see (a timeout, a refused
  * connection, a 429/502/503/504). A set rather than a ProvisioningError subclass:
  * this module and the error module import each other, so a class extending the
@@ -2144,8 +2160,9 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * app's own requested scopes (preferring `profile`/`email`) rather than a fixed
    * `profile` the app may not request.
    *
-   * Idempotent via a stable `managed` key (queried on the polymorphic endpoint the
-   * scoped token can read; written via the typed scope endpoint). Best-effort: a
+   * Idempotent via a stable `managed` key, found by {@link findRoleClaimMapping} on
+   * the polymorphic endpoint the scoped token can read (written via the typed scope
+   * endpoint). Best-effort: a
    * failure logs and returns undefined rather than aborting the deploy — the app
    * then needs a manual admin promotion, surfaced in logs.
    */
@@ -2161,6 +2178,44 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       if (requestedScopes.includes(preferred)) return preferred;
     }
     return requestedScopes.find((s) => s !== 'openid') ?? requestedScopes[0] ?? 'profile';
+  }
+
+  /**
+   * Find the role-claim mapping Hola manages for an app, on every supported Authentik.
+   *
+   * `?managed=` on the polymorphic endpoint is a choice filter over the values that
+   * already exist: Authentik 2025.10 answers 400 (`{"managed": ["Select a valid
+   * choice. …"]}`) while no mapping carries the value, i.e. exactly on first
+   * install (hola#730). That 400 therefore means "none carries it"; any other
+   * failure propagates. Results are matched client-side, never `results[0]`, so a
+   * version that ignores a filter cannot hand back an unrelated mapping. A mapping
+   * with the same (unique) name but no `managed` key is adopted — creating one
+   * beside it would fail on the name.
+   */
+  private async findRoleClaimMapping(managed: string, name: string): Promise<{ pk: string } | undefined> {
+    type Mapping = { pk: string; name?: string; managed?: string | null };
+    try {
+      const byManaged = await this.api<{ results?: Mapping[] }>(
+        'GET',
+        `/api/v3/propertymappings/all/?managed=${encodeURIComponent(managed)}`,
+      );
+      const hit = byManaged.results?.find((m) => m.managed === managed);
+      if (hit) return hit;
+    } catch (error) {
+      if (!isUnknownManagedChoice(error)) throw error;
+    }
+    const byName = await this.api<{ results?: Mapping[] }>(
+      'GET',
+      `/api/v3/propertymappings/all/?name=${encodeURIComponent(name)}`,
+    );
+    const named = byName.results?.find((m) => m.name === name);
+    if (!named) return undefined;
+    if (named.managed && named.managed !== managed) {
+      throw new ProvisioningError(
+        `A property mapping named "${name}" already exists and is managed by "${named.managed}", not by Hola`,
+      );
+    }
+    return named;
   }
 
   private async ensureRoleClaimMapping(
@@ -2188,11 +2243,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       managed,
     };
     try {
-      const found = await this.api<{ results: Array<{ pk: string }> }>(
-        'GET',
-        `/api/v3/propertymappings/all/?managed=${encodeURIComponent(managed)}`,
-      );
-      const existing = found.results?.[0];
+      const existing = await this.findRoleClaimMapping(managed, body.name);
       if (existing) {
         await this.api('PATCH', `/api/v3/propertymappings/provider/scope/${existing.pk}/`, body);
         return existing.pk;

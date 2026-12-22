@@ -61,12 +61,14 @@ function installFetch(handler?: (call: RecordedCall) => Response | undefined) {
       // A `?managed=` lookup (role-claim idempotency probe) filters by that id;
       // nothing pre-exists in the happy path, so it returns empty -> create.
       if (url.searchParams.has('managed')) return json({ results: [] });
-      return json({ results: [
-        { pk: 'scope-openid', managed: 'goauthentik.io/providers/oauth2/scope-openid', scope_name: 'openid' },
-        { pk: 'scope-profile', managed: 'goauthentik.io/providers/oauth2/scope-profile', scope_name: 'profile' },
-        { pk: 'scope-email', managed: 'goauthentik.io/providers/oauth2/scope-email', scope_name: 'email' },
-        { pk: 'mapping-unrelated', managed: 'goauthentik.io/providers/ldap/something', scope_name: undefined },
-      ] });
+      return json({
+        results: [
+          { pk: 'scope-openid', managed: 'goauthentik.io/providers/oauth2/scope-openid', scope_name: 'openid' },
+          { pk: 'scope-profile', managed: 'goauthentik.io/providers/oauth2/scope-profile', scope_name: 'profile' },
+          { pk: 'scope-email', managed: 'goauthentik.io/providers/oauth2/scope-email', scope_name: 'email' },
+          { pk: 'mapping-unrelated', managed: 'goauthentik.io/providers/ldap/something', scope_name: undefined },
+        ],
+      });
     }
     // Create an OAuth2 scope mapping (admin-by-group role claim).
     if (method === 'POST' && url.pathname === '/api/v3/propertymappings/provider/scope/') {
@@ -145,7 +147,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     const result = await svc.provision(OIDC_INPUT);
 
     // The provider POST carried Hola-generated credentials and a strict redirect URI.
-    const providerCall = calls.find(c => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
+    const providerCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
     expect(providerCall).toBeDefined();
     expect(providerCall.authorization).toBe('Bearer test-token');
     const pbody = providerCall.body as Record<string, unknown>;
@@ -167,10 +169,10 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     // the OIDC client releases openid/profile/email claims (issue #144). The
     // provisioner must NOT hit the typed endpoint the scoped token is denied.
     expect(pbody.property_mappings).toEqual(['scope-openid', 'scope-profile', 'scope-email']);
-    expect(calls.some(c => c.path.startsWith('/api/v3/propertymappings/provider/scope/'))).toBe(false);
+    expect(calls.some((c) => c.path.startsWith('/api/v3/propertymappings/provider/scope/'))).toBe(false);
 
     // An application was linked to the provider pk.
-    const appCall = calls.find(c => c.method === 'POST' && c.path === '/api/v3/core/applications/')!;
+    const appCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/core/applications/')!;
     expect(appCall).toBeDefined();
     expect((appCall.body as Record<string, unknown>).provider).toBe(42);
 
@@ -200,14 +202,14 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
       oidc: {
         redirectPath: '/auth/login',
         scopes: ['openid', 'profile', 'email'],
-        extraRedirectUris: [
-          'https://${HOLA_APP_HOST}/user-settings',
-          'app.immich:///oauth-callback',
-        ],
+        extraRedirectUris: ['https://${HOLA_APP_HOST}/user-settings', 'app.immich:///oauth-callback'],
       },
     });
 
-    const pbody = calls.find(c => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<string, unknown>;
+    const pbody = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<
+      string,
+      unknown
+    >;
     expect(pbody.redirect_uris).toEqual([
       { matching_mode: 'strict', url: 'https://immich.example.com/auth/login' },
       { matching_mode: 'strict', url: 'https://immich.example.com/user-settings' },
@@ -233,17 +235,20 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 
     // A scope mapping was created riding on `profile` (a scope the client already
     // requests), with a group-membership expression and a stable managed id.
-    const mapCall = calls.find(c => c.method === 'POST' && c.path === '/api/v3/propertymappings/provider/scope/')!;
+    const mapCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/propertymappings/provider/scope/')!;
     expect(mapCall).toBeDefined();
     const mb = mapCall.body as Record<string, string>;
     expect(mb.scope_name).toBe('profile');
     expect(mb.managed).toMatch(/^goauthentik\.io\/hola\/.*-roleclaim$/);
     expect(mb.expression).toBe(
-      'return {"immich_role": "admin" if ak_is_group_member(request.user, name="hola-admins") else "user"}'
+      'return {"immich_role": "admin" if ak_is_group_member(request.user, name="hola-admins") else "user"}',
     );
 
     // Its pk was attached to the provider alongside the standard scope mappings.
-    const pbody = calls.find(c => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<string, unknown>;
+    const pbody = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<
+      string,
+      unknown
+    >;
     expect(pbody.property_mappings).toEqual(['scope-openid', 'scope-profile', 'scope-email', 'roleclaim-pk']);
   });
 
@@ -264,7 +269,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     });
 
     // The claim must ride on a REQUESTED scope ('email'), else Authentik drops it.
-    const mapCall = calls.find(c => c.method === 'POST' && c.path === '/api/v3/propertymappings/provider/scope/')!;
+    const mapCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/propertymappings/provider/scope/')!;
     expect((mapCall.body as Record<string, string>).scope_name).toBe('email');
   });
 
@@ -278,11 +283,14 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     });
     const svc = new RealAuthentikProvisionerService(CONFIG);
 
-    await svc.provision({ ...OIDC_INPUT, existingRef: { mode: 'native-oidc', providerPk: 42, applicationSlug: 'gitea-dep-abcd' } });
+    await svc.provision({
+      ...OIDC_INPUT,
+      existingRef: { mode: 'native-oidc', providerPk: 42, applicationSlug: 'gitea-dep-abcd' },
+    });
 
     // The reuse PATCH (re)attaches the standard scope mappings even though the
     // provider had none — previously these were never healed on reuse.
-    const patch = calls.find(c => c.method === 'PATCH' && c.path === '/api/v3/providers/oauth2/42/')!;
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/v3/providers/oauth2/42/')!;
     expect(patch).toBeDefined();
     const pm = (patch.body as { property_mappings: string[] }).property_mappings;
     expect(pm).toContain('scope-openid');
@@ -297,32 +305,42 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     // The polymorphic endpoint doesn't always surface scope_name; the `managed`
     // identifier is the stable fallback (issue #144).
     installFetch((call) => {
-      if (call.method === 'GET' && call.path === '/api/v3/propertymappings/all/') return json({ results: [
-        { pk: 'pk-openid', managed: 'goauthentik.io/providers/oauth2/scope-openid' },
-        { pk: 'pk-profile', managed: 'goauthentik.io/providers/oauth2/scope-profile' },
-        { pk: 'pk-email', managed: 'goauthentik.io/providers/oauth2/scope-email' },
-      ] });
+      if (call.method === 'GET' && call.path === '/api/v3/propertymappings/all/')
+        return json({
+          results: [
+            { pk: 'pk-openid', managed: 'goauthentik.io/providers/oauth2/scope-openid' },
+            { pk: 'pk-profile', managed: 'goauthentik.io/providers/oauth2/scope-profile' },
+            { pk: 'pk-email', managed: 'goauthentik.io/providers/oauth2/scope-email' },
+          ],
+        });
       return undefined;
     });
     const svc = new RealAuthentikProvisionerService(CONFIG);
 
     await svc.provision(OIDC_INPUT);
 
-    const pbody = calls.find(c => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<string, unknown>;
+    const pbody = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<
+      string,
+      unknown
+    >;
     expect(pbody.property_mappings).toEqual(['pk-openid', 'pk-profile', 'pk-email']);
   });
 
   test('native-oidc still provisions (with no scope mappings) if listing them fails', async () => {
     // Best-effort: a 403/500 on the list must not abort the whole provision.
     installFetch((call) => {
-      if (call.method === 'GET' && call.path === '/api/v3/propertymappings/all/') return new Response('denied', { status: 403 });
+      if (call.method === 'GET' && call.path === '/api/v3/propertymappings/all/')
+        return new Response('denied', { status: 403 });
       return undefined;
     });
     const svc = new RealAuthentikProvisionerService(CONFIG);
 
     const result = await svc.provision(OIDC_INPUT);
 
-    const pbody = calls.find(c => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<string, unknown>;
+    const pbody = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<
+      string,
+      unknown
+    >;
     expect(pbody.property_mappings).toEqual([]);
     expect(result.ref.providerPk).toBe(42);
   });
@@ -368,7 +386,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
   });
 
   test('rolls back the provider if application creation fails', async () => {
-    installFetch(call => {
+    installFetch((call) => {
       if (call.method === 'POST' && call.path === '/api/v3/core/applications/') {
         return new Response('boom', { status: 400 });
       }
@@ -378,7 +396,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 
     await expect(svc.provision(OIDC_INPUT)).rejects.toThrow();
     // The orphaned provider was deleted.
-    expect(calls.some(c => c.method === 'DELETE' && c.path === '/api/v3/providers/oauth2/42/')).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/v3/providers/oauth2/42/')).toBe(true);
   });
 
   test('deprovision deletes the application then the provider', async () => {
@@ -390,17 +408,17 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
       ref: { mode: 'native-oidc', providerPk: 42, applicationSlug: 'gitea-dep-abcd' },
     });
 
-    const deletes = calls.filter(c => c.method === 'DELETE').map(c => c.path);
+    const deletes = calls.filter((c) => c.method === 'DELETE').map((c) => c.path);
     expect(deletes).toContain('/api/v3/core/applications/gitea-dep-abcd/');
     expect(deletes).toContain('/api/v3/providers/oauth2/42/');
   });
 
   test('deprovision tolerates an already-deleted resource (404)', async () => {
-    installFetch(call => (call.method === 'DELETE' ? new Response('gone', { status: 404 }) : undefined));
+    installFetch((call) => (call.method === 'DELETE' ? new Response('gone', { status: 404 }) : undefined));
     const svc = new RealAuthentikProvisionerService(CONFIG);
 
     await expect(
-      svc.deprovision({ deploymentId: 'x', ref: { mode: 'native-oidc', providerPk: 99, applicationSlug: 'gone' } })
+      svc.deprovision({ deploymentId: 'x', ref: { mode: 'native-oidc', providerPk: 99, applicationSlug: 'gone' } }),
     ).resolves.toBeUndefined();
   });
 
@@ -410,7 +428,13 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     mode: 'native-ldap' as const,
     host: 'nextcloud.example.com',
     ldap: {
-      env: { host: 'LDAP_HOST', port: 'LDAP_PORT', bindDn: 'LDAP_BIND_DN', bindPassword: 'LDAP_BIND_PW', baseDn: 'LDAP_BASE_DN' },
+      env: {
+        host: 'LDAP_HOST',
+        port: 'LDAP_PORT',
+        bindDn: 'LDAP_BIND_DN',
+        bindPassword: 'LDAP_BIND_PW',
+        baseDn: 'LDAP_BASE_DN',
+      },
     },
   };
 
@@ -421,10 +445,12 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     const result = await svc.provision(LDAP_INPUT);
 
     // A service-account user was created and given a password.
-    const userCall = calls.find(c => c.method === 'POST' && c.path === '/api/v3/core/users/')!;
+    const userCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/core/users/')!;
     expect(userCall).toBeDefined();
     expect((userCall.body as Record<string, unknown>).type).toBe('service_account');
-    expect(calls.some(c => c.method === 'POST' && /\/api\/v3\/core\/users\/88\/set_password\/$/.test(c.path))).toBe(true);
+    expect(calls.some((c) => c.method === 'POST' && /\/api\/v3\/core\/users\/88\/set_password\/$/.test(c.path))).toBe(
+      true,
+    );
 
     // Env mapped onto the app's expected names, with a DN derived from the username.
     expect(result.env.LDAP_HOST).toBe('authentik-ldap');
@@ -442,15 +468,15 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     await svc.provision({ ...LDAP_INPUT, existingRef: { mode: 'native-ldap', bindAccountPk: 88 } });
 
     // No new user created; password re-set on the existing account.
-    expect(calls.some(c => c.method === 'POST' && c.path === '/api/v3/core/users/')).toBe(false);
-    expect(calls.some(c => /\/api\/v3\/core\/users\/88\/set_password\/$/.test(c.path))).toBe(true);
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v3/core/users/')).toBe(false);
+    expect(calls.some((c) => /\/api\/v3\/core\/users\/88\/set_password\/$/.test(c.path))).toBe(true);
   });
 
   test('native-ldap deprovision deletes the bind account', async () => {
     installFetch();
     const svc = new RealAuthentikProvisionerService(CONFIG);
     await svc.deprovision({ deploymentId: 'x', ref: { mode: 'native-ldap', bindAccountPk: 88 } });
-    expect(calls.some(c => c.method === 'DELETE' && c.path === '/api/v3/core/users/88/')).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/v3/core/users/88/')).toBe(true);
   });
 
   test('forward-auth provision creates a proxy provider, app, and binds the outpost', async () => {
@@ -465,13 +491,13 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     });
 
     // Proxy provider created in forward_single mode for the app's host.
-    const provCall = calls.find(c => c.method === 'POST' && c.path === '/api/v3/providers/proxy/')!;
+    const provCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/proxy/')!;
     expect(provCall).toBeDefined();
     expect((provCall.body as Record<string, unknown>).mode).toBe('forward_single');
     expect((provCall.body as Record<string, unknown>).external_host).toBe('https://grafana.example.com');
 
     // Provider bound to the embedded outpost (PATCH includes its pk).
-    const patch = calls.find(c => c.method === 'PATCH' && c.path.startsWith('/api/v3/outposts/instances/'))!;
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path.startsWith('/api/v3/outposts/instances/'))!;
     expect(patch).toBeDefined();
     expect((patch.body as { providers: number[] }).providers).toContain(55);
 
@@ -554,7 +580,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
       calls = [];
       installFetch();
       await svc.provision({ deploymentId, appName: 'webtop', mode: 'forward-auth', host: 'webtop.example.com' });
-      const post = calls.find(c => c.method === 'POST' && c.path === '/api/v3/providers/proxy/')!;
+      const post = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/proxy/')!;
       return (post.body as Record<string, unknown>).name as string;
     };
 
@@ -602,12 +628,12 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     });
 
     // Reuse PATCHed the existing provider with mode + refreshed host (no recreate).
-    const patch = calls.find(c => c.method === 'PATCH' && c.path === '/api/v3/providers/proxy/55/')!;
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/v3/providers/proxy/55/')!;
     expect(patch).toBeDefined();
     expect((patch.body as Record<string, unknown>).mode).toBe('forward_single');
     expect((patch.body as Record<string, unknown>).external_host).toBe('https://grafana.example.com');
     // No new provider was created on the reuse path.
-    expect(calls.some(c => c.method === 'POST' && c.path === '/api/v3/providers/proxy/')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v3/providers/proxy/')).toBe(false);
     expect(result.ref).toMatchObject({ mode: 'forward-auth', providerPk: 55 });
   });
 
@@ -636,15 +662,15 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     });
 
     // The reuse path PATCHed the outpost, pinning the browser host to the public URL.
-    const outpostPatch = calls.find(c => c.method === 'PATCH' && c.path.startsWith('/api/v3/outposts/instances/'))!;
+    const outpostPatch = calls.find((c) => c.method === 'PATCH' && c.path.startsWith('/api/v3/outposts/instances/'))!;
     expect(outpostPatch).toBeDefined();
-    const cfg = (outpostPatch.body as { config?: Record<string, unknown>; providers?: number[] });
+    const cfg = outpostPatch.body as { config?: Record<string, unknown>; providers?: number[] };
     expect(cfg.config?.authentik_host).toBe('https://auth.example.com');
     expect(cfg.config?.authentik_host_browser).toBe('https://auth.example.com');
     // Provider stays bound (deduped, not duplicated).
     expect(cfg.providers).toContain(55);
     // Still a reuse — no new provider created.
-    expect(calls.some(c => c.method === 'POST' && c.path === '/api/v3/providers/proxy/')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v3/providers/proxy/')).toBe(false);
   });
 
   test('forward-auth reuse with NO declared groups skips the policy-bindings lookup (scoped token can 403 it)', async () => {
@@ -671,7 +697,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     });
 
     // The bindings lookup must never be attempted (it would 403 and fail the deploy).
-    expect(calls.some(c => c.path.startsWith('/api/v3/policies/bindings/'))).toBe(false);
+    expect(calls.some((c) => c.path.startsWith('/api/v3/policies/bindings/'))).toBe(false);
     expect(result.ref).toMatchObject({ mode: 'forward-auth', providerPk: 55 });
   });
 
@@ -707,8 +733,17 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 
     // Each declared group was created and bound to the application pk (7), so only
     // their members pass the outpost — not every authenticated user.
-    expect(calls.some(c => c.method === 'POST' && c.path === '/api/v3/core/groups/' && (c.body as { name: string }).name === 'finance')).toBe(true);
-    expect(calls.some(c => c.method === 'POST' && c.path === '/api/v3/core/groups/' && (c.body as { name: string }).name === 'ops')).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.method === 'POST' && c.path === '/api/v3/core/groups/' && (c.body as { name: string }).name === 'finance',
+      ),
+    ).toBe(true);
+    expect(
+      calls.some(
+        (c) => c.method === 'POST' && c.path === '/api/v3/core/groups/' && (c.body as { name: string }).name === 'ops',
+      ),
+    ).toBe(true);
     expect(bindings).toEqual([
       { target: 7, group: 'grp-finance' },
       { target: 7, group: 'grp-ops' },
@@ -726,47 +761,58 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
       host: 'grafana.example.com',
     });
 
-    expect(calls.some(c => c.path.startsWith('/api/v3/policies/bindings/'))).toBe(false);
+    expect(calls.some((c) => c.path.startsWith('/api/v3/policies/bindings/'))).toBe(false);
   });
 
   test('forward-auth provision fails closed when the group restriction cannot be applied', async () => {
     installFetch((call) => {
       // Group lookup succeeds, but binding the policy fails — must not ship open.
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'grp-finance' }] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/policies/bindings/?target=')) return json({ results: [] });
-      if (call.method === 'POST' && call.path === '/api/v3/policies/bindings/') return new Response('boom', { status: 500 });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'grp-finance' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/policies/bindings/?target='))
+        return json({ results: [] });
+      if (call.method === 'POST' && call.path === '/api/v3/policies/bindings/')
+        return new Response('boom', { status: 500 });
       return undefined;
     });
     const svc = new RealAuthentikProvisionerService(CONFIG);
 
-    await expect(svc.provision({
-      deploymentId: 'dep-abcdef0123456789',
-      appName: 'grafana',
-      mode: 'forward-auth',
-      host: 'grafana.example.com',
-      forwardAuth: { allowedGroups: ['finance'] },
-    })).rejects.toThrow();
+    await expect(
+      svc.provision({
+        deploymentId: 'dep-abcdef0123456789',
+        appName: 'grafana',
+        mode: 'forward-auth',
+        host: 'grafana.example.com',
+        forwardAuth: { allowedGroups: ['finance'] },
+      }),
+    ).rejects.toThrow();
 
     // The half-provisioned app + provider were torn down rather than left open.
-    expect(calls.some(c => c.method === 'DELETE' && c.path === '/api/v3/providers/proxy/55/')).toBe(true);
-    expect(calls.some(c => c.method === 'DELETE' && c.path.startsWith('/api/v3/core/applications/'))).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/v3/providers/proxy/55/')).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path.startsWith('/api/v3/core/applications/'))).toBe(true);
   });
 
   test('a 403 on the policy bindings (token lacks the permissions) fails with an actionable error and rolls back', async () => {
     installFetch((call) => {
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'grp-finance' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'grp-finance' }] });
       if (call.path.startsWith('/api/v3/policies/bindings/')) return json({ detail: 'permission denied' }, 403);
       return undefined;
     });
     const svc = new RealAuthentikProvisionerService(CONFIG);
 
-    const error = await svc.provision({
-      deploymentId: 'dep-abcdef0123456789',
-      appName: 'grafana',
-      mode: 'forward-auth',
-      host: 'grafana.example.com',
-      forwardAuth: { allowedGroups: ['finance'] },
-    }).then(() => undefined, (e: Error) => e);
+    const error = await svc
+      .provision({
+        deploymentId: 'dep-abcdef0123456789',
+        appName: 'grafana',
+        mode: 'forward-auth',
+        host: 'grafana.example.com',
+        forwardAuth: { allowedGroups: ['finance'] },
+      })
+      .then(
+        () => undefined,
+        (e: Error) => e,
+      );
 
     // The recorded job error says WHY: status, endpoint, account and the missing permissions.
     expect(error).toBeDefined();
@@ -778,43 +824,57 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
       expect(error!.message).toContain(`authentik_policies.${perm}`);
     }
     // Still fails closed.
-    expect(calls.some(c => c.method === 'DELETE' && c.path === '/api/v3/providers/proxy/55/')).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/v3/providers/proxy/55/')).toBe(true);
   });
 
   test('a non-403 binding failure keeps the HTTP status and endpoint in the job error', async () => {
     installFetch((call) => {
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'grp-finance' }] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/policies/bindings/?target=')) return json({ results: [] });
-      if (call.method === 'POST' && call.path === '/api/v3/policies/bindings/') return new Response('boom', { status: 500 });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'grp-finance' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/policies/bindings/?target='))
+        return json({ results: [] });
+      if (call.method === 'POST' && call.path === '/api/v3/policies/bindings/')
+        return new Response('boom', { status: 500 });
       return undefined;
     });
     const svc = new RealAuthentikProvisionerService(CONFIG);
-    await expect(svc.provision({
-      deploymentId: 'dep-abcdef0123456789',
-      appName: 'grafana',
-      mode: 'forward-auth',
-      host: 'grafana.example.com',
-      forwardAuth: { allowedGroups: ['finance'] },
-    })).rejects.toThrow('POST /api/v3/policies/bindings/ failed: 500');
+    await expect(
+      svc.provision({
+        deploymentId: 'dep-abcdef0123456789',
+        appName: 'grafana',
+        mode: 'forward-auth',
+        host: 'grafana.example.com',
+        forwardAuth: { allowedGroups: ['finance'] },
+      }),
+    ).rejects.toThrow('POST /api/v3/policies/bindings/ failed: 500');
   });
 
   test('a 403 unbinding a group no longer declared is also actionable', async () => {
     installFetch((call) => {
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'grp-new' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'grp-new' }] });
       if (call.method === 'GET' && call.path.startsWith('/api/v3/policies/bindings/?target=')) {
-        return json({ results: [{ pk: 'bind-old', group: 'grp-old' }, { pk: 'bind-new', group: 'grp-new' }] });
+        return json({
+          results: [
+            { pk: 'bind-old', group: 'grp-old' },
+            { pk: 'bind-new', group: 'grp-new' },
+          ],
+        });
       }
-      if (call.method === 'DELETE' && call.path === '/api/v3/policies/bindings/bind-old/') return json({ detail: 'denied' }, 403);
+      if (call.method === 'DELETE' && call.path === '/api/v3/policies/bindings/bind-old/')
+        return json({ detail: 'denied' }, 403);
       return undefined;
     });
     const svc = new RealAuthentikProvisionerService(CONFIG);
-    await expect(svc.provision({
-      deploymentId: 'dep-abcdef0123456789',
-      appName: 'grafana',
-      mode: 'forward-auth',
-      host: 'grafana.example.com',
-      forwardAuth: { allowedGroups: ['new'] },
-    })).rejects.toThrow('authentik_policies.delete_policybinding');
+    await expect(
+      svc.provision({
+        deploymentId: 'dep-abcdef0123456789',
+        appName: 'grafana',
+        mode: 'forward-auth',
+        host: 'grafana.example.com',
+        forwardAuth: { allowedGroups: ['new'] },
+      }),
+    ).rejects.toThrow('authentik_policies.delete_policybinding');
   });
 
   test('forward-auth deprovision detaches the outpost then deletes app + provider', async () => {
@@ -827,8 +887,8 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     });
 
     // Outpost PATCHed to drop the provider, then both resources deleted.
-    expect(calls.some(c => c.method === 'PATCH' && c.path === '/api/v3/outposts/instances/1/')).toBe(true);
-    const deletes = calls.filter(c => c.method === 'DELETE').map(c => c.path);
+    expect(calls.some((c) => c.method === 'PATCH' && c.path === '/api/v3/outposts/instances/1/')).toBe(true);
+    const deletes = calls.filter((c) => c.method === 'DELETE').map((c) => c.path);
     expect(deletes).toContain('/api/v3/core/applications/grafana-x/');
     expect(deletes).toContain('/api/v3/providers/proxy/55/');
   });
@@ -852,9 +912,11 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 
     // Located the orphan by its deterministic name, detached it from the embedded
     // outpost, then deleted the application (by slug) and the provider.
-    expect(calls.some(c => c.method === 'GET' && c.path === '/api/v3/providers/proxy/?name__iexact=hola-webtop-1c3379a4')).toBe(true);
-    expect(calls.some(c => c.method === 'PATCH' && c.path === '/api/v3/outposts/instances/1/')).toBe(true);
-    const deletes = calls.filter(c => c.method === 'DELETE').map(c => c.path);
+    expect(
+      calls.some((c) => c.method === 'GET' && c.path === '/api/v3/providers/proxy/?name__iexact=hola-webtop-1c3379a4'),
+    ).toBe(true);
+    expect(calls.some((c) => c.method === 'PATCH' && c.path === '/api/v3/outposts/instances/1/')).toBe(true);
+    const deletes = calls.filter((c) => c.method === 'DELETE').map((c) => c.path);
     expect(deletes).toContain('/api/v3/core/applications/hola-webtop-1c3379a4/');
     expect(deletes).toContain('/api/v3/providers/proxy/55/');
   });
@@ -870,7 +932,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 
     await svc.deprovision({ deploymentId: 'gitea-abcd0000', appName: 'gitea', mode: 'native-oidc' });
 
-    const deletes = calls.filter(c => c.method === 'DELETE').map(c => c.path);
+    const deletes = calls.filter((c) => c.method === 'DELETE').map((c) => c.path);
     expect(deletes).toContain('/api/v3/core/applications/hola-gitea-abcd0000/');
     expect(deletes).toContain('/api/v3/providers/oauth2/42/');
   });
@@ -886,7 +948,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 
     await svc.deprovision({ deploymentId: 'nextcloud-abcd0000', appName: 'nextcloud', mode: 'native-ldap' });
 
-    expect(calls.some(c => c.method === 'DELETE' && c.path === '/api/v3/core/users/88/')).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/v3/core/users/88/')).toBe(true);
   });
 
   test('deprovision-by-name tolerates a missing orphan (provider not found) and still clears the app', async () => {
@@ -902,10 +964,12 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 
     await svc.deprovision({ deploymentId: 'webtop-1c3379a4', appName: 'webtop', mode: 'forward-auth' });
 
-    expect(calls.some(c => c.method === 'DELETE' && c.path === '/api/v3/core/applications/hola-webtop-1c3379a4/')).toBe(true);
+    expect(
+      calls.some((c) => c.method === 'DELETE' && c.path === '/api/v3/core/applications/hola-webtop-1c3379a4/'),
+    ).toBe(true);
     // No provider pk resolved → no provider DELETE, no outpost detach.
-    expect(calls.some(c => c.method === 'DELETE' && c.path.startsWith('/api/v3/providers/proxy/'))).toBe(false);
-    expect(calls.some(c => c.method === 'PATCH' && c.path.startsWith('/api/v3/outposts/instances/'))).toBe(false);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path.startsWith('/api/v3/providers/proxy/'))).toBe(false);
+    expect(calls.some((c) => c.method === 'PATCH' && c.path.startsWith('/api/v3/outposts/instances/'))).toBe(false);
   });
 
   test('deprovision with neither a ref nor app/mode is a no-op (no orphan hunt)', async () => {
@@ -919,7 +983,11 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 });
 
 describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
-  const BOOTSTRAP_CONFIG: AuthConfig = { ...CONFIG, authentikApiToken: undefined, authentikBootstrapToken: 'admin-tok' };
+  const BOOTSTRAP_CONFIG: AuthConfig = {
+    ...CONFIG,
+    authentikApiToken: undefined,
+    authentikBootstrapToken: 'admin-tok',
+  };
   let bootCalls: Array<{ method: string; path: string; auth?: string; body?: Record<string, unknown> }>;
 
   beforeEach(() => {
@@ -934,18 +1002,24 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
       bootCalls.push({ method, path: url.pathname, auth, body });
 
       if (method === 'GET' && url.pathname === '/api/v3/core/users/') return json({ results: [] }); // no SA yet
-      if (method === 'POST' && url.pathname === '/api/v3/core/users/service_account/') return json({ user_pk: 9, username: 'hola-provisioner' }, 201);
+      if (method === 'POST' && url.pathname === '/api/v3/core/users/service_account/')
+        return json({ user_pk: 9, username: 'hola-provisioner' }, 201);
       if (method === 'POST' && url.pathname === '/api/v3/rbac/permissions/assigned_by_users/9/assign/') return json({});
       if (method === 'GET' && url.pathname === '/api/v3/core/tokens/hola-provisioner-token/view_key/') {
         return tokenCreated ? json({ key: 'scoped-key-xyz' }) : new Response('gone', { status: 404 });
       }
-      if (method === 'POST' && url.pathname === '/api/v3/core/tokens/') { tokenCreated = true; return json({ pk: 1 }, 201); }
+      if (method === 'POST' && url.pathname === '/api/v3/core/tokens/') {
+        tokenCreated = true;
+        return json({ pk: 1 }, 201);
+      }
       // OIDC provisioning calls (should use the scoped token):
       if (method === 'GET' && url.pathname.startsWith('/api/v3/flows/instances/')) return json({ pk: 'flow' });
-      if (method === 'GET' && url.pathname === '/api/v3/propertymappings/all/') return json({ results: [
-        { pk: 'm', managed: 'goauthentik.io/providers/oauth2/scope-openid', scope_name: 'openid' },
-      ] });
-      if (method === 'POST' && url.pathname === '/api/v3/providers/oauth2/') return json({ pk: 1, client_id: body.client_id, client_secret: body.client_secret }, 201);
+      if (method === 'GET' && url.pathname === '/api/v3/propertymappings/all/')
+        return json({
+          results: [{ pk: 'm', managed: 'goauthentik.io/providers/oauth2/scope-openid', scope_name: 'openid' }],
+        });
+      if (method === 'POST' && url.pathname === '/api/v3/providers/oauth2/')
+        return json({ pk: 1, client_id: body.client_id, client_secret: body.client_secret }, 201);
       if (method === 'POST' && url.pathname === '/api/v3/core/applications/') return json({ pk: 2 }, 201);
       return new Response('unexpected', { status: 500 });
     }) as typeof globalThis.fetch;
@@ -960,32 +1034,34 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     const result = await svc.provision(OIDC_INPUT);
 
     // Bootstrap sequence ran with the ADMIN token: ensure SA, assign perms, mint + read token.
-    const boot = bootCalls.filter(c =>
-      c.path === '/api/v3/core/users/service_account/' ||
-      c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/' ||
-      c.path === '/api/v3/core/tokens/');
+    const boot = bootCalls.filter(
+      (c) =>
+        c.path === '/api/v3/core/users/service_account/' ||
+        c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/' ||
+        c.path === '/api/v3/core/tokens/',
+    );
     expect(boot.length).toBe(3);
-    expect(boot.every(c => c.auth === 'Bearer admin-tok')).toBe(true);
+    expect(boot.every((c) => c.auth === 'Bearer admin-tok')).toBe(true);
     // Assigned a non-superuser permission set (a representative perm is present).
-    const assign = bootCalls.find(c => c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/')!;
-    expect((assign.body!.permissions as string[])).toContain('authentik_providers_oauth2.add_oauth2provider');
+    const assign = bootCalls.find((c) => c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/')!;
+    expect(assign.body!.permissions as string[]).toContain('authentik_providers_oauth2.add_oauth2provider');
 
     // The actual provisioning calls used the SCOPED token, not the admin token.
-    const providerCall = bootCalls.find(c => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
+    const providerCall = bootCalls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
     expect(providerCall.auth).toBe('Bearer scoped-key-xyz');
     expect(result.ref.providerPk).toBe(1);
 
     // A second provision reuses the cached scoped token (no second bootstrap).
     bootCalls.length = 0;
     await svc.provision({ ...OIDC_INPUT, deploymentId: 'dep-second-0002' });
-    expect(bootCalls.some(c => c.path === '/api/v3/core/users/service_account/')).toBe(false);
-    expect(bootCalls.find(c => c.path === '/api/v3/providers/oauth2/')!.auth).toBe('Bearer scoped-key-xyz');
+    expect(bootCalls.some((c) => c.path === '/api/v3/core/users/service_account/')).toBe(false);
+    expect(bootCalls.find((c) => c.path === '/api/v3/providers/oauth2/')!.auth).toBe('Bearer scoped-key-xyz');
   });
 
   test('the assigned permission set covers every policy-binding call the group restriction makes', async () => {
     const svc = new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG);
     await svc.provision(OIDC_INPUT);
-    const assign = bootCalls.find(c => c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/')!;
+    const assign = bootCalls.find((c) => c.path === '/api/v3/rbac/permissions/assigned_by_users/9/assign/')!;
     const perms = assign.body!.permissions as string[];
     // GET list, POST bind, DELETE unbind on /api/v3/policies/bindings/.
     expect(perms).toContain('authentik_policies.view_policybinding');
@@ -1020,7 +1096,7 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     await svc.ensureAdminGroup('hola-admins');
 
     // Group was created, then PATCHed to contain both superusers.
-    expect(calls.some(c => c.method === 'POST' && c.path === '/api/v3/core/groups/')).toBe(true);
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v3/core/groups/')).toBe(true);
     expect(patchedUsers).toEqual([7, 9]);
   });
 
@@ -1037,21 +1113,29 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     let patchedGroupUsers: number[] | undefined;
     installFetch((call) => {
       if (call.method === 'GET' && call.path.startsWith('/api/v3/core/users/?email=')) return json({ results: [] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/') return json({ pk: 101, last_login: null }, 201);
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'g1', users: [] }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/')
+        return json({ pk: 101, last_login: null }, 201);
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [] }] });
       if (call.method === 'PATCH' && call.path === '/api/v3/core/groups/g1/') {
         patchedGroupUsers = (call.body as { users: number[] }).users;
         return json({ pk: 'g1' });
       }
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery')) return json({ results: [{ pk: 'recovery-flow' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery'))
+        return json({ results: [{ pk: 'recovery-flow' }] });
       // Self-heal check: the flow already ends with a user_login stage → no repair.
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=recovery-flow')) return json({ results: [
-        { pk: 'b0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
-        { pk: 'b1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
-        { pk: 'b2', order: 2, stage_obj: { component: 'ak-stage-user-login-form' } },
-      ] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/')) return json({ results: [{ brand_uuid: 'b1', flow_recovery: null }] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/') return json({ link: 'https://auth.example.com/recovery/abc' });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=recovery-flow'))
+        return json({
+          results: [
+            { pk: 'b0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
+            { pk: 'b1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
+            { pk: 'b2', order: 2, stage_obj: { component: 'ak-stage-user-login-form' } },
+          ],
+        });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/'))
+        return json({ results: [{ brand_uuid: 'b1', flow_recovery: null }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/')
+        return json({ link: 'https://auth.example.com/recovery/abc' });
       return undefined;
     });
     calls.length = 0;
@@ -1067,7 +1151,7 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     expect(link.searchParams.get('next')).toBe('/application/launch/hola-dashboard/');
     expect(patchedGroupUsers).toEqual([101]);
     // Bound a recovery flow to the default brand so /recovery/ works.
-    expect(calls.some(c => c.method === 'PATCH' && c.path === '/api/v3/core/brands/b1/')).toBe(true);
+    expect(calls.some((c) => c.method === 'PATCH' && c.path === '/api/v3/core/brands/b1/')).toBe(true);
   });
 
   test('ensureBootstrapAdmin retries the recovery mint until the flow blueprint lands', async () => {
@@ -1076,27 +1160,36 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     let flowQueries = 0;
     installFetch((call) => {
       if (call.method === 'GET' && call.path.startsWith('/api/v3/core/users/?email=')) return json({ results: [] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/') return json({ pk: 101, last_login: null }, 201);
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'g1', users: [] }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/')
+        return json({ pk: 101, last_login: null }, 201);
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [] }] });
       if (call.method === 'PATCH' && call.path === '/api/v3/core/groups/g1/') return json({ pk: 'g1' });
       if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery')) {
         flowQueries += 1;
         return json({ results: flowQueries >= 3 ? [{ pk: 'recovery-flow' }] : [] }); // empty until the 3rd poll
       }
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=recovery-flow')) return json({ results: [
-        { pk: 'b0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
-        { pk: 'b1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
-        { pk: 'b2', order: 2, stage_obj: { component: 'ak-stage-user-login-form' } },
-      ] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/')) return json({ results: [{ brand_uuid: 'b1', flow_recovery: null }] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/') return json({ link: 'https://auth.example.com/recovery/late' });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=recovery-flow'))
+        return json({
+          results: [
+            { pk: 'b0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
+            { pk: 'b1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
+            { pk: 'b2', order: 2, stage_obj: { component: 'ak-stage-user-login-form' } },
+          ],
+        });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/'))
+        return json({ results: [{ brand_uuid: 'b1', flow_recovery: null }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/')
+        return json({ link: 'https://auth.example.com/recovery/late' });
       return undefined;
     });
     calls.length = 0;
 
     // Subclass to skip the real backoff delays.
     class FastProvisioner extends RealAuthentikProvisionerService {
-      protected sleep(): Promise<void> { return Promise.resolve(); }
+      protected sleep(): Promise<void> {
+        return Promise.resolve();
+      }
     }
     const svc = new FastProvisioner({ ...CONFIG, adminEmail: 'me@example.com' });
     const result = await svc.ensureBootstrapAdmin('hola-admins');
@@ -1114,34 +1207,60 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     const created: string[] = [];
     installFetch((call) => {
       if (call.method === 'GET' && call.path.startsWith('/api/v3/core/users/?email=')) return json({ results: [] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/') return json({ pk: 101, last_login: null }, 201);
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'g1', users: [] }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/')
+        return json({ pk: 101, last_login: null }, 201);
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [] }] });
       if (call.method === 'PATCH' && call.path === '/api/v3/core/groups/g1/') return json({ pk: 'g1' });
       // No recovery flow, and our hola-recovery flow doesn't exist yet.
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery')) return json({ results: [] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?slug=hola-recovery')) return json({ results: [] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery'))
+        return json({ results: [] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?slug=hola-recovery'))
+        return json({ results: [] });
       // default-password-change exists with two stages to reuse.
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?slug=default-password-change')) return json({ results: [{ pk: 'pw-flow' }] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=pw-flow')) return json({ results: [{ stage: 'prompt-stage', order: 0 }, { stage: 'write-stage', order: 1 }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?slug=default-password-change'))
+        return json({ results: [{ pk: 'pw-flow' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=pw-flow'))
+        return json({
+          results: [
+            { stage: 'prompt-stage', order: 0 },
+            { stage: 'write-stage', order: 1 },
+          ],
+        });
       // Self-heal reads the new flow's bindings (prompt + write, no login yet)…
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=hola-recovery-pk')) return json({ results: [
-        { pk: 'rb0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
-        { pk: 'rb1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
-      ] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=hola-recovery-pk'))
+        return json({
+          results: [
+            { pk: 'rb0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
+            { pk: 'rb1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
+          ],
+        });
       // …then resolves the Login stage from /stages/all/ by COMPONENT. That
       // endpoint ignores name__iexact and lists every stage (a password stage
       // sorts first here), and the scoped token can't read the typed
       // /stages/user_login/ endpoint — so the code must filter by component and
       // prefer the default-authentication-login name, not take results[0].
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/stages/all/')) return json({ results: [
-        { pk: 'pw-stage', name: 'default-authentication-password', component: 'ak-stage-password-form' },
-        { pk: 'src-login', name: 'default-source-enrollment-login', component: 'ak-stage-user-login-form' },
-        { pk: 'login-stage', name: 'default-authentication-login', component: 'ak-stage-user-login-form' },
-      ] });
-      if (call.method === 'POST' && call.path === '/api/v3/flows/instances/') { created.push('flow'); return json({ pk: 'hola-recovery-pk' }, 201); }
-      if (call.method === 'POST' && call.path === '/api/v3/flows/bindings/') { const b = call.body as { stage: string; order: number }; created.push(`bind:${b.stage}@${b.order}`); return json({ pk: 'b' }, 201); }
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/')) return json({ results: [{ brand_uuid: 'b1', flow_recovery: null }] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/') return json({ link: 'https://auth.example.com/if/flow/hola-recovery/?flow_token=abc' });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/stages/all/'))
+        return json({
+          results: [
+            { pk: 'pw-stage', name: 'default-authentication-password', component: 'ak-stage-password-form' },
+            { pk: 'src-login', name: 'default-source-enrollment-login', component: 'ak-stage-user-login-form' },
+            { pk: 'login-stage', name: 'default-authentication-login', component: 'ak-stage-user-login-form' },
+          ],
+        });
+      if (call.method === 'POST' && call.path === '/api/v3/flows/instances/') {
+        created.push('flow');
+        return json({ pk: 'hola-recovery-pk' }, 201);
+      }
+      if (call.method === 'POST' && call.path === '/api/v3/flows/bindings/') {
+        const b = call.body as { stage: string; order: number };
+        created.push(`bind:${b.stage}@${b.order}`);
+        return json({ pk: 'b' }, 201);
+      }
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/'))
+        return json({ results: [{ brand_uuid: 'b1', flow_recovery: null }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/')
+        return json({ link: 'https://auth.example.com/if/flow/hola-recovery/?flow_token=abc' });
       return undefined;
     });
     calls.length = 0;
@@ -1155,25 +1274,39 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     // stage as the final binding (order after the reused stages) for auto-login.
     expect(created).toEqual(['flow', 'bind:prompt-stage@0', 'bind:write-stage@1', 'bind:login-stage@2']);
     // And bound the new flow to the default brand.
-    expect(calls.some((c) => c.method === 'PATCH' && c.path === '/api/v3/core/brands/b1/'
-      && (c.body as { flow_recovery: string }).flow_recovery === 'hola-recovery-pk')).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.method === 'PATCH' &&
+          c.path === '/api/v3/core/brands/b1/' &&
+          (c.body as { flow_recovery: string }).flow_recovery === 'hola-recovery-pk',
+      ),
+    ).toBe(true);
   });
 
   test('ensureBootstrapAdmin rewrites the recovery link to the public Authentik URL', async () => {
     installFetch((call) => {
       if (call.method === 'GET' && call.path.startsWith('/api/v3/core/users/?email=')) return json({ results: [] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/') return json({ pk: 101, last_login: null }, 201);
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'g1', users: [] }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/')
+        return json({ pk: 101, last_login: null }, 201);
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [] }] });
       if (call.method === 'PATCH' && call.path === '/api/v3/core/groups/g1/') return json({ pk: 'g1' });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery')) return json({ results: [{ pk: 'recovery-flow' }] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=recovery-flow')) return json({ results: [
-        { pk: 'b0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
-        { pk: 'b1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
-        { pk: 'b2', order: 2, stage_obj: { component: 'ak-stage-user-login-form' } },
-      ] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/')) return json({ results: [{ brand_uuid: 'b1', flow_recovery: null }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery'))
+        return json({ results: [{ pk: 'recovery-flow' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=recovery-flow'))
+        return json({
+          results: [
+            { pk: 'b0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
+            { pk: 'b1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
+            { pk: 'b2', order: 2, stage_obj: { component: 'ak-stage-user-login-form' } },
+          ],
+        });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/'))
+        return json({ results: [{ brand_uuid: 'b1', flow_recovery: null }] });
       // Authentik returns the link on the INTERNAL host the API was called on.
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/') return json({ link: 'http://authentik-server:9000/if/flow/hola-recovery/?flow_token=tok' });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/')
+        return json({ link: 'http://authentik-server:9000/if/flow/hola-recovery/?flow_token=tok' });
       return undefined;
     });
     calls.length = 0;
@@ -1197,24 +1330,41 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     const bound: Array<{ target: string; stage: string; order: number }> = [];
     installFetch((call) => {
       if (call.method === 'GET' && call.path.startsWith('/api/v3/core/users/?email=')) return json({ results: [] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/') return json({ pk: 101, last_login: null }, 201);
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'g1', users: [] }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/')
+        return json({ pk: 101, last_login: null }, 201);
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [] }] });
       if (call.method === 'PATCH' && call.path === '/api/v3/core/groups/g1/') return json({ pk: 'g1' });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery')) return json({ results: [{ pk: 'broken-flow' }] });
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=broken-flow')) return json({ results: [
-        { pk: 'b0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
-        { pk: 'b1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
-        { pk: 'bpw', order: 2, stage_obj: { component: 'ak-stage-password-form' } }, // the bug
-      ] });
-      if (call.method === 'DELETE' && call.path.startsWith('/api/v3/flows/bindings/')) { deleted.push(call.path); return new Response(null, { status: 204 }); }
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/stages/all/')) return json({ results: [
-        { pk: 'pw-stage', name: 'default-authentication-password', component: 'ak-stage-password-form' },
-        { pk: 'login-stage', name: 'default-authentication-login', component: 'ak-stage-user-login-form' },
-      ] });
-      if (call.method === 'POST' && call.path === '/api/v3/flows/bindings/') { bound.push(call.body as { target: string; stage: string; order: number }); return json({ pk: 'nb' }, 201); }
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/instances/?designation=recovery'))
+        return json({ results: [{ pk: 'broken-flow' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/flows/bindings/?target=broken-flow'))
+        return json({
+          results: [
+            { pk: 'b0', order: 0, stage_obj: { component: 'ak-stage-prompt-form' } },
+            { pk: 'b1', order: 1, stage_obj: { component: 'ak-stage-user-write-form' } },
+            { pk: 'bpw', order: 2, stage_obj: { component: 'ak-stage-password-form' } }, // the bug
+          ],
+        });
+      if (call.method === 'DELETE' && call.path.startsWith('/api/v3/flows/bindings/')) {
+        deleted.push(call.path);
+        return new Response(null, { status: 204 });
+      }
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/stages/all/'))
+        return json({
+          results: [
+            { pk: 'pw-stage', name: 'default-authentication-password', component: 'ak-stage-password-form' },
+            { pk: 'login-stage', name: 'default-authentication-login', component: 'ak-stage-user-login-form' },
+          ],
+        });
+      if (call.method === 'POST' && call.path === '/api/v3/flows/bindings/') {
+        bound.push(call.body as { target: string; stage: string; order: number });
+        return json({ pk: 'nb' }, 201);
+      }
       // Brand already bound to this flow → no re-patch needed.
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/')) return json({ results: [{ brand_uuid: 'b1', flow_recovery: 'broken-flow' }] });
-      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/') return json({ link: 'https://auth.example.com/if/flow/hola-recovery/?flow_token=t' });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/brands/'))
+        return json({ results: [{ brand_uuid: 'b1', flow_recovery: 'broken-flow' }] });
+      if (call.method === 'POST' && call.path === '/api/v3/core/users/101/recovery/')
+        return json({ link: 'https://auth.example.com/if/flow/hola-recovery/?flow_token=t' });
       return undefined;
     });
     calls.length = 0;
@@ -1233,7 +1383,7 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     const svc = new RealAuthentikProvisionerService(CONFIG);
     const result = await svc.ensureBootstrapAdmin('hola-admins');
     expect(result).toEqual({ created: false });
-    expect(calls.some(c => c.path.startsWith('/api/v3/core/users/?email='))).toBe(false);
+    expect(calls.some((c) => c.path.startsWith('/api/v3/core/users/?email='))).toBe(false);
   });
 
   test('ensureBootstrapAdmin reports the admin identity Authentik holds, not the configured username', async () => {
@@ -1245,7 +1395,8 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
       if (call.method === 'GET' && call.path.startsWith('/api/v3/core/users/?email=')) {
         return json({ results: [{ pk: 101, username: 'paul', name: 'Paul', last_login: '2026-01-01T00:00:00Z' }] });
       }
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'g1', users: [101] }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [101] }] });
       return undefined;
     });
     const svc = new RealAuthentikProvisionerService({ ...CONFIG, adminEmail: 'me@example.com', adminUsername: 'me' });
@@ -1260,7 +1411,8 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
         const body = call.body as { username: string; name: string };
         return json({ pk: 101, username: body.username, name: body.name, last_login: '2026-01-01T00:00:00Z' }, 201);
       }
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'g1', users: [101] }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [101] }] });
       return undefined;
     });
     const svc = new RealAuthentikProvisionerService({ ...CONFIG, adminEmail: 'me@example.com' });
@@ -1273,20 +1425,29 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
       if (call.method === 'GET' && call.path.startsWith('/api/v3/core/users/?email=')) {
         return json({ results: [{ pk: 101, last_login: '2026-01-01T00:00:00Z' }] });
       }
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name=')) return json({ results: [{ pk: 'g1', users: [101] }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [101] }] });
       return undefined;
     });
     calls.length = 0;
     const svc = new RealAuthentikProvisionerService({ ...CONFIG, adminEmail: 'me@example.com' });
     const result = await svc.ensureBootstrapAdmin('hola-admins');
     expect(result).toEqual({ created: false });
-    expect(calls.some(c => c.path.endsWith('/recovery/'))).toBe(false);
+    expect(calls.some((c) => c.path.endsWith('/recovery/'))).toBe(false);
   });
 });
 
 describe('RealAuthentikProvisionerService — pinned API token permission reconcile', () => {
-  const PINNED_CONFIG: AuthConfig = { ...CONFIG, authentikApiToken: 'pinned-tok', authentikBootstrapToken: 'admin-tok' };
-  const POLICY_PERMS = ['authentik_policies.view_policybinding', 'authentik_policies.add_policybinding', 'authentik_policies.delete_policybinding'];
+  const PINNED_CONFIG: AuthConfig = {
+    ...CONFIG,
+    authentikApiToken: 'pinned-tok',
+    authentikBootstrapToken: 'admin-tok',
+  };
+  const POLICY_PERMS = [
+    'authentik_policies.view_policybinding',
+    'authentik_policies.add_policybinding',
+    'authentik_policies.delete_policybinding',
+  ];
   let seen: Array<{ method: string; path: string; auth?: string; body?: Record<string, unknown> }>;
   let me: unknown;
   let meStatus: number;
@@ -1307,13 +1468,17 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
       const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
       seen.push({ method, path: url.pathname, auth, body });
       if (method === 'GET' && url.pathname === '/api/v3/core/users/me/') return json(me, meStatus);
-      if (method === 'POST' && url.pathname === '/api/v3/rbac/permissions/assigned_by_users/31/assign/') return json({}, assignStatus);
+      if (method === 'POST' && url.pathname === '/api/v3/rbac/permissions/assigned_by_users/31/assign/')
+        return json({}, assignStatus);
       if (url.pathname.startsWith('/api/v3/policies/bindings/')) return json({ results: [] }, bindingsStatus);
       if (method === 'GET' && url.pathname === '/api/v3/flows/instances/') return json({ results: [] });
       if (method === 'GET' && url.pathname.startsWith('/api/v3/flows/instances/')) return json({ pk: 'flow' });
-      if (method === 'GET' && url.pathname === '/api/v3/core/applications/grafana-dep-abcd/') return json({ pk: 'app-pk' });
-      if (method === 'GET' && url.pathname === '/api/v3/core/groups/') return json({ results: [{ pk: 'grp-finance' }] });
-      if (method === 'GET' && url.pathname.startsWith('/api/v3/outposts/instances/')) return json({ pk: 1, providers: [55], results: [{ pk: 1, providers: [55] }] });
+      if (method === 'GET' && url.pathname === '/api/v3/core/applications/grafana-dep-abcd/')
+        return json({ pk: 'app-pk' });
+      if (method === 'GET' && url.pathname === '/api/v3/core/groups/')
+        return json({ results: [{ pk: 'grp-finance' }] });
+      if (method === 'GET' && url.pathname.startsWith('/api/v3/outposts/instances/'))
+        return json({ pk: 1, providers: [55], results: [{ pk: 1, providers: [55] }] });
       return json({ results: [] });
     }) as typeof globalThis.fetch;
   });
@@ -1322,7 +1487,7 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
     globalThis.fetch = originalFetch;
   });
 
-  const assignCalls = () => seen.filter(c => c.path.includes('/rbac/permissions/'));
+  const assignCalls = () => seen.filter((c) => c.path.includes('/rbac/permissions/'));
 
   /** The restart path: re-provision with the saved ref and a declared group. */
   const restartWithGroups = (cfg: AuthConfig) =>
@@ -1335,7 +1500,10 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
         forwardAuth: { allowedGroups: ['finance'] },
         existingRef: { mode: 'forward-auth', providerPk: 55, applicationSlug: 'grafana-dep-abcd', outpostPk: 1 },
       })
-      .then(() => undefined, (e: Error) => e);
+      .then(
+        () => undefined,
+        (e: Error) => e,
+      );
 
   test('grants the full set to the hola-provisioner account using the bootstrap token, once per process', async () => {
     const svc = new RealAuthentikProvisionerService(PINNED_CONFIG);
@@ -1343,19 +1511,21 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
     await svc.ensureAdminGroup('hola-admins');
 
     // The account is resolved with the PINNED token (self-service endpoint)...
-    expect(seen.find(c => c.path === '/api/v3/core/users/me/')!.auth).toBe('Bearer pinned-tok');
+    expect(seen.find((c) => c.path === '/api/v3/core/users/me/')!.auth).toBe('Bearer pinned-tok');
     // ...and the grant is made with the ADMIN token, exactly once.
     expect(assignCalls().length).toBe(1);
     expect(assignCalls()[0].auth).toBe('Bearer admin-tok');
     expect(assignCalls()[0].body!.permissions as string[]).toEqual(expect.arrayContaining(POLICY_PERMS));
     // Provisioning calls still use the pinned token, never the admin one.
-    expect(seen.filter(c => c.path === '/api/v3/core/groups/').every(c => c.auth === 'Bearer pinned-tok')).toBe(true);
+    expect(seen.filter((c) => c.path === '/api/v3/core/groups/').every((c) => c.auth === 'Bearer pinned-tok')).toBe(
+      true,
+    );
   });
 
   test('two concurrent first calls share one grant', async () => {
     const svc = new RealAuthentikProvisionerService(PINNED_CONFIG);
     await Promise.all([svc.ensureAdminGroup('a'), svc.ensureAdminGroup('b')]);
-    expect(seen.filter(c => c.path === '/api/v3/core/users/me/').length).toBe(1);
+    expect(seen.filter((c) => c.path === '/api/v3/core/users/me/').length).toBe(1);
     expect(assignCalls().length).toBe(1);
   });
 
@@ -1373,14 +1543,19 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
 
   test('grants a non-provisioner account when HOLA_AUTHENTIK_RECONCILE_PINNED is set', async () => {
     me = { user: { pk: 31, username: 'custom-scoped-account', is_superuser: false } };
-    await new RealAuthentikProvisionerService({ ...PINNED_CONFIG, reconcilePinnedAccount: true }).ensureAdminGroup('hola-admins');
+    await new RealAuthentikProvisionerService({ ...PINNED_CONFIG, reconcilePinnedAccount: true }).ensureAdminGroup(
+      'hola-admins',
+    );
     expect(assignCalls().length).toBe(1);
     expect(assignCalls()[0].auth).toBe('Bearer admin-tok');
   });
 
   test('without a bootstrap token nothing is self-granted', async () => {
-    await new RealAuthentikProvisionerService({ ...PINNED_CONFIG, authentikBootstrapToken: undefined }).ensureAdminGroup('hola-admins');
-    expect(seen.some(c => c.path === '/api/v3/core/users/me/')).toBe(false);
+    await new RealAuthentikProvisionerService({
+      ...PINNED_CONFIG,
+      authentikBootstrapToken: undefined,
+    }).ensureAdminGroup('hola-admins');
+    expect(seen.some((c) => c.path === '/api/v3/core/users/me/')).toBe(false);
     expect(assignCalls().length).toBe(0);
   });
 
@@ -1388,7 +1563,7 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
     meStatus = 500;
     await new RealAuthentikProvisionerService(PINNED_CONFIG).ensureAdminGroup('hola-admins');
     expect(assignCalls().length).toBe(0);
-    expect(seen.some(c => c.path === '/api/v3/core/groups/')).toBe(true);
+    expect(seen.some((c) => c.path === '/api/v3/core/groups/')).toBe(true);
   });
 
   test('users/me returning no pk grants nothing', async () => {
@@ -1456,5 +1631,177 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
       expect(assignCalls().length).toBe(1);
       expect(err!.message).toContain('granted them at start but Authentik still answers 403');
     });
+  });
+});
+
+/**
+ * hola#730: the role-claim mapping lookup against the shapes Authentik answers.
+ * `/propertymappings/all/` is paginated and polymorphic; on 2025.10 its `?managed=`
+ * filter is a choice filter over existing values, so a value nobody carries yet is
+ * a 400, not an empty page.
+ */
+describe('RealAuthentikProvisionerService — role-claim mapping lookup (hola#730)', () => {
+  const MANAGED = 'goauthentik.io/hola/hola-immich-immich0123456789-roleclaim';
+  const NAME = 'hola immich_role (hola-immich-immich0123456789)';
+
+  const page = (results: unknown[]) =>
+    json({
+      pagination: {
+        next: 0,
+        previous: 0,
+        count: results.length,
+        current: 1,
+        total_pages: 1,
+        start_index: results.length ? 1 : 0,
+        end_index: results.length,
+      },
+      results,
+      autocomplete: {},
+    });
+  /** A row of the polymorphic serializer (no `scope_name`). */
+  const row = (pk: string, name: string, managed: string | null) => ({
+    pk,
+    managed,
+    name,
+    expression: 'return {}',
+    component: 'ak-property-mapping-provider-scope-form',
+    verbose_name: 'Scope Mapping',
+    verbose_name_plural: 'Scope Mappings',
+    meta_model_name: 'authentik_providers_oauth2.scopemapping',
+  });
+  /** Authentik 2025.10's answer to `?managed=<value no mapping carries>`. */
+  const unknownManaged = (value: string) =>
+    json({ managed: [`Select a valid choice. ${value} is not one of the available choices.`] }, 400);
+  const DEFAULTS = [
+    row(
+      'scope-openid',
+      "authentik default OAuth Mapping: OpenID 'openid'",
+      'goauthentik.io/providers/oauth2/scope-openid',
+    ),
+    row(
+      'scope-profile',
+      "authentik default OAuth Mapping: OpenID 'profile'",
+      'goauthentik.io/providers/oauth2/scope-profile',
+    ),
+    row(
+      'scope-email',
+      "authentik default OAuth Mapping: OpenID 'email'",
+      'goauthentik.io/providers/oauth2/scope-email',
+    ),
+  ];
+
+  const provisionImmich = (svc: RealAuthentikProvisionerService) =>
+    svc.provision({
+      deploymentId: 'dep-immich0123456789',
+      appName: 'immich',
+      mode: 'native-oidc' as const,
+      host: 'immich.example.com',
+      oidc: {
+        redirectPath: '/auth/login',
+        scopes: ['openid', 'profile', 'email'],
+        roleClaim: { claim: 'immich_role', adminGroup: 'hola-admins', adminValue: 'admin', memberValue: 'user' },
+      },
+    });
+
+  /** Answers the mapping endpoints like a real Authentik holding `existing`; `managedFilter` models the version. */
+  const mappingsFetch = (
+    existing: ReturnType<typeof row>[],
+    managedFilter: 'choice' | 'ignored',
+    extra?: (c: RecordedCall) => Response | undefined,
+  ) =>
+    installFetch((call) => {
+      const hit = extra?.(call);
+      if (hit) return hit;
+      const url = new URL(`http://x${call.path}`);
+      if (call.method !== 'GET' || url.pathname !== '/api/v3/propertymappings/all/') return undefined;
+      const all = [...DEFAULTS, ...existing];
+      const managed = url.searchParams.get('managed');
+      if (managed !== null && managedFilter === 'choice') {
+        const matches = all.filter((m) => m.managed === managed);
+        return matches.length ? page(matches) : unknownManaged(managed);
+      }
+      const name = url.searchParams.get('name');
+      if (name !== null) return page(all.filter((m) => m.name === name));
+      return page(all);
+    });
+
+  beforeEach(() => {
+    calls = [];
+    originalFetch = globalThis.fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const mappingWrites = () => calls.filter((c) => c.method !== 'GET' && c.path.startsWith('/api/v3/propertymappings/'));
+  const providerMappings = () =>
+    (
+      calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as {
+        property_mappings: string[];
+      }
+    ).property_mappings;
+
+  test('2025.10, first install: the 400 on ?managed= means "none yet" — the mapping is created and attached', async () => {
+    mappingsFetch([], 'choice');
+    await provisionImmich(new RealAuthentikProvisionerService(CONFIG));
+    const writes = mappingWrites();
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /api/v3/propertymappings/provider/scope/']);
+    expect(writes[0]!.body).toMatchObject({ name: NAME, managed: MANAGED, scope_name: 'profile' });
+    expect(providerMappings()).toEqual(['scope-openid', 'scope-profile', 'scope-email', 'roleclaim-pk']);
+  });
+
+  test('2025.10, re-provision: the mapping found by ?managed= is patched, never duplicated', async () => {
+    mappingsFetch([row('existing-pk', NAME, MANAGED)], 'choice');
+    await provisionImmich(new RealAuthentikProvisionerService(CONFIG));
+    expect(mappingWrites().map((c) => `${c.method} ${c.path}`)).toEqual([
+      'PATCH /api/v3/propertymappings/provider/scope/existing-pk/',
+    ]);
+    expect(providerMappings()).toContain('existing-pk');
+  });
+
+  test('a version that ignores ?managed= returns every mapping: no unrelated results[0] is patched; ours is created', async () => {
+    mappingsFetch([], 'ignored');
+    await provisionImmich(new RealAuthentikProvisionerService(CONFIG));
+    expect(mappingWrites().map((c) => `${c.method} ${c.path}`)).toEqual([
+      'POST /api/v3/propertymappings/provider/scope/',
+    ]);
+  });
+
+  test('a version that ignores ?managed= still finds the existing managed mapping in the list', async () => {
+    mappingsFetch([row('existing-pk', NAME, MANAGED)], 'ignored');
+    await provisionImmich(new RealAuthentikProvisionerService(CONFIG));
+    expect(mappingWrites().map((c) => `${c.method} ${c.path}`)).toEqual([
+      'PATCH /api/v3/propertymappings/provider/scope/existing-pk/',
+    ]);
+  });
+
+  test('a mapping with our (unique) name but no managed key is adopted, not duplicated', async () => {
+    mappingsFetch([row('named-pk', NAME, null)], 'choice');
+    await provisionImmich(new RealAuthentikProvisionerService(CONFIG));
+    expect(mappingWrites().map((c) => `${c.method} ${c.path}`)).toEqual([
+      'PATCH /api/v3/propertymappings/provider/scope/named-pk/',
+    ]);
+    expect((mappingWrites()[0]!.body as { managed: string }).managed).toBe(MANAGED);
+  });
+
+  test('a mapping with our name managed by something else is left alone (nothing created or patched)', async () => {
+    mappingsFetch([row('foreign-pk', NAME, 'goauthentik.io/someone-else')], 'choice');
+    await provisionImmich(new RealAuthentikProvisionerService(CONFIG));
+    expect(mappingWrites()).toEqual([]);
+    expect(providerMappings()).toEqual(['scope-openid', 'scope-profile', 'scope-email']);
+  });
+
+  test('any other failure of the ?managed= lookup is not read as "none yet": nothing is created', async () => {
+    for (const failure of [
+      json({ detail: 'You do not have permission to perform this action.' }, 403),
+      json({ non_field_errors: ['bad'] }, 400),
+    ]) {
+      calls = [];
+      mappingsFetch([], 'choice', (c) =>
+        c.method === 'GET' && c.path.includes('managed=') ? failure.clone() : undefined,
+      );
+      await provisionImmich(new RealAuthentikProvisionerService(CONFIG));
+      expect(mappingWrites()).toEqual([]);
+    }
   });
 });
