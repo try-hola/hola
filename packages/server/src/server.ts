@@ -1678,7 +1678,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const id = deploymentMatch[1];
     try {
       const services = getServices();
-      const payload = await services.deployments.getDeployment(id);
+      const payload = await (services.deployments.getObservedDeployment?.(id) ??
+        services.deployments.getDeployment(id));
       return json(payload);
     } catch (err) {
       return errorResponse(req, err);

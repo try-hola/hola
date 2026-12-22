@@ -1072,6 +1072,8 @@ export interface DeploymentService extends HealthCheckable {
   // Deployment management
   listDeployments(request: GetDeploymentsRequest): Promise<GetDeploymentsResponse>;
   getDeployment(deploymentId: string): Promise<GetDeploymentResponse>;
+  /** The detail read with the containers' real state folded in (hola#789); falls back to `getDeployment`. */
+  getObservedDeployment?(deploymentId: string): Promise<GetDeploymentResponse>;
   /** On-demand richer update check for one deployment (#299): the cheap #284
    *  signal plus, when an update is available, the target's `upgrade` metadata
    *  (breaking / pre-upgrade backup / notes) and a `checkUpgradePath` verdict —
@@ -4989,11 +4991,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
   }
 
-  /** The detail read (`hola show`, the dashboard) reports the containers' real state (hola#789). */
-  override async getDeployment(deploymentId: string): Promise<GetDeploymentResponse> {
+  /**
+   * The operator's detail read (`GET /api/deployments/:id`: `hola show`, the dashboard) reports the
+   * containers' real state (hola#789). Internal callers use `getDeployment`, which never asks Docker:
+   * some run per granted deployment inside the MCP access lock.
+   */
+  async getObservedDeployment(deploymentId: string): Promise<GetDeploymentResponse> {
     await this.ensureLoaded();
     await this.refreshObservedStatus(deploymentId);
-    return super.getDeployment(deploymentId);
+    return this.getDeployment(deploymentId);
   }
 
   /** One whole reconcile on request (spec 002 slice 05): attachments, the MCP route, then a gateway pass. Never throws. */

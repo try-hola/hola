@@ -499,7 +499,7 @@ describe('boot health pass (host reboot)', () => {
     // Healthy at the pass; killed afterwards.
     expect(await next.deployments.bootHealthPass()).toEqual([]);
     docker.healthByProject.set(`hola-${deploymentId}`, [crashed]);
-    expect((await next.deployments.getDeployment(deploymentId)).status).toBe('stopped');
+    expect((await next.deployments.getObservedDeployment(deploymentId)).status).toBe('stopped');
   });
 
   it('a stop accepted while the heal restart waits for the lock wins: the restart starts nothing (#712)', async () => {

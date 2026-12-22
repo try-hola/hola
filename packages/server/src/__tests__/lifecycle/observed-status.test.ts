@@ -75,7 +75,7 @@ describe('a deployment whose containers exited outside Hola', () => {
     const { docker, sys, deploymentId } = await setup();
     docker.healthByProject.set(`hola-${deploymentId}`, [killed]);
 
-    expect((await sys.deployments.getDeployment(deploymentId)).status).toBe('stopped');
+    expect((await sys.deployments.getObservedDeployment(deploymentId)).status).toBe('stopped');
     const listed = await sys.deployments.listDeployments({});
     expect(listed.items.find((d) => d.id === deploymentId)?.status).toBe('stopped');
     const record = JSON.parse(await sys.storage.readFileAsString(`deployments/${deploymentId}/metadata.json`)) as {
@@ -84,6 +84,13 @@ describe('a deployment whose containers exited outside Hola', () => {
     expect(record.status).toBe('stopped');
     const lines = sys.logging.recentLogs({ kind: 'deployment', id: deploymentId }).map((l) => JSON.stringify(l));
     expect(lines.some((l) => l.includes(`hola start ${deploymentId}`))).toBe(true);
+  });
+
+  it('leaves internal reads alone: getDeployment never asks Docker', async () => {
+    const { docker, sys, deploymentId } = await setup();
+    docker.healthByProject.set(`hola-${deploymentId}`, [killed]);
+    expect((await sys.deployments.getDeployment(deploymentId)).status).toBe('running');
+    expect((await sys.deployments.getObservedDeployment(deploymentId)).status).toBe('stopped');
   });
 
   it('reads as stopped after one reconcile pass, without any detail read', async () => {
@@ -98,10 +105,10 @@ describe('a deployment whose containers exited outside Hola', () => {
   it('keeps running while a container is up, and when Docker cannot be asked', async () => {
     const { docker, sys, deploymentId } = await setup();
     docker.healthByProject.set(`hola-${deploymentId}`, [running, oneShot]);
-    expect((await sys.deployments.getDeployment(deploymentId)).status).toBe('running');
+    expect((await sys.deployments.getObservedDeployment(deploymentId)).status).toBe('running');
     docker.healthByProject.set(`hola-${deploymentId}`, [killed]);
     docker.failHealthChecks = true;
-    expect((await sys.deployments.getDeployment(deploymentId)).status).toBe('running');
+    expect((await sys.deployments.getObservedDeployment(deploymentId)).status).toBe('running');
   });
 
   it('leaves a deployment a job is moving to the job', async () => {
@@ -109,7 +116,7 @@ describe('a deployment whose containers exited outside Hola', () => {
     docker.healthByProject.set(`hola-${deploymentId}`, [killed]);
     const gate = deferred<void>();
     const held = sys.jobs.runExclusive(deploymentId, () => gate.promise);
-    expect((await sys.deployments.getDeployment(deploymentId)).status).toBe('running');
+    expect((await sys.deployments.getObservedDeployment(deploymentId)).status).toBe('running');
     gate.resolve();
     await held;
   });
