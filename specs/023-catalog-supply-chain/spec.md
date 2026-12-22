@@ -47,6 +47,8 @@ Unattended run. The first two bullets are the owner's stated defaults from the b
 - Q: What should the weekly rescan do when it finds a new problem in a bundle that is already published? → A: It **reports**: one tracking issue per app, created or updated in place, closed when the app has no unwaived fixable CRITICAL or HIGH finding. It never unpublishes, re-tags, re-attests or fails the catalog. Shipped attestations stay what they were at publish time; the rescan result is newer evidence, shown as such.
 - Q: Which platforms of a multi-platform image are inventoried and scanned? → A: Every platform among `linux/amd64` and `linux/arm64` (the architectures Hola supports) that the pinned image publishes. A single-platform image is covered on its one platform. The gate applies to every covered platform.
 - Q: Should the SBOM also be published as a separate downloadable artifact, besides the attestation? → A: **No.** The attestation is the only copy. Hola serves an SBOM for download only from a verified attestation, so a downloaded SBOM is always one whose origin was checked. A separate, unsigned copy would give a second, unverified answer.
+- Q: Should the catalog bot commit the scan summary to `qualification/<app>.json` (widening its branch-protection exception beyond `catalog.json`)? → A: Yes (owner, 2026-12-22). The bot commits `qualification/*.json#security`; the owner widens the exception (plan OPEN-3, resolved).
+- Q: How are fixable CRITICAL findings already present in pinned images when the gate lands handled? → A: Time-boxed waivers, then image bumps (owner, 2026-12-22). The first scan's findings each get a waiver (30 days, reason and owner) and one tracking issue per app; the images are bumped within the window. Nothing is blocked on day one (plan OPEN-4, resolved).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -271,7 +273,7 @@ Where an image publisher signs its images with a documented keyless identity, th
 - **A5**: Docker, `ghcr.io` and `mirror.gcr.io` are reachable in the authoring environment; Sigstore and some image registries (e.g. `lscr.io`) are not. Anything needing them is NOT RUN locally and proven in CI or by fixtures.
 - **A6**: Spec 017's qualification records are the home for per-app evidence; the scan summary extends them rather than creating a parallel record.
 - **A7**: Upstream publishers' image signatures are optional evidence (brief item 7). Where a publisher documents a keyless signing identity, the expected identity is recorded in catalog metadata and verified in CI; a mismatch fails CI for that image. Publishers that do not sign are recorded as "not declared", never as verified.
-- **A8**: How the scan summary reaches the qualification record on `main` (the catalog bot commits it, widening its branch-protection exception) needs the owner's confirmation (plan.md OPEN-3); FR-012 states the outcome, not the mechanism.
+- **A8**: How the scan summary reaches the qualification record on `main` (the catalog bot commits it, widening its branch-protection exception) was confirmed by the owner on 2026-12-22: the catalog bot commits it (plan.md OPEN-3, resolved); FR-012 states the outcome, not the mechanism.
 
 ## Dependencies
 
