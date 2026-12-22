@@ -165,6 +165,19 @@ describe('grants on the CLI', () => {
     expect(stopped.lines.at(-1)).toBe('Done (the app is not running; it applies at the next start).');
   });
 
+  it('an outcome newer than this CLI falls back to the deployment status, never `undefined`', async () => {
+    const running = await addPrints({ outcome: 'deferred-until-reboot' });
+    expect(running.lines.at(-1)).toBe('Done (no restart was needed).');
+    expect(running.lines.join('\n')).not.toContain('undefined');
+    vi.restoreAllMocks();
+    const stopped = await addPrints({ outcome: 'deferred-until-reboot' }, 'stopped');
+    expect(stopped.lines.at(-1)).toBe('Done (the app is not running; it applies at the next start).');
+    vi.restoreAllMocks();
+    // An inherited key is not an outcome either.
+    const proto = await addPrints({ outcome: 'toString' });
+    expect(proto.lines.at(-1)).toBe('Done (no restart was needed).');
+  });
+
   it('grants add --json is one document with the response fields and reads nothing more', async () => {
     const { lines, sdk } = await addPrints({ outcome: 'applied' }, 'running', { json: true });
     expect(lines).toHaveLength(1);

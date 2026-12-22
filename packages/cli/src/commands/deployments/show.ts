@@ -44,6 +44,8 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
       ['URL', d.url],
     ];
     for (const [k, v] of rows) if (v) console.log(`${`${k}:`.padEnd(13)}${v}`);
+    // hola#789: a stopped app (including one whose containers exited outside Hola) starts with `hola start`.
+    if (d.status === 'stopped') console.log(`${'Hint:'.padEnd(13)}start it with 'hola start ${d.id}'`);
     // #774: why the status has not moved, when queued work waits on SSO.
     if (d.waitingOn) console.log(`${'Waiting:'.padEnd(13)}${waitingOnDetail(d.waitingOn)}`);
     const isolation = isolationText(d.networkIsolation?.mode);

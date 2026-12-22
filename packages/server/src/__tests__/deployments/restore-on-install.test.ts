@@ -1663,12 +1663,18 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
   // =========================================================================
 
   describe('hola#784: a harvested default nobody changed takes the installed bundle value', () => {
-    /** One bundle compose per version; its `environment:` block is what the catalog harvests. */
+    /**
+     * One bundle compose per version; its `environment:` block is what the catalog harvests. Each
+     * setting is also interpolated into the command, so the operator can edit it (hola#788: a literal
+     * the compose never interpolates is fixed by the bundle).
+     */
     function bundleCompose(env: Record<string, string>): string {
+      const args = Object.keys(env).map((k) => `'$${k}'`);
       return [
         'services:',
         '  demoapp:',
         '    image: demoapp:latest',
+        `    command: ['demoapp', ${args.join(', ')}]`,
         '    volumes:',
         '      - ${HOLA_APP_DATA}:/data',
         '    environment:',

@@ -1910,6 +1910,17 @@ export type AppEnvVar = {
    * lack packager-provided labels; never set on a manifest-declared row.
    */
   autoDetected?: boolean;
+  /**
+   * Server-owned (hola#788): this `autoDetected` row's Compose `environment:`
+   * entry is a LITERAL (`KEY: "25"`), not `${KEY...}` interpolation, and the
+   * compose never interpolates the key anywhere else. The literal in the
+   * rendered compose wins over `.env`, so no value Hola stores can reach the
+   * container: the row is read-only, its `value` is the literal, and an
+   * operator write of any other value is refused (`ENV_FIXED_BY_BUNDLE`). A
+   * bundle makes such a setting editable with `KEY: ${KEY:-25}`. Derived from
+   * the release's compose on every write and read; a client cannot set it.
+   */
+  composeLiteral?: true;
   placeholder?: string;
   // --- string ---
   pattern?: string;

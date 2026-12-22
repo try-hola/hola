@@ -28,12 +28,22 @@ export interface DeployResult {
 export async function finalizeAndDeploy(
   sdk: HolaSdk,
   draftId: string,
-  opts: { name?: string; strict?: boolean; noStream?: boolean; allowMultiple?: boolean; profiles?: string[]; grants?: string[]; elevatedConsents?: string[] },
-  out: (msg: string) => void
+  opts: {
+    name?: string;
+    strict?: boolean;
+    noStream?: boolean;
+    allowMultiple?: boolean;
+    profiles?: string[];
+    grants?: string[];
+    elevatedConsents?: string[];
+  },
+  out: (msg: string) => void,
 ): Promise<DeployResult> {
   out('Validating…');
   const report = (await sdk.drafts.validate(draftId)) as {
-    ok?: boolean; errors?: Array<{ message: string }>; warnings?: Array<{ message: string }>;
+    ok?: boolean;
+    errors?: Array<{ message: string }>;
+    warnings?: Array<{ message: string }>;
   };
   for (const w of report.warnings ?? []) out(`  warning: ${w.message}`);
   if (report.errors?.length) {
@@ -48,7 +58,8 @@ export async function finalizeAndDeploy(
   if (opts.name) intended.name = opts.name;
   if (opts.allowMultiple !== undefined) intended.allowMultiple = opts.allowMultiple;
   const preflight = (await sdk.drafts.preflight(draftId, intended)) as {
-    ok?: boolean; checks?: Array<{ name: string; status: string; detail?: string }>;
+    ok?: boolean;
+    checks?: Array<{ name: string; status: string; detail?: string }>;
   };
   for (const c of preflight.checks ?? []) {
     if (c.status !== 'pass') out(`  ${c.status}: ${c.name}${c.detail ? ` — ${c.detail}` : ''}`);
@@ -59,7 +70,7 @@ export async function finalizeAndDeploy(
   // block a normal install — only a hard `fail` check does (Docker down, a port or
   // routing conflict, an env ERROR). `--strict` still gates on the full `ok` flag
   // for callers (e.g. CI) that want a spotless preflight.
-  const hardFail = (preflight.checks ?? []).some(c => c.status === 'fail');
+  const hardFail = (preflight.checks ?? []).some((c) => c.status === 'fail');
   if (opts.strict ? preflight.ok === false : hardFail) {
     throw new DeployAbort('Preflight failed.');
   }
@@ -74,7 +85,14 @@ export async function finalizeAndDeploy(
   if (host) out(`Host: ${host}`);
 
   out('Creating deployment…');
-  const dep = (await sdk.deployments.create({ draftId, name: opts.name, allowMultiple: opts.allowMultiple, profiles: opts.profiles, grants: opts.grants, elevatedConsents: opts.elevatedConsents })) as CreateDeploymentFromDraftResponse;
+  const dep = (await sdk.deployments.create({
+    draftId,
+    name: opts.name,
+    allowMultiple: opts.allowMultiple,
+    profiles: opts.profiles,
+    grants: opts.grants,
+    elevatedConsents: opts.elevatedConsents,
+  })) as CreateDeploymentFromDraftResponse;
   out(`Deployment ${dep.deploymentId} created (release ${dep.releaseId}).`);
 
   let status = 'created';
@@ -141,7 +159,10 @@ export function platformCompatHint(details: unknown): string | undefined {
   const d = details as { code?: unknown; required?: unknown; running?: unknown; newestCompatible?: unknown };
   const required = typeof d.required === 'string' ? d.required : undefined;
   const running = typeof d.running === 'string' ? d.running : 'an unknown version';
-  const fallback = typeof d.newestCompatible === 'string' ? ` The newest version this host can run is ${d.newestCompatible} (--app-version ${d.newestCompatible}).` : '';
+  const fallback =
+    typeof d.newestCompatible === 'string'
+      ? ` The newest version this host can run is ${d.newestCompatible} (--app-version ${d.newestCompatible}).`
+      : '';
   if (d.code === 'HOLA_VERSION_TOO_OLD' && required) {
     return `Hint: requires Hola ≥ ${required} (this host runs ${running}). Upgrade Hola, or install an earlier version of this app.${fallback}`;
   }
@@ -154,8 +175,77 @@ export function platformCompatHint(details: unknown): string | undefined {
   return undefined;
 }
 
-/** Stream job logs and poll until the job reaches a terminal state. */
-export async function watchJob(sdk: HolaSdk, jobId: string, out: (msg: string) => void): Promise<string> {
+/**
+ * Exit code for "the job's outcome is unknown" (hola#790): the CLI lost contact
+ * with the API while following a job and could not learn how it ended. Distinct
+ * from 1 (the command or the job failed) so a script can tell "it failed" from
+ * "go and look". 3 is the code the qualification harness already uses for a
+ * run that could not reach a verdict.
+ */
+export const EXIT_OUTCOME_UNKNOWN = 3;
+
+/**
+ * The API stayed unreachable while following a job, past every retry (hola#790).
+ * The job itself may still be running or may have finished: the message says
+ * so, never that it failed.
+ */
+export class JobOutcomeUnknownError extends Error {
+  constructor(
+    readonly jobId: string,
+    readonly deploymentId: string | undefined,
+    readonly lastError: unknown,
+  ) {
+    const why = lastError instanceof Error ? lastError.message : String(lastError);
+    super(
+      `Lost contact with the Hola API while following job ${jobId} (${why}). ` +
+        `The job's outcome is unknown: it may still be running, or it may have finished.`,
+    );
+    this.name = 'JobOutcomeUnknownError';
+  }
+}
+
+/**
+ * Whether an error reading a job is worth retrying (hola#790): the API could
+ * not be reached or answered from a proxy that could not reach it (a dropped
+ * connection, a timeout, a 502/503/504 while the server is busy restarting
+ * containers). A refusal the API itself made (401, 404, …) is not.
+ */
+export function isTransientApiError(err: unknown): boolean {
+  if (err instanceof HolaApiError) return [408, 429, 502, 503, 504].includes(err.status);
+  const msg =
+    err instanceof Error
+      ? `${err.name} ${err.message} ${String((err as { cause?: unknown }).cause ?? '')}`
+      : String(err);
+  return /fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|EAI_AGAIN|socket hang up|network|timed? ?out|terminated|other side closed/i.test(
+    msg,
+  );
+}
+
+/** How `watchJob` rides out an unreachable API (hola#790). Overridable for tests. */
+export interface WatchJobRetry {
+  /** Consecutive failed reads tolerated before giving up. Default 60 (about two minutes with the default delay). */
+  attempts?: number;
+  /** Wait between failed reads, in ms. Default 2000. */
+  delayMs?: number;
+}
+
+/**
+ * Stream job logs and poll until the job reaches a terminal state.
+ *
+ * A transient failure reading the job (hola#790) is retried, so a server busy
+ * restarting containers, or a proxy answering 502 meanwhile, does not end the
+ * command with a false failure; the job's real outcome is reported once the
+ * API answers again. Past the retry budget it throws
+ * {@link JobOutcomeUnknownError}, which `reportDeployError` reports as an
+ * unknown outcome with exit code {@link EXIT_OUTCOME_UNKNOWN}. The log stream is
+ * best-effort throughout: a dropped stream never decides the outcome.
+ */
+export async function watchJob(
+  sdk: HolaSdk,
+  jobId: string,
+  out: (msg: string) => void,
+  retry: WatchJobRetry = {},
+): Promise<string> {
   const base = process.env.HOLA_API_URL || 'http://localhost:3001';
   const token = process.env.HOLA_TOKEN;
   const controller = new AbortController();
@@ -170,12 +260,33 @@ export async function watchJob(sdk: HolaSdk, jobId: string, out: (msg: string) =
       } catch {
         // ignore non-JSON frames (heartbeats)
       }
-    }
-  ).catch(() => { /* aborted or stream error — non-fatal */ });
+    },
+  ).catch(() => {
+    /* aborted or stream error — non-fatal */
+  });
 
+  const attempts = retry.attempts ?? 60;
+  const delayMs = retry.delayMs ?? 2000;
+  let failures = 0;
+  let deploymentId: string | undefined;
   try {
     for (;;) {
-      const job = (await sdk.jobs.byId(jobId)) as { status?: string };
+      let job: { status?: string; deploymentId?: string };
+      try {
+        job = (await sdk.jobs.byId(jobId)) as { status?: string; deploymentId?: string };
+      } catch (err) {
+        if (!isTransientApiError(err)) throw err;
+        failures += 1;
+        if (failures > attempts) throw new JobOutcomeUnknownError(jobId, deploymentId, err);
+        if (failures === 1) {
+          out(`  Could not reach the Hola API (${err instanceof Error ? err.message : String(err)}); retrying…`);
+        }
+        await sleep(delayMs);
+        continue;
+      }
+      if (failures > 0) out('  Reconnected to the Hola API.');
+      failures = 0;
+      if (typeof job.deploymentId === 'string') deploymentId = job.deploymentId;
       const status = job.status ?? 'queued';
       if (status === 'completed' || status === 'failed') {
         return status;
@@ -213,11 +324,30 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
     else console.error(err.message);
     return undefined;
   }
+  // hola#790: the job was followed until the API stopped answering. Not a
+  // failure: say the outcome is unknown, how to look, and exit distinctly.
+  if (err instanceof JobOutcomeUnknownError) {
+    process.exitCode = EXIT_OUTCOME_UNKNOWN;
+    const check = err.deploymentId
+      ? `Check it once the API answers: 'hola show ${err.deploymentId}' (status) and 'hola logs ${err.deploymentId}'.`
+      : `Check it once the API answers: 'hola deployments' lists every app's status.`;
+    const hints = [check];
+    if (!(err.lastError instanceof HolaApiError)) hints.push(connectionHint().replace(/^Hint: /, ''));
+    if (opts.json)
+      printJsonError({ code: 'JOB_OUTCOME_UNKNOWN', message: err.message, details: { jobId: err.jobId } }, hints);
+    else {
+      console.error(err.message);
+      for (const h of hints) console.error(`Hint: ${h}`);
+    }
+    return undefined;
+  }
   const msg = err instanceof Error ? err.message : String(err);
   // Hints are collected rather than printed so `--json` can carry them inside
   // the one JSON document instead of interleaving prose with it.
   const hints: string[] = [];
-  const hint = (m: string) => { hints.push(m.replace(/^Hint: /, '')); };
+  const hint = (m: string) => {
+    hints.push(m.replace(/^Hint: /, ''));
+  };
   if (isUnauthorizedError(err)) hint('Hint: set HOLA_TOKEN to your admin API key.');
   // #614: the server refreshes the catalog once before reporting a missing
   // app/version, and says whether that refresh happened.
@@ -230,35 +360,38 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
   // (which is deliberately surface-neutral, SC-003 — it contains none of
   // these flags itself), so the hint is built from `details`, not sniffed
   // from the message text.
-  const details = err instanceof HolaApiError
-    ? (err.details as {
-        code?: string;
-        existing?: { id: string; name: string; channel: string };
-        channelPublished?: boolean;
-        // Restore-on-install (spec 007, contracts/cli.md).
-        candidateVersion?: string;
-        targetVersion?: string;
-        suggestedVersion?: string;
-        missingKeys?: string[];
-        required?: string[];
-        candidateId?: string;
-        candidateName?: string;
-        subdomain?: string;
-        // The install that was refused was also restoring (#493).
-        restore?: { candidateId: string; candidateIsExisting: boolean };
-        // ROLLBACK_REQUIRES_DATA_RESTORE (#584).
-        snapshotAvailable?: boolean;
-        boundaryVersions?: string[];
-        // TAILSCALE_SERVICE_NAME_TAKEN (spec 010).
-        deploymentId?: string;
-        // TAILSCALE_ONLY_UNSUPPORTED_AUTH / TAILSCALE_ONLY_NOT_CONNECTED (#596).
-        authMode?: string;
-        state?: string;
-        // GRANT_CONSENT_REQUIRED / ELEVATED_CONSENT_REQUIRED (spec 012).
-        unanswered?: Array<{ id: string; kind: string; impact?: string }>;
-        elevated?: Array<{ id: string; reason?: string; impact?: string }>;
-      } | undefined)
-    : undefined;
+  const details =
+    err instanceof HolaApiError
+      ? (err.details as
+          | {
+              code?: string;
+              existing?: { id: string; name: string; channel: string };
+              channelPublished?: boolean;
+              // Restore-on-install (spec 007, contracts/cli.md).
+              candidateVersion?: string;
+              targetVersion?: string;
+              suggestedVersion?: string;
+              missingKeys?: string[];
+              required?: string[];
+              candidateId?: string;
+              candidateName?: string;
+              subdomain?: string;
+              // The install that was refused was also restoring (#493).
+              restore?: { candidateId: string; candidateIsExisting: boolean };
+              // ROLLBACK_REQUIRES_DATA_RESTORE (#584).
+              snapshotAvailable?: boolean;
+              boundaryVersions?: string[];
+              // TAILSCALE_SERVICE_NAME_TAKEN (spec 010).
+              deploymentId?: string;
+              // TAILSCALE_ONLY_UNSUPPORTED_AUTH / TAILSCALE_ONLY_NOT_CONNECTED (#596).
+              authMode?: string;
+              state?: string;
+              // GRANT_CONSENT_REQUIRED / ELEVATED_CONSENT_REQUIRED (spec 012).
+              unanswered?: Array<{ id: string; kind: string; impact?: string }>;
+              elevated?: Array<{ id: string; reason?: string; impact?: string }>;
+            }
+          | undefined)
+      : undefined;
   // Spec 010: the 400 codes are top-level, the 409 ones ride `details.code`
   // under a CONFLICT envelope; either way one code decides the hint.
   const tsCode = details?.code ?? (err instanceof HolaApiError ? err.code : undefined);
@@ -308,7 +441,7 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
         `. Pick a candidate with an environment record, or use --carry-env.`,
     );
   } else if (details?.code === 'RESTORE_ACK_REQUIRED' && details.required?.length) {
-    hint(`Hint: add ${details.required.map(c => `--ack ${c}`).join(' ')} to proceed.`);
+    hint(`Hint: add ${details.required.map((c) => `--ack ${c}`).join(' ')} to proceed.`);
   } else if (details?.code === 'RESTORE_CANDIDATE_GONE' || details?.code === 'RESTORE_CANDIDATE_BUSY') {
     hint('Hint: the candidate changed since it was chosen. Re-read the current set with --restore-list.');
   } else if (details?.code === 'RESTORE_NOT_SUPPORTED') {
@@ -331,14 +464,18 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
   else if (details?.code === 'GRANT_CONSENT_REQUIRED' && details.unanswered?.length) {
     for (const g of details.unanswered) hint(`Hint: ${g.id} — ${g.impact ?? 'needs an answer'}`);
     const flag = (g: { id: string; kind: string }, yes: boolean) =>
-      g.kind === 'elevated' ? `--${yes ? 'accept' : 'decline'}-elevated ${g.id}` : `--${yes ? 'grant' : 'decline-grant'} ${g.id}`;
+      g.kind === 'elevated'
+        ? `--${yes ? 'accept' : 'decline'}-elevated ${g.id}`
+        : `--${yes ? 'grant' : 'decline-grant'} ${g.id}`;
     hint(
       `Hint: answer each one: consent with ${details.unanswered.map((g) => flag(g, true)).join(' ')}, ` +
         `or decline with ${details.unanswered.map((g) => flag(g, false)).join(' ')}.`,
     );
   } else if (details?.code === 'ELEVATED_CONSENT_REQUIRED' && details.elevated?.length) {
     for (const g of details.elevated) hint(`Hint: ${g.id} — ${g.reason ?? ''}${g.impact ? ` (${g.impact})` : ''}`);
-    hint(`Hint: after reviewing the host impact, add ${details.elevated.map((g) => `--accept-elevated ${g.id}`).join(' ')}.`);
+    hint(
+      `Hint: after reviewing the host impact, add ${details.elevated.map((g) => `--accept-elevated ${g.id}`).join(' ')}.`,
+    );
   }
   // #584: an image-only rollback across a one-way (data-migrating) upgrade.
   // Built from `details`, like the codes above: whether a snapshot exists
@@ -370,7 +507,9 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
         'Re-run with --ack-forward-auth to confirm you accept that.',
     );
   } else if (tsCode === 'TAILSCALE_CREDENTIAL_REQUIRED') {
-    hint('Hint: supply a Tailscale credential with --auth-key-file <path> or --auth-key-stdin (never as a flag value).');
+    hint(
+      'Hint: supply a Tailscale credential with --auth-key-file <path> or --auth-key-stdin (never as a flag value).',
+    );
   } else if (tsCode === 'TAILSCALE_ONLY_ACK_REQUIRED') {
     hint(
       'Hint: Tailscale-only removes the normal address; if the private address stops working the app is unreachable. ' +
@@ -379,7 +518,7 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
   } else if (tsCode === 'TAILSCALE_ONLY_UNSUPPORTED_AUTH') {
     hint(
       `Hint: this app signs in with ${typeof details?.authMode === 'string' ? details.authMode : 'SSO'}, which is tied to its public hostname. ` +
-        "Keep --exposure both (the default).",
+        'Keep --exposure both (the default).',
     );
   } else if (tsCode === 'TAILSCALE_ONLY_NOT_CONNECTED') {
     hint(
@@ -402,12 +541,15 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
     hint('Hint: choose a different instance name with --name (e.g. --name myapp-2).');
   }
   if (opts.json) {
-    printJsonError({
-      ...(err instanceof HolaApiError
-        ? { status: err.status, code: err.code, details: err.details, requestId: err.requestId }
-        : {}),
-      message: msg,
-    }, hints);
+    printJsonError(
+      {
+        ...(err instanceof HolaApiError
+          ? { status: err.status, code: err.code, details: err.details, requestId: err.requestId }
+          : {}),
+        message: msg,
+      },
+      hints,
+    );
   } else {
     console.error(`Failed: ${msg}`);
     for (const h of hints) console.error(`Hint: ${h}`);
@@ -425,12 +567,20 @@ export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): 
  * are dropped by `JSON.stringify`.
  */
 export function printJsonError(
-  error: { status?: number; code?: string; message: string; details?: unknown; requestId?: string; action?: string; reason?: string },
+  error: {
+    status?: number;
+    code?: string;
+    message: string;
+    details?: unknown;
+    requestId?: string;
+    action?: string;
+    reason?: string;
+  },
   hints: string[] = [],
 ): void {
   console.log(JSON.stringify({ error, ...(hints.length ? { hints } : {}) }, null, 2));
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

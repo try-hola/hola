@@ -7,7 +7,31 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- **A setting the bundle's Compose file sets as a literal is read-only** (#788). Hola offers a
+  bundle's compose `environment:` entries as settings, but a literal entry (`KEY: "25"`) wins
+  over the `.env` Hola renders, so a changed value was stored and shown but never reached the
+  container. Such a setting is now shown read-only with the value the app runs with, and an
+  edit is refused with a message naming the key (`ENV_FIXED_BY_BUNDLE`) from `hola install
+  --set`, `hola config --set`, the install wizard and the Configuration tab. A value stored
+  for one before this change is shown, and kept on the next write, as the literal it actually
+  runs with. `hola config` lists such settings. Bundle authors make a setting editable by
+  writing `KEY: ${KEY:-25}` (docs/MANIFEST_AGREEMENT.md).
+- **The CLI rides out a brief loss of the API while following a job** (#790). A dropped
+  connection, a timeout or a 502/503/504 while the server restarts containers is retried for
+  about two minutes, and the job's real outcome is reported. If the API never answers, the
+  CLI says the job's outcome is unknown and how to check it, and exits with code `3`
+  (`JOB_OUTCOME_UNKNOWN` under `--json`) instead of 1.
+
+### Fixed
+
+- A deployment whose containers exited outside Hola (`docker kill`, `docker stop`) no longer
+  reads as `running` (#789). The next `hola show`, dashboard detail read or reconcile pass marks
+  it `stopped`, writes what exited to the deployment log, and `hola show` suggests `hola start`.
+- `hola grants add|revoke` and `hola mcp target enable` no longer print `undefined` when the
+  server reports a grant-change outcome this CLI does not know; they fall back to the
+  deployment's status, as the dashboard does.
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 

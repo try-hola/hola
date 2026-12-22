@@ -18,8 +18,7 @@ import type { ComposeHealthContainer } from './docker';
 
 /** What Docker said about one compose project. */
 export type ObservedProject =
-  | { kind: 'containers'; containers: ComposeHealthContainer[] }
-  | { kind: 'unreachable'; error: string };
+  { kind: 'containers'; containers: ComposeHealthContainer[] } | { kind: 'unreachable'; error: string };
 
 export interface ReconciledStatus {
   status: 'running' | 'stopped' | 'error';
@@ -43,7 +42,10 @@ export type ReleaseEvidence =
   | { kind: 'other'; releaseIds: string[] };
 
 /** Compare the containers' `sh.hola.release` labels with the active release (pure). */
-export function releaseEvidence(containers: readonly ComposeHealthContainer[], activeReleaseId: string): ReleaseEvidence {
+export function releaseEvidence(
+  containers: readonly ComposeHealthContainer[],
+  activeReleaseId: string,
+): ReleaseEvidence {
   const labelled = [...new Set(containers.flatMap((c) => (c.release ? [c.release] : [])))];
   if (labelled.length === 0) return { kind: 'unlabelled' };
   if (labelled.includes(activeReleaseId)) return { kind: 'agrees' };
@@ -74,7 +76,11 @@ export const TRANSIENT_STATUSES: ReadonlySet<string> = new Set(['installing', 'u
  *   - containers present, none running → `stopped` / `stopped`
  *   - no containers → `error` / `failed`, the operation was interrupted
  */
-export function decideReconciledStatus(previous: string, observed: ObservedProject, record?: ReconcileRecord): ReconciledStatus {
+export function decideReconciledStatus(
+  previous: string,
+  observed: ObservedProject,
+  record?: ReconcileRecord,
+): ReconciledStatus {
   if (observed.kind === 'unreachable') {
     return {
       status: 'error',
@@ -108,10 +114,18 @@ export function decideReconciledStatus(previous: string, observed: ObservedProje
     };
   }
   if (containers.some((c) => c.state === 'running' || c.state === 'restarting')) {
-    return { status: 'running', lifecycleState: 'active', reason: `Interrupted while '${previous}'; containers are running, so the app is marked running.` };
+    return {
+      status: 'running',
+      lifecycleState: 'active',
+      reason: `Interrupted while '${previous}'; containers are running, so the app is marked running.`,
+    };
   }
   if (containers.length > 0) {
-    return { status: 'stopped', lifecycleState: 'stopped', reason: `Interrupted while '${previous}'; containers exist but none is running, so the app is marked stopped.` };
+    return {
+      status: 'stopped',
+      lifecycleState: 'stopped',
+      reason: `Interrupted while '${previous}'; containers exist but none is running, so the app is marked stopped.`,
+    };
   }
   return {
     status: 'error',
@@ -141,7 +155,13 @@ export interface BootHealCandidate {
 /** Deployments that get exactly one restart after boot: recorded running, not busy, and unhealthy now. */
 export function selectBootHealTargets(candidates: BootHealCandidate[]): string[] {
   return candidates
-    .filter((c) => c.status === 'running' && !c.busy && c.observed.kind === 'containers' && needsBootRestart(c.observed.containers))
+    .filter(
+      (c) =>
+        c.status === 'running' &&
+        !c.busy &&
+        c.observed.kind === 'containers' &&
+        needsBootRestart(c.observed.containers),
+    )
     .map((c) => c.deploymentId);
 }
 
@@ -159,4 +179,49 @@ export function bootHealDelayMs(): number {
   if (!raw) return DEFAULT_BOOT_HEAL_DELAY_MS;
   const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_BOOT_HEAL_DELAY_MS;
+}
+
+/** A container that is up as far as the app's status goes. */
+function isUp(c: ComposeHealthContainer): boolean {
+  return c.state === 'running' || c.state === 'restarting';
+}
+
+/**
+ * Decide whether a SETTLED deployment's recorded status still matches its
+ * containers (hola#789). Asked by every reconcile pass and every detail read,
+ * for a deployment no job is moving; `undefined` means the record stands.
+ *
+ * - Docker unreachable → the record stands: a daemon hiccup is not evidence
+ *   that the app stopped.
+ * - recorded `running`, nothing up (every container exited — stopped or killed
+ *   outside Hola, which Docker does not restart under `unless-stopped` — or
+ *   none left) → `stopped` / `stopped`, naming what exited and how to start it.
+ * - any other status stands: `error` and the transient ones are a job's
+ *   verdict, and a `stopped` app whose containers run again (started outside
+ *   Hola) is left for `hola start`, which brings the record and the project
+ *   back together; only the direction that overstates the app is corrected.
+ */
+export function decideObservedStatus(
+  deploymentId: string,
+  recorded: string,
+  observed: ObservedProject,
+): ReconciledStatus | undefined {
+  if (observed.kind === 'unreachable') return undefined;
+  const { containers } = observed;
+  const up = containers.some(isUp);
+  if (recorded === 'running' && !up) {
+    const exited = containers
+      .map((c) => (c.exitCode !== undefined ? `${c.name} (exit ${c.exitCode})` : `${c.name} (${c.state})`))
+      .join(', ');
+    return {
+      status: 'stopped',
+      lifecycleState: 'stopped',
+      reason:
+        (containers.length > 0
+          ? `The app's containers are no longer running: ${exited}. They were stopped outside Hola`
+          : `The app has no containers: they were removed outside Hola`) +
+        `, so the app is marked stopped. Start it with \`hola start ${deploymentId}\`.`,
+    };
+  }
+  return undefined;
 }

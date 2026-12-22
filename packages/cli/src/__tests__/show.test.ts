@@ -144,3 +144,25 @@ describe('hola show / deployments signature column (spec 013)', () => {
     expect(policyLine({ ...base, status: 'unsigned' } as DeploymentSignature)).toBe('  policy:    optional');
   });
 });
+
+describe('hola show of a stopped deployment (hola#789)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('says how to start it; a running one gets no such hint', async () => {
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+      logs.push(String(m));
+    });
+    const sdk = (status: string) =>
+      ({
+        deployments: { byId: vi.fn(async () => ({ id: 'omni-1', name: 'omni', app: 'omnigraph', status })) },
+      }) as unknown as HolaSdk;
+    await runShow('omni-1', {}, { sdk: sdk('stopped') });
+    expect(logs).toContain(`${'Hint:'.padEnd(13)}start it with 'hola start omni-1'`);
+    logs.length = 0;
+    await runShow('omni-1', {}, { sdk: sdk('running') });
+    expect(logs.some((l) => l.includes('hola start'))).toBe(false);
+  });
+});

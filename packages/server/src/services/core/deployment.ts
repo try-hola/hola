@@ -166,6 +166,7 @@ import {
 import {
   TRANSIENT_STATUSES,
   decideReconciledStatus,
+  decideObservedStatus,
   selectBootHealTargets,
   bootHealEnabled,
   bootHealDelayMs,
@@ -215,6 +216,7 @@ import {
 } from './profile-change';
 import type { DraftService, FinalizedArtifacts, FinalizedManifest } from './draft';
 import { mergeAppEnv } from './draft';
+import { assertNoComposeLiteralEdits, pinComposeLiteralEnv } from './compose-parser';
 import { autoDetectedSeedValues, isUntouchedAutoDetected } from './upgrade-env';
 import type { RegistryCredentialService } from './registry-credentials';
 import type { PullCredentials } from './bundles';
@@ -4783,6 +4785,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       while (this.fullPass) await this.fullPass.catch(() => undefined);
       const pass = (async () => {
         const ids = [...this.deployments.keys()];
+        // The recorded status follows the containers (hola#789), before anything reads it below.
+        for (const id of ids) await this.refreshObservedStatus(id);
         await Promise.all(ids.map((id) => this.reconcilePlatformAttachments(id)));
         // Claims are read after the passes: under `legacy` there are none, which detaches every app network.
         const claimed = new Set<string>();
@@ -4826,6 +4830,54 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
     }
     return rows;
+  }
+
+  /**
+   * Make a settled deployment's recorded status follow its containers (hola#789): a deployment
+   * recorded `running` whose containers exited outside Hola reads as `stopped`
+   * (`decideObservedStatus`). A deployment a job is moving is left to the job, and an unreachable
+   * daemon changes nothing. Never throws.
+   */
+  private async refreshObservedStatus(deploymentId: string): Promise<void> {
+    try {
+      const before = this.deployments.get(deploymentId);
+      if (!before || before.status !== 'running') return;
+      if (this.jobService.isDeploymentBusy(deploymentId)) return;
+      let observed: ObservedProject;
+      try {
+        observed = {
+          kind: 'containers',
+          containers: await this.dockerService.composeHealth(this.projectName(deploymentId)),
+        };
+      } catch (err) {
+        observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
+      }
+      const deployment = this.deployments.get(deploymentId);
+      // A job that started, or a status that moved, while Docker was asked settles it instead.
+      if (!deployment || deployment.status !== before.status || this.jobService.isDeploymentBusy(deploymentId)) return;
+      const decision = decideObservedStatus(deploymentId, deployment.status, observed);
+      if (!decision) return;
+      const previous = deployment.status;
+      deployment.status = decision.status;
+      deployment.lifecycleState = decision.lifecycleState;
+      deployment.lastUpdated = new Date().toISOString();
+      this.deployments.set(deploymentId, deployment);
+      await this.persistDeployment(deployment);
+      this.logger.warn('Deployment status follows its containers', { deploymentId, previous, status: decision.status });
+      await this.loggingService.logDeployment(deploymentId, 'warn', decision.reason).catch(() => undefined);
+    } catch (err) {
+      this.logger.warn('Could not refresh a deployment status from its containers', {
+        deploymentId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /** The detail read (`hola show`, the dashboard) reports the containers' real state (hola#789). */
+  override async getDeployment(deploymentId: string): Promise<GetDeploymentResponse> {
+    await this.ensureLoaded();
+    await this.refreshObservedStatus(deploymentId);
+    return super.getDeployment(deploymentId);
   }
 
   /** One whole reconcile on request (spec 002 slice 05): attachments, the MCP route, then a gateway pass. Never throws. */
@@ -6228,7 +6280,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (!manifestPath) return { appEnv: [], systemOverrides: {} };
     const manifest = await this.readActiveManifest(deployment);
     if (!manifest) return { appEnv: [], systemOverrides: {} };
-    return { appEnv: manifest.appEnv ?? [], systemOverrides: manifest.systemOverrides ?? {} };
+    // A release stored before hola#788 may hold an operator value for a setting its compose fixes;
+    // what runs is the literal, so that is what is shown.
+    return {
+      appEnv: pinComposeLiteralEnv(manifest.appEnv ?? [], manifest.composeOverride),
+      systemOverrides: manifest.systemOverrides ?? {},
+    };
   }
 
   /**
@@ -6305,7 +6362,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // is left untouched. Then validate the merged result against that spec, so
       // e.g. removing a required var is rejected rather than silently breaking
       // the app.
-      const merged = mergeAppEnv(manifest.appEnv ?? [], request.env ?? [], request.removeEnvKeys ?? []);
+      //
+      // A setting the compose fixes to a literal is refused (hola#788), and the stored rows are pinned
+      // to what runs first, so a value stored before that rule is corrected rather than kept.
+      assertNoComposeLiteralEdits(manifest.appEnv ?? [], request.env ?? [], manifest.composeOverride);
+      const merged = pinComposeLiteralEnv(
+        mergeAppEnv(
+          pinComposeLiteralEnv(manifest.appEnv ?? [], manifest.composeOverride),
+          request.env ?? [],
+          request.removeEnvKeys ?? [],
+        ),
+        manifest.composeOverride,
+      );
       // A setting an MCP endpoint's `params` bind is part of a public path (spec 002, slice 05, D05-8):
       // a value outside the placeholder grammar is refused before anything is written.
       const declaredMcp = declaredMcpEndpoints({ accepts: manifest.accepts, mcp: manifest.mcp });

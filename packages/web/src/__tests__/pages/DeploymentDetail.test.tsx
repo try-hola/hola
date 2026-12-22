@@ -385,6 +385,27 @@ describe('DeploymentDetail Configuration tab', () => {
     fireEvent.click(screen.getByText('Advanced (1)'));
     expect(screen.getByText('GITEA__server__HTTP_PORT')).toBeInTheDocument();
   });
+
+  it('marks a setting the bundle fixes as such, and keeps it read-only while editing (hola#788)', async () => {
+    deploymentsApi.config.mockResolvedValueOnce({
+      appEnv: [
+        ...config.appEnv,
+        { key: 'GRACE_SECONDS', value: '25', isSecret: false, autoDetected: true, composeLiteral: true as const },
+      ],
+      systemOverrides: config.systemOverrides,
+    });
+    renderDetail();
+
+    await waitFor(() => expect(screen.getByText('ADMIN_USER')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('Advanced (1)'));
+    expect(screen.getByTestId('env-fixed-GRACE_SECONDS').getAttribute('title')).toContain(
+      'GRACE_SECONDS: ${GRACE_SECONDS:-<default>}',
+    );
+
+    fireEvent.click(screen.getByText('Edit Configuration'));
+    const input = (await screen.findByTestId('param-GRACE_SECONDS-fixed')).parentElement!.querySelector('input')!;
+    expect(input.readOnly).toBe(true);
+  });
 });
 
 /**

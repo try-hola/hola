@@ -42,7 +42,7 @@ function parseUpserts(set?: string | string[]): AppEnvVar[] {
 export async function runConfig(
   deploymentId: string,
   opts: ConfigOptions,
-  injected?: { sdk?: HolaSdk }
+  injected?: { sdk?: HolaSdk },
 ): Promise<PatchDeploymentResponse | GetDeploymentConfigResponse | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   const out = (m: string) => console.log(m);
@@ -58,6 +58,11 @@ export async function runConfig(
       } else {
         if (cfg.appEnv.length === 0) out('(no environment variables)');
         for (const e of cfg.appEnv) out(`${e.key}=${e.isSecret ? '***' : e.value}`);
+        // hola#788: a setting the bundle's compose sets as a literal cannot be changed with --set.
+        const fixed = cfg.appEnv.filter((e) => e.composeLiteral).map((e) => e.key);
+        if (fixed.length > 0) {
+          out(`\n# fixed by the bundle (its Compose file sets the value; --set cannot change it): ${fixed.join(', ')}`);
+        }
         const overrides = Object.entries(cfg.systemOverrides ?? {});
         if (overrides.length > 0) {
           out('\n# system overrides');
@@ -71,7 +76,9 @@ export async function runConfig(
     const summary = [
       upserts.length ? `set ${upserts.map((u) => u.key).join(', ')}` : '',
       removeEnvKeys.length ? `unset ${removeEnvKeys.join(', ')}` : '',
-    ].filter(Boolean).join('; ');
+    ]
+      .filter(Boolean)
+      .join('; ');
     out(`Updating ${deploymentId} config (${summary})…`);
 
     const res = (await sdk.deployments.update(deploymentId, {
