@@ -843,6 +843,16 @@ interface ReleaseProfileSwitch {
  */
 const POINTER_MOVE_INCOMPLETE = 'pointerMoveIncomplete';
 
+/**
+ * The grant-history length a restart found when it first read an incomplete
+ * pointer-move job (#792), pinned into the job's payload before anything else
+ * can change the record. Every entry before it was written while the dead
+ * operation held the grant lock, so it is the operation's own; anything after
+ * it was an operator's change made while the job waited in the queue, and a
+ * settle must not take it for the operation's.
+ */
+const POINTER_MOVE_HISTORY_MARK = 'pointerMoveHistoryMark';
+
 /** What a crash-interrupted pointer move was: an upgrade (promote) or a rollback. */
 type PointerMoveKind = 'upgrade' | 'rollback';
 
@@ -8020,11 +8030,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     deployment.rollbackAvailable = this.countReleases(deployment.id) > 1;
     // The grants go back with the pointer, BEFORE the restored release is
     // re-rendered: its deploy-time gate must judge it by its own grants.
+    const mcpBefore = JSON.stringify([deployment.mcpEnabled ?? false, deployment.mcpConsents ?? []]);
     const grantOutcome = this.revertPromoteGrants(deployment, payload.revertGrants, moved, movedVersion, kind);
     // And the profile selection the move re-resolved (#711).
     restoreSwitchedProfiles(deployment, payload, previous);
     this.deployments.set(deployment.id, deployment);
     await this.persistDeployment(deployment);
+    // A consent given back (or taken away) is served from now, not from the next periodic pass:
+    // a startup pass may already have read the record as the interrupted operation left it.
+    if (JSON.stringify([deployment.mcpEnabled ?? false, deployment.mcpConsents ?? []]) !== mcpBefore)
+      this.scheduleMcpReconcile(deployment.id);
     if (grantOutcome) await logBoth(grantOutcome.level, grantOutcome.message);
     const facts = await this.readReleaseFacts(deployment.id, previous);
     await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
@@ -8117,9 +8132,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       if (grants && typeof grants === 'object' && !Array.isArray(grants)) {
         const start = (grants as { historyStart?: unknown }).historyStart;
         const length = deployment.grantHistory?.length ?? 0;
+        const pinned = payload[POINTER_MOVE_HISTORY_MARK];
         completed.revertGrants = {
           ...grants,
-          historyMark: typeof start === 'number' && start > length ? start : length,
+          historyMark:
+            typeof pinned === 'number' && typeof start === 'number' && pinned >= start
+              ? pinned
+              : typeof start === 'number' && start > length
+                ? start
+                : length,
         };
       }
       if (via.job) {
@@ -8175,6 +8196,46 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       } catch (err) {
         this.logger.warn('Could not settle an interrupted pointer move', {
           deploymentId: deployment.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  /**
+   * Pin the grant-history mark of every pointer-move job the previous process
+   * left incomplete (#792), at startup, before any grant change can land: the
+   * job settles only when the queue reaches it, and an operator's revoke and
+   * re-consent made meanwhile would otherwise be read as the dead operation's
+   * own, and undone with it. A job already pinned (by an earlier restart) keeps
+   * its mark. Best effort per job: an unpinned job falls back to the history
+   * length when it settles.
+   */
+  private async pinIncompletePointerMoveMarks(): Promise<void> {
+    const read = this.jobService.pendingPayload?.bind(this.jobService);
+    const replace = this.jobService.replacePendingPayload?.bind(this.jobService);
+    if (!read || !replace) return;
+    let queued: Awaited<ReturnType<JobService['listJobs']>>;
+    try {
+      queued = await this.jobService.listJobs({ status: 'queued' });
+    } catch (err) {
+      this.logger.warn('Could not read the queued jobs to settle', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+    for (const job of queued) {
+      const deployment = job.deploymentId ? this.deployments.get(job.deploymentId) : undefined;
+      if (!deployment) continue;
+      try {
+        const payload = await read(job.id);
+        if (!payload || payload[POINTER_MOVE_INCOMPLETE] !== true || payload[POINTER_MOVE_HISTORY_MARK] !== undefined)
+          continue;
+        await replace(job.id, { ...payload, [POINTER_MOVE_HISTORY_MARK]: deployment.grantHistory?.length ?? 0 });
+      } catch (err) {
+        this.logger.warn('Could not pin an interrupted pointer move', {
+          deploymentId: deployment.id,
+          jobId: job.id,
           error: err instanceof Error ? err.message : String(err),
         });
       }
@@ -11953,6 +12014,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // health pass. Housekeeping: none of it may stop the server loading.
     // A promote made with `autoStart: false` has no job to settle it (#792).
     await this.settlePointerMoveIntents();
+    await this.pinIncompletePointerMoveMarks();
     await this.reconcileInterruptedDeployments().catch((err) => {
       this.logger.warn('Startup reconciliation failed', { error: err instanceof Error ? err.message : String(err) });
     });

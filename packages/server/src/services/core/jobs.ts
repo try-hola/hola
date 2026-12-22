@@ -283,6 +283,13 @@ export interface JobService extends HealthCheckable {
    */
   replacePendingPayload?(id: string, payload: Record<string, unknown>): Promise<boolean>;
   /**
+   * The payload of a job that has not started, or undefined once it has left
+   * `queued` (#792): what a restart reads to pin, before anything else can
+   * change the record, what a job left incomplete by the previous process will
+   * settle against. A test double that keeps no payloads may leave it out.
+   */
+  pendingPayload?(id: string): Promise<Record<string, unknown> | undefined>;
+  /**
    * Called once a job has been failed by its deadline (#573), after the failure
    * is recorded, so the owner of what the job was changing can say so too: the
    * job service cannot reach a deployment record. Best effort; never awaited by
@@ -927,6 +934,13 @@ export class RealJobService implements JobService {
     // The deployment id rides in the payload (see `createJob`); it is not the caller's to change.
     await this.repo.update(id, { payload: { ...payload, deploymentId: entity.payload?.deploymentId } });
     return true;
+  }
+
+  async pendingPayload(id: string): Promise<Record<string, unknown> | undefined> {
+    await this.ensureStarted();
+    const entity = await this.repo.findById(id);
+    if (!entity || entity.status !== 'pending') return undefined;
+    return { ...(entity.payload ?? {}) };
   }
 
   async listJobs(filter?: { deploymentId?: string; status?: SharedJobStatus }): Promise<SharedJob[]> {
