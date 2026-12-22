@@ -149,8 +149,12 @@ describe('HSTS (hola#708)', () => {
     expect(parseHstsSetting(undefined)).toEqual({ ok: true, setting: { enabled: true, includeSubdomains: false } });
     expect(parseHstsSetting('  ')).toEqual({ ok: true, setting: { enabled: true, includeSubdomains: false } });
     expect(parseHstsSetting('ON')).toEqual({ ok: true, setting: { enabled: true, includeSubdomains: false } });
-    expect(parseHstsSetting('Include-Subdomains')).toEqual({ ok: true, setting: { enabled: true, includeSubdomains: true } });
-    for (const off of ['off', 'false', '0', 'no']) expect(parseHstsSetting(off)).toEqual({ ok: true, setting: { enabled: false } });
+    expect(parseHstsSetting('Include-Subdomains')).toEqual({
+      ok: true,
+      setting: { enabled: true, includeSubdomains: true },
+    });
+    for (const off of ['off', 'false', '0', 'no'])
+      expect(parseHstsSetting(off)).toEqual({ ok: true, setting: { enabled: false } });
     expect(parseHstsSetting('preload')).toMatchObject({ ok: false });
   });
 });

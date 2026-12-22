@@ -35,7 +35,10 @@ describe('upload lane', () => {
 
   test('lane on: a declaring host is served on the lane alone and gets an SNI passthrough', async () => {
     const routing = service(true);
-    const immich = { ...routing.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true };
+    const immich = {
+      ...routing.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }),
+      largeUploads: true,
+    };
     const gitea = routing.generateRule({ deploymentId: 'gitea-a', appName: 'gitea', port: 3000 });
     await routing.activateRoute(immich);
     await routing.activateRoute(gitea);
@@ -84,12 +87,20 @@ describe('upload lane', () => {
     for (const router of Object.values(dynamic.http.routers) as Array<{ rule: string; entryPoints: string[] }>) {
       if (router.rule.includes('paperless.local.hola')) expect(router.entryPoints).not.toContain('websecure');
     }
-    expect(dynamic.http.routers['paperless-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-paperless-a']);
+    expect(dynamic.http.routers['paperless-a'].middlewares).toEqual([
+      'hola-hsts',
+      'hola-strip-identity',
+      'ak-paperless-a',
+    ]);
   });
 
   test('lane on: a held (tailscale-only) host gets nothing, lane included', async () => {
     const routing = service(true);
-    const rule = { ...routing.generateRule({ deploymentId: 'immich-a', appName: 'immich' }), largeUploads: true, held: true };
+    const rule = {
+      ...routing.generateRule({ deploymentId: 'immich-a', appName: 'immich' }),
+      largeUploads: true,
+      held: true,
+    };
     await routing.activateRoute(rule);
 
     const dynamic = parseYAML(await storage.readFileAsString(DYNAMIC));
@@ -99,7 +110,10 @@ describe('upload lane', () => {
 
   test('lane off: the declaration is ignored and the output matches a stack without the lane', async () => {
     const off = service(false);
-    await off.activateRoute({ ...off.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    await off.activateRoute({
+      ...off.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }),
+      largeUploads: true,
+    });
     const withFlag = await storage.readFileAsString(DYNAMIC);
 
     const baseline = new MockStorageService();
@@ -116,13 +130,23 @@ describe('upload lane', () => {
   test('lane on in wildcard (DNS-01) mode: not used, byte-identical to lane off', async () => {
     // One `*.<base>` certificate lets browsers coalesce connections across app
     // hosts, so an SNI-routed lane would 404 other hosts' coalesced requests.
-    const wildcard = new RealRoutingService(storage, { baseDomain: 'local.hola', certResolver: 'le', uploadLane: true });
-    await wildcard.activateRoute({ ...wildcard.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    const wildcard = new RealRoutingService(storage, {
+      baseDomain: 'local.hola',
+      certResolver: 'le',
+      uploadLane: true,
+    });
+    await wildcard.activateRoute({
+      ...wildcard.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }),
+      largeUploads: true,
+    });
     const laneOn = await storage.readFileAsString(DYNAMIC);
 
     const other = new MockStorageService();
     const off = new RealRoutingService(other, { baseDomain: 'local.hola', certResolver: 'le', uploadLane: false });
-    await off.activateRoute({ ...off.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    await off.activateRoute({
+      ...off.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }),
+      largeUploads: true,
+    });
     expect(laneOn).toBe(await other.readFileAsString(DYNAMIC));
     const dynamic = parseYAML(laneOn);
     expect(dynamic.tcp).toBeUndefined();
@@ -141,30 +165,71 @@ describe('upload lane', () => {
   });
 
   test('an out-of-bounds readTimeout refuses the lane: byte-identical to lane off (hola#641)', async () => {
-    const refused = new RealRoutingService(storage, { baseDomain: 'local.hola', uploadLane: true, uploadLaneReadTimeout: '7h' });
-    await refused.activateRoute({ ...refused.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    const refused = new RealRoutingService(storage, {
+      baseDomain: 'local.hola',
+      uploadLane: true,
+      uploadLaneReadTimeout: '7h',
+    });
+    await refused.activateRoute({
+      ...refused.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }),
+      largeUploads: true,
+    });
     const laneRefused = await storage.readFileAsString(DYNAMIC);
 
     const other = new MockStorageService();
     const off = new RealRoutingService(other, { baseDomain: 'local.hola', uploadLane: false });
-    await off.activateRoute({ ...off.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    await off.activateRoute({
+      ...off.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }),
+      largeUploads: true,
+    });
     expect(laneRefused).toBe(await other.readFileAsString(DYNAMIC));
     expect(parseYAML(laneRefused).tcp).toBeUndefined();
   });
 
   test('an in-bounds readTimeout keeps the lane', async () => {
-    const routing = new RealRoutingService(storage, { baseDomain: 'local.hola', uploadLane: true, uploadLaneReadTimeout: '2h' });
-    await routing.activateRoute({ ...routing.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }), largeUploads: true });
+    const routing = new RealRoutingService(storage, {
+      baseDomain: 'local.hola',
+      uploadLane: true,
+      uploadLaneReadTimeout: '2h',
+    });
+    await routing.activateRoute({
+      ...routing.generateRule({ deploymentId: 'immich-a', appName: 'immich', port: 2283 }),
+      largeUploads: true,
+    });
     expect(parseYAML(await storage.readFileAsString(DYNAMIC)).tcp.routers['immich-a-upload-lane']).toBeDefined();
   });
 
   test('parseUploadLaneReadTimeout: 60s..6h, whole number with an optional s/m/h unit', () => {
-    for (const [value, seconds] of [['60s', 60], ['60', 60], ['1m', 60], ['3600s', 3600], [' 90m ', 5400], ['6h', 21600], ['21600', 21600]] as const) {
+    for (const [value, seconds] of [
+      ['60s', 60],
+      ['60', 60],
+      ['1m', 60],
+      ['3600s', 3600],
+      [' 90m ', 5400],
+      ['6h', 21600],
+      ['21600', 21600],
+    ] as const) {
       expect(parseUploadLaneReadTimeout(value)).toEqual({ ok: true, seconds });
     }
     expect(parseUploadLaneReadTimeout(undefined)).toEqual({ ok: true, seconds: 3600 });
     expect(parseUploadLaneReadTimeout('')).toEqual({ ok: true, seconds: 3600 });
-    for (const value of ['59s', '0', '6h1s', '21601', '7h', '361m', '1d', '1h30m', '3600ms', '-60s', '1.5h', 'abc', '3600S', '0060s', '99999999']) {
+    for (const value of [
+      '59s',
+      '0',
+      '6h1s',
+      '21601',
+      '7h',
+      '361m',
+      '1d',
+      '1h30m',
+      '3600ms',
+      '-60s',
+      '1.5h',
+      'abc',
+      '3600S',
+      '0060s',
+      '99999999',
+    ]) {
       const verdict = parseUploadLaneReadTimeout(value);
       expect(verdict.ok).toBe(false);
       if (!verdict.ok) expect(verdict.message).toContain('between 60s and 6h');

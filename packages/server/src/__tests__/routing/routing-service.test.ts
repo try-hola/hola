@@ -37,11 +37,11 @@ describe('RoutingService', () => {
 
   test('derives the host from the per-deployment subdomain, falling back to appName (#246)', () => {
     // A subdomain (from the user-supplied name) drives the host…
-    expect(routing.generateRule({ deploymentId: 'gitea-abc', appName: 'gitea', subdomain: 'work-desk' }).host)
-      .toBe('work-desk.local.hola');
+    expect(routing.generateRule({ deploymentId: 'gitea-abc', appName: 'gitea', subdomain: 'work-desk' }).host).toBe(
+      'work-desk.local.hola',
+    );
     // …and its absence (a pre-multi-instance deployment) falls back to the app id.
-    expect(routing.generateRule({ deploymentId: 'gitea-abc', appName: 'gitea' }).host)
-      .toBe('gitea.local.hola');
+    expect(routing.generateRule({ deploymentId: 'gitea-abc', appName: 'gitea' }).host).toBe('gitea.local.hola');
   });
 
   test('checkSubdomain reports available / taken / invalid (#246)', async () => {
@@ -143,7 +143,11 @@ describe('RoutingService', () => {
     const dynamic = parseYAML(await storage.readFileAsString('runtime/traefik/dynamic.yml'));
 
     // The app router strips client-sent identity headers, then is gated.
-    expect(dynamic.http.routers['grafana-dep-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-grafana-dep-a']);
+    expect(dynamic.http.routers['grafana-dep-a'].middlewares).toEqual([
+      'hola-hsts',
+      'hola-strip-identity',
+      'ak-grafana-dep-a',
+    ]);
     // The middleware points at the outpost's forward-auth endpoint with identity headers.
     const mw = dynamic.http.middlewares['ak-grafana-dep-a'].forwardAuth;
     expect(mw.address).toBe('http://authentik-server:9000/outpost.goauthentik.io/auth/traefik');
@@ -153,7 +157,9 @@ describe('RoutingService', () => {
     const outpost = dynamic.http.routers['grafana-dep-a-ak-outpost'];
     expect(outpost.rule).toBe('Host(`grafana.local.hola`) && PathPrefix(`/outpost.goauthentik.io/`)');
     expect(outpost.priority).toBeGreaterThan(1);
-    expect(dynamic.http.services['grafana-dep-a-ak-outpost'].loadBalancer.servers[0].url).toBe('http://authentik-server:9000');
+    expect(dynamic.http.services['grafana-dep-a-ak-outpost'].loadBalancer.servers[0].url).toBe(
+      'http://authentik-server:9000',
+    );
 
     // forwardAuth survives a restart rebuild (persisted on the rule).
     const fresh = new RealRoutingService(storage, { baseDomain: 'local.hola' });
@@ -166,14 +172,22 @@ describe('RoutingService', () => {
     const base = routing.generateRule({ deploymentId: 'remo-dep-a', appName: 'remo', port: 8080 });
     const rule = {
       ...base,
-      forwardAuth: { name: 'ak-remo-dep-a', outpostUrl: 'http://authentik-server:9000', bypassPaths: ['/api/v1/setup/'] },
+      forwardAuth: {
+        name: 'ak-remo-dep-a',
+        outpostUrl: 'http://authentik-server:9000',
+        bypassPaths: ['/api/v1/setup/'],
+      },
     };
     await routing.activateRoute(rule);
 
     const dynamic = parseYAML(await storage.readFileAsString('runtime/traefik/dynamic.yml'));
 
     // The base app router is still gated by the forward-auth middleware.
-    expect(dynamic.http.routers['remo-dep-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-remo-dep-a']);
+    expect(dynamic.http.routers['remo-dep-a'].middlewares).toEqual([
+      'hola-hsts',
+      'hola-strip-identity',
+      'ak-remo-dep-a',
+    ]);
 
     // The bypass router matches the exempt prefix, beats the Host router, routes
     // straight to the app service, and carries NO gate (the app's own token gates
@@ -202,7 +216,11 @@ describe('RoutingService', () => {
     const dynamic = parseYAML(await storage.readFileAsString('runtime/traefik/dynamic.yml'));
 
     // The base app router is still gated by the forward-auth middleware.
-    expect(dynamic.http.routers['calibre-dep-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-calibre-dep-a']);
+    expect(dynamic.http.routers['calibre-dep-a'].middlewares).toEqual([
+      'hola-hsts',
+      'hola-strip-identity',
+      'ak-calibre-dep-a',
+    ]);
 
     // The plain (unprotected) bypass router is unaffected — no gate.
     const plainBypass = dynamic.http.routers['calibre-dep-a-bypass-0'];
@@ -247,7 +265,15 @@ describe('RoutingService', () => {
     expect(dynamic.http.routers['plain-dep-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity']);
     const strip = dynamic.http.middlewares['hola-strip-identity'].headers.customRequestHeaders;
     // Traefik deletes a request header whose configured value is empty.
-    for (const header of ['X-authentik-username', 'X-authentik-groups', 'X-authentik-email', 'X-authentik-name', 'X-authentik-uid', 'X-authentik-jwt', 'X-Hola-Identity-Secret']) {
+    for (const header of [
+      'X-authentik-username',
+      'X-authentik-groups',
+      'X-authentik-email',
+      'X-authentik-name',
+      'X-authentik-uid',
+      'X-authentik-jwt',
+      'X-Hola-Identity-Secret',
+    ]) {
       expect(strip[header]).toBe('');
     }
   });
@@ -270,9 +296,15 @@ describe('RoutingService', () => {
     const routers = dynamic.http.routers;
 
     // Strip first, then the gate sets verified identity, then the secret proves it.
-    expect(routers['calibre-dep-c'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-calibre-dep-c', 'calibre-dep-c-identity-secret']);
-    expect(dynamic.http.middlewares['calibre-dep-c-identity-secret'].headers.customRequestHeaders)
-      .toEqual({ 'X-Hola-Identity-Secret': 'the-identity-secret' });
+    expect(routers['calibre-dep-c'].middlewares).toEqual([
+      'hola-hsts',
+      'hola-strip-identity',
+      'ak-calibre-dep-c',
+      'calibre-dep-c-identity-secret',
+    ]);
+    expect(dynamic.http.middlewares['calibre-dep-c-identity-secret'].headers.customRequestHeaders).toEqual({
+      'X-Hola-Identity-Secret': 'the-identity-secret',
+    });
 
     // No other router references it — a request that skipped the gate must not
     // carry the proof that it passed one.
@@ -283,9 +315,12 @@ describe('RoutingService', () => {
 
   test('a gated app with no identitySecret emits no identity-secret middleware', async () => {
     const base = routing.generateRule({ deploymentId: 'grafana-dep-b', appName: 'grafana', port: 3000 });
-    await routing.activateRoute({ ...base, forwardAuth: { name: 'ak-grafana-dep-b', outpostUrl: 'http://authentik-server:9000' } });
+    await routing.activateRoute({
+      ...base,
+      forwardAuth: { name: 'ak-grafana-dep-b', outpostUrl: 'http://authentik-server:9000' },
+    });
     const dynamic = parseYAML(await storage.readFileAsString('runtime/traefik/dynamic.yml'));
-    expect(Object.keys(dynamic.http.middlewares).some(k => k.endsWith('-identity-secret'))).toBe(false);
+    expect(Object.keys(dynamic.http.middlewares).some((k) => k.endsWith('-identity-secret'))).toBe(false);
   });
 
   test('protectedBypassPaths without a secret emits no basicAuth middleware or protected routers (defensive)', async () => {
@@ -295,7 +330,11 @@ describe('RoutingService', () => {
     const base = routing.generateRule({ deploymentId: 'calibre-dep-b', appName: 'calibre-web', port: 8083 });
     const rule = {
       ...base,
-      forwardAuth: { name: 'ak-calibre-dep-b', outpostUrl: 'http://authentik-server:9000', protectedBypassPaths: ['/opds'] },
+      forwardAuth: {
+        name: 'ak-calibre-dep-b',
+        outpostUrl: 'http://authentik-server:9000',
+        protectedBypassPaths: ['/opds'],
+      },
     };
     await routing.activateRoute(rule);
 
@@ -344,13 +383,16 @@ describe('RoutingService', () => {
       };
 
       // SSO off -> no Authentik route.
-      expect(coreRoutesFromEnv({ ...base, HOLA_AUTH_MODE: 'none' }).map(r => r.name).sort())
-        .toEqual(['hola-web', 'traefik-dashboard']);
+      expect(
+        coreRoutesFromEnv({ ...base, HOLA_AUTH_MODE: 'none' })
+          .map((r) => r.name)
+          .sort(),
+      ).toEqual(['hola-web', 'traefik-dashboard']);
 
       // SSO on -> Authentik route added.
       const withAuth = coreRoutesFromEnv({ ...base, HOLA_AUTH_MODE: 'authentik' });
-      expect(withAuth.map(r => r.name).sort()).toEqual(['authentik', 'hola-web', 'traefik-dashboard']);
-      expect(withAuth.find(r => r.name === 'authentik')?.url).toBe('http://authentik-server:9000');
+      expect(withAuth.map((r) => r.name).sort()).toEqual(['authentik', 'hola-web', 'traefik-dashboard']);
+      expect(withAuth.find((r) => r.name === 'authentik')?.url).toBe('http://authentik-server:9000');
 
       // Unset hosts are skipped entirely.
       expect(coreRoutesFromEnv({})).toEqual([]);
@@ -367,7 +409,7 @@ describe('RoutingService', () => {
 
       test('a domain with no credential emits NO route at all', () => {
         const routes = coreRoutesFromEnv({ HOLA_DOMAIN: 'app.example.com', TRAEFIK_DASHBOARD_DOMAIN: HOST });
-        expect(routes.map(r => r.name)).toEqual(['hola-web']);
+        expect(routes.map((r) => r.name)).toEqual(['hola-web']);
         expect(traefikDashboardStatus({ TRAEFIK_DASHBOARD_DOMAIN: HOST })).toEqual({ state: 'blocked', host: HOST });
       });
 
@@ -400,17 +442,22 @@ describe('RoutingService', () => {
       });
 
       test('the rendered router carries a basicAuth middleware, and the middleware exists', async () => {
-        await routing.emitCoreRoutes(coreRoutesFromEnv({
-          HOLA_DOMAIN: 'app.example.com',
-          TRAEFIK_DASHBOARD_DOMAIN: HOST,
-          // Contains `-`, which bcrypt's alphabet ([./A-Za-z0-9]) lacks, so the
-          // hash can never contain it by chance — a bare `pw` matched a random
-          // hash about 1 run in 80.
-          TRAEFIK_DASHBOARD_PASSWORD: 'plaintext-dashboard-pw',
-        }));
+        await routing.emitCoreRoutes(
+          coreRoutesFromEnv({
+            HOLA_DOMAIN: 'app.example.com',
+            TRAEFIK_DASHBOARD_DOMAIN: HOST,
+            // Contains `-`, which bcrypt's alphabet ([./A-Za-z0-9]) lacks, so the
+            // hash can never contain it by chance — a bare `pw` matched a random
+            // hash about 1 run in 80.
+            TRAEFIK_DASHBOARD_PASSWORD: 'plaintext-dashboard-pw',
+          }),
+        );
         const core = parseYAML(await storage.readFileAsString('runtime/traefik/core.yml'));
 
-        expect(core.http.routers['traefik-dashboard'].middlewares).toEqual(['hola-core-hsts', 'traefik-dashboard-auth']);
+        expect(core.http.routers['traefik-dashboard'].middlewares).toEqual([
+          'hola-core-hsts',
+          'traefik-dashboard-auth',
+        ]);
         const mw = core.http.middlewares['traefik-dashboard-auth'];
         expect(mw.basicAuth.users[0].startsWith('admin:$2')).toBe(true);
         expect(mw.basicAuth.removeHeader).toBe(true);
