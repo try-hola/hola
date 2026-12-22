@@ -68,9 +68,10 @@ describe('US2: pointer moves under the deployment lock', () => {
     await waitForJob(sys.jobs, promoted.jobId!);
     const seen = instrument(sys, deploymentId);
     const rb = await sys.deployments.rollback(deploymentId, {});
+    // The job comes first since #792, as a promote's: it is the durable record of the rollback.
     expect(seen).toEqual([
-      { what: 'pointer', locked: true },
       { what: 'job', locked: true },
+      { what: 'pointer', locked: true },
     ]);
     expect((await waitForJob(sys.jobs, rb.jobId)).status).toBe('completed');
   });

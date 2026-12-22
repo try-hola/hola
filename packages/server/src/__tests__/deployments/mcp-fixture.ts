@@ -152,6 +152,11 @@ export interface McpSystem {
   cleanup(): Promise<void>;
   /** A second service over the same storage, Docker and provider (a server restart): its start-up pass runs. */
   restart(): Promise<RealDeploymentService>;
+  /**
+   * A new server process over the same data dir, Docker and provider, with its OWN job queue (the
+   * old process's queue may still hold a deployment lock it will never release): its start-up pass runs.
+   */
+  restartProcess(): Promise<{ deployments: RealDeploymentService; jobs: RealJobService }>;
   /** A second service over the same storage, Docker and provider that has NOT loaded anything yet (a server that just started). */
   unloaded(): RealDeploymentService;
   /** The platform containers exist on this host (Traefik and the MCP gateway). */
@@ -254,6 +259,28 @@ export async function makeMcpSystem(
       await next.listDeployments({});
       await next.networkIsolationStarted();
       return next;
+    },
+    async restartProcess() {
+      const nextJobs = new RealJobService(new RealDatabaseService(storage), logging);
+      const next = new RealDeploymentService(
+        storage,
+        nextJobs,
+        docker,
+        drafts,
+        new RealRoutingService(storage, { baseDomain: 'local.hola' }),
+        logging,
+        new NoneProvisionerService(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mcp,
+        env.runtime,
+      );
+      await next.listDeployments({});
+      await next.networkIsolationStarted();
+      return { deployments: next, jobs: nextJobs };
     },
     unloaded() {
       return new RealDeploymentService(

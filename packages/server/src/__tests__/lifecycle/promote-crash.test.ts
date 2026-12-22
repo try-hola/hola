@@ -17,8 +17,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ComposeHealthContainer } from '../../services/core/docker';
 import {
-  ControlledDocker,
+  crashAt as crashAtLine,
   finalizedDraft,
+  persistedPointer,
+  restartWith as restartOn,
   makeLifecycleSystem,
   installApp,
   waitForJob,
@@ -39,43 +41,11 @@ describe("a crash between a promote's job creation and its pointer move or compl
     await rm(dataRoot, { recursive: true, force: true });
   });
 
-  /**
-   * The "dead" process: from now on `method` never returns for this
-   * deployment, so the promote stops there with the lock held, as a server
-   * killed at that line would leave the data dir. Nothing of it runs again.
-   */
-  function crashAt(method: 'promoteRelease' | 'syncReleaseDisplayFields', deploymentId: string) {
-    const svc = sys.deployments as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-    const original = svc[method].bind(sys.deployments);
-    let reached = false;
-    svc[method] = (...args: unknown[]) => {
-      if (args[0] !== deploymentId) return original(...args);
-      reached = true;
-      return new Promise(() => undefined);
-    };
-    return () => reached;
-  }
-
-  /** "Restart" the server on the same data dir; Docker reports `containers` for the project. */
-  async function restartWith(deploymentId: string, containers: ComposeHealthContainer[]) {
-    const docker = new ControlledDocker();
-    docker.healthByProject.set(`hola-${deploymentId}`, containers);
-    const next = makeLifecycleSystem(dataRoot, { versions, docker });
-    next.deployments.bootHealScheduler = (fn, ms) => {
-      void fn;
-      void ms;
-      const t = setTimeout(() => {}, 1 << 30);
-      clearTimeout(t);
-      return t;
-    };
-    await next.deployments.warmUp();
-    return next;
-  }
-
-  /** The active-release pointer as persisted. */
-  async function pointer(on: LifecycleSystem, deploymentId: string): Promise<string | undefined> {
-    return JSON.parse(await on.storage.readFileAsString(`deployments/${deploymentId}/metadata.json`)).currentReleaseId;
-  }
+  const crashAt = (method: 'promoteRelease' | 'syncReleaseDisplayFields', deploymentId: string) =>
+    crashAtLine(sys, method, deploymentId);
+  const restartWith = (deploymentId: string, containers: ComposeHealthContainer[]) =>
+    restartOn(dataRoot, versions, deploymentId, containers);
+  const pointer = persistedPointer;
 
   /** The one job the dead promote left for this deployment, run to its end by the new process. */
   async function promoteJob(on: LifecycleSystem, deploymentId: string, installJobId: string | undefined) {

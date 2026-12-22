@@ -17,7 +17,7 @@ import { RealDatabaseService } from '../../services/core/database';
 import { RealLoggingService } from '../../services/core/logging';
 import { RealJobService } from '../../services/core/jobs';
 import { RealValidationService } from '../../services/core/validation';
-import { MockDockerService } from '../../services/core/docker';
+import { MockDockerService, type ComposeHealthContainer } from '../../services/core/docker';
 import { MockSystemMonitoringService } from '../../services/core/system-monitoring';
 import { MockProvisionerService } from '../../services/core/provisioner';
 import type { AppUpgradeMeta } from '@hola/shared';
@@ -84,7 +84,9 @@ export class ControlledDocker extends MockDockerService {
     return this.pullResult;
   }
 
-  override async composeUp(...args: Parameters<MockDockerService['composeUp']>): Promise<{ success: boolean; output: string }> {
+  override async composeUp(
+    ...args: Parameters<MockDockerService['composeUp']>
+  ): Promise<{ success: boolean; output: string }> {
     if (!this.upResult.success) return this.upResult;
     return super.composeUp(...args);
   }
@@ -111,7 +113,15 @@ export function makeLifecycleSystem(
   const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
   const validation = new RealValidationService(docker, new MockSystemMonitoringService(), storage, routing);
   const drafts = new RealDraftService(storage, opts.catalog ?? makeVersionedCatalog(opts.versions), validation);
-  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new MockProvisionerService());
+  const deployments = new RealDeploymentService(
+    storage,
+    jobs,
+    docker,
+    drafts,
+    routing,
+    logging,
+    new MockProvisionerService(),
+  );
   return { storage, jobs, logging, docker, drafts, deployments };
 }
 
@@ -137,7 +147,9 @@ export async function waitUntil(predicate: () => Promise<boolean> | boolean, tim
 
 export function deferred<T = void>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => { resolve = r; });
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
   return { promise, resolve };
 }
 
@@ -159,4 +171,52 @@ export async function installApp(sys: LifecycleSystem, version: string, opts?: {
   const created = await sys.deployments.createFromDraft({ draftId, name: opts?.name ?? opts?.appId ?? 'fixture' });
   if (created.jobId) await waitForJob(sys.jobs, created.jobId);
   return created;
+}
+
+/**
+ * Crash injection (#672, #792): from now on `method` never returns for this
+ * deployment, so the operation stops there with whatever locks it holds, as a
+ * server killed at that line would leave the data dir. Nothing of it runs
+ * again. Returns whether the line was reached.
+ */
+export function crashAt(
+  sys: LifecycleSystem,
+  method: 'promoteRelease' | 'syncReleaseDisplayFields',
+  deploymentId: string,
+): () => boolean {
+  const svc = sys.deployments as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const original = svc[method].bind(sys.deployments);
+  let reached = false;
+  svc[method] = (...args: unknown[]) => {
+    if (args[0] !== deploymentId) return original(...args);
+    reached = true;
+    return new Promise(() => undefined);
+  };
+  return () => reached;
+}
+
+/** "Restart" the server on the same data dir; Docker reports `containers` for the deployment's project. */
+export async function restartWith(
+  dataRoot: string,
+  versions: Record<string, CatalogVersion>,
+  deploymentId: string,
+  containers: ComposeHealthContainer[],
+): Promise<LifecycleSystem> {
+  const docker = new ControlledDocker();
+  docker.healthByProject.set(`hola-${deploymentId}`, containers);
+  const next = makeLifecycleSystem(dataRoot, { versions, docker });
+  next.deployments.bootHealScheduler = (fn, ms) => {
+    void fn;
+    void ms;
+    const t = setTimeout(() => {}, 1 << 30);
+    clearTimeout(t);
+    return t;
+  };
+  await next.deployments.warmUp();
+  return next;
+}
+
+/** The active-release pointer as persisted. */
+export async function persistedPointer(on: LifecycleSystem, deploymentId: string): Promise<string | undefined> {
+  return JSON.parse(await on.storage.readFileAsString(`deployments/${deploymentId}/metadata.json`)).currentReleaseId;
 }

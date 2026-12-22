@@ -88,6 +88,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
   without deploying: the previous release is active again, with its profile selection and
   grants, and the dashboard shows the version that is running. Before, the app could report the
   new version while the old one served, and no job or log said why.
+- **A rollback, or an upgrade made without starting it, interrupted by a server restart is undone
+  too** (#792). A rollback's job is now created before the active release changes, like an
+  upgrade's, and records the MCP consents the rollback removes. If the server stops before the
+  rollback is recorded, the job fails at startup without running: the release that was active,
+  its rollback target, profile selection, grants and MCP consents are back, or the deployment log
+  says nothing changed. An upgrade with `autoStart: false` has no job, so it writes the same
+  record to the deployment's data directory, and startup settles it the same way.
 - **A lifecycle job acts on the release it was created for** (#538). A deploy, rollback or
   restart resolves its target release once, when it starts, and every step (the Compose file,
   SSO provisioning, the instance record, registry credentials, image retention) reads that
