@@ -1,7 +1,12 @@
 // hola#603: the bare base domain redirects to the dashboard (spec 016, US6).
 import { describe, test, expect } from 'bun:test';
 import { parse as parseYAML } from 'yaml';
-import { coreRoutesFromEnv, RealRoutingService, reservedCoreHosts, rootRedirectHost } from '../../services/core/routing';
+import {
+  coreRoutesFromEnv,
+  RealRoutingService,
+  reservedCoreHosts,
+  rootRedirectHost,
+} from '../../services/core/routing';
 import { MockStorageService } from '../../services/core/storage';
 
 const ENV = { HOLA_DOMAIN: 'hola.example.com', HOLA_BASE_DOMAIN: 'example.com' };
@@ -9,7 +14,7 @@ const ENV = { HOLA_DOMAIN: 'hola.example.com', HOLA_BASE_DOMAIN: 'example.com' }
 describe('base-domain redirect (hola#603)', () => {
   test('is on by default when the base domain differs from the dashboard domain', () => {
     expect(rootRedirectHost(ENV)).toBe('example.com');
-    const route = coreRoutesFromEnv(ENV).find(r => r.name === 'hola-root-redirect');
+    const route = coreRoutesFromEnv(ENV).find((r) => r.name === 'hola-root-redirect');
     expect(route).toEqual({ name: 'hola-root-redirect', host: 'example.com', redirectTo: 'https://hola.example.com' });
   });
 
@@ -18,7 +23,7 @@ describe('base-domain redirect (hola#603)', () => {
     expect(rootRedirectHost({ HOLA_DOMAIN: 'hola.example.com' })).toBeUndefined();
     for (const off of ['off', 'false', '0', 'no', 'OFF']) {
       expect(rootRedirectHost({ ...ENV, HOLA_ROOT_REDIRECT: off })).toBeUndefined();
-      expect(coreRoutesFromEnv({ ...ENV, HOLA_ROOT_REDIRECT: off }).map(r => r.name)).toEqual(['hola-web']);
+      expect(coreRoutesFromEnv({ ...ENV, HOLA_ROOT_REDIRECT: off }).map((r) => r.name)).toEqual(['hola-web']);
     }
     expect(rootRedirectHost({ ...ENV, HOLA_ROOT_REDIRECT: 'on' })).toBe('example.com');
   });
@@ -29,9 +34,9 @@ describe('base-domain redirect (hola#603)', () => {
       { ...ENV, TRAEFIK_DASHBOARD_DOMAIN: 'example.com' },
     ]) {
       expect(rootRedirectHost(env)).toBeUndefined();
-      const hosts = coreRoutesFromEnv({ ...env, HOLA_AUTH_MODE: 'authentik' }).map(r => r.host.toLowerCase());
-      expect(hosts.filter(h => h === 'example.com').length).toBeLessThanOrEqual(1);
-      expect(coreRoutesFromEnv(env).some(r => r.name === 'hola-root-redirect')).toBe(false);
+      const hosts = coreRoutesFromEnv({ ...env, HOLA_AUTH_MODE: 'authentik' }).map((r) => r.host.toLowerCase());
+      expect(hosts.filter((h) => h === 'example.com').length).toBeLessThanOrEqual(1);
+      expect(coreRoutesFromEnv(env).some((r) => r.name === 'hola-root-redirect')).toBe(false);
     }
   });
 
@@ -43,7 +48,7 @@ describe('base-domain redirect (hola#603)', () => {
     const router = core.http.routers['hola-root-redirect'];
     expect(router.rule).toBe('Host(`example.com`)');
     expect(router.service).toBe('noop@internal');
-    expect(router.middlewares).toEqual(['hola-root-redirect-to-dashboard']);
+    expect(router.middlewares).toEqual(['hola-core-hsts', 'hola-root-redirect-to-dashboard']);
     expect(core.http.services['hola-root-redirect']).toBeUndefined();
     const mw = core.http.middlewares['hola-root-redirect-to-dashboard'].redirectRegex;
     expect(mw.permanent).toBe(false);

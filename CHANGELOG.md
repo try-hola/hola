@@ -40,6 +40,32 @@ the [releases page](https://github.com/try-hola/hola/releases).
   and deleting the user's MCP tokens is retried until it succeeds. That retry queue is now kept
   in `config/mcp/oauth-cleanup.json` instead of only in memory, so a restart no longer leaves
   memberships and tokens behind. Re-binding a user cancels their pending cleanup.
+### Added
+
+- **HSTS on app and dashboard routes** (#708): every HTTPS route Hola emits (apps, the
+  dashboard, the Traefik dashboard, Authentik and the base-domain redirect) now sends
+  `Strict-Transport-Security` with a 180-day `max-age` and never `preload`. Traefik sends it only
+  on requests that arrived over TLS, so a plain-HTTP setup never gets it. `includeSubDomains` is
+  off unless `HOLA_HSTS=include-subdomains` is set, which only an operator who owns and serves
+  the whole domain over HTTPS should do; `HOLA_HSTS=off` removes the header. The Compose file
+  passes `HOLA_HSTS` to the server. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+### Changed
+
+- **MCP (not shipped) follow-ups** (#763): the create-draft response carries the app's declared
+  MCP endpoints, so the install wizard no longer reads the draft a second time; each client-setup
+  configuration names its harness row in a structured `proofRow` field instead of the label; the
+  tool-name grammar is exported once from `@hola/shared` and used by the server, the CLI and the
+  dashboard; and an operator listing removes from the tool picker a tool that its profile was
+  granted by name and no longer sees, so the picker stops offering a tool an app has dropped.
+
+### Fixed
+
+- **MCP gateway (not shipped): an upstream's sign-in response or redirect no longer reaches the
+  client** (#744). When an app's MCP endpoint answers with 401, 403, 407 or a 3xx redirect, the
+  gateway now returns `502` with `{"error":"mcp-upstream-error"}` and none of the upstream's
+  headers or body. Hola's own 401 challenge (for a missing or unknown token), its 403 and its
+  rate-limit responses are unchanged.
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 

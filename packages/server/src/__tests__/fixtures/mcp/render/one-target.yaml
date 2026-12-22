@@ -45,6 +45,14 @@ routes:
     timeout: { responseIdleTimeout: 120s }
     responseHeaderModifier:
       remove: [www-authenticate, location]
+    transformations:
+      response:
+        metadata:
+          holaUpstreamRefused: 'response.code == 401 || response.code == 403 || response.code == 407 || (response.code >= 300 && response.code <= 399)'
+        replace: 'metadata.holaUpstreamRefused ? {"content-type": "application/json"} : null'
+        set:
+          ':status': 'metadata.holaUpstreamRefused ? 502 : null'
+        body: 'metadata.holaUpstreamRefused ? {"error": "mcp-upstream-error"} : null'
     requestHeaderModifier:
       remove: [authorization, proxy-authorization, cookie, x-api-key, x-hola-identity-secret, x-authentik-username, x-authentik-groups, x-authentik-entitlements, x-authentik-email, x-authentik-name, x-authentik-uid, x-authentik-jwt, x-authentik-meta-jwks, x-authentik-meta-outpost, x-authentik-meta-provider, x-authentik-meta-app, x-authentik-meta-version, x-forwarded-for, x-forwarded-host, x-forwarded-port, x-forwarded-proto, x-forwarded-server, x-forwarded-prefix, x-forwarded-uri, x-forwarded-method, x-real-ip, forwarded]
   backends:

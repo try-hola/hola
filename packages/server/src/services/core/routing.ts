@@ -433,6 +433,58 @@ function stripIdentityMiddleware(): Record<string, unknown> {
 }
 
 /**
+ * HTTP Strict Transport Security on every HTTPS router Hola emits (hola#708).
+ *
+ * Apps and the platform's own routes are served over TLS only (`websecure`, or
+ * the loopback `uploads` lane that also terminates TLS), but a browser that
+ * first reaches a host over plain HTTP was never told to stay on HTTPS. Each
+ * router therefore carries a `headers` middleware with `stsSeconds`.
+ *
+ * Conservative by design:
+ * - `max-age` is 180 days: long enough to be useful (and the minimum Nextcloud's
+ *   own security scan accepts), short enough that a host taken off HTTPS
+ *   recovers within months, not years.
+ * - never `preload`: that is a submission to browser vendors, an operator's call.
+ * - `includeSubDomains` only when the operator opts in with
+ *   `HOLA_HSTS=include-subdomains`: it pins every name under the host, which is
+ *   only safe for an operator who owns the whole domain.
+ * - `HOLA_HSTS=off` emits no HSTS at all.
+ *
+ * Traefik only sends the header on a TLS request (`forceSTSHeader` is left
+ * off), so a router reached over plain HTTP — the development overlay's
+ * HTTP-only entrypoint, for one — never sends it even if one were attached
+ * there. The MCP route has no browser client and gets none.
+ */
+export const HSTS_MAX_AGE_SECONDS = 180 * 24 * 60 * 60;
+
+export type HstsSetting = { enabled: false } | { enabled: true; includeSubdomains: boolean };
+
+/** Judge `HOLA_HSTS`: blank or `on` (default), `include-subdomains`, `off`. Anything else is refused. */
+export function parseHstsSetting(
+  raw: string | undefined,
+): { ok: true; setting: HstsSetting } | { ok: false; message: string } {
+  const value = raw?.trim().toLowerCase() ?? '';
+  if (value === '' || value === 'on') return { ok: true, setting: { enabled: true, includeSubdomains: false } };
+  if (value === 'include-subdomains') return { ok: true, setting: { enabled: true, includeSubdomains: true } };
+  if (['off', 'false', '0', 'no'].includes(value)) return { ok: true, setting: { enabled: false } };
+  return { ok: false, message: `HOLA_HSTS='${raw?.trim()}' is not one of on, include-subdomains or off` };
+}
+
+/** Middleware names: one per file, since Traefik skips a name defined twice across the file provider. */
+const HSTS_MIDDLEWARE = 'hola-hsts';
+const CORE_HSTS_MIDDLEWARE = 'hola-core-hsts';
+
+function hstsMiddleware(setting: Extract<HstsSetting, { enabled: true }>): Record<string, unknown> {
+  return {
+    headers: {
+      stsSeconds: HSTS_MAX_AGE_SECONDS,
+      stsIncludeSubdomains: setting.includeSubdomains,
+      stsPreload: false,
+    },
+  };
+}
+
+/**
  * The TLS block stamped on every emitted router.
  *
  * Empty `tls: {}` keeps the entrypoint's default cert resolver with on-demand,
@@ -539,6 +591,7 @@ function renderDynamicConfig(
   baseDomain: string,
   certResolver?: string,
   uploadLane = false,
+  hsts: HstsSetting = { enabled: false },
 ): string {
   const routers: Record<string, unknown> = {};
   const services: Record<string, unknown> = {};
@@ -673,6 +726,18 @@ function renderDynamicConfig(
       },
     };
 
+    if (hsts.enabled) {
+      // Every router this host produced is an HTTPS router (`websecure`, or
+      // the TLS-terminating upload lane): each gets HSTS, first, so a response
+      // a later middleware writes (a forward-auth redirect) carries it too.
+      middlewares[HSTS_MIDDLEWARE] = hstsMiddleware(hsts);
+      for (const name of Object.keys(routers)) {
+        if (routersBefore.has(name)) continue;
+        const r = routers[name] as Record<string, unknown>;
+        r.middlewares = [HSTS_MIDDLEWARE, ...((r.middlewares as string[] | undefined) ?? [])];
+      }
+    }
+
     if (uploadLane && rule.largeUploads === true) {
       // Every router this host just produced (app, outpost, bypasses) moves to
       // the lane together, so the gate is the same one. They must LEAVE
@@ -721,7 +786,12 @@ function renderDynamicConfig(
 }
 
 /** Render the file-provider config for the platform's core routes (deterministic). */
-function renderCoreConfig(routes: CoreRoute[], baseDomain: string, certResolver?: string): string {
+function renderCoreConfig(
+  routes: CoreRoute[],
+  baseDomain: string,
+  certResolver?: string,
+  hsts: HstsSetting = { enabled: false },
+): string {
   const routers: Record<string, unknown> = {};
   const services: Record<string, unknown> = {};
   const middlewares: Record<string, unknown> = {};
@@ -763,6 +833,12 @@ function renderCoreConfig(routes: CoreRoute[], baseDomain: string, certResolver?
         redirectRegex: { regex: '^https?://[^/]+/?(.*)$', replacement: `${route.redirectTo}/\${1}`, permanent: false },
       };
     }
+    if (hsts.enabled) {
+      // Every core router is on `websecure`: the dashboard, the Traefik
+      // dashboard, Authentik and the root redirect all get HSTS, first.
+      middlewares[CORE_HSTS_MIDDLEWARE] = hstsMiddleware(hsts);
+      router.middlewares = [CORE_HSTS_MIDDLEWARE, ...((router.middlewares as string[] | undefined) ?? [])];
+    }
     routers[route.name] = router;
     if (!route.service && !route.redirectTo) {
       services[route.name] = { loadBalancer: { servers: [{ url: route.url }] } };
@@ -782,12 +858,20 @@ export class RealRoutingService implements RoutingService {
   /** Why an advertised lane is refused (its timeout is out of bounds), if it is. */
   private uploadLaneRefusal?: string;
   private warnedLaneOff = new Set<string>();
+  private hsts: HstsSetting;
   private map: TraefikRoutingMap = {};
   private loadPromise: Promise<void> | null = null;
 
   constructor(
     private storageService: StorageService,
-    options?: { baseDomain?: string; certResolver?: string; uploadLane?: boolean; uploadLaneReadTimeout?: string },
+    options?: {
+      baseDomain?: string;
+      certResolver?: string;
+      uploadLane?: boolean;
+      uploadLaneReadTimeout?: string;
+      /** `HOLA_HSTS` (hola#708); defaults to the environment's. */
+      hsts?: string;
+    },
   ) {
     this.domain = options?.baseDomain || process.env.HOLA_BASE_DOMAIN?.trim() || DEFAULT_BASE_DOMAIN;
     // Set (to the resolver name, e.g. `le`) only in wildcard/DNS-01 mode — the
@@ -797,6 +881,12 @@ export class RealRoutingService implements RoutingService {
     // Set only by the compose file that also defines the `uploads` entrypoint,
     // so a server never routes to a lane its Traefik does not have.
     this.uploadLane = options?.uploadLane ?? uploadLaneEnabled();
+    // hola#708: a value Hola does not understand keeps the conservative
+    // default (HSTS on, no includeSubDomains) and says so, rather than
+    // silently turning the header off or widening it.
+    const hsts = parseHstsSetting(options && 'hsts' in options ? options.hsts : process.env.HOLA_HSTS);
+    this.hsts = hsts.ok ? hsts.setting : { enabled: true, includeSubdomains: false };
+    if (!hsts.ok) this.logger.warn(`${hsts.message}; using the default (on, without includeSubDomains)`);
     if (this.uploadLane) {
       // hola#641: the same bound scripts/up.sh enforces. Traefik cannot refuse
       // the value itself, so a stack started around the script still never
@@ -920,7 +1010,10 @@ export class RealRoutingService implements RoutingService {
 
   async emitCoreRoutes(routes: CoreRoute[]): Promise<void> {
     await this.storageService.ensureDir('runtime/traefik');
-    await this.storageService.writeFile(CORE_CONFIG_PATH, renderCoreConfig(routes, this.domain, this.certResolver));
+    await this.storageService.writeFile(
+      CORE_CONFIG_PATH,
+      renderCoreConfig(routes, this.domain, this.certResolver, this.hsts),
+    );
     this.logger.info('Emitted core Traefik routes', {
       count: routes.length,
       hosts: routes.map((r) => r.host),
@@ -967,7 +1060,7 @@ export class RealRoutingService implements RoutingService {
     }
     await this.storageService.writeFile(
       DYNAMIC_CONFIG_PATH,
-      renderDynamicConfig(ordered, this.domain, this.certResolver, laneUsable),
+      renderDynamicConfig(ordered, this.domain, this.certResolver, laneUsable, this.hsts),
     );
   }
 }

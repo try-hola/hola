@@ -1,7 +1,12 @@
-import type { McpAuditAction, McpParticipationState, McpStatusResponse } from '@hola/shared';
+import {
+  MCP_TOOL_NAME_PATTERN,
+  type McpAuditAction,
+  type McpParticipationState,
+  type McpStatusResponse,
+} from '@hola/shared';
 
-/** The tool-name grammar a grant accepts (`contracts/mcp-access-service.md`). */
-export const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+/** The tool-name grammar a grant accepts: the one `@hola/shared` exports, so the server, CLI and dashboard agree. */
+export const TOOL_NAME_PATTERN: RegExp = MCP_TOOL_NAME_PATTERN;
 /** Profile ids: `^[a-z][a-z0-9-]{0,31}$`, with `none` and `hola-*` reserved. */
 export const PROFILE_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

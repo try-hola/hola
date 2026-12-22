@@ -682,6 +682,14 @@ export interface McpTargetRow {
   grantedProfiles: number;
 }
 
+/**
+ * The MCP tool-name grammar (`contracts/mcp-access-service.md`): what a grant's
+ * `tools.names` accepts. One definition for the server (which embeds names in
+ * CEL string literals, so the grammar must exclude quotes, backslashes and
+ * newlines), the CLI and the dashboard, so the three can never disagree (#763).
+ */
+export const MCP_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+
 export interface McpToolListing {
   listedAt: string;
   /** Resolved label; absent when unknown. */
@@ -777,6 +785,8 @@ export interface McpClientSetup {
     label: string;
     /** What proved it; named clients are never `harness`. */
     proof: 'harness';
+    /** The harness row that ran this form (e.g. `J1` of the joint suite), so the citation is machine-checkable (#763). */
+    proofRow: string;
     /** Contains the literal placeholder `<HOLA_MCP_TOKEN>`, never a token. */
     snippet: string;
   }[];
@@ -2607,6 +2617,10 @@ export type CreateDraftResponse = {
   // the server then requires as `grants` on create. Absent for the overwhelming
   // majority of apps, which perform no capability for other apps.
   provides?: string[];
+  // The bundle's declared MCP endpoints (spec 002), the same block the stored
+  // draft carries, so the wizard can render its optional MCP consent without a
+  // second draft read (#763). Absent when the app declares none.
+  mcp?: AppMcpEndpoint[];
 };
 
 export type GetDraftResponse = Draft;

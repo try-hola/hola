@@ -228,6 +228,9 @@ services:
       # The bare base domain redirects to https://${HOLA_DOMAIN} (hola#603);
       # set to `off` to emit no route for it. The name stays reserved either way.
       - HOLA_ROOT_REDIRECT=${HOLA_ROOT_REDIRECT:-}
+      # HSTS on every app and platform HTTPS route (hola#708): blank/`on`,
+      # `include-subdomains` or `off`. See docs/OPERATIONS.md.
+      - HOLA_HSTS=${HOLA_HSTS:-}
       # App network isolation (spec 012): `enforce` (default, blank) gives every
       # app its own network; `legacy` is the host-wide rollback to the shared
       # `hola` network. Re-attach interval for Traefik/channels (ms, 0 = off).

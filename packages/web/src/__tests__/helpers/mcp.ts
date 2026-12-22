@@ -21,7 +21,13 @@ import type {
  * "holds"; `calls` records every call so a test can assert that nothing was sent.
  */
 
-export const ADMIN: Principal = { id: 'admin', type: 'user', name: 'Administrator', roles: ['admin'], capabilities: ['*'] };
+export const ADMIN: Principal = {
+  id: 'admin',
+  type: 'user',
+  name: 'Administrator',
+  roles: ['admin'],
+  capabilities: ['*'],
+};
 export const READ_ONLY: Principal = {
   id: 'viewer',
   type: 'user',
@@ -39,7 +45,12 @@ export const GRANT_MANAGER: Principal = {
 
 export const status = (over: Partial<McpStatusResponse> = {}): McpStatusResponse => ({
   hostGate: { enabled: true },
-  operatorSwitch: { state: 'on', reason: 'operator', changedAt: '2026-12-18T10:00:00.000Z', changedBy: 'Administrator' },
+  operatorSwitch: {
+    state: 'on',
+    reason: 'operator',
+    changedAt: '2026-12-18T10:00:00.000Z',
+    changedBy: 'Administrator',
+  },
   effective: 'on',
   provider: { state: 'healthy' },
   exposure: { mode: 'private', source: 'operator' },
@@ -58,7 +69,13 @@ export const status = (over: Partial<McpStatusResponse> = {}): McpStatusResponse
     targets: [],
   },
   access: { state: 'ready' },
-  counts: { targets: { active: 2, pending: 0, degraded: 0, withdrawn: 0 }, pendingConsent: 0, profiles: 1, activeTokens: 1, bindings: 0 },
+  counts: {
+    targets: { active: 2, pending: 0, degraded: 0, withdrawn: 0 },
+    pendingConsent: 0,
+    profiles: 1,
+    activeTokens: 1,
+    bindings: 0,
+  },
   tools: { observed: 'not-observed', longNames: 0, reviewsPending: 0 },
   checkedAt: '2026-12-19T09:00:00.000Z',
   ...over,
@@ -115,6 +132,7 @@ export const clientSetup = (): McpClientSetup => ({
       id: 'streamable-http-bearer',
       label: 'Streamable HTTP, bearer token',
       proof: 'harness',
+      proofRow: 'J1',
       snippet: 'curl -H "Authorization: Bearer <HOLA_MCP_TOKEN>" https://mcp.hola.example/mcp',
     },
   ],
@@ -196,7 +214,9 @@ export function createFakeMcp() {
         return db.profiles.find((p) => p.id === id)!;
       }),
       setGrants: op('profiles.setGrants', (id: string, grants: McpProfileGrant[]) => {
-        db.profiles = db.profiles.map((p) => (p.id === id ? { ...p, grants: grants.map((g) => ({ ...g, state: 'current' as const })) } : p));
+        db.profiles = db.profiles.map((p) =>
+          p.id === id ? { ...p, grants: grants.map((g) => ({ ...g, state: 'current' as const })) } : p,
+        );
         return db.profiles.find((p) => p.id === id)!;
       }),
       remove: op('profiles.remove', (id: string) => {
@@ -216,16 +236,25 @@ export function createFakeMcp() {
     },
     tokens: {
       list: op('tokens.list', () => db.tokens),
-      create: op('tokens.create', (data: { name: string; profile: string; expiresInDays?: number }): McpTokenCreated => {
-        tokenSeq += 1;
-        const meta = tokenMeta({ id: `tok${String(tokenSeq).padStart(9, 'a')}`, name: data.name, profile: data.profile });
-        db.tokens = [...db.tokens, meta];
-        return { ...meta, token: TOKEN_VALUE };
-      }),
+      create: op(
+        'tokens.create',
+        (data: { name: string; profile: string; expiresInDays?: number }): McpTokenCreated => {
+          tokenSeq += 1;
+          const meta = tokenMeta({
+            id: `tok${String(tokenSeq).padStart(9, 'a')}`,
+            name: data.name,
+            profile: data.profile,
+          });
+          db.tokens = [...db.tokens, meta];
+          return { ...meta, token: TOKEN_VALUE };
+        },
+      ),
       rotate: op('tokens.rotate', (id: string): McpTokenCreated => {
         const old = db.tokens.find((t) => t.id === id)!;
         const next = tokenMeta({ id: 'rotatedaaaaa', name: old.name, profile: old.profile });
-        db.tokens = db.tokens.map((t) => (t.id === id ? { ...t, state: 'revoked' as const, revokedReason: 'rotated' } : t)).concat(next);
+        db.tokens = db.tokens
+          .map((t) => (t.id === id ? { ...t, state: 'revoked' as const, revokedReason: 'rotated' } : t))
+          .concat(next);
         return { ...next, token: TOKEN_VALUE };
       }),
       revoke: op('tokens.revoke', (id: string) => {

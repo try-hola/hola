@@ -688,6 +688,31 @@ the dashboard is `apps.example.com`) redirects to the dashboard with a
   cover `example.com`). With DNS-01 the wildcard certificate already includes it.
 - `hola doctor` reports the redirect's certificate and any route conflict.
 
+### HTTP Strict Transport Security (HSTS)
+
+Every app route and every platform route Hola emits (the dashboard, the Traefik
+dashboard, Authentik and the base-domain redirect) sends a
+`Strict-Transport-Security` header, so a browser that has visited a host once
+keeps using HTTPS for it even when someone types or follows a plain `http://`
+link. The policy is deliberately conservative:
+
+- `max-age` is 180 days (15552000 seconds), the minimum Nextcloud's own security
+  scan accepts. A host you later take off HTTPS stops being pinned within months.
+- `preload` is never sent. Submitting a domain to the browsers' preload list is
+  your decision and is not reversible quickly.
+- `includeSubDomains` is off by default: it would pin every name under each
+  host, including ones Hola does not serve. Set `HOLA_HSTS=include-subdomains`
+  only if you own and serve the whole domain over HTTPS.
+- The header goes only on HTTPS routes, and Traefik sends it only on requests
+  that arrived over TLS. The development overlay, which serves plain HTTP, never
+  sends it. The MCP route has no browser client and does not send it.
+- `HOLA_HSTS=off` removes the header from every route. A browser that already
+  received it keeps it until its `max-age` runs out.
+
+Set `HOLA_HSTS` (blank or `on`, `include-subdomains`, `off`) in `.env` and run
+`docker compose up -d server` in the install directory to apply it. A value Hola
+does not recognise keeps the default and is logged as a warning.
+
 ## Data layout
 
 Everything durable lives under `HOLA_DATA_DIR` — the `hola-data` named volume

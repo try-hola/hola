@@ -964,6 +964,10 @@ export class RealDraftService implements DraftService {
         // render the consent step, and the install would fail server-side with an
         // error no checkbox in the UI could resolve.
         provides: defaults.provides,
+        // The bundle's declared MCP endpoints, the same block the stored draft
+        // carries, so the wizard can offer its optional MCP consent without a
+        // second draft read (#763).
+        ...(defaults.mcp ? { mcp: defaults.mcp } : {}),
       };
 
       this.logger.info('Draft created successfully', { draftId, appId: request.appId });
@@ -1078,6 +1082,7 @@ export class RealDraftService implements DraftService {
         security: detail.security,
         ...(detail.ingressService ? { ingressService: detail.ingressService } : {}),
         provides: detail.provides,
+        ...(detail.mcp ? { mcp: detail.mcp } : {}),
       };
     } catch (error) {
       this.logger.error('Failed to create draft from ref', error as Error, { draftId, ociRef });

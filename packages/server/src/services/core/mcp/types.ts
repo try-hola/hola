@@ -144,7 +144,12 @@ export const MCP_RESERVED_PROFILE_NONE = 'none';
 export const MCP_PROFILE_ID = /^[a-z][a-z0-9-]{0,31}$/;
 export const MCP_TOKEN_ID = /^[a-z2-7]{12}$/;
 export const MCP_TOKEN = /^hola_mcp_([a-z2-7]{12})_([A-Za-z0-9_-]{43})$/;
-/** The MCP tool-name grammar; the renderer embeds names in CEL string literals. */
+/**
+ * The MCP tool-name grammar; the renderer embeds names in CEL string literals. The CLI and the dashboard
+ * use `MCP_TOOL_NAME_PATTERN` from `@hola/shared`. This module cannot load that package at runtime (the
+ * adapter's import boundary), so it keeps the same literal, and `mcp/tool-name-grammar.test.ts` fails if
+ * the two ever differ (#763).
+ */
 export const MCP_TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /** `sha256:` + 64 lowercase hex. */
@@ -328,13 +333,16 @@ export interface McpToolSummary {
 export interface McpObservationStore {
   /** Read `tool-observations.json` once at start-up; an unreadable file reads as no observations. Never throws. */
   load(): Promise<void>;
-  /** The latest listing per target replaces what was there. */
-  /** A target's names are replaced only by a `complete` view (or when none is held); otherwise they are added to. */
+  /**
+   * A target's names are replaced only by a `complete` view (or when none is held); otherwise they are added to,
+   * and a name in `granted` (the exact tools the listing profile holds there) that the listing did not see is
+   * removed: that profile would have seen it had the app still offered it (#763).
+   */
   record(listing: {
     generation: number;
     profile?: string;
     observedAt: string;
-    targets: { targetId: string; names: string[]; complete?: boolean }[];
+    targets: { targetId: string; names: string[]; complete?: boolean; granted?: string[] }[];
   }): Promise<void>;
   /** An all-tools grant was (re)acknowledged: snapshot the names observed now as the review baseline. */
   acknowledge(

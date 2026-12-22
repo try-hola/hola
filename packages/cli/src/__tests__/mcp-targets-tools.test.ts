@@ -406,6 +406,8 @@ describe('tools show / audit / client-setup', () => {
     await runMcp(['client-setup'], {}, c.injected(makeWorld()));
     expect(c.stdout()).toContain('<HOLA_MCP_TOKEN>');
     expect(c.stdout()).toContain('NOT RUN');
+    // #763: the harness row comes from the structured field.
+    expect(c.stdout()).toContain('Streamable HTTP, Authorization: Bearer header [proof: harness row J1]');
     expect(c.stdout()).not.toMatch(/hola_mcp_[A-Za-z0-9]/);
   });
 

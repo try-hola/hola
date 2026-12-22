@@ -21,7 +21,7 @@ type ConfigurationId = McpClientSetup['configurations'][number]['id'];
  * A form with no row (the TypeScript SDK) is not offered.
  */
 export const HARNESS_ROWS: Partial<Record<ConfigurationId, { row: string; marker: string }>> = {
-  'streamable-http-bearer': { row: 'J1', marker: "headers.authorization = `Bearer ${auth.bearer}`" },
+  'streamable-http-bearer': { row: 'J1', marker: 'headers.authorization = `Bearer ${auth.bearer}`' },
   'streamable-http-x-api-key': { row: 'J1', marker: "headers['x-api-key'] = auth.apiKey" },
 };
 
@@ -59,24 +59,42 @@ export function buildClientSetup(input: ClientSetupInput): McpClientSetup {
       `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
     ].join('\n');
   const forms: Record<'streamable-http-bearer' | 'streamable-http-x-api-key', { label: string; snippet: string }> = {
-    'streamable-http-bearer': { label: 'Streamable HTTP, Authorization: Bearer header', snippet: curl('Authorization') },
+    'streamable-http-bearer': {
+      label: 'Streamable HTTP, Authorization: Bearer header',
+      snippet: curl('Authorization'),
+    },
     'streamable-http-x-api-key': { label: 'Streamable HTTP, X-API-Key header', snippet: curl('X-API-Key') },
   };
   const configurations: McpClientSetup['configurations'] = [];
   for (const id of ['streamable-http-bearer', 'streamable-http-x-api-key'] as const) {
     const proof = HARNESS_ROWS[id];
     if (!proof) continue;
-    configurations.push({ id, label: `${forms[id].label} (harness row ${proof.row})`, proof: 'harness', snippet: forms[id].snippet });
+    configurations.push({
+      id,
+      label: forms[id].label,
+      proof: 'harness',
+      proofRow: proof.row,
+      snippet: forms[id].snippet,
+    });
   }
   const oauthReady = (input.env.HOLA_AUTH_MODE ?? 'none') === 'authentik' && input.oauth !== undefined;
   const notes = [...NOTES];
-  if (settings.domain === undefined) notes.unshift('HOLA_MCP_DOMAIN is not set, so the endpoint above is a placeholder; set it and run `hola update`.');
+  if (settings.domain === undefined)
+    notes.unshift('HOLA_MCP_DOMAIN is not set, so the endpoint above is a placeholder; set it and run `hola update`.');
   return {
     endpoint,
     exposure: input.exposure,
     configurations,
     ...(oauthReady && input.oauth
-      ? { oauth: { issuer: input.oauth.issuer, clientId: input.oauth.clientId, redirectUris: [...MCP_OAUTH_REDIRECT_URIS], scope: 'hola:mcp' as const, proof: 'harness' as const } }
+      ? {
+          oauth: {
+            issuer: input.oauth.issuer,
+            clientId: input.oauth.clientId,
+            redirectUris: [...MCP_OAUTH_REDIRECT_URIS],
+            scope: 'hola:mcp' as const,
+            proof: 'harness' as const,
+          },
+        }
       : {}),
     namedClients: NAMED_CLIENTS,
     notes,

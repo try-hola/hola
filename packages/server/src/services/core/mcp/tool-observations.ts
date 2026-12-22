@@ -35,7 +35,9 @@ const emptyState = (): State => ({ targets: new Map(), reviews: new Map() });
 function cloneState(s: State): State {
   return {
     targets: new Map([...s.targets].map(([id, t]) => [id, { ...t, names: [...t.names] }])),
-    reviews: new Map([...s.reviews].map(([p, m]) => [p, new Map([...m].map(([id, r]) => [id, { ...r, names: [...r.names] }]))])),
+    reviews: new Map(
+      [...s.reviews].map(([p, m]) => [p, new Map([...m].map(([id, r]) => [id, { ...r, names: [...r.names] }]))]),
+    ),
   };
 }
 
@@ -75,19 +77,33 @@ abstract class ObservationBase implements McpObservationStore {
     return run;
   }
 
-  record(listing: { generation: number; profile?: string; observedAt: string; targets: { targetId: string; names: string[]; complete?: boolean }[] }): Promise<void> {
+  record(listing: {
+    generation: number;
+    profile?: string;
+    observedAt: string;
+    targets: { targetId: string; names: string[]; complete?: boolean; granted?: string[] }[];
+  }): Promise<void> {
     return this.change((current) => {
       const next = cloneState(current);
       for (const t of listing.targets) {
         if (!TARGET_ID.test(t.targetId)) continue;
         const prior = next.targets.get(t.targetId);
         // A listing sees what its credential's profile may call. Only a complete view (a profile holding all
-        // tools on the target, not truncated) replaces the names; a narrower one adds what it saw and never
-        // removes a name, so an exact-tools listing cannot hide a tool an all-tools review must show.
+        // tools on the target, not truncated) replaces the names; a narrower one adds what it saw, so an
+        // exact-tools listing cannot hide a tool an all-tools review must show.
         const replace = t.complete === true || !prior;
-        const profile = replace ? (listing.profile && PROFILE_ID.test(listing.profile) ? listing.profile : undefined) : prior.profile;
+        const profile = replace
+          ? listing.profile && PROFILE_ID.test(listing.profile)
+            ? listing.profile
+            : undefined
+          : prior.profile;
+        // #763: a narrower view still knows about the names its profile holds by exact grant. Such a name it did
+        // not see is gone from the app (the profile would have been shown it), so it leaves the picker. Nothing
+        // outside the grant is touched, so no tool another view saw can be hidden by this one.
+        const seen = new Set(t.names);
+        const gone = new Set((t.granted ?? []).filter((n) => !seen.has(n)));
         next.targets.set(t.targetId, {
-          names: cleanNames(replace ? t.names : [...prior.names, ...t.names]),
+          names: cleanNames(replace ? t.names : [...prior.names.filter((n) => !gone.has(n)), ...t.names]),
           observedAt: listing.observedAt,
           ...(profile ? { profile } : {}),
           generation: listing.generation,
@@ -102,7 +118,10 @@ abstract class ObservationBase implements McpObservationStore {
     });
   }
 
-  acknowledge(profile: string, entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[]): Promise<void> {
+  acknowledge(
+    profile: string,
+    entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[],
+  ): Promise<void> {
     if (entries.length === 0 || !PROFILE_ID.test(profile)) return Promise.resolve();
     return this.change((current) => {
       const next = cloneState(current);
@@ -135,7 +154,9 @@ abstract class ObservationBase implements McpObservationStore {
   retire(liveTargetIds: ReadonlySet<string>): Promise<void> {
     return this.change((current) => {
       const staleTargets = [...current.targets.keys()].filter((id) => !liveTargetIds.has(id));
-      const staleReviews = [...current.reviews.values()].some((m) => [...m.keys()].some((id) => !liveTargetIds.has(id)));
+      const staleReviews = [...current.reviews.values()].some((m) =>
+        [...m.keys()].some((id) => !liveTargetIds.has(id)),
+      );
       if (staleTargets.length === 0 && !staleReviews) return undefined;
       const next = cloneState(current);
       for (const id of staleTargets) next.targets.delete(id);
@@ -150,13 +171,25 @@ abstract class ObservationBase implements McpObservationStore {
   observations(): McpToolObservations {
     const targets = [...this.state.targets]
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([targetId, t]) => ({ targetId, names: [...t.names], observedAt: t.observedAt, ...(t.profile ? { profile: t.profile } : {}), generation: t.generation }));
+      .map(([targetId, t]) => ({
+        targetId,
+        names: [...t.names],
+        observedAt: t.observedAt,
+        ...(t.profile ? { profile: t.profile } : {}),
+        generation: t.generation,
+      }));
     const reviews: McpToolObservations['reviews'] = [];
     for (const [profile, m] of [...this.state.reviews].sort(([a], [b]) => (a < b ? -1 : 1))) {
       for (const [targetId, r] of [...m].sort(([a], [b]) => (a < b ? -1 : 1))) {
         const known = new Set(r.names);
         const added = (this.state.targets.get(targetId)?.names ?? []).filter((n) => !known.has(n));
-        reviews.push({ profile, targetId, acknowledgedAt: r.acknowledgedAt, ...(r.acknowledgedBy ? { acknowledgedBy: r.acknowledgedBy } : {}), added });
+        reviews.push({
+          profile,
+          targetId,
+          acknowledgedAt: r.acknowledgedAt,
+          ...(r.acknowledgedBy ? { acknowledgedBy: r.acknowledgedBy } : {}),
+          added,
+        });
       }
     }
     return { targets, reviews };
@@ -177,9 +210,12 @@ abstract class ObservationBase implements McpObservationStore {
       longNames += long;
       if (!lastListingAt || t.observedAt > lastListingAt) lastListingAt = t.observedAt;
     }
-    const observed: McpToolCoverage = listed === 0 ? 'not-observed' : listed === activeTargetIds.length ? 'complete' : 'partial';
+    const observed: McpToolCoverage =
+      listed === 0 ? 'not-observed' : listed === activeTargetIds.length ? 'complete' : 'partial';
     const active = new Set(activeTargetIds);
-    const reviewsPending = this.observations().reviews.filter((r) => active.has(r.targetId) && r.added.length > 0).length;
+    const reviewsPending = this.observations().reviews.filter(
+      (r) => active.has(r.targetId) && r.added.length > 0,
+    ).length;
     return { observed, ...(lastListingAt ? { lastListingAt } : {}), longNames, reviewsPending, perTarget };
   }
 }
@@ -202,18 +238,49 @@ function parseFile(source: string): State | undefined {
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
   const f = raw as Partial<FileShape>;
-  if (f.version !== 1 || typeof f.targets !== 'object' || f.targets === null || typeof f.reviews !== 'object' || f.reviews === null) return undefined;
+  if (
+    f.version !== 1 ||
+    typeof f.targets !== 'object' ||
+    f.targets === null ||
+    typeof f.reviews !== 'object' ||
+    f.reviews === null
+  )
+    return undefined;
   const state = emptyState();
   for (const [id, t] of Object.entries(f.targets)) {
-    if (!TARGET_ID.test(id) || typeof t !== 'object' || t === null || !isStringList(t.names) || typeof t.observedAt !== 'string' || typeof t.generation !== 'number') return undefined;
-    state.targets.set(id, { names: cleanNames(t.names), observedAt: t.observedAt, ...(typeof t.profile === 'string' && PROFILE_ID.test(t.profile) ? { profile: t.profile } : {}), generation: t.generation });
+    if (
+      !TARGET_ID.test(id) ||
+      typeof t !== 'object' ||
+      t === null ||
+      !isStringList(t.names) ||
+      typeof t.observedAt !== 'string' ||
+      typeof t.generation !== 'number'
+    )
+      return undefined;
+    state.targets.set(id, {
+      names: cleanNames(t.names),
+      observedAt: t.observedAt,
+      ...(typeof t.profile === 'string' && PROFILE_ID.test(t.profile) ? { profile: t.profile } : {}),
+      generation: t.generation,
+    });
   }
   for (const [profile, m] of Object.entries(f.reviews)) {
     if (!PROFILE_ID.test(profile) || typeof m !== 'object' || m === null) return undefined;
     const reviews = new Map<string, ReviewRecord>();
     for (const [id, r] of Object.entries(m)) {
-      if (!TARGET_ID.test(id) || typeof r !== 'object' || r === null || !isStringList(r.names) || typeof r.acknowledgedAt !== 'string') return undefined;
-      reviews.set(id, { names: cleanNames(r.names), acknowledgedAt: r.acknowledgedAt, ...(typeof r.acknowledgedBy === 'string' ? { acknowledgedBy: r.acknowledgedBy } : {}) });
+      if (
+        !TARGET_ID.test(id) ||
+        typeof r !== 'object' ||
+        r === null ||
+        !isStringList(r.names) ||
+        typeof r.acknowledgedAt !== 'string'
+      )
+        return undefined;
+      reviews.set(id, {
+        names: cleanNames(r.names),
+        acknowledgedAt: r.acknowledgedAt,
+        ...(typeof r.acknowledgedBy === 'string' ? { acknowledgedBy: r.acknowledgedBy } : {}),
+      });
     }
     state.reviews.set(profile, reviews);
   }
@@ -223,7 +290,8 @@ function parseFile(source: string): State | undefined {
 function serialize(s: State): string {
   const out: FileShape = { version: 1, targets: {}, reviews: {} };
   for (const [id, t] of [...s.targets].sort(([a], [b]) => (a < b ? -1 : 1))) out.targets[id] = t;
-  for (const [profile, m] of [...s.reviews].sort(([a], [b]) => (a < b ? -1 : 1))) out.reviews[profile] = Object.fromEntries([...m].sort(([a], [b]) => (a < b ? -1 : 1)));
+  for (const [profile, m] of [...s.reviews].sort(([a], [b]) => (a < b ? -1 : 1)))
+    out.reviews[profile] = Object.fromEntries([...m].sort(([a], [b]) => (a < b ? -1 : 1)));
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 
@@ -245,7 +313,9 @@ export class RealMcpToolObservations extends ObservationBase {
       if (parsed) this.state = parsed;
       else this.log.warn('The MCP tool observations file is not readable; it is treated as empty');
     } catch (error) {
-      this.log.warn('Could not read the MCP tool observations file', { error: error instanceof Error ? error.message : String(error) });
+      this.log.warn('Could not read the MCP tool observations file', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 

@@ -42,7 +42,13 @@ export const STATUS = {
     targets: [],
   },
   access: { state: 'ready' },
-  counts: { targets: { active: 1, pending: 0, degraded: 0, withdrawn: 0 }, pendingConsent: 1, profiles: 1, activeTokens: 2, bindings: 0 },
+  counts: {
+    targets: { active: 1, pending: 0, degraded: 0, withdrawn: 0 },
+    pendingConsent: 1,
+    profiles: 1,
+    activeTokens: 2,
+    bindings: 0,
+  },
   tools: { observed: 'complete', longNames: 0, reviewsPending: 0 },
   checkedAt: '2026-12-19T00:00:00Z',
 } as unknown as McpStatusResponse;
@@ -75,8 +81,20 @@ export const PROFILE = {
   id: 'dev',
   name: 'Developers',
   grants: [
-    { deploymentId: 'gitea-ab12cd34', endpointId: 'api', targetId: 'abcdefghij', tools: { kind: 'tools', names: ['read'] }, state: 'current' },
-    { deploymentId: 'old-dep', endpointId: 'gone', targetId: 'zzzzzzzzzz', tools: { kind: 'tools', names: ['x'] }, state: 'stale' },
+    {
+      deploymentId: 'gitea-ab12cd34',
+      endpointId: 'api',
+      targetId: 'abcdefghij',
+      tools: { kind: 'tools', names: ['read'] },
+      state: 'current',
+    },
+    {
+      deploymentId: 'old-dep',
+      endpointId: 'gone',
+      targetId: 'zzzzzzzzzz',
+      tools: { kind: 'tools', names: ['x'] },
+      state: 'stale',
+    },
   ],
   tokenCount: 1,
   bindingCount: 0,
@@ -99,7 +117,14 @@ export const DETAIL = {
     mcp: {
       endpoints: [
         { id: 'api', transport: 'streamable-http', service: 'app', port: 3000, path: '/mcp', auth: { mode: 'none' } },
-        { id: 'admin', transport: 'streamable-http', service: 'app', port: 3000, path: '/admin/mcp', auth: { mode: 'bearer', secretEnv: 'ADMIN_TOKEN' } },
+        {
+          id: 'admin',
+          transport: 'streamable-http',
+          service: 'app',
+          port: 3000,
+          path: '/admin/mcp',
+          auth: { mode: 'bearer', secretEnv: 'ADMIN_TOKEN' },
+        },
         { id: 'done', transport: 'streamable-http', service: 'app', port: 3000, path: '/done', auth: { mode: 'none' } },
       ],
       resolution: {},
@@ -129,14 +154,30 @@ export function makeWorld(overrides: Record<string, unknown> = {}) {
       reconcile: rec('reconcile', { requestedAt: '2026-12-19T00:00:00Z', desiredGeneration: 5 }),
       profiles: {
         list: rec('profiles.list', [PROFILE]),
-        create: rec('profiles.create', (data: unknown) => ({ ...(data as object), grants: [], tokenCount: 0, bindingCount: 0 })),
+        create: rec('profiles.create', (data: unknown) => ({
+          ...(data as object),
+          grants: [],
+          tokenCount: 0,
+          bindingCount: 0,
+        })),
         rename: rec('profiles.rename', (id: unknown, name: unknown) => ({ ...PROFILE, id, name })),
         setGrants: rec('profiles.setGrants', (id: unknown, grants: unknown) => ({ ...PROFILE, id, grants })),
         remove: rec('profiles.remove', undefined),
       },
       bindings: {
-        list: rec('bindings.list', [{ userUuid: '11111111-2222-3333-4444-555555555555', username: 'alice', profile: 'dev', boundAt: '2026-12-19T00:00:00Z' }] as McpSubjectBinding[]),
-        bind: rec('bindings.bind', (userUuid: unknown, profile: unknown) => ({ userUuid, profile, boundAt: '2026-12-19T00:00:00Z' })),
+        list: rec('bindings.list', [
+          {
+            userUuid: '11111111-2222-3333-4444-555555555555',
+            username: 'alice',
+            profile: 'dev',
+            boundAt: '2026-12-19T00:00:00Z',
+          },
+        ] as McpSubjectBinding[]),
+        bind: rec('bindings.bind', (userUuid: unknown, profile: unknown) => ({
+          userUuid,
+          profile,
+          boundAt: '2026-12-19T00:00:00Z',
+        })),
         unbind: rec('bindings.unbind', undefined),
       },
       tokens: {
@@ -151,22 +192,47 @@ export function makeWorld(overrides: Record<string, unknown> = {}) {
           profile: 'dev',
           generation: 4,
           protocolVersion: '2025-06-18',
-          targets: [{ targetId: 'abcdefghij', deploymentId: 'gitea-ab12cd34', endpointId: 'api', tools: [{ name: 'read', publicName: 'abcdefghij_read', long: false }] }],
+          targets: [
+            {
+              targetId: 'abcdefghij',
+              deploymentId: 'gitea-ab12cd34',
+              endpointId: 'api',
+              tools: [{ name: 'read', publicName: 'abcdefghij_read', long: false }],
+            },
+          ],
           unmatched: 0,
           notCovered: [],
           truncated: false,
           reviews: [],
         } as McpToolListing),
         observations: rec('tools.observations', {
-          targets: [{ targetId: 'abcdefghij', names: ['read', 'write'], observedAt: '2026-12-19T00:00:00Z', generation: 4 }],
-          reviews: [{ profile: 'dev', targetId: 'abcdefghij', acknowledgedAt: '2026-12-18T00:00:00Z', added: ['write'] }],
+          targets: [
+            { targetId: 'abcdefghij', names: ['read', 'write'], observedAt: '2026-12-19T00:00:00Z', generation: 4 },
+          ],
+          reviews: [
+            { profile: 'dev', targetId: 'abcdefghij', acknowledgedAt: '2026-12-18T00:00:00Z', added: ['write'] },
+          ],
         } as McpToolObservations),
       },
-      audit: rec('audit', { source: 'control', events: [{ at: '2026-12-19T00:00:00Z', action: 'token.create', by: 'admin', target: 'abcdefghijkl', outcome: 'ok' }], truncated: false } as McpAuditPage),
+      audit: rec('audit', {
+        source: 'control',
+        events: [
+          { at: '2026-12-19T00:00:00Z', action: 'token.create', by: 'admin', target: 'abcdefghijkl', outcome: 'ok' },
+        ],
+        truncated: false,
+      } as McpAuditPage),
       clientSetup: rec('clientSetup', {
         endpoint: 'https://mcp.example.test/mcp',
         exposure: 'private',
-        configurations: [{ id: 'streamable-http-bearer', label: 'Streamable HTTP, Authorization: Bearer header (harness row J1)', proof: 'harness', snippet: 'curl -H "Authorization: Bearer <HOLA_MCP_TOKEN>" https://mcp.example.test/mcp' }],
+        configurations: [
+          {
+            id: 'streamable-http-bearer',
+            label: 'Streamable HTTP, Authorization: Bearer header',
+            proof: 'harness',
+            proofRow: 'J1',
+            snippet: 'curl -H "Authorization: Bearer <HOLA_MCP_TOKEN>" https://mcp.example.test/mcp',
+          },
+        ],
         namedClients: [{ name: 'Cursor', status: 'NOT RUN', note: 'Not yet qualified' }],
         notes: ['Refresh the client after a grant changes.'],
       } as McpClientSetup),
@@ -201,6 +267,11 @@ export function capture() {
   return { out, err, token, injected, stdout: () => out.join('\n'), stderr: () => err.join('\n') };
 }
 
-export function apiError(status: number, code: string, message = 'refused', extra: { action?: string; reason?: string; requestId?: string } = {}) {
+export function apiError(
+  status: number,
+  code: string,
+  message = 'refused',
+  extra: { action?: string; reason?: string; requestId?: string } = {},
+) {
   return new HolaApiError(message, status, { code, requestId: 'req-1', ...extra });
 }

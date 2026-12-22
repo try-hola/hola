@@ -9,11 +9,34 @@ import { globalCache } from '../../utils/cache';
 // or healthy on this host, and an app's qualification, play no part in it.
 const draftId = 'draft-mcp-line';
 let mcp: AppMcpEndpoint[] | undefined;
-const endpoint = (id: string): AppMcpEndpoint => ({ id, transport: 'streamable-http', service: 'web', port: 8080, path: `/${id}`, auth: { mode: 'none' } });
+const endpoint = (id: string): AppMcpEndpoint => ({
+  id,
+  transport: 'streamable-http',
+  service: 'web',
+  port: 8080,
+  path: `/${id}`,
+  auth: { mode: 'none' },
+});
 
 const draftsApi = {
-  create: vi.fn(async (): Promise<CreateDraftResponse> => ({ draftId, app: { id: 'notes', name: 'Notes', icon: '📦' }, systemEnv: [], appEnv: [], defaults: { ports: [], volumes: [] } })),
-  byId: vi.fn(async (): Promise<Draft> => ({ draftId, appId: 'notes', version: '1.0.0', systemOverrides: {}, appEnv: [], ports: [], files: [], ...(mcp ? { mcp } : {}) })),
+  create: vi.fn(async (): Promise<CreateDraftResponse> => ({
+    draftId,
+    app: { id: 'notes', name: 'Notes', icon: '📦' },
+    systemEnv: [],
+    appEnv: [],
+    defaults: { ports: [], volumes: [] },
+    ...(mcp ? { mcp } : {}),
+  })),
+  byId: vi.fn(async (): Promise<Draft> => ({
+    draftId,
+    appId: 'notes',
+    version: '1.0.0',
+    systemOverrides: {},
+    appEnv: [],
+    ports: [],
+    files: [],
+    ...(mcp ? { mcp } : {}),
+  })),
   update: vi.fn(async () => ({ ok: true as const })),
   remove: vi.fn(async () => ({ ok: true as const })),
 };
@@ -23,8 +46,16 @@ const mcpStatus = vi.fn(async () => ({ effective: 'off' }));
 vi.mock('../../utils/api-hybrid', () => ({
   api: {
     drafts: draftsApi,
-    deployments: { create: vi.fn(), subdomainAvailable: vi.fn(async (s: string) => ({ subdomain: s, host: s, available: true })) },
-    restoreCandidates: async (appId: string) => ({ appId, lineages: [], defaultCandidateId: null, requiresExplicitChoice: false }),
+    deployments: {
+      create: vi.fn(),
+      subdomainAvailable: vi.fn(async (s: string) => ({ subdomain: s, host: s, available: true })),
+    },
+    restoreCandidates: async (appId: string) => ({
+      appId,
+      lineages: [],
+      defaultCandidateId: null,
+      requiresExplicitChoice: false,
+    }),
     mcp: { status: mcpStatus },
   },
 }));
@@ -54,20 +85,24 @@ describe('MCP support line on the app detail', () => {
   it('says how many endpoints the version declares, off until enabled', async () => {
     mcp = [endpoint('main'), endpoint('docs')];
     await renderWizard();
-    expect(await screen.findByTestId('mcp-support-line', undefined, { timeout: 5000 })).toHaveTextContent('MCP: 2 endpoints (off until enabled)');
+    expect(await screen.findByTestId('mcp-support-line', undefined, { timeout: 5000 })).toHaveTextContent(
+      'MCP: 2 endpoints (off until enabled)',
+    );
   });
 
   it('uses the singular for one endpoint', async () => {
     mcp = [endpoint('main')];
     await renderWizard();
-    expect(await screen.findByTestId('mcp-support-line', undefined, { timeout: 5000 })).toHaveTextContent('MCP: 1 endpoint (off until enabled)');
+    expect(await screen.findByTestId('mcp-support-line', undefined, { timeout: 5000 })).toHaveTextContent(
+      'MCP: 1 endpoint (off until enabled)',
+    );
   });
 
   it('is there whatever the provider state is, and never asks for it', async () => {
     mcp = [endpoint('main')];
     await renderWizard();
     await screen.findByTestId('mcp-support-line', undefined, { timeout: 5000 });
-    await waitFor(() => expect(draftsApi.byId).toHaveBeenCalled());
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalled());
     expect(mcpStatus).not.toHaveBeenCalled();
   });
 

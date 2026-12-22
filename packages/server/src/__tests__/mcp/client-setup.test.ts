@@ -22,7 +22,7 @@ afterEach(async () => {
 const AK_ENV = { HOLA_AUTH_MODE: 'authentik', HOLA_MCP_DOMAIN: 'mcp.example.test' };
 
 describe('the configurations', () => {
-  test('only forms with a passing harness row; each label cites that row; the placeholder, never a token', async () => {
+  test('only forms with a passing harness row; each cites that row in proofRow (#763); the placeholder, never a token', async () => {
     world = await controlWorld();
     const res = await world.call('GET', '/api/mcp/client-setup');
     expect(res.status).toBe(200);
@@ -33,7 +33,9 @@ describe('the configurations', () => {
     expect(Object.keys(HARNESS_ROWS).sort()).toEqual([...ids].sort());
     for (const c of res.body.configurations) {
       expect(c.proof).toBe('harness');
-      expect(c.label).toContain(HARNESS_ROWS[c.id as keyof typeof HARNESS_ROWS]!.row);
+      // #763: the row is a structured field, not text inside the label.
+      expect(c.proofRow).toBe(HARNESS_ROWS[c.id as keyof typeof HARNESS_ROWS]!.row);
+      expect(c.label).not.toMatch(/harness row/);
       expect(c.snippet).toContain('<HOLA_MCP_TOKEN>');
       expect(c.snippet).toContain('https://mcp.example.test/mcp');
     }
@@ -50,13 +52,20 @@ describe('the configurations', () => {
 
   test('the header names are the ones the harness sent', () => {
     const setup = buildClientSetup({ env: { HOLA_MCP_DOMAIN: 'mcp.example.test' }, exposure: 'private' });
-    expect(setup.configurations.find((c) => c.id === 'streamable-http-bearer')?.snippet).toContain('Authorization: Bearer <HOLA_MCP_TOKEN>');
-    expect(setup.configurations.find((c) => c.id === 'streamable-http-x-api-key')?.snippet).toContain('X-API-Key: <HOLA_MCP_TOKEN>');
+    expect(setup.configurations.find((c) => c.id === 'streamable-http-bearer')?.snippet).toContain(
+      'Authorization: Bearer <HOLA_MCP_TOKEN>',
+    );
+    expect(setup.configurations.find((c) => c.id === 'streamable-http-x-api-key')?.snippet).toContain(
+      'X-API-Key: <HOLA_MCP_TOKEN>',
+    );
   });
 
   test('without HOLA_MCP_DOMAIN the endpoint is a named placeholder, not a guess; blank counts as unset', () => {
     for (const domain of [undefined, '', '  ']) {
-      const setup = buildClientSetup({ env: domain === undefined ? {} : { HOLA_MCP_DOMAIN: domain }, exposure: 'private' });
+      const setup = buildClientSetup({
+        env: domain === undefined ? {} : { HOLA_MCP_DOMAIN: domain },
+        exposure: 'private',
+      });
       expect(setup.endpoint).toBe('https://<HOLA_MCP_DOMAIN>/mcp');
       expect(setup.notes.some((n) => n.includes('HOLA_MCP_DOMAIN is not set'))).toBe(true);
     }
@@ -109,9 +118,19 @@ describe('gating', () => {
   });
 
   test('needs manage:grants, and only that', () => {
-    const readonly = { id: 'u', type: 'user' as const, name: 'Viewer', roles: ['user'], capabilities: [...READONLY_CAPABILITIES] };
+    const readonly = {
+      id: 'u',
+      type: 'user' as const,
+      name: 'Viewer',
+      roles: ['user'],
+      capabilities: [...READONLY_CAPABILITIES],
+    };
     expect(getRequiredCapability('/api/mcp/client-setup', 'GET')).toBe('manage:grants');
-    expect(authorizeRequest(readonly, getRequiredCapability('/api/mcp/client-setup', 'GET'), (p, c) => principalHasCapability(p, c))).toBe('missing-capability');
+    expect(
+      authorizeRequest(readonly, getRequiredCapability('/api/mcp/client-setup', 'GET'), (p, c) =>
+        principalHasCapability(p, c),
+      ),
+    ).toBe('missing-capability');
   });
 
   test('other methods are not a route', async () => {

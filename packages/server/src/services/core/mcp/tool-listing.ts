@@ -97,6 +97,12 @@ export interface RealMcpToolListingOptions {
    * it replace what an earlier listing saw. Absent, or failing, no view counts as complete.
    */
   allToolsTargetsOf?: (profile: string) => Promise<ReadonlySet<string>>;
+  /**
+   * The exact tool names a profile holds per target (`tools` grants only). On a target where its listing saw
+   * something, a granted name it did not see is no longer offered by the app and leaves the observation (#763).
+   * Absent, or failing, nothing is removed.
+   */
+  grantedToolsOf?: (profile: string) => Promise<ReadonlyMap<string, readonly string[]>>;
   /** The desired generation the listing is taken at. */
   generation: () => number;
   now?: () => Date;
@@ -200,15 +206,26 @@ export class RealMcpToolListing implements McpToolListingService {
             () => new Set<string>(),
           )
         : new Set<string>();
+    // A truncated listing may simply not have reached a granted name: it removes nothing.
+    const granted =
+      profile && !truncated
+        ? await (this.options.grantedToolsOf?.(profile) ?? Promise.resolve(new Map<string, readonly string[]>())).catch(
+            () => new Map<string, readonly string[]>(),
+          )
+        : new Map<string, readonly string[]>();
     await this.options.observations.record({
       generation,
       ...(profile ? { profile } : {}),
       observedAt: listedAt,
-      targets: seen.map((t) => ({
-        targetId: t.targetId,
-        names: byTarget.get(t.targetId)!,
-        complete: allTools.has(t.targetId),
-      })),
+      targets: seen.map((t) => {
+        const exact = granted.get(t.targetId);
+        return {
+          targetId: t.targetId,
+          names: byTarget.get(t.targetId)!,
+          complete: allTools.has(t.targetId),
+          ...(exact && exact.length > 0 ? { granted: [...exact] } : {}),
+        };
+      }),
     });
 
     return {
