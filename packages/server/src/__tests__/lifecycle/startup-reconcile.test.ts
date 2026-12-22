@@ -7,15 +7,44 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { decideReconciledStatus, releaseEvidence, selectBootHealTargets, needsBootRestart } from '../../services/core/startup-reconcile';
+import {
+  decideReconciledStatus,
+  releaseEvidence,
+  selectBootHealTargets,
+  needsBootRestart,
+} from '../../services/core/startup-reconcile';
 import { parseComposeHealthLines, type ComposeHealthContainer } from '../../services/core/docker';
 import { parse as parseYaml } from 'yaml';
-import { ControlledDocker, deferred, finalizedDraft, makeLifecycleSystem, installApp, waitForJob, waitUntil, type LifecycleSystem } from './harness';
+import {
+  ControlledDocker,
+  deferred,
+  finalizedDraft,
+  makeLifecycleSystem,
+  installApp,
+  waitForJob,
+  waitUntil,
+  type LifecycleSystem,
+} from './harness';
 
 const running: ComposeHealthContainer = { name: 'web', state: 'running', status: 'Up 2 minutes' };
-const exitedOk: ComposeHealthContainer = { name: 'migrate', state: 'exited', status: 'Exited (0) 1 minute ago', exitCode: 0 };
-const crashed: ComposeHealthContainer = { name: 'web', state: 'exited', status: 'Exited (1) 1 minute ago', exitCode: 1 };
-const unhealthy: ComposeHealthContainer = { name: 'web', state: 'running', status: 'Up 3 minutes (unhealthy)', health: 'unhealthy' };
+const exitedOk: ComposeHealthContainer = {
+  name: 'migrate',
+  state: 'exited',
+  status: 'Exited (0) 1 minute ago',
+  exitCode: 0,
+};
+const crashed: ComposeHealthContainer = {
+  name: 'web',
+  state: 'exited',
+  status: 'Exited (1) 1 minute ago',
+  exitCode: 1,
+};
+const unhealthy: ComposeHealthContainer = {
+  name: 'web',
+  state: 'running',
+  status: 'Up 3 minutes (unhealthy)',
+  health: 'unhealthy',
+};
 
 describe('decideReconciledStatus (pure)', () => {
   it.each([
@@ -31,15 +60,21 @@ describe('decideReconciledStatus (pure)', () => {
   });
 
   it('an unreachable Docker gives an actionable retry instruction, not a guess', () => {
-    expect(decideReconciledStatus('updating', { kind: 'unreachable', error: 'x' }).reason).toMatch(/once Docker is available/);
+    expect(decideReconciledStatus('updating', { kind: 'unreachable', error: 'x' }).reason).toMatch(
+      /once Docker is available/,
+    );
   });
 });
 
 describe('release labels decide which release is running (#655, pure)', () => {
   const own = new Set(['A', 'B']);
   const record = { activeReleaseId: 'B', isOwnRelease: (id: string) => own.has(id) };
-  const from = (release: string, state: ComposeHealthContainer['state'] = 'running'): ComposeHealthContainer =>
-    ({ name: 'web', state, status: state === 'running' ? 'Up' : 'Exited (0)', release });
+  const from = (release: string, state: ComposeHealthContainer['state'] = 'running'): ComposeHealthContainer => ({
+    name: 'web',
+    state,
+    status: state === 'running' ? 'Up' : 'Exited (0)',
+    release,
+  });
 
   it('releaseEvidence: agrees / unlabelled / other', () => {
     expect(releaseEvidence([from('A'), from('B', 'exited')], 'B')).toEqual({ kind: 'agrees' });
@@ -69,8 +104,15 @@ describe('release labels decide which release is running (#655, pure)', () => {
   });
 
   it('a release this deployment does not have, or several, is an error — never a guess', () => {
-    expect(decideReconciledStatus('deploy', { kind: 'containers', containers: [from('Z')] }, record)).toMatchObject({ status: 'error', lifecycleState: 'failed' });
-    const several = decideReconciledStatus('deploy', { kind: 'containers', containers: [from('A'), from('Z')] }, record);
+    expect(decideReconciledStatus('deploy', { kind: 'containers', containers: [from('Z')] }, record)).toMatchObject({
+      status: 'error',
+      lifecycleState: 'failed',
+    });
+    const several = decideReconciledStatus(
+      'deploy',
+      { kind: 'containers', containers: [from('A'), from('Z')] },
+      record,
+    );
     expect(several).toMatchObject({ status: 'error', lifecycleState: 'failed' });
     expect(several.revertToReleaseId).toBeUndefined();
   });
@@ -83,9 +125,24 @@ describe('boot heal target selection (pure)', () => {
     expect(needsBootRestart([unhealthy])).toBe(true);
     expect(needsBootRestart([{ name: 'w', state: 'restarting', status: 'Restarting (1) 3 seconds ago' }])).toBe(true);
     const targets = selectBootHealTargets([
-      { deploymentId: 'sick', status: 'running', busy: false, observed: { kind: 'containers', containers: [unhealthy] } },
-      { deploymentId: 'healthy', status: 'running', busy: false, observed: { kind: 'containers', containers: [running] } },
-      { deploymentId: 'stopped', status: 'stopped', busy: false, observed: { kind: 'containers', containers: [crashed] } },
+      {
+        deploymentId: 'sick',
+        status: 'running',
+        busy: false,
+        observed: { kind: 'containers', containers: [unhealthy] },
+      },
+      {
+        deploymentId: 'healthy',
+        status: 'running',
+        busy: false,
+        observed: { kind: 'containers', containers: [running] },
+      },
+      {
+        deploymentId: 'stopped',
+        status: 'stopped',
+        busy: false,
+        observed: { kind: 'containers', containers: [crashed] },
+      },
       { deploymentId: 'busy', status: 'running', busy: true, observed: { kind: 'containers', containers: [crashed] } },
       { deploymentId: 'unknown', status: 'running', busy: false, observed: { kind: 'unreachable', error: 'x' } },
     ]);
@@ -94,8 +151,18 @@ describe('boot heal target selection (pure)', () => {
 
   it('parses docker ps JSON lines into health records', () => {
     const lines = [
-      JSON.stringify({ Names: 'hola-x-web-1', State: 'running', Status: 'Up 5 minutes (unhealthy)', Labels: 'a=b,com.docker.compose.service=web' }),
-      JSON.stringify({ Names: 'hola-x-db-1', State: 'exited', Status: 'Exited (137) 2 minutes ago', Labels: 'com.docker.compose.service=db' }),
+      JSON.stringify({
+        Names: 'hola-x-web-1',
+        State: 'running',
+        Status: 'Up 5 minutes (unhealthy)',
+        Labels: 'a=b,com.docker.compose.service=web',
+      }),
+      JSON.stringify({
+        Names: 'hola-x-db-1',
+        State: 'exited',
+        Status: 'Exited (137) 2 minutes ago',
+        Labels: 'com.docker.compose.service=db',
+      }),
     ].join('\n');
     expect(parseComposeHealthLines(lines)).toEqual([
       { name: 'web', state: 'running', status: 'Up 5 minutes (unhealthy)', health: 'unhealthy' },
@@ -104,8 +171,15 @@ describe('boot heal target selection (pure)', () => {
   });
 
   it('reads the release a container was created from off its sh.hola.release label (#655)', () => {
-    const line = JSON.stringify({ Names: 'hola-x-web-1', State: 'running', Status: 'Up 1 minute', Labels: 'com.docker.compose.service=web,sh.hola.release=rel-1,sh.hola.app=x' });
-    expect(parseComposeHealthLines(line)).toEqual([{ name: 'web', state: 'running', status: 'Up 1 minute', release: 'rel-1' }]);
+    const line = JSON.stringify({
+      Names: 'hola-x-web-1',
+      State: 'running',
+      Status: 'Up 1 minute',
+      Labels: 'com.docker.compose.service=web,sh.hola.release=rel-1,sh.hola.app=x',
+    });
+    expect(parseComposeHealthLines(line)).toEqual([
+      { name: 'web', state: 'running', status: 'Up 1 minute', release: 'rel-1' },
+    ]);
   });
 });
 
@@ -119,7 +193,8 @@ describe('rehydration reconciles interrupted deployments (killed server)', () =>
     sys = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} } });
   });
   afterEach(async () => {
-    if (prevHeal === undefined) delete process.env.HOLA_BOOT_HEAL; else process.env.HOLA_BOOT_HEAL = prevHeal;
+    if (prevHeal === undefined) delete process.env.HOLA_BOOT_HEAL;
+    else process.env.HOLA_BOOT_HEAL = prevHeal;
     await rm(dataRoot, { recursive: true, force: true });
   });
 
@@ -133,7 +208,13 @@ describe('rehydration reconciles interrupted deployments (killed server)', () =>
 
   function restart(docker: ControlledDocker) {
     const next = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} }, docker });
-    next.deployments.bootHealScheduler = (fn, ms) => { void fn; void ms; const t = setTimeout(() => {}, 1 << 30); clearTimeout(t); return t; };
+    next.deployments.bootHealScheduler = (fn, ms) => {
+      void fn;
+      void ms;
+      const t = setTimeout(() => {}, 1 << 30);
+      clearTimeout(t);
+      return t;
+    };
     return next;
   }
 
@@ -238,7 +319,13 @@ describe('a crash between a pointer move and `up` (#655)', () => {
     const docker = new ControlledDocker();
     docker.healthByProject.set(`hola-${deploymentId}`, containers);
     const next = makeLifecycleSystem(dataRoot, { versions, docker });
-    next.deployments.bootHealScheduler = (fn, ms) => { void fn; void ms; const t = setTimeout(() => {}, 1 << 30); clearTimeout(t); return t; };
+    next.deployments.bootHealScheduler = (fn, ms) => {
+      void fn;
+      void ms;
+      const t = setTimeout(() => {}, 1 << 30);
+      clearTimeout(t);
+      return t;
+    };
     await next.deployments.warmUp();
     return next;
   }
@@ -261,20 +348,29 @@ describe('a crash between a pointer move and `up` (#655)', () => {
     expect(doc.services.fixture.labels?.['sh.hola.release']).toBe(installed.releaseId);
   });
 
-  it('promote: the old release\'s containers are running -> the pointer goes back, the record says the old version', async () => {
+  it("promote: the old release's containers are running -> the pointer goes back, the record says the old version", async () => {
     const installed = await installApp(sys, '1.0.0');
     holdPulls();
-    const promoted = await sys.deployments.promote(installed.deploymentId, { draftId: await finalizedDraft(sys, '2.0.0') });
+    const promoted = await sys.deployments.promote(installed.deploymentId, {
+      draftId: await finalizedDraft(sys, '2.0.0'),
+    });
     await waitUntil(() => pulling);
     // The pointer has moved to the release no container was created from.
     expect(await pointer(sys, installed.deploymentId)).toBe(promoted.releaseId);
 
-    const next = await restartWith(installed.deploymentId, [{ name: 'fixture', state: 'running', status: 'Up 1 hour', release: installed.releaseId }]);
-    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({ version: '1.0.0', status: 'running' });
+    const next = await restartWith(installed.deploymentId, [
+      { name: 'fixture', state: 'running', status: 'Up 1 hour', release: installed.releaseId },
+    ]);
+    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({
+      version: '1.0.0',
+      status: 'running',
+    });
     expect(await pointer(next, installed.deploymentId)).toBe(installed.releaseId);
     const releases = await next.deployments.getReleases(installed.deploymentId);
     expect(releases.find((r) => r.id === promoted.releaseId)?.status).toBe('failed');
-    const lines = next.logging.recentLogs({ kind: 'deployment', id: installed.deploymentId }).map((l) => JSON.stringify(l));
+    const lines = next.logging
+      .recentLogs({ kind: 'deployment', id: installed.deploymentId })
+      .map((l) => JSON.stringify(l));
     expect(lines.some((l) => l.includes('Startup reconciliation') && l.includes(installed.releaseId!))).toBe(true);
     // The runtime compose describes the release that is running again.
     const raw = await next.storage.readFileAsString(`deployments/${installed.deploymentId}/runtime/docker-compose.yml`);
@@ -286,27 +382,41 @@ describe('a crash between a pointer move and `up` (#655)', () => {
   it('promote: containers from the NEW release mean `up` reached it -> the pointer stays', async () => {
     const installed = await installApp(sys, '1.0.0');
     holdPulls();
-    const promoted = await sys.deployments.promote(installed.deploymentId, { draftId: await finalizedDraft(sys, '2.0.0') });
+    const promoted = await sys.deployments.promote(installed.deploymentId, {
+      draftId: await finalizedDraft(sys, '2.0.0'),
+    });
     await waitUntil(() => pulling);
 
-    const next = await restartWith(installed.deploymentId, [{ name: 'fixture', state: 'running', status: 'Up 1 second', release: promoted.releaseId }]);
-    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({ version: '2.0.0', status: 'running' });
+    const next = await restartWith(installed.deploymentId, [
+      { name: 'fixture', state: 'running', status: 'Up 1 second', release: promoted.releaseId },
+    ]);
+    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({
+      version: '2.0.0',
+      status: 'running',
+    });
     expect(await pointer(next, installed.deploymentId)).toBe(promoted.releaseId);
 
     await reapOldProcess(promoted.jobId!);
   });
 
-  it('rollback: the rolled-from release\'s containers are running -> the pointer goes back to it', async () => {
+  it("rollback: the rolled-from release's containers are running -> the pointer goes back to it", async () => {
     const installed = await installApp(sys, '1.0.0');
-    const promoted = await sys.deployments.promote(installed.deploymentId, { draftId: await finalizedDraft(sys, '2.0.0') });
+    const promoted = await sys.deployments.promote(installed.deploymentId, {
+      draftId: await finalizedDraft(sys, '2.0.0'),
+    });
     expect((await waitForJob(sys.jobs, promoted.jobId!)).status).toBe('completed');
     holdPulls();
     const rolled = await sys.deployments.rollback(installed.deploymentId, { targetReleaseId: installed.releaseId });
     await waitUntil(() => pulling);
     expect(await pointer(sys, installed.deploymentId)).toBe(installed.releaseId);
 
-    const next = await restartWith(installed.deploymentId, [{ name: 'fixture', state: 'running', status: 'Up 1 hour', release: promoted.releaseId }]);
-    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({ version: '2.0.0', status: 'running' });
+    const next = await restartWith(installed.deploymentId, [
+      { name: 'fixture', state: 'running', status: 'Up 1 hour', release: promoted.releaseId },
+    ]);
+    expect(await next.deployments.getDeployment(installed.deploymentId)).toMatchObject({
+      version: '2.0.0',
+      status: 'running',
+    });
     expect(await pointer(next, installed.deploymentId)).toBe(promoted.releaseId);
 
     await reapOldProcess(rolled.jobId);
@@ -316,9 +426,12 @@ describe('a crash between a pointer move and `up` (#655)', () => {
 describe('boot health pass (host reboot)', () => {
   let dataRoot: string;
   const prevHeal = process.env.HOLA_BOOT_HEAL;
-  beforeEach(async () => { dataRoot = await mkdtemp(join(tmpdir(), 'hola-bootheal-')); });
+  beforeEach(async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hola-bootheal-'));
+  });
   afterEach(async () => {
-    if (prevHeal === undefined) delete process.env.HOLA_BOOT_HEAL; else process.env.HOLA_BOOT_HEAL = prevHeal;
+    if (prevHeal === undefined) delete process.env.HOLA_BOOT_HEAL;
+    else process.env.HOLA_BOOT_HEAL = prevHeal;
     await rm(dataRoot, { recursive: true, force: true });
   });
 
@@ -344,6 +457,51 @@ describe('boot health pass (host reboot)', () => {
     expect(lines.some((l) => l.includes('Boot health check'))).toBe(true);
   });
 
+  it('an app that crashed across the reboot is still restarted: the status refresh leaves it to the pass (#789)', async () => {
+    const first = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} } });
+    const { deploymentId } = await installApp(first, '1.0.0');
+    // The server restarts; the app's only container crashed while the host came back.
+    const docker = new ControlledDocker();
+    docker.healthByProject.set(`hola-${deploymentId}`, [crashed]);
+    const next = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} }, docker });
+    next.deployments.bootHealScheduler = (fn, ms) => {
+      void fn;
+      void ms;
+      const t = setTimeout(() => {}, 1 << 30);
+      clearTimeout(t);
+      return t;
+    };
+    // Detail reads and reconcile passes run before the pass's grace delay is over.
+    expect((await next.deployments.getDeployment(deploymentId)).status).toBe('running');
+    await next.deployments.requestMcpReconcile();
+
+    expect(await next.deployments.bootHealthPass()).toEqual([deploymentId]);
+    const heal = (await next.jobs.listJobs({ deploymentId })).find(
+      (j) => j.status === 'queued' || j.status === 'running',
+    );
+    expect(heal).toBeDefined();
+    await waitForJob(next.jobs, heal!.id);
+  });
+
+  it('after the boot pass, a crashed app the pass did not restart reads as stopped (#789)', async () => {
+    const first = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} } });
+    const { deploymentId } = await installApp(first, '1.0.0');
+    const docker = new ControlledDocker();
+    const next = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} }, docker });
+    next.deployments.bootHealScheduler = (fn, ms) => {
+      void fn;
+      void ms;
+      const t = setTimeout(() => {}, 1 << 30);
+      clearTimeout(t);
+      return t;
+    };
+    await next.deployments.warmUp();
+    // Healthy at the pass; killed afterwards.
+    expect(await next.deployments.bootHealthPass()).toEqual([]);
+    docker.healthByProject.set(`hola-${deploymentId}`, [crashed]);
+    expect((await next.deployments.getDeployment(deploymentId)).status).toBe('stopped');
+  });
+
   it('a stop accepted while the heal restart waits for the lock wins: the restart starts nothing (#712)', async () => {
     const docker = new ControlledDocker();
     const sys = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} }, docker });
@@ -358,7 +516,9 @@ describe('boot health pass (host reboot)', () => {
     sys.jobs.isDeploymentBusy = (d: string) => (d === id ? false : busy(d));
     expect(await sys.deployments.bootHealthPass()).toEqual([id]);
     sys.jobs.isDeploymentBusy = busy;
-    const heal = (await sys.jobs.listJobs({ deploymentId: id })).find((j) => j.status === 'queued' || j.status === 'running');
+    const heal = (await sys.jobs.listJobs({ deploymentId: id })).find(
+      (j) => j.status === 'queued' || j.status === 'running',
+    );
     expect(heal).toBeDefined();
     const stop = await sys.deployments.executeAction(id, { action: 'stop' });
     const upsBefore = docker.composeCalls.filter((c) => c.command === 'up').length;
@@ -377,7 +537,13 @@ describe('boot health pass (host reboot)', () => {
     await installApp(makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} } }), '1.0.0');
     const capture = (sys: LifecycleSystem) => {
       const armed: number[] = [];
-      sys.deployments.bootHealScheduler = (fn, ms) => { void fn; armed.push(ms); const t = setTimeout(() => {}, 1 << 30); clearTimeout(t); return t; };
+      sys.deployments.bootHealScheduler = (fn, ms) => {
+        void fn;
+        armed.push(ms);
+        const t = setTimeout(() => {}, 1 << 30);
+        clearTimeout(t);
+        return t;
+      };
       return armed;
     };
     const on = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {} } });

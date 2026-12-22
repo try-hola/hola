@@ -168,6 +168,7 @@ import {
   TRANSIENT_STATUSES,
   decideReconciledStatus,
   decideObservedStatus,
+  needsBootRestart,
   selectBootHealTargets,
   bootHealEnabled,
   bootHealDelayMs,
@@ -4405,6 +4406,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   public bootHealScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
   private bootHealScheduled = false;
   /**
+   * Deployments recorded `running` when this process loaded, until the boot
+   * health pass has run (FR-033). The status refresh (hola#789) leaves one of
+   * these alone while its containers look like a pass target: the pass
+   * restarts a project that crashed across the reboot, and it only looks at
+   * deployments still recorded `running`.
+   */
+  private readonly bootHealPending = new Set<string>();
+  /**
    * The release the lifecycle job in progress acts on (#538): resolved once,
    * when the job starts, and read by {@link actingReleaseId}. `live` is cleared
    * when the job settles, so work the job left running in the background
@@ -4954,6 +4963,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const deployment = this.deployments.get(deploymentId);
       // A job that started, or a status that moved, while Docker was asked settles it instead.
       if (!deployment || deployment.status !== before.status || this.jobService.isDeploymentBusy(deploymentId)) return;
+      // The boot health pass decides what a crash across the reboot needs (FR-033).
+      if (
+        this.bootHealPending.has(deploymentId) &&
+        observed.kind === 'containers' &&
+        needsBootRestart(observed.containers)
+      ) {
+        return;
+      }
       const decision = decideObservedStatus(deploymentId, deployment.status, observed);
       if (!decision) return;
       const previous = deployment.status;
@@ -9071,6 +9088,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private scheduleBootHealthPass(): void {
     if (this.bootHealScheduled || !bootHealEnabled()) return;
     this.bootHealScheduled = true;
+    for (const d of this.deployments.values()) if (d.status === 'running') this.bootHealPending.add(d.id);
     const timer = this.bootHealScheduler(() => {
       void this.bootHealthPass().catch((err) => {
         this.logger.warn('Boot health pass failed', { error: err instanceof Error ? err.message : String(err) });
@@ -9089,6 +9107,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    */
   async bootHealthPass(): Promise<string[]> {
     await this.ensureLoaded();
+    try {
+      return await this.runBootHealthPass();
+    } finally {
+      // From here on the status refresh (hola#789) judges these like any other.
+      this.bootHealPending.clear();
+    }
+  }
+
+  /** {@link bootHealthPass} itself. */
+  private async runBootHealthPass(): Promise<string[]> {
     if (!bootHealEnabled()) return [];
     const candidates: BootHealCandidate[] = [];
     for (const d of this.deployments.values()) {
