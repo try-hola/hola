@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { McpAccessError } from '../../services/core/mcp/access-store';
 import { MockMcpToolObservations } from '../../services/core/mcp/tool-observations';
-import { allToolsTargetsOf } from '../../services/core/mcp/runtime-listing';
+import { allToolsTargetsOf, grantedToolsOf } from '../../services/core/mcp/runtime-listing';
 import { RealMcpToolListing, type McpListingBounds } from '../../services/core/mcp/tool-listing';
 
 const TOKEN = `hola_mcp_aaaaaaaaaaaa_${'B'.repeat(43)}`;
@@ -26,7 +26,10 @@ interface Fake {
 
 type Responder = (body: { method?: string; params?: { cursor?: string } }, auth: string | null) => Response | undefined;
 
-function fakeGateway(pages: string[][], opts: { respond?: Responder; sse?: boolean; protocolVersion?: string } = {}): Fake {
+function fakeGateway(
+  pages: string[][],
+  opts: { respond?: Responder; sse?: boolean; protocolVersion?: string } = {},
+): Fake {
   const requests: Fake['requests'] = [];
   const server = Bun.serve({
     port: 0,
@@ -42,12 +45,20 @@ function fakeGateway(pages: string[][], opts: { respond?: Responder; sse?: boole
           ? new Response(`event: message\ndata: ${payload}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
           : new Response(payload, { headers: { 'content-type': 'application/json' } });
       };
-      if (body.method === 'initialize') return reply({ protocolVersion: opts.protocolVersion ?? '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1' } });
+      if (body.method === 'initialize')
+        return reply({
+          protocolVersion: opts.protocolVersion ?? '2025-11-25',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'fake', version: '1' },
+        });
       if (body.method === 'notifications/initialized') return new Response(null, { status: 202 });
       if (body.method === 'tools/list') {
         const index = body.params?.cursor ? Number(body.params.cursor) : 0;
         const names = pages[index] ?? [];
-        return reply({ tools: names.map((name) => ({ name, inputSchema: { type: 'object' } })), ...(index + 1 < pages.length ? { nextCursor: String(index + 1) } : {}) });
+        return reply({
+          tools: names.map((name) => ({ name, inputSchema: { type: 'object' } })),
+          ...(index + 1 < pages.length ? { nextCursor: String(index + 1) } : {}),
+        });
       }
       return new Response('{}', { status: 400 });
     },
@@ -71,7 +82,12 @@ afterEach(() => {
 function listing(
   url: string,
   over: Partial<McpListingBounds> = {},
-  extra: { profileOf?: (credential: string) => Promise<string | undefined>; allToolsTargetsOf?: (profile: string) => Promise<ReadonlySet<string>>; observations?: MockMcpToolObservations } = {},
+  extra: {
+    profileOf?: (credential: string) => Promise<string | undefined>;
+    allToolsTargetsOf?: (profile: string) => Promise<ReadonlySet<string>>;
+    grantedToolsOf?: (profile: string) => Promise<ReadonlyMap<string, readonly string[]>>;
+    observations?: MockMcpToolObservations;
+  } = {},
 ) {
   const observations = extra.observations ?? new MockMcpToolObservations();
   const client = new RealMcpToolListing({
@@ -79,6 +95,7 @@ function listing(
     observations,
     profileOf: extra.profileOf ?? (async () => undefined),
     ...(extra.allToolsTargetsOf ? { allToolsTargetsOf: extra.allToolsTargetsOf } : {}),
+    ...(extra.grantedToolsOf ? { grantedToolsOf: extra.grantedToolsOf } : {}),
     generation: () => 7,
     now: () => new Date('2026-12-19T10:00:00Z'),
     bounds: over,
@@ -91,13 +108,38 @@ describe('a complete listing', () => {
     fake = fakeGateway([[`${A}_search`, `${A}_read`], [`${B}_list`]]);
     const { client } = listing(fake.url);
     const result = await client.list({ credential: TOKEN, targets: TARGETS });
-    expect(fake.requests.map((r) => r.method)).toEqual(['initialize', 'notifications/initialized', 'tools/list', 'tools/list']);
+    expect(fake.requests.map((r) => r.method)).toEqual([
+      'initialize',
+      'notifications/initialized',
+      'tools/list',
+      'tools/list',
+    ]);
     expect(fake.requests.every((r) => r.auth === `Bearer ${TOKEN}`)).toBe(true);
     expect(fake.requests[3]!.cursor).toBe('1');
-    expect(result).toMatchObject({ listedAt: '2026-12-19T10:00:00.000Z', generation: 7, protocolVersion: '2025-11-25', unmatched: 0, notCovered: [], truncated: false });
+    expect(result).toMatchObject({
+      listedAt: '2026-12-19T10:00:00.000Z',
+      generation: 7,
+      protocolVersion: '2025-11-25',
+      unmatched: 0,
+      notCovered: [],
+      truncated: false,
+    });
     expect(result.targets).toEqual([
-      { targetId: A, deploymentId: 'dep1', endpointId: 'notes', tools: [{ name: 'search', publicName: `${A}_search`, long: false }, { name: 'read', publicName: `${A}_read`, long: false }] },
-      { targetId: B, deploymentId: 'dep2', endpointId: 'files', tools: [{ name: 'list', publicName: `${B}_list`, long: false }] },
+      {
+        targetId: A,
+        deploymentId: 'dep1',
+        endpointId: 'notes',
+        tools: [
+          { name: 'search', publicName: `${A}_search`, long: false },
+          { name: 'read', publicName: `${A}_read`, long: false },
+        ],
+      },
+      {
+        targetId: B,
+        deploymentId: 'dep2',
+        endpointId: 'files',
+        tools: [{ name: 'list', publicName: `${B}_list`, long: false }],
+      },
     ]);
   });
 
@@ -126,10 +168,19 @@ describe('a complete listing', () => {
 
   test('the profile label is resolved from the credential and recorded with the observation; the credential is not', async () => {
     fake = fakeGateway([[`${A}_search`]]);
-    const { client, observations } = listing(fake.url, {}, { profileOf: async (c) => (c === TOKEN ? 'dev' : undefined) });
+    const { client, observations } = listing(
+      fake.url,
+      {},
+      { profileOf: async (c) => (c === TOKEN ? 'dev' : undefined) },
+    );
     const result = await client.list({ credential: TOKEN, targets: TARGETS });
     expect(result.profile).toBe('dev');
-    expect(observations.observations().targets[0]).toMatchObject({ targetId: A, names: ['search'], profile: 'dev', generation: 7 });
+    expect(observations.observations().targets[0]).toMatchObject({
+      targetId: A,
+      names: ['search'],
+      profile: 'dev',
+      generation: 7,
+    });
     expect(JSON.stringify(observations.observations())).not.toContain(TOKEN);
   });
 
@@ -140,24 +191,100 @@ describe('a complete listing', () => {
     const allToolsTargetsOf = async (p: string) => new Set(p === 'ops' ? [A] : []);
     // ops holds all tools on A: its listing is the full view and sets the baseline it acknowledges.
     fake = fakeGateway([[`${A}_search`, `${A}_delete`]]);
-    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({ credential: OPS, targets: TARGETS });
+    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({
+      credential: OPS,
+      targets: TARGETS,
+    });
     fake.stop();
     await observations.acknowledge('ops', [{ targetId: A, acknowledgedAt: '2026-12-19T10:00:00Z' }]);
     // The app adds `purge`; dev, whose grant on A is ['search'], lists and sees only `search`.
     fake = fakeGateway([[`${A}_search`]]);
-    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({ credential: TOKEN, targets: TARGETS });
-    expect(observations.observations().targets[0]).toMatchObject({ targetId: A, names: ['search', 'delete'], profile: 'ops' });
+    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({
+      credential: TOKEN,
+      targets: TARGETS,
+    });
+    expect(observations.observations().targets[0]).toMatchObject({
+      targetId: A,
+      names: ['search', 'delete'],
+      profile: 'ops',
+    });
     fake.stop();
     // ops lists again and sees `purge`: the review shows it, and a full view drops what is gone.
     fake = fakeGateway([[`${A}_search`, `${A}_purge`]]);
-    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({ credential: OPS, targets: TARGETS });
-    expect(observations.observations().targets[0]).toMatchObject({ targetId: A, names: ['search', 'purge'], profile: 'ops' });
-    expect(observations.observations().reviews).toEqual([expect.objectContaining({ profile: 'ops', targetId: A, added: ['purge'] })]);
+    await listing(fake.url, {}, { profileOf, allToolsTargetsOf, observations }).client.list({
+      credential: OPS,
+      targets: TARGETS,
+    });
+    expect(observations.observations().targets[0]).toMatchObject({
+      targetId: A,
+      names: ['search', 'purge'],
+      profile: 'ops',
+    });
+    expect(observations.observations().reviews).toEqual([
+      expect.objectContaining({ profile: 'ops', targetId: A, added: ['purge'] }),
+    ]);
+  });
+
+  test('a tool the app removed leaves the picker when a profile granted it by name lists again, with no full view anywhere (#763)', async () => {
+    const observations = new MockMcpToolObservations();
+    const profileOf = async () => 'dev';
+    const grantedToolsOf = async () => new Map([[A, ['search', 'delete']]]);
+    fake = fakeGateway([[`${A}_search`, `${A}_delete`]]);
+    await listing(fake.url, {}, { profileOf, grantedToolsOf, observations }).client.list({
+      credential: TOKEN,
+      targets: TARGETS,
+    });
+    expect(observations.observations().targets[0]!.names).toEqual(['search', 'delete']);
+    fake.stop();
+    // The app drops `delete`; nobody holds all tools on A.
+    fake = fakeGateway([[`${A}_search`]]);
+    await listing(fake.url, {}, { profileOf, grantedToolsOf, observations }).client.list({
+      credential: TOKEN,
+      targets: TARGETS,
+    });
+    expect(observations.observations().targets[0]!.names).toEqual(['search']);
+  });
+
+  test('a truncated listing removes nothing, even a granted name it did not reach', async () => {
+    const observations = new MockMcpToolObservations();
+    await observations.record({
+      generation: 1,
+      observedAt: '2026-12-19T09:00:00Z',
+      targets: [{ targetId: A, names: ['a', 'b'] }],
+    });
+    fake = fakeGateway([[`${A}_a`], [`${A}_b`]]);
+    const { client } = listing(
+      fake.url,
+      { maxPages: 1 },
+      { profileOf: async () => 'dev', grantedToolsOf: async () => new Map([[A, ['a', 'b']]]), observations },
+    );
+    expect((await client.list({ credential: TOKEN, targets: TARGETS })).truncated).toBe(true);
+    expect(observations.observations().targets[0]!.names).toEqual(['a', 'b']);
+  });
+
+  test('the runtime reads the exact names a profile holds per target, never an all-tools grant', async () => {
+    const grants = [
+      {
+        deploymentId: 'dep1',
+        endpointId: 'notes',
+        targetId: A,
+        tools: { kind: 'all', acknowledgedAt: '2026-12-19T10:00:00Z' },
+      },
+      { deploymentId: 'dep2', endpointId: 'files', targetId: B, tools: { kind: 'tools', names: ['list', 'read'] } },
+    ];
+    const rt = { access: { listProfiles: async () => [{ id: 'ops', name: 'Ops', grants }] } } as never;
+    expect([...(await grantedToolsOf(rt, 'ops'))]).toEqual([[B, ['list', 'read']]]);
+    expect([...(await grantedToolsOf(rt, 'dev'))]).toEqual([]);
   });
 
   test('the runtime counts a view as full only on the targets the listing profile holds all tools on', async () => {
     const grants = [
-      { deploymentId: 'dep1', endpointId: 'notes', targetId: A, tools: { kind: 'all', acknowledgedAt: '2026-12-19T10:00:00Z' } },
+      {
+        deploymentId: 'dep1',
+        endpointId: 'notes',
+        targetId: A,
+        tools: { kind: 'all', acknowledgedAt: '2026-12-19T10:00:00Z' },
+      },
       { deploymentId: 'dep2', endpointId: 'files', targetId: B, tools: { kind: 'tools', names: ['list'] } },
     ];
     const rt = { access: { listProfiles: async () => [{ id: 'ops', name: 'Ops', grants }] } } as never;
@@ -167,9 +294,17 @@ describe('a complete listing', () => {
 
   test('a truncated listing is never a full view, even for an all-tools profile', async () => {
     const observations = new MockMcpToolObservations();
-    await observations.record({ generation: 1, observedAt: '2026-12-19T09:00:00Z', targets: [{ targetId: A, names: ['a', 'b', 'c'], complete: true }] });
+    await observations.record({
+      generation: 1,
+      observedAt: '2026-12-19T09:00:00Z',
+      targets: [{ targetId: A, names: ['a', 'b', 'c'], complete: true }],
+    });
     fake = fakeGateway([[`${A}_a`], [`${A}_d`]]);
-    const { client } = listing(fake.url, { maxPages: 1 }, { profileOf: async () => 'ops', allToolsTargetsOf: async () => new Set([A]), observations });
+    const { client } = listing(
+      fake.url,
+      { maxPages: 1 },
+      { profileOf: async () => 'ops', allToolsTargetsOf: async () => new Set([A]), observations },
+    );
     expect((await client.list({ credential: TOKEN, targets: TARGETS })).truncated).toBe(true);
     expect(observations.observations().targets[0]!.names).toEqual(['a', 'b', 'c']);
   });
@@ -199,14 +334,18 @@ describe('bounds', () => {
 
   test('an answer larger than the byte bound is MCP_LISTING_TOO_LARGE (502)', async () => {
     fake = fakeGateway([[`${A}_${'y'.repeat(5000)}`]]);
-    const error = await listing(fake.url, { maxBytes: 2000 }).client.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e);
+    const error = await listing(fake.url, { maxBytes: 2000 })
+      .client.list({ credential: TOKEN, targets: TARGETS })
+      .catch((e) => e);
     expect(error).toBeInstanceOf(McpAccessError);
     expect(error).toMatchObject({ code: 'MCP_LISTING_TOO_LARGE', status: 502 });
   });
 
   test('a gateway that does not answer in time is MCP_LISTING_UNAVAILABLE (503)', async () => {
     fake = fakeGateway([[]], { respond: () => new Promise<Response>(() => undefined) as unknown as Response });
-    const error = await listing(fake.url, { timeoutMs: 150 }).client.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e);
+    const error = await listing(fake.url, { timeoutMs: 150 })
+      .client.list({ credential: TOKEN, targets: TARGETS })
+      .catch((e) => e);
     expect(error).toMatchObject({ code: 'MCP_LISTING_UNAVAILABLE', status: 503 });
   });
 
@@ -219,8 +358,16 @@ describe('bounds', () => {
 describe('refusals', () => {
   test('a gateway 401 or 403 is MCP_LISTING_UNAUTHORIZED (422) carrying the adapter reason code', async () => {
     for (const status of [401, 403]) {
-      fake = fakeGateway([], { respond: () => new Response(JSON.stringify({ error: 'invalid_token', error_description: 'token-revoked' }), { status, headers: { 'content-type': 'application/json' } }) });
-      const error = await listing(fake.url).client.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e);
+      fake = fakeGateway([], {
+        respond: () =>
+          new Response(JSON.stringify({ error: 'invalid_token', error_description: 'token-revoked' }), {
+            status,
+            headers: { 'content-type': 'application/json' },
+          }),
+      });
+      const error = await listing(fake.url)
+        .client.list({ credential: TOKEN, targets: TARGETS })
+        .catch((e) => e);
       expect(error).toMatchObject({ code: 'MCP_LISTING_UNAUTHORIZED', status: 422, reason: 'token-revoked' });
       expect(error.action).toBeTruthy();
       fake.stop();
@@ -228,8 +375,15 @@ describe('refusals', () => {
   });
 
   test('a free-text reason from upstream is not forwarded', async () => {
-    fake = fakeGateway([], { respond: () => new Response(JSON.stringify({ error_description: `Bearer ${TOKEN} was bad. Contact the admin!` }), { status: 401 }) });
-    const error = await listing(fake.url).client.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e);
+    fake = fakeGateway([], {
+      respond: () =>
+        new Response(JSON.stringify({ error_description: `Bearer ${TOKEN} was bad. Contact the admin!` }), {
+          status: 401,
+        }),
+    });
+    const error = await listing(fake.url)
+      .client.list({ credential: TOKEN, targets: TARGETS })
+      .catch((e) => e);
     expect(error.code).toBe('MCP_LISTING_UNAUTHORIZED');
     expect(error.reason).toBeUndefined();
     expect(JSON.stringify({ message: error.message, action: error.action })).not.toContain(TOKEN);
@@ -237,17 +391,36 @@ describe('refusals', () => {
 
   test('a 5xx, an unreachable gateway or an unreadable address is MCP_LISTING_UNAVAILABLE (503)', async () => {
     fake = fakeGateway([], { respond: () => new Response('boom', { status: 503 }) });
-    expect(await listing(fake.url).client.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e)).toMatchObject({ code: 'MCP_LISTING_UNAVAILABLE', status: 503 });
-    expect(await listing('http://127.0.0.1:1/mcp').client.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e)).toMatchObject({ code: 'MCP_LISTING_UNAVAILABLE', status: 503 });
+    expect(
+      await listing(fake.url)
+        .client.list({ credential: TOKEN, targets: TARGETS })
+        .catch((e) => e),
+    ).toMatchObject({ code: 'MCP_LISTING_UNAVAILABLE', status: 503 });
+    expect(
+      await listing('http://127.0.0.1:1/mcp')
+        .client.list({ credential: TOKEN, targets: TARGETS })
+        .catch((e) => e),
+    ).toMatchObject({ code: 'MCP_LISTING_UNAVAILABLE', status: 503 });
     const observations = new MockMcpToolObservations();
-    const absent = new RealMcpToolListing({ endpoint: async () => ({ ok: false, reason: 'not-found' }), observations, profileOf: async () => undefined, generation: () => 1 });
-    expect(await absent.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e)).toMatchObject({ code: 'MCP_LISTING_UNAVAILABLE', status: 503, reason: 'not-found' });
+    const absent = new RealMcpToolListing({
+      endpoint: async () => ({ ok: false, reason: 'not-found' }),
+      observations,
+      profileOf: async () => undefined,
+      generation: () => 1,
+    });
+    expect(await absent.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e)).toMatchObject({
+      code: 'MCP_LISTING_UNAVAILABLE',
+      status: 503,
+      reason: 'not-found',
+    });
   });
 
   test('a credential that is neither a Hola token nor JWT-shaped is a validation error and no request is made', async () => {
     fake = fakeGateway([[`${A}_a`]]);
     for (const credential of ['', 'plain text with spaces', 'hola_mcp_short', 'a.b', `${'x'.repeat(9000)}`]) {
-      const error = await listing(fake.url).client.list({ credential, targets: TARGETS }).catch((e) => e);
+      const error = await listing(fake.url)
+        .client.list({ credential, targets: TARGETS })
+        .catch((e) => e);
       expect(error).toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
       expect(JSON.stringify({ m: error.message, a: error.action })).not.toContain('plain text');
     }
@@ -261,9 +434,17 @@ describe('the credential is dropped', () => {
     const { client, observations } = listing(fake.url);
     await client.list({ credential: TOKEN, targets: TARGETS });
     const failing = fakeGateway([], { respond: () => new Response(`you sent ${TOKEN}`, { status: 500 }) });
-    const error = await listing(failing.url).client.list({ credential: TOKEN, targets: TARGETS }).catch((e) => e);
+    const error = await listing(failing.url)
+      .client.list({ credential: TOKEN, targets: TARGETS })
+      .catch((e) => e);
     failing.stop();
-    const everything = [lines.join('\n'), String(error.message), String(error.action ?? ''), String(error.reason ?? ''), JSON.stringify(observations.observations())].join('\n');
+    const everything = [
+      lines.join('\n'),
+      String(error.message),
+      String(error.action ?? ''),
+      String(error.reason ?? ''),
+      JSON.stringify(observations.observations()),
+    ].join('\n');
     expect(everything).not.toContain(TOKEN);
     expect(everything).not.toContain('hola_mcp_');
   });

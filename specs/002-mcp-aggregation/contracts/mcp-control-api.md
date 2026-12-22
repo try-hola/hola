@@ -187,6 +187,7 @@ export interface McpClientSetup {
     id: 'streamable-http-bearer' | 'streamable-http-x-api-key' | 'typescript-sdk-token';
     label: string;
     proof: 'harness';                  // what proved it (cites a passing joint or O11 row); named clients are never 'harness'
+    proofRow: string;                  // the row that ran it, e.g. 'J1' (#763)
     snippet: string;                   // contains the literal placeholder <HOLA_MCP_TOKEN>, never a token
   }[];
   oauth?: { issuer: string; clientId: string; redirectUris: string[]; scope: 'hola:mcp'; proof: 'harness' };
@@ -245,9 +246,9 @@ capabilities and error codes were checked against `control-routes.ts`, the route
 (`mcp/control-routes-*.test.ts`), `auth/mcp-control-capabilities.test.ts` and
 `auth/mcp-openapi.test.ts`, and passed (2026-12-19). MCP aggregation stays **not shipped**.
 
-1. **Client setup: the row citation lives in `label`.** `McpClientSetup.configurations[]` has no
-   per-configuration proof-row field. `proof` stays `'harness'`, and the label carries the citation, as
-   `<form> (harness row <n>)`. A configuration appears only when its row passed.
+1. **Client setup: the row citation is `proofRow`.** `proof` stays `'harness'`, and each configuration
+   carries the row that ran it in `proofRow` (e.g. `J1`); the label names the form only. A configuration
+   appears only when its row passed. (Until #763 the citation was text in the label.)
 2. **`mcpWarnings` sits beside `warnings`.** The `PATCH /api/deployments/:id/config` response gains
    `mcpWarnings?: { code: 'MCP_RECONSENT_REQUIRED'; endpointId: string }[]` (`packages/shared/src/index.ts`);
    the existing `warnings[]` is unchanged.
@@ -270,7 +271,8 @@ capabilities and error codes were checked against `control-routes.ts`, the route
    (status and targets). `auth/mcp-openapi.test.ts` asserts it equals `getRequiredCapability`.
 9. **UI placement.** The MCP support line appears in the install wizard header, not on catalog cards,
    because the catalog index has no `mcp` field yet (a try-hola/apps follow-up, T602 item 3). The wizard
-   reads `mcp` from the stored draft, because the create response carries no `mcp` block.
+   reads `mcp` from the create-draft response, which carries the bundle's block (#763; before that it read
+   the stored draft a second time).
 
 Not proven by this amendment: any named client, a real host, public reachability (slice 07); the
 tool-call half of FR-038 (no usable gateway log, research.md § Slice 05 results).

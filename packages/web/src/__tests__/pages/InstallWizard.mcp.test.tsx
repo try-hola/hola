@@ -42,12 +42,14 @@ const create = vi.fn(async (_req: CreateDeploymentFromDraftRequest) => ({
 }));
 
 const draftsApi = {
+  // #763: the create response carries the declared endpoints, as the server now returns them.
   create: vi.fn(async (): Promise<CreateDraftResponse> => ({
     draftId,
     app: { id: 'notes', name: 'Notes', icon: '📦' },
     systemEnv: [],
     appEnv: [],
     defaults: { ports: [], volumes: [] },
+    ...(draftMcp ? { mcp: draftMcp } : {}),
   })),
   byId: vi.fn(async () => makeDraft()),
   update: vi.fn(async (_id: string, updates: Partial<Draft>) => ({ ok: true as const, draft: makeDraft(updates) })),
@@ -135,6 +137,20 @@ describe('InstallWizard optional MCP block', () => {
     expect(screen.getByRole('button', { name: /next/i })).not.toBeDisabled();
   });
 
+  it('reads the endpoints from the create response: no second draft read is needed for them (#763)', async () => {
+    // The stored draft, if it were read, would say nothing about MCP: only the create response does.
+    draftsApi.byId.mockImplementation(async () => ({ ...makeDraft(), mcp: undefined }));
+    try {
+      await renderWizard();
+      const group = await block();
+      expect(within(group).getAllByRole('checkbox')).toHaveLength(2);
+      // The wizard used to read the stored draft a second time just for this block.
+      expect(draftsApi.byId).not.toHaveBeenCalled();
+    } finally {
+      draftsApi.byId.mockImplementation(async () => makeDraft());
+    }
+  });
+
   it('sends only the ticked endpoint ids as mcpConsents', async () => {
     await renderWizard();
     const group = await block();
@@ -169,6 +185,7 @@ describe('InstallWizard optional MCP block', () => {
       systemEnv: [],
       appEnv: [{ key: 'BANK_2', value: '', isSecret: false, required: false }],
       defaults: { ports: [], volumes: [] },
+      mcp: draftMcp,
     }));
     await renderWizard();
     const group = await block();

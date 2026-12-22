@@ -255,8 +255,9 @@ observedAt, profile?, generation } }, reviews: { [profile]: { [targetId]: { name
 acknowledgedAt, acknowledgedBy? } } } }`. Written only by an operator listing and by the
 acknowledgement of an all-tools grant; never a credential. A listing replaces a target's names only
 when it is a full view (the listing profile holds all tools on that target and the listing was not
-truncated); a narrower listing adds the names it saw and removes none, so an exact-tools listing
-never hides a tool from the all-tools review. A review is dropped when its all-tools grant is
+truncated); a narrower listing adds the names it saw and removes only the names its profile holds
+by exact grant on that target and did not see (the app no longer offers them; a truncated listing
+removes nothing), so an exact-tools listing never hides a tool from the all-tools review (#763). A review is dropped when its all-tools grant is
 removed or narrowed, or its profile is deleted; an all-tools grant sent back unchanged keeps its
 review. A retired target id's entry is dropped when the ledger retires it, and only while the
 ledger is readable.

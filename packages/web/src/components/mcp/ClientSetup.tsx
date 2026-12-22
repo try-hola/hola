@@ -39,11 +39,16 @@ export const ClientSetup: React.FC<{
   error: unknown;
   off: boolean;
 }> = ({ data, loading, error, off }) => (
-  <McpSection title="Client setup" hint="Replace the placeholder with a token from the Tokens section above. Hola never puts a token in a snippet.">
+  <McpSection
+    title="Client setup"
+    hint="Replace the placeholder with a token from the Tokens section above. Hola never puts a token in a snippet."
+  >
     {off ? (
       <p className="m-0 text-[13px] text-text-muted">Enable MCP first; the setup depends on a running endpoint.</p>
     ) : error ? (
-      <p role="alert" className="m-0 text-[13px] text-danger">{describeMcpError(error, 'The client setup could not be read.')}</p>
+      <p role="alert" className="m-0 text-[13px] text-danger">
+        {describeMcpError(error, 'The client setup could not be read.')}
+      </p>
     ) : loading || !data ? (
       <p className="m-0 text-[13px] text-text-muted">Loading…</p>
     ) : (
@@ -56,11 +61,15 @@ export const ClientSetup: React.FC<{
           <div key={c.id}>
             <div className="flex items-center gap-2 mb-1">
               <span className="font-semibold">{c.label}</span>
-              <Pill tone="ok">Proof: {c.proof}</Pill>
+              <Pill tone="ok">
+                Proof: {c.proof} row {c.proofRow}
+              </Pill>
               <div className="flex-1" />
               <CopyButton text={c.snippet} label={`Copy snippet: ${c.label}`} />
             </div>
-            <pre className="m-0 overflow-x-auto bg-surface-2 border border-border rounded-lg px-3 py-2.5 text-[12.5px] font-mono whitespace-pre-wrap break-all">{c.snippet}</pre>
+            <pre className="m-0 overflow-x-auto bg-surface-2 border border-border rounded-lg px-3 py-2.5 text-[12.5px] font-mono whitespace-pre-wrap break-all">
+              {c.snippet}
+            </pre>
           </div>
         ))}
         {data.oauth && (
@@ -70,11 +79,18 @@ export const ClientSetup: React.FC<{
               <Pill tone="ok">Proof: {data.oauth.proof}</Pill>
             </div>
             <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
-              <dt className="text-text-faint">Issuer</dt><dd className="m-0 font-mono break-all">{data.oauth.issuer}</dd>
-              <dt className="text-text-faint">Client id</dt><dd className="m-0 font-mono">{data.oauth.clientId}</dd>
-              <dt className="text-text-faint">Scope</dt><dd className="m-0 font-mono">{data.oauth.scope}</dd>
+              <dt className="text-text-faint">Issuer</dt>
+              <dd className="m-0 font-mono break-all">{data.oauth.issuer}</dd>
+              <dt className="text-text-faint">Client id</dt>
+              <dd className="m-0 font-mono">{data.oauth.clientId}</dd>
+              <dt className="text-text-faint">Scope</dt>
+              <dd className="m-0 font-mono">{data.oauth.scope}</dd>
               <dt className="text-text-faint">Redirect URIs</dt>
-              <dd className="m-0 font-mono break-all">{data.oauth.redirectUris.map((u) => <div key={u}>{u}</div>)}</dd>
+              <dd className="m-0 font-mono break-all">
+                {data.oauth.redirectUris.map((u) => (
+                  <div key={u}>{u}</div>
+                ))}
+              </dd>
             </dl>
           </div>
         )}
@@ -92,7 +108,9 @@ export const ClientSetup: React.FC<{
         </div>
         {data.notes.length > 0 && (
           <ul className="m-0 pl-5 text-text-muted">
-            {data.notes.map((n) => <li key={n}>{n}</li>)}
+            {data.notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
           </ul>
         )}
       </div>

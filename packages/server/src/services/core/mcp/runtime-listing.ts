@@ -23,6 +23,20 @@ export async function allToolsTargetsOf(rt: Pick<McpRuntime, 'access'>, profile:
   return new Set(grants.filter((g) => g.tools.kind === 'all').map((g) => g.targetId));
 }
 
+/** The exact tool names a profile holds per target (`tools` grants): what its listing must see if the app still offers them (#763). */
+export async function grantedToolsOf(
+  rt: Pick<McpRuntime, 'access'>,
+  profile: string,
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const grants = (await rt.access.listProfiles()).find((p) => p.id === profile)?.grants ?? [];
+  const out = new Map<string, string[]>();
+  for (const g of grants) {
+    if (g.tools.kind !== 'tools') continue;
+    out.set(g.targetId, [...(out.get(g.targetId) ?? []), ...g.tools.names]);
+  }
+  return out;
+}
+
 export function buildListingParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
   const env = deps.env ?? process.env;
   const observations = new RealMcpToolObservations(rt.files, rt.paths);
@@ -32,6 +46,7 @@ export function buildListingParts(rt: McpRuntime, deps: McpRuntimeDeps): void {
     observations,
     profileOf: (credential) => profileOf(rt, credential).catch(() => undefined),
     allToolsTargetsOf: (profile) => allToolsTargetsOf(rt, profile),
+    grantedToolsOf: (profile) => grantedToolsOf(rt, profile),
     generation: () => rt.gateway.status().desiredGeneration,
   });
 }

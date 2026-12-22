@@ -19,9 +19,12 @@ import {
 
 let fake: FakeMcp;
 vi.mock('../../utils/api-hybrid', async () => ({
-  api: new Proxy({}, {
-    get: (_t, key: string) => (fake.hybrid as Record<string, unknown>)[key],
-  }),
+  api: new Proxy(
+    {},
+    {
+      get: (_t, key: string) => (fake.hybrid as Record<string, unknown>)[key],
+    },
+  ),
 }));
 
 const { McpSettings } = await import('../../pages/McpSettings');
@@ -95,7 +98,10 @@ describe('Settings → MCP: provider card', () => {
   });
 
   it('does not call a degraded gateway healthy', async () => {
-    fake.db.status = status({ provider: { state: 'degraded', reason: 'apply-unconfirmed' }, gateway: { ...status().gateway!, state: 'degraded' } });
+    fake.db.status = status({
+      provider: { state: 'degraded', reason: 'apply-unconfirmed' },
+      gateway: { ...status().gateway!, state: 'degraded' },
+    });
     renderPage();
     await screen.findByTestId('mcp-last-checked', undefined, WAIT);
     expect(screen.queryByText('Healthy')).toBeNull();
@@ -124,7 +130,10 @@ describe('Settings → MCP: provider card', () => {
 
     await waitFor(() => expect(fake.callsOf('setProvider')).toHaveLength(1));
     expect(fake.callsOf('setProvider')[0]!.args[0]).toEqual({ enabled: false });
-    await waitFor(() => expect(screen.getByRole('switch', { name: /mcp enabled/i })).toHaveAttribute('aria-checked', 'false'), WAIT);
+    await waitFor(
+      () => expect(screen.getByRole('switch', { name: /mcp enabled/i })).toHaveAttribute('aria-checked', 'false'),
+      WAIT,
+    );
   });
 
   it('shows the host step instead of a working switch while the host gate is off', async () => {
@@ -168,7 +177,9 @@ describe('Settings → MCP: provider card', () => {
   });
 
   it('going back to private needs no confirmation', async () => {
-    fake.db.status = status({ exposure: { mode: 'public', source: 'operator', publicAcknowledgedAt: '2026-12-18T10:00:00.000Z' } });
+    fake.db.status = status({
+      exposure: { mode: 'public', source: 'operator', publicAcknowledgedAt: '2026-12-18T10:00:00.000Z' },
+    });
     renderPage();
     fireEvent.click(await screen.findByRole('radio', { name: /private/i }, WAIT));
     await waitFor(() => expect(fake.callsOf('setProvider')).toHaveLength(1));
@@ -205,7 +216,13 @@ describe('Settings → MCP: provider card', () => {
 describe('Settings → MCP: targets', () => {
   it('tells two deployments of one app apart, and keeps app state and target state apart', async () => {
     fake.db.targets = [
-      targetRow({ deploymentId: 'notes-aaa111', deploymentName: 'Team notes', targetId: 'ledgeraaaaaa', endpointId: 'main', appState: 'running' }),
+      targetRow({
+        deploymentId: 'notes-aaa111',
+        deploymentName: 'Team notes',
+        targetId: 'ledgeraaaaaa',
+        endpointId: 'main',
+        appState: 'running',
+      }),
       targetRow({
         deploymentId: 'notes-bbb222',
         deploymentName: 'Personal notes',
@@ -213,7 +230,13 @@ describe('Settings → MCP: targets', () => {
         endpointId: 'docs',
         appState: 'stopped',
         participation: { endpointId: 'docs', state: 'degraded' },
-        target: { targetId: 'ledgerbbbbbb', deploymentId: 'notes-bbb222', endpointId: 'docs', state: 'degraded', reason: 'not-running' },
+        target: {
+          targetId: 'ledgerbbbbbb',
+          deploymentId: 'notes-bbb222',
+          endpointId: 'docs',
+          state: 'degraded',
+          reason: 'not-running',
+        },
         tools: { count: 3, longNames: 1, listed: false, observedAt: '2026-12-19T08:00:00.000Z' },
       }),
     ];
@@ -241,7 +264,14 @@ describe('Settings → MCP: targets', () => {
 describe('Settings → MCP: profile grants', () => {
   beforeEach(() => {
     fake.db.observations = {
-      targets: [{ targetId: 'ledgeraaaaaa', names: ['create_note', 'delete_note', 'search'], observedAt: '2026-12-19T08:00:00.000Z', generation: 4 }],
+      targets: [
+        {
+          targetId: 'ledgeraaaaaa',
+          names: ['create_note', 'delete_note', 'search'],
+          observedAt: '2026-12-19T08:00:00.000Z',
+          generation: 4,
+        },
+      ],
       reviews: [],
     };
   });
@@ -274,7 +304,14 @@ describe('Settings → MCP: profile grants', () => {
     await waitFor(() => expect(fake.callsOf('profiles.setGrants')).toHaveLength(1));
     expect(fake.callsOf('profiles.setGrants')[0]!.args).toEqual([
       'ops',
-      [{ deploymentId: 'notes-aaa111', endpointId: 'main', targetId: 'ledgeraaaaaa', tools: { kind: 'tools', names: ['create_note', 'search'] } }],
+      [
+        {
+          deploymentId: 'notes-aaa111',
+          endpointId: 'main',
+          targetId: 'ledgeraaaaaa',
+          tools: { kind: 'tools', names: ['create_note', 'search'] },
+        },
+      ],
     ]);
   });
 
@@ -325,7 +362,9 @@ describe('Settings → MCP: profile grants', () => {
     fireEvent.click(within(second).getByRole('button', { name: /grant all tools/i }));
 
     await waitFor(() => expect(fake.callsOf('profiles.setGrants')).toHaveLength(1));
-    const sent = fake.callsOf('profiles.setGrants')[0]!.args[1] as { tools: { kind: string; acknowledgedAt?: string } }[];
+    const sent = fake.callsOf('profiles.setGrants')[0]!.args[1] as {
+      tools: { kind: string; acknowledgedAt?: string };
+    }[];
     expect(sent[0]!.tools.kind).toBe('all');
     expect(Number.isNaN(Date.parse(sent[0]!.tools.acknowledgedAt ?? ''))).toBe(false);
   });
@@ -333,9 +372,27 @@ describe('Settings → MCP: profile grants', () => {
   it('keeps the profile’s other current grants when one is removed, and drops a stale one the server would refuse', async () => {
     const existing: McpProfile = profile({
       grants: [
-        { deploymentId: 'other-1', endpointId: 'x', targetId: 'ledgerzzzzzz', tools: { kind: 'tools', names: ['a'] }, state: 'current' },
-        { deploymentId: 'other-2', endpointId: 'y', targetId: 'ledgeryyyyyy', tools: { kind: 'tools', names: ['b'] }, state: 'current' },
-        { deploymentId: 'notes-aaa111', endpointId: 'main', targetId: 'ledgeraaaaaa', tools: { kind: 'tools', names: ['search'] }, state: 'stale' },
+        {
+          deploymentId: 'other-1',
+          endpointId: 'x',
+          targetId: 'ledgerzzzzzz',
+          tools: { kind: 'tools', names: ['a'] },
+          state: 'current',
+        },
+        {
+          deploymentId: 'other-2',
+          endpointId: 'y',
+          targetId: 'ledgeryyyyyy',
+          tools: { kind: 'tools', names: ['b'] },
+          state: 'current',
+        },
+        {
+          deploymentId: 'notes-aaa111',
+          endpointId: 'main',
+          targetId: 'ledgeraaaaaa',
+          tools: { kind: 'tools', names: ['search'] },
+          state: 'stale',
+        },
       ],
     });
     fake.db.profiles = [existing];
@@ -347,12 +404,28 @@ describe('Settings → MCP: profile grants', () => {
     await waitFor(() => expect(fake.callsOf('profiles.setGrants')).toHaveLength(1));
     const after = fake.callsOf('profiles.setGrants')[0]!.args[1] as { deploymentId: string }[];
     expect(after.map((g) => g.deploymentId)).toEqual(['other-2']);
-    expect(await within(editor).findByText(/1 stale grant whose target no longer exists was dropped/i, undefined, WAIT)).toBeInTheDocument();
+    expect(
+      await within(editor).findByText(/1 stale grant whose target no longer exists was dropped/i, undefined, WAIT),
+    ).toBeInTheDocument();
   });
 
   it('shows names an all-tools target gained since it was acknowledged', async () => {
-    fake.db.profiles = [profile({ grants: [{ deploymentId: 'notes-aaa111', endpointId: 'main', targetId: 'ledgeraaaaaa', tools: { kind: 'all', acknowledgedAt: '2026-12-18T10:00:00.000Z' }, state: 'current' }] })];
-    fake.db.observations.reviews = [{ profile: 'ops', targetId: 'ledgeraaaaaa', acknowledgedAt: '2026-12-18T10:00:00.000Z', added: ['purge_all'] }];
+    fake.db.profiles = [
+      profile({
+        grants: [
+          {
+            deploymentId: 'notes-aaa111',
+            endpointId: 'main',
+            targetId: 'ledgeraaaaaa',
+            tools: { kind: 'all', acknowledgedAt: '2026-12-18T10:00:00.000Z' },
+            state: 'current',
+          },
+        ],
+      }),
+    ];
+    fake.db.observations.reviews = [
+      { profile: 'ops', targetId: 'ledgeraaaaaa', acknowledgedAt: '2026-12-18T10:00:00.000Z', added: ['purge_all'] },
+    ];
     renderPage();
     const editor = await openEditor();
     expect(within(editor).getByTestId('all-tools-review')).toHaveTextContent('purge_all');
@@ -460,7 +533,9 @@ describe('Settings → MCP: tokens', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /revoke token laptop/i }, WAIT));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^revoke$/i }));
-    expect(await within(screen.getByRole('dialog')).findByText(/needs an administrator/i, undefined, WAIT)).toBeInTheDocument();
+    expect(
+      await within(screen.getByRole('dialog')).findByText(/needs an administrator/i, undefined, WAIT),
+    ).toBeInTheDocument();
     expect(fake.db.tokens[0]!.state).toBe('active');
   });
 });
@@ -481,7 +556,12 @@ describe('Settings → MCP: tool listing', () => {
   });
 
   it('clears the credential after a failure too, and shows the refusal', async () => {
-    fake.failures.set('tools.list', httpError(422, 'The gateway refused that credential.', { action: 'Use a current token of a profile that holds the targets.' }));
+    fake.failures.set(
+      'tools.list',
+      httpError(422, 'The gateway refused that credential.', {
+        action: 'Use a current token of a profile that holds the targets.',
+      }),
+    );
     renderPage();
     const field = (await screen.findByLabelText(/credential to list with/i, undefined, WAIT)) as HTMLInputElement;
     fireEvent.change(field, { target: { value: credential } });
@@ -496,7 +576,17 @@ describe('Settings → MCP: tool listing', () => {
   it('shows what the listing saw, long names flagged and uncovered targets named', async () => {
     fake.db.listing = {
       ...fake.db.listing,
-      targets: [{ targetId: 'ledgeraaaaaa', deploymentId: 'notes-aaa111', endpointId: 'main', tools: [{ name: 'search', publicName: 'ledgeraaaaaa_search', long: false }, { name: 'x'.repeat(60), publicName: 'ledgeraaaaaa_' + 'x'.repeat(60), long: true }] }],
+      targets: [
+        {
+          targetId: 'ledgeraaaaaa',
+          deploymentId: 'notes-aaa111',
+          endpointId: 'main',
+          tools: [
+            { name: 'search', publicName: 'ledgeraaaaaa_search', long: false },
+            { name: 'x'.repeat(60), publicName: 'ledgeraaaaaa_' + 'x'.repeat(60), long: true },
+          ],
+        },
+      ],
       notCovered: ['ledgerbbbbbb'],
     };
     renderPage();
@@ -529,9 +619,13 @@ describe('Settings → MCP: bindings', () => {
   });
 
   it('binds one user at a time, by id', async () => {
-    fake.db.status = status({ auth: { holaTokens: true, oauth: { state: 'ready', issuer: 'https://sso.example', clientId: 'hola-mcp' } } });
+    fake.db.status = status({
+      auth: { holaTokens: true, oauth: { state: 'ready', issuer: 'https://sso.example', clientId: 'hola-mcp' } },
+    });
     renderPage();
-    fireEvent.change(await screen.findByLabelText(/user id/i, undefined, WAIT), { target: { value: '0b1a1c4e-1111-4222-8333-444455556666' } });
+    fireEvent.change(await screen.findByLabelText(/user id/i, undefined, WAIT), {
+      target: { value: '0b1a1c4e-1111-4222-8333-444455556666' },
+    });
     await within(screen.getByLabelText(/binding profile/i)).findByRole('option', { name: 'ops' }, WAIT);
     fireEvent.change(screen.getByLabelText(/binding profile/i), { target: { value: 'ops' } });
     fireEvent.click(screen.getByRole('button', { name: /bind user/i }));
@@ -553,13 +647,34 @@ describe('Settings → MCP: bindings', () => {
 
 describe('Settings → MCP: audit', () => {
   it('has a control tab and a decisions tab', async () => {
-    fake.db.control = { source: 'control', truncated: false, events: [{ at: '2026-12-19T08:00:00.000Z', action: 'token.create', by: 'Administrator', target: 'abcdefghijkl', outcome: 'ok' }] };
+    fake.db.control = {
+      source: 'control',
+      truncated: false,
+      events: [
+        {
+          at: '2026-12-19T08:00:00.000Z',
+          action: 'token.create',
+          by: 'Administrator',
+          target: 'abcdefghijkl',
+          outcome: 'ok',
+        },
+      ],
+    };
     fake.db.decisions = {
       source: 'decisions',
       truncated: false,
       adapter: 'read',
       dropped: 2,
-      entries: [{ time: '2026-12-19T08:01:00.000Z', correlationId: 'c1', status: 403, reason: 'tool-not-granted', profile: 'ops', latencyMs: 4 }],
+      entries: [
+        {
+          time: '2026-12-19T08:01:00.000Z',
+          correlationId: 'c1',
+          status: 403,
+          reason: 'tool-not-granted',
+          profile: 'ops',
+          latencyMs: 4,
+        },
+      ],
     };
     renderPage();
     const tabs = await screen.findByRole('tablist', { name: /audit/i }, WAIT);
@@ -569,7 +684,9 @@ describe('Settings → MCP: audit', () => {
     fireEvent.click(within(tabs).getByRole('tab', { name: /decisions/i }));
     expect(await screen.findByText('tool-not-granted', undefined, WAIT)).toBeInTheDocument();
     expect(screen.getByText(/2 lines were not readable/i)).toBeInTheDocument();
-    expect(fake.callsOf('audit').map((c) => (c.args[0] as { source: string }).source)).toEqual(expect.arrayContaining(['control', 'decisions']));
+    expect(fake.callsOf('audit').map((c) => (c.args[0] as { source: string }).source)).toEqual(
+      expect.arrayContaining(['control', 'decisions']),
+    );
   });
 
   it('says when the adapter log is not available rather than showing an empty list as clean', async () => {
@@ -587,13 +704,18 @@ describe('Settings → MCP: client setup', () => {
     const section = await screen.findByRole('region', { name: /client setup/i }, WAIT);
     await within(section).findByText(/<HOLA_MCP_TOKEN>/, undefined, WAIT);
     expect(within(section).getByText(/harness/i)).toBeInTheDocument();
+    // #763: the harness row is shown from the structured `proofRow` field.
+    expect(within(section).getByText(/harness/i)).toHaveTextContent('Proof: harness row J1');
     expect(within(section).getByText('Example Desktop')).toBeInTheDocument();
     expect(within(section).getByText('NOT RUN')).toBeInTheDocument();
     expect(section.textContent).not.toContain('hola_mcp_');
   });
 
   it('says to enable MCP first when the server refuses with MCP_DISABLED', async () => {
-    fake.failures.set('clientSetup', httpError(409, 'MCP is off.', { code: 'MCP_DISABLED', action: 'Enable MCP first' }));
+    fake.failures.set(
+      'clientSetup',
+      httpError(409, 'MCP is off.', { code: 'MCP_DISABLED', action: 'Enable MCP first' }),
+    );
     renderPage();
     const section = await screen.findByRole('region', { name: /client setup/i }, WAIT);
     expect(await within(section).findByText(/enable mcp first/i, undefined, WAIT)).toBeInTheDocument();
