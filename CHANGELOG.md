@@ -7,6 +7,16 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+### Added
+
+- **HSTS on app and dashboard routes** (#708): every HTTPS route Hola emits (apps, the
+  dashboard, the Traefik dashboard, Authentik and the base-domain redirect) now sends
+  `Strict-Transport-Security` with a 180-day `max-age` and never `preload`. Traefik sends it only
+  on requests that arrived over TLS, so a plain-HTTP setup never gets it. `includeSubDomains` is
+  off unless `HOLA_HSTS=include-subdomains` is set, which only an operator who owns and serves
+  the whole domain over HTTPS should do; `HOLA_HSTS=off` removes the header. The Compose file
+  passes `HOLA_HSTS` to the server. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
 ### Changed
 
 - The API documentation tooling in `@hola/shared` (OpenAPI, Swagger and ReDoc generators,
@@ -26,6 +36,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
   routing file the server writes and the contract gateway's routes, and checks which entry
   point serves each host and that the gateway forwards `/api/contracts/` only. Until now the
   image was first built at release time.
+- **MCP (not shipped) follow-ups** (#763): the create-draft response carries the app's declared
+  MCP endpoints, so the install wizard no longer reads the draft a second time; each client-setup
+  configuration names its harness row in a structured `proofRow` field instead of the label; the
+  tool-name grammar is exported once from `@hola/shared` and used by the server, the CLI and the
+  dashboard; and an operator listing removes from the tool picker a tool that its profile was
+  granted by name and no longer sees, so the picker stops offering a tool an app has dropped.
+
 ### Fixed
 
 - **Apps with an Authentik role claim get their admin mapping on Authentik 2025.10** (#730).
@@ -40,27 +57,6 @@ the [releases page](https://github.com/try-hola/hola/releases).
   and deleting the user's MCP tokens is retried until it succeeds. That retry queue is now kept
   in `config/mcp/oauth-cleanup.json` instead of only in memory, so a restart no longer leaves
   memberships and tokens behind. Re-binding a user cancels their pending cleanup.
-### Added
-
-- **HSTS on app and dashboard routes** (#708): every HTTPS route Hola emits (apps, the
-  dashboard, the Traefik dashboard, Authentik and the base-domain redirect) now sends
-  `Strict-Transport-Security` with a 180-day `max-age` and never `preload`. Traefik sends it only
-  on requests that arrived over TLS, so a plain-HTTP setup never gets it. `includeSubDomains` is
-  off unless `HOLA_HSTS=include-subdomains` is set, which only an operator who owns and serves
-  the whole domain over HTTPS should do; `HOLA_HSTS=off` removes the header. The Compose file
-  passes `HOLA_HSTS` to the server. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
-
-### Changed
-
-- **MCP (not shipped) follow-ups** (#763): the create-draft response carries the app's declared
-  MCP endpoints, so the install wizard no longer reads the draft a second time; each client-setup
-  configuration names its harness row in a structured `proofRow` field instead of the label; the
-  tool-name grammar is exported once from `@hola/shared` and used by the server, the CLI and the
-  dashboard; and an operator listing removes from the tool picker a tool that its profile was
-  granted by name and no longer sees, so the picker stops offering a tool an app has dropped.
-
-### Fixed
-
 - **MCP gateway (not shipped): an upstream's sign-in response or redirect no longer reaches the
   client** (#744). When an app's MCP endpoint answers with 401, 403, 407 or a 3xx redirect, the
   gateway now returns `502` with `{"error":"mcp-upstream-error"}` and none of the upstream's
@@ -71,7 +67,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   over the `.env` Hola renders, so a changed value was stored and shown but never reached the
   container. Such a setting is now shown read-only with the value the app runs with, and an
   edit is refused with a message naming the key (`ENV_FIXED_BY_BUNDLE`) from `hola install
-  --set`, `hola config --set`, the install wizard and the Configuration tab. A value stored
+--set`, `hola config --set`, the install wizard and the Configuration tab. A value stored
   for one before this change is shown, and kept on the next write, as the literal it actually
   runs with. `hola config` lists such settings. Bundle authors make a setting editable by
   writing `KEY: ${KEY:-25}` (docs/MANIFEST_AGREEMENT.md).
@@ -80,9 +76,6 @@ the [releases page](https://github.com/try-hola/hola/releases).
   about two minutes, and the job's real outcome is reported. If the API never answers, the
   CLI says the job's outcome is unknown and how to check it, and exits with code `3`
   (`JOB_OUTCOME_UNKNOWN` under `--json`) instead of 1.
-
-### Fixed
-
 - A deployment whose containers exited outside Hola (`docker kill`, `docker stop`) no longer
   reads as `running` (#789). The next `hola show`, dashboard detail read or reconcile pass marks
   it `stopped`, writes what exited to the deployment log, and `hola show` suggests `hola start`.
@@ -152,7 +145,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   release's value for a setting harvested from the app's Compose file that nobody changed
   (#781). The new release's value is stored and used. Hola now records which settings an operator
   set: a value changed or added in the install wizard, the Configuration tab or `hola config
-  --set` is marked as the operator's (`operatorSet` on the setting), and the mark is kept through
+--set` is marked as the operator's (`operatorSet` on the setting), and the mark is kept through
   upgrades, rollbacks and restore-on-install. An upgrade always keeps a marked value, even one
   that equals some release's default, and keeps the running value of a harvested setting the new
   release turns into a declared one. An unmarked harvested setting, including every setting
