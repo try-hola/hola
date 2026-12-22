@@ -43,7 +43,7 @@ describe('base-domain redirect (hola#603)', () => {
     const router = core.http.routers['hola-root-redirect'];
     expect(router.rule).toBe('Host(`example.com`)');
     expect(router.service).toBe('noop@internal');
-    expect(router.middlewares).toEqual(['hola-root-redirect-to-dashboard']);
+    expect(router.middlewares).toEqual(['hola-core-hsts', 'hola-root-redirect-to-dashboard']);
     expect(core.http.services['hola-root-redirect']).toBeUndefined();
     const mw = core.http.middlewares['hola-root-redirect-to-dashboard'].redirectRegex;
     expect(mw.permanent).toBe(false);

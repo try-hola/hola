@@ -46,7 +46,7 @@ describe('upload lane', () => {
     // take every connection and the lane would carry nothing.
     expect(dynamic.http.routers['immich-a'].entryPoints).toEqual([UPLOAD_LANE_ENTRYPOINT]);
     // The same gate as on the platform entrypoint.
-    expect(dynamic.http.routers['immich-a'].middlewares).toEqual(['hola-strip-identity']);
+    expect(dynamic.http.routers['immich-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity']);
     // An app that did not declare stays on the platform entrypoint alone.
     expect(dynamic.http.routers['gitea-a'].entryPoints).toEqual(['websecure']);
 
@@ -84,7 +84,7 @@ describe('upload lane', () => {
     for (const router of Object.values(dynamic.http.routers) as Array<{ rule: string; entryPoints: string[] }>) {
       if (router.rule.includes('paperless.local.hola')) expect(router.entryPoints).not.toContain('websecure');
     }
-    expect(dynamic.http.routers['paperless-a'].middlewares).toEqual(['hola-strip-identity', 'ak-paperless-a']);
+    expect(dynamic.http.routers['paperless-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-paperless-a']);
   });
 
   test('lane on: a held (tailscale-only) host gets nothing, lane included', async () => {

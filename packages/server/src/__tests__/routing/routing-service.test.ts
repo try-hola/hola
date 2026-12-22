@@ -143,7 +143,7 @@ describe('RoutingService', () => {
     const dynamic = parseYAML(await storage.readFileAsString('runtime/traefik/dynamic.yml'));
 
     // The app router strips client-sent identity headers, then is gated.
-    expect(dynamic.http.routers['grafana-dep-a'].middlewares).toEqual(['hola-strip-identity', 'ak-grafana-dep-a']);
+    expect(dynamic.http.routers['grafana-dep-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-grafana-dep-a']);
     // The middleware points at the outpost's forward-auth endpoint with identity headers.
     const mw = dynamic.http.middlewares['ak-grafana-dep-a'].forwardAuth;
     expect(mw.address).toBe('http://authentik-server:9000/outpost.goauthentik.io/auth/traefik');
@@ -173,7 +173,7 @@ describe('RoutingService', () => {
     const dynamic = parseYAML(await storage.readFileAsString('runtime/traefik/dynamic.yml'));
 
     // The base app router is still gated by the forward-auth middleware.
-    expect(dynamic.http.routers['remo-dep-a'].middlewares).toEqual(['hola-strip-identity', 'ak-remo-dep-a']);
+    expect(dynamic.http.routers['remo-dep-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-remo-dep-a']);
 
     // The bypass router matches the exempt prefix, beats the Host router, routes
     // straight to the app service, and carries NO gate (the app's own token gates
@@ -182,7 +182,7 @@ describe('RoutingService', () => {
     expect(bypass.rule).toBe('Host(`remo.local.hola`) && PathPrefix(`/api/v1/setup/`)');
     expect(bypass.priority).toBeGreaterThan(1);
     expect(bypass.service).toBe('remo-dep-a');
-    expect(bypass.middlewares).toEqual(['hola-strip-identity']);
+    expect(bypass.middlewares).toEqual(['hola-hsts', 'hola-strip-identity']);
   });
 
   test('forward-auth protectedBypassPaths emit a shared basicAuth middleware attached only to those routers', async () => {
@@ -202,12 +202,12 @@ describe('RoutingService', () => {
     const dynamic = parseYAML(await storage.readFileAsString('runtime/traefik/dynamic.yml'));
 
     // The base app router is still gated by the forward-auth middleware.
-    expect(dynamic.http.routers['calibre-dep-a'].middlewares).toEqual(['hola-strip-identity', 'ak-calibre-dep-a']);
+    expect(dynamic.http.routers['calibre-dep-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-calibre-dep-a']);
 
     // The plain (unprotected) bypass router is unaffected — no gate.
     const plainBypass = dynamic.http.routers['calibre-dep-a-bypass-0'];
     expect(plainBypass.rule).toBe('Host(`calibre-web.local.hola`) && PathPrefix(`/api/v1/setup/`)');
-    expect(plainBypass.middlewares).toEqual(['hola-strip-identity']);
+    expect(plainBypass.middlewares).toEqual(['hola-hsts', 'hola-strip-identity']);
 
     // ONE shared basicAuth middleware for the deployment, named off the service.
     const mwName = 'calibre-dep-a-bypass-auth';
@@ -230,11 +230,11 @@ describe('RoutingService', () => {
     expect(protected0.rule).toBe('Host(`calibre-web.local.hola`) && PathPrefix(`/opds`)');
     expect(protected0.priority).toBeGreaterThan(1);
     expect(protected0.service).toBe('calibre-dep-a');
-    expect(protected0.middlewares).toEqual([mwName, 'hola-strip-identity']);
+    expect(protected0.middlewares).toEqual(['hola-hsts', mwName, 'hola-strip-identity']);
 
     const protected1 = dynamic.http.routers['calibre-dep-a-protected-bypass-1'];
     expect(protected1.rule).toBe('Host(`calibre-web.local.hola`) && PathPrefix(`/kobo/`)');
-    expect(protected1.middlewares).toEqual([mwName, 'hola-strip-identity']);
+    expect(protected1.middlewares).toEqual(['hola-hsts', mwName, 'hola-strip-identity']);
   });
 
   test('every router an identity header could ride in on strips client-sent ones — ungated apps included', async () => {
@@ -244,7 +244,7 @@ describe('RoutingService', () => {
     // must not survive.
     await routing.activateRoute(routing.generateRule({ deploymentId: 'plain-dep-a', appName: 'plain', port: 80 }));
     const dynamic = parseYAML(await storage.readFileAsString('runtime/traefik/dynamic.yml'));
-    expect(dynamic.http.routers['plain-dep-a'].middlewares).toEqual(['hola-strip-identity']);
+    expect(dynamic.http.routers['plain-dep-a'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity']);
     const strip = dynamic.http.middlewares['hola-strip-identity'].headers.customRequestHeaders;
     // Traefik deletes a request header whose configured value is empty.
     for (const header of ['X-authentik-username', 'X-authentik-groups', 'X-authentik-email', 'X-authentik-name', 'X-authentik-uid', 'X-authentik-jwt', 'X-Hola-Identity-Secret']) {
@@ -270,7 +270,7 @@ describe('RoutingService', () => {
     const routers = dynamic.http.routers;
 
     // Strip first, then the gate sets verified identity, then the secret proves it.
-    expect(routers['calibre-dep-c'].middlewares).toEqual(['hola-strip-identity', 'ak-calibre-dep-c', 'calibre-dep-c-identity-secret']);
+    expect(routers['calibre-dep-c'].middlewares).toEqual(['hola-hsts', 'hola-strip-identity', 'ak-calibre-dep-c', 'calibre-dep-c-identity-secret']);
     expect(dynamic.http.middlewares['calibre-dep-c-identity-secret'].headers.customRequestHeaders)
       .toEqual({ 'X-Hola-Identity-Secret': 'the-identity-secret' });
 
@@ -410,7 +410,7 @@ describe('RoutingService', () => {
         }));
         const core = parseYAML(await storage.readFileAsString('runtime/traefik/core.yml'));
 
-        expect(core.http.routers['traefik-dashboard'].middlewares).toEqual(['traefik-dashboard-auth']);
+        expect(core.http.routers['traefik-dashboard'].middlewares).toEqual(['hola-core-hsts', 'traefik-dashboard-auth']);
         const mw = core.http.middlewares['traefik-dashboard-auth'];
         expect(mw.basicAuth.users[0].startsWith('admin:$2')).toBe(true);
         expect(mw.basicAuth.removeHeader).toBe(true);
@@ -418,7 +418,7 @@ describe('RoutingService', () => {
         expect(await storage.readFileAsString('runtime/traefik/core.yml')).not.toContain('plaintext-dashboard-pw');
 
         // The UI route is untouched — this gate is the dashboard's, not everyone's.
-        expect(core.http.routers['hola-web'].middlewares).toBeUndefined();
+        expect(core.http.routers['hola-web'].middlewares).toEqual(['hola-core-hsts']);
       });
 
       test('a blocked dashboard host stays RESERVED, so no app can claim it', async () => {
