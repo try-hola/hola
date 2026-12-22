@@ -16,6 +16,7 @@ import {
   watchJob,
 } from '../lib/deploy-flow';
 import { runDeploymentAction } from '../commands/deployments/actions';
+import { runMcp } from '../commands/mcp';
 
 const unreachable = () => Object.assign(new TypeError('fetch failed'), { cause: new Error('connect ECONNREFUSED') });
 
@@ -122,6 +123,40 @@ describe('following a job through a transient API failure', () => {
     expect(doc.error.details.jobId).toBe('j9');
     expect(doc.hints[0]).toContain('hola deployments');
     expect(process.exitCode).toBe(EXIT_OUTCOME_UNKNOWN);
+  });
+
+  it('`hola mcp target enable` reports an unknown outcome the same way, not as a failure', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    let calls = 0;
+    const sdk = {
+      jobs: {
+        byId: vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) return { status: 'running', deploymentId: 'dep1' };
+          throw unreachable();
+        }),
+      },
+      deployments: {
+        byId: vi.fn(async () => ({
+          id: 'dep1',
+          status: 'running',
+          contracts: { mcp: { endpoints: [{ id: 'api', auth: { mode: 'none' } }], participation: [] } },
+        })),
+        grants: { add: vi.fn(async () => ({ deploymentId: 'dep1', jobId: 'j1', outcome: 'restart-queued' })) },
+      },
+    };
+    const logs: string[] = [];
+    (console.log as unknown as ReturnType<typeof vi.fn>).mockImplementation((m: string) => {
+      logs.push(m);
+    });
+    const run = runMcp(['target', 'enable', 'dep1', 'api'], { json: true }, { sdk: sdk as unknown as HolaSdk });
+    await vi.runAllTimersAsync();
+    await run;
+
+    expect(process.exitCode).toBe(EXIT_OUTCOME_UNKNOWN);
+    const doc = JSON.parse(logs[logs.length - 1]) as { error: { code: string; details: { jobId: string } } };
+    expect(doc.error.code).toBe('JOB_OUTCOME_UNKNOWN');
+    expect(doc.error.details.jobId).toBe('j1');
   });
 
   it('classifies transient errors', () => {

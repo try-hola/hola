@@ -5,7 +5,7 @@ import { HolaApiError, HolaSdk } from '@hola/sdk';
 
 import type { Prompter } from '../../install/prompter';
 import { reportConfirmationError, requireConfirmation } from '../../lib/confirm';
-import { printJsonError } from '../../lib/deploy-flow';
+import { JobOutcomeUnknownError, printJsonError, reportDeployError } from '../../lib/deploy-flow';
 import { redactForDisplay } from '../../lib/redact';
 
 export interface McpOptions {
@@ -73,6 +73,12 @@ export const usage = (message: string): McpCliError => new McpCliError('USAGE', 
  */
 export function reportMcpError(err: unknown, json: boolean): void {
   if (reportConfirmationError(err, json)) return;
+  // A followed job whose outcome could not be learned (hola#790) is not a failure: the same
+  // report, code and exit status as every other command that follows a job.
+  if (err instanceof JobOutcomeUnknownError) {
+    reportDeployError(err, { json });
+    return;
+  }
   process.exitCode = 1;
   const message = redactForDisplay(err instanceof Error ? err.message : String(err));
   let code: string | undefined;
@@ -131,12 +137,22 @@ export function emit(ctx: McpContext, document: unknown, text: () => string[]): 
 export function table(rows: string[][]): string[] {
   if (rows.length === 0) return [];
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => (r[i] ?? '').length)));
-  return rows.map((r) => r.map((cell, i) => (i === r.length - 1 ? cell : cell.padEnd(widths[i]!))).join('  ').trimEnd());
+  return rows.map((r) =>
+    r
+      .map((cell, i) => (i === r.length - 1 ? cell : cell.padEnd(widths[i]!)))
+      .join('  ')
+      .trimEnd(),
+  );
 }
 
 /** A positive whole number from a flag value that may arrive as a number or a numeric string. */
 export function wholeNumber(raw: unknown, flag: string, max?: number): number {
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN;
+  const n =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && /^\d+$/.test(raw.trim())
+        ? Number(raw.trim())
+        : Number.NaN;
   if (!Number.isInteger(n) || n < 1 || (max !== undefined && n > max)) {
     throw usage(`${flag} must be a whole number${max !== undefined ? ` from 1 to ${max}` : ' of at least 1'}.`);
   }
