@@ -13,6 +13,10 @@ the [releases page](https://github.com/try-hola/hola/releases).
   examples, type browser, changelog) moved to the `@hola/shared/docs` subpath and is no longer
   re-exported from the package root, which the dashboard imports (#535). The dashboard's build
   no longer reaches server-side code; the `/docs` routes are unchanged.
+- Dependencies: the dashboard now uses React 19.3.1, TanStack Query 5.108.7 and lucide-react
+  1.91.0, and the CLI undici 8.14.1, @clack/prompts 1.9.0 and eventsource-parser 4.1.3, with
+  minor and patch updates to the build and test tooling, including jsdom 31 and jest-dom 8 for
+  the dashboard tests (#755, #757, #758).
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 
