@@ -1,0 +1,100 @@
+# Server image build + real-Traefik routing check on pull requests (hola#675).
+#
+# Two things only a release used to exercise:
+#
+#  - `build`: packages/server/Dockerfile was built only by cli-release.yml (and, for
+#    Dockerfile-only changes, by image-scan.yml, amd64, to scan it). A broken RUN line,
+#    including the pinned Docker apt key check (#665), or a runtime file missing from the
+#    reduced image (#551) surfaced at release. This builds the image for both release
+#    architectures whenever the image or anything it ships changes. Nothing is pushed.
+#    amd64 is loaded and smoke-tested (packages/server/scripts/image-smoke.sh: contents,
+#    the server's HEALTHCHECK, the MCP auth adapter, the runtime CLIs); arm64 is built
+#    under QEMU, as the release builds it, and not run.
+#  - `traefik-routing`: the renderer's dynamic.yml and the contract gateway's routes
+#    against the pinned Traefik binary (checksum-verified, no Docker), asserting which
+#    entry point serves each host and that the gateway forwards `/api/contracts/` only.
+#    The upload lane carried no traffic until a real binary was run against it (0cb26fb).
+#    Suite: packages/server/src/__tests__/integration/traefik-routing.it.ts.
+#
+# Do NOT make these required status checks: the `paths:` filter means they report
+# "not run" for most PRs, which would block them from merging (the same caveat as
+# audit.yml).
+name: Server image
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'packages/server/**'
+      - 'packages/shared/**'
+      - 'packages/compose/docker-compose.yml'
+      - 'packages/*/package.json'
+      - 'package.json'
+      - 'bun.lock'
+      - '.bun-version'
+      - '.dockerignore'
+      - '.github/workflows/server-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        if: matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build (${{ matrix.arch }}, no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: packages/server/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          load: ${{ matrix.arch == 'amd64' }}
+          push: false
+          tags: hola-ci/server:pr
+
+      - name: Smoke test
+        if: matrix.arch == 'amd64'
+        run: bash packages/server/scripts/image-smoke.sh hola-ci/server:pr
+
+  traefik-routing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Fetch the pinned Traefik binary (checksum-verified)
+        run: bash packages/server/scripts/fetch-traefik.sh "$RUNNER_TEMP/traefik"
+
+      - name: Routing against real Traefik
+        env:
+          TRAEFIK_BIN: ${{ runner.temp }}/traefik/traefik
+        run: bun run --cwd packages/server test:traefik

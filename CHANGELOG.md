@@ -7,7 +7,17 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- **CI builds the server image on pull requests and checks routing against a real Traefik**
+  (#675): a new `Server image` workflow builds `packages/server/Dockerfile` for amd64 and
+  arm64 (no push) whenever the image or anything it ships changes, and smoke-tests the amd64
+  build: only the server and shared sources and their production dependencies, the image's
+  own health check, the MCP auth adapter, and the Docker, Compose, ORAS and cosign CLIs. A
+  second job runs the pinned, checksum-verified Traefik binary (no Docker) against the
+  routing file the server writes and the contract gateway's routes, and checks which entry
+  point serves each host and that the gateway forwards `/api/contracts/` only. Until now the
+  image was first built at release time.
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 

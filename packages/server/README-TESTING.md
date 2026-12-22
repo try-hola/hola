@@ -101,6 +101,7 @@ NODE_ENV=test bun test
 | Contract | `__tests__/contract/*.test.ts` | mock (HTTP) + real (temp dir, mock Docker) | yes | `bun test` |
 | Smoke (mock + failure paths) | `__tests__/smoke/*.test.ts` | mock (HTTP) + real (temp dir, mock/failing Docker) | yes | `bun test` |
 | Smoke / orchestration (real Docker) | `__tests__/integration/*.it.ts` | real services + **real Docker** | **no** (gated) | `bun run test:integration` |
+| Routing (real Traefik binary, no Docker) | `__tests__/integration/traefik-routing.it.ts` | renderer + pinned **Traefik binary** on loopback | **no**; `server-image.yml` on PRs | `TRAEFIK_BIN=… bun run test:traefik` |
 
 `*.it.ts` files are never collected by the default `bun test` run — they only
 run via `bun run test:integration`, and each skips explicitly (`describe.skipIf`)
@@ -120,6 +121,10 @@ bun run test:integration
 # MCP gateway, adapter and Authentik suites (real Docker, need root: they write group-owned
 # files into Docker volumes and chown them to the platform gids). CI runs this under sudo.
 sudo -E env "PATH=$PATH" bun run test:integration:root
+
+# Routing against the pinned Traefik binary (hola#675): which entry point serves each host,
+# and the contract gateway's path scope. Fails, rather than skips, without TRAEFIK_BIN.
+bash scripts/fetch-traefik.sh /tmp/traefik && TRAEFIK_BIN=/tmp/traefik/traefik bun run test:traefik
 ```
 
 The root-only suites never skip for want of root: each carries a "root prerequisite" test
