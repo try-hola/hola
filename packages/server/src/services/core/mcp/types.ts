@@ -94,6 +94,8 @@ export interface McpPaths {
   /** `<data>/config/mcp`: Hola's own state (never mounted into a container). */
   stateDir: string;
   access: string;
+  /** The persisted Authentik cleanup queue (FR-057, hola#747). */
+  oauthCleanup: string;
   targetLedger: string;
   gatewayState: string;
   /** Slice 05: the operator switch (`provider.json`, D05-1). */
@@ -124,6 +126,7 @@ export function mcpPaths(dataDir: string): McpPaths {
     adminSocket: join(socketsDir, 'admin.sock'),
     stateDir,
     access: join(stateDir, 'access.json'),
+    oauthCleanup: join(stateDir, 'oauth-cleanup.json'),
     targetLedger: join(stateDir, 'target-ledger.json'),
     gatewayState: join(stateDir, 'gateway-state.json'),
     providerSwitch: join(stateDir, 'provider.json'),
@@ -267,7 +270,6 @@ export interface McpAdapterUsageV1 {
   lastUsed: Record<string, string>;
 }
 
-
 // ---------------------------------------------------------------------------
 // Slice 05: the operator switch and the audit log
 // ---------------------------------------------------------------------------
@@ -328,9 +330,17 @@ export interface McpObservationStore {
   load(): Promise<void>;
   /** The latest listing per target replaces what was there. */
   /** A target's names are replaced only by a `complete` view (or when none is held); otherwise they are added to. */
-  record(listing: { generation: number; profile?: string; observedAt: string; targets: { targetId: string; names: string[]; complete?: boolean }[] }): Promise<void>;
+  record(listing: {
+    generation: number;
+    profile?: string;
+    observedAt: string;
+    targets: { targetId: string; names: string[]; complete?: boolean }[];
+  }): Promise<void>;
   /** An all-tools grant was (re)acknowledged: snapshot the names observed now as the review baseline. */
-  acknowledge(profile: string, entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[]): Promise<void>;
+  acknowledge(
+    profile: string,
+    entries: { targetId: string; acknowledgedAt: string; acknowledgedBy?: string }[],
+  ): Promise<void>;
   /** A profile's all-tools grants went away: drop its reviews, every one or those outside `keepTargetIds`. */
   forget(profile: string, keepTargetIds?: ReadonlySet<string>): Promise<void>;
   /** Drop the entries of target ids the ledger no longer holds. */
@@ -474,12 +484,16 @@ export interface McpAccessControl extends McpAccessService {
   /** Slice 05: the provisioned OAuth resource's issuer and client id, or `undefined` while OAuth is unavailable. */
   oauthInfo(): { issuer: string; clientId: string } | undefined;
   /** Slice 04 → 03: the protected-resource metadata the gateway serves, or `undefined` while OAuth is unavailable or the issuer is not https. */
-  protectedResourceMetadata(): { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined;
+  protectedResourceMetadata():
+    { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined;
 }
 
 /** What the access service needs from the Authentik provisioner (slice 04, contracts/mcp-access-service.md § OAuth). */
 export interface McpOAuthProvisioner {
-  ensureMcpResource(input: { resource: string; redirectUris: string[] }): Promise<{ issuer: string; applicationSlug: string; clientId: string; clientSecret: string }>;
+  ensureMcpResource(input: {
+    resource: string;
+    redirectUris: string[];
+  }): Promise<{ issuer: string; applicationSlug: string; clientId: string; clientSecret: string }>;
   /** Add or remove the user from the MCP access group; returns the username when known. */
   setMcpAccess(userUuid: string, member: boolean): Promise<{ username?: string }>;
   /** Delete the user's OAuth access tokens issued to the MCP provider (FR-057). */

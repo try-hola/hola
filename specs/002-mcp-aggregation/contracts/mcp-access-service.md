@@ -199,7 +199,13 @@ Each of these was found by building or running the slice; none widens access.
    operation and refuses without it. A failure (or a missing token) never fails the unbind: the
    projection already removed the binding, so a still-valid JWT resolves to profile `none` (no
    grants), the cleanup is queued, and the maintenance tick and `ensureOAuth()` retry it. The
-   queue is in memory only (see the follow-ups).
+   queue is persisted in `config/mcp/oauth-cleanup.json` (`0600`, temp + rename;
+   `{ version: 1, users: [{ userUuid, removeGroup, queuedAt }] }`, hola#747), so a restart, for
+   example right after a restore quarantine, still finishes it. An entry is written BEFORE the
+   binding change it follows; an entry whose user is bound (still, or again) is dropped without
+   touching Authentik, and a new binding drops the user's entry. An unreadable or unparseable
+   queue is logged and read as empty (only retries are lost: the projection already denies); a
+   queue that cannot be written stays in memory.
 4. **Group policy is an expression policy.** The `hola-mcp-users` restriction is the expression
    policy `hola-mcp-access-group` (`ak_is_group_member`), next to `hola-mcp-require-pkce-s256`,
    both bound with the application's policy engine mode `all`. Looked up by name, never `?managed=`.
