@@ -486,7 +486,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "a614bce8fc1348cceb98ea16f3e67233d8ed99ebeecec927b4f0ee4f10dc4293",
+  "inputFingerprint": "236f9ee0d1b6aff213b02ffec487d02860245ef2c28525f3abe84e3a823759cd",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -540,6 +540,9 @@
       "action": "Owner applies or rejects specs/018-release-docs-governance/notion-updates.md."
     },
     {
+      "action": "Owner approves and merges the try-hola/apps spec 023 change, then runs the integration test with HOLA_IT_ATTESTED_BUNDLE naming an attested pre-release."
+    },
+    {
       "action": "Owner approves or amends docs/release/POLICY.md."
     },
     {
@@ -583,6 +586,9 @@
     },
     {
       "action": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed."
+    },
+    {
+      "action": "Owner dispatches the backfill and the rescan, and widens the bot exception in try-hola/apps settings."
     },
     {
       "action": "Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1)."
@@ -1203,9 +1209,9 @@
         "hola#551",
         "hola#552"
       ],
-      "evidence": 9,
+      "evidence": 11,
       "id": "05",
-      "openBlockers": 4,
+      "openBlockers": 7,
       "priority": "P0",
       "risk": {
         "class": "security",
@@ -1541,9 +1547,9 @@
     },
     {
       "anchors": [],
-      "evidence": 4,
+      "evidence": 5,
       "id": "26",
-      "openBlockers": 5,
+      "openBlockers": 6,
       "priority": "P1",
       "risk": null,
       "status": "In progress"

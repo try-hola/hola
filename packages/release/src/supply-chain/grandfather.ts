@@ -20,9 +20,10 @@ export async function selectGrandfathered(catalog: unknown, fetchImpl: Fetch): P
     const e = await checkRef(fetchImpl, ref, []);
     const { referrers, fallbackTag } = e.signature;
     const determinate = (s: number | null) => s === 200 || s === 404;
-    if (!e.digest || !determinate(referrers) || !determinate(fallbackTag)) {
+    if (!e.digest || !determinate(referrers) || !determinate(fallbackTag) || !e.attestationsReadable) {
       throw new Error(
-        `cannot tell whether ${ref} is attested (manifest ${e.manifestStatus}, referrers ${referrers}, fallback tag ${fallbackTag})`,
+        `cannot tell whether ${ref} is attested (manifest ${e.manifestStatus}, referrers ${referrers}, fallback tag ${fallbackTag}` +
+          `${e.attestationsReadable ? '' : ', attestation index unreadable'})`,
       );
     }
     if (e.attestations.sbom === 0 || e.attestations.scan === 0) out.push({ ref, version, digest: e.digest });

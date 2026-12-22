@@ -60,6 +60,7 @@ describe('artifacts check', () => {
       signature: { sigTag: 404, referrers: 404, referrerSignatures: 0, fallbackTag: 404 },
       signed: false,
       attestations: { sbom: 0, scan: 0, provenance: 0 },
+      attestationsReadable: true,
       grandfathered: false,
     });
   });

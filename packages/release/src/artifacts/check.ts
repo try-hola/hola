@@ -33,6 +33,12 @@ export interface RefEvidence {
   signed: boolean;
   /** Attestation referrers present, by predicate type. Presence, never verification. */
   attestations: { sbom: number; scan: number; provenance: number };
+  /**
+   * Whether the attached referrers could be read at all (referrers API 200, or no
+   * fallback-tag index, or a fallback-tag index that was read). When false the
+   * counts above are zero because nothing was read, not because nothing is there.
+   */
+  attestationsReadable: boolean;
   /** On the frozen list of official bundles published before attestations. */
   grandfathered: boolean;
 }
@@ -77,7 +83,11 @@ export async function checkRef(
 ): Promise<RefEvidence> {
   const { registry, repo, tag } = parseRef(ref);
   const none = { sigTag: null, referrers: null, referrerSignatures: 0, fallbackTag: null };
-  const absent = { attestations: { sbom: 0, scan: 0, provenance: 0 }, grandfathered: false };
+  const absent = {
+    attestations: { sbom: 0, scan: 0, provenance: 0 },
+    attestationsReadable: false,
+    grandfathered: false,
+  };
   const tok = await fetchImpl(`https://${registry}/token?scope=repository:${repo}:pull`, {
     method: 'GET',
     headers: {},
@@ -110,12 +120,16 @@ export async function checkRef(
     await fetchImpl(`${base}/manifests/sha256-${hex}`, { method: 'HEAD', headers: { ...auth, Accept: ACCEPT } })
   ).status;
   // GHCR answers 404 to the referrers API and serves the same index under the fallback tag.
+  let attestationsReadable = refs.status === 200 || fallbackTag === 404;
   if (refs.status !== 200 && fallbackTag === 200) {
     const index = await fetchImpl(`${base}/manifests/sha256-${hex}`, {
       method: 'GET',
       headers: { ...auth, Accept: ACCEPT },
     });
-    if (index.status === 200) attached = ((await index.json()) as { manifests?: Referrer[] }).manifests ?? [];
+    if (index.status === 200) {
+      attached = ((await index.json()) as { manifests?: Referrer[] }).manifests ?? [];
+      attestationsReadable = true;
+    }
   }
   const tagged = ref.split('@')[0];
   return {
@@ -125,6 +139,7 @@ export async function checkRef(
     signature: { sigTag, referrers: refs.status, referrerSignatures, fallbackTag },
     signed: sigTag === 200 || referrerSignatures > 0 || fallbackTag === 200,
     attestations: countAttestations(attached),
+    attestationsReadable,
     grandfathered: grandfatherList.some((e) => e.ref === tagged && e.digest === digest),
   };
 }

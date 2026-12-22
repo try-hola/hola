@@ -67,4 +67,24 @@ describe('supply-chain grandfather', () => {
       selectGrandfathered(catalog, registry({ '1.0.0': { digest: digest('1'), types: [], referrers: 500 } })),
     ).rejects.toThrow(/cannot tell/);
   });
+
+  test('an attestation index it cannot read is "cannot tell", not "unattested"', async () => {
+    // GHCR answers 404 to the referrers API and serves the index under the fallback
+    // tag. When that index exists (HEAD 200) but cannot be read, nothing is known
+    // about its attestations, so the reference must not be listed as lacking them.
+    const hex = '1'.repeat(64);
+    const inner = registry({ '1.0.0': { digest: digest('1'), types: [SBOM, SCAN], referrers: 404 } });
+    const fetchImpl: Fetch = async (url, init) => {
+      if (url.endsWith(`/manifests/sha256-${hex}`)) {
+        return {
+          status: init.method === 'HEAD' ? 200 : 503,
+          headers: { get: () => null },
+          json: async () => ({}),
+        };
+      }
+      return inner(url, init);
+    };
+    const one = { apps: [{ versions: [{ version: '1.0.0', refs: { oci: 'ghcr.io/try-hola/b:1.0.0' } }] }] };
+    await expect(selectGrandfathered(one, fetchImpl)).rejects.toThrow(/cannot tell/);
+  });
 });
