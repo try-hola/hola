@@ -40,7 +40,8 @@ import type {
   PreflightDraftRequest,
 } from '@hola/shared';
 import { providerGrantsFor, unusedMcpParamSetting } from '@hola/shared/contracts';
-import { declaredElevatedGrants, slugifySubdomain, STABLE_CHANNEL } from '@hola/shared';
+import { API, declaredElevatedGrants, slugifySubdomain, STABLE_CHANNEL } from '@hola/shared';
+import { SupplyChainPanel } from '../components/SupplyChainPanel';
 import { validateParams, generateSecretValue, isEffectivelyRequired } from '@hola/shared/param-validate';
 import { useCreateDraft, useDraftApi } from '../hooks/useDraftApi';
 import { useCatalogAppApi } from '../hooks/useCatalogApi';
@@ -2320,6 +2321,28 @@ services:
                     {channelSwitchError && <div className="mt-1.5 text-[12.5px] text-danger">{channelSwitchError}</div>}
                   </div>
                 )}
+
+              {/* spec 023: what this version's images are and what was found, before
+                  confirming. Absent for a draft with no pulled bundle. */}
+              {draftApi.data?.bundleSupplyChain && (
+                <div>
+                  <h4 className="text-[13.5px] font-semibold text-text-strong mb-2">Images and supply chain</h4>
+                  <SupplyChainPanel
+                    record={draftApi.data.bundleSupplyChain}
+                    sbomPath={
+                      ociRef
+                        ? undefined
+                        : (image, platform) =>
+                            `${API.catalog.versionSbom(app.id, version)}?${new URLSearchParams({
+                              image,
+                              platform,
+                              ...(source ? { source } : {}),
+                              channel: followedChannel,
+                            })}`
+                    }
+                  />
+                </div>
+              )}
 
               {/* Restore-on-install (spec 007, FR-041): unconditional summary
                   acknowledgement whenever a restore is happening — naming

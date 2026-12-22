@@ -24,6 +24,7 @@ import { RealBundleService, resolveSignatureSettings, type CommandRunner } from 
 import { resolveEffectiveSignaturePolicy } from '../../services/core/bundle-signature';
 import { OFFICIAL_ISSUER } from '../../config/official-trust';
 import { BundleError } from '../../middleware/error-mapping';
+import { attested } from './fixtures/supply-chain';
 
 const DIGEST = 'sha256:' + 'b'.repeat(64);
 const OFFICIAL_REF = 'ghcr.io/try-hola/actual:1.0.0';
@@ -162,7 +163,8 @@ describe('HOLA_SIGNATURE_POLICY unset: official catalog is required', () => {
   });
 
   test('a verified official bundle installs and records the effective policy and its source', async () => {
-    const svc = new RealBundleService(await makeCache(), runner([]), fromEnv(undefined));
+    // Attested too: under `required` an official bundle also needs verified attestations (spec 023).
+    const svc = new RealBundleService(await makeCache(), attested(runner([])), fromEnv(undefined), await makeCache());
     const info = await svc.ensurePulled(official);
     expect(info.signature).toMatchObject({
       status: 'verified',

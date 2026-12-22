@@ -33,6 +33,7 @@ import type {
   PreflightDraftRequest,
   InstanceCheckVerdict,
   BundleSignatureRecord,
+  BundleSupplyChainRecord,
 } from '@hola/shared';
 
 import { createHash } from 'crypto';
@@ -87,6 +88,7 @@ export interface FinalizedManifestFile {
 }
 
 export interface FinalizedManifest {
+  bundleSupplyChain?: BundleSupplyChainRecord;
   draftId: string;
   appId: string;
   version?: string;
@@ -917,6 +919,7 @@ export class RealDraftService implements DraftService {
         // isn't a free second copy of a single-instance app.
         channelPublished: defaults.channels?.includes(resolvedChannel) === true,
         bundleSignature: defaults.bundleSignature,
+        bundleSupplyChain: defaults.bundleSupplyChain,
         // Restore-on-install choice (spec 007), already resolved/validated
         // above. Carried unchanged onto the finalized manifest (draft.ts
         // finalizeDraft, outside canonicalSpec beside `channel`).
@@ -1058,6 +1061,7 @@ export class RealDraftService implements DraftService {
         channel: STABLE_CHANNEL,
         channelPublished: false,
         bundleSignature: detail.bundleSignature,
+        bundleSupplyChain: detail.bundleSupplyChain,
         files: [],
       };
 
@@ -1153,6 +1157,7 @@ export class RealDraftService implements DraftService {
     // signature verdict is server-derived (spec 013) and never client-patchable:
     // the route passes the raw JSON body, so drop it here rather than trust the type.
     delete (safePatch as Partial<Draft> & { bundleSignature?: unknown }).bundleSignature;
+    delete (safePatch as Partial<Draft> & { bundleSupplyChain?: unknown }).bundleSupplyChain;
     record.draft = { ...record.draft, ...safePatch };
     record.draft.appEnv = pinComposeLiteralEnv(record.draft.appEnv, record.draft.composeOverride);
     record.updatedAt = new Date().toISOString();
@@ -1463,6 +1468,7 @@ export class RealDraftService implements DraftService {
         channelPublished: draft.channelPublished,
         restoreFrom: draft.restoreFrom,
         bundleSignature: draft.bundleSignature,
+        bundleSupplyChain: draft.bundleSupplyChain,
         checksum,
         finalizedAt,
       };
@@ -1544,6 +1550,7 @@ export class RealDraftService implements DraftService {
     resolvedChannel?: string;
     channels?: string[];
     bundleSignature?: BundleSignatureRecord;
+    bundleSupplyChain?: BundleSupplyChainRecord;
   }> {
     try {
       const versionDetail = await this.catalogService.getVersionDetail(appId, version || 'latest', source, channel);
@@ -1581,6 +1588,7 @@ export class RealDraftService implements DraftService {
         channels: versionDetail.channels,
         // Signature verdict of the pulled bundle (spec 013).
         bundleSignature: versionDetail.bundleSignature,
+        bundleSupplyChain: versionDetail.bundleSupplyChain,
       };
     } catch (error) {
       // Only "this app has no bundle at all" is a legitimate fallback. Everything

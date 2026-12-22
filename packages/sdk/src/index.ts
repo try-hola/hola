@@ -1,22 +1,45 @@
-import { 
-  API, 
+import {
+  API,
   // Settings
-  GetSettingsResponse, PatchSettingsRequest, PatchSettingsResponse,
+  GetSettingsResponse,
+  PatchSettingsRequest,
+  PatchSettingsResponse,
   // Phase 7 Draft types
-  CreateDraftRequest, CreateDraftResponse, GetDraftResponse,
-  PatchDraftRequest, PatchDraftResponse,
-  UploadDraftFileResponse, DeleteDraftFileResponse,
-  ValidateDraftResponse, EnhancedPreflightResponse, FinalizeDraftResponse, PreflightDraftRequest,
+  CreateDraftRequest,
+  CreateDraftResponse,
+  GetDraftResponse,
+  PatchDraftRequest,
+  PatchDraftResponse,
+  UploadDraftFileResponse,
+  DeleteDraftFileResponse,
+  ValidateDraftResponse,
+  EnhancedPreflightResponse,
+  FinalizeDraftResponse,
+  PreflightDraftRequest,
   // Phase 7 Deployment types
-  CreateDeploymentFromDraftRequest, CreateDeploymentFromDraftResponse,
-  GetDeploymentsRequest, GetDeploymentsResponse, GetDeploymentResponse,
-  PatchDeploymentRequest, PatchDeploymentResponse,
-  PostDeploymentActionRequest, PostDeploymentActionResponse,
-  GetTailscaleIngressResponse, SetTailscaleIngressRequest, SetTailscaleIngressResponse, DisableTailscaleIngressResponse,
-  GetDeploymentProfilesResponse, SetDeploymentProfilesRequest, SetDeploymentProfilesResponse,
-  RollbackRequest, RollbackResponse, GetDeploymentHistoryResponse,
-  PromoteDeploymentRequest, PromoteDeploymentResponse,
-  AddDeploymentGrantsRequest, DeploymentGrantChangeResponse,
+  CreateDeploymentFromDraftRequest,
+  CreateDeploymentFromDraftResponse,
+  GetDeploymentsRequest,
+  GetDeploymentsResponse,
+  GetDeploymentResponse,
+  PatchDeploymentRequest,
+  PatchDeploymentResponse,
+  PostDeploymentActionRequest,
+  PostDeploymentActionResponse,
+  GetTailscaleIngressResponse,
+  SetTailscaleIngressRequest,
+  SetTailscaleIngressResponse,
+  DisableTailscaleIngressResponse,
+  GetDeploymentProfilesResponse,
+  SetDeploymentProfilesRequest,
+  SetDeploymentProfilesResponse,
+  RollbackRequest,
+  RollbackResponse,
+  GetDeploymentHistoryResponse,
+  PromoteDeploymentRequest,
+  PromoteDeploymentResponse,
+  AddDeploymentGrantsRequest,
+  DeploymentGrantChangeResponse,
   GetDeploymentConfigResponse,
   GetDeploymentUpdateCheckResponse,
   GetDeploymentPushTargetsResponse,
@@ -24,21 +47,33 @@ import {
   PostDeploymentPushHookResponse,
   GetSubdomainAvailabilityResponse,
   // Catalog types
-  GetCatalogAppsRequest, GetCatalogAppsResponse, GetCatalogAppResponse,
-  GetCatalogAppVersionsResponse, GetCatalogAppVersionDetailResponse,
+  GetCatalogAppsRequest,
+  GetCatalogAppsResponse,
+  GetCatalogAppResponse,
+  GetCatalogAppVersionsResponse,
+  GetCatalogAppVersionDetailResponse,
   // Registry credentials + install-by-ref (multi-catalog Slice 1)
-  RegistryCredentialRecord, AddRegistryCredentialRequest, ListRegistryCredentialsResponse,
-  InstallFromRefRequest, InstallFromRefResponse,
+  RegistryCredentialRecord,
+  AddRegistryCredentialRequest,
+  ListRegistryCredentialsResponse,
+  InstallFromRefRequest,
+  InstallFromRefResponse,
   // Catalog sources (multi-catalog Slice 2)
-  CatalogSourceRecord, AddCatalogSourceRequest, UpdateCatalogSourceRequest, ListCatalogSourcesResponse,
-  PreviewCatalogSourceRequest, PreviewCatalogSourceResponse,
+  CatalogSourceRecord,
+  AddCatalogSourceRequest,
+  UpdateCatalogSourceRequest,
+  ListCatalogSourcesResponse,
+  PreviewCatalogSourceRequest,
+  PreviewCatalogSourceResponse,
   RefreshCatalogResponse,
   // Capability contracts (ADR 0004)
   GetContractsResponse,
   // Job types
-  DeleteJobsRequest, DeleteJobsResponse,
+  DeleteJobsRequest,
+  DeleteJobsResponse,
   // Shared response shapes
-  GetMeResponse, GetLogsResponse,
+  GetMeResponse,
+  GetLogsResponse,
   // System types
   GetUpdateCheckResponse,
   GetDiagnosticsResponse,
@@ -47,11 +82,23 @@ import {
   // Restore-on-install (spec 007)
   ListRestoreCandidatesResponse,
   // Browser sessions (spec 012)
-  AUTH_API, ListSessionsResponse,
+  AUTH_API,
+  ListSessionsResponse,
   // MCP control plane (spec 002, slice 05)
-  McpStatusResponse, McpTargetRow, McpProviderUpdate, McpReconcileResponse,
-  McpProfile, McpProfileGrant, McpSubjectBinding, McpTokenMetadata, McpTokenCreated, McpCreateTokenRequest,
-  McpToolListing, McpToolObservations, McpAuditPage, McpClientSetup
+  McpStatusResponse,
+  McpTargetRow,
+  McpProviderUpdate,
+  McpReconcileResponse,
+  McpProfile,
+  McpProfileGrant,
+  McpSubjectBinding,
+  McpTokenMetadata,
+  McpTokenCreated,
+  McpCreateTokenRequest,
+  McpToolListing,
+  McpToolObservations,
+  McpAuditPage,
+  McpClientSetup,
 } from '@hola/shared';
 
 export type SdkInitOptions = {
@@ -78,7 +125,11 @@ export class HolaApiError extends Error {
   /** A short kebab-case cause, when the server says. */
   reason?: string;
 
-  constructor(message: string, status: number, opts?: { code?: string; details?: unknown; requestId?: string; action?: string; reason?: string }) {
+  constructor(
+    message: string,
+    status: number,
+    opts?: { code?: string; details?: unknown; requestId?: string; action?: string; reason?: string },
+  ) {
     super(message);
     this.name = 'HolaApiError';
     this.status = status;
@@ -122,6 +173,13 @@ export class HolaSdk {
     return parseJson<T>(res);
   }
 
+  /** A non-JSON body (a document download); errors are thrown as for any other call. */
+  async getText(path: string): Promise<string> {
+    const res = await this.fetchImpl(this.url(path), { method: 'GET', headers: this.headers() });
+    if (!res.ok) await parseJson<never>(res);
+    return res.text();
+  }
+
   async post<T>(path: string, body?: unknown): Promise<T> {
     const res = await this.fetchImpl(this.url(path), {
       method: 'POST',
@@ -156,19 +214,39 @@ export class HolaSdk {
 
   // --- Convenience methods using shared API constants ---
 
-  health() { return this.get(API.health); }
-  me() { return this.get<GetMeResponse>(API.me); }
-  summary() { return this.get(API.summary); }
+  health() {
+    return this.get(API.health);
+  }
+  me() {
+    return this.get<GetMeResponse>(API.me);
+  }
+  summary() {
+    return this.get(API.summary);
+  }
 
   catalog = {
-    apps: (qs?: GetCatalogAppsRequest) => this.get<GetCatalogAppsResponse>(`${API.catalog.apps}${buildQuery(qs as Record<string, string | number | boolean | undefined>)}`),
+    apps: (qs?: GetCatalogAppsRequest) =>
+      this.get<GetCatalogAppsResponse>(
+        `${API.catalog.apps}${buildQuery(qs as Record<string, string | number | boolean | undefined>)}`,
+      ),
     // `source` selects which catalog source the app comes from (default `hola`).
-    app: (appId: string, source?: string) => this.get<GetCatalogAppResponse>(`${API.catalog.appById(appId)}${buildQuery({ source })}`),
-    versions: (appId: string, source?: string) => this.get<GetCatalogAppVersionsResponse>(`${API.catalog.versions(appId)}${buildQuery({ source })}`),
+    app: (appId: string, source?: string) =>
+      this.get<GetCatalogAppResponse>(`${API.catalog.appById(appId)}${buildQuery({ source })}`),
+    versions: (appId: string, source?: string) =>
+      this.get<GetCatalogAppVersionsResponse>(`${API.catalog.versions(appId)}${buildQuery({ source })}`),
     // `channel` (#428) restricts `latest`/an unspecified version to that
     // channel's newest eligible version, and validates a pinned `version`'s
     // eligibility on it. Default `stable` server-side when omitted.
-    versionDetail: (appId: string, version: string, source?: string, channel?: string) => this.get<GetCatalogAppVersionDetailResponse>(`${API.catalog.versionDetail(appId, version)}${buildQuery({ source, channel })}`),
+    versionDetail: (appId: string, version: string, source?: string, channel?: string) =>
+      this.get<GetCatalogAppVersionDetailResponse>(
+        `${API.catalog.versionDetail(appId, version)}${buildQuery({ source, channel })}`,
+      ),
+    // A verified SBOM of one image and platform (spec 023), as SPDX JSON text.
+    versionSbom: (
+      appId: string,
+      version: string,
+      opts: { image: string; platform: string; source?: string; channel?: string },
+    ) => this.getText(`${API.catalog.versionSbom(appId, version)}${buildQuery(opts)}`),
     // Force an immediate re-fetch of the remote catalog (bypasses the refresh-interval
     // TTL) so newly-published app versions surface as available updates right away.
     refresh: (force = true) => this.post<RefreshCatalogResponse>(`${API.catalog.refresh}${buildQuery({ force })}`),
@@ -186,7 +264,9 @@ export class HolaSdk {
     // Probe a catalog.json before adding it: what apps it lists and which
     // registries they publish from. Stores nothing.
     preview: (url: string) =>
-      this.post<PreviewCatalogSourceResponse>(API.catalogSources.preview, { url } satisfies PreviewCatalogSourceRequest),
+      this.post<PreviewCatalogSourceResponse>(API.catalogSources.preview, {
+        url,
+      } satisfies PreviewCatalogSourceRequest),
   };
 
   // Capability contracts (ADR 0004). The read side only: who provides and who
@@ -201,14 +281,14 @@ export class HolaSdk {
   // sends it, `list` never returns it. Instance-level, admin-gated server-side.
   registryCredentials = {
     list: () => this.get<ListRegistryCredentialsResponse>(API.registryCredentials.base),
-    add: (data: AddRegistryCredentialRequest) => this.post<RegistryCredentialRecord>(API.registryCredentials.base, data),
+    add: (data: AddRegistryCredentialRequest) =>
+      this.post<RegistryCredentialRecord>(API.registryCredentials.base, data),
     remove: (id: string) => this.delete<{ success: boolean }>(API.registryCredentials.byId(id)),
   };
 
   // Install a package straight from an OCI reference (the escape hatch for
   // one-offs). Returns the created draft id; finalize + deploy it like any draft.
-  installFromRef = (data: InstallFromRefRequest) =>
-    this.post<InstallFromRefResponse>(API.installFromRef, data);
+  installFromRef = (data: InstallFromRefRequest) => this.post<InstallFromRefResponse>(API.installFromRef, data);
 
   // Restore-on-install (spec 007): deployments of `appId` on this host that can
   // serve as a restore source. `version` (optional) judges each candidate's
@@ -221,16 +301,19 @@ export class HolaSdk {
   // default source's `latest`, and the skew verdict the caller renders can
   // disagree with the one `createDraft` enforces.
   restoreCandidates = (appId: string, version?: string, source?: string, channel?: string) =>
-    this.get<ListRestoreCandidatesResponse>(`${API.restoreCandidates(appId)}${buildQuery({ version, source, channel })}`);
+    this.get<ListRestoreCandidatesResponse>(
+      `${API.restoreCandidates(appId)}${buildQuery({ version, source, channel })}`,
+    );
 
   drafts = {
     create: (data: CreateDraftRequest) => this.post<CreateDraftResponse>(API.drafts.create, data),
     byId: (draftId: string) => this.get<GetDraftResponse>(API.drafts.byId(draftId)),
-    update: (draftId: string, data: PatchDraftRequest) => this.patch<PatchDraftResponse>(API.drafts.byId(draftId), data),
+    update: (draftId: string, data: PatchDraftRequest) =>
+      this.patch<PatchDraftResponse>(API.drafts.byId(draftId), data),
     remove: (draftId: string) => this.delete<void>(API.drafts.byId(draftId)),
     uploadFile: (draftId: string, filePath: string, content: string) =>
       this.post<UploadDraftFileResponse>(API.drafts.uploads(draftId), { filePath, content }),
-    removeFile: (draftId: string, uploadId: string) => 
+    removeFile: (draftId: string, uploadId: string) =>
       this.delete<DeleteDraftFileResponse>(API.drafts.uploadById(draftId, uploadId)),
     validate: (draftId: string) => this.post<ValidateDraftResponse>(API.drafts.validate(draftId)),
     // `body` (spec 015): the intended install — name and multi-instance
@@ -241,13 +324,18 @@ export class HolaSdk {
   };
 
   deployments = {
-    create: (data: CreateDeploymentFromDraftRequest) => this.post<CreateDeploymentFromDraftResponse>(API.deployments.base, data),
+    create: (data: CreateDeploymentFromDraftRequest) =>
+      this.post<CreateDeploymentFromDraftResponse>(API.deployments.base, data),
     // Live check for the install wizard: is `<subdomain>.<base>` free (#246)?
     subdomainAvailable: (subdomain: string) =>
       this.get<GetSubdomainAvailabilityResponse>(`${API.deployments.subdomainAvailable}${buildQuery({ subdomain })}`),
     list: (qs?: GetDeploymentsRequest) => this.get<GetDeploymentsResponse>(`${API.deployments.base}${buildQuery(qs)}`),
     byId: (deploymentId: string) => this.get<GetDeploymentResponse>(API.deployments.byId(deploymentId)),
-    update: (deploymentId: string, data: PatchDeploymentRequest) => this.patch<PatchDeploymentResponse>(API.deployments.byId(deploymentId), data),
+    // A verified SBOM of the active release (spec 023), as SPDX JSON text.
+    sbom: (deploymentId: string, opts: { image: string; platform: string }) =>
+      this.getText(`${API.deployments.sbom(deploymentId)}${buildQuery(opts)}`),
+    update: (deploymentId: string, data: PatchDeploymentRequest) =>
+      this.patch<PatchDeploymentResponse>(API.deployments.byId(deploymentId), data),
     // `force` is the explicit force-removal operation (F09): uninstall refuses
     // when the app's containers cannot be confirmed stopped, and this is the
     // separate, opt-in way past that for a genuinely wedged container. It can
@@ -255,12 +343,16 @@ export class HolaSdk {
     // `warnings` carries what the operator must still do by hand — today the
     // private-ingress device record to delete in the Tailscale admin console (spec 010).
     delete: (deploymentId: string, opts?: { force?: boolean }) =>
-      this.delete<{ ok: true; warnings?: string[] } | undefined>(`${API.deployments.byId(deploymentId)}${opts?.force ? '?force=true' : ''}`),
+      this.delete<{ ok: true; warnings?: string[] } | undefined>(
+        `${API.deployments.byId(deploymentId)}${opts?.force ? '?force=true' : ''}`,
+      ),
     // Opt-in private Tailscale ingress (spec 010). The credential only ever
     // travels in `set`'s request body; no response contains it.
     tailscaleIngress: {
       get: (deploymentId: string, opts?: { refresh?: boolean }) =>
-        this.get<GetTailscaleIngressResponse>(`${API.deployments.tailscaleIngress(deploymentId)}${buildQuery({ refresh: opts?.refresh })}`),
+        this.get<GetTailscaleIngressResponse>(
+          `${API.deployments.tailscaleIngress(deploymentId)}${buildQuery({ refresh: opts?.refresh })}`,
+        ),
       set: (deploymentId: string, body: SetTailscaleIngressRequest) =>
         this.put<SetTailscaleIngressResponse>(API.deployments.tailscaleIngress(deploymentId), body),
       disable: (deploymentId: string) =>
@@ -273,10 +365,14 @@ export class HolaSdk {
       set: (deploymentId: string, body: SetDeploymentProfilesRequest) =>
         this.put<SetDeploymentProfilesResponse>(API.deployments.profiles(deploymentId), body),
     },
-    history: (deploymentId: string, qs?: Record<string, string | number | boolean | undefined>) => this.get<GetDeploymentHistoryResponse>(`${API.deployments.history(deploymentId)}${buildQuery(qs)}`),
-    action: (deploymentId: string, action: PostDeploymentActionRequest) => this.post<PostDeploymentActionResponse>(API.deployments.actions(deploymentId), action),
-    rollback: (deploymentId: string, rollback: RollbackRequest) => this.post<RollbackResponse>(API.deployments.rollback(deploymentId), rollback),
-    promote: (deploymentId: string, promote: PromoteDeploymentRequest = {}) => this.post<PromoteDeploymentResponse>(API.deployments.promote(deploymentId), promote),
+    history: (deploymentId: string, qs?: Record<string, string | number | boolean | undefined>) =>
+      this.get<GetDeploymentHistoryResponse>(`${API.deployments.history(deploymentId)}${buildQuery(qs)}`),
+    action: (deploymentId: string, action: PostDeploymentActionRequest) =>
+      this.post<PostDeploymentActionResponse>(API.deployments.actions(deploymentId), action),
+    rollback: (deploymentId: string, rollback: RollbackRequest) =>
+      this.post<RollbackResponse>(API.deployments.rollback(deploymentId), rollback),
+    promote: (deploymentId: string, promote: PromoteDeploymentRequest = {}) =>
+      this.post<PromoteDeploymentResponse>(API.deployments.promote(deploymentId), promote),
     // Grant lifecycle on a running deployment (spec 012): grant what the active
     // release declares, or revoke one held grant by id (`backup@1`,
     // `privileged:<svc>`, `legacy:apps-data`, `legacy:<type>:<svc>`). Both
@@ -287,15 +383,18 @@ export class HolaSdk {
       revoke: (deploymentId: string, grantId: string) =>
         this.delete<DeploymentGrantChangeResponse>(API.deployments.grant(deploymentId, grantId)),
     },
-    logs: (deploymentId: string, qs?: Record<string, string | number | boolean | undefined>) => this.get<GetLogsResponse>(`${API.deployments.logs(deploymentId)}${buildQuery(qs)}`),
+    logs: (deploymentId: string, qs?: Record<string, string | number | boolean | undefined>) =>
+      this.get<GetLogsResponse>(`${API.deployments.logs(deploymentId)}${buildQuery(qs)}`),
     config: (deploymentId: string) => this.get<GetDeploymentConfigResponse>(API.deployments.config(deploymentId)),
     // On-demand richer update check for one deployment (#299): safe-bump vs.
     // guided-upgrade, with the target's breaking/backup/notes + a path verdict.
-    updateCheck: (deploymentId: string) => this.get<GetDeploymentUpdateCheckResponse>(API.deployments.updateCheck(deploymentId)),
+    updateCheck: (deploymentId: string) =>
+      this.get<GetDeploymentUpdateCheckResponse>(API.deployments.updateCheck(deploymentId)),
     // Manifest-declared push targets (#409), each resolved to an absolute host
     // path already proven to sit inside the app's data root — the client rsyncs
     // to `destPath` verbatim rather than joining paths itself.
-    pushTargets: (deploymentId: string) => this.get<GetDeploymentPushTargetsResponse>(API.deployments.pushTargets(deploymentId)),
+    pushTargets: (deploymentId: string) =>
+      this.get<GetDeploymentPushTargetsResponse>(API.deployments.pushTargets(deploymentId)),
     // Run a push target's manifest-declared postHook after the push (#409).
     pushHook: (deploymentId: string, data: PostDeploymentPushHookRequest) =>
       this.post<PostDeploymentPushHookResponse>(API.deployments.pushHook(deploymentId), data),
@@ -310,12 +409,19 @@ export class HolaSdk {
 
   jobs = {
     /** List jobs, newest first, optionally by deployment/status (spec 016: last failure for `hola logs`). */
-    list: (qs?: GetJobsRequest) => this.get<GetJobsResponse>(`${API.jobs.base}${buildQuery(qs as Record<string, string | number | boolean | undefined>)}`),
+    list: (qs?: GetJobsRequest) =>
+      this.get<GetJobsResponse>(
+        `${API.jobs.base}${buildQuery(qs as Record<string, string | number | boolean | undefined>)}`,
+      ),
     byId: (jobId: string) => this.get(API.jobs.byId(jobId)),
-    logs: (jobId: string, qs?: Record<string, string | number | boolean | undefined>) => this.get<GetLogsResponse>(`${API.jobs.logs(jobId)}${buildQuery(qs)}`),
+    logs: (jobId: string, qs?: Record<string, string | number | boolean | undefined>) =>
+      this.get<GetLogsResponse>(`${API.jobs.logs(jobId)}${buildQuery(qs)}`),
     // Clear finished (completed/failed/cancelled) jobs, optionally scoped by
     // deployment and/or a single terminal status. Never removes running/queued jobs.
-    clear: (qs?: DeleteJobsRequest) => this.delete<DeleteJobsResponse>(`${API.jobs.base}${buildQuery(qs as Record<string, string | number | boolean | undefined>)}`),
+    clear: (qs?: DeleteJobsRequest) =>
+      this.delete<DeleteJobsResponse>(
+        `${API.jobs.base}${buildQuery(qs as Record<string, string | number | boolean | undefined>)}`,
+      ),
   };
 
   // --- Core deployment functionality ---
@@ -424,7 +530,11 @@ async function parseJson<T>(res: Response): Promise<T> {
 // (`{ error: { code, message, details?, requestId? } }`, see
 // `middleware/error-mapping.ts`). Returns `undefined` for anything else
 // (plain text, unrelated JSON) so the caller falls back to the legacy message.
-function parseStructuredError(text: string): { code?: string; message: string; details?: unknown; requestId?: string; action?: string; reason?: string } | undefined {
+function parseStructuredError(
+  text: string,
+):
+  | { code?: string; message: string; details?: unknown; requestId?: string; action?: string; reason?: string }
+  | undefined {
   if (!text) return undefined;
   let parsed: unknown;
   try {
@@ -437,7 +547,13 @@ function parseStructuredError(text: string): { code?: string; message: string; d
   if (!err || typeof err !== 'object') return undefined;
   const { message } = err as { message?: unknown };
   if (typeof message !== 'string') return undefined;
-  const { code, details, requestId, action, reason } = err as { code?: unknown; details?: unknown; requestId?: unknown; action?: unknown; reason?: unknown };
+  const { code, details, requestId, action, reason } = err as {
+    code?: unknown;
+    details?: unknown;
+    requestId?: unknown;
+    action?: unknown;
+    reason?: unknown;
+  };
   return {
     code: typeof code === 'string' ? code : undefined,
     message,
@@ -449,7 +565,11 @@ function parseStructuredError(text: string): { code?: string; message: string; d
 }
 
 async function safeText(res: Response) {
-  try { return await res.text(); } catch { return ''; }
+  try {
+    return await res.text();
+  } catch {
+    return '';
+  }
 }
 
 function buildQuery(qs?: Record<string, string | number | boolean | undefined>): string {

@@ -1,14 +1,60 @@
 {
-  "schemaVersion": 1,
-  "checkedAt": "2026-12-20T21:51:19.189Z",
+  "schemaVersion": 2,
+  "checkedAt": "2026-12-22T21:13:24.066Z",
   "checker": {
     "command": "bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json",
     "anonymous": true
   },
   "summary": {
-    "refs": 36,
-    "anonymousPullable": 36,
-    "signed": 32
+    "refs": 37,
+    "anonymousPullable": 37,
+    "signed": 35,
+    "sbomAttested": 0,
+    "scanAttested": 0,
+    "grandfathered": 35,
+    "coverage": {
+      "eligible": 0,
+      "sbom": "n/a",
+      "scan": "n/a"
+    },
+    "grandfatheredRefs": [
+      "ghcr.io/try-hola/actual-budget:1.3.4",
+      "ghcr.io/try-hola/audiobookshelf:0.1.0",
+      "ghcr.io/try-hola/backrest:2.2.4",
+      "ghcr.io/try-hola/bookstack:0.1.1",
+      "ghcr.io/try-hola/calibre-web:1.4.1",
+      "ghcr.io/try-hola/code-server:0.1.0",
+      "ghcr.io/try-hola/craft-apps:0.1.3",
+      "ghcr.io/try-hola/dozzle:0.1.3",
+      "ghcr.io/try-hola/freshrss:0.1.0",
+      "ghcr.io/try-hola/gitea:3.0.2",
+      "ghcr.io/try-hola/guacamole:2.0.6",
+      "ghcr.io/try-hola/hangar:1.4.11",
+      "ghcr.io/try-hola/hangar:2.0.0-rc.1",
+      "ghcr.io/try-hola/hindsight:0.2.1",
+      "ghcr.io/try-hola/hindsight:0.3.0",
+      "ghcr.io/try-hola/homepage:1.4.4",
+      "ghcr.io/try-hola/immich:2.1.6",
+      "ghcr.io/try-hola/jellyfin:0.1.0",
+      "ghcr.io/try-hola/karakeep:0.1.0",
+      "ghcr.io/try-hola/mealie:2.0.7",
+      "ghcr.io/try-hola/n8n:1.4.6",
+      "ghcr.io/try-hola/navidrome:0.2.0",
+      "ghcr.io/try-hola/nextcloud:0.1.1",
+      "ghcr.io/try-hola/omnigraph:0.1.1",
+      "ghcr.io/try-hola/omnigraph:0.2.0",
+      "ghcr.io/try-hola/open-webui:0.1.2",
+      "ghcr.io/try-hola/paperless-ngx:3.0.6",
+      "ghcr.io/try-hola/postiz:2.2.5",
+      "ghcr.io/try-hola/remo:0.10.3",
+      "ghcr.io/try-hola/running-man:0.1.6",
+      "ghcr.io/try-hola/stirling-pdf:0.1.0",
+      "ghcr.io/try-hola/tuxee:0.1.3",
+      "ghcr.io/try-hola/uptime-kuma:2.0.4",
+      "ghcr.io/try-hola/vaultwarden:1.4.6",
+      "ghcr.io/try-hola/webtop:1.1.6"
+    ],
+    "missing": []
   },
   "refs": [
     {
@@ -21,7 +67,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/audiobookshelf:0.1.0",
@@ -33,7 +85,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/backrest:2.2.4",
@@ -45,7 +103,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/bookstack:0.1.1",
@@ -57,7 +121,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/calibre-web:1.4.1",
@@ -69,7 +139,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/code-server:0.1.0",
@@ -81,7 +157,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/craft-apps:0.1.3",
@@ -93,7 +175,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/dozzle:0.1.3",
@@ -105,7 +193,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/freshrss:0.1.0",
@@ -117,7 +211,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/gitea:3.0.2",
@@ -129,7 +229,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/guacamole:2.0.6",
@@ -141,7 +247,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/hangar:1.4.11",
@@ -153,7 +265,31 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
+    },
+    {
+      "ref": "ghcr.io/try-hola/hangar:2.0.0-rc.1",
+      "manifestStatus": 200,
+      "digest": "sha256:ed077f4d455a9b9eb5dd5808230a7d8bc8f974b49513e2bbc6bd9d5402d27b3c",
+      "signature": {
+        "sigTag": 404,
+        "referrers": 404,
+        "referrerSignatures": 0,
+        "fallbackTag": 200
+      },
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 1
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/hindsight:0.2.1",
@@ -165,7 +301,31 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
+    },
+    {
+      "ref": "ghcr.io/try-hola/hindsight:0.3.0",
+      "manifestStatus": 200,
+      "digest": "sha256:634670cbb97f68990d79d2165fdc6ca7501b9bf55042ea22860a40215332e221",
+      "signature": {
+        "sigTag": 404,
+        "referrers": 404,
+        "referrerSignatures": 0,
+        "fallbackTag": 200
+      },
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 1
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/homepage:1.4.4",
@@ -177,7 +337,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/immich:2.1.6",
@@ -189,7 +355,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/jellyfin:0.1.0",
@@ -201,7 +373,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/karakeep:0.1.0",
@@ -213,7 +391,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/mealie:2.0.7",
@@ -225,7 +409,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/n8n:1.4.6",
@@ -237,7 +427,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/navidrome:0.2.0",
@@ -249,7 +445,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/nextcloud:0.1.1",
@@ -261,7 +463,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/omnigraph:0.1.1",
@@ -273,7 +481,31 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
+    },
+    {
+      "ref": "ghcr.io/try-hola/omnigraph:0.2.0",
+      "manifestStatus": 200,
+      "digest": "sha256:80eaccbdf3e873d07d7d5f554c0f0e38fb1a6acfdc5512078373b9cf0236897d",
+      "signature": {
+        "sigTag": 404,
+        "referrers": 404,
+        "referrerSignatures": 0,
+        "fallbackTag": 200
+      },
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/open-webui:0.1.2",
@@ -285,7 +517,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/paperless-ngx:3.0.6",
@@ -297,7 +535,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/postiz:2.2.5",
@@ -309,7 +553,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/remo:0.10.3",
@@ -321,31 +571,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
-    },
-    {
-      "ref": "ghcr.io/try-hola/remo:0.11.0-beta.2",
-      "manifestStatus": 200,
-      "digest": "sha256:54e7a6cb1f065217f989d4e360fdcf23f11077a38e2c13cbd3efea2f2ddf6278",
-      "signature": {
-        "sigTag": 404,
-        "referrers": 404,
-        "referrerSignatures": 0,
-        "fallbackTag": 404
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
       },
-      "signed": false
-    },
-    {
-      "ref": "ghcr.io/try-hola/remo:0.11.0-beta.1",
-      "manifestStatus": 200,
-      "digest": "sha256:ef51fcb18c7b75d7c50451893cac13246c08fc881401a1340b063474c08149a0",
-      "signature": {
-        "sigTag": 404,
-        "referrers": 404,
-        "referrerSignatures": 0,
-        "fallbackTag": 404
-      },
-      "signed": false
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/running-man:0.1.6",
@@ -357,7 +589,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/stirling-pdf:0.1.0",
@@ -369,7 +607,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/tuxee:0.1.3",
@@ -381,7 +625,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/uptime-kuma:2.0.4",
@@ -393,7 +643,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/vaultwarden:1.4.6",
@@ -405,7 +661,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/webtop:1.1.6",
@@ -417,7 +679,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 200
       },
-      "signed": true
+      "signed": true,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 2
+      },
+      "grandfathered": true
     },
     {
       "ref": "ghcr.io/try-hola/server:latest",
@@ -429,7 +697,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 404
       },
-      "signed": false
+      "signed": false,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 0
+      },
+      "grandfathered": false
     },
     {
       "ref": "ghcr.io/try-hola/web:latest",
@@ -441,7 +715,13 @@
         "referrerSignatures": 0,
         "fallbackTag": 404
       },
-      "signed": false
+      "signed": false,
+      "attestations": {
+        "sbom": 0,
+        "scan": 0,
+        "provenance": 0
+      },
+      "grandfathered": false
     }
   ]
 }

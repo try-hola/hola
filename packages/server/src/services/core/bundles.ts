@@ -3,7 +3,20 @@ import { promisify } from 'util';
 import { mkdirSync, existsSync, rmSync, statSync, mkdtempSync, writeFileSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { suggestRegistryGlob, type BundleSignatureRecord, type RefNotAllowedDetails } from '@hola/shared';
+import {
+  ATTESTATION_KINDS,
+  ATTESTATION_PREDICATE_TYPES,
+  GRANDFATHERED_OFFICIAL_BUNDLES,
+  suggestRegistryGlob,
+  type AttestationKind,
+  type BundleSignatureRecord,
+  type BundleSupplyChainRecord,
+  imageKey,
+  type GrandfatherEntry,
+  type RefNotAllowedDetails,
+  type ScanSummaryView,
+  type SupplyChainImage,
+} from '@hola/shared';
 import { getLogger } from '../../lib/logger';
 import { getHolaDataDir } from '../../config/paths';
 import type { ServiceHealth, HealthCheckable } from './types';
@@ -28,10 +41,23 @@ import {
   resolveBundleTrust,
   resolveEffectiveSignaturePolicy,
   shellEscape,
+  refTag,
   trustFingerprint,
   type ResolvedBundleTrust,
   type SignatureVerdict,
 } from './bundle-signature';
+import {
+  buildCosignVerifyAttestationCommand,
+  classifyAttestationFailure,
+  composeImages,
+  describeSupplyChainRefusal,
+  evaluateSupplyChain,
+  parseAttestationEnvelopes,
+  verdict,
+  type AttestationOutcome,
+  type SbomDocument,
+} from './bundle-supply-chain';
+import { VerifiedDocumentStore } from './supply-chain-store';
 
 const execAsync = promisify(exec);
 
@@ -45,6 +71,8 @@ export type BundleInfo = {
    * pre-013 fixtures need not invent one.
    */
   signature?: BundleSignatureRecord;
+  /** Supply-chain attestation record for this pull (spec 023); set like `signature`. */
+  supplyChain?: BundleSupplyChainRecord;
 };
 
 /**
@@ -105,6 +133,8 @@ export interface BundleService {
   ensurePulled(opts: EnsurePulledOpts): Promise<BundleInfo>;
   validateLayout(bundlePath: string): Promise<{ ok: boolean; errors: string[]; warnings: string[] }>;
   verifySignature?(req: VerifySignatureRequest): Promise<SignatureVerdict>;
+  /** Verified SBOMs and scan summaries (spec 023); the mock verifies nothing and has none. */
+  documents?: VerifiedDocumentStore;
   cleanup?(): Promise<{ evicted: number; freedBytes: number }>;
   healthCheck(): Promise<ServiceHealth>;
 }
@@ -148,6 +178,11 @@ export interface SignatureSettings {
    * behave exactly as F05 (operator trust only).
    */
   official?: OfficialTrust;
+  /**
+   * Official bundles published before attestations (spec 023). Defaults to the
+   * frozen list shipped with Hola; injectable for tests only.
+   */
+  grandfathered?: readonly GrandfatherEntry[];
 }
 
 export function resolveSignatureSettings(
@@ -168,6 +203,17 @@ export function resolveSignatureSettings(
   };
 }
 
+/** A verified attestation set, persisted beside the bundle (spec 023). */
+type SupplyChainMarker = {
+  digest: string;
+  trust: string;
+  sbom: 'verified';
+  scan: 'verified';
+  images: SupplyChainImage[];
+  /** File name of the verified scan summary in the document store. */
+  summaryPath: string;
+};
+
 /** Provenance of a signature decision, persisted beside the bundle. */
 type VerdictMarker = {
   status: 'verified';
@@ -184,12 +230,16 @@ export class RealBundleService implements BundleService, HealthCheckable {
   private cacheManager: BundleCacheManager;
   private run: CommandRunner;
   private signature: SignatureSettings;
+  /** Verified SBOMs and scan summaries (spec 023); read by the API. */
+  readonly documents: VerifiedDocumentStore;
 
   constructor(
     baseCache = join(getHolaDataDir(), 'cache', 'bundles'),
     run: CommandRunner = execAsync,
     signature: SignatureSettings = resolveSignatureSettings(),
+    documentDir = join(getHolaDataDir(), 'supply-chain'),
   ) {
+    this.documents = new VerifiedDocumentStore(documentDir);
     this.baseCache = baseCache;
     this.cacheManager = new BundleCacheManager(baseCache);
     this.run = run;
@@ -277,7 +327,15 @@ export class RealBundleService implements BundleService, HealthCheckable {
             source: opts.source,
             version: opts.version,
           });
-          return { localPath: dest, digest: served, ...this.safeStat(dest), signature };
+          const supplyChain = await this.enforceSupplyChainPolicy({
+            dest,
+            ociRef: opts.ociRef,
+            digest: served,
+            credentials: opts.credentials,
+            source: opts.source,
+            version: opts.version,
+          });
+          return { localPath: dest, digest: served, ...this.safeStat(dest), signature, supplyChain };
         }
         this.logger.info('Cached bundle digest is stale; re-pulling', {
           appId: opts.appId,
@@ -359,7 +417,16 @@ export class RealBundleService implements BundleService, HealthCheckable {
         version: opts.version,
       });
 
-      return { localPath: dest, digest: pulledDigest, ...this.safeStat(dest), signature };
+      const supplyChain = await this.enforceSupplyChainPolicy({
+        dest,
+        ociRef: opts.ociRef,
+        digest: pulledDigest,
+        credentials: opts.credentials,
+        source: opts.source,
+        version: opts.version,
+      });
+
+      return { localPath: dest, digest: pulledDigest, ...this.safeStat(dest), signature, supplyChain };
     } finally {
       this.cacheManager.markNotInUse(cacheKey, opts.version);
     }
@@ -654,6 +721,296 @@ export class RealBundleService implements BundleService, HealthCheckable {
       policySource,
     });
     return record;
+  }
+
+  /**
+   * Run `cosign verify-attestation` for one kind against a digest-pinned ref.
+   * Never throws for a verification outcome. cosign writes to a private file:
+   * SBOM payloads are too large to buffer from stdout.
+   */
+  private async verifyAttestation(
+    kind: AttestationKind,
+    pinned: string,
+    digest: string,
+    trust: SignatureTrust,
+    authDir: string | undefined,
+  ): Promise<AttestationOutcome> {
+    const out = mkdtempSync(join(tmpdir(), 'hola-attest-'));
+    const file = join(out, `${kind}.jsonl`);
+    try {
+      await this.run(buildCosignVerifyAttestationCommand(pinned, trust, kind, file, { dockerConfigDir: authDir }));
+      const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+      const { statements, parsed } = parseAttestationEnvelopes(text, digest, ATTESTATION_PREDICATE_TYPES[kind]);
+      if (parsed === 0) {
+        return { ok: false, status: 'unverifiable', reason: 'cosign printed no attestation that could be read' };
+      }
+      return { ok: true, statements };
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      return { ok: false, ...classifyAttestationFailure(raw) };
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }
+
+  /** Is this exact official (ref, digest) on the frozen pre-attestation list? */
+  private isGrandfathered(ociRef: string, digest: string | undefined): boolean {
+    if (!digest) return false;
+    const ref = ociRef.trim().toLowerCase().split('@')[0]!;
+    const repo = (r: string) => r.replace(/:[^:/]*$/, '');
+    return (this.signature.grandfathered ?? GRANDFATHERED_OFFICIAL_BUNDLES).some(
+      (e) => e.digest === digest && (refTag(ref) ? e.ref === ref : repo(e.ref) === ref),
+    );
+  }
+
+  /**
+   * Verify both attestation types with the trust root that judges the bundle's
+   * signature, and apply the same effective policy (spec 023). Enforced only for
+   * official bundles that are not grandfathered; every other bundle is verified
+   * where there is a trust root, reported, and never refused. Runs after the
+   * signature gate, on fresh pulls and cache hits alike.
+   */
+  private async enforceSupplyChainPolicy(args: {
+    dest: string;
+    ociRef: string;
+    digest?: string;
+    credentials?: PullCredentials;
+    source?: string;
+    version?: string;
+  }): Promise<BundleSupplyChainRecord> {
+    const checkedAt = new Date().toISOString();
+    const resolved = this.resolveTrust(args);
+    const official = resolved.trustSource === 'official';
+    const { policy, source: policySource } = resolveEffectiveSignaturePolicy({
+      policy: this.signature.policy,
+      source: this.signature.policySource ?? 'operator',
+      official,
+    });
+    const grandfathered = official && this.isGrandfathered(args.ociRef, args.digest);
+    const required = official && !grandfathered && policy === 'required';
+    const configured = isTrustConfigured(resolved.trust);
+    const fingerprint = configured ? trustFingerprint(resolved.trust) : undefined;
+    const base = {
+      grandfathered,
+      required,
+      digest: args.digest,
+      policy,
+      policySource,
+      checkedAt,
+    };
+    const unchecked = (reason: string, images: SupplyChainImage[] = []) => ({
+      sbom: verdict('sbom', 'unverifiable', reason),
+      scan: verdict('scan', 'unverifiable', reason),
+      images,
+    });
+
+    if (policy === 'none') {
+      return {
+        ...base,
+        ...unchecked(
+          'attestation verification is disabled on this server (HOLA_SIGNATURE_POLICY=none); nothing was checked',
+        ),
+        trustSource: 'none',
+        fromCache: false,
+      };
+    }
+
+    const cached = this.readSupplyChainMarker(args.dest, args.digest, fingerprint);
+    let record: BundleSupplyChainRecord;
+    let documents: SbomDocument[] = [];
+    if (cached) {
+      record = {
+        ...base,
+        sbom: verdict('sbom', 'verified', `attestation verified against ${describeTrust(resolved.trust)}`),
+        scan: verdict('scan', 'verified', `attestation verified against ${describeTrust(resolved.trust)}`),
+        images: cached.images,
+        summary: cached.summary,
+        trustSource: resolved.trustSource,
+        trustFingerprint: fingerprint,
+        fromCache: true,
+      };
+    } else {
+      const evaluated = await this.verifySupplyChain(args, resolved);
+      documents = evaluated.sbomDocuments;
+      const { sbomDocuments: _docs, ...rest } = evaluated;
+      void _docs;
+      record = {
+        ...base,
+        ...rest,
+        trustSource: resolved.trustSource,
+        trustFingerprint: fingerprint,
+        fromCache: false,
+      };
+    }
+
+    const verified = record.sbom.status === 'verified' && record.scan.status === 'verified';
+    if (!verified && required) {
+      this.logger.error(
+        'Bundle refused: signature policy is `required` and its supply-chain attestations are not verified',
+        undefined,
+        { ref: args.ociRef, digest: args.digest, sbom: record.sbom, scan: record.scan, policy, policySource },
+      );
+      rmSync(args.dest, { recursive: true, force: true });
+      const summary = (v: typeof record.sbom) => ({ status: v.status, reason: v.reason });
+      throw new BundleError(
+        'SUPPLY_CHAIN_VERIFICATION_FAILED',
+        describeSupplyChainRefusal(args.ociRef, record.sbom, record.scan, describePolicyOrigin(policy, policySource)),
+        {
+          details: {
+            ref: args.ociRef,
+            digest: args.digest,
+            sbom: summary(record.sbom),
+            scan: summary(record.scan),
+            policy,
+            policySource,
+            trustSource: resolved.trustSource,
+            grandfathered,
+          },
+        },
+      );
+    }
+
+    if (!cached) this.persistSupplyChain(args.dest, record, documents);
+    if (verified) {
+      this.logger.info('Bundle supply-chain attestations verified', {
+        ref: args.ociRef,
+        digest: args.digest,
+        trustSource: record.trustSource,
+        provenance: record.fromCache ? 'cached' : 'fresh',
+      });
+    } else if (official || configured) {
+      this.logger.warn(
+        grandfathered
+          ? 'Bundle was published before supply-chain attestations; installing without verified attestations'
+          : 'Bundle supply-chain attestations are NOT verified; the policy does not block it',
+        { ref: args.ociRef, digest: args.digest, sbom: record.sbom, scan: record.scan, policy, policySource },
+      );
+    }
+    return record;
+  }
+
+  /** Both attestation types, judged against the images the pulled compose runs. */
+  private async verifySupplyChain(
+    args: { dest: string; ociRef: string; digest?: string; credentials?: PullCredentials },
+    resolved: ResolvedBundleTrust,
+  ) {
+    const trust = resolved.trust;
+    let images: ReturnType<typeof composeImages>;
+    try {
+      images = composeImages(readFileSync(join(args.dest, 'compose.yaml'), 'utf8'));
+    } catch {
+      images = undefined;
+    }
+
+    // Operator-trust misconfiguration says nothing about the official root (as
+    // for the signature), so only a malformed policy blocks official bundles.
+    const blocking =
+      resolved.trustSource === 'official' ? this.signature.policyConfigError : this.signature.configError;
+    const problem =
+      blocking ??
+      (!isTrustConfigured(trust)
+        ? 'no signing trust root applies to this source, so there is nothing to verify against'
+        : !args.digest
+          ? `could not resolve a manifest digest for ${args.ociRef}, and a mutable tag is not a verifiable identity`
+          : undefined);
+
+    let outcomes: Record<AttestationKind, AttestationOutcome>;
+    if (problem || !args.digest) {
+      const none: AttestationOutcome = { ok: false, status: 'unverifiable', reason: problem ?? 'not checked' };
+      outcomes = { sbom: none, scan: none };
+    } else {
+      const pinned = pinRefToDigest(args.ociRef, args.digest);
+      let authDir: string | undefined;
+      try {
+        if (args.credentials) authDir = this.writeRegistryAuth(args.credentials);
+        const results: Partial<Record<AttestationKind, AttestationOutcome>> = {};
+        for (const kind of ATTESTATION_KINDS) {
+          results[kind] = await this.verifyAttestation(kind, pinned, args.digest, trust, authDir);
+        }
+        outcomes = results as Record<AttestationKind, AttestationOutcome>;
+      } finally {
+        if (authDir) rmSync(authDir, { recursive: true, force: true });
+      }
+    }
+
+    // A compose we cannot read means coverage cannot be judged.
+    if (!images) {
+      const reason = "the bundle's compose.yaml could not be read, so coverage cannot be checked";
+      for (const kind of ATTESTATION_KINDS) {
+        if (outcomes[kind].ok) outcomes[kind] = { ok: false, status: 'unverifiable', reason };
+      }
+    }
+    return evaluateSupplyChain({
+      digest: args.digest ?? '',
+      images: images ?? [],
+      sbom: outcomes.sbom,
+      scan: outcomes.scan,
+      trustDescription: describeTrust(trust),
+    });
+  }
+
+  private supplyChainMarkerPath(dest: string): string {
+    return join(dest, '.supply-chain-verdict.json');
+  }
+
+  /**
+   * Store the verified documents and, when BOTH verdicts are verified, the
+   * marker that lets a later pull of the same digest under the same trust root
+   * reuse them. Anything else is re-evaluated on every pull.
+   */
+  private persistSupplyChain(dest: string, record: BundleSupplyChainRecord, documents: SbomDocument[]): void {
+    rmSync(this.supplyChainMarkerPath(dest), { force: true });
+    if (!record.digest || !record.trustFingerprint) return;
+    const scope = { digest: record.digest, trustFingerprint: record.trustFingerprint };
+    try {
+      for (const image of record.images) {
+        if (!image.sbomAvailable) continue;
+        for (const platform of image.coverage.sbom) {
+          const doc = documents.find((d) => d.key === imageKey(image.ref) && d.platform === platform);
+          if (doc) this.documents.writeSbom(scope, image.ref, platform, doc.json);
+        }
+      }
+      const summaryPath = record.summary ? this.documents.writeSummary(scope, record.summary) : undefined;
+      if (record.sbom.status !== 'verified' || record.scan.status !== 'verified' || !summaryPath) return;
+      const marker: SupplyChainMarker = {
+        digest: record.digest,
+        trust: record.trustFingerprint,
+        sbom: 'verified',
+        scan: 'verified',
+        images: record.images,
+        summaryPath,
+      };
+      writeFileSync(this.supplyChainMarkerPath(dest), JSON.stringify(marker), { mode: 0o644 });
+    } catch (error) {
+      // The install is judged on the verdict; a failed write only loses the download and the reuse.
+      this.logger.warn('Could not store verified supply-chain documents', {
+        digest: record.digest,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** A persisted verification of THIS digest under THIS trust root, with its documents still present. */
+  private readSupplyChainMarker(
+    dest: string,
+    digest: string | undefined,
+    fingerprint: string | undefined,
+  ): { images: SupplyChainImage[]; summary: ScanSummaryView } | undefined {
+    if (!digest || !fingerprint) return undefined;
+    try {
+      const m = JSON.parse(readFileSync(this.supplyChainMarkerPath(dest), 'utf8')) as SupplyChainMarker;
+      if (m.digest !== digest || m.trust !== fingerprint || m.sbom !== 'verified' || m.scan !== 'verified') {
+        return undefined;
+      }
+      const scope = { digest, trustFingerprint: fingerprint };
+      const summary = this.documents.readSummary(scope, m.summaryPath);
+      const stored = m.images.every((i) =>
+        i.coverage.sbom.every((p) => this.documents.readSbom(scope, i.ref, p) !== undefined),
+      );
+      return summary && stored ? { images: m.images, summary } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The trust root for one bundle (spec 013): official, operator or none. */

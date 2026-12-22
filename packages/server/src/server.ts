@@ -61,6 +61,7 @@ import {
   type AppUpgradeMeta,
   type AppEnvVar,
   type BundleSignatureRecord,
+  BundleSupplyChainRecord,
   type PublishRestoreIndexRequest,
   type CompleteRestoreRequestRequest,
   CAPABILITIES,
@@ -95,7 +96,8 @@ import { handleMcpControlRoute } from './services/core/mcp/control-routes';
 import { coreRoutesFromEnv, traefikDashboardStatus } from './services/core/routing';
 import { parsePreflightIntent } from './services/core/validation';
 import { mergeUpgradeAppEnv } from './services/core/upgrade-env';
-import { sourceSignatureTrust, withServedBundleSignature } from './services/core/signature-surface';
+import { sourceSignatureTrust, withServedBundleVerdicts } from './services/core/signature-surface';
+import { readSbom, type SbomDownload } from './services/core/sbom-download';
 import { resolveUpgradeTargetFresh } from './services/core/upgrade-target';
 import { createDraftFresh } from './services/core/draft-fresh';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
@@ -239,6 +241,20 @@ function jsonWithCookies(data: unknown, cookies: string[], init?: ResponseInit) 
 
 function notFound() {
   return json({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, { status: 404 });
+}
+
+/** A verified SBOM as a download, or why there is none (spec 023). */
+function sbomResponse(result: SbomDownload | { unavailable: string }) {
+  if ('unavailable' in result) {
+    return json({ error: { code: 'SBOM_NOT_AVAILABLE', message: result.unavailable } }, { status: 404 });
+  }
+  return new Response(result.body, {
+    headers: {
+      'content-type': 'application/spdx+json',
+      'content-disposition': `attachment; filename="${result.filename}"`,
+      'cache-control': 'no-store',
+    },
+  });
 }
 
 // Centralized error -> HTTP mapping for service-backed routes. Typed service
@@ -823,6 +839,26 @@ export async function route(url: URL, req: Request): Promise<Response> {
     }
   }
 
+  // Spec 023: a verified SBOM of a catalog version. Matched BEFORE the version
+  // detail, whose `/versions/(.+)` would otherwise capture `/sbom`.
+  const catalogSbomMatch = pathname.match(/^\/api\/catalog\/apps\/([^/]+)\/versions\/([^/]+)\/sbom$/);
+  if (catalogSbomMatch && req.method === 'GET') {
+    const appId = decodePathSegment(catalogSbomMatch[1], 'app id');
+    const version = decodePathSegment(catalogSbomMatch[2], 'version');
+    try {
+      const services = getServices();
+      const detail = await services.catalog.getVersionDetail(
+        appId,
+        version,
+        searchParams.get('source') || undefined,
+        searchParams.get('channel') || undefined,
+      );
+      return sbomResponse(readSbom(services.bundles.documents, detail.bundleSupplyChain, searchParams));
+    } catch (error) {
+      return errorResponse(req, error);
+    }
+  }
+
   const catalogVersionDetailMatch = pathname.match(/^\/api\/catalog\/apps\/([^/]+)\/versions\/(.+)$/);
   if (catalogVersionDetailMatch && req.method === 'GET') {
     const appId = decodePathSegment(catalogVersionDetailMatch[1], 'app id');
@@ -835,7 +871,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const services = getServices();
       const catalog = services.catalog;
       const payload = await catalog.getVersionDetail(appId, version, source, channel);
-      return json(withServedBundleSignature(payload));
+      return json(withServedBundleVerdicts(payload));
     } catch (error) {
       logger.warn('Catalog version detail failed', {
         appId,
@@ -1158,7 +1194,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       logger.info('Getting draft', { requestId: context?.requestId, draftId });
 
       const services = getServices();
-      const payload = withServedBundleSignature(await services.drafts.getDraft(draftId));
+      const payload = withServedBundleVerdicts(await services.drafts.getDraft(draftId));
       // F03: the same response policy as the deployment config read — a draft's
       // env rows hold the same secrets (including ones the wizard generated),
       // and this is an unmatched GET, so any authenticated principal reaches it.
@@ -1193,7 +1229,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       const draft = canReadSecrets(req)
         ? payload.draft
         : { ...payload.draft, appEnv: redactSecretEnvValues(payload.draft.appEnv ?? []) };
-      return json({ ...payload, draft: withServedBundleSignature(draft) });
+      return json({ ...payload, draft: withServedBundleVerdicts(draft) });
     } catch (error) {
       const draftId = draftMatch[1];
       const status = (error as ServiceError)?.code === 'NOT_FOUND' ? 404 : 500;
@@ -1481,11 +1517,15 @@ export async function route(url: URL, req: Request): Promise<Response> {
       });
       // The manifest on disk keeps the fingerprint; the echo does not (hola#665).
       // F03 (#671): the echoed spec carries the draft's env rows.
-      let spec = payload.spec as { bundleSignature?: BundleSignatureRecord; appEnv?: AppEnvVar[] } | null;
+      let spec = payload.spec as {
+        bundleSignature?: BundleSignatureRecord;
+        bundleSupplyChain?: BundleSupplyChainRecord;
+        appEnv?: AppEnvVar[];
+      } | null;
       if (spec && typeof spec === 'object' && Array.isArray(spec.appEnv) && !canReadSecrets(req)) {
         spec = { ...spec, appEnv: redactSecretEnvValues(spec.appEnv) };
       }
-      return json(spec && typeof spec === 'object' ? { ...payload, spec: withServedBundleSignature(spec) } : payload);
+      return json(spec && typeof spec === 'object' ? { ...payload, spec: withServedBundleVerdicts(spec) } : payload);
     } catch (error) {
       // A platform-floor refusal (spec 015, FR-003) is a 400 whose
       // `details.code`/`required`/`running` clients act on; the blanket 500
@@ -1668,6 +1708,19 @@ export async function route(url: URL, req: Request): Promise<Response> {
         const body = await req.json().catch(() => undefined);
         return json(await services.deployments.setProfiles(id, body));
       }
+    } catch (err) {
+      return errorResponse(req, err);
+    }
+  }
+
+  // Spec 023: a verified SBOM of the active release. Same authorization as the
+  // deployment detail read.
+  const deploymentSbomMatch = pathname.match(/^\/api\/deployments\/([^/]+)\/sbom$/);
+  if (deploymentSbomMatch && req.method === 'GET') {
+    try {
+      const services = getServices();
+      const record = await services.deployments.getSupplyChainRecord(deploymentSbomMatch[1]);
+      return sbomResponse(readSbom(services.bundles.documents, record, searchParams));
     } catch (err) {
       return errorResponse(req, err);
     }

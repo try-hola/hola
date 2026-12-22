@@ -9,7 +9,15 @@
  * served.
  */
 
-import type { BundleSignatureRecord, CatalogSourceSignatureTrust, DeploymentSignature } from '@hola/shared';
+import {
+  imageKey,
+  type BundleSignatureRecord,
+  type BundleSupplyChainRecord,
+  type CatalogSourceSignatureTrust,
+  type DeploymentSignature,
+  type DeploymentSupplyChain,
+} from '@hola/shared';
+import { composeImages } from './bundle-supply-chain';
 import {
   catalogConfig,
   type SignaturePolicy,
@@ -74,7 +82,10 @@ function officialFingerprints(official: OfficialTrust): Set<string> {
 }
 
 /** Would the trust root that judged `record` judge it the same way today? */
-export function trustChangedSince(record: BundleSignatureRecord, now: CurrentTrust): boolean {
+export function trustChangedSince(
+  record: Pick<BundleSignatureRecord, 'trustSource' | 'trustFingerprint' | 'policy'>,
+  now: CurrentTrust,
+): boolean {
   switch (record.trustSource) {
     case 'official':
       return (
@@ -114,6 +125,65 @@ export function toDeploymentSignature(
 ): DeploymentSignature {
   if (!record) return { status: 'not-recorded' };
   return { ...servedBundleSignature(record), trustChanged: trustChangedSince(record, now) };
+}
+
+/**
+ * A supply-chain record (spec 023) as any response carries it: no trust
+ * fingerprint, and no counts or SBOM availability unless the matching verdict is
+ * `verified`, whatever the stored record says.
+ */
+export function servedBundleSupplyChain(
+  record: BundleSupplyChainRecord,
+): Omit<BundleSupplyChainRecord, 'trustFingerprint'> {
+  const { trustFingerprint: _fp, summary, ...served } = record;
+  void _fp;
+  return {
+    ...served,
+    images: served.images.map((i) => ({ ...i, sbomAvailable: i.sbomAvailable && served.sbom.status === 'verified' })),
+    ...(summary && served.scan.status === 'verified' ? { summary } : {}),
+  };
+}
+
+export function withServedBundleSupplyChain<T extends { bundleSupplyChain?: BundleSupplyChainRecord }>(holder: T): T {
+  if (!holder.bundleSupplyChain) return holder;
+  return { ...holder, bundleSupplyChain: servedBundleSupplyChain(holder.bundleSupplyChain) };
+}
+
+/** Both bundle verdicts in their served form. */
+export function withServedBundleVerdicts<
+  T extends { bundleSignature?: BundleSignatureRecord; bundleSupplyChain?: BundleSupplyChainRecord },
+>(holder: T): T {
+  return withServedBundleSupplyChain(withServedBundleSignature(holder));
+}
+
+/**
+ * Images the deployed compose runs that the release's verified attestations say
+ * nothing about (an operator's own edit is marked, never refused). Empty when
+ * nothing was verified: then no image is covered and the verdicts already say so.
+ */
+function uncoveredImages(record: BundleSupplyChainRecord, deployedCompose: string | undefined): string[] {
+  if (record.sbom.status !== 'verified' && record.scan.status !== 'verified') return [];
+  const images = deployedCompose === undefined ? undefined : composeImages(deployedCompose);
+  if (!images) return [];
+  const covered = new Set(
+    record.images.filter((i) => i.coverage.sbom.length > 0 || i.coverage.scan).map((i) => imageKey(i.ref)),
+  );
+  const out = images.filter((i) => i.ref && (!i.key || !covered.has(i.key))).map((i) => i.ref!);
+  return [...new Set(out)];
+}
+
+/** The API shape for a release's supply-chain record (or `not-recorded`). */
+export function toDeploymentSupplyChain(
+  record: BundleSupplyChainRecord | undefined,
+  now: CurrentTrust = currentTrust(),
+  deployedCompose?: string,
+): DeploymentSupplyChain {
+  if (!record) return { status: 'not-recorded' };
+  return {
+    ...servedBundleSupplyChain(record),
+    trustChanged: trustChangedSince(record, now),
+    uncoveredImages: uncoveredImages(record, deployedCompose),
+  };
 }
 
 /** Which trust root applies to a catalog source's bundles (catalog-source surface). */

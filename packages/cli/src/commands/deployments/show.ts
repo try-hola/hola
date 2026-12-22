@@ -3,6 +3,7 @@ import type { GetDeploymentResponse, NetworkIsolationMode } from '@hola/shared';
 
 import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { signatureLines } from '../../lib/signature-text';
+import { supplyChainLines } from '../../lib/supply-chain-text';
 import { waitingOnDetail } from '../../lib/waiting-on-text';
 import { connectionHint } from '../../lib/saved-credentials';
 
@@ -51,6 +52,7 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
     const isolation = isolationText(d.networkIsolation?.mode);
     if (isolation) console.log(`${'Isolation:'.padEnd(13)}${isolation}`);
     for (const line of signatureLines(d.signature)) console.log(line);
+    for (const line of supplyChainLines(d.supplyChain)) console.log(line);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`Failed: ${msg}`);

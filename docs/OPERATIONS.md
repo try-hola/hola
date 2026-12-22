@@ -340,6 +340,16 @@ re-pointing `HOLA_SIGNATURE_TRUST_*`, rotating the key file in place, or a
 same-tag republish all force re-evaluation. A negative verdict is never
 persisted, so it can never go stale into a false refusal.
 
+**SBOM and scan attestations.** The same policy covers the attestations official bundles
+carry about their images: under `required`, an official bundle published after attestations
+began must have both verified, or the install fails with
+`SUPPLY_CHAIN_VERIFICATION_FAILED`. Older official bundles (a fixed, shipped list) and
+custom sources are not refused for lacking them. `hola app inspect <appId>` shows a catalog
+version's verdicts, images and attested advisory counts before installing; `hola show <id>`
+shows the installed release's; `hola app sbom <deploymentId> --image <ref> --platform
+linux/amd64` writes a verified SBOM. See
+[Catalog supply-chain attestations](release/ARTIFACT_TRUST.md#catalog-supply-chain-attestations).
+
 **What `required` costs you.** It needs a signed bundle, a trust root that covers the
 bundle's source, and cosign — which the server image now ships (v3.1.6, the version CI
 signs with, checksum-verified at build time). For Hola's own catalog all three are in

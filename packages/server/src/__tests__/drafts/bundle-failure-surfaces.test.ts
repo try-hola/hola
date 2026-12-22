@@ -32,7 +32,9 @@ const APP = { id: 'get2know-cms', name: 'get2know CMS', icon: '📝' };
 function makeCatalog(failure: unknown): CatalogArg {
   return {
     getApp: async () => APP,
-    getVersionDetail: async () => { throw failure; },
+    getVersionDetail: async () => {
+      throw failure;
+    },
   } as unknown as CatalogArg;
 }
 
@@ -46,8 +48,12 @@ function makeValidation(): ValidationArg {
 describe('bundle pull failures surface at draft creation', () => {
   let dataRoot: string;
 
-  beforeEach(async () => { dataRoot = await mkdtemp(join(tmpdir(), 'hola-bundlefail-')); });
-  afterEach(async () => { await rm(dataRoot, { recursive: true, force: true }); });
+  beforeEach(async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hola-bundlefail-'));
+  });
+  afterEach(async () => {
+    await rm(dataRoot, { recursive: true, force: true });
+  });
 
   const makeDrafts = (failure: unknown) =>
     new RealDraftService(new RealStorageService({ holaDir: dataRoot }), makeCatalog(failure), makeValidation());
@@ -63,7 +69,9 @@ describe('bundle pull failures surface at draft creation', () => {
     let err: unknown;
     try {
       await drafts.createDraft({ appId: 'get2know-cms', version: '0.1.13', source: 'pofallon' });
-    } catch (e) { err = e; }
+    } catch (e) {
+      err = e;
+    }
 
     // The real reason reaches the caller, naming the ref and the allowlist.
     expect(err).toBeInstanceOf(BundleError);
@@ -76,23 +84,34 @@ describe('bundle pull failures surface at draft creation', () => {
   test.each([
     ['ORAS_PULL_FAILED', new BundleError('ORAS_PULL_FAILED', 'ORAS_PULL_FAILED: could not pull x: 401 Unauthorized')],
     ['CREDENTIAL_NOT_FOUND', new BundleError('CREDENTIAL_NOT_FOUND', 'CREDENTIAL_NOT_FOUND: gone', { status: 400 })],
-    ['INVALID_BUNDLE_LAYOUT', new BundleError('INVALID_BUNDLE_LAYOUT', 'INVALID_BUNDLE_LAYOUT: no manifest.json', { status: 422 })],
-    ['MANIFEST_UNAVAILABLE', new BundleError('MANIFEST_UNAVAILABLE', 'MANIFEST_UNAVAILABLE: bad json', { status: 422 })],
-    ['SIGNATURE_VERIFICATION_FAILED', new BundleError('SIGNATURE_VERIFICATION_FAILED', 'SIGNATURE_VERIFICATION_FAILED: x')],
+    [
+      'INVALID_BUNDLE_LAYOUT',
+      new BundleError('INVALID_BUNDLE_LAYOUT', 'INVALID_BUNDLE_LAYOUT: no manifest.json', { status: 422 }),
+    ],
+    [
+      'MANIFEST_UNAVAILABLE',
+      new BundleError('MANIFEST_UNAVAILABLE', 'MANIFEST_UNAVAILABLE: bad json', { status: 422 }),
+    ],
+    [
+      'SIGNATURE_VERIFICATION_FAILED',
+      new BundleError('SIGNATURE_VERIFICATION_FAILED', 'SIGNATURE_VERIFICATION_FAILED: x'),
+    ],
+    [
+      'SUPPLY_CHAIN_VERIFICATION_FAILED',
+      new BundleError('SUPPLY_CHAIN_VERIFICATION_FAILED', 'SUPPLY_CHAIN_VERIFICATION_FAILED: x'),
+    ],
   ])('%s propagates rather than falling back', async (_label, failure) => {
     const drafts = makeDrafts(failure);
-    await expect(
-      drafts.createDraft({ appId: 'get2know-cms', source: 'pofallon' }),
-    ).rejects.toBeInstanceOf(BundleError);
+    await expect(drafts.createDraft({ appId: 'get2know-cms', source: 'pofallon' })).rejects.toBeInstanceOf(BundleError);
   });
 
   test('an unexpected error still propagates — the fallback is opt-in, not default', async () => {
     // Anything not explicitly marked "no bundle here" is treated as a hard
     // failure. A new failure mode added later fails loudly by default.
     const drafts = makeDrafts(new Error('something nobody anticipated'));
-    await expect(
-      drafts.createDraft({ appId: 'get2know-cms', source: 'pofallon' }),
-    ).rejects.toThrow('something nobody anticipated');
+    await expect(drafts.createDraft({ appId: 'get2know-cms', source: 'pofallon' })).rejects.toThrow(
+      'something nobody anticipated',
+    );
   });
 
   test('a genuinely bundle-less app still falls back to generic defaults', async () => {
@@ -103,7 +122,7 @@ describe('bundle pull failures surface at draft creation', () => {
     const res = await drafts.createDraft({ appId: 'get2know-cms', source: 'pofallon' });
 
     expect(res.draftId).toBeTruthy();
-    expect(res.appEnv.map(e => e.key)).toContain('APP_PORT');
+    expect(res.appEnv.map((e) => e.key)).toContain('APP_PORT');
     expect(res.defaults.ports).toEqual([{ host: 8080, container: 80, protocol: 'tcp' }]);
   });
 });

@@ -227,6 +227,20 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
       .catch(() => undefined);
   });
 
+  // Spec 023: the attestation record carries the same server-internal fingerprint.
+  const supplyChain = () => ({
+    sbom: { kind: 'sbom', status: 'verified', reason: 'ok', predicateType: 'p' },
+    scan: { kind: 'scan', status: 'verified', reason: 'ok', predicateType: 'p' },
+    grandfathered: false,
+    required: false,
+    trustSource: 'official',
+    trustFingerprint: M.trustFingerprint,
+    images: [],
+    policy: 'optional',
+    fromCache: false,
+    checkedAt: 't',
+  });
+
   async function seed(): Promise<void> {
     for (const [k, v] of Object.entries(PROVIDER_ENV)) {
       prevEnv[k] = process.env[k];
@@ -260,7 +274,9 @@ describe('response-body secret sweep (FR-048, hola#663)', () => {
         fromCache: false,
         checkedAt: 't',
       },
+      bundleSupplyChain: supplyChain(),
     }));
+    stub(s.deployments as unknown as { activeSupplyChain: () => unknown }, 'activeSupplyChain', supplyChain);
     const settings = await s.config.getSystemSettings();
     stub(s.config, 'getSystemSettings', async () => ({
       ...settings,

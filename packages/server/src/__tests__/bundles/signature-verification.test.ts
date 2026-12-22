@@ -102,14 +102,18 @@ function stubRunner(
   };
 }
 
-describe('F05 · the review\'s own evidence: an unsigned bundle must not come back verified', () => {
+describe("F05 · the review's own evidence: an unsigned bundle must not come back verified", () => {
   test('a bundle with no signature is NOT verified, whatever cosign says about itself', async () => {
     // The exact reproduction: a stubbed runner where `cosign version` succeeds
     // and the artifact carries no trusted signature. The old code ran only
     // `cosign version` and answered `verified: true`.
     const base = await makeCache();
     const log: string[] = [];
-    const svc = new RealBundleService(base, stubRunner(log, { cosign: 'present-unsigned' }), settings('optional', KEY_TRUST));
+    const svc = new RealBundleService(
+      base,
+      stubRunner(log, { cosign: 'present-unsigned' }),
+      settings('optional', KEY_TRUST),
+    );
 
     const verdict = await svc.verifySignature({ ociRef: REF, digest: DIGEST_A });
 
@@ -139,10 +143,15 @@ describe('F05 · the review\'s own evidence: an unsigned bundle must not come ba
     // the operator's own remediation (install cosign) broke the guarantee.
     // Post-fix: with no trust root, both are `unverifiable`.
     const base = await makeCache();
-    const absent = await new RealBundleService(base, stubRunner([], { cosign: 'missing' }), settings('optional', {}))
-      .verifySignature({ ociRef: REF, digest: DIGEST_A });
-    const present = await new RealBundleService(base, stubRunner([]), settings('optional', {}))
-      .verifySignature({ ociRef: REF, digest: DIGEST_A });
+    const absent = await new RealBundleService(
+      base,
+      stubRunner([], { cosign: 'missing' }),
+      settings('optional', {}),
+    ).verifySignature({ ociRef: REF, digest: DIGEST_A });
+    const present = await new RealBundleService(base, stubRunner([]), settings('optional', {})).verifySignature({
+      ociRef: REF,
+      digest: DIGEST_A,
+    });
 
     expect(absent.status).toBe('unverifiable');
     expect(present.status).toBe('unverifiable');
@@ -151,12 +160,18 @@ describe('F05 · the review\'s own evidence: an unsigned bundle must not come ba
   test('`required` refuses an unsigned bundle on a FRESH pull and leaves nothing cached', async () => {
     const base = await makeCache();
     const log: string[] = [];
-    const svc = new RealBundleService(base, stubRunner(log, { cosign: 'present-unsigned' }), settings('required', KEY_TRUST));
+    const svc = new RealBundleService(
+      base,
+      stubRunner(log, { cosign: 'present-unsigned' }),
+      settings('required', KEY_TRUST),
+    );
 
     let err: unknown;
     try {
       await svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
-    } catch (e) { err = e; }
+    } catch (e) {
+      err = e;
+    }
 
     expect(err).toBeInstanceOf(BundleError);
     expect((err as BundleError).code).toBe('SIGNATURE_VERIFICATION_FAILED');
@@ -172,12 +187,18 @@ describe('F05 · the review\'s own evidence: an unsigned bundle must not come ba
     const base = await makeCache();
     const dest = seedCachedBundle(base, 'app', '1.0', DIGEST_A);
     const log: string[] = [];
-    const svc = new RealBundleService(base, stubRunner(log, { cosign: 'present-unsigned' }), settings('required', KEY_TRUST));
+    const svc = new RealBundleService(
+      base,
+      stubRunner(log, { cosign: 'present-unsigned' }),
+      settings('required', KEY_TRUST),
+    );
 
     let err: unknown;
     try {
       await svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
-    } catch (e) { err = e; }
+    } catch (e) {
+      err = e;
+    }
 
     expect(err).toBeInstanceOf(BundleError);
     expect((err as BundleError).code).toBe('SIGNATURE_VERIFICATION_FAILED');
@@ -197,7 +218,9 @@ describe('F05 · the review\'s own evidence: an unsigned bundle must not come ba
     let err: unknown;
     try {
       await svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
-    } catch (e) { err = e; }
+    } catch (e) {
+      err = e;
+    }
 
     expect((err as BundleError).code).toBe('SIGNATURE_VERIFICATION_FAILED');
     expect((err as BundleError).message).toContain('HOLA_SIGNATURE_TRUST_KEY');
@@ -222,7 +245,11 @@ describe('F05 · what each policy value does', () => {
   test('`optional` reports the verdict but never blocks', async () => {
     const base = await makeCache();
     const log: string[] = [];
-    const svc = new RealBundleService(base, stubRunner(log, { cosign: 'present-unsigned' }), settings('optional', KEY_TRUST));
+    const svc = new RealBundleService(
+      base,
+      stubRunner(log, { cosign: 'present-unsigned' }),
+      settings('optional', KEY_TRUST),
+    );
 
     // Same bundle that `required` refuses above: here it installs.
     const info = await svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
@@ -262,17 +289,20 @@ describe('F05 · persisted provenance and what invalidates it', () => {
     expect(marker.digest).toBe(DIGEST_A);
     expect(marker.trust).toBe(trustFingerprint(KEY_TRUST));
 
-    const verifiesBefore = log.filter((c) => c.includes('cosign verify')).length;
+    const verifiesBefore = log.filter((c) => c.includes('cosign verify --output')).length;
     await svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
-    expect(log.filter((c) => c.includes('cosign verify')).length).toBe(verifiesBefore);
+    expect(log.filter((c) => c.includes('cosign verify --output')).length).toBe(verifiesBefore);
   });
 
   test('a changed trust root invalidates the persisted decision', async () => {
     const base = await makeCache();
     const log: string[] = [];
     // First install verifies against key A and stamps provenance.
-    await new RealBundleService(base, stubRunner(log, { cosign: 'present-ok' }), settings('required', KEY_TRUST))
-      .ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
+    await new RealBundleService(
+      base,
+      stubRunner(log, { cosign: 'present-ok' }),
+      settings('required', KEY_TRUST),
+    ).ensurePulled({ appId: 'app', version: '1.0', ociRef: REF });
     expect(existsSync(join(base, 'app', '1.0', '.signature-verdict.json'))).toBe(true);
 
     // The operator rotates to a different trust root. The bundle is still
@@ -286,8 +316,9 @@ describe('F05 · persisted provenance and what invalidates it', () => {
       settings('required', { keyPath: '/etc/hola/other.pub' }),
     );
 
-    await expect(rotated.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF }))
-      .rejects.toThrow('SIGNATURE_VERIFICATION_FAILED');
+    await expect(rotated.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF })).rejects.toThrow(
+      'SIGNATURE_VERIFICATION_FAILED',
+    );
     expect(log2.some((c) => c.startsWith('oras pull'))).toBe(false); // it was a cache hit
     expect(log2.some((c) => c.includes('cosign verify'))).toBe(true); // re-evaluated anyway
   });
@@ -309,8 +340,9 @@ describe('F05 · persisted provenance and what invalidates it', () => {
       settings('required', KEY_TRUST),
     );
 
-    await expect(svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF }))
-      .rejects.toThrow('SIGNATURE_VERIFICATION_FAILED');
+    await expect(svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF })).rejects.toThrow(
+      'SIGNATURE_VERIFICATION_FAILED',
+    );
     expect(log.some((c) => c.startsWith('oras pull'))).toBe(true); // stale cache re-pulled
   });
 
@@ -323,10 +355,15 @@ describe('F05 · persisted provenance and what invalidates it', () => {
       join(dest, '.signature-verdict.json'),
       JSON.stringify({ status: 'verified', digest: DIGEST_A, trust: 'sha256:deadbeef', verifiedAt: 'x' }),
     );
-    const svc = new RealBundleService(base, stubRunner([], { cosign: 'present-unsigned' }), settings('required', KEY_TRUST));
+    const svc = new RealBundleService(
+      base,
+      stubRunner([], { cosign: 'present-unsigned' }),
+      settings('required', KEY_TRUST),
+    );
 
-    await expect(svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF }))
-      .rejects.toThrow('SIGNATURE_VERIFICATION_FAILED');
+    await expect(svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF })).rejects.toThrow(
+      'SIGNATURE_VERIFICATION_FAILED',
+    );
   });
 
   test('an unresolvable digest is `unverifiable`, not a free pass', async () => {
@@ -339,8 +376,9 @@ describe('F05 · persisted provenance and what invalidates it', () => {
     };
     const svc = new RealBundleService(base, runner, settings('required', KEY_TRUST));
 
-    await expect(svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF }))
-      .rejects.toThrow('SIGNATURE_VERIFICATION_FAILED');
+    await expect(svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: REF })).rejects.toThrow(
+      'SIGNATURE_VERIFICATION_FAILED',
+    );
   });
 });
 
@@ -374,9 +412,15 @@ describe('F05 · configuration is validated rather than silently downgraded', ()
     expect(isTrustConfigured({ keyPath: '/k.pub' })).toBe(true);
     expect(isTrustConfigured({})).toBe(false);
 
-    expect(evaluateSignatureConfig('optional', { identity: 'a@b.com' })).toContain('without HOLA_SIGNATURE_TRUST_ISSUER');
-    expect(evaluateSignatureConfig('optional', { issuer: 'https://x' })).toContain('without HOLA_SIGNATURE_TRUST_IDENTITY');
-    expect(evaluateSignatureConfig('optional', { keyPath: '/k.pub', identity: 'a@b.com' })).toContain('one or the other');
+    expect(evaluateSignatureConfig('optional', { identity: 'a@b.com' })).toContain(
+      'without HOLA_SIGNATURE_TRUST_ISSUER',
+    );
+    expect(evaluateSignatureConfig('optional', { issuer: 'https://x' })).toContain(
+      'without HOLA_SIGNATURE_TRUST_IDENTITY',
+    );
+    expect(evaluateSignatureConfig('optional', { keyPath: '/k.pub', identity: 'a@b.com' })).toContain(
+      'one or the other',
+    );
     expect(evaluateSignatureConfig('optional', {})).toBeUndefined();
     // Under `none` the trust root is inert, so a confused one is not a health
     // problem — nothing was going to be attempted with it.
@@ -387,12 +431,16 @@ describe('F05 · configuration is validated rather than silently downgraded', ()
   test('trust is read from the environment with no built-in default', () => {
     expect(resolveSignatureTrust({})).toEqual({ keyPath: undefined, identity: undefined, issuer: undefined });
     expect(resolveSignatureTrust({ HOLA_SIGNATURE_TRUST_KEY: '  ' })).toEqual({
-      keyPath: undefined, identity: undefined, issuer: undefined,
+      keyPath: undefined,
+      identity: undefined,
+      issuer: undefined,
     });
-    expect(resolveSignatureTrust({
-      HOLA_SIGNATURE_TRUST_IDENTITY: 'https://github.com/try-hola/apps/.github/workflows/release.yml@refs/heads/main',
-      HOLA_SIGNATURE_TRUST_ISSUER: 'https://token.actions.githubusercontent.com',
-    })).toEqual({
+    expect(
+      resolveSignatureTrust({
+        HOLA_SIGNATURE_TRUST_IDENTITY: 'https://github.com/try-hola/apps/.github/workflows/release.yml@refs/heads/main',
+        HOLA_SIGNATURE_TRUST_ISSUER: 'https://token.actions.githubusercontent.com',
+      }),
+    ).toEqual({
       keyPath: undefined,
       identity: 'https://github.com/try-hola/apps/.github/workflows/release.yml@refs/heads/main',
       issuer: 'https://token.actions.githubusercontent.com',
@@ -402,7 +450,9 @@ describe('F05 · configuration is validated rather than silently downgraded', ()
   test('the shipped default is `optional` with no trust root — i.e. nothing is claimed verified', () => {
     // Stated as a test so the default cannot drift into implying verification.
     const resolved = resolveSignatureSettings({
-      signaturePolicy: 'optional', signatureTrust: {}, signaturePolicyConfigError: undefined,
+      signaturePolicy: 'optional',
+      signatureTrust: {},
+      signaturePolicyConfigError: undefined,
     });
     expect(resolved.policy).toBe('optional');
     expect(isTrustConfigured(resolved.trust)).toBe(false);
@@ -416,22 +466,27 @@ describe('F05 · cosign command construction and failure classification', () => 
     expect(pinRefToDigest('ghcr.io/try-hola/app', DIGEST_A)).toBe(`ghcr.io/try-hola/app@${DIGEST_A}`);
     expect(pinRefToDigest(`ghcr.io/try-hola/app@${DIGEST_B}`, DIGEST_A)).toBe(`ghcr.io/try-hola/app@${DIGEST_A}`);
     // A registry port is not a tag.
-    expect(pinRefToDigest('registry.example.com:5000/ns/app:2.1', DIGEST_A))
-      .toBe(`registry.example.com:5000/ns/app@${DIGEST_A}`);
-    expect(pinRefToDigest('registry.example.com:5000/ns/app', DIGEST_A))
-      .toBe(`registry.example.com:5000/ns/app@${DIGEST_A}`);
+    expect(pinRefToDigest('registry.example.com:5000/ns/app:2.1', DIGEST_A)).toBe(
+      `registry.example.com:5000/ns/app@${DIGEST_A}`,
+    );
+    expect(pinRefToDigest('registry.example.com:5000/ns/app', DIGEST_A)).toBe(
+      `registry.example.com:5000/ns/app@${DIGEST_A}`,
+    );
   });
 
   test('key-based and keyless invocations name the trust root explicitly', () => {
-    expect(buildCosignVerifyCommand('ghcr.io/o/a@' + DIGEST_A, { keyPath: '/k.pub' }))
-      .toBe(`cosign verify --output json --key /k.pub ghcr.io/o/a@${DIGEST_A}`);
-    expect(buildCosignVerifyCommand('ghcr.io/o/a@' + DIGEST_A, {
-      identity: 'https://github.com/try-hola/apps/.github/workflows/r.yml@refs/heads/main',
-      issuer: 'https://token.actions.githubusercontent.com',
-    })).toBe(
+    expect(buildCosignVerifyCommand('ghcr.io/o/a@' + DIGEST_A, { keyPath: '/k.pub' })).toBe(
+      `cosign verify --output json --key /k.pub ghcr.io/o/a@${DIGEST_A}`,
+    );
+    expect(
+      buildCosignVerifyCommand('ghcr.io/o/a@' + DIGEST_A, {
+        identity: 'https://github.com/try-hola/apps/.github/workflows/r.yml@refs/heads/main',
+        issuer: 'https://token.actions.githubusercontent.com',
+      }),
+    ).toBe(
       'cosign verify --output json ' +
-      '--certificate-identity https://github.com/try-hola/apps/.github/workflows/r.yml@refs/heads/main ' +
-      `--certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/o/a@${DIGEST_A}`,
+        '--certificate-identity https://github.com/try-hola/apps/.github/workflows/r.yml@refs/heads/main ' +
+        `--certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/o/a@${DIGEST_A}`,
     );
   });
 

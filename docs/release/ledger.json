@@ -515,6 +515,35 @@
             "docs/release/ARTIFACT_TRUST.md"
           ],
           "summary": "hola#652 step 3 partly observed: cli-v0.11.0-rc.19 (pre-release, published 2026-12-20) ships SHA256SUMS, SHA256SUMS.sigstore.json, two SPDX SBOMs, the Compose archive and four CLI binaries. The CLI's own in-process verifier reports SHA256SUMS verified, signed by https://github.com/try-hola/hola/.github/workflows/cli-release.yml@refs/tags/cli-v0.11.0-rc.19; hola-compose-0.11.0-rc.19.tar.gz and hola-linux-x64 match their SHA256SUMS lines. The release notes name the server and web image digests; an anonymous probe finds a cosign signature artifact for both. NOT RUN: cosign verify of the two image digests (no cosign here) and gh attestation verify (fails: tuf-repo.github.com and tuf-repo-cdn.sigstore.dev blocked by the session proxy)."
+        },
+        {
+          "ref": "e623696",
+          "command": "bun run test",
+          "environment": "devcontainer (Linux, Docker daemon, no cosign; Sigstore TUF and Rekor hosts blocked by the session proxy), Bun 1.3.14, branch 023-catalog-supply-chain on e623696 before commit",
+          "result": "pass",
+          "counts": {
+            "pass": 6462,
+            "fail": 0,
+            "skip": 6
+          },
+          "date": "2026-12-22",
+          "links": [
+            "packages/server/src/__tests__/bundles/supply-chain-policy.test.ts",
+            "packages/server/src/__tests__/supply-chain-sbom-route.test.ts",
+            "packages/release/src/__tests__/supply-chain-grandfather.test.ts"
+          ],
+          "summary": "Spec 023, hermetic: cosign stubbed at the command runner. Server verifies SBOM and scan attestations with the bundle signature's trust root; under required an official, non-grandfathered bundle without both verified is refused (SUPPLY_CHAIN_VERIFICATION_FAILED), optional warns, custom sources are never refused for them; grandfather list frozen by hash; API, CLI and dashboard surfaces. Server 4553 pass, web 598 pass, cli 849 pass (6 skipped), release 462 pass. Proves nothing about Sigstore or any published bundle."
+        },
+        {
+          "ref": "e623696",
+          "command": "bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json",
+          "environment": "devcontainer (Linux, Docker daemon, no cosign; Sigstore TUF and Rekor hosts blocked by the session proxy), Bun 1.3.14, branch 023-catalog-supply-chain on e623696 before commit",
+          "result": "blocked",
+          "date": "2026-12-22",
+          "links": [
+            "docs/release/artifact-trust.json"
+          ],
+          "summary": "Anonymous read-only GHCR check (schema 2): 37/37 references pullable, 35 signed, 0 SBOM and 0 scan attestations; 35 catalog references are on the provisional grandfather list. Presence only; no attestation exists yet because the attesting publish workflow is not merged."
         }
       ],
       "blockers": [
@@ -558,6 +587,24 @@
           "what": "4/36 references read unsigned on 2026-12-20: ghcr.io/try-hola/remo 0.11.0-beta.1 and 0.11.0-beta.2, and server:latest / web:latest. With HOLA_SIGNATURE_POLICY unset, a server that includes the official-catalog required default refuses those two remo versions from the official source.",
           "removableBy": "Owner signs or withdraws the two remo pre-releases, and the first stable signed release moves :latest; then re-run artifacts check (hola#652).",
           "since": "2026-12-20",
+          "open": true
+        },
+        {
+          "what": "No bundle carries SBOM or scan attestations, and none has been verified against Sigstore: cosign attest in CI, the server's verify-attestation flags and packages/server/src/__tests__/integration/supply-chain.it.ts are all NOT RUN.",
+          "removableBy": "Owner approves and merges the try-hola/apps spec 023 change, then runs the integration test with HOLA_IT_ATTESTED_BUNDLE naming an attested pre-release.",
+          "since": "2026-12-22",
+          "open": true
+        },
+        {
+          "what": "The grandfather list is provisional (generated against the catalog before the apps merge).",
+          "removableBy": "After the apps merge and before the hola merge, rerun packages/release supply-chain grandfather and update the pinned hash in the same commit.",
+          "since": "2026-12-22",
+          "open": true
+        },
+        {
+          "what": "Grandfathered bundles have no attestations (optional backfill), the scheduled rescan has not been dispatched, and the apps branch-protection exception for qualification/*.json has not been widened.",
+          "removableBy": "Owner dispatches the backfill and the rescan, and widens the bot exception in try-hola/apps settings.",
+          "since": "2026-12-22",
           "open": true
         }
       ],
@@ -2318,6 +2365,17 @@
           "result": "blocked",
           "date": "2026-12-15",
           "summary": "NOT RUN: catalog qualification on a disposable host. 34 catalog bundles for 32 apps in the freeze record (33 community, 1 experimental); every bundle digest resolved anonymously on 2026-12-15; recorded host scenarios are not-run except one pass and one blocked, and no run had a disposable host (environment registry-api). Qualification sweeps are tracked in apps#254 and apps#255."
+        },
+        {
+          "ref": "e623696",
+          "command": "bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json",
+          "environment": "devcontainer (Linux, Docker daemon, no cosign; Sigstore TUF and Rekor hosts blocked by the session proxy), Bun 1.3.14, branch 023-catalog-supply-chain on e623696 before commit",
+          "result": "blocked",
+          "date": "2026-12-22",
+          "links": [
+            "docs/release/artifact-trust.json"
+          ],
+          "summary": "Spec 023: per-reference SBOM and scan attestation coverage is now measured; it reads 0 for every catalog reference until the attesting workflow publishes."
         }
       ],
       "blockers": [
@@ -2349,6 +2407,12 @@
           "what": "No catalog entry has been qualified on a disposable host; levels rest on registry checks only (apps#254, apps#255).",
           "removableBy": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
           "since": "2026-12-15",
+          "open": true
+        },
+        {
+          "what": "No catalog entry has an attested scan yet, so qualification records carry no security block from a real publish.",
+          "removableBy": "The first publish by the try-hola/apps spec 023 workflow commits qualification/<app>.json#security.",
+          "since": "2026-12-22",
           "open": true
         }
       ],

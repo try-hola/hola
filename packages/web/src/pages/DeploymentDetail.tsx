@@ -28,7 +28,7 @@ import {
   ArrowUpCircle,
 } from 'lucide-react';
 import type { AppEnvVar, ValidationIssue } from '@hola/shared';
-import { STABLE_CHANNEL } from '@hola/shared';
+import { API, STABLE_CHANNEL } from '@hola/shared';
 import type { GrantRef } from '@hola/shared';
 import { validateParams, generateSecretValue, hasParamSpec } from '@hola/shared/param-validate';
 import { BACKUP_CONTRACT_REF, CONTRACTS, providerGrantsFor } from '@hola/shared/contracts';
@@ -42,6 +42,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { defaultRestoreData } from '../utils/rollback';
 import { ChannelPill, pillFor } from '../components/ui/ChannelPill';
 import { SignatureBadge } from '../components/ui/SignatureBadge';
+import { SupplyChainPanel } from '../components/SupplyChainPanel';
 import { ParamField } from '../components/ui/fields/ParamField';
 import {
   useDeploymentDetailApi,
@@ -774,6 +775,16 @@ export const DeploymentDetail: React.FC = () => {
               {deployment.signature && (
                 <div className="mt-2">
                   <SignatureBadge signature={deployment.signature} />
+                </div>
+              )}
+              {deployment.supplyChain && (
+                <div className="mt-2">
+                  <SupplyChainPanel
+                    record={deployment.supplyChain}
+                    sbomPath={(image, platform) =>
+                      `${API.deployments.sbom(deployment.id)}?${new URLSearchParams({ image, platform })}`
+                    }
+                  />
                 </div>
               )}
 
