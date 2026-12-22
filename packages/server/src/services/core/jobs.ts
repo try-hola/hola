@@ -273,6 +273,22 @@ export interface JobService extends HealthCheckable {
    * (spec 014, #655). Empty for a clean start.
    */
   interruptedAtStartup(): Promise<readonly InterruptedJob[]>;
+  /**
+   * Replace the payload of a job that has not started (#672). For a caller
+   * that creates a job BEFORE the state change it describes, so the job is the
+   * durable record of that change, and completes the payload once the change
+   * is made. Refused (returns false) once the job has left `queued`: a running
+   * executor has already read its payload. Both real services implement it; a
+   * test double that keeps no payloads may leave it out.
+   */
+  replacePendingPayload?(id: string, payload: Record<string, unknown>): Promise<boolean>;
+  /**
+   * Called once a job has been failed by its deadline (#573), after the failure
+   * is recorded, so the owner of what the job was changing can say so too: the
+   * job service cannot reach a deployment record. Best effort; never awaited by
+   * the queue. The job's executor may still be running.
+   */
+  setDeadlineListener?(listener: (job: InterruptedJob) => void | Promise<void>): void;
 }
 
 /** A job the previous process left `running`, failed by startup recovery. */
@@ -319,6 +335,7 @@ export class RealJobService implements JobService {
   private maxRetries = Number(process.env.HOLA_JOBS_MAX_RETRIES || 0);
   private baseBackoffMs = Number(process.env.HOLA_JOBS_BACKOFF_MS || 500);
   private executor?: JobExecutor;
+  private deadlineListener?: (job: InterruptedJob) => void | Promise<void>;
 
   constructor(
     db: DatabaseService,
@@ -328,6 +345,10 @@ export class RealJobService implements JobService {
     this.db = db;
     this.repo = new DatabaseJobRepository(this.db);
     this.logging = logging;
+  }
+
+  setDeadlineListener(listener: (job: InterruptedJob) => void | Promise<void>): void {
+    this.deadlineListener = listener;
   }
 
   setExecutor(executor: JobExecutor): void {
@@ -728,6 +749,18 @@ export class RealJobService implements JobService {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    if (this.deadlineListener) {
+      const listener = this.deadlineListener;
+      void (async () => {
+        const entity = await this.repo.findById(id);
+        await listener({ id, ...(deploymentId ? { deploymentId } : {}), payload: { ...(entity?.payload ?? {}) } });
+      })().catch((err: unknown) => {
+        this.logger.warn('Job deadline listener failed', {
+          id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
     this.tick();
     return DEADLINE_EXCEEDED;
   }
@@ -885,6 +918,15 @@ export class RealJobService implements JobService {
     await this.ensureStarted();
     const entity = await this.repo.findById(id);
     return entity ? toShared(entity) : null;
+  }
+
+  async replacePendingPayload(id: string, payload: Record<string, unknown>): Promise<boolean> {
+    await this.ensureStarted();
+    const entity = await this.repo.findById(id);
+    if (!entity || entity.status !== 'pending') return false;
+    // The deployment id rides in the payload (see `createJob`); it is not the caller's to change.
+    await this.repo.update(id, { payload: { ...payload, deploymentId: entity.payload?.deploymentId } });
+    return true;
   }
 
   async listJobs(filter?: { deploymentId?: string; status?: SharedJobStatus }): Promise<SharedJob[]> {
@@ -1094,6 +1136,17 @@ export class MockJobService implements JobService {
   /** The mock keeps nothing across processes, so nothing was ever interrupted. */
   async interruptedAtStartup(): Promise<readonly InterruptedJob[]> {
     return [];
+  }
+
+  /** The mock has no deadlines. */
+  setDeadlineListener(listener: (job: InterruptedJob) => void | Promise<void>): void {
+    void listener;
+  }
+
+  /** The mock keeps no payloads; a still-queued job accepts the call. */
+  async replacePendingPayload(id: string, payload: Record<string, unknown>): Promise<boolean> {
+    void payload;
+    return this.jobs.get(id)?.status === 'queued';
   }
 
   async healthCheck(): Promise<ServiceHealth> {

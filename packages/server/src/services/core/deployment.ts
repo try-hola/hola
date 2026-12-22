@@ -139,6 +139,7 @@ import {
   sameGrantState,
   unansweredAdded,
   unknownAnswers,
+  type GrantState,
   type PromoteGrantRevert,
   type TargetDeclaration,
 } from './grant-lifecycle';
@@ -201,6 +202,7 @@ import {
   locateAppRootInTree,
   landDirInto,
 } from './snapshot-fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { rm, chmod } from 'node:fs/promises';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
@@ -827,6 +829,22 @@ interface PromoteRevert {
 interface ReleaseProfileSwitch {
   fromReleaseId: string;
   previousProfiles: string[];
+}
+
+/**
+ * Set on a promote's deploy job while the promote that created it is still
+ * changing the record (#672); cleared by the final payload. A job that starts
+ * with it set was left by a server that stopped part-way through the promote.
+ */
+const PROMOTE_INCOMPLETE = 'promoteIncomplete';
+
+/** A promote's deploy-job payload: the release it brings up, what a failure before `up` restores, and the profile switch. */
+function promoteJobPayload(
+  releaseId: string,
+  revert: PromoteRevert | undefined,
+  profileSwitch: ReleaseProfileSwitch | undefined,
+): Record<string, unknown> {
+  return { releaseId, action: 'deploy', ...(revert ?? {}), ...(profileSwitch ?? {}) };
 }
 
 /** The {@link ReleaseProfileSwitch} a job payload carries, or undefined. */
@@ -3079,33 +3097,56 @@ abstract class InMemoryDeploymentService implements DeploymentService {
               }
             : undefined;
 
-        // Atomically switch the active release to the new one, and fit the
-        // selected profiles to what it declares (#711).
         const fromReleaseId = before.currentReleaseId !== releaseId ? before.currentReleaseId : undefined;
-        await this.promoteRelease(deploymentId, releaseId);
-        const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, releaseId);
 
-        // Record the answered delta on the install (spec 012, US3) — after the
-        // switch, so a promote that fails earlier leaves the grants untouched.
-        // A deploy job that fails before `up` undoes it (`revertUnstartedPromote`).
-        const historyMark = await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
-        const revert: PromoteRevert | undefined = revertBase && {
-          revertToReleaseId: revertBase.revertToReleaseId,
-          revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
-          revertGrants: { held: revertBase.held, historyStart: revertBase.historyStart, historyMark },
-        };
-
-        // Sync the deployment's catalog-derived display fields to the promoted
-        // release (see `syncReleaseDisplayFields`).
-        await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
-
-        return this.maybeStartJob(
+        // The deploy job is created FIRST, before anything below changes the
+        // record (#672), and completed once everything has. It used to be
+        // created last, so a server that stopped in between left the pointer
+        // on a release no container was created from, with no job to say so:
+        // nothing at startup could tell that apart from a promote made with
+        // `autoStart: false`. Now the job is the durable record of the
+        // promote. It cannot be dispatched while this lock is held; one that
+        // a restart finds still marked incomplete is settled by
+        // `settleIncompletePromote` instead of deploying.
+        const pending = await this.createPromoteJob(
           deploymentId,
           releaseId,
           request.options?.autoStart,
-          revert,
-          fromReleaseId ? { fromReleaseId, previousProfiles } : undefined,
+          revertBase,
+          fromReleaseId ? { fromReleaseId, previousProfiles: [...(before.selectedProfiles ?? [])] } : undefined,
         );
+        try {
+          // Atomically switch the active release to the new one, and fit the
+          // selected profiles to what it declares (#711).
+          await this.promoteRelease(deploymentId, releaseId);
+          const previousProfiles = await this.applyReleaseProfiles(deploymentId, fromReleaseId, releaseId);
+
+          // Record the answered delta on the install (spec 012, US3) — after the
+          // switch, so a promote that fails earlier leaves the grants untouched.
+          // A deploy job that fails before `up` undoes it (`revertUnstartedPromote`).
+          const historyMark = await this.recordUpgradeGrants(deploymentId, target, grantDelta, request, releaseId);
+          const revert: PromoteRevert | undefined = revertBase && {
+            revertToReleaseId: revertBase.revertToReleaseId,
+            revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
+            revertGrants: { held: revertBase.held, historyStart: revertBase.historyStart, historyMark },
+          };
+
+          // Sync the deployment's catalog-derived display fields to the promoted
+          // release (see `syncReleaseDisplayFields`).
+          await this.syncReleaseDisplayFields(deploymentId, { version, icon: artifacts?.manifest.icon });
+
+          if (pending?.incomplete) {
+            await this.completePromoteJob(
+              pending.id,
+              promoteJobPayload(releaseId, revert, fromReleaseId ? { fromReleaseId, previousProfiles } : undefined),
+            );
+          }
+          return pending?.id;
+        } catch (err) {
+          // Nothing will complete it: the job must not run a promote that failed here.
+          if (pending) await this.jobService.cancelJob(pending.id).catch(() => undefined);
+          throw err;
+        }
       });
     });
 
@@ -3481,6 +3522,56 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       return { deploymentId: deployment.id, outcome: 'next-start' };
     const { jobId } = await this.queueAction(deployment, 'restart', 'grants');
     return { deploymentId: deployment.id, ...(jobId ? { jobId } : {}), outcome: 'restart-queued' };
+  }
+
+  /**
+   * Create a promote's deploy job before the promote changes anything (#672),
+   * unless autoStart was disabled. When there is a release to go back to, the
+   * job is created INCOMPLETE: it names what it would restore, with the grant
+   * history as it stands now, and `promoteIncomplete` until
+   * {@link completePromoteJob} replaces the payload with the final one. With
+   * nothing to go back to, the payload is final from the start.
+   */
+  private async createPromoteJob(
+    deploymentId: string,
+    releaseId: string,
+    autoStart: boolean | undefined,
+    revertBase:
+      | { revertToReleaseId: string; revertPreviousReleaseId: string | null; held: GrantState; historyStart: number }
+      | undefined,
+    profileSwitch: ReleaseProfileSwitch | undefined,
+  ): Promise<{ id: string; incomplete: boolean } | undefined> {
+    if (autoStart === false) return undefined;
+    const revert: PromoteRevert | undefined = revertBase && {
+      revertToReleaseId: revertBase.revertToReleaseId,
+      revertPreviousReleaseId: revertBase.revertPreviousReleaseId,
+      revertGrants: {
+        held: revertBase.held,
+        historyStart: revertBase.historyStart,
+        historyMark: revertBase.historyStart,
+      },
+    };
+    const job = await this.jobService.createJob({
+      type: 'start',
+      deploymentId,
+      payload: {
+        ...promoteJobPayload(releaseId, revert, profileSwitch),
+        ...(revert ? { [PROMOTE_INCOMPLETE]: true } : {}),
+      },
+    });
+    this.logger.info('Deployment job created', { deploymentId, releaseId, jobId: job.id });
+    return { id: job.id, incomplete: Boolean(revert) };
+  }
+
+  /** Give a promote's deploy job its final payload, which also clears `promoteIncomplete` (#672). */
+  private async completePromoteJob(jobId: string, payload: Record<string, unknown>): Promise<void> {
+    // The job is dispatched only once the caller's lock is released, so it is
+    // still queued here; anything else means it can no longer be completed.
+    if ((await this.jobService.replacePendingPayload?.(jobId, payload)) === false) {
+      throw new ServiceError(
+        `The deploy job ${jobId} started before its promote was recorded; the promote was not completed.`,
+      );
+    }
   }
 
   /** Create a start job for a (re)deployment unless autoStart was disabled. */
@@ -4106,7 +4197,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
 
     // Activate the target release BEFORE enqueuing the job that materializes it
     // (#524). These two statements used to be the other way round, and the job
-    // resolves the release to materialize from `deployment.currentReleaseId` —
+    // resolved the release to materialize from `deployment.currentReleaseId` —
     // so the job and this pointer write were in a footrace that the job could
     // win. When it did, the rollback re-materialized and re-marked the release
     // it was rolling AWAY from, and reported `completed`. That is not a
@@ -4290,6 +4381,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     );
     // Perform real Compose lifecycle work when a deployment job runs.
     this.jobService.setExecutor((ctx) => this.runLifecycleJob(ctx));
+    this.jobService.setDeadlineListener?.((job) => this.onJobDeadline(job));
     this.brokerState = new BackupBrokerStateStore(storageService);
     this.restoreBroker = new RestoreBrokerStateStore(storageService);
     this.restoreIndex = new RestoreIndexStore(storageService);
@@ -4312,6 +4404,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /** Schedules the once-per-boot health pass (spec 014 FR-033); overridable in tests. */
   public bootHealScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
   private bootHealScheduled = false;
+  /**
+   * The release the lifecycle job in progress acts on (#538): resolved once,
+   * when the job starts, and read by {@link actingReleaseId}. `live` is cleared
+   * when the job settles, so work the job left running in the background
+   * (a reconcile pass it scheduled) goes back to the active pointer.
+   */
+  private readonly jobRelease = new AsyncLocalStorage<{ deploymentId: string; releaseId: string; live: boolean }>();
 
   /** After-up hook tuning (overridable in tests to avoid real waits). */
   tsPollIntervalMs = 2000;
@@ -4994,7 +5093,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     projectName: string,
     opts: { stop: boolean },
   ): Promise<void> {
-    const releaseId = deployment.currentReleaseId;
+    const releaseId = this.actingReleaseId(deployment);
     if (!releaseId) return;
     const src = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
     if (!(await this.storageService.fileExists(src))) return;
@@ -5050,7 +5149,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     injectedEnv: Record<string, string> = {},
     jobLog?: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
   ): Promise<string> {
-    const releaseId = deployment.currentReleaseId;
+    const releaseId = this.actingReleaseId(deployment);
     if (!releaseId) {
       throw new Error('No active release to deploy');
     }
@@ -5240,7 +5339,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const { escalationServices: allowPrivilegeEscalationServices } = assertElevatedGranted(
       content,
       declaredElevated,
-      heldElevated(deployment, deployment.currentReleaseId),
+      heldElevated(deployment, this.actingReleaseId(deployment)),
     );
     // Platform labels (spec 004, FR-030/031): every app container gets the
     // reserved-namespace labels naming its Hola app id, deployment id and
@@ -5561,7 +5660,30 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /** The active release's manifest, or undefined when there isn't one. Throws on corruption. */
   private async readActiveManifest(deployment: EnhancedDeploymentDetail): Promise<FinalizedManifest | undefined> {
-    return this.readReleaseManifest(deployment.id, deployment.currentReleaseId);
+    return this.readReleaseManifest(deployment.id, this.actingReleaseId(deployment));
+  }
+
+  /**
+   * The release work on this deployment acts on (#538). Inside a lifecycle job
+   * for it, the job's own target, fixed when the job started: a job brings up
+   * the release it was created for, whatever the pointer says by the time a
+   * step reads it. Anywhere else, the active release.
+   */
+  private actingReleaseId(deployment: EnhancedDeploymentDetail): string | undefined {
+    const scope = this.jobRelease.getStore();
+    if (scope?.live && scope.deploymentId === deployment.id) return scope.releaseId;
+    return deployment.currentReleaseId;
+  }
+
+  /** Run `fn` acting on `releaseId` of `deploymentId` (see {@link actingReleaseId}); the scope ends when `fn` settles. */
+  private async actingOn<T>(deploymentId: string, releaseId: string | undefined, fn: () => Promise<T>): Promise<T> {
+    if (!releaseId) return fn();
+    const scope = { deploymentId, releaseId, live: true };
+    try {
+      return await this.jobRelease.run(scope, fn);
+    } finally {
+      scope.live = false;
+    }
   }
 
   /**
@@ -5884,9 +6006,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     manifest: FinalizedManifest,
   ): Pick<DeploymentContracts, 'elevated' | 'legacyElevated' | 'declaredNotGranted'> {
     const declared = declaredElevatedGrants(manifest.security, manifest.ingressService ?? deployment.app);
-    const held = heldElevated(deployment, deployment.currentReleaseId);
+    const held = heldElevated(deployment, this.actingReleaseId(deployment));
     const legacy =
-      deployment.legacyElevated && deployment.legacyElevated.releaseId === deployment.currentReleaseId
+      deployment.legacyElevated && deployment.legacyElevated.releaseId === this.actingReleaseId(deployment)
         ? deployment.legacyElevated.grants
         : [];
     const heldContracts = new Set(deployment.grantedContracts ?? []);
@@ -5912,7 +6034,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * on a missing/unparsable compose file; never throws (read path).
    */
   private async databaseServicesFor(deployment: EnhancedDeploymentDetail): Promise<string[]> {
-    const releaseId = deployment.currentReleaseId;
+    const releaseId = this.actingReleaseId(deployment);
     if (!releaseId) return [];
     const path = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
     if (!(await this.storageService.fileExists(path))) return [];
@@ -6104,7 +6226,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    *  active release. Shared by `getConfig`/`updateDeployment` so both operate on
    *  the exact same file `materializeCompose` reads at deploy time. */
   private activeManifestPath(deployment: EnhancedDeploymentDetail): string | undefined {
-    const releaseId = deployment.currentReleaseId;
+    const releaseId = this.actingReleaseId(deployment);
     if (!releaseId) return undefined;
     return `deployments/${deployment.id}/releases/${releaseId}/manifest.json`;
   }
@@ -6122,7 +6244,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   private async resolveRegistryAuth(deployment: EnhancedDeploymentDetail): Promise<PullCredentials[] | undefined> {
-    const releaseId = deployment.currentReleaseId;
+    const releaseId = this.actingReleaseId(deployment);
     if (!releaseId) return undefined;
     const credentialRef = (await this.readActiveManifest(deployment))?.credentialRef;
     if (!credentialRef) return undefined;
@@ -6808,8 +6930,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private async tsDeclaredServices(
     deployment: EnhancedDeploymentDetail,
   ): Promise<Array<{ name: string; hasNetworkMode: boolean }>> {
-    if (!deployment.currentReleaseId) return [];
-    const src = `deployments/${deployment.id}/releases/${deployment.currentReleaseId}/compose-override.yml`;
+    const releaseId = this.actingReleaseId(deployment);
+    if (!releaseId) return [];
+    const src = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
     try {
       if (!(await this.storageService.fileExists(src))) return [];
       const doc = parseYaml(await this.storageService.readFileAsString(src)) as {
@@ -6829,7 +6952,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const ingress = (await this.readActiveIngressService(deployment).catch(() => undefined)) ?? deployment.app;
     const names = services.map((s) => s.name);
     const service = names.includes(ingress) ? ingress : (names[0] ?? ingress);
-    const release = deployment.currentReleaseId ? this.releases.get(deployment.currentReleaseId) : undefined;
+    const releaseId = this.actingReleaseId(deployment);
+    const release = releaseId ? this.releases.get(releaseId) : undefined;
     const port = release?.ports?.[0]?.container ?? null;
     const blockedBy = await this.tsAuthBlockingTailscaleOnly(deployment);
     return {
@@ -7616,10 +7740,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       }
       // What `hola rollback` with no target would pick can differ from the
       // previous pointer (a same-version re-promote): keep both.
-      const defaultTarget = await this.defaultRollbackTargetId(deployment.id, deployment.currentReleaseId);
+      const active = this.actingReleaseId(deployment);
+      const defaultTarget = await this.defaultRollbackTargetId(deployment.id, active);
       const plan = planImageRetention({
         releases: own,
-        activeReleaseId: deployment.currentReleaseId,
+        activeReleaseId: active,
         rollbackReleaseId: deployment.previousReleaseId,
         protectedReleaseIds: defaultTarget ? [defaultTarget] : [],
         otherDeploymentImages: others,
@@ -7682,62 +7807,151 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const priorPrevious =
       typeof payload.revertPreviousReleaseId === 'string' ? payload.revertPreviousReleaseId : undefined;
     const failedVersion = deployment.version;
-    try {
-      await this.promoteRelease(deployment.id, previous);
-      // `promoteRelease` just recorded the failed release as the rollback
-      // pointer. Put back the one from before the promote (#647), and mark the
-      // release that never ran `failed` so the default rollback target never
-      // "rolls back" into the upgrade that just failed.
-      const failedRelease = this.releases.get(failed);
-      if (failedRelease) {
-        failedRelease.status = 'failed';
-        failedRelease.failedAt = new Date().toISOString();
-        this.releases.set(failed, failedRelease);
-        await this.persistRelease(failedRelease);
-      }
-      deployment.previousReleaseId = priorPrevious && this.releases.has(priorPrevious) ? priorPrevious : undefined;
-      deployment.rollbackAvailable = this.countReleases(deployment.id) > 1;
-      // The grants go back with the pointer, BEFORE the restored release is
-      // re-rendered below: its deploy-time gate must judge it by its own grants.
-      const grantOutcome = this.revertPromoteGrants(deployment, payload.revertGrants, failed, failedVersion);
-      // And the profile selection the promote re-resolved (#711).
-      restoreSwitchedProfiles(deployment, payload, previous);
-      this.deployments.set(deployment.id, deployment);
-      await this.persistDeployment(deployment);
-      if (grantOutcome) await logBoth(grantOutcome.level, grantOutcome.message);
-      const facts = await this.readReleaseFacts(deployment.id, previous);
-      await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
-      // The failed job already rendered the NEW release into the runtime
-      // project; a later stop/uninstall works from that file, so render the
-      // restored release back before anything else touches the project.
-      const restored = this.requireDeployment(deployment.id);
-      const provisioned = await this.provisionAuth(restored);
-      await this.materializeCompose(restored, provisioned?.env ?? {}, logBoth);
-      let observed: ObservedProject;
+    // The failed job acts on the release it was created for (#538); everything
+    // below acts on the one restored: its routes, its SSO wiring, its Compose file.
+    await this.actingOn(deployment.id, previous, async () => {
       try {
-        observed = {
-          kind: 'containers',
-          containers: await this.dockerService.composeHealth(this.projectName(deployment.id)),
-        };
+        await this.promoteRelease(deployment.id, previous);
+        // `promoteRelease` just recorded the failed release as the rollback
+        // pointer. Put back the one from before the promote (#647), and mark the
+        // release that never ran `failed` so the default rollback target never
+        // "rolls back" into the upgrade that just failed.
+        const failedRelease = this.releases.get(failed);
+        if (failedRelease) {
+          failedRelease.status = 'failed';
+          failedRelease.failedAt = new Date().toISOString();
+          this.releases.set(failed, failedRelease);
+          await this.persistRelease(failedRelease);
+        }
+        deployment.previousReleaseId = priorPrevious && this.releases.has(priorPrevious) ? priorPrevious : undefined;
+        deployment.rollbackAvailable = this.countReleases(deployment.id) > 1;
+        // The grants go back with the pointer, BEFORE the restored release is
+        // re-rendered below: its deploy-time gate must judge it by its own grants.
+        const grantOutcome = this.revertPromoteGrants(deployment, payload.revertGrants, failed, failedVersion);
+        // And the profile selection the promote re-resolved (#711).
+        restoreSwitchedProfiles(deployment, payload, previous);
+        this.deployments.set(deployment.id, deployment);
+        await this.persistDeployment(deployment);
+        if (grantOutcome) await logBoth(grantOutcome.level, grantOutcome.message);
+        const facts = await this.readReleaseFacts(deployment.id, previous);
+        await this.syncReleaseDisplayFields(deployment.id, { version: facts?.version, icon: facts?.icon });
+        // The failed job already rendered the NEW release into the runtime
+        // project; a later stop/uninstall works from that file, so render the
+        // restored release back before anything else touches the project.
+        const restored = this.requireDeployment(deployment.id);
+        const provisioned = await this.provisionAuth(restored);
+        await this.materializeCompose(restored, provisioned?.env ?? {}, logBoth);
+        let observed: ObservedProject;
+        try {
+          observed = {
+            kind: 'containers',
+            containers: await this.dockerService.composeHealth(this.projectName(deployment.id)),
+          };
+        } catch (err) {
+          observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
+        }
+        const running = observed.kind === 'containers' && observed.containers.some((c) => c.state === 'running');
+        deployment.status = running ? 'running' : 'error';
+        deployment.lifecycleState = running ? 'active' : 'failed';
+        deployment.lastUpdated = new Date().toISOString();
+        this.deployments.set(deployment.id, deployment);
+        await this.persistDeployment(deployment);
+        await logBoth(
+          'warn',
+          `The upgrade did not start any container; release ${previous}${facts?.version ? ` (${facts.version})` : ''} is active again${running ? ' and still running' : ''}.`,
+        );
       } catch (err) {
-        observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
+        await logBoth(
+          'error',
+          `Could not restore the previous release as active: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
-      const running = observed.kind === 'containers' && observed.containers.some((c) => c.state === 'running');
-      deployment.status = running ? 'running' : 'error';
-      deployment.lifecycleState = running ? 'active' : 'failed';
+    });
+  }
+
+  /**
+   * A lifecycle job failed by its deadline (spec 014 FR-040, #573). The queue
+   * has freed its slot, but the executor may still be stuck in what it awaited
+   * (a pull on a full disk), and until it returns nothing clears the
+   * deployment's `installing`/`updating`. Say so: the record turns `error`,
+   * and the deployment log says why and what still holds the deployment. If
+   * the executor does return later, its own outcome is written as usual.
+   */
+  private async onJobDeadline(job: {
+    id: string;
+    deploymentId?: string;
+    payload: Record<string, unknown>;
+  }): Promise<void> {
+    if (!job.deploymentId) return;
+    const deployment = this.deployments.get(job.deploymentId);
+    if (!deployment) return;
+    const action = typeof job.payload.action === 'string' ? job.payload.action : 'lifecycle';
+    if (TRANSIENT_STATUSES.has(deployment.status)) {
+      deployment.status = 'error';
+      deployment.lifecycleState = 'failed';
       deployment.lastUpdated = new Date().toISOString();
       this.deployments.set(deployment.id, deployment);
       await this.persistDeployment(deployment);
-      await logBoth(
-        'warn',
-        `The upgrade did not start any container; release ${previous}${facts?.version ? ` (${facts.version})` : ''} is active again${running ? ' and still running' : ''}.`,
-      );
-    } catch (err) {
-      await logBoth(
-        'error',
-        `Could not restore the previous release as active: ${err instanceof Error ? err.message : String(err)}`,
-      );
     }
+    await this.loggingService.logDeployment(
+      deployment.id,
+      'error',
+      `The '${action}' job (${job.id}) exceeded its deadline and was failed. The step it was waiting on may still be ` +
+        `running; later operations on this app wait until it ends. Check free disk space and Docker, then retry; ` +
+        `restarting the server clears a step that never ends.`,
+    );
+  }
+
+  /**
+   * A promote's deploy job that starts still marked incomplete (#672): the
+   * server stopped while the promote was changing the record, so the job was
+   * never handed its final payload. It does not deploy, and it fails.
+   *
+   * - The pointer never moved: nothing else did either (every other change
+   *   comes after the move), so nothing is undone.
+   * - The pointer names some third release: left to the target guard.
+   * - The pointer names the job's release: the promote is undone like one
+   *   whose deploy job failed before `up` (`revertUnstartedPromote`): the
+   *   pointer, rollback pointer, profiles and grants go back, and the status
+   *   follows what Docker reports. The grant history mark was never recorded;
+   *   the promote held the grant lock until the server stopped, so every
+   *   entry after the job's `historyStart` is the promote's own.
+   */
+  private async settleIncompletePromote(
+    deployment: EnhancedDeploymentDetail,
+    payload: Record<string, unknown>,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    const releaseId = String(payload.releaseId);
+    const previous = typeof payload.revertToReleaseId === 'string' ? payload.revertToReleaseId : undefined;
+    let message: string;
+    if (deployment.currentReleaseId === releaseId && previous) {
+      const grants = payload.revertGrants;
+      const completed: Record<string, unknown> = { ...payload };
+      if (grants && typeof grants === 'object' && !Array.isArray(grants)) {
+        const start = (grants as { historyStart?: unknown }).historyStart;
+        const length = deployment.grantHistory?.length ?? 0;
+        completed.revertGrants = {
+          ...grants,
+          historyMark: typeof start === 'number' && start > length ? start : length,
+        };
+      }
+      await this.revertUnstartedPromote(deployment, completed, logBoth);
+      message =
+        this.deployments.get(deployment.id)?.currentReleaseId === previous
+          ? `The upgrade to release ${releaseId} was interrupted by a server restart before its deploy job was ready; ` +
+            `release ${previous} is active again and nothing was deployed. Run the upgrade again.`
+          : `The upgrade to release ${releaseId} was interrupted by a server restart before its deploy job was ready, ` +
+            `and release ${previous} could not be made active again; see the deployment log.`;
+    } else if (deployment.currentReleaseId === previous) {
+      message =
+        `The upgrade to release ${releaseId} was interrupted by a server restart before it switched releases; ` +
+        `nothing changed. Run the upgrade again.`;
+    } else {
+      return; // The pointer moved somewhere else entirely: the target guard refuses it.
+    }
+    await logBoth('error', message);
+    throw new Error(message);
   }
 
   /**
@@ -9791,7 +10005,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private async confirmInstanceMarkers(deployment: EnhancedDeploymentDetail): Promise<void> {
     const pending = this.pendingIdentityConfirm.get(deployment.id);
     this.pendingIdentityConfirm.delete(deployment.id);
-    if (!pending || pending.releaseId !== (deployment.currentReleaseId ?? null)) return;
+    if (!pending || pending.releaseId !== (this.actingReleaseId(deployment) ?? null)) return;
     try {
       await this.storageService.ensureDir(`${pending.appRoot}/${INSTALL_MARKERS_DIR}`);
       const manifest = await this.readActiveManifest(deployment);
@@ -9975,7 +10189,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       host,
       accepts: manifest?.accepts ?? [],
       participations,
-      releaseId: deployment.currentReleaseId ?? null,
+      releaseId: this.actingReleaseId(deployment) ?? null,
       provides: manifest?.provides ?? [],
       grants: this.identityGrants(deployment, manifest),
     };
@@ -9993,7 +10207,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   ): InstallIdentityGrants {
     const contracts = resolveGrantedContracts(manifest?.provides, deployment.grantedContracts);
     const legacyElevated =
-      deployment.legacyElevated && deployment.legacyElevated.releaseId === deployment.currentReleaseId
+      deployment.legacyElevated && deployment.legacyElevated.releaseId === this.actingReleaseId(deployment)
         ? deployment.legacyElevated.grants
         : [];
     return {
@@ -10956,24 +11170,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (!deployment) return false;
 
     const action = (ctx.payload.action as string | undefined) ?? this.jobTypeToAction(ctx.job.type);
-    const projectName = this.projectName(deploymentId);
     const logBoth = async (level: 'info' | 'warn' | 'error' | 'debug', message: string) => {
       await ctx.log(level, message);
       await this.loggingService.logDeployment(deploymentId, level, message);
     };
 
-    // Immutable target release (F10, #524). A deploy or rollback job records
-    // WHICH release it was created to bring up; everything downstream —
-    // `materializeCompose`, `provisionAuth`, `writeInstanceMarkers` — reads the
-    // deployment's CURRENT release instead. Those agree only as long as nothing
-    // moved the pointer between enqueue and dispatch, which is exactly what the
-    // #524 defect did. Rather than thread a release id through a dozen call
-    // sites (filed separately), assert the agreement here and fail loudly: a
-    // job that would materialize a release other than the one it was created
-    // for has no correct behaviour available to it, and reporting `completed`
-    // after doing the wrong thing is the outcome being removed.
+    // Immutable target release (F10, #524, #538). A deploy or rollback job
+    // records WHICH release it was created to bring up, and everything
+    // downstream — `materializeCompose`, `provisionAuth`, `writeInstanceMarkers`
+    // and the rest — acts on that release (`actingReleaseId`), not on whatever
+    // the pointer names when the step runs. This guard stays as the second
+    // line: a job whose target is no longer the active release (the #524
+    // defect moved the pointer between enqueue and dispatch) has no correct
+    // behaviour available to it — deploying its target would leave the record
+    // naming a release that is not running — so it fails loudly instead.
     const targetReleaseId =
       (ctx.payload.targetReleaseId as string | undefined) ?? (ctx.payload.releaseId as string | undefined);
+    // A promote that did not finish recording itself never deploys (#672).
+    if (action === 'deploy' && ctx.payload[PROMOTE_INCOMPLETE] === true) {
+      await this.settleIncompletePromote(deployment, ctx.payload, logBoth);
+    }
     if (targetReleaseId && deployment.currentReleaseId && deployment.currentReleaseId !== targetReleaseId) {
       const refusal =
         `Refusing ${action}: this job targets release ${targetReleaseId} but ${deployment.currentReleaseId} is now ` +
@@ -10983,6 +11199,23 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       throw new Error(refusal);
     }
 
+    // The release this job acts on, resolved ONCE (#538): every step below reads
+    // it through `actingReleaseId`, never the pointer, which may move later.
+    return this.actingOn(deploymentId, targetReleaseId ?? deployment.currentReleaseId, () =>
+      this.runPinnedLifecycleJob(ctx, deployment, action, logBoth, targetReleaseId),
+    );
+  }
+
+  /** {@link runLifecycleJob} from its target guard on, acting on the job's target release. */
+  private async runPinnedLifecycleJob(
+    ctx: JobContext,
+    deployment: EnhancedDeploymentDetail,
+    action: string,
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    targetReleaseId: string | undefined,
+  ): Promise<boolean> {
+    const deploymentId = deployment.id;
+    const projectName = this.projectName(deploymentId);
     if (await this.deferOnStoppedApp(deployment, action, ctx.payload, logBoth)) {
       await this.clearWaitingOn(deployment);
       return true;
@@ -11155,7 +11388,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // (F10) is what stops a concurrent `start` bringing the containers back
         // up between this line and the restore.
         if (action === 'rollback' && ctx.payload.restoreData === true) {
-          const restoreTarget = targetReleaseId ?? deployment.currentReleaseId ?? '';
+          const restoreTarget = targetReleaseId ?? this.actingReleaseId(deployment) ?? '';
           await logBoth('info', 'Data-aware rollback: stopping containers before restoring app data…');
           await this.detachPlatformAttachments(deploymentId);
           const down = await this.dockerService.composeDown(
@@ -11345,7 +11578,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /** Derive the Traefik routing rule for a deployment's active release. Carries the
    *  forward-auth middleware (if provisioned) so the gate survives restart/reconcile. */
   private routingRuleFor(deployment: EnhancedDeploymentDetail): ReturnType<RoutingService['generateRule']> {
-    const release = deployment.currentReleaseId ? this.releases.get(deployment.currentReleaseId) : undefined;
+    const releaseId = this.actingReleaseId(deployment);
+    const release = releaseId ? this.releases.get(releaseId) : undefined;
     const port = release?.ports?.[0]?.container;
     const rule = this.routingService.generateRule({
       deploymentId: deployment.id,
@@ -12117,7 +12351,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     deployment: EnhancedDeploymentDetail,
     withExposure = true,
   ): Promise<HolaNetworkNames | undefined> {
-    const releaseId = deployment.currentReleaseId;
+    const releaseId = this.actingReleaseId(deployment);
     if (!releaseId) return undefined;
     const path = `deployments/${deployment.id}/releases/${releaseId}/compose-override.yml`;
     try {
