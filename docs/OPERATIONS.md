@@ -783,12 +783,17 @@ routing survive.
 An app the server was installing or upgrading when it stopped is **reconciled
 from Docker** at startup instead of staying `installing`: containers running →
 `running`; present but stopped → `stopped`; none, or Docker unreachable →
-`error` with the reason in the app's log. After a host reboot, one health pass
+`error` with the reason in the app's log. An upgrade the server stopped in the
+middle of is undone rather than finished: its deploy job fails at startup, the
+previous release stays (or becomes again) the active one, and nothing is
+pulled or started. Run the upgrade again. After a host reboot, one health pass
 (`HOLA_BOOT_HEAL_DELAY_MS`, default 3 minutes; `HOLA_BOOT_HEAL=off` disables)
 restarts, once, any app that came back unhealthy or crashed.
 
 Related knobs (spec 014): `HOLA_JOB_DEADLINE_MS` (default 2 h; a job past it is
-failed and its slot freed), `HOLA_MIN_FREE_DISK_MB` (default 2048; pulls and
+failed and its slot freed, and an app it was installing is marked `error`; the
+app's own later operations wait until the stuck step ends or the server is
+restarted), `HOLA_MIN_FREE_DISK_MB` (default 2048; pulls and
 pre-upgrade snapshots are refused below it), `HOLA_IMAGE_KEEP_RELEASES`
 (unset = off; keeps the images of the newest N releases, never the active or
 rollback release's, nor any image another app uses).

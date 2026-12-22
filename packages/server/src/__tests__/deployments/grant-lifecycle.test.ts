@@ -899,6 +899,13 @@ describe('grant lifecycle (spec 012)', () => {
         payload.revertGrants = { held: { grantedContracts: 'backup@1' }, historyStart: 0, historyMark: 1 };
       return createJob(params);
     }) as typeof sys.jobs.createJob;
+    // The promote's final payload is written after the job is created (#672); it is malformed the same way.
+    const replace = sys.jobs.replacePendingPayload.bind(sys.jobs);
+    sys.jobs.replacePendingPayload = async (jobId: string, payload: Record<string, unknown>) => {
+      if (payload.revertGrants)
+        payload.revertGrants = { held: { grantedContracts: 'backup@1' }, historyStart: 0, historyMark: 1 };
+      return replace(jobId, payload);
+    };
     failPulls(sys);
     const res = await promote(sys, id, 'backrest', '2.0.0', { grants: ['backup@1'] });
     expect((await waitForJob(sys.jobs, res.jobId!)).status).toBe('failed');

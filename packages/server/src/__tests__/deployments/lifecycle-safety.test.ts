@@ -80,7 +80,9 @@ class GatedDockerService extends MockDockerService {
 
   hold(op: 'down' | 'up', project: string): () => void {
     let release!: () => void;
-    const promise = new Promise<void>((resolve) => { release = resolve; });
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     this.gate = { promise, release };
     this.gateOn = { op, project };
     return release;
@@ -174,7 +176,15 @@ describe('Lifecycle safety (F09 + F10)', () => {
     const routing = new RealRoutingService(storage, { baseDomain: 'local.hola' });
     const drafts = new RealDraftService(storage, makeCatalog(), makeValidation());
     const docker = new GatedDockerService();
-    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, new MockProvisionerService());
+    const deployments = new RealDeploymentService(
+      storage,
+      jobs,
+      docker,
+      drafts,
+      routing,
+      logging,
+      new MockProvisionerService(),
+    );
     return { storage, jobs, drafts, deployments, docker };
   }
 
@@ -466,6 +476,48 @@ describe('Lifecycle safety (F09 + F10)', () => {
 
     const record = JSON.parse(await readFile(join(appsRoot, dep.deploymentId, '.hola', 'instance.json'), 'utf8'));
     expect(record.appVersion).toBe('1.0.0');
+    expect(await readFile(appDataFile(dep.deploymentId), 'utf8')).toBe('v1');
+  });
+
+  /**
+   * #538: the job's target is a parameter, not a lookup. Everything a rollback
+   * job materializes — the runtime compose, the instance record, the restored
+   * data — follows the release the job was created for, even if the pointer
+   * moves after the job started (here by calling `promoteRelease` around the
+   * lock, which is the only way left to do it).
+   */
+  test('a job acts on the release it was created for even if the pointer moves under it (#538)', async () => {
+    const { deployments, drafts, jobs, docker } = makeSystem();
+    const dep = await install(deployments, drafts, jobs, APP_ID, '1.0.0');
+    await writeAppData(dep.deploymentId, 'v1');
+    const v1 = dep.releaseId;
+    const promoted = await deployments.promote(dep.deploymentId, {
+      draftId: await finalizedDraft(drafts, '2.0.0'),
+      snapshot: true,
+      options: { autoStart: true },
+    });
+    await waitForJob(jobs, promoted.jobId!);
+    const project = docker.composeCalls.at(-1)!.projectName;
+    docker.events.length = 0;
+
+    // Park the data-aware rollback in its `composeDown`, after its target guard
+    // and before it materializes anything.
+    const release = docker.hold('down', project);
+    const rb = await deployments.rollback(dep.deploymentId, { targetReleaseId: v1, restoreData: true });
+    for (let i = 0; i < 200 && !docker.events.includes(`down:start:${project}`); i++) await settle(10);
+    expect(docker.events).toContain(`down:start:${project}`);
+    const svc = deployments as unknown as { promoteRelease: (d: string, r: string) => Promise<void> };
+    await svc.promoteRelease(dep.deploymentId, promoted.releaseId);
+    release();
+    expect((await waitForJob(jobs, rb.jobId)).status).toBe('completed');
+
+    const record = JSON.parse(await readFile(join(appsRoot, dep.deploymentId, '.hola', 'instance.json'), 'utf8'));
+    expect(record.appVersion).toBe('1.0.0');
+    const runtime = await readFile(
+      join(dataRoot, 'deployments', dep.deploymentId, 'runtime', 'docker-compose.yml'),
+      'utf8',
+    );
+    expect(runtime).toContain(`sh.hola.release: ${v1}`);
     expect(await readFile(appDataFile(dep.deploymentId), 'utf8')).toBe('v1');
   });
 

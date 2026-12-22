@@ -530,7 +530,13 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   guessed — so is one whose promote/rollback job the restart interrupted, and
   the containers' `sh.hola.release` label decides which release the pointer
   names (#655). Pointer moves (promote/rollback) run inside the same `runExclusive`
-  hold as capture and job creation (#538). The backup broker never nests
+  hold as capture and job creation (#538). A promote creates its deploy job BEFORE
+  the pointer moves, marked `promoteIncomplete` until `completePromoteJob` gives it
+  its final payload; a job that starts still marked was left by a crash and undoes
+  the promote (`settleIncompletePromote`, #672). A lifecycle job reads its release
+  through `actingReleaseId` (an `AsyncLocalStorage` scope set once at dispatch),
+  never `deployment.currentReleaseId`; code inside a job that re-renders ANOTHER
+  release wraps it in `actingOn` (#538). The backup broker never nests
   deployment locks: prepare try-acquires each participant (busy = skipped and
   reported), finalize/expiry wait at most `HOLA_BACKUP_HOOK_LOCK_WAIT_MS`, one
   in-process owner closes an open prepare, and `openSince` is cleared only

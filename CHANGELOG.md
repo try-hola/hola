@@ -7,7 +7,22 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **An upgrade interrupted by a server restart is undone instead of left half-applied** (#672).
+  The upgrade's deploy job is now created before the active release changes, and completed
+  once the upgrade is recorded. If the server stops in between, the job fails at startup
+  without deploying: the previous release is active again, with its profile selection and
+  grants, and the dashboard shows the version that is running. Before, the app could report the
+  new version while the old one served, and no job or log said why.
+- **A lifecycle job acts on the release it was created for** (#538). A deploy, rollback or
+  restart resolves its target release once, when it starts, and every step (the Compose file,
+  SSO provisioning, the instance record, registry credentials, image retention) reads that
+  release instead of the active-release pointer at the time of the step.
+- **An install whose job passes its deadline is marked `error`** (#573). When a step never
+  returns (observed: an image pull on a full disk), `HOLA_JOB_DEADLINE_MS` already failed the
+  job and freed its slot; the app now also stops showing `installing`, and its log says the step
+  may still be running and how to clear it.
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 
