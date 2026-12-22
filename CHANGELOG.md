@@ -82,8 +82,6 @@ the [releases page](https://github.com/try-hola/hola/releases).
 - `hola grants add|revoke` and `hola mcp target enable` no longer print `undefined` when the
   server reports a grant-change outcome this CLI does not know; they fall back to the
   deployment's status, as the dashboard does.
-### Fixed
-
 - **An upgrade interrupted by a server restart is undone instead of left half-applied** (#672).
   The upgrade's deploy job is now created before the active release changes, and completed
   once the upgrade is recorded. If the server stops in between, the job fails at startup
