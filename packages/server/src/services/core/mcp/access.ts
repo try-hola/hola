@@ -13,7 +13,14 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 
-import type { McpProfile, McpProfileGrant, McpSubjectBinding, McpTokenCreated, McpTokenMetadata, McpToolScope } from '@hola/shared';
+import type {
+  McpProfile,
+  McpProfileGrant,
+  McpSubjectBinding,
+  McpTokenCreated,
+  McpTokenMetadata,
+  McpToolScope,
+} from '@hola/shared';
 
 import { NotFoundError } from '../../../middleware/error-mapping';
 import { createLogger } from '../../../lib/logger';
@@ -23,7 +30,6 @@ import type { ServiceHealth } from '../types';
 import {
   McpAccessError,
   McpAccessStore,
-
   isUsableProfileId,
   newEpoch,
   type McpAccessFileV1,
@@ -32,6 +38,7 @@ import {
   type McpTokenRecord,
 } from './access-store';
 import { parseAdapterConfig, parseAdapterUsage, serializeAdapterConfig } from './adapter-codec';
+import { McpOAuthCleanupQueue } from './oauth-cleanup';
 import { readPlatformAddress } from './platform-address';
 import {
   MCP_ADAPTER_GROUP_GID,
@@ -52,7 +59,10 @@ import {
 } from './types';
 
 /** Fixed loopback callbacks of the documented clients (strict matching, no regex; research Decision 9). */
-export const MCP_OAUTH_REDIRECT_URIS: readonly string[] = ['http://127.0.0.1:33418/callback', 'http://localhost:33418/callback'];
+export const MCP_OAUTH_REDIRECT_URIS: readonly string[] = [
+  'http://127.0.0.1:33418/callback',
+  'http://localhost:33418/callback',
+];
 
 export const MCP_TOKEN_DEFAULT_DAYS = 90;
 export const MCP_TOKEN_MAX_DAYS = 365;
@@ -128,12 +138,13 @@ export class RealMcpAccessService implements McpAccessControl {
   private timer?: ReturnType<typeof setInterval>;
   /** A projection that failed after `access.json` was written; the timer retries it. */
   private projectionPending = false;
-  /** Users whose Authentik cleanup failed; drained by `ensureOAuth` and the timer. */
-  private cleanups = new Map<string, { removeGroup: boolean }>();
+  /** Persisted Authentik cleanups (hola#747); drained by `ensureOAuth` and the timer. */
+  private readonly cleanups: McpOAuthCleanupQueue;
   private oauth?: { issuer: string; clientId: string };
 
   constructor(private readonly deps: McpAccessDeps) {
     this.store = new McpAccessStore(deps.files, deps.paths.access);
+    this.cleanups = new McpOAuthCleanupQueue(deps.files, deps.paths.oauthCleanup);
   }
 
   private now(): Date {
@@ -168,7 +179,13 @@ export class RealMcpAccessService implements McpAccessControl {
 
   async healthCheck(): Promise<ServiceHealth> {
     const ready = this.state_.state === 'ready';
-    return { healthy: ready, lastCheck: new Date(), ...(ready ? {} : { error: `mcp access ${this.state_.state}${this.state_.reason ? `: ${this.state_.reason}` : ''}` }) };
+    return {
+      healthy: ready,
+      lastCheck: new Date(),
+      ...(ready
+        ? {}
+        : { error: `mcp access ${this.state_.state}${this.state_.reason ? `: ${this.state_.reason}` : ''}` }),
+    };
   }
 
   attachProvisioner(provisioner: McpOAuthProvisioner): void {
@@ -179,7 +196,9 @@ export class RealMcpAccessService implements McpAccessControl {
 
   private async currentGrantState(file: McpAccessFileV1): Promise<Map<string, 'current' | 'stale'>> {
     const wanted = new Map<string, Set<string>>();
-    for (const p of file.profiles) for (const g of p.grants) wanted.set(g.deploymentId, (wanted.get(g.deploymentId) ?? new Set()).add(`${g.endpointId}/${g.targetId}`));
+    for (const p of file.profiles)
+      for (const g of p.grants)
+        wanted.set(g.deploymentId, (wanted.get(g.deploymentId) ?? new Set()).add(`${g.endpointId}/${g.targetId}`));
     const out = new Map<string, 'current' | 'stale'>();
     const deployments = this.deps.deployments();
     for (const [deploymentId, pairs] of wanted) {
@@ -200,7 +219,13 @@ export class RealMcpAccessService implements McpAccessControl {
   /** Write the adapter's projection from the canonical file. */
   private async project(file: McpAccessFileV1): Promise<void> {
     await this.deps.adapterStore.setAccess({
-      tokens: file.tokens.map((t) => ({ id: t.id, verifier: t.verifier, profile: t.profile, expiresAt: t.expiresAt, revoked: t.revokedAt !== undefined })),
+      tokens: file.tokens.map((t) => ({
+        id: t.id,
+        verifier: t.verifier,
+        profile: t.profile,
+        expiresAt: t.expiresAt,
+        revoked: t.revokedAt !== undefined,
+      })),
       subjects: file.bindings.map((b) => ({ subject: b.subject, profile: b.profile })),
       profiles: file.profiles.map((p) => p.id),
       source: { epoch: file.epoch, revision: file.revision },
@@ -216,7 +241,11 @@ export class RealMcpAccessService implements McpAccessControl {
     } catch (error) {
       this.projectionPending = true;
       this.log.error('mcp access projection failed', error as Error);
-      throw new McpAccessError('MCP_PROJECTION_FAILED', 'The access change was saved but could not be applied yet; it is retried automatically.', 503);
+      throw new McpAccessError(
+        'MCP_PROJECTION_FAILED',
+        'The access change was saved but could not be applied yet; it is retried automatically.',
+        503,
+      );
     }
     this.deps.apply()?.requestApply('access');
   }
@@ -231,6 +260,8 @@ export class RealMcpAccessService implements McpAccessControl {
 
   async start(loaded: McpAdapterStoreV1 | undefined): Promise<void> {
     await this.exclusive(async () => {
+      // Cleanups queued before a restart are retried like any other (hola#747).
+      await this.cleanups.load();
       const { created } = await this.store.open();
       const s = this.store.state();
       if (s.kind !== 'ready') {
@@ -245,7 +276,9 @@ export class RealMcpAccessService implements McpAccessControl {
       await this.publishSafely();
       await this.adoptExistingOAuth();
       // A config that cannot be written leaves the adapter answering 503 (it fails closed on its own).
-      await this.writeAdapterConfig().catch((error) => this.log.error('mcp adapter config write failed', error as Error));
+      await this.writeAdapterConfig().catch((error) =>
+        this.log.error('mcp adapter config write failed', error as Error),
+      );
       this.state_ = { state: 'ready' };
       this.startTimer();
     });
@@ -270,7 +303,9 @@ export class RealMcpAccessService implements McpAccessControl {
     const interval = this.deps.timerMs ?? USAGE_FOLD_MS;
     if (interval <= 0 || this.timer) return;
     this.timer = setInterval(() => {
-      void this.maintain().catch((error) => this.log.warn('mcp access maintenance failed', { error: (error as Error).message }));
+      void this.maintain().catch((error) =>
+        this.log.warn('mcp access maintenance failed', { error: (error as Error).message }),
+      );
     }, interval);
     this.timer.unref?.();
   }
@@ -304,6 +339,8 @@ export class RealMcpAccessService implements McpAccessControl {
   private async quarantine(): Promise<void> {
     const at = iso(this.now());
     const dropped = this.store.current().bindings.map((b) => b.userUuid);
+    // Intent first: a restart right after the quarantine still cleans these users up.
+    await this.cleanups.add(dropped, true, at);
     await this.store.mutate((d) => {
       for (const t of d.tokens) {
         if (t.revokedAt === undefined) {
@@ -314,7 +351,6 @@ export class RealMcpAccessService implements McpAccessControl {
       d.bindings = [];
       d.epoch = newEpoch();
     });
-    for (const userUuid of dropped) this.cleanups.set(userUuid, { removeGroup: true });
     this.audit({ action: 'restore.quarantine', target: 'all' });
     await this.deps.onQuarantine?.();
   }
@@ -333,7 +369,9 @@ export class RealMcpAccessService implements McpAccessControl {
     }
     if (this.store.state().kind !== 'ready') return;
     const file = this.store.current();
-    const changes = file.tokens.filter((t) => used[t.id] !== undefined && (t.lastUsedAt === undefined || used[t.id]! > t.lastUsedAt));
+    const changes = file.tokens.filter(
+      (t) => used[t.id] !== undefined && (t.lastUsedAt === undefined || used[t.id]! > t.lastUsedAt),
+    );
     if (changes.length === 0) return;
     try {
       await this.store.mutate((d) => {
@@ -349,13 +387,20 @@ export class RealMcpAccessService implements McpAccessControl {
 
   // -- profiles ------------------------------------------------------------------------------
 
-  private async toProfile(file: McpAccessFileV1, record: McpProfileRecord, states?: Map<string, 'current' | 'stale'>): Promise<McpProfile> {
+  private async toProfile(
+    file: McpAccessFileV1,
+    record: McpProfileRecord,
+    states?: Map<string, 'current' | 'stale'>,
+  ): Promise<McpProfile> {
     const grantStates = states ?? (await this.currentGrantState(file));
     const now = this.now();
     return {
       id: record.id,
       name: record.name,
-      grants: record.grants.map((g) => ({ ...g, state: grantStates.get(`${g.deploymentId}/${g.endpointId}/${g.targetId}`) ?? 'stale' })),
+      grants: record.grants.map((g) => ({
+        ...g,
+        state: grantStates.get(`${g.deploymentId}/${g.endpointId}/${g.targetId}`) ?? 'stale',
+      })),
       tokenCount: file.tokens.filter((t) => t.profile === record.id && stateOf(t, now) === 'active').length,
       bindingCount: file.bindings.filter((b) => b.profile === record.id).length,
     };
@@ -374,7 +419,11 @@ export class RealMcpAccessService implements McpAccessControl {
       id: p.id,
       grants: p.grants
         .filter((g) => states.get(`${g.deploymentId}/${g.endpointId}/${g.targetId}`) === 'current')
-        .map((g) => ({ targetId: g.targetId, tools: g.tools.kind === 'all' ? { kind: 'all' as const } : { kind: 'tools' as const, names: [...g.tools.names] } })),
+        .map((g) => ({
+          targetId: g.targetId,
+          tools:
+            g.tools.kind === 'all' ? { kind: 'all' as const } : { kind: 'tools' as const, names: [...g.tools.names] },
+        })),
     }));
   }
 
@@ -383,12 +432,26 @@ export class RealMcpAccessService implements McpAccessControl {
       const name = validName(input.name, 'name');
       if (typeof input.id !== 'string' || !isUsableProfileId(input.id)) {
         const reserved = input.id === 'none' || String(input.id).startsWith('hola-');
-        throw new McpAccessError(reserved ? 'MCP_PROFILE_RESERVED' : 'VALIDATION_ERROR', reserved ? 'That profile id is reserved.' : 'The profile id must start with a letter and use lowercase letters, digits and hyphens (at most 32 characters).', 400);
+        throw new McpAccessError(
+          reserved ? 'MCP_PROFILE_RESERVED' : 'VALIDATION_ERROR',
+          reserved
+            ? 'That profile id is reserved.'
+            : 'The profile id must start with a letter and use lowercase letters, digits and hyphens (at most 32 characters).',
+          400,
+        );
       }
       const at = iso(this.now());
       await this.mutateAndPublish((d) => {
-        if (d.profiles.some((p) => p.id === input.id)) throw new McpAccessError('MCP_PROFILE_EXISTS', `Profile ${input.id} already exists.`, 409);
-        d.profiles.push({ id: input.id, name, grants: [], createdAt: at, ...(by ? { createdBy: by } : {}), updatedAt: at });
+        if (d.profiles.some((p) => p.id === input.id))
+          throw new McpAccessError('MCP_PROFILE_EXISTS', `Profile ${input.id} already exists.`, 409);
+        d.profiles.push({
+          id: input.id,
+          name,
+          grants: [],
+          createdAt: at,
+          ...(by ? { createdBy: by } : {}),
+          updatedAt: at,
+        });
       });
       this.audit({ action: 'profile.create', by, target: input.id });
       return this.toProfile(this.store.current(), this.requireProfile(this.store.current(), input.id));
@@ -425,7 +488,12 @@ export class RealMcpAccessService implements McpAccessControl {
         const key = `${g.deploymentId}/${g.endpointId}`;
         if (seen.has(key)) throw new McpAccessError('VALIDATION_ERROR', `Duplicate grant for ${key}.`, 400);
         seen.add(key);
-        next.push({ deploymentId: g.deploymentId, endpointId: g.endpointId, targetId: g.targetId, tools: await this.validScope(g) });
+        next.push({
+          deploymentId: g.deploymentId,
+          endpointId: g.endpointId,
+          targetId: g.targetId,
+          tools: await this.validScope(g),
+        });
       }
       await this.mutateAndPublish((d) => {
         const p = this.requireProfile(d, id);
@@ -449,19 +517,37 @@ export class RealMcpAccessService implements McpAccessControl {
         if (!(error instanceof NotFoundError) && (error as { status?: number }).status !== 404) throw error;
       }
     }
-    if (!consented) throw new McpAccessError('MCP_GRANT_TARGET_UNKNOWN', 'The grant names an endpoint that is not currently consented, or whose target id changed.', 400, undefined, {
-      action: 'Consent to the endpoint first (`hola mcp target enable <deploymentId> <endpointId>`), then grant it',
-    });
+    if (!consented)
+      throw new McpAccessError(
+        'MCP_GRANT_TARGET_UNKNOWN',
+        'The grant names an endpoint that is not currently consented, or whose target id changed.',
+        400,
+        undefined,
+        {
+          action: 'Consent to the endpoint first (`hola mcp target enable <deploymentId> <endpointId>`), then grant it',
+        },
+      );
     if (g.tools?.kind === 'all') {
       if (typeof g.tools.acknowledgedAt !== 'string' || Number.isNaN(Date.parse(g.tools.acknowledgedAt))) {
-        throw new McpAccessError('MCP_ALL_TOOLS_UNACKNOWLEDGED', 'Granting all tools requires an acknowledgement.', 400);
+        throw new McpAccessError(
+          'MCP_ALL_TOOLS_UNACKNOWLEDGED',
+          'Granting all tools requires an acknowledgement.',
+          400,
+        );
       }
-      return { kind: 'all', acknowledgedAt: g.tools.acknowledgedAt, ...(g.tools.acknowledgedBy ? { acknowledgedBy: g.tools.acknowledgedBy } : {}) };
+      return {
+        kind: 'all',
+        acknowledgedAt: g.tools.acknowledgedAt,
+        ...(g.tools.acknowledgedBy ? { acknowledgedBy: g.tools.acknowledgedBy } : {}),
+      };
     }
     if (g.tools?.kind === 'tools') {
       const names = g.tools.names ?? [];
-      for (const n of names) if (typeof n !== 'string' || !MCP_TOOL_NAME.test(n)) throw new McpAccessError('VALIDATION_ERROR', 'A tool name in grants[].tools.names is not valid.', 400);
-      if (new Set(names).size !== names.length) throw new McpAccessError('VALIDATION_ERROR', 'Tool names must be unique.', 400);
+      for (const n of names)
+        if (typeof n !== 'string' || !MCP_TOOL_NAME.test(n))
+          throw new McpAccessError('VALIDATION_ERROR', 'A tool name in grants[].tools.names is not valid.', 400);
+      if (new Set(names).size !== names.length)
+        throw new McpAccessError('VALIDATION_ERROR', 'Tool names must be unique.', 400);
       return { kind: 'tools', names: [...names] };
     }
     throw new McpAccessError('VALIDATION_ERROR', 'A grant needs a tool scope of kind "all" or "tools".', 400);
@@ -469,8 +555,14 @@ export class RealMcpAccessService implements McpAccessControl {
 
   deleteProfile(id: string, by?: string): Promise<void> {
     return this.exclusive(async () => {
-      this.requireProfile(this.store.current(), id);
+      const current = this.store.current();
+      this.requireProfile(current, id);
       const at = iso(this.now());
+      await this.cleanups.add(
+        current.bindings.filter((b) => b.profile === id).map((b) => b.userUuid),
+        true,
+        at,
+      );
       const dropped = await this.mutateAndPublish((d) => {
         for (const t of d.tokens) {
           if (t.profile === id && t.revokedAt === undefined) {
@@ -492,7 +584,11 @@ export class RealMcpAccessService implements McpAccessControl {
 
   private requireOAuth(): McpOAuthProvisioner {
     if (this.authMode !== 'authentik' || !this.provisioner) {
-      throw new McpAccessError('MCP_OAUTH_UNAVAILABLE', 'OAuth is not available on this installation (it needs HOLA_AUTH_MODE=authentik).', 409);
+      throw new McpAccessError(
+        'MCP_OAUTH_UNAVAILABLE',
+        'OAuth is not available on this installation (it needs HOLA_AUTH_MODE=authentik).',
+        409,
+      );
     }
     return this.provisioner;
   }
@@ -500,7 +596,8 @@ export class RealMcpAccessService implements McpAccessControl {
   bind(userUuid: string, profile: string, by?: string): Promise<McpSubjectBinding> {
     return this.exclusive(async () => {
       const provisioner = this.requireOAuth();
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userUuid)) throw new McpAccessError('VALIDATION_ERROR', 'userUuid must be a UUID.', 400);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userUuid))
+        throw new McpAccessError('VALIDATION_ERROR', 'userUuid must be a UUID.', 400);
       const uuid = userUuid.toLowerCase();
       this.requireProfile(this.store.current(), profile);
       // Group membership first: a failure leaves no binding that would deny a user nobody can sign in as.
@@ -509,9 +606,18 @@ export class RealMcpAccessService implements McpAccessControl {
       await this.mutateAndPublish((d) => {
         this.requireProfile(d, profile);
         d.bindings = d.bindings.filter((b) => b.userUuid.toLowerCase() !== uuid);
-        d.bindings.push({ subject: sha(uuid), userUuid: uuid, ...(username ? { username } : {}), profile, boundAt: at, ...(by ? { boundBy: by } : {}) });
+        d.bindings.push({
+          subject: sha(uuid),
+          userUuid: uuid,
+          ...(username ? { username } : {}),
+          profile,
+          boundAt: at,
+          ...(by ? { boundBy: by } : {}),
+        });
       });
       this.audit({ action: 'binding.create', by, target: uuid });
+      // A cleanup still queued from an earlier unbind must not take the new binding's group away.
+      await this.cleanups.remove([uuid]);
       return { userUuid: uuid, ...(username ? { username } : {}), profile, boundAt: at };
     });
   }
@@ -519,7 +625,9 @@ export class RealMcpAccessService implements McpAccessControl {
   unbind(userUuid: string, by?: string): Promise<void> {
     return this.exclusive(async () => {
       const uuid = userUuid.toLowerCase();
-      if (!this.store.current().bindings.some((b) => b.userUuid.toLowerCase() === uuid)) throw new McpAccessError('MCP_BINDING_NOT_FOUND', 'That user has no MCP binding.', 404);
+      if (!this.store.current().bindings.some((b) => b.userUuid.toLowerCase() === uuid))
+        throw new McpAccessError('MCP_BINDING_NOT_FOUND', 'That user has no MCP binding.', 404);
+      await this.cleanups.add([uuid], true, iso(this.now()));
       await this.mutateAndPublish((d) => {
         d.bindings = d.bindings.filter((b) => b.userUuid.toLowerCase() !== uuid);
       });
@@ -530,25 +638,39 @@ export class RealMcpAccessService implements McpAccessControl {
   }
 
   async listBindings(): Promise<McpSubjectBinding[]> {
-    return this.store.current().bindings.map((b) => ({ userUuid: b.userUuid, ...(b.username ? { username: b.username } : {}), profile: b.profile, boundAt: b.boundAt }));
+    return this.store.current().bindings.map((b) => ({
+      userUuid: b.userUuid,
+      ...(b.username ? { username: b.username } : {}),
+      profile: b.profile,
+      boundAt: b.boundAt,
+    }));
   }
 
-  /** Group removal and access-token deletion (FR-057); a failure is queued, never fatal. */
+  /**
+   * Group removal and access-token deletion (FR-057) for a user already in the persisted queue;
+   * success dequeues, a failure leaves it queued, never fatal. Without OAuth it stays queued.
+   */
   private async cleanupUser(userUuid: string, removeGroup: boolean): Promise<void> {
     const provisioner = this.provisioner;
     if (!provisioner || this.authMode !== 'authentik') return;
     try {
       if (removeGroup) await provisioner.setMcpAccess(userUuid, false);
       await provisioner.deleteMcpAccessTokens(userUuid);
-      this.cleanups.delete(userUuid);
+      await this.cleanups.remove([userUuid]);
     } catch (error) {
-      this.cleanups.set(userUuid, { removeGroup });
       this.log.warn('mcp oauth cleanup deferred', { error: (error as Error).message });
     }
   }
 
+  /** Retry every queued cleanup; one whose user is bound again is dropped without touching Authentik. */
   private async drainCleanups(): Promise<void> {
-    for (const [uuid, c] of [...this.cleanups]) await this.cleanupUser(uuid, c.removeGroup);
+    const pending = this.cleanups.list();
+    // Without a readable access store nobody can tell which users are bound: leave the queue alone.
+    if (pending.length === 0 || this.store.state().kind !== 'ready') return;
+    const bound = new Set(this.store.current().bindings.map((b) => b.userUuid.toLowerCase()));
+    const obsolete = pending.filter((c) => bound.has(c.userUuid)).map((c) => c.userUuid);
+    await this.cleanups.remove(obsolete);
+    for (const c of pending) if (!bound.has(c.userUuid)) await this.cleanupUser(c.userUuid, c.removeGroup);
   }
 
   // -- tokens --------------------------------------------------------------------------------
@@ -581,13 +703,31 @@ export class RealMcpAccessService implements McpAccessControl {
     return this.exclusive(async () => {
       const name = validName(input.name, 'name');
       const days = input.expiresInDays ?? MCP_TOKEN_DEFAULT_DAYS;
-      if (!Number.isInteger(days) || days < 1 || days > MCP_TOKEN_MAX_DAYS) throw new McpAccessError('VALIDATION_ERROR', `expiresInDays must be a whole number from 1 to ${MCP_TOKEN_MAX_DAYS}.`, 400);
+      if (!Number.isInteger(days) || days < 1 || days > MCP_TOKEN_MAX_DAYS)
+        throw new McpAccessError(
+          'VALIDATION_ERROR',
+          `expiresInDays must be a whole number from 1 to ${MCP_TOKEN_MAX_DAYS}.`,
+          400,
+        );
       this.requireProfile(this.store.current(), input.profile);
       const m = this.mint();
       const now = this.now();
-      const record: McpTokenRecord = { id: m.id, verifier: m.verifier, profile: input.profile, name, createdAt: iso(now), ...(by ? { createdBy: by } : {}), expiresAt: iso(new Date(now.getTime() + days * DAY_MS)) };
+      const record: McpTokenRecord = {
+        id: m.id,
+        verifier: m.verifier,
+        profile: input.profile,
+        name,
+        createdAt: iso(now),
+        ...(by ? { createdBy: by } : {}),
+        expiresAt: iso(new Date(now.getTime() + days * DAY_MS)),
+      };
       await this.mutateAndPublish((d) => {
-        if (this.liveCount(d) >= MCP_LIVE_TOKEN_LIMIT) throw new McpAccessError('MCP_TOKEN_LIMIT', `At most ${MCP_LIVE_TOKEN_LIMIT} active tokens are allowed; revoke some first.`, 409);
+        if (this.liveCount(d) >= MCP_LIVE_TOKEN_LIMIT)
+          throw new McpAccessError(
+            'MCP_TOKEN_LIMIT',
+            `At most ${MCP_LIVE_TOKEN_LIMIT} active tokens are allowed; revoke some first.`,
+            409,
+          );
         this.requireProfile(d, input.profile);
         d.tokens.push(record);
       });
@@ -599,13 +739,25 @@ export class RealMcpAccessService implements McpAccessControl {
   rotateToken(id: string, by?: string): Promise<McpTokenCreated> {
     return this.exclusive(async () => {
       const old = this.requireToken(this.store.current(), id);
-      if (old.revokedAt !== undefined) throw new McpAccessError('MCP_TOKEN_REVOKED', 'That token is already revoked.', 409);
+      if (old.revokedAt !== undefined)
+        throw new McpAccessError('MCP_TOKEN_REVOKED', 'That token is already revoked.', 409);
       this.requireProfile(this.store.current(), old.profile);
       const m = this.mint();
       const now = this.now();
       // The new token keeps the old one's lifetime in whole days (at least one).
-      const lifetime = Math.min(MCP_TOKEN_MAX_DAYS, Math.max(1, Math.round((Date.parse(old.expiresAt) - Date.parse(old.createdAt)) / DAY_MS)));
-      const record: McpTokenRecord = { id: m.id, verifier: m.verifier, profile: old.profile, name: old.name, createdAt: iso(now), ...(by ? { createdBy: by } : {}), expiresAt: iso(new Date(now.getTime() + lifetime * DAY_MS)) };
+      const lifetime = Math.min(
+        MCP_TOKEN_MAX_DAYS,
+        Math.max(1, Math.round((Date.parse(old.expiresAt) - Date.parse(old.createdAt)) / DAY_MS)),
+      );
+      const record: McpTokenRecord = {
+        id: m.id,
+        verifier: m.verifier,
+        profile: old.profile,
+        name: old.name,
+        createdAt: iso(now),
+        ...(by ? { createdBy: by } : {}),
+        expiresAt: iso(new Date(now.getTime() + lifetime * DAY_MS)),
+      };
       await this.mutateAndPublish((d) => {
         const o = this.requireToken(d, id);
         o.revokedAt = iso(now);
@@ -670,12 +822,17 @@ export class RealMcpAccessService implements McpAccessControl {
     return this.oauth ? { issuer: this.oauth.issuer, clientId: this.oauth.clientId } : undefined;
   }
 
-  protectedResourceMetadata(): { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined {
+  protectedResourceMetadata():
+    { resource: string; authorizationServers: string[]; scopesSupported: ['hola:mcp'] } | undefined {
     const domain = this.domain;
     if (this.authMode !== 'authentik' || !domain || !this.oauth) return undefined;
     // The gateway renderer refuses non-https URLs; without https there is nothing to advertise.
     if (!/^https:\/\//.test(this.oauth.issuer)) return undefined;
-    return { resource: `https://${domain}/mcp`, authorizationServers: [this.oauth.issuer], scopesSupported: ['hola:mcp'] };
+    return {
+      resource: `https://${domain}/mcp`,
+      authorizationServers: [this.oauth.issuer],
+      scopesSupported: ['hola:mcp'],
+    };
   }
 
   private async provisionOAuth(): Promise<void> {
@@ -683,14 +840,29 @@ export class RealMcpAccessService implements McpAccessControl {
     const provisioner = this.provisioner;
     const domain = this.domain;
     if (!provisioner || !domain) return;
-    const result = await provisioner.ensureMcpResource({ resource: `https://${domain}/mcp`, redirectUris: [...MCP_OAUTH_REDIRECT_URIS] });
-    const address = await readPlatformAddress(this.deps.docker, { network: MCP_PLATFORM_NETWORK, container: 'authentik-server', project: MCP_PLATFORM_PROJECT, service: 'authentik-server' });
+    const result = await provisioner.ensureMcpResource({
+      resource: `https://${domain}/mcp`,
+      redirectUris: [...MCP_OAUTH_REDIRECT_URIS],
+    });
+    const address = await readPlatformAddress(this.deps.docker, {
+      network: MCP_PLATFORM_NETWORK,
+      container: 'authentik-server',
+      project: MCP_PLATFORM_PROJECT,
+      service: 'authentik-server',
+    });
     if (!address.ok) throw new Error(`authentik address unavailable: ${address.reason}`);
     await this.deps.files.ensureGroupDir(this.deps.paths.adapterDir, MCP_ADAPTER_GROUP_GID);
-    await this.deps.files.writeGroupFile(this.deps.paths.adapterIntrospectionSecret, `${result.clientSecret}\n`, MCP_ADAPTER_GROUP_GID);
+    await this.deps.files.writeGroupFile(
+      this.deps.paths.adapterIntrospectionSecret,
+      `${result.clientSecret}\n`,
+      MCP_ADAPTER_GROUP_GID,
+    );
     this.oauth = { issuer: result.issuer, clientId: result.clientId };
     const base = `http://${address.ip}:${AUTHENTIK_PORT}/application/o`;
-    await this.writeAdapterConfig({ jwksUrl: `${base}/${result.applicationSlug}/jwks/`, introspectionUrl: `${base}/introspect/` });
+    await this.writeAdapterConfig({
+      jwksUrl: `${base}/${result.applicationSlug}/jwks/`,
+      introspectionUrl: `${base}/introspect/`,
+    });
     // The gateway's protected-resource route depends on the issuer learned here.
     this.deps.apply()?.requestApply('access');
     // Re-sync group membership of existing bindings and drain deferred cleanups.
@@ -747,7 +919,11 @@ export class RealMcpAccessService implements McpAccessControl {
       }
     }
     await this.deps.files.ensureGroupDir(this.deps.paths.adapterDir, MCP_ADAPTER_GROUP_GID);
-    await this.deps.files.writeGroupFile(this.deps.paths.adapterConfig, serializeAdapterConfig(config), MCP_ADAPTER_GROUP_GID);
+    await this.deps.files.writeGroupFile(
+      this.deps.paths.adapterConfig,
+      serializeAdapterConfig(config),
+      MCP_ADAPTER_GROUP_GID,
+    );
   }
 }
 
@@ -777,7 +953,9 @@ export class MockMcpAccessService implements McpAccessControl {
     this.provisioner = p;
   }
   oauthInfo(): { issuer: string; clientId: string } | undefined {
-    return this.provisioner ? { issuer: 'https://auth.example.test/application/o/hola-mcp/', clientId: 'hola-mcp-client' } : undefined;
+    return this.provisioner
+      ? { issuer: 'https://auth.example.test/application/o/hola-mcp/', clientId: 'hola-mcp-client' }
+      : undefined;
   }
   protectedResourceMetadata(): undefined {
     return undefined;
@@ -786,13 +964,23 @@ export class MockMcpAccessService implements McpAccessControl {
     this.calls.push('ensureOAuth');
   }
   async renderProfiles(): Promise<McpRenderProfile[]> {
-    return [...this.profiles.values()].map((p) => ({ id: p.id, grants: p.grants.filter((g) => g.state === 'current').map((g) => ({ targetId: g.targetId, tools: g.tools.kind === 'all' ? { kind: 'all' as const } : { kind: 'tools' as const, names: [...g.tools.names] } })) }));
+    return [...this.profiles.values()].map((p) => ({
+      id: p.id,
+      grants: p.grants
+        .filter((g) => g.state === 'current')
+        .map((g) => ({
+          targetId: g.targetId,
+          tools:
+            g.tools.kind === 'all' ? { kind: 'all' as const } : { kind: 'tools' as const, names: [...g.tools.names] },
+        })),
+    }));
   }
   async listProfiles(): Promise<McpProfile[]> {
     return [...this.profiles.values()];
   }
   async createProfile(input: { id: string; name: string }): Promise<McpProfile> {
-    if (!isUsableProfileId(input.id)) throw new McpAccessError('MCP_PROFILE_RESERVED', 'That profile id is not usable.', 400);
+    if (!isUsableProfileId(input.id))
+      throw new McpAccessError('MCP_PROFILE_RESERVED', 'That profile id is not usable.', 400);
     if (this.profiles.has(input.id)) throw new McpAccessError('MCP_PROFILE_EXISTS', 'exists', 409);
     const p: McpProfile = { id: input.id, name: input.name, grants: [], tokenCount: 0, bindingCount: 0 };
     this.profiles.set(p.id, p);
@@ -816,7 +1004,9 @@ export class MockMcpAccessService implements McpAccessControl {
   async deleteProfile(id: string): Promise<void> {
     this.profile(id);
     this.profiles.delete(id);
-    for (const t of this.tokens.values()) if (t.profile === id && t.state === 'active') Object.assign(t, { state: 'revoked', revokedReason: 'profile-deleted' });
+    for (const t of this.tokens.values())
+      if (t.profile === id && t.state === 'active')
+        Object.assign(t, { state: 'revoked', revokedReason: 'profile-deleted' });
     for (const [k, b] of this.bindings) if (b.profile === id) this.bindings.delete(k);
   }
   async bind(userUuid: string, profile: string): Promise<McpSubjectBinding> {
@@ -827,7 +1017,8 @@ export class MockMcpAccessService implements McpAccessControl {
     return b;
   }
   async unbind(userUuid: string): Promise<void> {
-    if (!this.bindings.delete(userUuid.toLowerCase())) throw new McpAccessError('MCP_BINDING_NOT_FOUND', 'missing', 404);
+    if (!this.bindings.delete(userUuid.toLowerCase()))
+      throw new McpAccessError('MCP_BINDING_NOT_FOUND', 'missing', 404);
   }
   async listBindings(): Promise<McpSubjectBinding[]> {
     return [...this.bindings.values()];
@@ -836,7 +1027,14 @@ export class MockMcpAccessService implements McpAccessControl {
     this.profile(input.profile);
     const id = newTokenId();
     const days = input.expiresInDays ?? MCP_TOKEN_DEFAULT_DAYS;
-    const t: McpTokenMetadata = { id, name: input.name, profile: input.profile, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + days * DAY_MS).toISOString(), state: 'active' };
+    const t: McpTokenMetadata = {
+      id,
+      name: input.name,
+      profile: input.profile,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + days * DAY_MS).toISOString(),
+      state: 'active',
+    };
     this.tokens.set(id, t);
     return { ...t, token: `hola_mcp_${id}_${randomBytes(32).toString('base64url')}` };
   }
@@ -856,8 +1054,8 @@ export class MockMcpAccessService implements McpAccessControl {
     return [...this.tokens.values()];
   }
   async quarantineAfterRestore(): Promise<void> {
-    for (const t of this.tokens.values()) if (t.state !== 'revoked') Object.assign(t, { state: 'revoked', revokedReason: 'restore' });
+    for (const t of this.tokens.values())
+      if (t.state !== 'revoked') Object.assign(t, { state: 'revoked', revokedReason: 'restore' });
     this.bindings.clear();
   }
 }
-

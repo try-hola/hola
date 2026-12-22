@@ -26,6 +26,20 @@ the [releases page](https://github.com/try-hola/hola/releases).
   routing file the server writes and the contract gateway's routes, and checks which entry
   point serves each host and that the gateway forwards `/api/contracts/` only. Until now the
   image was first built at release time.
+### Fixed
+
+- **Apps with an Authentik role claim get their admin mapping on Authentik 2025.10** (#730).
+  The provisioner looked for an existing role-claim mapping with a `?managed=` filter, which
+  Authentik 2025.10 answers with 400 until a mapping carries that value, so on a fresh install
+  the mapping was never created and admins of an app with `oidc.roleClaim` were not promoted.
+  That 400 is now read as "none yet", the mapping is also looked up by name, and every match is
+  checked client-side, so it is created once and updated in place afterwards. Redeploy an
+  affected app (or upgrade it) to create the missing mapping.
+- **MCP access: pending Authentik cleanups survive a restart** (#747). After an OAuth binding
+  is removed (unbind, profile deletion or a restore quarantine), leaving the MCP access group
+  and deleting the user's MCP tokens is retried until it succeeds. That retry queue is now kept
+  in `config/mcp/oauth-cleanup.json` instead of only in memory, so a restart no longer leaves
+  memberships and tokens behind. Re-binding a user cancels their pending cleanup.
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 
