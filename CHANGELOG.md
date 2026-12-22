@@ -7,8 +7,9 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Changes on `main` awaiting a release tag. Details are in the corresponding specs under
-`specs/`.
+Nothing yet.
+
+## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 
 ### Added
 
@@ -22,6 +23,80 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
 - **`hola start <deploymentId>`** (#776): starts a deployment through the same lifecycle action
   the dashboard uses, with `--no-stream` and `--json` like `stop` and `restart`. Use it on an
   app left in `error` after a failed restart, instead of calling the API directly.
+
+### Changed
+
+- **Official catalog bundles must carry a verified signature by default** (#773). With
+  `HOLA_SIGNATURE_POLICY` unset, bundles from the official catalog are installed only with a
+  verified Sigstore signature; custom catalog sources and `hola install <ociRef>` stay
+  `optional`. An explicit `HOLA_SIGNATURE_POLICY` applies to every source, and the Compose file
+  now passes it and the `HOLA_SIGNATURE_TRUST_*` variables to the server. Signature records,
+  the API, the dashboard and `hola show` report where the policy came from (`policySource`).
+  A host that cannot reach Sigstore refuses official bundles until `HOLA_SIGNATURE_POLICY=optional`
+  is set; see [docs/OPERATIONS.md](docs/OPERATIONS.md). Installed apps keep running.
+- **`--json` on `start`, `stop`, `restart`, `upgrade` and `uninstall`** now prints exactly one JSON
+  document: no progress lines before the result, and an API error is reported as JSON (with its
+  hints) instead of as text on stderr, matching `rollback --json`.
+- Platform images: the companion for Tailscale ingress (**experimental**) now runs
+  `tailscale/tailscale` v1.106.5 (from v1.104.7), and the dashboard's `nginx` image is
+  1.31.11-alpine (from 1.31.9-alpine).
+
+### Fixed
+
+- Work queued at start no longer fails while an upgrade is still restarting Authentik (#774).
+  A start, restart or deploy of an app with SSO first waits for Authentik to answer, up to
+  `HOLA_AUTHENTIK_READY_TIMEOUT_MS` (default 5 minutes). Past that bound, a restart Hola queued
+  for a running app stays queued and is retried every minute, and the deployment's new
+  `waitingOn` field says why. Any other action fails with an error that names Authentik and the
+  setting. Apps without SSO, and `HOLA_AUTH_MODE=none`, never wait.
+- Starting forward-auth apps against a slow Authentik no longer fails on the first timeout
+  (#775). Authentik calls that only read or set a value are retried with backoff on a timeout or
+  a 429/502/503/504. Calls that create something are never repeated. After the last attempt, the
+  error names the call and `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS`. Concurrent starts no longer drop
+  each other's provider from Authentik's embedded outpost, and no longer create the same group
+  twice. `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS` and the new `HOLA_AUTHENTIK_READY_TIMEOUT_MS` are
+  now passed through the Compose file.
+- The MCP route no longer answers 502 under enforced app-network isolation (#779). Traefik
+  addressed the gateway by its container name, which Docker resolves to the gateway's address on
+  an app network the two share, and the gateway admits connections only from the `hola` network.
+  The route now names the gateway's own address on `hola`, read from Docker on every reconcile
+  pass and whenever the gateway's state changes, and is withheld while that address cannot be
+  read. The gateway's admitted sources are unchanged, so containers on app networks are still
+  refused.
+- `hola mcp target enable` and `hola grants add|revoke` no longer say "the app is not running"
+  for a running app (#780). A grant change now reports what it did (`outcome`: a restart was
+  queued, it applied without a restart, it applies at the next start, or nothing changed), and
+  `hola mcp target disable` no longer says the app is restarted.
+- After an upgrade, `hola config` and the Configuration tab no longer show the previous
+  release's value for a setting harvested from the app's Compose file that nobody changed
+  (#781). The new release's value is stored and used. Hola now records which settings an operator
+  set: a value changed or added in the install wizard, the Configuration tab or `hola config
+  --set` is marked as the operator's (`operatorSet` on the setting), and the mark is kept through
+  upgrades, rollbacks and restore-on-install. An upgrade always keeps a marked value, even one
+  that equals some release's default, and keeps the running value of a harvested setting the new
+  release turns into a declared one. An unmarked harvested setting, including every setting
+  stored before this release, takes the new release's value only when it still equals the value
+  the running release's own Compose file sets. A setting an earlier upgrade left at an older
+  release's value is therefore kept, not repaired. Bundle authors: changing a Compose literal
+  that persistent state depends on now reaches existing installs; see
+  [docs/MANIFEST_AGREEMENT.md](docs/MANIFEST_AGREEMENT.md).
+- Restore-on-install with the source's configuration carried no longer keeps the source
+  release's value for a setting harvested from the app's Compose file that nobody changed
+  (#784). It follows the upgrade rule above: such a setting takes the installed release's value,
+  while settings the operator set, declared settings and generated secrets are carried as before.
+  A value is judged against the release the source install is running, including in an
+  environment record written before Hola recorded which settings an operator set. When that
+  release cannot be read, every recorded value is carried.
+- The dashboard's Grants panel reports what a grant change did (#780 follow-up): a queued
+  restart, applied without a restart, applies at the next start, or nothing changed. It no
+  longer says a change applies at the next start for a running app. Against a server that
+  reports no outcome, the deployment's status decides. `hola mcp target disable --json` now
+  includes each result's `outcome` when the server sends one.
+
+## 0.11.0-rc.19 (`cli-v0.11.0-rc.19`), 2026-12-20
+
+### Added
+
 - **MCP operator surfaces** (spec 002, slice 05; MCP aggregation is **not shipped** and
   `HOLA_MCP_ENABLED` still defaults to off): an HTTP control API under `/api/mcp`, an SDK `mcp`
   group, `hola mcp …` commands and a client-setup endpoint, for the operator switch and exposure
@@ -87,9 +162,6 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
 
 ### Changed
 
-- **`--json` on `start`, `stop`, `restart`, `upgrade` and `uninstall`** now prints exactly one JSON
-  document: no progress lines before the result, and an API error is reported as JSON (with its
-  hints) instead of as text on stderr, matching `rollback --json`.
 - The admin-key dashboard cookie now holds an opaque session token instead of the key
   (spec 012). Existing browser sessions are signed out once.
 - An MCP gateway that Hola stopped for safety now comes back after a Hola restart (#745). The
@@ -97,58 +169,6 @@ Changes on `main` awaiting a release tag. Details are in the corresponding specs
   starts the gateway again only when that record exists and the current configuration is
   confirmed on it, and keeps it stopped otherwise. A gateway stopped by an operator is never
   started, and its status reads `gateway-stopped`. MCP aggregation is still not shipped.
-
-### Fixed
-
-- Work queued at start no longer fails while an upgrade is still restarting Authentik (#774).
-  A start, restart or deploy of an app with SSO first waits for Authentik to answer, up to
-  `HOLA_AUTHENTIK_READY_TIMEOUT_MS` (default 5 minutes). Past that bound, a restart Hola queued
-  for a running app stays queued and is retried every minute, and the deployment's new
-  `waitingOn` field says why. Any other action fails with an error that names Authentik and the
-  setting. Apps without SSO, and `HOLA_AUTH_MODE=none`, never wait.
-- Starting forward-auth apps against a slow Authentik no longer fails on the first timeout
-  (#775). Authentik calls that only read or set a value are retried with backoff on a timeout or
-  a 429/502/503/504. Calls that create something are never repeated. After the last attempt, the
-  error names the call and `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS`. Concurrent starts no longer drop
-  each other's provider from Authentik's embedded outpost, and no longer create the same group
-  twice. `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS` and the new `HOLA_AUTHENTIK_READY_TIMEOUT_MS` are
-  now passed through the Compose file.
-- The MCP route no longer answers 502 under enforced app-network isolation (#779). Traefik
-  addressed the gateway by its container name, which Docker resolves to the gateway's address on
-  an app network the two share, and the gateway admits connections only from the `hola` network.
-  The route now names the gateway's own address on `hola`, read from Docker on every reconcile
-  pass and whenever the gateway's state changes, and is withheld while that address cannot be
-  read. The gateway's admitted sources are unchanged, so containers on app networks are still
-  refused.
-- `hola mcp target enable` and `hola grants add|revoke` no longer say "the app is not running"
-  for a running app (#780). A grant change now reports what it did (`outcome`: a restart was
-  queued, it applied without a restart, it applies at the next start, or nothing changed), and
-  `hola mcp target disable` no longer says the app is restarted.
-- After an upgrade, `hola config` and the Configuration tab no longer show the previous
-  release's value for a setting harvested from the app's Compose file that nobody changed
-  (#781). The new release's value is stored and used. Hola now records which settings an operator
-  set: a value changed or added in the install wizard, the Configuration tab or `hola config
-  --set` is marked as the operator's (`operatorSet` on the setting), and the mark is kept through
-  upgrades, rollbacks and restore-on-install. An upgrade always keeps a marked value, even one
-  that equals some release's default, and keeps the running value of a harvested setting the new
-  release turns into a declared one. An unmarked harvested setting, including every setting
-  stored before this release, takes the new release's value only when it still equals the value
-  the running release's own Compose file sets. A setting an earlier upgrade left at an older
-  release's value is therefore kept, not repaired. Bundle authors: changing a Compose literal
-  that persistent state depends on now reaches existing installs; see
-  [docs/MANIFEST_AGREEMENT.md](docs/MANIFEST_AGREEMENT.md).
-- Restore-on-install with the source's configuration carried no longer keeps the source
-  release's value for a setting harvested from the app's Compose file that nobody changed
-  (#784). It follows the upgrade rule above: such a setting takes the installed release's value,
-  while settings the operator set, declared settings and generated secrets are carried as before.
-  A value is judged against the release the source install is running, including in an
-  environment record written before Hola recorded which settings an operator set. When that
-  release cannot be read, every recorded value is carried.
-- The dashboard's Grants panel reports what a grant change did (#780 follow-up): a queued
-  restart, applied without a restart, applies at the next start, or nothing changed. It no
-  longer says a change applies at the next start for a running app. Against a server that
-  reports no outcome, the deployment's status decides. `hola mcp target disable --json` now
-  includes each result's `outcome` when the server sends one.
 
 ### Security
 
