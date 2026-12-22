@@ -12,7 +12,7 @@ RUN bun run --cwd packages/web build
 # Pinned to 1.31.9, the release that fixes CVE-2026-123633 (HTTP/2 use-after-free) and
 # nine other CVEs. hola-web serves plain HTTP behind Traefik, so it was not exploitable, but
 # the shipped version should be deliberate. Dependabot keeps this pin moving.
-FROM nginx:1.31.9-alpine@sha256:fb4658584bd9a916ffb6f6e365f97c25cfdb2923801f551ea08356e695f14ff7
+FROM nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 COPY packages/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/packages/web/dist /usr/share/nginx/html
 EXPOSE 80

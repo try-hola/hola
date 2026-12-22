@@ -33,7 +33,8 @@ here and in a constitution amendment (2.0.0) rather than introduced as an except
 
 When an operator enables the setting on a deployment, `materializeCompose` injects one extra
 service, `hola-tailscale` (the **companion**), running `tailscale/tailscale` pinned to an exact
-version **and digest** (`v1.104.7`, `sha256:72c1e19e…31be4`; `HOLA_TAILSCALE_IMAGE` overrides
+version **and digest** (the `FROM` line of `packages/server/platform-images/tailscale/Dockerfile`,
+`v1.104.7` when this was decided; `HOLA_TAILSCALE_IMAGE` overrides
 it for a registry mirror and is refused without a tag or digest). The companion joins the
 tailnet as a **tagged** device, serves one Service, and forwards to exactly one backend of the
 app. Nothing comes from the app's bundle: a catalog author writes nothing, and a bundle that
