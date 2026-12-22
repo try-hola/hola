@@ -4,7 +4,8 @@
 // A response with no `jobId` does not mean the app is stopped: an MCP-only change
 // never restarts the app, and a change to something already held changes nothing.
 // The server says which in `outcome`; only a server older than #780 omits it, and
-// then the deployment's own status decides, never the missing job alone.
+// then the deployment's own status decides, never the missing job alone. An outcome
+// newer than this CLI is treated the same way, never printed as `undefined`.
 
 import type { HolaSdk } from '@hola/sdk';
 import type { DeploymentDetail, DeploymentGrantChangeOutcome, DeploymentGrantChangeResponse } from '@hola/shared';
@@ -29,7 +30,9 @@ export async function grantChangeSummary(
   deploymentStatus?: string,
 ): Promise<string> {
   if (res.jobId || res.outcome === 'restart-queued') return `Done (${status ?? 'restart queued'}).`;
-  if (res.outcome) return GRANT_CHANGE_TEXT[res.outcome];
+  // An outcome this CLI does not know (a newer server) says nothing it can repeat: fall back to the
+  // deployment's status, as for a server that sent none, like the dashboard's GrantsPanel.
+  if (res.outcome && Object.hasOwn(GRANT_CHANGE_TEXT, res.outcome)) return GRANT_CHANGE_TEXT[res.outcome];
   let current = deploymentStatus;
   if (current === undefined) {
     try {

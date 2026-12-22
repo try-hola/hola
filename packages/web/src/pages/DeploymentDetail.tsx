@@ -61,6 +61,7 @@ import { GrantsPanel } from '../components/GrantsPanel';
 import { DeploymentMcpSection } from '../components/mcp/DeploymentMcpSection';
 import { useTailscaleIngressApi } from '../hooks/useTailscaleIngressApi';
 import { subscribeDeploymentDeleted } from '../state/useGlobalQueryEvents';
+import { composeLiteralExplanation } from '../utils/compose-literal';
 
 // `hasParamSpec` (whether a row is catalog-declared vs a deletable custom var)
 // is imported from @hola/shared/param-validate so it can't drift from the
@@ -1028,6 +1029,15 @@ export const DeploymentDetail: React.FC = () => {
             >
               <span className="font-mono text-[12.5px] text-text-muted w-[200px] flex-none break-all">
                 {envVar.label ?? envVar.key}
+                {envVar.composeLiteral && (
+                  <span
+                    data-testid={`env-fixed-${envVar.key}`}
+                    title={composeLiteralExplanation(envVar.key)}
+                    className="block mt-0.5 font-sans text-[11px] text-text-faint"
+                  >
+                    fixed by the bundle
+                  </span>
+                )}
               </span>
               <span className="flex-1 font-mono text-[12.5px] break-all">
                 {withheld ? (
