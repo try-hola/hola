@@ -19,6 +19,10 @@
     "./contracts": {
       "types": "./src/contracts.ts",
       "default": "./src/contracts.ts"
+    },
+    "./docs": {
+      "types": "./src/docs/index.ts",
+      "default": "./src/docs/index.ts"
     }
   },
   "scripts": {
@@ -26,13 +30,13 @@
     "lint": "bunx --bun eslint ."
   },
   "dependencies": {
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "typescript": "^6.0.3",
     "@types/bun": "^1.3.14",
-    "eslint": "^10.5.0",
+    "eslint": "^10.17.0",
     "@eslint/js": "^10.0.1",
-    "typescript-eslint": "^8.61.0"
+    "typescript-eslint": "^8.76.0"
   }
 }

@@ -7,9 +7,9 @@ export async function runClientSetup(ctx: McpContext): Promise<void> {
       `Endpoint:  ${setup.endpoint}`,
       `Exposure:  ${setup.exposure}`,
       '',
-      'Replace <HOLA_MCP_TOKEN> with a token from `hola mcp token create`. Hola never edits a client\'s configuration; copy a snippet where you need it.',
+      "Replace <HOLA_MCP_TOKEN> with a token from `hola mcp token create`. Hola never edits a client's configuration; copy a snippet where you need it.",
     ];
-    for (const c of setup.configurations) lines.push('', `${c.label} [proof: ${c.proof}]`, c.snippet);
+    for (const c of setup.configurations) lines.push('', `${c.label} [proof: ${c.proof} row ${c.proofRow}]`, c.snippet);
     if (setup.oauth) {
       lines.push(
         '',

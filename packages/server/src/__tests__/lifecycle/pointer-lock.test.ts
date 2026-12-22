@@ -10,7 +10,15 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { makeLifecycleSystem, finalizedDraft, installApp, waitForJob, deferred, waitUntil, type LifecycleSystem } from './harness';
+import {
+  makeLifecycleSystem,
+  finalizedDraft,
+  installApp,
+  waitForJob,
+  deferred,
+  waitUntil,
+  type LifecycleSystem,
+} from './harness';
 
 function instrument(sys: LifecycleSystem, deploymentId: string) {
   const seen: Array<{ what: 'pointer' | 'job'; locked: boolean }> = [];
@@ -36,14 +44,20 @@ describe('US2: pointer moves under the deployment lock', () => {
     dataRoot = await mkdtemp(join(tmpdir(), 'hola-pointer-'));
     sys = makeLifecycleSystem(dataRoot, { versions: { '1.0.0': {}, '1.1.0': {} } });
   });
-  afterEach(async () => { await rm(dataRoot, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await rm(dataRoot, { recursive: true, force: true });
+  });
 
   it('promote moves the pointer and creates its job while holding the lock', async () => {
     const { deploymentId } = await installApp(sys, '1.0.0');
     const seen = instrument(sys, deploymentId);
     const draftId = await finalizedDraft(sys, '1.1.0');
     const promoted = await sys.deployments.promote(deploymentId, { draftId });
-    expect(seen).toEqual([{ what: 'pointer', locked: true }, { what: 'job', locked: true }]);
+    // The job comes first since #672: it is the durable record of the promote.
+    expect(seen).toEqual([
+      { what: 'job', locked: true },
+      { what: 'pointer', locked: true },
+    ]);
     expect((await waitForJob(sys.jobs, promoted.jobId!)).status).toBe('completed');
   });
 
@@ -54,7 +68,10 @@ describe('US2: pointer moves under the deployment lock', () => {
     await waitForJob(sys.jobs, promoted.jobId!);
     const seen = instrument(sys, deploymentId);
     const rb = await sys.deployments.rollback(deploymentId, {});
-    expect(seen).toEqual([{ what: 'pointer', locked: true }, { what: 'job', locked: true }]);
+    expect(seen).toEqual([
+      { what: 'pointer', locked: true },
+      { what: 'job', locked: true },
+    ]);
     expect((await waitForJob(sys.jobs, rb.jobId)).status).toBe('completed');
   });
 

@@ -688,6 +688,31 @@ the dashboard is `apps.example.com`) redirects to the dashboard with a
   cover `example.com`). With DNS-01 the wildcard certificate already includes it.
 - `hola doctor` reports the redirect's certificate and any route conflict.
 
+### HTTP Strict Transport Security (HSTS)
+
+Every app route and every platform route Hola emits (the dashboard, the Traefik
+dashboard, Authentik and the base-domain redirect) sends a
+`Strict-Transport-Security` header, so a browser that has visited a host once
+keeps using HTTPS for it even when someone types or follows a plain `http://`
+link. The policy is deliberately conservative:
+
+- `max-age` is 180 days (15552000 seconds), the minimum Nextcloud's own security
+  scan accepts. A host you later take off HTTPS stops being pinned within months.
+- `preload` is never sent. Submitting a domain to the browsers' preload list is
+  your decision and is not reversible quickly.
+- `includeSubDomains` is off by default: it would pin every name under each
+  host, including ones Hola does not serve. Set `HOLA_HSTS=include-subdomains`
+  only if you own and serve the whole domain over HTTPS.
+- The header goes only on HTTPS routes, and Traefik sends it only on requests
+  that arrived over TLS. The development overlay, which serves plain HTTP, never
+  sends it. The MCP route has no browser client and does not send it.
+- `HOLA_HSTS=off` removes the header from every route. A browser that already
+  received it keeps it until its `max-age` runs out.
+
+Set `HOLA_HSTS` (blank or `on`, `include-subdomains`, `off`) in `.env` and run
+`docker compose up -d server` in the install directory to apply it. A value Hola
+does not recognise keeps the default and is logged as a warning.
+
 ## Data layout
 
 Everything durable lives under `HOLA_DATA_DIR` — the `hola-data` named volume
@@ -783,12 +808,17 @@ routing survive.
 An app the server was installing or upgrading when it stopped is **reconciled
 from Docker** at startup instead of staying `installing`: containers running →
 `running`; present but stopped → `stopped`; none, or Docker unreachable →
-`error` with the reason in the app's log. After a host reboot, one health pass
+`error` with the reason in the app's log. An upgrade the server stopped in the
+middle of is undone rather than finished: its deploy job fails at startup, the
+previous release stays (or becomes again) the active one, and nothing is
+pulled or started. Run the upgrade again. After a host reboot, one health pass
 (`HOLA_BOOT_HEAL_DELAY_MS`, default 3 minutes; `HOLA_BOOT_HEAL=off` disables)
 restarts, once, any app that came back unhealthy or crashed.
 
 Related knobs (spec 014): `HOLA_JOB_DEADLINE_MS` (default 2 h; a job past it is
-failed and its slot freed), `HOLA_MIN_FREE_DISK_MB` (default 2048; pulls and
+failed and its slot freed, and an app it was installing is marked `error`; the
+app's own later operations wait until the stuck step ends or the server is
+restarted), `HOLA_MIN_FREE_DISK_MB` (default 2048; pulls and
 pre-upgrade snapshots are refused below it), `HOLA_IMAGE_KEEP_RELEASES`
 (unset = off; keeps the images of the newest N releases, never the active or
 rollback release's, nor any image another app uses).

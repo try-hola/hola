@@ -95,6 +95,13 @@ changes it: an upgrade to a release that declares a key the running release only
 the running value when it is valid for the new declaration (`mergeUpgradeAppEnv` case 1'), so only
 fresh installs get the new default.
 
+**A literal compose setting is read-only (hola#788).** When the compose `environment:` entry is a
+literal (`KEY: "25"`) and the compose never interpolates `KEY`, the literal wins over the `.env`
+Hola renders, so no value an operator sets could reach the container. The server shows such a
+harvested setting read-only with the literal value and refuses an edit of it (`ENV_FIXED_BY_BUNDLE`,
+from `hola install --set`, `hola config --set`, the install wizard and the Configuration tab). To
+make a setting editable, write it as `KEY: ${KEY:-25}`.
+
 ## `defaultEnv[].generate.kind` (hola#707)
 
 The server keeps a `generate` recipe only when its `kind` is in `GENERATE_KINDS`

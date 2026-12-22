@@ -65,6 +65,10 @@ Commands are registered in `src/index.ts` with lazy loaders and implemented unde
 
 Lifecycle commands (`install`/`start`/`stop`/`restart`/`rollback`) watch the resulting job and stream its progress unless `--no-stream` is passed, and exit non-zero if the job fails.
 
+While following a job, a transient failure to reach the API (a dropped connection, a timeout, a 502/503/504 while the server restarts containers) is retried for about two minutes, and the job's real outcome is reported once the API answers. If it never does, the CLI says the job's outcome is unknown (it may still be running or may have finished) and how to check it (`hola show <deploymentId>`, `hola logs <deploymentId>`).
+
+Exit codes: `0` success; `1` the command or the job it followed failed; `3` the job's outcome is unknown because the API stopped answering while it was followed (`--json` reports it as `JOB_OUTCOME_UNKNOWN`).
+
 ## Environment
 - `HOLA_API_URL`: API base (default `http://localhost:3001`)
 - `HOLA_TOKEN`: Bearer token (optional; adds `Authorization: Bearer <token>`) 

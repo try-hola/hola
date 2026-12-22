@@ -50,6 +50,7 @@ import {
 import { validateComposeDocument, BASE_DOMAIN_TOKEN } from '@hola/shared/compose-validate';
 import { assertPlatformCompat } from './platform-compat';
 import { mergeUpgradeAppEnv, splitRestoreEnvRecord } from './upgrade-env';
+import { assertNoComposeLiteralEdits, pinComposeLiteralEnv } from './compose-parser';
 import { resolveSpecMcp } from './manifest-mcp';
 import {
   deriveEnvNotCarriedKeys,
@@ -862,6 +863,9 @@ export class RealDraftService implements DraftService {
       // as user-supplied compose so a bad bundle fails fast.
       const composeOverride = defaults.composeOverride ?? '';
       assertComposeParses(composeOverride, 'catalog bundle');
+      // A setting the compose fixes to a literal runs with that literal, whatever a
+      // restore carried for it (hola#788).
+      appEnv = pinComposeLiteralEnv(appEnv, composeOverride);
 
       // Resolved channel (#428): the request's explicit channel, else the
       // resolved version's own channel (a pinned pre-release implies its channel
@@ -964,6 +968,10 @@ export class RealDraftService implements DraftService {
         // render the consent step, and the install would fail server-side with an
         // error no checkbox in the UI could resolve.
         provides: defaults.provides,
+        // The bundle's declared MCP endpoints, the same block the stored draft
+        // carries, so the wizard can offer its optional MCP consent without a
+        // second draft read (#763).
+        ...(defaults.mcp ? { mcp: defaults.mcp } : {}),
       };
 
       this.logger.info('Draft created successfully', { draftId, appId: request.appId });
@@ -1015,7 +1023,7 @@ export class RealDraftService implements DraftService {
 
       // Resolve `${HOLA_BASE_DOMAIN}` in the seeded env values; `${HOLA_APP_HOST}`
       // stays literal (see createDraft / resolvePlatformTokens).
-      const appEnv = this.resolvePlatformTokens(appId, detail.defaultEnv);
+      const appEnv = pinComposeLiteralEnv(this.resolvePlatformTokens(appId, detail.defaultEnv), composeOverride);
 
       const draft: Draft = {
         draftId,
@@ -1078,6 +1086,7 @@ export class RealDraftService implements DraftService {
         security: detail.security,
         ...(detail.ingressService ? { ingressService: detail.ingressService } : {}),
         provides: detail.provides,
+        ...(detail.mcp ? { mcp: detail.mcp } : {}),
       };
     } catch (error) {
       this.logger.error('Failed to create draft from ref', error as Error, { draftId, ociRef });
@@ -1117,6 +1126,18 @@ export class RealDraftService implements DraftService {
     // the currently-stored row before merging the patch. Only touch `appEnv` when
     // the patch actually carries one — spreading an explicit `appEnv: undefined`
     // key into the merge below would wipe the stored env entirely.
+    //
+    // A setting the bundle's compose fixes to a literal cannot be changed by an
+    // operator (hola#788): the literal wins over `.env`, so the value would be
+    // stored and shown but never run. Hola's own writes (`carried`) are pinned
+    // to the literal below instead of refused.
+    if (patch.appEnv && (options.envProvenance ?? 'operator') === 'operator') {
+      assertNoComposeLiteralEdits(
+        record.draft.appEnv,
+        patch.appEnv,
+        typeof patch.composeOverride === 'string' ? patch.composeOverride : record.draft.composeOverride,
+      );
+    }
     const hardenedPatch: PatchDraftRequest = patch.appEnv
       ? { ...patch, appEnv: hardenAppEnv(record.draft.appEnv, patch.appEnv, options.envProvenance) }
       : patch;
@@ -1133,6 +1154,7 @@ export class RealDraftService implements DraftService {
     // the route passes the raw JSON body, so drop it here rather than trust the type.
     delete (safePatch as Partial<Draft> & { bundleSignature?: unknown }).bundleSignature;
     record.draft = { ...record.draft, ...safePatch };
+    record.draft.appEnv = pinComposeLiteralEnv(record.draft.appEnv, record.draft.composeOverride);
     record.updatedAt = new Date().toISOString();
     this.drafts.set(draftId, record);
     await this.persistRecord(record);
@@ -1370,7 +1392,10 @@ export class RealDraftService implements DraftService {
         appId: draft.appId,
         version: draft.version,
         systemOverrides: draft.systemOverrides,
-        appEnv: draft.appEnv,
+        // Pinned once more against the final compose (hola#788): a draft stored
+        // before this rule, or one whose compose was edited, still finalizes to
+        // values that run.
+        appEnv: pinComposeLiteralEnv(draft.appEnv, draft.composeOverride),
         ports: draft.ports,
         composeOverride: draft.composeOverride ?? '',
         auth: draft.auth,

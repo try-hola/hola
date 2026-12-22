@@ -48,8 +48,10 @@ describe('MCP control routes name their capability', () => {
   });
 
   test('the table lists exactly the documented MCP endpoints', async () => {
-    const { API_ENDPOINTS } = await import('../../../../shared/src/docs/api-explorer');
-    const documented = API_ENDPOINTS.filter((e) => e.path.startsWith('/api/mcp/')).map((e) => `${e.method} ${e.path.replace(/\{[^}]+\}/g, '*')}`).sort();
+    const { API_ENDPOINTS } = await import('@hola/shared/docs');
+    const documented = API_ENDPOINTS.filter((e) => e.path.startsWith('/api/mcp/'))
+      .map((e) => `${e.method} ${e.path.replace(/\{[^}]+\}/g, '*')}`)
+      .sort();
     const tabled = ROWS.map(([m, p]) => `${m} ${p.replace(ID, '*').replace(TOKEN, '*').replace(UUID, '*')}`).sort();
     expect(documented).toEqual(tabled);
   });

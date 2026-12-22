@@ -5,7 +5,7 @@
  * and the call was non-idempotent.
  */
 import { describe, it, expect } from 'bun:test';
-import { generateChangelog, getLatestVersion } from '@hola/shared';
+import { generateChangelog, getLatestVersion } from '@hola/shared/docs';
 
 describe('generateChangelog', () => {
   it('does not reverse API_VERSION_HISTORY (getLatestVersion stays stable, idempotent)', () => {

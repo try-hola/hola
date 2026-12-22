@@ -48,9 +48,7 @@ const BACKUP_WRITER: Principal = {
 async function call(path: string, method: string, body?: unknown): Promise<Response> {
   const req = new Request(`${TEST_BASE_URL}${path}`, {
     method,
-    ...(body === undefined
-      ? {}
-      : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   });
   (req as Request & { authContext?: unknown }).authContext = {
     isAuthenticated: true,
@@ -124,14 +122,9 @@ describe('backup mutation routes (F12)', () => {
 
   // The API reference is generated from `API_ENDPOINTS`; a documented route the
   // server refuses is how a caller ends up writing automation against it.
-  // Imported by path because `@hola/shared` publishes no `./docs` subpath —
-  // adding one to the package's public surface for a test's convenience would
-  // be a bigger change than the assertion is worth.
   test('the API explorer documents no backup mutation', async () => {
-    const { API_ENDPOINTS } = await import('../../../../shared/src/docs/api-explorer');
-    const mutations = API_ENDPOINTS.filter(
-      (e) => e.path.startsWith('/api/backups') && e.method !== 'GET',
-    );
+    const { API_ENDPOINTS } = await import('@hola/shared/docs');
+    const mutations = API_ENDPOINTS.filter((e) => e.path.startsWith('/api/backups') && e.method !== 'GET');
     expect(mutations).toEqual([]);
   });
 });

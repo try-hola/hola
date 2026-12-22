@@ -11,20 +11,21 @@
     "test": "bun test",
     "test:integration": "bun test ./src/__tests__/integration/docker-orchestration.it.ts ./src/__tests__/integration/smoke-workflow.it.ts ./src/__tests__/integration/catalog-deploy.it.ts ./src/__tests__/integration/authentik-provision.it.ts ./src/__tests__/integration/tailscale-ingress.it.ts ./src/__tests__/integration/hola-network-aliases.it.ts ./src/__tests__/integration/pull-bounded.it.ts ./src/__tests__/integration/app-network-isolation.it.ts ./src/__tests__/integration/platform-dns-names.it.ts ./src/__tests__/integration/profile-change.it.ts ./src/__tests__/integration/mcp-channel-isolation.it.ts",
     "test:integration:root": "bun test ./src/__tests__/integration/mcp-gateway.it.ts ./src/__tests__/integration/mcp-adapter.it.ts ./src/__tests__/integration/mcp-oauth.it.ts ./src/__tests__/integration/mcp-gateway-auth.it.ts ./src/__tests__/integration/mcp-operator.it.ts ./src/__tests__/integration/mcp-pilot.it.ts ./src/__tests__/integration/mcp-route-isolation.it.ts",
+    "test:traefik": "bun test ./src/__tests__/integration/traefik-routing.it.ts",
     "typecheck": "tsc --noEmit",
     "lint": "bunx --bun eslint .",
     "manifest-agreement": "bun src/check-manifest-agreement.ts"
   },
   "dependencies": {
     "@hola/shared": "workspace:*",
-    "jose": "^6.2.3",
-    "yaml": "^2.9.0"
+    "jose": "^6.3.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/bun": "^1.3.14",
-    "eslint": "^10.5.0",
+    "eslint": "^10.17.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.61.0"
+    "typescript-eslint": "^8.76.0"
   }
 }

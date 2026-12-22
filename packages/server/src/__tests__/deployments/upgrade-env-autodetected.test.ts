@@ -45,13 +45,18 @@ const TOKENS_020 = '{"hola-admin":"${OMNIGRAPH_TOKEN}","hola-mcp":"${OMNIGRAPH_M
 const TOKENS_021 =
   '{"hola-admin":"${OMNIGRAPH_TOKEN}","hola-mcp":"${OMNIGRAPH_MCP_TOKEN}","hola-ro":"${OMNIGRAPH_TOKEN}"}';
 
-/** One compose per catalog version; the environment block is what the draft harvests. */
+/**
+ * One compose per catalog version; the environment block is what the draft harvests.
+ * `LOG_LEVEL` is also interpolated into the command, so it reaches the app through `.env` and stays an
+ * operator-editable harvested setting (hola#788: a literal the compose never interpolates is fixed).
+ */
 function compose(version: string, env: Record<string, string>): string {
   const lines = Object.entries(env).map(([k, v]) => `      ${k}: '${v}'`);
   return [
     'services:',
     '  omnigraph:',
     `    image: example/omnigraph:${version}`,
+    ...('LOG_LEVEL' in env ? ["    command: ['omnigraph', '--log-level', '${LOG_LEVEL}']"] : []),
     '    environment:',
     ...lines,
     '',

@@ -7,7 +7,95 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- **HSTS on app and dashboard routes** (#708): every HTTPS route Hola emits (apps, the
+  dashboard, the Traefik dashboard, Authentik and the base-domain redirect) now sends
+  `Strict-Transport-Security` with a 180-day `max-age` and never `preload`. Traefik sends it only
+  on requests that arrived over TLS, so a plain-HTTP setup never gets it. `includeSubDomains` is
+  off unless `HOLA_HSTS=include-subdomains` is set, which only an operator who owns and serves
+  the whole domain over HTTPS should do; `HOLA_HSTS=off` removes the header. The Compose file
+  passes `HOLA_HSTS` to the server. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+### Changed
+
+- The API documentation tooling in `@hola/shared` (OpenAPI, Swagger and ReDoc generators,
+  examples, type browser, changelog) moved to the `@hola/shared/docs` subpath and is no longer
+  re-exported from the package root, which the dashboard imports (#535). The dashboard's build
+  no longer reaches server-side code; the `/docs` routes are unchanged.
+- Dependencies: the dashboard now uses React 19.3.1, TanStack Query 5.108.7 and lucide-react
+  1.91.0, and the CLI undici 8.14.1, @clack/prompts 1.9.0 and eventsource-parser 4.1.3, with
+  minor and patch updates to the build and test tooling, including jsdom 31 and jest-dom 8 for
+  the dashboard tests (#755, #757, #758).
+- **CI builds the server image on pull requests and checks routing against a real Traefik**
+  (#675): a new `Server image` workflow builds `packages/server/Dockerfile` for amd64 and
+  arm64 (no push) whenever the image or anything it ships changes, and smoke-tests the amd64
+  build: only the server and shared sources and their production dependencies, the image's
+  own health check, the MCP auth adapter, and the Docker, Compose, ORAS and cosign CLIs. A
+  second job runs the pinned, checksum-verified Traefik binary (no Docker) against the
+  routing file the server writes and the contract gateway's routes, and checks which entry
+  point serves each host and that the gateway forwards `/api/contracts/` only. Until now the
+  image was first built at release time.
+- **MCP (not shipped) follow-ups** (#763): the create-draft response carries the app's declared
+  MCP endpoints, so the install wizard no longer reads the draft a second time; each client-setup
+  configuration names its harness row in a structured `proofRow` field instead of the label; the
+  tool-name grammar is exported once from `@hola/shared` and used by the server, the CLI and the
+  dashboard; and an operator listing removes from the tool picker a tool that its profile was
+  granted by name and no longer sees, so the picker stops offering a tool an app has dropped.
+
+### Fixed
+
+- **Apps with an Authentik role claim get their admin mapping on Authentik 2025.10** (#730).
+  The provisioner looked for an existing role-claim mapping with a `?managed=` filter, which
+  Authentik 2025.10 answers with 400 until a mapping carries that value, so on a fresh install
+  the mapping was never created and admins of an app with `oidc.roleClaim` were not promoted.
+  That 400 is now read as "none yet", the mapping is also looked up by name, and every match is
+  checked client-side, so it is created once and updated in place afterwards. Redeploy an
+  affected app (or upgrade it) to create the missing mapping.
+- **MCP access: pending Authentik cleanups survive a restart** (#747). After an OAuth binding
+  is removed (unbind, profile deletion or a restore quarantine), leaving the MCP access group
+  and deleting the user's MCP tokens is retried until it succeeds. That retry queue is now kept
+  in `config/mcp/oauth-cleanup.json` instead of only in memory, so a restart no longer leaves
+  memberships and tokens behind. Re-binding a user cancels their pending cleanup.
+- **MCP gateway (not shipped): an upstream's sign-in response or redirect no longer reaches the
+  client** (#744). When an app's MCP endpoint answers with 401, 403, 407 or a 3xx redirect, the
+  gateway now returns `502` with `{"error":"mcp-upstream-error"}` and none of the upstream's
+  headers or body. Hola's own 401 challenge (for a missing or unknown token), its 403 and its
+  rate-limit responses are unchanged.
+- **A setting the bundle's Compose file sets as a literal is read-only** (#788). Hola offers a
+  bundle's compose `environment:` entries as settings, but a literal entry (`KEY: "25"`) wins
+  over the `.env` Hola renders, so a changed value was stored and shown but never reached the
+  container. Such a setting is now shown read-only with the value the app runs with, and an
+  edit is refused with a message naming the key (`ENV_FIXED_BY_BUNDLE`) from `hola install
+--set`, `hola config --set`, the install wizard and the Configuration tab. A value stored
+  for one before this change is shown, and kept on the next write, as the literal it actually
+  runs with. `hola config` lists such settings. Bundle authors make a setting editable by
+  writing `KEY: ${KEY:-25}` (docs/MANIFEST_AGREEMENT.md).
+- **The CLI rides out a brief loss of the API while following a job** (#790). A dropped
+  connection, a timeout or a 502/503/504 while the server restarts containers is retried for
+  about two minutes, and the job's real outcome is reported. If the API never answers, the
+  CLI says the job's outcome is unknown and how to check it, and exits with code `3`
+  (`JOB_OUTCOME_UNKNOWN` under `--json`) instead of 1.
+- A deployment whose containers exited outside Hola (`docker kill`, `docker stop`) no longer
+  reads as `running` (#789). The next `hola show`, dashboard detail read or reconcile pass marks
+  it `stopped`, writes what exited to the deployment log, and `hola show` suggests `hola start`.
+- `hola grants add|revoke` and `hola mcp target enable` no longer print `undefined` when the
+  server reports a grant-change outcome this CLI does not know; they fall back to the
+  deployment's status, as the dashboard does.
+- **An upgrade interrupted by a server restart is undone instead of left half-applied** (#672).
+  The upgrade's deploy job is now created before the active release changes, and completed
+  once the upgrade is recorded. If the server stops in between, the job fails at startup
+  without deploying: the previous release is active again, with its profile selection and
+  grants, and the dashboard shows the version that is running. Before, the app could report the
+  new version while the old one served, and no job or log said why.
+- **A lifecycle job acts on the release it was created for** (#538). A deploy, rollback or
+  restart resolves its target release once, when it starts, and every step (the Compose file,
+  SSO provisioning, the instance record, registry credentials, image retention) reads that
+  release instead of the active-release pointer at the time of the step.
+- **An install whose job passes its deadline is marked `error`** (#573). When a step never
+  returns (observed: an image pull on a full disk), `HOLA_JOB_DEADLINE_MS` already failed the
+  job and freed its slot; the app now also stops showing `installing`, and its log says the step
+  may still be running and how to clear it.
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 
@@ -71,7 +159,7 @@ Nothing yet.
   release's value for a setting harvested from the app's Compose file that nobody changed
   (#781). The new release's value is stored and used. Hola now records which settings an operator
   set: a value changed or added in the install wizard, the Configuration tab or `hola config
-  --set` is marked as the operator's (`operatorSet` on the setting), and the mark is kept through
+--set` is marked as the operator's (`operatorSet` on the setting), and the mark is kept through
   upgrades, rollbacks and restore-on-install. An upgrade always keeps a marked value, even one
   that equals some release's default, and keeps the running value of a harvested setting the new
   release turns into a declared one. An unmarked harvested setting, including every setting

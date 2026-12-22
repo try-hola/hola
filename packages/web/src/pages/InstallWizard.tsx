@@ -420,8 +420,6 @@ export const InstallWizard: React.FC = () => {
   const [ackedGrants, setAckedGrants] = useState<Set<string>>(new Set());
   // Spec 002 slice 05: endpoint ids ticked in the optional MCP block; none by default.
   const [mcpTicked, setMcpTicked] = useState<Set<string>>(new Set());
-  const [fetchedMcp, setFetchedMcp] = useState<AppMcpEndpoint[] | null>(null);
-  const [mcpLoadFailed, setMcpLoadFailed] = useState(false);
   // #162: optional Compose profiles the app declares. `selectedProfiles` is the
   // set of enabled keys, seeded from each profile's `default` and toggled by the
   // operator on the summary step. Sent as the deployment's active profile set.
@@ -517,9 +515,9 @@ export const InstallWizard: React.FC = () => {
   // Falls back to the route's appId for the brief window before the draft loads.
   const app = createDraftHook.data?.app ?? { id: appId ?? ociRef ?? '', name: appId ?? ociRef ?? 'app', icon: '📦' };
   // The catalog version this draft pins (defaults to 'latest' when unversioned).
-  // The create response carries no `mcp` block and `useDraftApi` serves that response from
-  // its cache, so the declaration is read from the stored draft once, per draft.
-  const mcpEndpoints = (draftApi.data as { mcp?: AppMcpEndpoint[] } | null)?.mcp ?? fetchedMcp ?? [];
+  // The create response carries the bundle's `mcp` block (#763), the same one the stored draft
+  // holds, so no second draft read is needed for it.
+  const mcpEndpoints: AppMcpEndpoint[] = createDraftHook.data?.mcp ?? draftApi.data?.mcp ?? [];
   // An endpoint whose optional bound setting is empty is unused (#767): shown, never offered or sent.
   const mcpUnusedSetting = (endpointId: string): string | undefined => {
     const endpoint = mcpEndpoints.find((e) => e.id === endpointId);
@@ -562,22 +560,6 @@ export const InstallWizard: React.FC = () => {
   const installedRef = React.useRef(false);
   React.useEffect(() => {
     draftIdRef.current = draftId;
-  }, [draftId]);
-  React.useEffect(() => {
-    if (!draftId) return;
-    let cancelled = false;
-    setMcpLoadFailed(false);
-    api.drafts.byId(draftId).then(
-      (d) => {
-        if (!cancelled) setFetchedMcp((d as { mcp?: AppMcpEndpoint[] }).mcp ?? []);
-      },
-      () => {
-        if (!cancelled) setMcpLoadFailed(true);
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
   }, [draftId]);
   React.useEffect(() => {
     return () => {
@@ -1669,12 +1651,6 @@ services:
               </div>
             )}
 
-            {mcpLoadFailed && mcpEndpoints.length === 0 && (
-              <p role="status" className="mb-6 text-[12.5px] text-text-muted">
-                This app&apos;s MCP endpoints could not be read, so none are offered here. They can still be consented
-                to on the deployment afterwards.
-              </p>
-            )}
             {mcpEndpoints.length > 0 && (
               <McpConsentBlock
                 legend="MCP endpoints (optional)"

@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { parse as parseYAML } from 'yaml';
 import { getLogger } from '../../lib/logger';
+import { ValidationError } from '../../middleware/error-mapping';
 import type { DraftDefaults, AppEnvVar } from '@hola/shared';
 
 export interface ComposeService {
@@ -144,12 +145,15 @@ export function parseComposeDefaultsFromText(composeContent: string, bundlePath 
                 const [key, ...valueParts] = envVar.split('=');
                 if (key) {
                   const value = valueParts.join('=');
+                  // `- KEY` with no `=` passes the project environment through, so it is not fixed.
+                  const literal = valueParts.length > 0 && !hasComposeInterpolation(value);
                   result.environment.push({
                     key,
                     value: value || '',
                     isSecret: isLikelySecret(key),
                     description: generateEnvDescription(key),
                     autoDetected: true,
+                    ...(literal ? { composeLiteral: true as const } : {}),
                   });
                 }
               }
@@ -157,12 +161,15 @@ export function parseComposeDefaultsFromText(composeContent: string, bundlePath 
           } else if (typeof service.environment === 'object') {
             // Object format: { KEY: "value", KEY2: "value2" }
             for (const [key, value] of Object.entries(service.environment)) {
+              // `KEY:` with no value passes the project environment through, so it is not fixed.
+              const literal = value !== null && value !== undefined && !hasComposeInterpolation(String(value));
               result.environment.push({
                 key,
                 value: String(value ?? ''),
                 isSecret: isLikelySecret(key),
                 description: generateEnvDescription(key),
                 autoDetected: true,
+                ...(literal ? { composeLiteral: true as const } : {}),
               });
             }
           }
@@ -178,6 +185,7 @@ export function parseComposeDefaultsFromText(composeContent: string, bundlePath 
     // Remove duplicates
     result.ports = removeDuplicatePorts(result.ports);
     result.volumes = removeDuplicateVolumes(result.volumes);
+    result.environment = markComposeLiterals(result.environment, composeContent);
     result.environment = removeDuplicateEnvVars(result.environment);
 
     logger.debug('Parsed compose defaults', {
@@ -326,4 +334,135 @@ function removeDuplicateEnvVars(envVars: AppEnvVar[]): AppEnvVar[] {
     seen.add(envVar.key);
     return true;
   });
+}
+
+// --- Compose-literal settings (hola#788) ---
+
+/**
+ * Whether a Compose value is interpolated: it names a variable as `${NAME...}`
+ * or `$NAME`. `$$` is Compose's escape for a literal `$` and is not.
+ */
+export function hasComposeInterpolation(value: string): boolean {
+  return /\$(\{|[A-Za-z_])/.test(value.replaceAll('$$', ''));
+}
+
+/** Whether `composeText` interpolates the variable `key` anywhere (`${KEY}`, `${KEY:-x}`, `$KEY`). */
+function interpolatesVariable(composeText: string, key: string): boolean {
+  const name = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\$(\\{${name}(?=[}:?+-])|${name}(?![A-Za-z0-9_]))`).test(composeText.replaceAll('$$', ''));
+}
+
+/**
+ * Keep `composeLiteral` only on the keys the compose really fixes: every
+ * `environment:` entry for the key is a literal, and the compose does not
+ * interpolate the key anywhere else (where `.env` would still reach it).
+ */
+function markComposeLiterals(rows: AppEnvVar[], composeText: string): AppEnvVar[] {
+  const notFixed = new Set(rows.filter((r) => r.composeLiteral !== true).map((r) => r.key));
+  return rows.map((row) => {
+    if (row.composeLiteral !== true) return row;
+    if (!notFixed.has(row.key) && !interpolatesVariable(composeText, row.key)) return row;
+    const { composeLiteral: _literal, ...rest } = row;
+    void _literal;
+    return rest;
+  });
+}
+
+/** The settings `composeText` fixes to a literal, by key, with the value the container runs with. */
+export function composeLiteralEnv(composeText: string | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!composeText?.trim()) return out;
+  for (const row of parseComposeDefaultsFromText(composeText, 'compose literals').environment) {
+    if (row.composeLiteral === true) out.set(row.key, row.value);
+  }
+  return out;
+}
+
+/**
+ * Make every compose-harvested row agree with what runs (hola#788): a row
+ * whose key `composeText` fixes to a literal takes the literal as its value,
+ * is marked `composeLiteral`, and loses `operatorSet` — an operator value
+ * stored before Hola refused such edits never reached the container, so
+ * keeping it would go on claiming a value that does not run. Every other row
+ * loses a stale `composeLiteral` (the compose changed). Applied to every value
+ * Hola writes itself (seeding, upgrade carry-forward, restore-on-install) and
+ * to every read, so it corrects rather than refuses.
+ *
+ * Only `autoDetected` rows are judged: a manifest-declared setting is the
+ * packager's curated contract and is left as declared.
+ */
+export function pinComposeLiteralEnv(rows: AppEnvVar[], composeText: string | undefined): AppEnvVar[] {
+  const fixed = composeLiteralEnv(composeText);
+  return rows.map((row) => {
+    const literal = row.autoDetected === true ? fixed.get(row.key) : undefined;
+    if (literal !== undefined) {
+      const { operatorSet: _mark, ...rest } = row;
+      void _mark;
+      return { ...rest, value: literal, composeLiteral: true as const };
+    }
+    if (row.composeLiteral === undefined) return row;
+    const { composeLiteral: _literal, ...rest } = row;
+    void _literal;
+    return rest;
+  });
+}
+
+/**
+ * The message an operator gets for a refused edit of a setting the bundle's
+ * compose fixes (hola#788). Names the key and the bundle-side fix; never the
+ * value, which may be a secret.
+ */
+export function composeLiteralEditMessage(keys: string[]): string {
+  const list = keys.join(', ');
+  const example = keys[0];
+  return (
+    `${list} ${keys.length === 1 ? 'is' : 'are'} fixed by the bundle: its Compose file sets ` +
+    `${keys.length === 1 ? 'the value' : 'each value'} directly, so a value changed here would never reach the app. ` +
+    `The bundle author can make it editable by writing ${example}: \${${example}:-<default>} in compose.yaml.`
+  );
+}
+
+/**
+ * The keys of an operator's write that change a setting the compose fixes
+ * (hola#788): an `incoming` row whose key `composeText` fixes to a literal,
+ * stored as a harvested row (or not stored at all), with a value other than
+ * the literal. Writing the literal back (the wizard and the Configuration tab
+ * send every row on save) and a row whose value was withheld (`valueRedacted`)
+ * are not edits.
+ */
+export function composeLiteralEdits(
+  storedEnv: AppEnvVar[],
+  incomingEnv: AppEnvVar[],
+  composeText: string | undefined,
+): string[] {
+  const fixed = composeLiteralEnv(composeText);
+  if (fixed.size === 0) return [];
+  const stored = new Map(storedEnv.map((e) => [e.key, e]));
+  const keys: string[] = [];
+  for (const row of incomingEnv) {
+    const literal = fixed.get(row.key);
+    if (literal === undefined || row.valueRedacted === true) continue;
+    const current = stored.get(row.key);
+    if (current && current.autoDetected !== true) continue;
+    if (row.value !== literal && !keys.includes(row.key)) keys.push(row.key);
+  }
+  return keys;
+}
+
+/**
+ * Refuse an operator's write that changes a setting the compose fixes
+ * (hola#788) — `400 ENV_FIXED_BY_BUNDLE`, `details.keys` naming them. Values
+ * Hola writes itself are never passed here; `pinComposeLiteralEnv` corrects
+ * those instead.
+ */
+export function assertNoComposeLiteralEdits(
+  storedEnv: AppEnvVar[],
+  incomingEnv: AppEnvVar[],
+  composeText: string | undefined,
+): void {
+  const keys = composeLiteralEdits(storedEnv, incomingEnv, composeText);
+  if (keys.length === 0) return;
+  const err = new ValidationError(composeLiteralEditMessage(keys), { keys });
+  err.code = 'ENV_FIXED_BY_BUNDLE';
+  throw err;
 }

@@ -9,6 +9,7 @@ import { RadioGroup } from './RadioGroup';
 import { SelectInput } from './SelectInput';
 import { TimezoneSelect } from './TimezoneSelect';
 import { SecretInput } from './SecretInput';
+import { composeLiteralExplanation } from '../../../utils/compose-literal';
 
 export type ParamFieldProps = {
   spec: AppEnvVar;
@@ -52,6 +53,28 @@ export const ParamField: React.FC<ParamFieldProps> = ({
   const hasError = Boolean(error);
   const id = `param-${spec.key}`;
 
+  // A setting the bundle's compose fixes to a literal (hola#788): the literal
+  // wins over anything Hola stores, so it is shown read-only and explained
+  // rather than offered as an edit that would never reach the app.
+  if (spec.composeLiteral) {
+    const masked = spec.isSecret && (spec.valueRedacted || !showSecret);
+    return (
+      <FieldShell label={label} description={spec.description} htmlFor={id}>
+        <input
+          id={id}
+          type="text"
+          readOnly
+          aria-readonly="true"
+          value={masked ? '••••••••' : value}
+          className="w-full h-10 bg-surface-2 border border-border-soft rounded-[9px] text-text-muted px-[13px] text-[13px] font-mono outline-none cursor-not-allowed"
+        />
+        <p className="mt-1 text-[12px] text-text-muted" data-testid={`${id}-fixed`}>
+          {composeLiteralExplanation(spec.key)}
+        </p>
+      </FieldShell>
+    );
+  }
+
   let field: React.ReactNode;
   if (spec.isSecret) {
     field = (
@@ -70,13 +93,24 @@ export const ParamField: React.FC<ParamFieldProps> = ({
     const type = spec.type ?? 'string';
     switch (type) {
       case 'boolean':
-        field = <BooleanToggle id={id} value={value} onChange={onChange} trueValue={spec.trueValue} falseValue={spec.falseValue} />;
+        field = (
+          <BooleanToggle
+            id={id}
+            value={value}
+            onChange={onChange}
+            trueValue={spec.trueValue}
+            falseValue={spec.falseValue}
+          />
+        );
         break;
       case 'enum': {
         const options = spec.options ?? [];
-        field = options.length > 0 && options.length <= RADIO_OPTION_LIMIT
-          ? <RadioGroup name={id} value={value} onChange={onChange} options={options} />
-          : <SelectInput id={id} value={value} onChange={onChange} options={options} hasError={hasError} />;
+        field =
+          options.length > 0 && options.length <= RADIO_OPTION_LIMIT ? (
+            <RadioGroup name={id} value={value} onChange={onChange} options={options} />
+          ) : (
+            <SelectInput id={id} value={value} onChange={onChange} options={options} hasError={hasError} />
+          );
         break;
       }
       case 'integer':
@@ -85,11 +119,29 @@ export const ParamField: React.FC<ParamFieldProps> = ({
         // narrow the implied 1-65535 range, never widen it.
         const min = type === 'port' ? Math.max(1, spec.min ?? 1) : spec.min;
         const max = type === 'port' ? Math.min(65535, spec.max ?? 65535) : spec.max;
-        field = <NumberInput id={id} value={value} onChange={onChange} min={min} max={max} placeholder={spec.placeholder} hasError={hasError} />;
+        field = (
+          <NumberInput
+            id={id}
+            value={value}
+            onChange={onChange}
+            min={min}
+            max={max}
+            placeholder={spec.placeholder}
+            hasError={hasError}
+          />
+        );
         break;
       }
       case 'timezone':
-        field = <TimezoneSelect id={id} value={value} onChange={onChange} placeholder={spec.placeholder} hasError={hasError} />;
+        field = (
+          <TimezoneSelect
+            id={id}
+            value={value}
+            onChange={onChange}
+            placeholder={spec.placeholder}
+            hasError={hasError}
+          />
+        );
         break;
       case 'url':
       case 'email':

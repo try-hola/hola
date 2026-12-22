@@ -187,5 +187,9 @@ MB: `jose`, `yaml` and the `@hola/shared` workspace link — plus the server and
 sources with tests excluded (`packages/server/Dockerfile.dockerignore`), the Docker CLI and
 compose plugin, and checksum-verified ORAS and cosign. `bash
 packages/server/scripts/runtime-closure-check.sh` reproduces that closure without a Docker
-daemon, fails if any workspace devDependency is present, and boots it to `/healthz`. The
+daemon, fails if any workspace devDependency is present, and boots it to `/healthz`.
+`.github/workflows/server-image.yml` (hola#675) builds the real image, amd64 and arm64, on
+every pull request that changes it or anything it ships, and checks the amd64 build with
+`packages/server/scripts/image-smoke.sh`: the same contents rule, the image's own
+`HEALTHCHECK`, the MCP auth adapter entrypoint, and the runtime CLIs. The
 web image was already reduced (a build stage and a pinned `nginx:alpine` runtime).

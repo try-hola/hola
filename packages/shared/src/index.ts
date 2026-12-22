@@ -682,6 +682,14 @@ export interface McpTargetRow {
   grantedProfiles: number;
 }
 
+/**
+ * The MCP tool-name grammar (`contracts/mcp-access-service.md`): what a grant's
+ * `tools.names` accepts. One definition for the server (which embeds names in
+ * CEL string literals, so the grammar must exclude quotes, backslashes and
+ * newlines), the CLI and the dashboard, so the three can never disagree (#763).
+ */
+export const MCP_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+
 export interface McpToolListing {
   listedAt: string;
   /** Resolved label; absent when unknown. */
@@ -777,6 +785,8 @@ export interface McpClientSetup {
     label: string;
     /** What proved it; named clients are never `harness`. */
     proof: 'harness';
+    /** The harness row that ran this form (e.g. `J1` of the joint suite), so the citation is machine-checkable (#763). */
+    proofRow: string;
     /** Contains the literal placeholder `<HOLA_MCP_TOKEN>`, never a token. */
     snippet: string;
   }[];
@@ -1910,6 +1920,17 @@ export type AppEnvVar = {
    * lack packager-provided labels; never set on a manifest-declared row.
    */
   autoDetected?: boolean;
+  /**
+   * Server-owned (hola#788): this `autoDetected` row's Compose `environment:`
+   * entry is a LITERAL (`KEY: "25"`), not `${KEY...}` interpolation, and the
+   * compose never interpolates the key anywhere else. The literal in the
+   * rendered compose wins over `.env`, so no value Hola stores can reach the
+   * container: the row is read-only, its `value` is the literal, and an
+   * operator write of any other value is refused (`ENV_FIXED_BY_BUNDLE`). A
+   * bundle makes such a setting editable with `KEY: ${KEY:-25}`. Derived from
+   * the release's compose on every write and read; a client cannot set it.
+   */
+  composeLiteral?: true;
   placeholder?: string;
   // --- string ---
   pattern?: string;
@@ -2607,6 +2628,10 @@ export type CreateDraftResponse = {
   // the server then requires as `grants` on create. Absent for the overwhelming
   // majority of apps, which perform no capability for other apps.
   provides?: string[];
+  // The bundle's declared MCP endpoints (spec 002), the same block the stored
+  // draft carries, so the wizard can render its optional MCP consent without a
+  // second draft read (#763). Absent when the app declares none.
+  mcp?: AppMcpEndpoint[];
 };
 
 export type GetDraftResponse = Draft;
@@ -3240,10 +3265,10 @@ export type MetricsResponse = {
   memory_usage: Record<string, number>;
 };
 
-// ------------------------------------------------------
-// Documentation utilities
-// ------------------------------------------------------
-export * from './docs';
+// The API documentation tooling (OpenAPI/Swagger/ReDoc generators, examples,
+// type browser, changelog) is server-side and lives at the `@hola/shared/docs`
+// subpath. It is deliberately NOT re-exported here: this barrel is the
+// dashboard's import graph, and server tooling must not be reachable from it.
 export * from './tailscale-ingress';
 export * from './diagnostics';
 export * from './redact';

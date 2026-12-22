@@ -1678,7 +1678,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const id = deploymentMatch[1];
     try {
       const services = getServices();
-      const payload = await services.deployments.getDeployment(id);
+      const payload = await (services.deployments.getObservedDeployment?.(id) ??
+        services.deployments.getDeployment(id));
       return json(payload);
     } catch (err) {
       return errorResponse(req, err);
@@ -2635,14 +2636,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   // OpenAPI JSON specification
   if (pathname === '/api/openapi.json' && req.method === 'GET') {
-    const { generateOpenAPISpec } = await import('@hola/shared');
+    const { generateOpenAPISpec } = await import('@hola/shared/docs');
     const spec = generateOpenAPISpec();
     return json(spec);
   }
 
   // Swagger UI
   if (pathname === '/docs' && req.method === 'GET') {
-    const { generateSwaggerUI } = await import('@hola/shared');
+    const { generateSwaggerUI } = await import('@hola/shared/docs');
     const html = generateSwaggerUI('/api/openapi.json');
     return new Response(html, {
       headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -2651,7 +2652,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   // ReDoc UI
   if (pathname === '/redoc' && req.method === 'GET') {
-    const { generateReDocUI } = await import('@hola/shared');
+    const { generateReDocUI } = await import('@hola/shared/docs');
     const html = generateReDocUI('/api/openapi.json');
     return new Response(html, {
       headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -2660,7 +2661,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   // API Examples
   if (pathname === '/docs/examples' && req.method === 'GET') {
-    const { generateExamplesHTML } = await import('@hola/shared');
+    const { generateExamplesHTML } = await import('@hola/shared/docs');
     const html = generateExamplesHTML();
     return new Response(html, {
       headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -2669,7 +2670,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   // API Changelog
   if (pathname === '/docs/changelog' && req.method === 'GET') {
-    const { generateChangelogHTML } = await import('@hola/shared');
+    const { generateChangelogHTML } = await import('@hola/shared/docs');
     const html = generateChangelogHTML();
     return new Response(html, {
       headers: { 'content-type': 'text/html; charset=utf-8' },
