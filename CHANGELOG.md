@@ -17,6 +17,15 @@ the [releases page](https://github.com/try-hola/hola/releases).
   1.91.0, and the CLI undici 8.14.1, @clack/prompts 1.9.0 and eventsource-parser 4.1.3, with
   minor and patch updates to the build and test tooling, including jsdom 31 and jest-dom 8 for
   the dashboard tests (#755, #757, #758).
+- **CI builds the server image on pull requests and checks routing against a real Traefik**
+  (#675): a new `Server image` workflow builds `packages/server/Dockerfile` for amd64 and
+  arm64 (no push) whenever the image or anything it ships changes, and smoke-tests the amd64
+  build: only the server and shared sources and their production dependencies, the image's
+  own health check, the MCP auth adapter, and the Docker, Compose, ORAS and cosign CLIs. A
+  second job runs the pinned, checksum-verified Traefik binary (no Docker) against the
+  routing file the server writes and the contract gateway's routes, and checks which entry
+  point serves each host and that the gateway forwards `/api/contracts/` only. Until now the
+  image was first built at release time.
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 
