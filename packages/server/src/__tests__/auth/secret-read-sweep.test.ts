@@ -173,8 +173,7 @@ async function getRoutes(): Promise<string[]> {
   const fromSource = extractRoutes(serverSource)
     .filter((a) => a.method === 'GET')
     .map((a) => a.path);
-  // Imported by path: `@hola/shared` publishes no `./docs` subpath (see backup-mutation-routes.test.ts).
-  const { API_ENDPOINTS } = await import('../../../../shared/src/docs/api-explorer');
+  const { API_ENDPOINTS } = await import('@hola/shared/docs');
   const documented = API_ENDPOINTS.filter((e) => e.method === 'GET').map((e) => e.path.replace(/\{[^}]+\}/g, ID));
   return [...new Set([...fromSource, ...documented])].sort();
 }

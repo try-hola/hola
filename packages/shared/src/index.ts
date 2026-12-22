@@ -3240,10 +3240,10 @@ export type MetricsResponse = {
   memory_usage: Record<string, number>;
 };
 
-// ------------------------------------------------------
-// Documentation utilities
-// ------------------------------------------------------
-export * from './docs';
+// The API documentation tooling (OpenAPI/Swagger/ReDoc generators, examples,
+// type browser, changelog) is server-side and lives at the `@hola/shared/docs`
+// subpath. It is deliberately NOT re-exported here: this barrel is the
+// dashboard's import graph, and server tooling must not be reachable from it.
 export * from './tailscale-ingress';
 export * from './diagnostics';
 export * from './redact';

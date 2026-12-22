@@ -387,7 +387,7 @@ describe('credential boundaries', () => {
 describe('non-admin authorization sweep', () => {
   /** Every documented endpoint plus the spec-012 routes, with concrete ids. */
   async function endpoints(): Promise<Array<{ method: string; path: string }>> {
-    const { API_ENDPOINTS } = await import('../../../../shared/src/docs/api-explorer');
+    const { API_ENDPOINTS } = await import('@hola/shared/docs');
     const documented = API_ENDPOINTS.map((e) => ({ method: e.method, path: e.path.replace(/\{[^}]+\}/g, 'x1') }));
     return [
       ...documented,

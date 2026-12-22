@@ -7,7 +7,12 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- The API documentation tooling in `@hola/shared` (OpenAPI, Swagger and ReDoc generators,
+  examples, type browser, changelog) moved to the `@hola/shared/docs` subpath and is no longer
+  re-exported from the package root, which the dashboard imports (#535). The dashboard's build
+  no longer reaches server-side code; the `/docs` routes are unchanged.
 
 ## 0.11.0-rc.20 (`cli-v0.11.0-rc.20`)
 
