@@ -486,7 +486,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "1f0b2ab2000a2a681ea3cdcb9685fa2ff47de6c2152cecd4ac1618fff359546e",
+  "inputFingerprint": "8602b45953a340cbe9e0324f4f3518f96b13b763f940b5a5cd439c1f9b8b80a8",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -706,10 +706,6 @@
     },
     {
       "action": "Owner runs the image, bundle and attestation verification in docs/release/ARTIFACT_TRUST.md \"Verify by hand\" against a signed release and installs on a qualification VM against the signed catalog (hola#652).",
-      "anchor": "hola#652"
-    },
-    {
-      "action": "Owner signs or withdraws the two remo pre-releases, and the first stable signed release moves :latest; then re-run artifacts check (hola#652).",
       "anchor": "hola#652"
     },
     {
@@ -1210,7 +1206,7 @@
         "hola#551",
         "hola#552"
       ],
-      "evidence": 11,
+      "evidence": 12,
       "id": "05",
       "openBlockers": 6,
       "priority": "P0",
