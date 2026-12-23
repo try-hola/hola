@@ -486,7 +486,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "236f9ee0d1b6aff213b02ffec487d02860245ef2c28525f3abe84e3a823759cd",
+  "inputFingerprint": "1f0b2ab2000a2a681ea3cdcb9685fa2ff47de6c2152cecd4ac1618fff359546e",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -546,6 +546,10 @@
       "action": "Owner approves or amends docs/release/POLICY.md."
     },
     {
+      "action": "Owner approves the backfill dispatch; the weekly rescan runs on its schedule or by owner-approved dispatch.",
+      "anchor": "apps#306"
+    },
+    {
       "action": "Owner authorises and runs the disposable fork test described in hola#652 step 2.",
       "anchor": "hola#652"
     },
@@ -586,9 +590,6 @@
     },
     {
       "action": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed."
-    },
-    {
-      "action": "Owner dispatches the backfill and the rescan, and widens the bot exception in try-hola/apps settings."
     },
     {
       "action": "Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1)."
@@ -1211,7 +1212,7 @@
       ],
       "evidence": 11,
       "id": "05",
-      "openBlockers": 7,
+      "openBlockers": 6,
       "priority": "P0",
       "risk": {
         "class": "security",

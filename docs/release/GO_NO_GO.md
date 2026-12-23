@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `236f9ee0d1b6aff213b02ffec487d02860245ef2c28525f3abe84e3a823759cd`.
+Approval on record: absent. Input fingerprint: `1f0b2ab2000a2a681ea3cdcb9685fa2ff47de6c2152cecd4ac1618fff359546e`.
 
 ## Why
 
@@ -150,7 +150,7 @@ Not frozen because:
 | 02 | P0 | In review | security/high | hola#522 | 3 | 4 |
 | 03 | P0 | In review | security/high | hola#500, hola#531 | 3 | 3 |
 | 04 | P0 | In review | security/high | hola#438, hola#478, hola#525 | 3 | 6 |
-| 05 | P0 | In progress | security/high | hola#527, hola#528, hola#551, hola#552 | 11 | 7 |
+| 05 | P0 | In progress | security/high | hola#527, hola#528, hola#551, hola#552 | 11 | 6 |
 | 06 | P0 | In review | security/high | hola#534, hola#535, hola#536, hola#549, hola#551, hola#552, hola#691 | 3 | 3 |
 | 07 | P0 | In progress | data-loss/high | apps#45, hola#284, hola#562 | 4 | 4 |
 | 08 | P0 | In progress | data-loss/high | hola#538, hola#539, hola#540 | 4 | 4 |
@@ -249,6 +249,7 @@ Open critical issues: none.
 - Owner applies or rejects specs/018-release-docs-governance/notion-updates.md.
 - Owner approves and merges the try-hola/apps spec 023 change, then runs the integration test with HOLA_IT_ATTESTED_BUNDLE naming an attested pre-release.
 - Owner approves or amends docs/release/POLICY.md.
+- Owner approves the backfill dispatch; the weekly rescan runs on its schedule or by owner-approved dispatch. (apps#306)
 - Owner authorises and runs the disposable fork test described in hola#652 step 2. (hola#652)
 - Owner authorizes an independent run and the preview. (hola#692)
 - Owner authorizes recruitment of about five to ten participants and the approved channel (docs/release/preview/README.md).
@@ -261,7 +262,6 @@ Open critical issues: none.
 - Owner creates the categories (docs/community/discussions.md, owner steps) and checks each form (hola#699). (hola#699)
 - Owner delivers the get2know.io redesign (prompt 09) so the website exists. (hola#719)
 - Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
-- Owner dispatches the backfill and the rescan, and widens the bot exception in try-hola/apps settings.
 - Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1).
 - Owner enables private vulnerability reporting (hola#375, ledger task 38). (hola#375)
 - Owner enables private vulnerability reporting on both repositories.

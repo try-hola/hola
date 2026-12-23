@@ -4,11 +4,7 @@
  * attestations. From the first Hola release that ships it this list is FROZEN and
  * never grows: a test pins its hash. See docs/release/ARTIFACT_TRUST.md.
  *
- * PROVISIONAL until the catalog's attesting publish workflow is merged: it must be
- * regenerated once after that merge (and the pinned hash updated in the same
- * commit) before the first Hola release that ships it.
- *
- * Generated 2026-12-22 against try-hola/apps 0e47b17d33e19d4205501c9650873bab666d3d44 by
+ * Generated 2026-12-23 against try-hola/apps 611cd064570ade91bfc061f5dc707e68c6d4d57c by
  * `bun run --cwd packages/release supply-chain grandfather`.
  */
 

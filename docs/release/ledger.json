@@ -597,13 +597,13 @@
         },
         {
           "what": "The grandfather list is provisional (generated against the catalog before the apps merge).",
-          "removableBy": "After the apps merge and before the hola merge, rerun packages/release supply-chain grandfather and update the pinned hash in the same commit.",
+          "removableBy": "After the apps merge and before the hola merge, rerun packages/release supply-chain grandfather and update the pinned hash in the same commit. Done 2026-12-23 against try-hola/apps 611cd06 (the merge of try-hola/apps#280): same 35 references and digests, pinned hash unchanged.",
           "since": "2026-12-22",
-          "open": true
+          "open": false
         },
         {
-          "what": "Grandfathered bundles have no attestations (optional backfill), the scheduled rescan has not been dispatched, and the apps branch-protection exception for qualification/*.json has not been widened.",
-          "removableBy": "Owner dispatches the backfill and the rescan, and widens the bot exception in try-hola/apps settings.",
+          "what": "Grandfathered bundles have no attestations (optional backfill, try-hola/apps#306) and the scheduled rescan has not run yet. (No bot exception is needed: try-hola/apps main has no branch protection, checked 2026-12-23.)",
+          "removableBy": "Owner approves the backfill dispatch; the weekly rescan runs on its schedule or by owner-approved dispatch.",
           "since": "2026-12-22",
           "open": true
         }
