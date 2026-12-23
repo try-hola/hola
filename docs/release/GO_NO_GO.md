@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `1f0b2ab2000a2a681ea3cdcb9685fa2ff47de6c2152cecd4ac1618fff359546e`.
+Approval on record: absent. Input fingerprint: `8602b45953a340cbe9e0324f4f3518f96b13b763f940b5a5cd439c1f9b8b80a8`.
 
 ## Why
 
@@ -150,7 +150,7 @@ Not frozen because:
 | 02 | P0 | In review | security/high | hola#522 | 3 | 4 |
 | 03 | P0 | In review | security/high | hola#500, hola#531 | 3 | 3 |
 | 04 | P0 | In review | security/high | hola#438, hola#478, hola#525 | 3 | 6 |
-| 05 | P0 | In progress | security/high | hola#527, hola#528, hola#551, hola#552 | 11 | 6 |
+| 05 | P0 | In progress | security/high | hola#527, hola#528, hola#551, hola#552 | 12 | 6 |
 | 06 | P0 | In review | security/high | hola#534, hola#535, hola#536, hola#549, hola#551, hola#552, hola#691 | 3 | 3 |
 | 07 | P0 | In progress | data-loss/high | apps#45, hola#284, hola#562 | 4 | 4 |
 | 08 | P0 | In progress | data-loss/high | hola#538, hola#539, hola#540 | 4 | 4 |
@@ -296,7 +296,6 @@ Open critical issues: none.
 - Owner runs the Hangar governance checks across both repositories and records the result.
 - Owner runs the image and attestation commands in docs/release/ARTIFACT_TRUST.md "Verify by hand" against cli-v0.11.0-rc.19 or later and records the result (hola#652). (hola#652)
 - Owner runs the image, bundle and attestation verification in docs/release/ARTIFACT_TRUST.md "Verify by hand" against a signed release and installs on a qualification VM against the signed catalog (hola#652). (hola#652)
-- Owner signs or withdraws the two remo pre-releases, and the first stable signed release moves :latest; then re-run artifacts check (hola#652). (hola#652)
 - Owner triages the private findings referenced by hola#694. (hola#694)
 - Owner verifies Settings -> Actions -> Workflow permissions = read, or re-runs governance check with an admin token.
 - Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.

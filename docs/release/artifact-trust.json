@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "checkedAt": "2026-12-22T21:13:24.066Z",
+  "checkedAt": "2026-12-23T21:03:26.385Z",
   "checker": {
     "command": "bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json",
     "anonymous": true
@@ -9,22 +9,19 @@
     "refs": 37,
     "anonymousPullable": 37,
     "signed": 35,
-    "sbomAttested": 0,
-    "scanAttested": 0,
-    "grandfathered": 35,
+    "sbomAttested": 32,
+    "scanAttested": 32,
+    "grandfathered": 29,
     "coverage": {
-      "eligible": 0,
-      "sbom": "n/a",
-      "scan": "n/a"
+      "eligible": 6,
+      "sbom": 100,
+      "scan": 100
     },
     "grandfatheredRefs": [
       "ghcr.io/try-hola/actual-budget:1.3.4",
       "ghcr.io/try-hola/audiobookshelf:0.1.0",
-      "ghcr.io/try-hola/backrest:2.2.4",
       "ghcr.io/try-hola/bookstack:0.1.1",
       "ghcr.io/try-hola/calibre-web:1.4.1",
-      "ghcr.io/try-hola/code-server:0.1.0",
-      "ghcr.io/try-hola/craft-apps:0.1.3",
       "ghcr.io/try-hola/dozzle:0.1.3",
       "ghcr.io/try-hola/freshrss:0.1.0",
       "ghcr.io/try-hola/gitea:3.0.2",
@@ -32,7 +29,6 @@
       "ghcr.io/try-hola/hangar:1.4.11",
       "ghcr.io/try-hola/hangar:2.0.0-rc.1",
       "ghcr.io/try-hola/hindsight:0.2.1",
-      "ghcr.io/try-hola/hindsight:0.3.0",
       "ghcr.io/try-hola/homepage:1.4.4",
       "ghcr.io/try-hola/immich:2.1.6",
       "ghcr.io/try-hola/jellyfin:0.1.0",
@@ -46,9 +42,7 @@
       "ghcr.io/try-hola/open-webui:0.1.2",
       "ghcr.io/try-hola/paperless-ngx:3.0.6",
       "ghcr.io/try-hola/postiz:2.2.5",
-      "ghcr.io/try-hola/remo:0.10.3",
       "ghcr.io/try-hola/running-man:0.1.6",
-      "ghcr.io/try-hola/stirling-pdf:0.1.0",
       "ghcr.io/try-hola/tuxee:0.1.3",
       "ghcr.io/try-hola/uptime-kuma:2.0.4",
       "ghcr.io/try-hola/vaultwarden:1.4.6",
@@ -69,10 +63,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -87,16 +82,17 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
-      "ref": "ghcr.io/try-hola/backrest:2.2.4",
+      "ref": "ghcr.io/try-hola/backrest:3.0.0",
       "manifestStatus": 200,
-      "digest": "sha256:1905068305fdbdc20e8e861e31c1de8a8ae63ff7c1beba21d30a362f82aae5a1",
+      "digest": "sha256:02754f23e81d6153c59cf36ddb3df5630e84c138f741d5ff022a2697d5d7f243",
       "signature": {
         "sigTag": 404,
         "referrers": 404,
@@ -105,11 +101,12 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 1,
+        "provenance": 1
       },
-      "grandfathered": true
+      "attestationsReadable": true,
+      "grandfathered": false
     },
     {
       "ref": "ghcr.io/try-hola/bookstack:0.1.1",
@@ -123,10 +120,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 8,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -141,16 +139,17 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
-      "ref": "ghcr.io/try-hola/code-server:0.1.0",
+      "ref": "ghcr.io/try-hola/code-server:0.1.1",
       "manifestStatus": 200,
-      "digest": "sha256:8c2f3a1902cadbc1fb1337b3c3dbc2407e2abcdb9d6a94640f25716b06637aa6",
+      "digest": "sha256:dae5d4436e5bd25e670c537798f3f6d4031fa9a7638ad9f711cf1cca658ce5cf",
       "signature": {
         "sigTag": 404,
         "referrers": 404,
@@ -159,16 +158,17 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 1,
+        "provenance": 1
       },
-      "grandfathered": true
+      "attestationsReadable": true,
+      "grandfathered": false
     },
     {
-      "ref": "ghcr.io/try-hola/craft-apps:0.1.3",
+      "ref": "ghcr.io/try-hola/craft-apps:0.1.4",
       "manifestStatus": 200,
-      "digest": "sha256:9d62905ff7b733332f9634512bc3e6baae5715558b01b3cf43773f3b55ba13c1",
+      "digest": "sha256:8852336c13afd3ce084211cfa9e93790f7aee8c0d09bc7393edbf1f49d8f4c46",
       "signature": {
         "sigTag": 404,
         "referrers": 404,
@@ -177,11 +177,12 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 2,
+        "scan": 1,
+        "provenance": 1
       },
-      "grandfathered": true
+      "attestationsReadable": true,
+      "grandfathered": false
     },
     {
       "ref": "ghcr.io/try-hola/dozzle:0.1.3",
@@ -195,10 +196,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -213,10 +215,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -231,10 +234,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 8,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -249,10 +253,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 12,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -267,11 +272,31 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
+    },
+    {
+      "ref": "ghcr.io/try-hola/hangar:2.0.0-rc.2",
+      "manifestStatus": 200,
+      "digest": "sha256:f3ff64c49a9293817825d73cbcbf8c8a4e31d4d5408300ebd1a88a380411b201",
+      "signature": {
+        "sigTag": 404,
+        "referrers": 404,
+        "referrerSignatures": 0,
+        "fallbackTag": 200
+      },
+      "signed": true,
+      "attestations": {
+        "sbom": 2,
+        "scan": 1,
+        "provenance": 1
+      },
+      "attestationsReadable": true,
+      "grandfathered": false
     },
     {
       "ref": "ghcr.io/try-hola/hangar:2.0.0-rc.1",
@@ -289,6 +314,7 @@
         "scan": 0,
         "provenance": 1
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -307,12 +333,13 @@
         "scan": 0,
         "provenance": 2
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
-      "ref": "ghcr.io/try-hola/hindsight:0.3.0",
+      "ref": "ghcr.io/try-hola/hindsight:0.3.1",
       "manifestStatus": 200,
-      "digest": "sha256:634670cbb97f68990d79d2165fdc6ca7501b9bf55042ea22860a40215332e221",
+      "digest": "sha256:9828c74686bd75c95498b842dbebbfe4e42de96a87be5a0b63cd8b2c79ae9ec5",
       "signature": {
         "sigTag": 404,
         "referrers": 404,
@@ -321,11 +348,12 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
+        "sbom": 8,
+        "scan": 1,
         "provenance": 1
       },
-      "grandfathered": true
+      "attestationsReadable": true,
+      "grandfathered": false
     },
     {
       "ref": "ghcr.io/try-hola/homepage:1.4.4",
@@ -339,10 +367,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 8,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -357,10 +386,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 20,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -375,10 +405,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -393,10 +424,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 12,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -411,10 +443,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 8,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -429,10 +462,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -447,10 +481,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -465,10 +500,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 12,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -487,6 +523,7 @@
         "scan": 0,
         "provenance": 2
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -501,10 +538,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 2,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -519,10 +557,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 8,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -537,10 +576,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 12,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -555,28 +595,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 16,
+        "scan": 2,
+        "provenance": 4
       },
-      "grandfathered": true
-    },
-    {
-      "ref": "ghcr.io/try-hola/remo:0.10.3",
-      "manifestStatus": 200,
-      "digest": "sha256:aa8a3ed6fd2d9820bd1b92ce65bcea3ccc9c37aa395c7be88ec54943e00a4dc8",
-      "signature": {
-        "sigTag": 404,
-        "referrers": 404,
-        "referrerSignatures": 0,
-        "fallbackTag": 200
-      },
-      "signed": true,
-      "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
-      },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -591,16 +614,17 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 6,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
-      "ref": "ghcr.io/try-hola/stirling-pdf:0.1.0",
+      "ref": "ghcr.io/try-hola/stirling-pdf:0.1.1",
       "manifestStatus": 200,
-      "digest": "sha256:7bfdb752a86495574f84350d88685590cefa37d4ed7550a8023512da2753625a",
+      "digest": "sha256:02220feb95792181bb7c2a2e102da0de9d2969a79e03ff7846044a4ae034af5c",
       "signature": {
         "sigTag": 404,
         "referrers": 404,
@@ -609,11 +633,12 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 2,
+        "scan": 1,
+        "provenance": 1
       },
-      "grandfathered": true
+      "attestationsReadable": true,
+      "grandfathered": false
     },
     {
       "ref": "ghcr.io/try-hola/tuxee:0.1.3",
@@ -627,10 +652,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -645,10 +671,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -663,10 +690,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -681,10 +709,11 @@
       },
       "signed": true,
       "attestations": {
-        "sbom": 0,
-        "scan": 0,
-        "provenance": 2
+        "sbom": 4,
+        "scan": 2,
+        "provenance": 4
       },
+      "attestationsReadable": true,
       "grandfathered": true
     },
     {
@@ -703,6 +732,7 @@
         "scan": 0,
         "provenance": 0
       },
+      "attestationsReadable": true,
       "grandfathered": false
     },
     {
@@ -721,6 +751,7 @@
         "scan": 0,
         "provenance": 0
       },
+      "attestationsReadable": true,
       "grandfathered": false
     }
   ]
