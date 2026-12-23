@@ -20,6 +20,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
   SBOMs. `artifacts check` now reports attestation coverage (`artifact-trust.json` schema 2).
   See [docs/release/ARTIFACT_TRUST.md](docs/release/ARTIFACT_TRUST.md).
 
+- **Waiver reasons on the supply-chain panel and in the CLI** (spec 023, scan-summary
+  amendment A1): when a catalog bundle's scan summary lists waivers in effect and carries their
+  reviewed reason and tracking issue, the install review and deployment panels, `hola show` and
+  `hola app inspect` (text and `--json`) show them. Summaries without them are accepted exactly as
+  before; a malformed reason or an issue link outside `https://github.com/try-hola/` is treated
+  like any other malformed summary.
+
 - **HSTS on app and dashboard routes** (#708): every HTTPS route Hola emits (apps, the
   dashboard, the Traefik dashboard, Authentik and the base-domain redirect) now sends
   `Strict-Transport-Security` with a 180-day `max-age` and never `preload`. Traefik sends it only

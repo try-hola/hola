@@ -26,7 +26,7 @@ export type ScanSummaryView = {
     fixable: { critical: number; high: number };
     fixableIds: { critical: string[]; high: string[] };
     upstreamSignature: 'verified' | 'not-declared' | 'failed' }>;
-  waivers: Array<{ id: string; repository: string; expires: string }>;
+  waivers: Array<{ id: string; repository: string; expires: string; reason?: string; issue?: string }>; // reason/issue: scan-summary.md A1
 };
 export type BundleSupplyChainRecord = {
   sbom: AttestationVerdict; scan: AttestationVerdict;
@@ -76,7 +76,7 @@ SDK (`packages/sdk/src/index.ts`): `catalog.versionSbom(appId, version, { image,
 | `hola app inspect <appId> [--version <v>] [--source <id>] [--channel <c>] [--json]` | NEW, in the existing `app` group (`cli/src/index.ts:608`): signature line + supply-chain block for a catalog version, via `catalog.versionDetail` |
 | `hola app sbom <deploymentId> --image <ref> --platform <os/arch> [-o <file>]` | NEW: writes the verified SBOM (stdout when no `-o`); exit 1 with the server's reason when unavailable |
 
-Text vocabulary (shared by CLI and dashboard via one label module): `Supply chain: SBOM <verified|not verified|could not be checked>, scan <…>`; `Published before supply-chain attestations (grandfathered)`; `Scanned <date> with trivy <v>, DB <updatedAt>`; per image `<ref> [<platforms>]: CRITICAL <n> (<f> fixable) · HIGH <n> (<f> fixable) · MEDIUM <n> · LOW <n>`; `Waivers in effect: <id> (<repository>, until <date>)`; `Not covered by the bundle's attestations: <ref>`; `Not recorded (installed before supply-chain verification)`. The word "verified" appears only for a `verified` verdict. Counts are printed only from `summary` (i.e. a verified scan).
+Text vocabulary (shared by CLI and dashboard via one label module): `Supply chain: SBOM <verified|not verified|could not be checked>, scan <…>`; `Published before supply-chain attestations (grandfathered)`; `Scanned <date> with trivy <v>, DB <updatedAt>`; per image `<ref> [<platforms>]: CRITICAL <n> (<f> fixable) · HIGH <n> (<f> fixable) · MEDIUM <n> · LOW <n>`; `Waivers in effect: <id> (<repository>, until <date>)`, then per waiver that carries them (scan-summary.md A1) its reason and tracking issue; `Not covered by the bundle's attestations: <ref>`; `Not recorded (installed before supply-chain verification)`. The word "verified" appears only for a `verified` verdict. Counts are printed only from `summary` (i.e. a verified scan).
 
 ## Dashboard
 

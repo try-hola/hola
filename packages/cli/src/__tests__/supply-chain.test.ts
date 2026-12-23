@@ -98,6 +98,37 @@ describe('supply-chain text', () => {
     expect(out.replace('not verified', '')).not.toMatch(/(?<!not )\bverified\b/);
   });
 
+  const REASON = 'Present in the pinned image when the publish gate was introduced.';
+  const ISSUE = 'https://github.com/try-hola/apps/issues/281';
+  const withWaivers = (waivers: NonNullable<Recorded['summary']>['waivers']) =>
+    record({ summary: { ...record().summary!, waivers } });
+
+  it('waivers without a reason (older summaries) print exactly the one line they always did', () => {
+    const lines = supplyChainLines(record());
+    const at = lines.indexOf('  Waivers in effect: CVE-2026-0002 (ghcr.io/example/app, until 2027-01-21)');
+    expect(at).toBeGreaterThan(-1);
+    expect(lines[at + 1]).toBeUndefined();
+  });
+
+  it('a waiver reason and tracking issue print under the waiver line', () => {
+    const base = { repository: 'ghcr.io/example/app', expires: '2027-01-21' };
+    const lines = supplyChainLines(
+      withWaivers([
+        { id: 'CVE-2026-0002', ...base, reason: REASON, issue: ISSUE },
+        { id: 'CVE-2026-0003', ...base },
+        { id: 'CVE-2026-0004', ...base, issue: ISSUE },
+        // Never printed: not a try-hola URL (the server would not have served it).
+        { id: 'CVE-2026-0005', ...base, issue: 'https://example.test/x' },
+      ]),
+    );
+    const at = lines.findIndex((l) => l.startsWith('  Waivers in effect: '));
+    expect(lines.slice(at + 1)).toEqual([
+      `    CVE-2026-0002: ${REASON}`,
+      `      tracking issue: ${ISSUE}`,
+      `    CVE-2026-0004 tracking issue: ${ISSUE}`,
+    ]);
+  });
+
   it('grandfathered, disabled, not recorded, old server, uncovered, trust changed', () => {
     expect(text({ ...unverified('unsigned'), grandfathered: true, images: [] })).toContain(
       'Published before supply-chain attestations (grandfathered)',
@@ -172,6 +203,32 @@ describe('commands', () => {
     await runAppInspect('gitea', { json: true, appVersion: '1.0.0', source: 's', channel: 'beta' }, { sdk });
     expect(versionDetail).toHaveBeenLastCalledWith('gitea', '1.0.0', 's', 'beta');
     expect(JSON.parse(logs.join('\n')).bundleSupplyChain).toEqual(bundleSupplyChain);
+  });
+
+  it('--json carries a waiver reason and issue verbatim (show and app inspect)', async () => {
+    const waivers = [
+      {
+        id: 'CVE-2026-0002',
+        repository: 'ghcr.io/example/app',
+        expires: '2027-01-21',
+        reason: 'Present in the pinned image when the publish gate was introduced.',
+        issue: 'https://github.com/try-hola/apps/issues/281',
+      },
+    ];
+    const detailed = record({ summary: { ...record().summary!, waivers } });
+    await runShow('a-1', { json: true }, { sdk: deployment(detailed) });
+    expect(JSON.parse(logs.join('\n')).supplyChain.summary.waivers).toEqual(waivers);
+    logs = [];
+    await runShow('a-1', {}, { sdk: deployment(detailed) });
+    expect(logs.join('\n')).toContain(`CVE-2026-0002: ${waivers[0]!.reason}`);
+    logs = [];
+    const versionDetail = vi.fn(async () => ({ version: '1.4.1', bundleSupplyChain: detailed }));
+    const sdk = { catalog: { versionDetail } } as unknown as HolaSdk;
+    await runAppInspect('gitea@1.4.1', { json: true }, { sdk });
+    expect(JSON.parse(logs.join('\n')).bundleSupplyChain.summary.waivers).toEqual(waivers);
+    logs = [];
+    await runAppInspect('gitea@1.4.1', {}, { sdk });
+    expect(logs.join('\n')).toContain(`tracking issue: ${waivers[0]!.issue}`);
   });
 
   it('app inspect exits 1 with the server’s refusal', async () => {

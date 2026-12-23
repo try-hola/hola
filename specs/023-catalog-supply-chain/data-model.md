@@ -45,7 +45,7 @@ Identity: `(id, repository)`, unique. **State**: valid while today (UTC) ≤ `ex
 | `db` | object | `{ ref: "<repo>@sha256:…", updatedAt: <RFC 3339> }` |
 | `scannedAt` | RFC 3339 | scan start |
 | `images[]` | ImageResult | one per `(ref, platform)`, ordered by service then platform |
-| `waivers[]` | `{ id, repository, expires }` | waivers applied in this run |
+| `waivers[]` | `{ id, repository, expires, reason?, issue? }` | waivers applied in this run; `reason`/`issue` optional, copied from `security/waivers.json` ([scan-summary.md](./contracts/scan-summary.md) amendment A1) |
 | `gate` | object | `{ result: "pass" \| "fail", blocking: Finding[] }` — published bundles always carry `pass` (a `fail` is never attested) |
 
 **ImageResult**: `service`, `ref`, `digest`, `platform`, `sbomName` (the SPDX document `name` of the SBOM attested for this image-platform — equal to `ref`; with `platform` it is how an SBOM attestation is matched to its image), `counts` (`{ critical, high, medium, low, unknown }`, integers ≥ 0), `fixable` (`{ critical, high }`, each ≤ the matching count), `fixableIds` (`{ critical: string[], high: string[] }`, advisory ids, sorted, de-duplicated), `upstreamSignature` (`"verified" | "not-declared" | "failed"`; a published bundle never carries `failed`).

@@ -60,7 +60,12 @@ export type ScanSummaryImage = {
   upstreamSignature: 'verified' | 'not-declared' | 'failed';
 };
 
-export type ScanWaiver = { id: string; repository: string; expires: string };
+/**
+ * A waiver the scan applied. `reason` and `issue` are copied from the catalog's
+ * reviewed `security/waivers.json` by summaries that carry them (contract
+ * amendment A1, scan-summary.md); older summaries have neither.
+ */
+export type ScanWaiver = { id: string; repository: string; expires: string; reason?: string; issue?: string };
 
 export type ScanSummaryView = {
   scanner: { name: string; version: string };
@@ -124,6 +129,13 @@ export function imageKey(ref: string): string | undefined {
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 /** An advisory identifier (CVE, GHSA, distro ids): one token, never free text. */
 const ADVISORY_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+/** A waiver's reviewed reason: 20–500 characters (the waiver schema's bounds), no control characters. */
+// eslint-disable-next-line no-control-regex
+const WAIVER_REASON = /^[^\u0000-\u001f\u007f-\u009f]{20,500}$/u;
+/** A waiver's tracking issue: a try-hola GitHub URL, printable ASCII, at most 200 characters. */
+const WAIVER_ISSUE = /^https:\/\/github\.com\/try-hola\/[!-~]+$/;
+const isWaiverIssue = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 200 && WAIVER_ISSUE.test(value);
 
 class Invalid extends Error {}
 
@@ -153,6 +165,21 @@ function advisoryId(value: unknown): string {
   const id = str(value, 64);
   if (!ADVISORY_ID.test(id)) throw new Invalid();
   return id;
+}
+
+function appliedWaiver(value: unknown): ScanWaiver {
+  const e = obj(value, ['id', 'repository', 'expires', 'reason', 'issue']);
+  const w: ScanWaiver = { id: advisoryId(e.id), repository: str(e.repository), expires: str(e.expires, 32) };
+  // Optional, but never half-understood: present and malformed drops the summary like any other field.
+  if (e.reason !== undefined) {
+    if (typeof e.reason !== 'string' || !WAIVER_REASON.test(e.reason)) throw new Invalid();
+    w.reason = e.reason;
+  }
+  if (e.issue !== undefined) {
+    if (!isWaiverIssue(e.issue)) throw new Invalid();
+    w.issue = e.issue;
+  }
+  return w;
 }
 
 function summaryImage(value: unknown): ScanSummaryImage {
@@ -221,10 +248,7 @@ export function coerceScanSummary(raw: unknown): ScanSummaryView | undefined {
       db: { ref: str(db.ref), updatedAt: str(db.updatedAt, 64) },
       scannedAt: str(r.scannedAt, 64),
       images: list(r.images).map(summaryImage),
-      waivers: list(r.waivers).map((w) => {
-        const e = obj(w, ['id', 'repository', 'expires']);
-        return { id: advisoryId(e.id), repository: str(e.repository), expires: str(e.expires, 32) };
-      }),
+      waivers: list(r.waivers).map(appliedWaiver),
     };
   } catch (error) {
     if (error instanceof Invalid) return undefined;
@@ -267,6 +291,11 @@ export function severityText(image: Pick<ScanSummaryImage, 'counts' | 'fixable'>
 
 export function waiverText(w: ScanWaiver): string {
   return `${w.id} (${w.repository}, until ${w.expires})`;
+}
+
+/** The waiver's tracking issue, only when it is a try-hola GitHub URL (what every surface may link to). */
+export function waiverIssueUrl(w: Pick<ScanWaiver, 'issue'>): string | undefined {
+  return isWaiverIssue(w.issue) ? w.issue : undefined;
 }
 
 export function uncoveredText(ref: string): string {
