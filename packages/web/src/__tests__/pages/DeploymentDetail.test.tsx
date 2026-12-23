@@ -712,6 +712,49 @@ describe('DeploymentDetail richer update check (#299)', () => {
     );
   });
 
+  // Spec 024: the guided path's waypoint is an explicit older version; when the
+  // server refuses it as superseded, the dialog shows why and resends only once
+  // the operator confirms.
+  it('a superseded upgrade target is confirmed in the dialog, then resent with allowSuperseded', async () => {
+    deploymentsApi.updateCheck.mockResolvedValue({
+      installedVersion: '1.0.0',
+      latestVersion: '2.0.0',
+      updateAvailable: true,
+      path: { ok: true },
+    });
+    deploymentsApi.promote.mockRejectedValueOnce(
+      Object.assign(new Error('1.5.0 has a waived vulnerability that 2.0.0 fixes.'), {
+        code: 'CONFLICT',
+        details: {
+          code: 'SUPERSEDED_VERSION',
+          supersession: {
+            status: 'superseded',
+            version: '1.5.0',
+            fixedVersion: '2.0.0',
+            findings: [{ id: 'CVE-2026-1000', repository: 'docker.io/example/app', exploited: null }],
+            assessedAt: '2026-12-23T00:00:00Z',
+          },
+        },
+      }),
+    );
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: /upgrade to 2\.0\.0/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^upgrade to 2\.0\.0$/i }));
+
+    const ack = await within(dialog).findByTestId('supersession-acknowledge');
+    expect(within(dialog).getByText(/CVE-2026-1000/)).toBeInTheDocument();
+    // Unconfirmed: confirming again does not call the server.
+    fireEvent.click(within(dialog).getByRole('button', { name: /^upgrade to 2\.0\.0$/i }));
+    expect(deploymentsApi.promote).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(ack);
+    fireEvent.click(within(dialog).getByRole('button', { name: /^upgrade to 2\.0\.0$/i }));
+    await waitFor(() =>
+      expect(deploymentsApi.promote).toHaveBeenLastCalledWith(deploymentId, { allowSuperseded: true }),
+    );
+  });
+
   it('never calls update-check when no update is available', async () => {
     deploymentsApi.byId.mockResolvedValue(deployment); // updateAvailable unset
     renderDetail();

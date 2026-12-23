@@ -11,7 +11,9 @@ import {
   supersessionRefusal,
   supersessionRemedy,
   updateFixHeadline,
+  withCurrentKevStaleness,
   type ScanSummaryView,
+  type SupersessionAssessment,
 } from '@hola/shared';
 
 const NOW = new Date('2026-12-23T12:00:00Z');
@@ -192,5 +194,28 @@ describe('bundleRepository', () => {
     ['localhost:5000/app:1.0.0', 'localhost:5000/app'],
   ])('%s → %s', (ref, repo) => {
     expect(bundleRepository(ref)).toBe(repo);
+  });
+});
+
+describe('withCurrentKevStaleness', () => {
+  const stored: SupersessionAssessment = {
+    status: 'superseded',
+    version: '1.0.0',
+    fixedVersion: '1.1.0',
+    findings: [],
+    kev: { catalogVersion: '2026.12.20', dateReleased: '2026-12-20T00:00:00Z', stale: false },
+    assessedAt: '2026-12-21T00:00:00Z',
+  };
+
+  test('a stored notice ages: more than 30 days after the snapshot it reads stale', () => {
+    expect(withCurrentKevStaleness(stored, new Date('2026-12-25T00:00:00Z'))).toBe(stored);
+    const later = withCurrentKevStaleness(stored, new Date('2027-02-01T00:00:00Z'));
+    expect(later.kev?.stale).toBe(true);
+    expect(stored.kev?.stale).toBe(false); // the stored copy is not mutated
+  });
+
+  test('without a KEV record nothing changes', () => {
+    const noKev: SupersessionAssessment = { ...stored, kev: undefined };
+    expect(withCurrentKevStaleness(noKev, new Date('2030-01-01T00:00:00Z'))).toBe(noKev);
   });
 });

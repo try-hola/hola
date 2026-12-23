@@ -55,6 +55,7 @@ import { mergeUpgradeAppEnv, splitRestoreEnvRecord } from './upgrade-env';
 import { assertNoComposeLiteralEdits, pinComposeLiteralEnv } from './compose-parser';
 import { resolveSpecMcp } from './manifest-mcp';
 import { assessCandidate, isOfficialRef } from './supersession';
+import { isOrderedVersion } from './rollback-boundary';
 import {
   deriveEnvNotCarriedKeys,
   judgeRestoreChoice,
@@ -1135,7 +1136,10 @@ export class RealDraftService implements DraftService {
     version: string | undefined,
     ociRef: string,
   ): Promise<SupersessionAssessment | undefined> {
-    if (!version || !isOfficialRef(ociRef) || !this.catalogService.getOfficialVersionDetailByRef) return undefined;
+    // An unordered version (`latest`: a digest-pinned ref with no tag) cannot be
+    // judged older than anything, so it is not worth the official re-pull.
+    if (!isOrderedVersion(version) || !isOfficialRef(ociRef) || !this.catalogService.getOfficialVersionDetailByRef)
+      return undefined;
     let official;
     try {
       official = await this.catalogService.getOfficialVersionDetailByRef(appId, version, ociRef);

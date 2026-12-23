@@ -27,6 +27,7 @@ import {
 import { ConflictError } from '../../middleware/error-mapping';
 import { OFFICIAL_NAMESPACE, OFFICIAL_SOURCE_ID } from '../../config/official-trust';
 import type { CatalogService } from './catalog';
+import { isOrderedVersion } from './rollback-boundary';
 
 type Logger = {
   warn(message: string, meta?: Record<string, unknown>): void;
@@ -96,7 +97,10 @@ export async function assessCandidate(
   },
 ): Promise<SupersessionAssessment | undefined> {
   const summary = officialVerifiedSummary(input.supplyChain);
-  if (!input.version || !summary || applicableWaivers(summary).length === 0) return undefined;
+  // A version with no numeric order (`latest`, e.g. a digest-pinned by-ref install
+  // whose ref carries no tag) cannot be judged older than anything: compared as
+  // 0.0.0 it would read as superseded by every catalog version, newer bundles included.
+  if (!isOrderedVersion(input.version) || !summary || applicableWaivers(summary).length === 0) return undefined;
   let fixed: { version: string; channel: string } | undefined;
   try {
     fixed = await fixedVersionFor(catalog, input.appId, input.version, input.channel);

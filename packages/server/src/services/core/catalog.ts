@@ -54,7 +54,7 @@ import {
   isValidHolaVersion,
 } from '@hola/shared';
 import { assertPlatformCompat, platformCompatFor, runningHolaVersion } from './platform-compat';
-import { coerceCatalogQualification, displayedQualification } from '@hola/shared';
+import { bundleRepository, coerceCatalogQualification, displayedQualification } from '@hola/shared';
 import type { CatalogQualification } from '@hola/shared';
 
 /**
@@ -787,13 +787,24 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     version: string,
     ociRef: string,
   ): Promise<GetCatalogAppVersionDetailResponse> {
-    const record = await (await this.sourcesService()).get('hola');
+    // Research R8: the ref's app id names the official app, and the ref must also
+    // be in that app's own bundle repository (one of its catalog entries'
+    // `refs.oci`). Another official-namespace repository that merely ends in the
+    // same name is a different bundle; nothing is pulled for it.
+    const { app, record } = await this.locateApp(appId, 'hola');
+    const repository = bundleRepository(ociRef);
+    const listed = this.wellFormedVersions(app, record.id).some(
+      (v) => typeof v.refs?.oci === 'string' && bundleRepository(v.refs.oci) === repository,
+    );
+    if (!listed) {
+      throw new Error(`REPOSITORY_NOT_IN_CATALOG: ${repository} is not the official '${appId}' bundle repository`);
+    }
     return this.pullValidateBuild({
       appId,
       source: 'hola',
       version,
       ociRef,
-      ...(record?.allowRegistries ? { extraAllowlist: record.allowRegistries } : {}),
+      ...(record.allowRegistries ? { extraAllowlist: record.allowRegistries } : {}),
     });
   }
 

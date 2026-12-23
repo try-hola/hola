@@ -94,7 +94,7 @@ export function record(
 
 export type Versions = Record<string, { channel?: string; supplyChain?: BundleSupplyChainRecord; fail?: string }>;
 
-export function makeCatalog(versions: Versions): CatalogArg & { pulls: string[] } {
+export function makeCatalog(versions: Versions): CatalogArg & { pulls: string[]; officialPulls: string[] } {
   const pulls: string[] = [];
   const catalog = {
     pulls,
@@ -120,8 +120,28 @@ export function makeCatalog(versions: Versions): CatalogArg & { pulls: string[] 
         ...(v.supplyChain ? { bundleSupplyChain: v.supplyChain } : {}),
       };
     },
+    // Install by registry address: the by-ref pull is judged by the operator's root
+    // (no official summary); the official re-verification reads the version's record.
+    officialPulls: [] as string[],
+    getVersionDetailByRef: async (ociRef: string) => {
+      const name = ociRef.split('@')[0]!.split('/').pop()!;
+      const colon = name.indexOf(':');
+      return {
+        appId: colon >= 0 ? name.slice(0, colon) : name,
+        version: colon >= 0 ? name.slice(colon + 1) : 'latest',
+        defaultEnv: [],
+        defaults: { ports: [{ container: 80, protocol: 'tcp' }], volumes: [] },
+        composeOverride: COMPOSE,
+      };
+    },
+    getOfficialVersionDetailByRef: async (_appId: string, version: string, ociRef: string) => {
+      catalog.officialPulls.push(ociRef);
+      const v = versions[version];
+      if (!v?.supplyChain) throw new Error(`no official record for ${version}`);
+      return { version, defaultEnv: [], bundleSupplyChain: v.supplyChain };
+    },
   };
-  return catalog as unknown as CatalogArg & { pulls: string[] };
+  return catalog as unknown as CatalogArg & { pulls: string[]; officialPulls: string[] };
 }
 
 function makeValidation(): ValidationArg {

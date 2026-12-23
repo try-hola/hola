@@ -214,7 +214,8 @@ CRITICAL or HIGH finding of the candidate is fixed when the newer summary neithe
 fixable nor waives it. Only summaries verified against the official trust root count; the
 catalog index only says which versions exist. Custom catalogs, install-by-ref of other
 registries and grandfathered or unattested versions are not assessed (an official-namespace
-install-by-ref is assessed like the catalog version it names).
+install-by-ref from the app's own catalog repository is assessed like the catalog version its tag
+names).
 
 **Where "known exploited" comes from.** The scan summary may carry a `kev` record (contract
 amendment A2): which of the ids it considers the reviewed snapshot of CISA's Known Exploited
@@ -247,7 +248,8 @@ amendment A2 is the oldest one the official catalog supports. Until then rules 1
 verified summaries and rule 2 has no data: findings read "not recorded".
 
 **Not covered:** a finding listed as exploited after the newer version was attested; versions
-that are not in the official catalog; vulnerabilities no summary reports.
+that are not in the official catalog; an install-by-ref pinned by digest alone (no tag names its
+version); vulnerabilities no summary reports.
 
 ## Official versus custom catalogs
 

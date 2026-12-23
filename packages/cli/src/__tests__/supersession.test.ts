@@ -119,6 +119,16 @@ describe('commands', () => {
     expect(errors.join('\n')).toContain('--allow-superseded');
   });
 
+  it('install --json stops with one JSON error document carrying the code', async () => {
+    const sdk = installSdk(exploited());
+    await runInstall('app', { noStream: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(sdk.calls).toEqual([]);
+    expect(process.exitCode).toBe(1);
+    const doc = JSON.parse(logs.join('\n'));
+    expect(doc.error.code).toBe('SUPERSEDED_EXPLOITED');
+    expect(doc.error.details.supersession.fixedVersion).toBe('1.4.11');
+  });
+
   it('install with --allow-superseded sends the confirmation', async () => {
     const sdk = installSdk(assessment());
     await runInstall('app', { noStream: true, allowSuperseded: true }, { sdk: sdk as unknown as HolaSdk });
@@ -204,6 +214,25 @@ describe('commands', () => {
     logs.length = 0;
     await runShow('app-1', { json: true }, { sdk: sdk as unknown as HolaSdk });
     expect(JSON.parse(logs.join('\n')).updateCheck.fixesWaivedFindings.fixedVersion).toBe('1.4.11');
+  });
+
+  it('show prefers the update check it just ran over the stored notice, even when the check cleared it', async () => {
+    const sdk = {
+      deployments: {
+        byId: vi.fn(async () => ({ ...deployment, updateAvailable: true, updateFixNotice: assessment() })),
+        updateCheck: vi.fn(async () => ({
+          installedVersion: '1.4.10',
+          latestVersion: '1.4.11',
+          updateAvailable: true,
+        })),
+      },
+    };
+    await runShow('app-1', {}, { sdk: sdk as unknown as HolaSdk });
+    expect(logs.join('\n')).not.toContain('Security update');
+    logs.length = 0;
+    sdk.deployments.updateCheck.mockRejectedValueOnce(new Error('old server'));
+    await runShow('app-1', {}, { sdk: sdk as unknown as HolaSdk });
+    expect(logs.join('\n')).toContain('Security update'); // the stored notice, when the check is unavailable
   });
 
   it('show does not call the update check without an update, and survives a failing one', async () => {

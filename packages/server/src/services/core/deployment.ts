@@ -109,6 +109,7 @@ import {
   newestEligibleVersion,
   STABLE_CHANNEL,
   assessSupersession,
+  withCurrentKevStaleness,
   elevatedGrantId,
   GRANT_HISTORY_ALL_GRANTS,
   type InstanceReason,
@@ -404,6 +405,13 @@ const DEFERRED_ON_STOP_MESSAGES: Record<DeferrableReason, string> = {
 
 /** How often a re-apply job deferred on SSO probes Authentik again (#774). */
 const SSO_RETRY_INTERVAL_MS = 60_000;
+
+/**
+ * Spec 024 (FR-012): the longest a rollback waits for the superseded-version
+ * check's bundle pull of the fixed version. Past it the rollback proceeds
+ * without the warning; a rollback is never delayed or refused by this feature.
+ */
+const ROLLBACK_SUPERSESSION_BOUND_MS = 5_000;
 
 /**
  * Whether an app's declared auth makes its lifecycle jobs provision SSO objects:
@@ -1821,8 +1829,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
   protected async ensureLayout(deploymentId: string): Promise<void> {
     void deploymentId;
   }
-  protected async persistDeployment(deployment: EnhancedDeploymentDetail): Promise<void> {
+  /** `quiet` writes without the `deployment_update` event (see the real override). */
+  protected async persistDeployment(
+    deployment: EnhancedDeploymentDetail,
+    options: { quiet?: boolean } = {},
+  ): Promise<void> {
     void deployment;
+    void options;
   }
   protected async persistRelease(release: Release): Promise<void> {
     void release;
@@ -2458,31 +2471,13 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     return pickDefaultRollbackTarget(candidates, currentReleaseId, activeVersion);
   }
 
-  /**
-   * Does rolling back from the active release to `targetReleaseId` cross a
-   * one-way upgrade boundary (#584)? See `RollbackBoundary` for the three
-   * verdicts, and `oneWayBoundaries` for which releases count.
-   *
-   * The boundary is judged over the RANGE (target, current], not just the
-   * active release: rolling 2.0 → 4.0 back to 2.0 crosses 3.0's migration even
-   * when 4.0 itself declares nothing, and the data on disk is 3.0's or later.
-   * Only releases this deployment actually ran are consulted — they are the
-   * ones that can have migrated its data. A release in range counts only when
-   * its one-way declaration is not one the TARGET already carries: the catalog
-   * copies a major's `upgrade` block onto that major's patch bumps, so
-   * uptime-kuma 2.0.3 → 2.0.2 (both `breaking: true, required`) crosses no
-   * migration, while gitea 3.0.0 → 2.0.2 does. An intermediate release whose
-   * manifest cannot be read is skipped rather than turning the verdict into
-   * `unknown`: a refusal needs positive evidence, and the endpoints decide
-   * whether there is a range to judge at all.
-   *
-   * Versions that are not numeric (`latest`) have no order to judge, so they
-   * read as `unknown` too.
-   */
   /** Catalog the superseded-version check reads (spec 024). Base: none, so no assessment. */
   protected supersessionCatalog(): Pick<CatalogService, 'getVersions' | 'getVersionDetail'> | undefined {
     return undefined;
   }
+
+  /** How long a rollback waits on the superseded-version check's pull (FR-012). */
+  protected rollbackSupersessionBoundMs = ROLLBACK_SUPERSESSION_BOUND_MS;
 
   /**
    * Spec 024 for a release already on this deployment (a rollback target): is its
@@ -2510,7 +2505,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         const v = (await this.readReleaseFacts(deployment.id, r.id))?.version;
         if (v && !known.has(v)) known.set(v, summary);
       }
-      return await assessCandidate(catalog, {
+      const assessment = assessCandidate(catalog, {
         appId: deployment.app,
         version: facts?.version,
         channel: deployment.channel,
@@ -2518,6 +2513,29 @@ abstract class InMemoryDeploymentService implements DeploymentService {
         known,
         allowPull: options.allowPull,
       });
+      if (!options.allowPull) return await assessment;
+      // FR-012: a rollback is never delayed by this check. The fixed version's
+      // bundle pull is bounded; past the bound the rollback goes ahead without
+      // the warning (the pull itself finishes, or fails, in the background).
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const bound = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), this.rollbackSupersessionBoundMs);
+      });
+      try {
+        const settled = await Promise.race([assessment, bound]);
+        if (settled === 'timeout') {
+          assessment.catch(() => undefined);
+          this.logger.warn('Superseded-version check of a rollback target timed out; ignored', {
+            deploymentId: deployment.id,
+            releaseId,
+            boundMs: this.rollbackSupersessionBoundMs,
+          });
+          return undefined;
+        }
+        return settled;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     } catch (error) {
       this.logger.warn('Superseded-version check of a rollback target failed; ignored', {
         deploymentId: deployment.id,
@@ -2528,6 +2546,27 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     }
   }
 
+  /**
+   * Does rolling back from the active release to `targetReleaseId` cross a
+   * one-way upgrade boundary (#584)? See `RollbackBoundary` for the three
+   * verdicts, and `oneWayBoundaries` for which releases count.
+   *
+   * The boundary is judged over the RANGE (target, current], not just the
+   * active release: rolling 2.0 → 4.0 back to 2.0 crosses 3.0's migration even
+   * when 4.0 itself declares nothing, and the data on disk is 3.0's or later.
+   * Only releases this deployment actually ran are consulted — they are the
+   * ones that can have migrated its data. A release in range counts only when
+   * its one-way declaration is not one the TARGET already carries: the catalog
+   * copies a major's `upgrade` block onto that major's patch bumps, so
+   * uptime-kuma 2.0.3 → 2.0.2 (both `breaking: true, required`) crosses no
+   * migration, while gitea 3.0.0 → 2.0.2 does. An intermediate release whose
+   * manifest cannot be read is skipped rather than turning the verdict into
+   * `unknown`: a refusal needs positive evidence, and the endpoints decide
+   * whether there is a range to judge at all.
+   *
+   * Versions that are not numeric (`latest`) have no order to judge, so they
+   * read as `unknown` too.
+   */
   protected async assessRollback(
     deployment: EnhancedDeploymentDetail,
     targetReleaseId: string,
@@ -10187,7 +10226,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         stored.installedVersion === installed &&
         stored.latestVersion === newest.version
       ) {
-        item.updateFixNotice = stored.assessment;
+        // The stored `kev.stale` was judged when the check ran; judge it now.
+        item.updateFixNotice = withCurrentKevStaleness(stored.assessment);
       }
     }
   }
@@ -10236,12 +10276,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         (prev.installedVersion !== next.installedVersion ||
           prev.latestVersion !== next.latestVersion ||
           prev.assessment.status !== next.assessment.status ||
-          JSON.stringify(prev.assessment.findings) !== JSON.stringify(next.assessment.findings)));
+          JSON.stringify(prev.assessment.findings) !== JSON.stringify(next.assessment.findings) ||
+          prev.assessment.kev?.catalogVersion !== next.assessment.kev?.catalogVersion ||
+          prev.assessment.kev?.dateReleased !== next.assessment.kev?.dateReleased));
     if (changed) {
       if (next) deployment.updateFixCheck = next;
       else delete deployment.updateFixCheck;
       this.deployments.set(deployment.id, deployment);
-      await this.persistDeployment(deployment);
+      // Quiet: a GET wrote this, and the event would make an open detail page
+      // refetch this same update check (another bundle pull) — a loop whenever
+      // the result flips, e.g. a registry that rate-limits every other pull.
+      await this.persistDeployment(deployment, { quiet: true });
     }
     return assessment;
   }
@@ -13237,11 +13282,19 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     await this.storageService.writeFile(`deployments/${deploymentId}/current`, releaseId);
   }
 
-  protected override async persistDeployment(deployment: EnhancedDeploymentDetail): Promise<void> {
+  protected override async persistDeployment(
+    deployment: EnhancedDeploymentDetail,
+    options: { quiet?: boolean } = {},
+  ): Promise<void> {
     await this.storageService.writeFile(
       `deployments/${deployment.id}/metadata.json`,
       JSON.stringify(deployment, null, 2),
     );
+    // A `quiet` write records server-derived bookkeeping that changes nothing the
+    // event carries (spec 024's stored update-check notice). Emitting for it makes
+    // every dashboard invalidate its deployment queries, the update check among
+    // them, whose refetch writes again.
+    if (options.quiet) return;
     // Every durable status change lands here, so this is the single chokepoint to
     // emit a `deployment_update` onto the global event bus (#291) — driving the
     // dashboard's live list/detail without polling.

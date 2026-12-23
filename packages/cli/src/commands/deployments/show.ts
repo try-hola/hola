@@ -60,7 +60,9 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
     if (isolation) console.log(`${'Isolation:'.padEnd(13)}${isolation}`);
     for (const line of signatureLines(d.signature)) console.log(line);
     for (const line of supplyChainLines(d.supplyChain)) console.log(line);
-    const fix = updateCheck?.fixesWaivedFindings ?? d.updateFixNotice;
+    // The update check that just ran replaces (and may have cleared) the stored notice
+    // the deployment read carried; that one is shown only when the check failed.
+    const fix = updateCheck ? updateCheck.fixesWaivedFindings : d.updateFixNotice;
     if (fix) for (const line of supersessionLines(fix, 'installed', d.id)) console.log(line);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

@@ -1,5 +1,5 @@
 import { HolaSdk } from '@hola/sdk';
-import { STABLE_CHANNEL } from '@hola/shared';
+import { requiredAcknowledgement, STABLE_CHANNEL, SUPERSESSION_ERROR_CODES } from '@hola/shared';
 import type {
   CreateDraftResponse,
   GetDraftResponse,
@@ -498,6 +498,13 @@ export async function runInstall(
       if (missing)
         throw new DeployAbort(
           `Not installed: re-run with ${missing} to install ${current.supersession.version} anyway.`,
+          {
+            code:
+              requiredAcknowledgement(current.supersession) === 'override'
+                ? SUPERSESSION_ERROR_CODES.exploited
+                : SUPERSESSION_ERROR_CODES.superseded,
+            details: { supersession: current.supersession },
+          },
         );
     }
 
@@ -535,6 +542,8 @@ export async function runInstall(
     await maybeNotifyUpdate(sdk, opts);
     return result;
   } catch (err) {
-    return reportDeployError(err);
+    // `--json`: a refusal (the CLI's own supersession stop, or the server's 409/403)
+    // is the one JSON error document on stdout, as the CLI contract says.
+    return reportDeployError(err, { json: opts.json });
   }
 }

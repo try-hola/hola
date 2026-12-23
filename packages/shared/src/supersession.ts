@@ -94,6 +94,23 @@ function reportedIds(summary: ScanSummaryView): Set<string> {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Whether a KEV snapshot released at `dateReleased` is older than the staleness bound at `now`. */
+function kevIsStale(dateReleased: string, now: Date): boolean {
+  const released = Date.parse(dateReleased);
+  return Number.isFinite(released) && now.getTime() - released > KEV_STALE_AFTER_DAYS * DAY_MS;
+}
+
+/**
+ * The same assessment with `kev.stale` judged at `now` rather than when it was made:
+ * a stored assessment (a deployment's rule 3 notice) is shown long after it was
+ * computed, and its snapshot ages while it waits.
+ */
+export function withCurrentKevStaleness(a: SupersessionAssessment, now: Date = new Date()): SupersessionAssessment {
+  if (!a.kev) return a;
+  const stale = kevIsStale(a.kev.dateReleased, now);
+  return stale === a.kev.stale ? a : { ...a, kev: { ...a.kev, stale } };
+}
+
 /**
  * The verdict for one candidate. Undefined means no rule applies: no verified
  * candidate summary, no applicable waiver, no newer eligible version, or the
@@ -127,9 +144,7 @@ export function assessSupersession(input: {
     ? {
         catalogVersion: newest.catalogVersion,
         dateReleased: newest.dateReleased,
-        stale:
-          Number.isFinite(Date.parse(newest.dateReleased)) &&
-          now.getTime() - Date.parse(newest.dateReleased) > KEV_STALE_AFTER_DAYS * DAY_MS,
+        stale: kevIsStale(newest.dateReleased, now),
       }
     : undefined;
 

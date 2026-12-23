@@ -128,6 +128,28 @@ describe('install (rule 1)', () => {
   });
 });
 
+describe('install by registry address (FR-006)', () => {
+  test('an older tag in the official namespace is assessed like the catalog version', async () => {
+    const s = await setup({ '1.0.0': { supplyChain: OLD_WAIVED() }, '1.1.0': { supplyChain: FIXED() } });
+    const created = await s.drafts.createDraft({ ociRef: 'ghcr.io/try-hola/apps/demo:1.0.0' });
+    expect(created.supersession).toMatchObject({ status: 'superseded', version: '1.0.0', fixedVersion: '1.1.0' });
+  });
+
+  test('a ref pinned by digest alone (no version to order) is not judged superseded by every catalog version', async () => {
+    const s = await setup({ '1.0.0': { supplyChain: OLD_WAIVED() }, '1.1.0': { supplyChain: FIXED() } });
+    const created = await s.drafts.createDraft({ ociRef: `ghcr.io/try-hola/apps/demo@sha256:${'e'.repeat(64)}` });
+    expect(created.supersession).toBeUndefined();
+    expect(s.catalog.officialPulls).toEqual([]);
+  });
+
+  test('a ref outside the official namespace is never assessed', async () => {
+    const s = await setup({ '1.0.0': { supplyChain: OLD_WAIVED() }, '1.1.0': { supplyChain: FIXED() } });
+    const created = await s.drafts.createDraft({ ociRef: 'registry.example.com/team/demo:1.0.0' });
+    expect(created.supersession).toBeUndefined();
+    expect(s.catalog.officialPulls).toEqual([]);
+  });
+});
+
 describe('install (rule 2: known exploited)', () => {
   test('refused even with the confirmation; the operator override installs and is recorded', async () => {
     const s = await setup({ '1.0.0': { supplyChain: OLD_WAIVED() }, '1.1.0': { supplyChain: FIXED(kev([CVE])) } });
@@ -222,6 +244,31 @@ describe('promote and rollback', () => {
   });
 });
 
+describe('rollback is never delayed (FR-012)', () => {
+  test('a fixed-version pull that does not answer is abandoned at the bound; the rollback proceeds', async () => {
+    const versions: Versions = { '1.0.0': { supplyChain: OLD_WAIVED() }, '1.1.0': { supplyChain: FIXED() } };
+    const s = await setup(versions);
+    const first = await finalizedDraft(s, '1.0.0');
+    const out = await s.deployments.createFromDraft({ draftId: first.draftId, name: 'demo', allowSuperseded: true });
+    expect((await waitForJob(s.jobs, out.jobId!)).status).toBe('completed');
+    const next = await finalizedDraft(s, '1.1.0');
+    const promoted = await s.deployments.promote(out.deploymentId, { draftId: next.draftId });
+    expect((await waitForJob(s.jobs, promoted.jobId!)).status).toBe('completed');
+
+    // A newer catalog version whose summary no release holds, and whose pull hangs.
+    versions['1.2.0'] = { supplyChain: FIXED() };
+    s.catalog.getVersionDetail = (() => new Promise(() => {})) as typeof s.catalog.getVersionDetail;
+    (s.deployments as unknown as { rollbackSupersessionBoundMs: number }).rollbackSupersessionBoundMs = 50;
+
+    const started = Date.now();
+    const rolled = await s.deployments.rollback(out.deploymentId, {});
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(rolled.supersession).toBeUndefined();
+    expect(s.warned.some((w) => w.message.includes('rollback target timed out'))).toBe(true);
+    expect((await waitForJob(s.jobs, rolled.jobId)).status).toBe('completed');
+  });
+});
+
 describe('update check (rule 3)', () => {
   async function installed(versions: Versions, version = '1.0.0') {
     const s = await setup(versions);
@@ -257,6 +304,49 @@ describe('update check (rule 3)', () => {
     expect((await s.deployments.listDeployments({})).items[0]!.updateFixNotice).toMatchObject({
       fixedVersion: '1.2.0',
     });
+  });
+
+  test('recording the notice emits no deployment_update event (a GET must not trigger its own refetch)', async () => {
+    const { s, deploymentId } = await installed({
+      '1.0.0': { supplyChain: OLD_WAIVED() },
+      '1.1.0': { supplyChain: FIXED() },
+    });
+    const svc = s.deployments as unknown as {
+      eventBus: { emit: (e: unknown) => void };
+      persistDeployment: (d: { updateFixCheck?: unknown }, o?: { quiet?: boolean }) => Promise<void>;
+    };
+    const events: unknown[] = [];
+    svc.eventBus = { emit: (e: unknown) => events.push(e) };
+    const writes: Array<{ notice: boolean; quiet: boolean }> = [];
+    const persist = svc.persistDeployment.bind(svc);
+    svc.persistDeployment = async (d, o) => {
+      writes.push({ notice: d.updateFixCheck !== undefined, quiet: o?.quiet === true });
+      return persist(d, o);
+    };
+    const check = await s.deployments.getUpdateCheck(deploymentId);
+    expect(check.fixesWaivedFindings).toMatchObject({ status: 'superseded' });
+    // The write that records the notice is quiet; only other (status) writes emit.
+    expect(writes).toContainEqual({ notice: true, quiet: true });
+    expect(events).toHaveLength(writes.filter((w) => !w.quiet).length);
+  });
+
+  test('the stored notice judges KEV staleness when it is shown, not when it was recorded', async () => {
+    const { s, deploymentId } = await installed({
+      '1.0.0': { supplyChain: OLD_WAIVED() },
+      '1.1.0': { supplyChain: FIXED({ ...kev([]), dateReleased: new Date().toISOString() }) },
+    });
+    await s.deployments.getUpdateCheck(deploymentId);
+    const stored = (
+      s.deployments as unknown as {
+        deployments: Map<
+          string,
+          { updateFixCheck?: { assessment: { kev?: { dateReleased: string; stale: boolean } } } }
+        >;
+      }
+    ).deployments.get(deploymentId)!.updateFixCheck!;
+    expect(stored.assessment.kev?.stale).toBe(false);
+    stored.assessment.kev!.dateReleased = '2020-01-01T00:00:00Z'; // the snapshot has aged since
+    expect((await s.deployments.listDeployments({})).items[0]!.updateFixNotice?.kev?.stale).toBe(true);
   });
 
   test('a target that cannot be verified says so; it never says "no fix"', async () => {

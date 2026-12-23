@@ -51,7 +51,11 @@ const CATALOG_V1 = {
 const CATALOG_V2 = {
   apps: [
     ...CATALOG_V1.apps,
-    { id: 'added-later', name: 'Added Later', versions: [{ version: '2.0.0', refs: { oci: 'ghcr.io/try-hola/added-later:2.0.0' } }] },
+    {
+      id: 'added-later',
+      name: 'Added Later',
+      versions: [{ version: '2.0.0', refs: { oci: 'ghcr.io/try-hola/added-later:2.0.0' } }],
+    },
   ],
 };
 
@@ -80,13 +84,20 @@ function catalogFixture() {
   return {
     fetch: fetchImpl,
     requests,
-    respond(...responders: Responder[]) { queue.push(...responders); },
+    respond(...responders: Responder[]) {
+      queue.push(...responders);
+    },
   };
 }
 
-const jsonResponse = (body: unknown, headers: Record<string, string> = {}): Responder =>
-  () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', ...headers } });
-const statusResponse = (status: number): Responder => () => new Response(null, { status });
+const jsonResponse =
+  (body: unknown, headers: Record<string, string> = {}): Responder =>
+  () =>
+    new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', ...headers } });
+const statusResponse =
+  (status: number): Responder =>
+  () =>
+    new Response(null, { status });
 
 /** A RealCatalogService whose only source is the built-in `hola` one, pointed at the fixture. */
 function catalogService(bundles?: RealBundleService) {
@@ -112,7 +123,7 @@ beforeEach(() => {
 afterEach(async () => {
   globalThis.fetch = realFetch;
   Object.assign(catalogConfig, { catalogUrl: prevCatalogUrl, registryAllowlist: prevAllowlist });
-  await Promise.all(tmpDirs.splice(0).map(d => rm(d, { recursive: true, force: true })));
+  await Promise.all(tmpDirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
 });
 
 async function makeCache(): Promise<string> {
@@ -130,7 +141,8 @@ function orasStub(log: string[], pull: 'ok' | 'fail' | 'no-manifest' = 'ok'): Co
     log.push(cmd);
     if (cmd.startsWith('oras resolve')) return { stdout: `${DIGEST}\n`, stderr: '' };
     if (cmd.startsWith('oras pull')) {
-      if (pull === 'fail') throw new Error('Error: failed to resolve ghcr.io/try-hola/oci-test:1.0.0: 401 Unauthorized');
+      if (pull === 'fail')
+        throw new Error('Error: failed to resolve ghcr.io/try-hola/oci-test:1.0.0: 401 Unauthorized');
       const out = cmd.match(/-o (\S+)/)?.[1];
       if (!out) throw new Error(`oras pull without -o: ${cmd}`);
       mkdirSync(out, { recursive: true });
@@ -219,14 +231,11 @@ describe('Catalog Refresh', () => {
     const LAST_MODIFIED = 'Wed, 01 Jan 2025 00:00:00 GMT';
 
     const appIds = async (svc: RealCatalogService) =>
-      (await svc.listApps({ page: 1, limit: 50 })).items.map(a => a.id).sort();
+      (await svc.listApps({ page: 1, limit: 50 })).items.map((a) => a.id).sort();
 
     test('a forced refresh revalidates with the stored validators and keeps the cache on 304', async () => {
       const svc = catalogService();
-      fixture.respond(
-        jsonResponse(CATALOG_V1, { etag: ETAG_V1, 'last-modified': LAST_MODIFIED }),
-        statusResponse(304),
-      );
+      fixture.respond(jsonResponse(CATALOG_V1, { etag: ETAG_V1, 'last-modified': LAST_MODIFIED }), statusResponse(304));
 
       expect(await svc.refresh(true)).toEqual([{ id: 'hola', name: 'Hola (public catalog)', ok: true }]);
       expect(await svc.refresh(true)).toEqual([{ id: 'hola', name: 'Hola (public catalog)', ok: true }]);
@@ -257,9 +266,9 @@ describe('Catalog Refresh', () => {
       expect(await appIds(svc)).toEqual(['added-later', 'oci-test']);
 
       await svc.refresh(true);
-      expect(fixture.requests.map(r => r.headers.get('if-none-match'))).toEqual([null, ETAG_V1, ETAG_V2]);
+      expect(fixture.requests.map((r) => r.headers.get('if-none-match'))).toEqual([null, ETAG_V1, ETAG_V2]);
       // No Last-Modified was ever served, so none is ever sent.
-      expect(fixture.requests.every(r => r.headers.get('if-modified-since') === null)).toBe(true);
+      expect(fixture.requests.every((r) => r.headers.get('if-modified-since') === null)).toBe(true);
     });
 
     test('an unforced refresh inside the refresh interval does not refetch', async () => {
@@ -274,7 +283,9 @@ describe('Catalog Refresh', () => {
 
     test('a first fetch that fails is reported with its reason, not swallowed', async () => {
       const svc = catalogService();
-      fixture.respond(statusResponse(500), () => { throw new TypeError('fetch failed: connection refused'); });
+      fixture.respond(statusResponse(500), () => {
+        throw new TypeError('fetch failed: connection refused');
+      });
 
       expect(await svc.refresh(true)).toEqual([
         { id: 'hola', name: 'Hola (public catalog)', ok: false, error: 'Catalog fetch failed: 500' },
@@ -298,7 +309,7 @@ describe('Catalog Refresh', () => {
 });
 
 describe('OCI bundle resolution', () => {
-  test('getVersionDetail pulls the catalog version\'s OCI ref and returns the bundle\'s compose and manifest', async () => {
+  test("getVersionDetail pulls the catalog version's OCI ref and returns the bundle's compose and manifest", async () => {
     const log: string[] = [];
     const svc = catalogService(await bundleService(log));
     fixture.respond(jsonResponse(CATALOG_V1));
@@ -309,9 +320,11 @@ describe('OCI bundle resolution', () => {
     expect(detail.version).toBe('1.0.0');
     expect(detail.channel).toBe('stable');
     expect(detail.composeOverride).toBe(BUNDLE_COMPOSE);
-    expect(detail.defaultEnv).toContainEqual(expect.objectContaining({ key: 'GREETING', value: 'hola', isSecret: false }));
+    expect(detail.defaultEnv).toContainEqual(
+      expect.objectContaining({ key: 'GREETING', value: 'hola', isSecret: false }),
+    );
     // The pull targeted the ref the catalog published, not something derived from the app id.
-    expect(log.filter(c => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${OCI_REF} -o `)]);
+    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${OCI_REF} -o `)]);
   });
 
   test('getVersionDetail names the app or version the catalog does not have', async () => {
@@ -328,7 +341,7 @@ describe('OCI bundle resolution', () => {
     expect(log).toEqual([]);
   });
 
-  test('getVersionDetail surfaces a failed pull as ORAS_PULL_FAILED, with the registry\'s reason', async () => {
+  test("getVersionDetail surfaces a failed pull as ORAS_PULL_FAILED, with the registry's reason", async () => {
     const svc = catalogService(await bundleService([], 'fail'));
     fixture.respond(jsonResponse(CATALOG_V1));
 
@@ -364,7 +377,7 @@ describe('Registry allowlist on bundle pulls', () => {
     expect(info.digest).toBe(DIGEST);
     expect(existsSync(join(info.localPath, 'compose.yaml'))).toBe(true);
     expect(existsSync(join(info.localPath, 'manifest.json'))).toBe(true);
-    expect(log.filter(c => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${OCI_REF} -o `)]);
+    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${OCI_REF} -o `)]);
   });
 
   test('a ref outside the allowlist is refused before oras runs', async () => {
@@ -384,12 +397,16 @@ describe('Registry allowlist on bundle pulls', () => {
     const log: string[] = [];
     const bundles = await bundleService(log);
 
-    await expect(pull(bundles, 'ghcr.io.evil.example.com/try-hola/oci-test:1.0.0')).rejects.toMatchObject({ code: 'REF_NOT_ALLOWED' });
-    await expect(pull(bundles, 'ghcr.io/try-hola-evil/oci-test:1.0.0')).rejects.toMatchObject({ code: 'REF_NOT_ALLOWED' });
+    await expect(pull(bundles, 'ghcr.io.evil.example.com/try-hola/oci-test:1.0.0')).rejects.toMatchObject({
+      code: 'REF_NOT_ALLOWED',
+    });
+    await expect(pull(bundles, 'ghcr.io/try-hola-evil/oci-test:1.0.0')).rejects.toMatchObject({
+      code: 'REF_NOT_ALLOWED',
+    });
     expect(log).toEqual([]);
   });
 
-  test('a source\'s allowRegistries consent unlocks a registry outside the baseline', async () => {
+  test("a source's allowRegistries consent unlocks a registry outside the baseline", async () => {
     const log: string[] = [];
     const bundles = await bundleService(log);
     const ref = 'registry.example.com/team/app:1.0.0';
@@ -397,6 +414,32 @@ describe('Registry allowlist on bundle pulls', () => {
     const info = await pull(bundles, ref, ['registry.example.com/team/*']);
 
     expect(info.digest).toBe(DIGEST);
-    expect(log.filter(c => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${ref} -o `)]);
+    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${ref} -o `)]);
+  });
+});
+
+describe('official verification of a by-reference bundle (spec 024, research R8)', () => {
+  test("a ref in the official app's own catalog repository is pulled as the official source", async () => {
+    const log: string[] = [];
+    const svc = catalogService(await bundleService(log));
+    fixture.respond(jsonResponse(CATALOG_V1));
+
+    // An older tag of the same repository: not listed, but the same bundle repository.
+    const ref = 'ghcr.io/try-hola/oci-test:0.9.0';
+    const detail = await svc.getOfficialVersionDetailByRef('oci-test', '0.9.0', ref);
+
+    expect(detail.version).toBe('0.9.0');
+    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${ref} -o `)]);
+  });
+
+  test('another repository whose name merely ends in the app id is refused before anything is pulled', async () => {
+    const log: string[] = [];
+    const svc = catalogService(await bundleService(log));
+    fixture.respond(jsonResponse(CATALOG_V1));
+
+    await expect(
+      svc.getOfficialVersionDetailByRef('oci-test', '1.0.0', 'ghcr.io/try-hola/elsewhere/oci-test:1.0.0'),
+    ).rejects.toThrow('REPOSITORY_NOT_IN_CATALOG');
+    expect(log).toEqual([]);
   });
 });

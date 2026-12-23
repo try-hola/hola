@@ -28,7 +28,7 @@ import {
   ArrowUpCircle,
 } from 'lucide-react';
 import type { AppEnvVar, SupersessionAssessment, ValidationIssue } from '@hola/shared';
-import { API, STABLE_CHANNEL } from '@hola/shared';
+import { API, requiredAcknowledgement, STABLE_CHANNEL, SUPERSESSION_ERROR_CODES } from '@hola/shared';
 import type { GrantRef } from '@hola/shared';
 import { validateParams, generateSecretValue, hasParamSpec } from '@hola/shared/param-validate';
 import { BACKUP_CONTRACT_REF, CONTRACTS, providerGrantsFor } from '@hola/shared/contracts';
@@ -201,6 +201,10 @@ export const DeploymentDetail: React.FC = () => {
   const [upgradeAnswers, setUpgradeAnswers] = useState<Record<string, 'grant' | 'decline'>>({});
   // Slice 05: MCP endpoints ticked in the upgrade dialog; none unless the operator ticks them.
   const [upgradeMcpTicked, setUpgradeMcpTicked] = useState<Set<string>>(new Set());
+  // Spec 024: an upgrade to an explicit older version (the guided path's waypoint)
+  // the server refused as superseded, and the operator's confirmation of it.
+  const [upgradeSupersession, setUpgradeSupersession] = useState<SupersessionAssessment | null>(null);
+  const [upgradeSupersessionAcked, setUpgradeSupersessionAcked] = useState(false);
   const targetMcp = useVersionMcpEndpoints(
     deployment?.app,
     upgradeTargetVersion,
@@ -446,6 +450,12 @@ export const DeploymentDetail: React.FC = () => {
       setUpgradeError('Grant or decline each privilege this upgrade adds.');
       return;
     }
+    // Spec 024: the server refused this target as superseded; resending without
+    // the operator's confirmation would only be refused again.
+    if (upgradeSupersession && !upgradeSupersessionAcked) {
+      setUpgradeError('Confirm the waived vulnerability below to upgrade anyway.');
+      return;
+    }
     setUpgradeError(null);
     setOperationLoading((prev) => ({ ...prev, upgrade: true }));
     try {
@@ -468,18 +478,42 @@ export const DeploymentDetail: React.FC = () => {
         : {};
       // Slice 05: only endpoints the operator ticked; an unanswered MCP block never blocks an upgrade.
       const mcpConsents = upgradeMcpOffer.filter((e) => upgradeMcpTicked.has(e.id)).map((e) => e.id);
-      const body = { ...(version ? { version } : {}), ...answers, ...(mcpConsents.length ? { mcpConsents } : {}) };
+      // Spec 024: only what the operator ticked, in the form the refusal named.
+      const supersessionAck =
+        upgradeSupersession && upgradeSupersessionAcked
+          ? requiredAcknowledgement(upgradeSupersession) === 'override'
+            ? { allowExploited: true }
+            : { allowSuperseded: true }
+          : {};
+      const body = {
+        ...(version ? { version } : {}),
+        ...answers,
+        ...(mcpConsents.length ? { mcpConsents } : {}),
+        ...supersessionAck,
+      };
       await upgradeDeployment(Object.keys(body).length ? body : undefined);
       setShowUpgradeConfirm(false);
       setUpgradeGrants(null);
       setUpgradeAnswers({});
       setUpgradeMcpTicked(new Set());
+      setUpgradeSupersession(null);
+      setUpgradeSupersessionAcked(false);
     } catch (error) {
       console.error('Error upgrading deployment:', error);
-      const details = (error as { details?: { code?: string; unanswered?: GrantRef[] } }).details;
+      const details = (
+        error as { details?: { code?: string; unanswered?: GrantRef[]; supersession?: SupersessionAssessment } }
+      ).details;
+      const supersededCodes: Array<string | undefined> = [
+        SUPERSESSION_ERROR_CODES.superseded,
+        SUPERSESSION_ERROR_CODES.exploited,
+      ];
       if (details?.code === 'GRANT_CONSENT_REQUIRED' && details.unanswered?.length) {
         setUpgradeGrants(details.unanswered);
         setUpgradeError('This upgrade adds privileges. Grant or decline each one below, then confirm.');
+      } else if (supersededCodes.includes(details?.code) && details?.supersession) {
+        setUpgradeSupersession(details.supersession);
+        setUpgradeSupersessionAcked(false);
+        setUpgradeError('A newer version fixes a waived vulnerability of this one. Confirm below to upgrade anyway.');
       } else {
         setUpgradeError(error instanceof Error ? error.message : 'Upgrade failed');
       }
@@ -787,10 +821,11 @@ export const DeploymentDetail: React.FC = () => {
                   <SupersessionNotice assessment={rollbackWarning} kind="rollback" />
                 </div>
               )}
-              {(updateCheck?.fixesWaivedFindings ?? deployment.updateFixNotice) && (
+              {/* A loaded update check replaces (and may have cleared) the stored notice. */}
+              {(updateCheck ? updateCheck.fixesWaivedFindings : deployment.updateFixNotice) && (
                 <div className="mt-2">
                   <SupersessionNotice
-                    assessment={updateCheck?.fixesWaivedFindings ?? deployment.updateFixNotice}
+                    assessment={updateCheck ? updateCheck.fixesWaivedFindings : deployment.updateFixNotice}
                     kind="installed"
                   />
                 </div>
@@ -1471,8 +1506,22 @@ export const DeploymentDetail: React.FC = () => {
           setUpgradeGrants(null);
           setUpgradeAnswers({});
           setUpgradeMcpTicked(new Set());
+          setUpgradeSupersession(null);
+          setUpgradeSupersessionAcked(false);
         }}
       >
+        {/* Spec 024: the server refused this target as superseded; confirm to proceed. */}
+        {upgradeSupersession && (
+          <div className="mt-4">
+            <SupersessionNotice
+              assessment={upgradeSupersession}
+              kind="install"
+              acknowledged={upgradeSupersessionAcked}
+              onAcknowledge={setUpgradeSupersessionAcked}
+            />
+          </div>
+        )}
+
         {/* Spec 012: the privileges this upgrade adds, each answered explicitly. */}
         {upgradeGrants && (
           <div
