@@ -7,6 +7,7 @@ import { streamSSE } from '../../lib/sse';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
 import { signatureCell } from '../../lib/signature-text';
 import { waitingOnLine } from '../../lib/waiting-on-text';
+import { updateFixMarker } from '../../lib/supersession-text';
 import { redactForDisplay } from '../../lib/redact';
 import { connectionHint } from '../../lib/saved-credentials';
 
@@ -46,6 +47,11 @@ export async function runDeploymentsList(opts: DeploymentsListOptions, injected?
       console.log(`${d.id.padEnd(idWidth)}  ${nameCell(d).padEnd(nameWidth)}  ${d.status.padEnd(10)}${trust}${url}`);
       // #774: indented under its row so the table's columns stay aligned.
       if (d.waitingOn) console.log(`${' '.repeat(idWidth + 2)}${waitingOnLine(d.waitingOn)}`);
+      // Spec 024 rule 3: the last update check found the update fixes a waived vulnerability.
+      const fix = updateFixMarker(d.updateFixNotice);
+      if (fix && d.updateFixNotice) {
+        console.log(`${' '.repeat(idWidth + 2)}update ${d.updateFixNotice.fixedVersion}: ${fix} ('hola show ${d.id}')`);
+      }
     }
     console.log(`\n${res.total} deployment(s).`);
     await maybeNotifyUpdate(sdk, opts);

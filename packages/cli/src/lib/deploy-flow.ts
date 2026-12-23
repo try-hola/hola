@@ -36,6 +36,9 @@ export async function finalizeAndDeploy(
     profiles?: string[];
     grants?: string[];
     elevatedConsents?: string[];
+    /** Spec 024: confirm a superseded version / the operator's known-exploited override. */
+    allowSuperseded?: boolean;
+    allowExploited?: boolean;
   },
   out: (msg: string) => void,
 ): Promise<DeployResult> {
@@ -92,6 +95,8 @@ export async function finalizeAndDeploy(
     profiles: opts.profiles,
     grants: opts.grants,
     elevatedConsents: opts.elevatedConsents,
+    ...(opts.allowSuperseded ? { allowSuperseded: true } : {}),
+    ...(opts.allowExploited ? { allowExploited: true } : {}),
   })) as CreateDeploymentFromDraftResponse;
   out(`Deployment ${dep.deploymentId} created (release ${dep.releaseId}).`);
 

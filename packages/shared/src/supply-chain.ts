@@ -61,11 +61,45 @@ export type ScanSummaryImage = {
 };
 
 /**
+ * Why a waived finding cannot affect the app as packaged: the VEX justification
+ * vocabulary (contract amendment A2, spec 024). Reviewed with the waiver.
+ */
+export type NotAffectedJustification =
+  | 'component_not_present'
+  | 'vulnerable_code_not_present'
+  | 'vulnerable_code_not_in_execute_path'
+  | 'vulnerable_code_cannot_be_controlled_by_adversary'
+  | 'inline_mitigations_already_exist';
+
+export const NOT_AFFECTED_JUSTIFICATIONS: readonly NotAffectedJustification[] = [
+  'component_not_present',
+  'vulnerable_code_not_present',
+  'vulnerable_code_not_in_execute_path',
+  'vulnerable_code_cannot_be_controlled_by_adversary',
+  'inline_mitigations_already_exist',
+];
+
+/**
  * A waiver the scan applied. `reason` and `issue` are copied from the catalog's
  * reviewed `security/waivers.json` by summaries that carry them (contract
- * amendment A1, scan-summary.md); older summaries have neither.
+ * amendment A1, scan-summary.md); older summaries have neither. `notAffected`
+ * likewise (amendment A2, spec 024).
  */
-export type ScanWaiver = { id: string; repository: string; expires: string; reason?: string; issue?: string };
+export type ScanWaiver = {
+  id: string;
+  repository: string;
+  expires: string;
+  reason?: string;
+  issue?: string;
+  notAffected?: NotAffectedJustification;
+};
+
+/**
+ * Which of the advisory ids the scan considered a pinned snapshot of CISA's Known
+ * Exploited Vulnerabilities catalog lists (contract amendment A2, spec 024).
+ * Absent means "not recorded", never "not exploited".
+ */
+export type KevRecord = { catalogVersion: string; dateReleased: string; sha256: string; exploited: string[] };
 
 export type ScanSummaryView = {
   scanner: { name: string; version: string };
@@ -73,6 +107,8 @@ export type ScanSummaryView = {
   scannedAt: string;
   images: ScanSummaryImage[];
   waivers: ScanWaiver[];
+  /** Present only in summaries that carry the record (amendment A2). */
+  kev?: KevRecord;
 };
 
 export type BundleSupplyChainRecord = {
@@ -136,6 +172,9 @@ const WAIVER_REASON = /^[^\u0000-\u001f\u007f-\u009f]{20,500}$/u;
 const WAIVER_ISSUE = /^https:\/\/github\.com\/try-hola\/[!-~]+$/;
 const isWaiverIssue = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 200 && WAIVER_ISSUE.test(value);
+const KEV_CATALOG_VERSION = /^[0-9A-Za-z._-]{1,32}$/;
+const KEV_DATE = /^\d{4}-\d{2}-\d{2}[0-9A-Za-z:.+-]{0,54}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 class Invalid extends Error {}
 
@@ -168,7 +207,7 @@ function advisoryId(value: unknown): string {
 }
 
 function appliedWaiver(value: unknown): ScanWaiver {
-  const e = obj(value, ['id', 'repository', 'expires', 'reason', 'issue']);
+  const e = obj(value, ['id', 'repository', 'expires', 'reason', 'issue', 'notAffected']);
   const w: ScanWaiver = { id: advisoryId(e.id), repository: str(e.repository), expires: str(e.expires, 32) };
   // Optional, but never half-understood: present and malformed drops the summary like any other field.
   if (e.reason !== undefined) {
@@ -179,7 +218,24 @@ function appliedWaiver(value: unknown): ScanWaiver {
     if (!isWaiverIssue(e.issue)) throw new Invalid();
     w.issue = e.issue;
   }
+  if (e.notAffected !== undefined) {
+    if (!NOT_AFFECTED_JUSTIFICATIONS.includes(e.notAffected as NotAffectedJustification)) throw new Invalid();
+    w.notAffected = e.notAffected as NotAffectedJustification;
+  }
   return w;
+}
+
+function kevRecord(value: unknown): KevRecord {
+  const k = obj(value, ['catalogVersion', 'dateReleased', 'sha256', 'exploited']);
+  const catalogVersion = str(k.catalogVersion, 32);
+  const dateReleased = str(k.dateReleased, 64);
+  const sha256 = str(k.sha256, 64);
+  if (!KEV_CATALOG_VERSION.test(catalogVersion) || !KEV_DATE.test(dateReleased) || !SHA256_HEX.test(sha256)) {
+    throw new Invalid();
+  }
+  const exploited = list(k.exploited).map(advisoryId);
+  if (new Set(exploited).size !== exploited.length) throw new Invalid();
+  return { catalogVersion, dateReleased, sha256, exploited };
 }
 
 function summaryImage(value: unknown): ScanSummaryImage {
@@ -231,7 +287,7 @@ function summaryImage(value: unknown): ScanSummaryImage {
  */
 export function coerceScanSummary(raw: unknown): ScanSummaryView | undefined {
   try {
-    const r = obj(raw, ['schema', 'bundle', 'scanner', 'db', 'scannedAt', 'images', 'waivers', 'gate']);
+    const r = obj(raw, ['schema', 'bundle', 'scanner', 'db', 'scannedAt', 'images', 'waivers', 'gate', 'kev']);
     if (r.schema !== SCAN_SUMMARY_SCHEMA_ID) return undefined;
     const bundle = obj(r.bundle, ['ref', 'version', 'digest']);
     str(bundle.ref);
@@ -243,13 +299,16 @@ export function coerceScanSummary(raw: unknown): ScanSummaryView | undefined {
     // A failing gate publishes nothing, so an attested summary always passed.
     if (gate.result !== 'pass') return undefined;
     list(gate.blocking);
-    return {
+    const view: ScanSummaryView = {
       scanner: { name: str(scanner.name, 64), version: str(scanner.version, 64) },
       db: { ref: str(db.ref), updatedAt: str(db.updatedAt, 64) },
       scannedAt: str(r.scannedAt, 64),
       images: list(r.images).map(summaryImage),
       waivers: list(r.waivers).map(appliedWaiver),
     };
+    // Optional (amendment A2), but never half-understood: present and malformed drops the summary.
+    if (r.kev !== undefined) view.kev = kevRecord(r.kev);
+    return view;
   } catch (error) {
     if (error instanceof Invalid) return undefined;
     throw error;

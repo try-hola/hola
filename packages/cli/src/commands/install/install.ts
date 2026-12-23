@@ -1,12 +1,20 @@
 import { HolaSdk } from '@hola/sdk';
 import { STABLE_CHANNEL } from '@hola/shared';
-import type { CreateDraftResponse, GetDraftResponse, AppEnvVar, ListRestoreCandidatesResponse, RestoreCandidate, RestoreChoice } from '@hola/shared';
+import type {
+  CreateDraftResponse,
+  GetDraftResponse,
+  AppEnvVar,
+  ListRestoreCandidatesResponse,
+  RestoreCandidate,
+  RestoreChoice,
+} from '@hola/shared';
 import { validateParams, generateSecretValue } from '@hola/shared/param-validate';
 
 import { finalizeAndDeploy, reportDeployError, DeployAbort, type DeployResult } from '../../lib/deploy-flow';
 import { reportJobFailure } from '../../lib/job-failure';
 import { redactForDisplay } from '../../lib/redact';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
+import { missingSupersessionFlag, supersessionLines } from '../../lib/supersession-text';
 
 export interface InstallOptions {
   /** From `--app-version`. Not `--version` — that's sade's global flag and never reaches us. */
@@ -102,13 +110,28 @@ export interface InstallOptions {
    * on VERSION_NOT_FOUND / APP_NOT_FOUND; `latest` uses the cached catalog.
    */
   refresh?: boolean;
+  /**
+   * From `--allow-superseded` (spec 024): install a version whose waived
+   * vulnerability a newer catalog version fixes. Without it the server refuses
+   * (`SUPERSEDED_VERSION`) and names the fixed version.
+   */
+  allowSuperseded?: boolean;
+  /**
+   * From `--allow-exploited` (spec 024): the server operator's override for a
+   * superseded version whose finding is recorded as known exploited. Needs the
+   * `manage:system` capability; implies `--allow-superseded`. Logged.
+   */
+  allowExploited?: boolean;
 }
 
 /** Parse repeated/comma-separated `--profile` flags into a deduped key list. */
 export function parseProfiles(profile?: string | string[]): string[] | undefined {
   if (profile === undefined) return undefined;
   const raw = Array.isArray(profile) ? profile : [profile];
-  const keys = raw.flatMap(p => String(p).split(',')).map(p => p.trim()).filter(Boolean);
+  const keys = raw
+    .flatMap((p) => String(p).split(','))
+    .map((p) => p.trim())
+    .filter(Boolean);
   return [...new Set(keys)];
 }
 
@@ -122,7 +145,10 @@ export function parseProfiles(profile?: string | string[]): string[] | undefined
 export function parseGrants(grant?: string | string[]): string[] | undefined {
   if (grant === undefined) return undefined;
   const raw = Array.isArray(grant) ? grant : [grant];
-  const refs = raw.flatMap(g => String(g).split(',')).map(g => g.trim()).filter(Boolean);
+  const refs = raw
+    .flatMap((g) => String(g).split(','))
+    .map((g) => g.trim())
+    .filter(Boolean);
   return [...new Set(refs)];
 }
 
@@ -136,13 +162,16 @@ export function parseGrants(grant?: string | string[]): string[] | undefined {
 export function parseAcks(ack?: string | string[]): string[] | undefined {
   if (ack === undefined) return undefined;
   const raw = Array.isArray(ack) ? ack : [ack];
-  const codes = raw.flatMap(a => String(a).split(',')).map(a => a.trim()).filter(Boolean);
+  const codes = raw
+    .flatMap((a) => String(a).split(','))
+    .map((a) => a.trim())
+    .filter(Boolean);
   return [...new Set(codes)];
 }
 
 /** Every candidate across every lineage in a candidates response, flattened. */
 function allCandidates(resp: ListRestoreCandidatesResponse): RestoreCandidate[] {
-  return resp.lineages.flatMap(l => l.candidates);
+  return resp.lineages.flatMap((l) => l.candidates);
 }
 
 /**
@@ -165,7 +194,9 @@ function renderRestoreList(appId: string, resp: ListRestoreCandidatesResponse): 
         `  ${c.candidateId}   ${c.name}   ${c.host ?? c.subdomain ?? '(no host)'}   ${c.appVersion ? `v${c.appVersion}` : 'unknown version'}   env: ${c.carriesEnv ? 'yes' : 'no'}   ${captured}${origin}`,
       );
       if (c.confidence === 'path') {
-        lines.push(`                    ! identity inferred from where the capture is stored, not read from a record inside it`);
+        lines.push(
+          `                    ! identity inferred from where the capture is stored, not read from a record inside it`,
+        );
         lines.push(`                      requires --ack restore-inferred-identity`);
       }
       for (const w of c.warnings) {
@@ -195,7 +226,11 @@ function renderRestoreList(appId: string, resp: ListRestoreCandidatesResponse): 
   lines.push('');
   lines.push(
     `${total} candidate${total === 1 ? '' : 's'} in ${resp.lineages.length} lineage${resp.lineages.length === 1 ? '' : 's'}.` +
-      (resp.defaultCandidateId ? ` Default: ${resp.defaultCandidateId}` : resp.requiresExplicitChoice ? ' No default — pick one explicitly with --restore-from <id>.' : ''),
+      (resp.defaultCandidateId
+        ? ` Default: ${resp.defaultCandidateId}`
+        : resp.requiresExplicitChoice
+          ? ' No default — pick one explicitly with --restore-from <id>.'
+          : ''),
   );
   return lines.join('\n');
 }
@@ -214,7 +249,12 @@ async function resolveRestoreChoice(
   version: string,
   opts: InstallOptions,
 ): Promise<RestoreChoice> {
-  const resp = (await sdk.restoreCandidates(appId, version, opts.source, opts.channel)) as ListRestoreCandidatesResponse;
+  const resp = (await sdk.restoreCandidates(
+    appId,
+    version,
+    opts.source,
+    opts.channel,
+  )) as ListRestoreCandidatesResponse;
 
   let candidateId: string;
   if (opts.restoreFrom === 'latest') {
@@ -238,7 +278,7 @@ async function resolveRestoreChoice(
     candidateId = opts.restoreFrom!;
   }
 
-  const candidate = allCandidates(resp).find(c => c.candidateId === candidateId);
+  const candidate = allCandidates(resp).find((c) => c.candidateId === candidateId);
   const carryEnv = opts.carryEnv === false ? false : opts.carryEnv === true ? true : (candidate?.carriesEnv ?? false);
   const acknowledge = parseAcks(opts.ack);
 
@@ -269,10 +309,7 @@ export function looksLikeOciRef(arg: string): boolean {
  * used to supply as the default on every invocation, which made the flag always
  * win and silently turned `hola install gitea@1.2.1` into the newest release.
  */
-export function resolveAppAndVersion(
-  appId: string,
-  flagVersion?: string
-): { appId: string; version: string } {
+export function resolveAppAndVersion(appId: string, flagVersion?: string): { appId: string; version: string } {
   const at = appId.lastIndexOf('@');
   const inlineVersion = at > 0 ? appId.slice(at + 1) : undefined;
   const bareAppId = at > 0 ? appId.slice(0, at) : appId;
@@ -301,10 +338,12 @@ function parseSet(set?: string | string[]): Record<string, string> {
 export async function runInstall(
   rawAppId: string,
   opts: InstallOptions,
-  injected?: { sdk?: HolaSdk }
+  injected?: { sdk?: HolaSdk },
 ): Promise<DeployResult | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
-  const out = (msg: string) => { if (!opts.json) console.log(msg); };
+  const out = (msg: string) => {
+    if (!opts.json) console.log(msg);
+  };
 
   // Install-by-ref: an OCI reference bypasses the catalog index. The server pulls
   // + validates the bundle (with the named credential for a private registry) and
@@ -327,7 +366,12 @@ export async function runInstall(
       return undefined;
     }
     try {
-      const resp = (await sdk.restoreCandidates(appId, version, opts.source, opts.channel)) as ListRestoreCandidatesResponse;
+      const resp = (await sdk.restoreCandidates(
+        appId,
+        version,
+        opts.source,
+        opts.channel,
+      )) as ListRestoreCandidatesResponse;
       if (opts.json) console.log(JSON.stringify(resp, null, 2));
       else console.log(renderRestoreList(appId, resp));
       return undefined;
@@ -348,7 +392,9 @@ export async function runInstall(
     let restoreFrom: RestoreChoice | undefined;
     if (opts.restoreFrom) {
       if (isRef) {
-        console.error('Cannot restore on an install-by-ref install: no catalog index exists to judge the candidate\'s version against.');
+        console.error(
+          "Cannot restore on an install-by-ref install: no catalog index exists to judge the candidate's version against.",
+        );
         process.exitCode = 1;
         return undefined;
       }
@@ -358,28 +404,44 @@ export async function runInstall(
 
     if (opts.refresh && !isRef) {
       out('Refreshing the catalog…');
-      const res = (await sdk.catalog.refresh(true)) as { sources?: Array<{ id: string; ok: boolean; error?: string }> } | undefined;
+      const res = (await sdk.catalog.refresh(true)) as
+        { sources?: Array<{ id: string; ok: boolean; error?: string }> } | undefined;
       for (const r of res?.sources ?? []) {
-        if (!r.ok) console.error(`  catalog source ${r.id} could not be refreshed: ${r.error ? redactForDisplay(r.error) : 'unknown error'} (using its cached index)`);
+        if (!r.ok)
+          console.error(
+            `  catalog source ${r.id} could not be refreshed: ${r.error ? redactForDisplay(r.error) : 'unknown error'} (using its cached index)`,
+          );
       }
     }
 
     let draftId: string;
     if (isRef) {
-      out(`Creating draft from OCI reference ${rawAppId}${opts.registryCred ? ` (credential: ${opts.registryCred})` : ''}`);
+      out(
+        `Creating draft from OCI reference ${rawAppId}${opts.registryCred ? ` (credential: ${opts.registryCred})` : ''}`,
+      );
       draftId = (await sdk.installFromRef({ ociRef: rawAppId, credentialRef: opts.registryCred })).draftId;
     } else {
       const from = opts.source && opts.source !== 'hola' ? ` (source: ${opts.source})` : '';
-      out(`Creating draft for ${appId}@${version} (from catalog${from}${opts.registryCred ? `, credential: ${opts.registryCred}` : ''})`);
+      out(
+        `Creating draft for ${appId}@${version} (from catalog${from}${opts.registryCred ? `, credential: ${opts.registryCred}` : ''})`,
+      );
       // The credential is for the app's private RUNTIME image: it rides the draft
       // into the finalized manifest, which the deploy job reads at `compose pull`.
       // (The bundle itself is authenticated by the catalog source's own `auth`.)
-      draftId = ((await sdk.drafts.create({
-        appId, version, source: opts.source, channel: opts.channel,
-        ...(opts.registryCred ? { credentialRef: opts.registryCred } : {}),
-        ...(restoreFrom ? { restoreFrom } : {}),
-      })) as CreateDraftResponse).draftId;
-      if (restoreFrom) out(`Restoring from ${restoreFrom.candidateId} (carrying configuration: ${restoreFrom.carryEnv ? 'yes' : 'no'}).`);
+      draftId = (
+        (await sdk.drafts.create({
+          appId,
+          version,
+          source: opts.source,
+          channel: opts.channel,
+          ...(opts.registryCred ? { credentialRef: opts.registryCred } : {}),
+          ...(restoreFrom ? { restoreFrom } : {}),
+        })) as CreateDraftResponse
+      ).draftId;
+      if (restoreFrom)
+        out(
+          `Restoring from ${restoreFrom.candidateId} (carrying configuration: ${restoreFrom.carryEnv ? 'yes' : 'no'}).`,
+        );
     }
 
     // Merge `--set` overrides and auto-fill empty generate-recipe secrets onto
@@ -392,7 +454,7 @@ export async function runInstall(
     let dirty = false;
 
     for (const [key, value] of Object.entries(overrides)) {
-      const existing = appEnv.find(e => e.key === key);
+      const existing = appEnv.find((e) => e.key === key);
       if (existing) existing.value = value;
       else appEnv.push({ key, value, isSecret: false });
       dirty = true;
@@ -418,7 +480,7 @@ export async function runInstall(
 
     // Validate typed values before spending a finalize round-trip on them —
     // clear `KEY: message` errors instead of a generic 422 from the server.
-    const paramIssues = validateParams(appEnv).filter(i => i.severity === 'error');
+    const paramIssues = validateParams(appEnv).filter((i) => i.severity === 'error');
     if (paramIssues.length) {
       for (const issue of paramIssues) {
         const key = issue.path?.startsWith('env.') ? issue.path.slice('env.'.length) : (issue.field ?? issue.code);
@@ -428,10 +490,39 @@ export async function runInstall(
       return undefined;
     }
 
-    const result = await finalizeAndDeploy(sdk, draftId, { name, strict: opts.strict, noStream: opts.noStream, allowMultiple: opts.allowMultiple, profiles: parseProfiles(opts.profile), grants: parseGrants(opts.grant), elevatedConsents: parseGrants(opts.acceptElevated) }, out);
+    // Spec 024: a superseded version is named before anything is finalized, so the
+    // operator reads why the install will be refused (or what they confirmed).
+    if (current.supersession) {
+      for (const line of supersessionLines(current.supersession, 'install')) out(line);
+      const missing = missingSupersessionFlag(current.supersession, opts);
+      if (missing)
+        throw new DeployAbort(
+          `Not installed: re-run with ${missing} to install ${current.supersession.version} anyway.`,
+        );
+    }
+
+    const result = await finalizeAndDeploy(
+      sdk,
+      draftId,
+      {
+        name,
+        strict: opts.strict,
+        noStream: opts.noStream,
+        allowMultiple: opts.allowMultiple,
+        profiles: parseProfiles(opts.profile),
+        grants: parseGrants(opts.grant),
+        elevatedConsents: parseGrants(opts.acceptElevated),
+        allowSuperseded: opts.allowSuperseded,
+        allowExploited: opts.allowExploited,
+      },
+      out,
+    );
 
     // #619: a failed job names its id, the reason and the next command.
-    const failure = await reportJobFailure(sdk, result.jobId, result.status, { deploymentId: result.deploymentId, json: opts.json });
+    const failure = await reportJobFailure(sdk, result.jobId, result.status, {
+      deploymentId: result.deploymentId,
+      json: opts.json,
+    });
     if (opts.json) console.log(JSON.stringify(failure?.error ? { ...result, error: failure.error } : result, null, 2));
     else {
       out(`Done. ${appId} → job status: ${result.status}`);

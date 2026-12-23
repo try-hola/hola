@@ -34,6 +34,7 @@ import type {
   InstanceCheckVerdict,
   BundleSignatureRecord,
   BundleSupplyChainRecord,
+  SupersessionAssessment,
 } from '@hola/shared';
 
 import { createHash } from 'crypto';
@@ -53,6 +54,7 @@ import { assertPlatformCompat } from './platform-compat';
 import { mergeUpgradeAppEnv, splitRestoreEnvRecord } from './upgrade-env';
 import { assertNoComposeLiteralEdits, pinComposeLiteralEnv } from './compose-parser';
 import { resolveSpecMcp } from './manifest-mcp';
+import { assessCandidate, isOfficialRef } from './supersession';
 import {
   deriveEnvNotCarriedKeys,
   judgeRestoreChoice,
@@ -89,6 +91,9 @@ export interface FinalizedManifestFile {
 
 export interface FinalizedManifest {
   bundleSupplyChain?: BundleSupplyChainRecord;
+  // Superseded-version assessment at draft time (spec 024); createFromDraft and
+  // promote enforce it, and the release records the acknowledgement.
+  supersession?: SupersessionAssessment;
   draftId: string;
   appId: string;
   version?: string;
@@ -874,6 +879,19 @@ export class RealDraftService implements DraftService {
       // per FR-008), else `stable`. Always written.
       const resolvedChannel = requestedChannel ?? defaults.resolvedChannel ?? STABLE_CHANNEL;
 
+      // Superseded-version assessment (spec 024): only for the official source,
+      // from the verified scan summaries of this version and the newest one
+      // eligible on its channel. A custom source keeps its own policy.
+      const supersession =
+        source === 'hola'
+          ? await assessCandidate(this.catalogService, {
+              appId: request.appId,
+              version: defaults.resolvedVersion ?? request.version,
+              channel: resolvedChannel,
+              supplyChain: defaults.bundleSupplyChain,
+            })
+          : undefined;
+
       // Create initial draft
       const draft: Draft = {
         draftId,
@@ -920,6 +938,7 @@ export class RealDraftService implements DraftService {
         channelPublished: defaults.channels?.includes(resolvedChannel) === true,
         bundleSignature: defaults.bundleSignature,
         bundleSupplyChain: defaults.bundleSupplyChain,
+        ...(supersession ? { supersession } : {}),
         // Restore-on-install choice (spec 007), already resolved/validated
         // above. Carried unchanged onto the finalized manifest (draft.ts
         // finalizeDraft, outside canonicalSpec beside `channel`).
@@ -945,6 +964,7 @@ export class RealDraftService implements DraftService {
 
       const response: CreateDraftResponse = {
         draftId,
+        ...(supersession ? { supersession } : {}),
         app: {
           id: app.id,
           name: app.name,
@@ -1028,6 +1048,8 @@ export class RealDraftService implements DraftService {
       // stays literal (see createDraft / resolvePlatformTokens).
       const appEnv = pinComposeLiteralEnv(this.resolvePlatformTokens(appId, detail.defaultEnv), composeOverride);
 
+      const supersession = await this.assessOfficialRef(appId, detail.version, ociRef);
+
       const draft: Draft = {
         draftId,
         appId,
@@ -1062,6 +1084,7 @@ export class RealDraftService implements DraftService {
         channelPublished: false,
         bundleSignature: detail.bundleSignature,
         bundleSupplyChain: detail.bundleSupplyChain,
+        ...(supersession ? { supersession } : {}),
         files: [],
       };
 
@@ -1083,6 +1106,7 @@ export class RealDraftService implements DraftService {
       this.logger.info('Draft created from ref successfully', { draftId, appId, version: detail.version });
       return {
         draftId,
+        ...(supersession ? { supersession } : {}),
         app: { id: appId, name: draft.displayName ?? appId, icon: draft.icon ?? '📦' },
         systemEnv: [],
         appEnv,
@@ -1096,6 +1120,40 @@ export class RealDraftService implements DraftService {
       this.logger.error('Failed to create draft from ref', error as Error, { draftId, ociRef });
       throw error;
     }
+  }
+
+  /**
+   * Spec 024 for an install by registry address: a bundle in the official
+   * namespace is assessed exactly as a catalog install of the same version
+   * would be. The by-ref pull is judged by the operator's root (or none), so the
+   * candidate's summary is taken from a second, official-root verification of the
+   * same reference; when that does not verify, there is no signed record of its
+   * waived findings and no rule applies (spec 023 still governs the install).
+   */
+  private async assessOfficialRef(
+    appId: string,
+    version: string | undefined,
+    ociRef: string,
+  ): Promise<SupersessionAssessment | undefined> {
+    if (!version || !isOfficialRef(ociRef) || !this.catalogService.getOfficialVersionDetailByRef) return undefined;
+    let official;
+    try {
+      official = await this.catalogService.getOfficialVersionDetailByRef(appId, version, ociRef);
+    } catch (error) {
+      this.logger.info('No official verification of the referenced bundle; superseded check has no signed data', {
+        ociRef,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+    let channel = STABLE_CHANNEL;
+    try {
+      const listed = (await this.catalogService.getVersions(appId, 'hola')).items.find((v) => v.version === version);
+      if (listed?.channel) channel = listed.channel;
+    } catch {
+      /* not listed: a stable reading, the strictest for owner decision 1 */
+    }
+    return assessCandidate(this.catalogService, { appId, version, channel, supplyChain: official.bundleSupplyChain });
   }
 
   async getDraft(draftId: string): Promise<GetDraftResponse> {
@@ -1158,6 +1216,7 @@ export class RealDraftService implements DraftService {
     // the route passes the raw JSON body, so drop it here rather than trust the type.
     delete (safePatch as Partial<Draft> & { bundleSignature?: unknown }).bundleSignature;
     delete (safePatch as Partial<Draft> & { bundleSupplyChain?: unknown }).bundleSupplyChain;
+    delete (safePatch as Partial<Draft> & { supersession?: unknown }).supersession;
     record.draft = { ...record.draft, ...safePatch };
     record.draft.appEnv = pinComposeLiteralEnv(record.draft.appEnv, record.draft.composeOverride);
     record.updatedAt = new Date().toISOString();
@@ -1469,6 +1528,7 @@ export class RealDraftService implements DraftService {
         restoreFrom: draft.restoreFrom,
         bundleSignature: draft.bundleSignature,
         bundleSupplyChain: draft.bundleSupplyChain,
+        supersession: draft.supersession,
         checksum,
         finalizedAt,
       };

@@ -2491,6 +2491,9 @@ export type Draft = {
   bundleSignature?: BundleSignatureRecord;
   // Supply-chain attestation record of that bundle (spec 023); server-derived.
   bundleSupplyChain?: BundleSupplyChainRecord;
+  // Superseded-version assessment (spec 024), computed at draft creation from
+  // verified scan summaries; server-derived, never settable by a patch.
+  supersession?: SupersessionAssessment;
   // Catalog source id this draft's app came from (defaults to `hola`). Carried
   // through finalize so the deployment record knows which source to check for
   // updates and, with `credentialRef`, how to authenticate the runtime image pull.
@@ -2616,6 +2619,8 @@ export type CreateDraftRequest = {
 };
 export type CreateDraftResponse = {
   draftId: string;
+  // Superseded-version assessment (spec 024); absent when no rule applies.
+  supersession?: SupersessionAssessment;
   app: { id: string; name: string; icon: string };
   systemEnv: AppEnvVar[];
   appEnv: AppEnvVar[];
@@ -2685,6 +2690,9 @@ export type DeploymentWaitingOn = {
 
 export type DeploymentListItem = {
   id: string;
+  // Rule 3 (spec 024): the update check found that `latestVersion` fixes a
+  // waived vulnerability of `version`. Shown only while both still match.
+  updateFixNotice?: SupersessionAssessment;
   name: string;
   app: string;
   icon: string;
@@ -2733,6 +2741,8 @@ export type GetDeploymentsResponse = PageResponse<DeploymentListItem>;
 
 export type DeploymentDetail = {
   id: string;
+  // Rule 3 (spec 024), as on the list item.
+  updateFixNotice?: SupersessionAssessment;
   name: string;
   app: string;
   icon: string;
@@ -2847,6 +2857,9 @@ export type GetDeploymentUpdateCheckResponse = {
    *  (the followed track). Absent when that version isn't listed or the
    *  catalog is unreachable. */
   versionChannel?: string;
+  /** Spec 024 rule 3: the update fixes a waived vulnerability of the installed release,
+   *  or (`unverified`) whether it does could not be checked. */
+  fixesWaivedFindings?: SupersessionAssessment;
 };
 
 /**
@@ -3284,7 +3297,9 @@ export * from './redact';
 export * from './catalog-qualification';
 export * from './supply-chain';
 export * from './supply-chain-grandfathered';
+export * from './supersession';
 import type { BundleSupplyChainRecord, DeploymentSupplyChain } from './supply-chain';
+import type { SupersessionAcknowledgement, SupersessionAssessment, UpdateFixNotice } from './supersession';
 import type { TailscaleIngressSetting, TailscaleIngressSummary } from './tailscale-ingress';
 import type { CatalogQualification } from './catalog-qualification';
 
@@ -3423,6 +3438,8 @@ export type Release = {
   signature?: BundleSignatureRecord;
   // Supply-chain attestation record of that bundle (spec 023).
   supplyChain?: BundleSupplyChainRecord;
+  // Spec 024: the confirmation or operator override this release was installed with.
+  supersession?: SupersessionAcknowledgement;
   healthCheck?: {
     type: 'http' | 'tcp' | 'none';
     endpoint?: string;
@@ -3490,6 +3507,9 @@ export type DeploymentLifecycleState =
 // Enhanced deployment details
 export type EnhancedDeploymentDetail = DeploymentDetail & {
   lifecycleState: DeploymentLifecycleState;
+  // Spec 024: the last update check's rule 3 result, with the versions it was
+  // computed for. Projected as `updateFixNotice` only while both still match.
+  updateFixCheck?: UpdateFixNotice;
   currentReleaseId?: string;
   previousReleaseId?: string;
   draftId?: string;
@@ -3895,6 +3915,13 @@ export type GetContractsResponse = { items: ContractRollup[] };
 // Deployment creation request
 export type CreateDeploymentFromDraftRequest = {
   draftId: string;
+  // Spec 024: confirm installing a superseded version (rule 1), or — the server's
+  // operator only (`manage:system`) — override a known-exploited refusal (rule 2).
+  // The override implies the confirmation.
+  allowSuperseded?: boolean;
+  allowExploited?: boolean;
+  // Server-set from the authenticated principal; any client value is replaced.
+  supersessionActor?: string;
   name?: string;
   options?: {
     // `false` queues no start job: the deployment is recorded `stopped` (not
@@ -3965,6 +3992,9 @@ export type CreateDeploymentFromDraftResponse = {
 export type PromoteDeploymentRequest = {
   /** Target catalog version. Defaults to the deployment's latest available version. */
   version?: string;
+  /** Spec 024: as on install, for an explicit superseded target version. */
+  allowSuperseded?: boolean;
+  allowExploited?: boolean;
   /**
    * Answers to the upgrade's grant delta (spec 012): every grant the target
    * adds must be consented (`grants` for contract refs, `elevatedConsents` for
@@ -4187,10 +4217,14 @@ export type RollbackTarget = {
   boundary: RollbackBoundary;
   /** For `one-way`: the version(s) whose upgrade declared the boundary. */
   boundaryVersions?: string[];
+  /** Spec 024: the target version is superseded (a warning; rollback is never refused for it). */
+  supersession?: SupersessionAssessment;
 };
 
 export type RollbackResponse = {
   jobId: string;
   targetReleaseId: string;
   previousReleaseId: string;
+  /** Spec 024: the rollback target is superseded — a warning, never a refusal. */
+  supersession?: SupersessionAssessment;
 };

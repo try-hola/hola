@@ -27,6 +27,16 @@ the [releases page](https://github.com/try-hola/hola/releases).
   before; a malformed reason or an issue link outside `https://github.com/try-hola/` is treated
   like any other malformed summary.
 
+- **Warnings and refusals for superseded vulnerable versions** (spec 024): installing an
+  official catalog version whose waived vulnerability a newer version fixes now needs a
+  confirmation (`hola install --allow-superseded`, the dashboard checkbox, `allowSuperseded`),
+  otherwise it is refused with `SUPERSEDED_VERSION`; when the finding is recorded as known
+  exploited only the server's operator can install it (`--allow-exploited`, `manage:system`,
+  `SUPERSEDED_EXPLOITED`). Rollback is never refused, only warned. The update check, `hola show`,
+  `hola deployments` and the dashboard say when an update fixes a waived vulnerability. Scan
+  summaries may carry a `kev` record and a `notAffected` justification (amendment A2). See
+  [docs/release/ARTIFACT_TRUST.md](docs/release/ARTIFACT_TRUST.md).
+
 - **HSTS on app and dashboard routes** (#708): every HTTPS route Hola emits (apps, the
   dashboard, the Traefik dashboard, Authentik and the base-domain redirect) now sends
   `Strict-Transport-Security` with a 180-day `max-age` and never `preload`. Traefik sends it only

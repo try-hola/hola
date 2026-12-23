@@ -40,8 +40,9 @@ import type {
   PreflightDraftRequest,
 } from '@hola/shared';
 import { providerGrantsFor, unusedMcpParamSetting } from '@hola/shared/contracts';
-import { API, declaredElevatedGrants, slugifySubdomain, STABLE_CHANNEL } from '@hola/shared';
+import { API, declaredElevatedGrants, requiredAcknowledgement, slugifySubdomain, STABLE_CHANNEL } from '@hola/shared';
 import { SupplyChainPanel } from '../components/SupplyChainPanel';
+import { SupersessionNotice } from '../components/SupersessionNotice';
 import { validateParams, generateSecretValue, isEffectivelyRequired } from '@hola/shared/param-validate';
 import { useCreateDraft, useDraftApi } from '../hooks/useDraftApi';
 import { useCatalogAppApi } from '../hooks/useCatalogApi';
@@ -371,6 +372,12 @@ export const InstallWizard: React.FC = () => {
   // Spec 015 (hola#417): this app version needs a newer Hola than this host
   // runs. Create would refuse it, so the wizard says so and blocks Install.
   const platformRefusal = preflightResult?.checks.find((c) => c.name === 'platform-compat' && c.status === 'fail');
+  // Spec 024: the draft's superseded-version assessment (server-derived).
+  const supersession = draftApi.data?.supersession;
+  // A different draft (e.g. after a channel switch) needs its own acknowledgement.
+  useEffect(() => {
+    setSupersessionAcked(false);
+  }, [supersession?.version, supersession?.fixedVersion, supersession?.status]);
 
   // System-wide environment variables (loaded from draft creation)
   const [systemEnvVars, setSystemEnvVars] = useState<SystemEnvVar[]>([]);
@@ -443,6 +450,9 @@ export const InstallWizard: React.FC = () => {
   // re-finalizing — seeded from the URL so the catalog's "install another"
   // link (`?another=1`) still works unchanged.
   const [allowMultiple, setAllowMultiple] = useState(() => searchParams.get('another') === '1');
+  // Spec 024: the operator's acknowledgement of a superseded version (the
+  // confirmation, or for a known-exploited finding the operator override).
+  const [supersessionAcked, setSupersessionAcked] = useState(false);
   const subdomain = slugifySubdomain(instanceName);
   // spec 005 US1: gates the Channel radio group's visibility for an operator
   // who hasn't enrolled in pre-release discovery (never on by default).
@@ -898,6 +908,12 @@ export const InstallWizard: React.FC = () => {
           mcpEndpoints.length > 0
             ? mcpEndpoints.filter((e) => mcpTicked.has(e.id) && mcpUnusedSetting(e.id) === undefined).map((e) => e.id)
             : undefined,
+        // Spec 024: only what the operator ticked, in the form the assessment needs.
+        ...(supersession && supersessionAcked
+          ? requiredAcknowledgement(supersession) === 'override'
+            ? { allowExploited: true }
+            : { allowSuperseded: true }
+          : {}),
       });
       return true;
     } catch (err) {
@@ -2322,6 +2338,16 @@ services:
                   </div>
                 )}
 
+              {/* spec 024: a newer catalog version fixes a waived vulnerability of this one. */}
+              {supersession && (
+                <SupersessionNotice
+                  assessment={supersession}
+                  kind="install"
+                  acknowledged={supersessionAcked}
+                  onAcknowledge={setSupersessionAcked}
+                />
+              )}
+
               {/* spec 023: what this version's images are and what was found, before
                   confirming. Absent for a draft with no pulled bundle. */}
               {draftApi.data?.bundleSupplyChain && (
@@ -2745,7 +2771,12 @@ services:
               {isLastStep ? (
                 <button
                   onClick={() => void handleInstall()}
-                  disabled={isLoading || availability?.available === false || Boolean(platformRefusal)}
+                  disabled={
+                    isLoading ||
+                    availability?.available === false ||
+                    Boolean(platformRefusal) ||
+                    (Boolean(supersession) && !supersessionAcked)
+                  }
                   className="h-[42px] px-[22px] flex items-center gap-2 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
                 >
                   {isLoading ? (

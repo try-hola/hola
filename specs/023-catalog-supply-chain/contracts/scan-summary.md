@@ -74,6 +74,15 @@ summary builder from the matching `security/waivers.json` entry ([waivers.md](./
   release that verifies attestations and that the official catalog supports: a Hola server without
   A1 would drop such a summary and refuse the bundle under `required`.
 
+## Amendment A2 — "not affected" waivers and the KEV record (optional)
+
+Spec 024 adds an optional `notAffected` VEX justification to an applied waiver and an optional
+top-level `kev` record (the advisory ids a reviewed snapshot of CISA's Known Exploited
+Vulnerabilities catalog lists, with the snapshot's version, date and feed digest). The same rules
+hold: both optional, present-and-malformed drops the whole summary, and the apps builder emits
+them only behind a default-off switch. The full contract is
+[`specs/024-superseded-vulnerable-versions/contracts/scan-summary-a2.md`](../../024-superseded-vulnerable-versions/contracts/scan-summary-a2.md).
+
 ## Qualification record `security` block
 
 ```json

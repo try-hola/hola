@@ -66,6 +66,8 @@ import type {
   AddDeploymentGrantsRequest,
   DeploymentGrantChangeResponse,
   NetworkIsolationMode,
+  ScanSummaryView,
+  SupersessionAssessment,
 } from '@hola/shared';
 import {
   TAILSCALE_SERVICE,
@@ -106,6 +108,7 @@ import {
   isEligibleOnChannel,
   newestEligibleVersion,
   STABLE_CHANNEL,
+  assessSupersession,
   elevatedGrantId,
   GRANT_HISTORY_ALL_GRANTS,
   type InstanceReason,
@@ -226,6 +229,7 @@ import type { RegistryCredentialService } from './registry-credentials';
 import type { PullCredentials } from './bundles';
 import type { DeploymentSignature } from '@hola/shared';
 import { toDeploymentSignature, toDeploymentSupplyChain, currentTrust } from './signature-surface';
+import { assessCandidate, enforceSupersession, officialVerifiedSummary, whyNoSummary } from './supersession';
 import type { CatalogService } from './catalog';
 import type { EventBus } from './event-bus';
 import { mcpRouteDecision, type RoutingService } from './routing';
@@ -947,6 +951,9 @@ export interface PromoteRequest {
   mcpConsents?: string[];
   /** Who answered (recorded in the consent history). */
   principal?: string;
+  /** Spec 024: confirmation / operator override for an explicit superseded target. */
+  allowSuperseded?: boolean;
+  allowExploited?: boolean;
 }
 
 /** Per-deployment pre-upgrade snapshot record (#284 Phase 1), stored under
@@ -2472,6 +2479,55 @@ abstract class InMemoryDeploymentService implements DeploymentService {
    * Versions that are not numeric (`latest`) have no order to judge, so they
    * read as `unknown` too.
    */
+  /** Catalog the superseded-version check reads (spec 024). Base: none, so no assessment. */
+  protected supersessionCatalog(): Pick<CatalogService, 'getVersions' | 'getVersionDetail'> | undefined {
+    return undefined;
+  }
+
+  /**
+   * Spec 024 for a release already on this deployment (a rollback target): is its
+   * version superseded? Summaries stored on this deployment's own releases are used
+   * first (the release being left is usually the fixed version); `allowPull` lets the
+   * catalog version-detail pull fill a gap. Never throws — a rollback is never
+   * refused or blocked by this — and a failure is logged and ignored.
+   */
+  protected async assessReleaseSupersession(
+    deployment: EnhancedDeploymentDetail,
+    releaseId: string,
+    options: { allowPull: boolean },
+  ): Promise<SupersessionAssessment | undefined> {
+    const catalog = this.supersessionCatalog();
+    if (!catalog || (deployment.metadata?.source ?? 'hola') !== 'hola') return undefined;
+    const release = this.releases.get(releaseId);
+    if (!release || release.deploymentId !== deployment.id) return undefined;
+    try {
+      const facts = await this.readReleaseFacts(deployment.id, releaseId);
+      const known = new Map<string, ScanSummaryView>();
+      for (const r of this.releases.values()) {
+        if (r.deploymentId !== deployment.id || r.id === releaseId) continue;
+        const summary = officialVerifiedSummary(r.supplyChain);
+        if (!summary) continue;
+        const v = (await this.readReleaseFacts(deployment.id, r.id))?.version;
+        if (v && !known.has(v)) known.set(v, summary);
+      }
+      return await assessCandidate(catalog, {
+        appId: deployment.app,
+        version: facts?.version,
+        channel: deployment.channel,
+        supplyChain: release.supplyChain,
+        known,
+        allowPull: options.allowPull,
+      });
+    } catch (error) {
+      this.logger.warn('Superseded-version check of a rollback target failed; ignored', {
+        deploymentId: deployment.id,
+        releaseId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+  }
+
   protected async assessRollback(
     deployment: EnhancedDeploymentDetail,
     targetReleaseId: string,
@@ -2538,6 +2594,19 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       // Platform floor (spec 015, hola#417): authoritative refusal before any
       // deployment state exists — finalize and preflight are advisory copies.
       assertPlatformCompat(artifacts?.manifest.minHolaVersion, { appId: app, version });
+      // Superseded vulnerable version (spec 024): refused without the confirmation
+      // (or, for a known-exploited finding, the operator override) before any
+      // deployment state exists; what was given is recorded on the release.
+      const supersession = enforceSupersession(
+        artifacts?.manifest.supersession,
+        {
+          allowSuperseded: request.allowSuperseded,
+          allowExploited: request.allowExploited,
+          actor: request.supersessionActor,
+        },
+        { appId: app, logger: this.logger },
+      );
+      if (supersession) release.supersession = supersession;
 
       // Restore-on-install (spec 007, FR-010): re-validate the choice before
       // any deployment state is created. The candidate may have been deleted
@@ -3027,6 +3096,14 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     this.assertAuthProvisionable(artifacts?.manifest.auth, app);
     // Platform floor (spec 015): refuse before the snapshot or anything moves.
     assertPlatformCompat(artifacts?.manifest.minHolaVersion, { appId: app, version });
+    // Superseded vulnerable version (spec 024): an explicit older target is a new
+    // install of that version, so the same rule applies before anything moves.
+    const supersession = enforceSupersession(
+      artifacts?.manifest.supersession,
+      { allowSuperseded: request.allowSuperseded, allowExploited: request.allowExploited, actor: request.principal },
+      { appId: app, logger: this.logger },
+    );
+    if (supersession) release.supersession = supersession;
     // A DNS name a platform container would resolve to this app: refused
     // before anything is staged, in both isolation modes.
     await this.assertReleaseDnsNamesAllowed(deploymentId, {
@@ -3762,6 +3839,9 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (rollbackTargetId) {
       try {
         detail.rollbackTarget = await this.assessRollback(deployment, rollbackTargetId);
+        // Spec 024: from summaries already stored on this deployment — a detail read never pulls.
+        const supersession = await this.assessReleaseSupersession(deployment, rollbackTargetId, { allowPull: false });
+        if (supersession) detail.rollbackTarget.supersession = supersession;
       } catch (err) {
         this.logger.warn('Could not assess the rollback target', { deploymentId, error: String(err) });
       }
@@ -4302,6 +4382,20 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       this.logger.warn('Image-only rollback explicitly acknowledged', { deploymentId, targetReleaseId });
     }
 
+    // Superseded target (spec 024): a warning, never a refusal; recorded on the job
+    // and in the response, and logged with the advisory ids.
+    const supersession = await this.assessReleaseSupersession(deployment, targetReleaseId, { allowPull: true });
+    if (supersession) {
+      this.logger.warn('Rollback onto a superseded version', {
+        deploymentId,
+        targetReleaseId,
+        version: supersession.version,
+        fixedVersion: supersession.fixedVersion,
+        status: supersession.status,
+        advisoryIds: supersession.findings.map((f) => f.id),
+      });
+    }
+
     const previousReleaseId = deployment.currentReleaseId || '';
 
     // Activate the target release BEFORE enqueuing the job that materializes it
@@ -4335,6 +4429,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
           // snapshot taken when this target was last active, so the old image isn't
           // booted against a forward-migrated schema. Handled in runLifecycleJob.
           restoreData: request.restoreData === true,
+          ...(supersession ? { supersession } : {}),
           ...(profileSwitch ?? {}),
         });
 
@@ -4398,6 +4493,7 @@ abstract class InMemoryDeploymentService implements DeploymentService {
       jobId: job.id,
       targetReleaseId,
       previousReleaseId,
+      ...(supersession ? { supersession } : {}),
     };
   }
 
@@ -10025,6 +10121,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       latestVersionChannel?: string;
       versionChannel?: string;
       multiInstance?: boolean;
+      updateFixNotice?: SupersessionAssessment;
     }>,
   ): Promise<void> {
     await this.backfillMultiInstance(items);
@@ -10081,7 +10178,72 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // latest-install as out-of-date — so report "no update available" instead.
       const installed = item.version;
       item.updateAvailable = !!installed && installed !== 'latest' && isNewerVersion(newest.version, installed);
+      // Rule 3 (spec 024): the last update check's notice, only while it is still
+      // about the installed version and the update now on offer.
+      const stored = item.id ? this.deployments.get(item.id)?.updateFixCheck : undefined;
+      if (
+        stored &&
+        item.updateAvailable &&
+        stored.installedVersion === installed &&
+        stored.latestVersion === newest.version
+      ) {
+        item.updateFixNotice = stored.assessment;
+      }
     }
+  }
+
+  protected override supersessionCatalog(): Pick<CatalogService, 'getVersions' | 'getVersionDetail'> | undefined {
+    return this.catalogService;
+  }
+
+  /**
+   * Rule 3 (spec 024): does the update fix a waived finding of the installed
+   * release? Compared from the installed release's verified official summary and
+   * the target's, both already in hand. Stored with both versions so the list
+   * and detail can show it while they still match; nothing is updated.
+   */
+  private async recordUpdateFixCheck(
+    detail: GetDeploymentResponse,
+    target: { summary?: ScanSummaryView; unavailable?: string } | undefined,
+  ): Promise<SupersessionAssessment | undefined> {
+    const deployment = this.deployments.get(detail.id);
+    if (!deployment) return undefined;
+    let assessment: SupersessionAssessment | undefined;
+    const current = deployment.currentReleaseId ? this.releases.get(deployment.currentReleaseId) : undefined;
+    const installedSummary = officialVerifiedSummary(current?.supplyChain);
+    if (target && detail.version && detail.latestVersion && installedSummary) {
+      const fixed = {
+        version: detail.latestVersion,
+        channel: detail.latestVersionChannel ?? STABLE_CHANNEL,
+      };
+      assessment = assessSupersession({
+        version: detail.version,
+        summary: installedSummary,
+        fixed: target.summary
+          ? { ...fixed, summary: target.summary }
+          : { ...fixed, unavailable: target.unavailable ?? 'its scan summary could not be verified' },
+      });
+    }
+    const next =
+      assessment && detail.version && detail.latestVersion
+        ? { installedVersion: detail.version, latestVersion: detail.latestVersion, assessment }
+        : undefined;
+    const prev = deployment.updateFixCheck;
+    const changed =
+      (prev === undefined) !== (next === undefined) ||
+      (prev &&
+        next &&
+        (prev.installedVersion !== next.installedVersion ||
+          prev.latestVersion !== next.latestVersion ||
+          prev.assessment.status !== next.assessment.status ||
+          JSON.stringify(prev.assessment.findings) !== JSON.stringify(next.assessment.findings)));
+    if (changed) {
+      if (next) deployment.updateFixCheck = next;
+      else delete deployment.updateFixCheck;
+      this.deployments.set(deployment.id, deployment);
+      await this.persistDeployment(deployment);
+    }
+    return assessment;
   }
 
   /**
@@ -10102,9 +10264,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       latestVersionChannel: detail.latestVersionChannel,
       versionChannel: detail.versionChannel,
     };
-    if (!this.catalogService || !detail.updateAvailable || !detail.latestVersion) return base;
+    if (!this.catalogService || !detail.updateAvailable || !detail.latestVersion) {
+      await this.recordUpdateFixCheck(detail, undefined);
+      return base;
+    }
+    let source = 'hola';
     try {
-      const source = await this.getDeploymentSource(detail.id);
+      source = await this.getDeploymentSource(detail.id);
       // Pass the deployment's channel (#428) — `latestVersion` may be an
       // rc-channel version for an rc deployment, and getVersionDetail's default
       // channel is `stable`; without this a pinned rc target would spuriously
@@ -10116,8 +10282,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         detail.channel,
       );
       const upgrade = target.upgrade;
+      const fixSummary = officialVerifiedSummary(target.bundleSupplyChain);
+      const fixesWaivedFindings =
+        source === 'hola'
+          ? await this.recordUpdateFixCheck(
+              detail,
+              fixSummary ? { summary: fixSummary } : { unavailable: whyNoSummary(target.bundleSupplyChain) },
+            )
+          : undefined;
       return {
         ...base,
+        ...(fixesWaivedFindings ? { fixesWaivedFindings } : {}),
         path: checkUpgradePath(detail.version, detail.latestVersion, upgrade),
         ...(upgrade?.breaking !== undefined ? { breaking: upgrade.breaking } : {}),
         ...(upgrade?.preUpgradeBackup !== undefined ? { preUpgradeBackup: upgrade.preUpgradeBackup } : {}),
@@ -10129,7 +10304,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         deploymentId: detail.id,
         error: err instanceof Error ? err.message : String(err),
       });
-      return base;
+      // Rule 3: say the fix status could not be checked (never "no fix").
+      const fixesWaivedFindings =
+        source === 'hola'
+          ? await this.recordUpdateFixCheck(detail, {
+              unavailable: `it could not be retrieved (${err instanceof Error ? err.message : String(err)})`.slice(
+                0,
+                500,
+              ),
+            }).catch(() => undefined)
+          : undefined;
+      return fixesWaivedFindings ? { ...base, fixesWaivedFindings } : base;
     }
   }
 

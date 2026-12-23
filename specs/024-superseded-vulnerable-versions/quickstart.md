@@ -3,15 +3,16 @@
 ## Hermetic (both repos, no network)
 
 ```bash
-# try-hola/hola
-cd packages/shared && bun test src/__tests__/supersession.test.ts src/__tests__/supply-chain.test.ts
-cd ../server && bun test src/__tests__/supersession
-cd ../cli && bun test src/__tests__/supersession-text.test.ts
-cd ../web && bunx vitest run src/__tests__/components/SupersessionNotice.test.tsx
+# try-hola/hola (shared-module tests live with the server's, as for spec 023)
+cd packages/server && bun test src/__tests__/shared/supersession.test.ts \
+  src/__tests__/shared/supply-chain-coerce.test.ts src/__tests__/supersession
+cd ../cli && npx vitest run src/__tests__/supersession.test.ts
+cd ../web && npx vitest run src/__tests__/components/SupersessionNotice.test.tsx
 
 # try-hola/apps
 node --test bin/*.test.mjs bin/lib/*.test.mjs
-node bin/kev-snapshot.mjs check bin/fixtures/kev/snapshot.json
+node bin/kev-snapshot.mjs refresh --feed bin/fixtures/supply-chain/kev-feed.json --out "$TMPDIR/kev.json"
+node bin/kev-snapshot.mjs check --file "$TMPDIR/kev.json"
 ```
 
 ## Scenarios to read in the tests

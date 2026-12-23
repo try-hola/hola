@@ -27,7 +27,7 @@ import {
   Copy,
   ArrowUpCircle,
 } from 'lucide-react';
-import type { AppEnvVar, ValidationIssue } from '@hola/shared';
+import type { AppEnvVar, SupersessionAssessment, ValidationIssue } from '@hola/shared';
 import { API, STABLE_CHANNEL } from '@hola/shared';
 import type { GrantRef } from '@hola/shared';
 import { validateParams, generateSecretValue, hasParamSpec } from '@hola/shared/param-validate';
@@ -43,6 +43,7 @@ import { defaultRestoreData } from '../utils/rollback';
 import { ChannelPill, pillFor } from '../components/ui/ChannelPill';
 import { SignatureBadge } from '../components/ui/SignatureBadge';
 import { SupplyChainPanel } from '../components/SupplyChainPanel';
+import { SupersessionNotice } from '../components/SupersessionNotice';
 import { ParamField } from '../components/ui/fields/ParamField';
 import {
   useDeploymentDetailApi,
@@ -222,6 +223,8 @@ export const DeploymentDetail: React.FC = () => {
   // assessment each time the dialog opens (see `defaultRestoreData`).
   const [showRollbackConfirm, setShowRollbackConfirm] = useState(false);
   const [rollbackError, setRollbackError] = useState<string | null>(null);
+  // Spec 024: the warning a completed rollback request returned (never a refusal).
+  const [rollbackWarning, setRollbackWarning] = useState<SupersessionAssessment | undefined>(undefined);
   const [rollbackRestoreData, setRollbackRestoreData] = useState(false);
 
   const {
@@ -507,10 +510,11 @@ export const DeploymentDetail: React.FC = () => {
       // Unticking the restore across a one-way upgrade, with the warning shown,
       // IS the acknowledgement the server asks for (`imageOnly`). Anywhere
       // else an image-only rollback is the plain default and needs no flag.
-      await rollbackDeployment({
+      const res = await rollbackDeployment({
         targetReleaseId: target.releaseId,
         ...(rollbackRestoreData ? { restoreData: true } : target.boundary === 'one-way' ? { imageOnly: true } : {}),
       });
+      setRollbackWarning(res?.supersession);
       setShowRollbackConfirm(false);
     } catch (error) {
       console.error('Error rolling back deployment:', error);
@@ -775,6 +779,20 @@ export const DeploymentDetail: React.FC = () => {
               {deployment.signature && (
                 <div className="mt-2">
                   <SignatureBadge signature={deployment.signature} />
+                </div>
+              )}
+              {/* Spec 024: a rollback onto a superseded version, and rule 3. */}
+              {rollbackWarning && (
+                <div className="mt-2">
+                  <SupersessionNotice assessment={rollbackWarning} kind="rollback" />
+                </div>
+              )}
+              {(updateCheck?.fixesWaivedFindings ?? deployment.updateFixNotice) && (
+                <div className="mt-2">
+                  <SupersessionNotice
+                    assessment={updateCheck?.fixesWaivedFindings ?? deployment.updateFixNotice}
+                    kind="installed"
+                  />
                 </div>
               )}
               {deployment.supplyChain && (
@@ -1575,6 +1593,12 @@ export const DeploymentDetail: React.FC = () => {
                 setRollbackError(null);
               }}
             >
+              {/* Spec 024: shown before confirming; a rollback is never refused for it. */}
+              {target.supersession && (
+                <div className="mt-4">
+                  <SupersessionNotice assessment={target.supersession} kind="rollback-target" />
+                </div>
+              )}
               <label className="mt-4 flex items-start gap-2 text-sm cursor-pointer">
                 <input
                   type="checkbox"

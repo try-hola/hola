@@ -333,6 +333,18 @@ export interface CatalogService {
     ociRef: string,
     credentials?: PullCredentials,
   ): Promise<GetCatalogAppVersionDetailResponse & { appId: string }>;
+  /**
+   * Spec 024: pull an OFFICIAL-namespace reference as the built-in official source
+   * would, so its attestations are judged by the official trust root, whether or
+   * not the catalog index still lists the version. Used only to read a verified
+   * scan summary for the superseded-version check; never installs anything.
+   * Optional so stub catalogs need not implement it (no assessment without it).
+   */
+  getOfficialVersionDetailByRef?(
+    appId: string,
+    version: string,
+    ociRef: string,
+  ): Promise<GetCatalogAppVersionDetailResponse>;
   /** Per-source outcome, so one bad source doesn't silently mask the others. */
   refresh(force?: boolean): Promise<Array<{ id: string; name: string; ok: boolean; error?: string }>>;
   /**
@@ -768,6 +780,21 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     // Install-by-ref bypasses the catalog index entirely (#428): there is no
     // channel to resolve, so it's always `stable`.
     return { ...detail, appId, channel: STABLE_CHANNEL };
+  }
+
+  async getOfficialVersionDetailByRef(
+    appId: string,
+    version: string,
+    ociRef: string,
+  ): Promise<GetCatalogAppVersionDetailResponse> {
+    const record = await (await this.sourcesService()).get('hola');
+    return this.pullValidateBuild({
+      appId,
+      source: 'hola',
+      version,
+      ociRef,
+      ...(record?.allowRegistries ? { extraAllowlist: record.allowRegistries } : {}),
+    });
   }
 
   /**
