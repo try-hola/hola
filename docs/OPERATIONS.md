@@ -1355,8 +1355,8 @@ for each published channel the copy doesn't already follow — it opens the
 install wizard pre-selecting that channel. Equivalently:
 
 ```bash
-hola install remo --channel rc --as remo-beta   # a new, channel-differentiated copy
-hola install remo@0.11.0-rc.1 --name remo-beta  # channel implied by the pinned version
+hola install hangar --channel rc --as hangar-beta   # a new, channel-differentiated copy
+hola install hangar@2.0.0-rc.2 --name hangar-beta  # channel implied by the pinned version
 ```
 
 For a single-instance app, a **published** channel that no existing copy of that
