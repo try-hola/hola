@@ -92,6 +92,55 @@ describe('SupplyChainPanel (spec 023)', () => {
     await waitFor(() => expect(safeFetch).toHaveBeenCalledWith(path(REF, 'linux/amd64')));
   });
 
+  const withWaivers = (waivers: NonNullable<Recorded['summary']>['waivers']) =>
+    record({ summary: { ...record().summary!, waivers } });
+  const W = { repository: 'ghcr.io/example/app', expires: '2027-01-21' };
+  const REASON = 'Present in the pinned image when the publish gate was introduced.';
+  const ISSUE = 'https://github.com/try-hola/apps/issues/281';
+
+  it('waivers without a reason (older summaries) render as before, with no list and no link', () => {
+    render(<SupplyChainPanel record={record()} sbomPath={path} />);
+    const waivers = screen.getByTestId('supply-chain-waivers');
+    expect(waivers.textContent).toBe('Waivers in effect: CVE-2026-0002 (ghcr.io/example/app, until 2027-01-21)');
+    expect(waivers.querySelector('ul, a')).toBeNull();
+  });
+
+  it('each waiver shows its reason as text and links its tracking issue in a new tab', () => {
+    render(
+      <SupplyChainPanel
+        record={withWaivers([
+          { id: 'CVE-2026-0002', ...W, reason: REASON, issue: ISSUE },
+          { id: 'CVE-2026-0003', ...W },
+        ])}
+        sbomPath={path}
+      />,
+    );
+    const items = screen.getByTestId('supply-chain-waivers').querySelectorAll('li');
+    expect(items).toHaveLength(1);
+    expect(items[0]!.textContent).toBe(`CVE-2026-0002: ${REASON} Tracking issue`);
+    const link = screen.getByRole('link', { name: 'Tracking issue for CVE-2026-0002 (opens in a new tab)' });
+    expect(link.getAttribute('href')).toBe(ISSUE);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+  });
+
+  it('a reason is never markup, and an issue that is not a try-hola URL is never a link', () => {
+    const markup = '<img src=x onerror="alert(1)"> <b>bold</b> waived for review';
+    render(
+      <SupplyChainPanel
+        record={withWaivers([
+          { id: 'CVE-2026-0002', ...W, reason: markup, issue: 'javascript:alert(1)' },
+          { id: 'CVE-2026-0003', ...W, issue: 'https://example.test/try-hola/x' },
+        ])}
+        sbomPath={path}
+      />,
+    );
+    const waivers = screen.getByTestId('supply-chain-waivers');
+    expect(waivers.textContent).toContain(`CVE-2026-0002: ${markup}`);
+    expect(waivers.querySelector('img, b, a')).toBeNull();
+    expect(waivers.querySelectorAll('li')).toHaveLength(1);
+  });
+
   it('a failed download is announced', async () => {
     safeFetch.mockImplementationOnce(async () => new Response('', { status: 404 }));
     render(<SupplyChainPanel record={record()} sbomPath={path} />);

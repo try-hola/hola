@@ -4,6 +4,7 @@ import {
   scanLine,
   supplyChainImageRows,
   uncoveredText,
+  waiverIssueUrl,
   waiverText,
   type BundleSupplyChainRecord,
   type DeploymentSupplyChain,
@@ -135,8 +136,37 @@ export const SupplyChainPanel: React.FC<SupplyChainPanelProps> = ({ record, sbom
             ))}
           </ul>
           {!!record.summary?.waivers.length && (
-            <div className="mt-2 text-text-muted">
+            <div className="mt-2 text-text-muted" data-testid="supply-chain-waivers">
               Waivers in effect: {record.summary.waivers.map(waiverText).join(', ')}
+              {record.summary.waivers.some((w) => w.reason || waiverIssueUrl(w)) && (
+                <ul className="m-0 mt-1 p-0 list-none space-y-1">
+                  {record.summary.waivers.map((w) => {
+                    const issue = waiverIssueUrl(w);
+                    if (!w.reason && !issue) return null;
+                    return (
+                      <li key={`${w.id}:${w.repository}`}>
+                        <span className="font-mono text-[11.5px] text-text-strong">{w.id}</span>
+                        {/* Rendered as text, never as markup. */}
+                        {w.reason && <span>: {w.reason}</span>}
+                        {issue && (
+                          <>
+                            {' '}
+                            <a
+                              href={issue}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`Tracking issue for ${w.id} (opens in a new tab)`}
+                              className="text-primary hover:underline"
+                            >
+                              Tracking issue
+                            </a>
+                          </>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           )}
         </details>

@@ -4,6 +4,7 @@ import {
   supplyChainHeadline,
   supplyChainImageRows,
   uncoveredText,
+  waiverIssueUrl,
   waiverText,
   type BundleSupplyChainRecord,
   type DeploymentSupplyChain,
@@ -39,6 +40,12 @@ export function supplyChainLines(
   }
   if (record.summary?.waivers.length) {
     lines.push(`  Waivers in effect: ${record.summary.waivers.map(waiverText).join(', ')}`);
+    // Summaries that carry the reviewed reason and tracking issue (scan-summary amendment A1).
+    for (const w of record.summary.waivers) {
+      const issue = waiverIssueUrl(w);
+      if (w.reason) lines.push(`    ${w.id}: ${w.reason}`);
+      if (issue) lines.push(`    ${w.reason ? '  ' : `${w.id} `}tracking issue: ${issue}`);
+    }
   }
   if ('uncoveredImages' in record) {
     for (const ref of record.uncoveredImages) lines.push(`  ${uncoveredText(ref)}`);

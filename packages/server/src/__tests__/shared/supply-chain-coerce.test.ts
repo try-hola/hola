@@ -34,3 +34,48 @@ describe('coerceScanSummary', () => {
     expect(coerceScanSummary(raw)).toBeUndefined();
   });
 });
+
+// Contract amendment A1 (scan-summary.md): an applied waiver may carry the
+// reviewed reason and tracking issue. Optional; malformed drops the summary.
+describe('coerceScanSummary: waiver reason and issue', () => {
+  const REASON = 'Upstream fix is pending in the next minor release.';
+  const ISSUE = 'https://github.com/try-hola/apps/issues/281';
+  const base = { id: 'CVE-2026-0002', repository: 'ghcr.io/example/app', expires: '2027-01-21' };
+  const withWaiver = (over: Record<string, unknown>) => scanSummary(DIGEST, { waivers: [{ ...base, ...over }] });
+
+  test('a summary without them (every summary attested before the amendment) is kept as before', () => {
+    const view = coerceScanSummary(scanSummary(DIGEST))!;
+    expect(view.waivers).toEqual([base]);
+    expect(Object.keys(view.waivers[0]!)).toEqual(['id', 'repository', 'expires']);
+  });
+
+  test('a summary with them keeps both', () => {
+    expect(coerceScanSummary(withWaiver({ reason: REASON, issue: ISSUE }))!.waivers).toEqual([
+      { ...base, reason: REASON, issue: ISSUE },
+    ]);
+    expect(coerceScanSummary(withWaiver({ reason: REASON }))!.waivers).toEqual([{ ...base, reason: REASON }]);
+    expect(coerceScanSummary(withWaiver({ issue: ISSUE }))!.waivers).toEqual([{ ...base, issue: ISSUE }]);
+    // The bounds are the waiver schema's: 20 and 500 characters (code points).
+    expect(coerceScanSummary(withWaiver({ reason: 'x'.repeat(20) }))).toBeDefined();
+    expect(coerceScanSummary(withWaiver({ reason: '\u{1F512}'.repeat(500) }))).toBeDefined();
+  });
+
+  test.each([
+    ['a reason over 500 characters', { reason: 'x'.repeat(501) }],
+    ['a reason under 20 characters', { reason: 'too short' }],
+    ['a reason that is not a string', { reason: 42 }],
+    ['a null reason', { reason: null }],
+    ['a reason with a newline', { reason: `${REASON}\nsecond line` }],
+    ['a reason with a terminal escape', { reason: `${REASON}\u001b[2J` }],
+    ['an issue outside try-hola', { issue: 'https://github.com/someone-else/apps/issues/1' }],
+    ['an issue on another host', { issue: 'https://github.com.example.test/try-hola/apps/issues/1' }],
+    ['an issue over http', { issue: 'http://github.com/try-hola/apps/issues/1' }],
+    ['a javascript: issue', { issue: 'javascript:alert(1)//https://github.com/try-hola/' }],
+    ['an issue with whitespace', { issue: `${ISSUE} x` }],
+    ['an issue over 200 characters', { issue: `${ISSUE}#${'x'.repeat(200)}` }],
+    ['an issue that is not a string', { issue: ['https://github.com/try-hola/apps/issues/1'] }],
+    ['another extra waiver key', { owner: '@someone' }],
+  ])('drops the whole summary: %s', (_label, over) => {
+    expect(coerceScanSummary(withWaiver(over))).toBeUndefined();
+  });
+});
