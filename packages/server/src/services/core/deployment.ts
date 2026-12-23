@@ -13,6 +13,7 @@
  */
 
 import type {
+  BundleSupplyChainRecord,
   CreateDeploymentFromDraftRequest,
   CreateDeploymentFromDraftResponse,
   EnhancedDeploymentDetail,
@@ -224,7 +225,7 @@ import { autoDetectedSeedValues, isUntouchedAutoDetected } from './upgrade-env';
 import type { RegistryCredentialService } from './registry-credentials';
 import type { PullCredentials } from './bundles';
 import type { DeploymentSignature } from '@hola/shared';
-import { toDeploymentSignature } from './signature-surface';
+import { toDeploymentSignature, toDeploymentSupplyChain, currentTrust } from './signature-surface';
 import type { CatalogService } from './catalog';
 import type { EventBus } from './event-bus';
 import { mcpRouteDecision, type RoutingService } from './routing';
@@ -1121,6 +1122,8 @@ export interface DeploymentService extends HealthCheckable {
   // Deployment management
   listDeployments(request: GetDeploymentsRequest): Promise<GetDeploymentsResponse>;
   getDeployment(deploymentId: string): Promise<GetDeploymentResponse>;
+  /** The active release's supply-chain record (spec 023), for SBOM downloads. */
+  getSupplyChainRecord(deploymentId: string): Promise<BundleSupplyChainRecord | undefined>;
   /** The detail read with the containers' real state folded in (hola#789); falls back to `getDeployment`. */
   getObservedDeployment?(deploymentId: string): Promise<GetDeploymentResponse>;
   /** On-demand richer update check for one deployment (#299): the cheap #284
@@ -3705,6 +3708,28 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     }
   }
 
+  private activeSupplyChain(deploymentId: string) {
+    const releaseId = this.deployments.get(deploymentId)?.currentReleaseId;
+    return releaseId ? this.releases.get(releaseId)?.supplyChain : undefined;
+  }
+
+  /**
+   * The stored record of the active release, trust fingerprint included, for the
+   * SBOM download (server-internal; never serialized).
+   */
+  async getSupplyChainRecord(deploymentId: string): Promise<BundleSupplyChainRecord | undefined> {
+    await this.ensureLoaded();
+    this.requireDeployment(deploymentId);
+    return this.activeSupplyChain(deploymentId);
+  }
+
+  /** A release's stored compose text; the base store keeps none. */
+  protected async releaseComposeText(deploymentId: string, releaseId: string | undefined): Promise<string | undefined> {
+    void deploymentId;
+    void releaseId;
+    return undefined;
+  }
+
   /** The app network isolation mode in force (spec 012); RealDeploymentService resolves it once at start-up. */
   networkIsolationMode(): NetworkIsolationMode {
     return resolveIsolationMode().mode;
@@ -3716,6 +3741,12 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     const deployment = this.requireDeployment(deploymentId);
     const detail = toDetailResponse(deployment);
     this.attachSignatures([detail]);
+    // Spec 023: the ACTIVE release's record, marked against what it actually runs.
+    detail.supplyChain = toDeploymentSupplyChain(
+      this.activeSupplyChain(deploymentId),
+      currentTrust(),
+      await this.releaseComposeText(deploymentId, deployment.currentReleaseId),
+    );
     const contracts = await this.readDeploymentContracts(deployment);
     if (Object.keys(contracts).length > 0) detail.contracts = contracts;
     const siblings = this.deploymentSiblings(deployment);
@@ -6758,6 +6789,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const declared = (await this.readActiveManifest(deployment))?.profiles ?? [];
     const on = new Set(deployment.selectedProfiles ?? []);
     return { declared, selected: declared.filter((p) => on.has(p.key)).map((p) => p.key) };
+  }
+
+  protected async releaseComposeText(deploymentId: string, releaseId: string | undefined): Promise<string | undefined> {
+    return this.readReleaseCompose(deploymentId, releaseId);
   }
 
   /** A release's stored compose text, or undefined when there is none or it cannot be read. Never throws. */
@@ -12964,6 +12999,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       filesChecksums,
       // Spec 013: the bundle signature verdict this release was created from.
       signature: manifest?.bundleSignature,
+      // Spec 023: and the attestation record of that same bundle.
+      supplyChain: manifest?.bundleSupplyChain,
       // `largeUploads` (spec 015, hola#623) rides the release so routing can
       // scope the upload lane to the release that declared it.
       metadata: manifest

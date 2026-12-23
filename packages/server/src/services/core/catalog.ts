@@ -810,7 +810,12 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     const detail = this.buildDetailFromBundle(info.localPath, opts.version, opts.appId);
     // Spec 013: carry the signature verdict (fresh pull or cache hit) into the
     // draft, and from there onto the release record.
-    return info.signature ? { ...detail, bundleSignature: info.signature } : detail;
+    return {
+      ...detail,
+      ...(info.signature ? { bundleSignature: info.signature } : {}),
+      // Spec 023: the attestation record travels the same way.
+      ...(info.supplyChain ? { bundleSupplyChain: info.supplyChain } : {}),
+    };
   }
 
   /**

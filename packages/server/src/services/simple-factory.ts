@@ -1,8 +1,8 @@
 /**
  * Simplified Service Factory
- * 
+ *
  * Environment-based service selection for testing and production use.
- * Replaces complex feature flag and health monitoring patterns with 
+ * Replaces complex feature flag and health monitoring patterns with
  * simple, predictable service instantiation.
  */
 
@@ -15,35 +15,67 @@ import { RealAuthService, MockAuthService, type AuthService } from './auth/auth-
 import { resolveAdminApiKey, createAdminApiKeyProvider } from './auth/api-key-config';
 import { RealContractTokenService, createContractTokenAuthProvider } from './auth/contract-tokens';
 import { createOidcAuthProvider } from './auth/oidc-provider';
-import { RealSessionService, MockSessionService, LoginRateLimiter, keyFingerprint, type SessionService } from './auth/session-store';
+import {
+  RealSessionService,
+  MockSessionService,
+  LoginRateLimiter,
+  keyFingerprint,
+  type SessionService,
+} from './auth/session-store';
 import { ClientAddressResolver, TrustedProxies } from './auth/client-address';
 import { RealDockerService, MockDockerService, type DockerService } from './core/docker';
-import { RealSystemMonitoringService, MockSystemMonitoringService, type SystemMonitoringService } from './core/system-monitoring';
+import {
+  RealSystemMonitoringService,
+  MockSystemMonitoringService,
+  type SystemMonitoringService,
+} from './core/system-monitoring';
 import { RealUpdateCheckService, MockUpdateCheckService, type UpdateCheckService } from './core/update-check';
 import { RealLoggingService, MockLoggingService, type LoggingService } from './core/logging';
 import { RealJobService, MockJobService, type JobService } from './core/jobs';
 import { InProcessEventBus, type EventBus } from './core/event-bus';
 import { RealCatalogService, MockCatalogService, type CatalogService } from './core/catalog';
 import { RealBundleService, MockBundleService, type BundleService } from './core/bundles';
-import { RealRegistryCredentialService, MockRegistryCredentialService, type RegistryCredentialService } from './core/registry-credentials';
+import {
+  RealRegistryCredentialService,
+  MockRegistryCredentialService,
+  type RegistryCredentialService,
+} from './core/registry-credentials';
 import { RealCatalogSourceService, MockCatalogSourceService, type CatalogSourceService } from './core/catalog-sources';
 import { RealDraftService, MockDraftService, type DraftService } from './core/draft';
 import { RealValidationService, MockValidationService, type ValidationService } from './core/validation';
 import { RealRoutingService, MockRoutingService, type RoutingService } from './core/routing';
 import { RealDeploymentService, MockDeploymentService, type DeploymentService } from './core/deployment';
-import { RealMcpAggregationService, MockMcpAggregationService, type McpAggregationService } from './core/mcp-aggregation';
+import {
+  RealMcpAggregationService,
+  MockMcpAggregationService,
+  type McpAggregationService,
+} from './core/mcp-aggregation';
 import { publishMcpEvents } from './core/mcp/events';
 import { createMcpRuntime, createMockMcpRuntime } from './core/mcp/runtime';
 import type { McpRuntime } from './core/mcp/types';
 import { resolveMcpAuthContainer } from './core/mcp/types';
 import { readMcpStatus } from './core/mcp/control-routes';
 import { readDecisionPage } from './core/mcp/audit-log';
-import { RealAuthentikProvisionerService, MockProvisionerService, NoneProvisionerService, type ProvisionerService } from './core/provisioner';
-import { RealTailscaleIngressService, MockTailscaleIngressService, type TailscaleIngressService } from './core/tailscale-ingress';
+import {
+  RealAuthentikProvisionerService,
+  MockProvisionerService,
+  NoneProvisionerService,
+  type ProvisionerService,
+} from './core/provisioner';
+import {
+  RealTailscaleIngressService,
+  MockTailscaleIngressService,
+  type TailscaleIngressService,
+} from './core/tailscale-ingress';
 import { authConfig } from '../config/auth';
 import { getHolaDataDir } from '../config/paths';
 import { resolveOidcConfig } from '../config/oidc';
-import { createRealDiagnosticsService, MockDiagnosticsService, type DiagnosticsService, type RealDiagnosticsSources } from './core/diagnostics';
+import {
+  createRealDiagnosticsService,
+  MockDiagnosticsService,
+  type DiagnosticsService,
+  type RealDiagnosticsSources,
+} from './core/diagnostics';
 import { rootRedirectHost } from './core/routing';
 
 /**
@@ -93,7 +125,7 @@ export type ServiceEnvironment = 'test' | 'development' | 'production';
 
 /**
  * Create services based on environment
- * 
+ *
  * @param env - Environment to create services for ('test', 'development', or 'production')
  * @returns Complete service collection
  */
@@ -147,10 +179,10 @@ export function createServices(env: ServiceEnvironment): Services {
     const authService = new RealAuthService(false); // Auth disabled in development by default
     const docker = new MockDockerService(); // Use mock Docker for safety in development
     const systemMonitoring = new RealSystemMonitoringService(storage.resolveHolaPath());
-    
+
     // Create logging service with storage dependency
     const logging = new RealLoggingService(storage);
-    
+
     // Global event bus backing the dashboard-wide /api/events stream (#291).
     const eventBus = new InProcessEventBus();
 
@@ -180,7 +212,22 @@ export function createServices(env: ServiceEnvironment): Services {
     const mcp = new RealMcpAggregationService();
     const mcpRuntime = createMcpRuntime({ dataDir: getHolaDataDir(), docker });
     publishMcpEvents(mcpRuntime, eventBus);
-    const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, undefined, tailscaleIngress, mcp, mcpRuntime);
+    const deployments = new RealDeploymentService(
+      storage,
+      jobs,
+      docker,
+      drafts,
+      routing,
+      logging,
+      provisioner,
+      catalog,
+      eventBus,
+      registryCredentials,
+      undefined,
+      tailscaleIngress,
+      mcp,
+      mcpRuntime,
+    );
     // Restore-on-install (spec 007): wire the back-reference draft-creation
     // needs to resolve/validate a restoreFrom choice. Set post-construction —
     // `deployments` itself takes `drafts` as a constructor argument, so this
@@ -194,7 +241,10 @@ export function createServices(env: ServiceEnvironment): Services {
       databaseConfig: new RealDatabaseConfigService(database),
       auth: authService,
       // Dev runs with auth disabled; the store still works if it is turned on.
-      sessions: new RealSessionService(storage.resolveHolaPath('config', 'sessions.json'), keyFingerprint(process.env.HOLA_API_KEY?.trim() || 'development')),
+      sessions: new RealSessionService(
+        storage.resolveHolaPath('config', 'sessions.json'),
+        keyFingerprint(process.env.HOLA_API_KEY?.trim() || 'development'),
+      ),
       loginLimiter: new LoginRateLimiter(),
       clientAddresses: new ClientAddressResolver(),
       docker,
@@ -204,7 +254,12 @@ export function createServices(env: ServiceEnvironment): Services {
       jobs,
       eventBus,
       catalog,
-      bundles: new RealBundleService(storage.resolveHolaPath('cache', 'bundles')),
+      bundles: new RealBundleService(
+        storage.resolveHolaPath('cache', 'bundles'),
+        undefined,
+        undefined,
+        storage.resolveHolaPath('supply-chain'),
+      ),
       registryCredentials,
       catalogSources: new RealCatalogSourceService(storage),
       drafts,
@@ -215,7 +270,10 @@ export function createServices(env: ServiceEnvironment): Services {
       deployments,
       mcp,
       mcpRuntime,
-      diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }, mcpDiagnosticsSource({ mcpRuntime, mcp, deployments })),
+      diagnostics: realDiagnostics(
+        { systemMonitoring, catalog, jobs, deployments, routing },
+        mcpDiagnosticsSource({ mcpRuntime, mcp, deployments }),
+      ),
     };
   }
 
@@ -225,7 +283,7 @@ export function createServices(env: ServiceEnvironment): Services {
   const authService = new RealAuthService(true);
   const docker = new RealDockerService();
   const systemMonitoring = new RealSystemMonitoringService(storage.resolveHolaPath());
-  
+
   // Create logging service with storage dependency
   const logging = new RealLoggingService(storage);
 
@@ -236,7 +294,7 @@ export function createServices(env: ServiceEnvironment): Services {
   const jobs = new RealJobService(database, logging, eventBus);
 
   const catalog = new RealCatalogService();
-  
+
   // Set up auth providers for real auth service. Order matters: the api-key
   // provider runs first (cheap map lookup for the admin key / CLI tokens); the
   // OIDC provider runs second and validates dashboard Bearer JWTs. The OIDC
@@ -252,7 +310,7 @@ export function createServices(env: ServiceEnvironment): Services {
   // costs nothing for the admin/dashboard paths that resolve above it.
   const contractTokens = new RealContractTokenService(storage);
   authService.registerProvider(createContractTokenAuthProvider(contractTokens));
-  
+
   // Shared routing service owns Traefik rule generation/validation/emission.
   const routing = new RealRoutingService(storage);
 
@@ -271,16 +329,29 @@ export function createServices(env: ServiceEnvironment): Services {
   // configured (mode != authentik) use the real no-op provisioner — NOT the Mock,
   // which injects fake creds / a dead forward-auth gate into real apps (#110).
   const provisioner: ProvisionerService =
-    authConfig.mode === 'authentik'
-      ? new RealAuthentikProvisionerService(authConfig)
-      : new NoneProvisionerService();
+    authConfig.mode === 'authentik' ? new RealAuthentikProvisionerService(authConfig) : new NoneProvisionerService();
 
   const tailscaleIngress = new RealTailscaleIngressService(docker);
   const mcp = new RealMcpAggregationService();
   mcp.logStartup();
   const mcpRuntime = createMcpRuntime({ dataDir: getHolaDataDir(), docker });
   publishMcpEvents(mcpRuntime, eventBus);
-  const deployments = new RealDeploymentService(storage, jobs, docker, drafts, routing, logging, provisioner, catalog, eventBus, registryCredentials, contractTokens, tailscaleIngress, mcp, mcpRuntime);
+  const deployments = new RealDeploymentService(
+    storage,
+    jobs,
+    docker,
+    drafts,
+    routing,
+    logging,
+    provisioner,
+    catalog,
+    eventBus,
+    registryCredentials,
+    contractTokens,
+    tailscaleIngress,
+    mcp,
+    mcpRuntime,
+  );
   // Restore-on-install (spec 007): see the development block above for why
   // this is a post-construction setter rather than a constructor argument.
   drafts.setDeploymentsService(deployments);
@@ -301,7 +372,12 @@ export function createServices(env: ServiceEnvironment): Services {
     jobs,
     eventBus,
     catalog,
-    bundles: new RealBundleService(storage.resolveHolaPath('cache', 'bundles')),
+    bundles: new RealBundleService(
+      storage.resolveHolaPath('cache', 'bundles'),
+      undefined,
+      undefined,
+      storage.resolveHolaPath('supply-chain'),
+    ),
     registryCredentials,
     catalogSources: new RealCatalogSourceService(storage),
     drafts,
@@ -312,20 +388,36 @@ export function createServices(env: ServiceEnvironment): Services {
     deployments,
     mcp,
     mcpRuntime,
-    diagnostics: realDiagnostics({ systemMonitoring, catalog, jobs, deployments, routing }, mcpDiagnosticsSource({ mcpRuntime, mcp, deployments })),
+    diagnostics: realDiagnostics(
+      { systemMonitoring, catalog, jobs, deployments, routing },
+      mcpDiagnosticsSource({ mcpRuntime, mcp, deployments }),
+    ),
   };
 }
 
-function mcpDiagnosticsSource(s: Pick<Services, 'mcpRuntime' | 'mcp' | 'deployments'>): NonNullable<RealDiagnosticsSources['mcp']> {
+function mcpDiagnosticsSource(
+  s: Pick<Services, 'mcpRuntime' | 'mcp' | 'deployments'>,
+): NonNullable<RealDiagnosticsSources['mcp']> {
   return async () => {
     const status = await readMcpStatus(s, process.env, new Date());
     if (!status.hostGate.enabled) return { status, adapter: 'read' as const };
     const page = await readDecisionPage(s.mcpRuntime.deps.docker, resolveMcpAuthContainer(), { limit: 1 });
-    return { status, adapter: page.adapter === 'absent' ? 'absent' as const : page.adapter === 'unreadable' ? 'unreadable' as const : 'read' as const };
+    return {
+      status,
+      adapter:
+        page.adapter === 'absent'
+          ? ('absent' as const)
+          : page.adapter === 'unreadable'
+            ? ('unreadable' as const)
+            : ('read' as const),
+    };
   };
 }
 
-function realDiagnostics(s: Pick<Services, 'systemMonitoring' | 'catalog' | 'jobs' | 'deployments' | 'routing'>, mcp: RealDiagnosticsSources['mcp']): DiagnosticsService {
+function realDiagnostics(
+  s: Pick<Services, 'systemMonitoring' | 'catalog' | 'jobs' | 'deployments' | 'routing'>,
+  mcp: RealDiagnosticsSources['mcp'],
+): DiagnosticsService {
   return createRealDiagnosticsService(
     {
       systemMonitoring: s.systemMonitoring,
@@ -333,7 +425,8 @@ function realDiagnostics(s: Pick<Services, 'systemMonitoring' | 'catalog' | 'job
       jobs: s.jobs,
       deployments: s.deployments,
       mcp,
-      routedHosts: async () => Object.values(await s.routing.getRoutingMap()).map(r => ({ deploymentId: r.deploymentId, host: r.host })),
+      routedHosts: async () =>
+        Object.values(await s.routing.getRoutingMap()).map((r) => ({ deploymentId: r.deploymentId, host: r.host })),
     },
     {
       authMode: authConfig.mode,
@@ -349,17 +442,19 @@ function realDiagnostics(s: Pick<Services, 'systemMonitoring' | 'catalog' | 'job
  */
 export function detectEnvironment(): ServiceEnvironment {
   // Check if we're in a test environment
-  if (process.env.NODE_ENV === 'test' || 
-      process.env.VITEST === 'true' || 
-      process.env.HOLA_DISABLE_AUTOSTART === 'true') {
+  if (
+    process.env.NODE_ENV === 'test' ||
+    process.env.VITEST === 'true' ||
+    process.env.HOLA_DISABLE_AUTOSTART === 'true'
+  ) {
     return 'test';
   }
-  
+
   // Check if we're in development environment
   if (process.env.NODE_ENV === 'development') {
     return 'development';
   }
-  
+
   return 'production';
 }
 

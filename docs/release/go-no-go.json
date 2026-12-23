@@ -486,7 +486,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "a614bce8fc1348cceb98ea16f3e67233d8ed99ebeecec927b4f0ee4f10dc4293",
+  "inputFingerprint": "1f0b2ab2000a2a681ea3cdcb9685fa2ff47de6c2152cecd4ac1618fff359546e",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -540,7 +540,14 @@
       "action": "Owner applies or rejects specs/018-release-docs-governance/notion-updates.md."
     },
     {
+      "action": "Owner approves and merges the try-hola/apps spec 023 change, then runs the integration test with HOLA_IT_ATTESTED_BUNDLE naming an attested pre-release."
+    },
+    {
       "action": "Owner approves or amends docs/release/POLICY.md."
+    },
+    {
+      "action": "Owner approves the backfill dispatch; the weekly rescan runs on its schedule or by owner-approved dispatch.",
+      "anchor": "apps#306"
     },
     {
       "action": "Owner authorises and runs the disposable fork test described in hola#652 step 2.",
@@ -1203,9 +1210,9 @@
         "hola#551",
         "hola#552"
       ],
-      "evidence": 9,
+      "evidence": 11,
       "id": "05",
-      "openBlockers": 4,
+      "openBlockers": 6,
       "priority": "P0",
       "risk": {
         "class": "security",
@@ -1541,9 +1548,9 @@
     },
     {
       "anchors": [],
-      "evidence": 4,
+      "evidence": 5,
       "id": "26",
-      "openBlockers": 5,
+      "openBlockers": 6,
       "priority": "P1",
       "risk": null,
       "status": "In progress"

@@ -9,6 +9,17 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Added
 
+- **SBOM and vulnerability scan evidence for catalog apps** (spec 023): the server verifies
+  the SBOM and scan attestations of a catalog bundle with the same trust root and policy as
+  its signature. Under `required` (the default for the official catalog), a bundle published
+  after attestations began must carry both verified, or the install fails with
+  `SUPPLY_CHAIN_VERIFICATION_FAILED`; bundles published before are grandfathered by a fixed
+  list, and custom sources are not refused for lacking them. The dashboard (install review
+  and deployment page), `hola show`, and the new `hola app inspect` and `hola app sbom`
+  show the images by digest, scan date, advisory counts and waivers, and download verified
+  SBOMs. `artifacts check` now reports attestation coverage (`artifact-trust.json` schema 2).
+  See [docs/release/ARTIFACT_TRUST.md](docs/release/ARTIFACT_TRUST.md).
+
 - **HSTS on app and dashboard routes** (#708): every HTTPS route Hola emits (apps, the
   dashboard, the Traefik dashboard, Authentik and the base-domain redirect) now sends
   `Strict-Transport-Security` with a 180-day `max-age` and never `preload`. Traefik sends it only

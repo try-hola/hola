@@ -14,7 +14,14 @@ import { getServices } from '../../services/simple-factory';
 import type { Principal } from '../../services/auth/auth-service';
 import { servedBundleSignature, withServedBundleSignature } from '../../services/core/signature-surface';
 
-const ADMIN: Principal = { id: 'admin', type: 'user', name: 'Administrator', roles: ['admin'], capabilities: ['*'], metadata: { provider: 'admin-key' } };
+const ADMIN: Principal = {
+  id: 'admin',
+  type: 'user',
+  name: 'Administrator',
+  roles: ['admin'],
+  capabilities: ['*'],
+  metadata: { provider: 'admin-key' },
+};
 const FINGERPRINT = 'sha256:fingerprint-of-the-trust-root-0c1d2e3f';
 
 const record = (): BundleSignatureRecord => ({
@@ -23,7 +30,8 @@ const record = (): BundleSignatureRecord => ({
   digest: 'sha256:abc',
   trustSource: 'official',
   trustFingerprint: FINGERPRINT,
-  trustDescription: 'identity https://github.com/try-hola/apps/... issued by https://token.actions.githubusercontent.com',
+  trustDescription:
+    'identity https://github.com/try-hola/apps/... issued by https://token.actions.githubusercontent.com',
   policy: 'optional',
   fromCache: false,
   checkedAt: '2026-12-15T00:00:00.000Z',
@@ -103,6 +111,32 @@ describe('trustFingerprint is never served (hola#665)', () => {
     expect(status).toBe(200);
     expectServed(text);
     expect(spec.bundleSignature.trustFingerprint).toBe(FINGERPRINT);
+  });
+
+  test('the supply-chain record on the same three surfaces (spec 023)', async () => {
+    const bundleSupplyChain = {
+      ...record(),
+      sbom: { kind: 'sbom', status: 'verified', reason: 'ok', predicateType: 'p' },
+      scan: { kind: 'scan', status: 'verified', reason: 'ok', predicateType: 'p' },
+      images: [],
+      grandfathered: false,
+      required: false,
+    };
+    const holder = { version: '1.0.0', bundleSupplyChain, defaultEnv: [], defaults: {} };
+    stub(getServices().catalog, 'getVersionDetail', async () => holder);
+    stub(getServices().drafts, 'getDraft', async () => ({ draftId: 'd1', appEnv: [], bundleSupplyChain }));
+    stub(getServices().drafts, 'finalizeDraft', async () => ({ spec: { bundleSupplyChain }, checksum: 'c' }));
+    for (const [method, path] of [
+      ['GET', '/api/catalog/apps/gitea/versions/1.0.0'],
+      ['GET', '/api/drafts/d1'],
+      ['POST', '/api/drafts/d1/finalize'],
+    ] as const) {
+      const { status, text } = await call(method, path);
+      expect(status).toBe(200);
+      expect(text).toContain('bundleSupplyChain');
+      expect(text).not.toContain(FINGERPRINT);
+    }
+    expect(bundleSupplyChain.trustFingerprint).toBe(FINGERPRINT);
   });
 
   test('helpers: strip only the fingerprint, and leave an unsigned holder alone', () => {

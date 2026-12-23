@@ -961,5 +961,5 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/002-mcp-aggregation/plan.md`
+`specs/023-catalog-supply-chain/plan.md`
 <!-- SPECKIT END -->

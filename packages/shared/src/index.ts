@@ -45,6 +45,8 @@ export const API = {
     versions: (appId: string) => `/api/catalog/apps/${appId}/versions`,
     versionDetail: (appId: string, version: string) =>
       `/api/catalog/apps/${appId}/versions/${encodeURIComponent(version)}`,
+    versionSbom: (appId: string, version: string) =>
+      `/api/catalog/apps/${appId}/versions/${encodeURIComponent(version)}/sbom`,
   },
 
   // Registry credentials for private OCI pulls (GHCR PAT etc.). Instance-level,
@@ -87,6 +89,7 @@ export const API = {
     // indicator. Returns GetSubdomainAvailabilityResponse.
     subdomainAvailable: '/api/deployments/subdomain-available',
     byId: (deploymentId: string) => `/api/deployments/${deploymentId}`,
+    sbom: (deploymentId: string) => `/api/deployments/${deploymentId}/sbom`,
     history: (deploymentId: string) => `/api/deployments/${deploymentId}/history`,
     logs: (deploymentId: string) => `/api/deployments/${deploymentId}/logs`,
     logsStream: (deploymentId: string) => `/api/deployments/${deploymentId}/logs/stream`,
@@ -2079,6 +2082,8 @@ export type GetCatalogAppVersionDetailResponse = {
   version: string;
   // Signature verdict of the pulled bundle (spec 013), carried into the draft.
   bundleSignature?: BundleSignatureRecord;
+  // Supply-chain attestation verdicts of the pulled bundle (spec 023).
+  bundleSupplyChain?: BundleSupplyChainRecord;
   defaultEnv: AppEnvVar[];
   defaults: DraftDefaults;
   // The bundle's compose.yaml, used to seed a catalog-created draft's
@@ -2484,6 +2489,8 @@ export type Draft = {
   // Signature verdict of the bundle this draft was created from (spec 013);
   // finalize copies it onto the manifest, and the release records it.
   bundleSignature?: BundleSignatureRecord;
+  // Supply-chain attestation record of that bundle (spec 023); server-derived.
+  bundleSupplyChain?: BundleSupplyChainRecord;
   // Catalog source id this draft's app came from (defaults to `hola`). Carried
   // through finalize so the deployment record knows which source to check for
   // updates and, with `credentialRef`, how to authenticate the runtime image pull.
@@ -2787,6 +2794,8 @@ export type DeploymentDetail = {
   multiInstance?: boolean;
   // Signature verdict of the active release (spec 013).
   signature?: DeploymentSignature;
+  // Supply-chain attestation record of the active release (spec 023).
+  supplyChain?: DeploymentSupplyChain;
   // Restore-on-install (spec 007), projected from the stored record — see
   // EnhancedDeploymentDetail below for the full field-by-field description.
   // All optional; a record written before this feature reads them as
@@ -3273,6 +3282,9 @@ export * from './tailscale-ingress';
 export * from './diagnostics';
 export * from './redact';
 export * from './catalog-qualification';
+export * from './supply-chain';
+export * from './supply-chain-grandfathered';
+import type { BundleSupplyChainRecord, DeploymentSupplyChain } from './supply-chain';
 import type { TailscaleIngressSetting, TailscaleIngressSummary } from './tailscale-ingress';
 import type { CatalogQualification } from './catalog-qualification';
 
@@ -3409,6 +3421,8 @@ export type Release = {
   // Bundle signature verdict recorded when this release was created (spec 013).
   // Absent on releases created before verdicts were recorded.
   signature?: BundleSignatureRecord;
+  // Supply-chain attestation record of that bundle (spec 023).
+  supplyChain?: BundleSupplyChainRecord;
   healthCheck?: {
     type: 'http' | 'tcp' | 'none';
     endpoint?: string;

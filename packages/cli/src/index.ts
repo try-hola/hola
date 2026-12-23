@@ -619,6 +619,34 @@ prog
     await runAppDataPush(deploymentId, target, localPath, camelKeys(opts));
   });
 
+// app inspect / app sbom — what an app runs and what was found (spec 023)
+prog
+  .command('app inspect <appId>')
+  .describe('Show a catalog version’s signature and supply-chain evidence before installing')
+  .example('app inspect gitea')
+  .example('app inspect gitea@1.4.1 --json')
+  // Not `--version`: that is sade's global flag and never reaches a command (see `install`).
+  .option('--app-version', 'Catalog version (or use <appId>@<version>; default latest)')
+  .option('--source', 'Catalog source id (default hola)')
+  .option('--channel', 'Release channel (default stable)')
+  .option('--json', 'Print raw JSON output', false)
+  .action(async (appId, opts) => {
+    const { runAppInspect } = await load(import('./commands/app/inspect'));
+    await runAppInspect(appId, camelKeys(opts));
+  });
+
+prog
+  .command('app sbom <deploymentId>')
+  .describe('Download the verified SBOM of one image an installed app runs')
+  .example('app sbom gitea-ab12cd34 --image gitea/gitea:1.27.3@sha256:… --platform linux/amd64 -o gitea.spdx.json')
+  .option('--image', 'Image reference, as `hola show` lists it (required)')
+  .option('--platform', 'Platform, e.g. linux/amd64 (required)')
+  .option('-o, --output', 'Write to a file instead of stdout')
+  .action(async (deploymentId, opts) => {
+    const { runAppSbom } = await load(import('./commands/app/sbom'));
+    await runAppSbom(deploymentId, camelKeys(opts));
+  });
+
 const SSH_ONLY_COMMANDS = new Set(['init', 'bootstrap', 'update', 'teardown', 'credentials']);
 
 // Fallback banner when no args

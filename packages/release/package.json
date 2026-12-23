@@ -12,12 +12,16 @@
     "governance": "bun src/governance/cli.ts",
     "workflows": "bun src/workflows/cli.ts",
     "artifacts": "bun src/artifacts/cli.ts",
+    "supply-chain": "bun src/supply-chain/cli.ts",
     "trusted-root": "bun src/trusted-root/cli.ts",
     "docs": "bun src/docs/cli.ts",
     "launch": "bun src/launch/cli.ts",
     "candidate": "bun src/candidate/cli.ts",
     "preview": "bun src/preview/cli.ts",
     "decision": "bun src/decision/cli.ts"
+  },
+  "dependencies": {
+    "@hola/shared": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

@@ -25,9 +25,15 @@ export async function main(argv: string[], fetchImpl: Fetch = fetch as unknown a
     return 2;
   }
   const refs = [...catalogRefs(JSON.parse(readFileSync(catalog, 'utf8'))), ...PLATFORM_REFS];
-  const doc = await artifactsCheck(refs, { fetch: fetchImpl, now: () => new Date().toISOString(), command: 'bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json' });
+  const doc = await artifactsCheck(refs, {
+    fetch: fetchImpl,
+    now: () => new Date().toISOString(),
+    command: 'bun run --cwd packages/release artifacts check --catalog <apps>/catalog.json',
+  });
   writeFileSync(out, JSON.stringify(doc, null, 2) + '\n');
-  console.log(`${doc.summary.refs} refs: ${doc.summary.anonymousPullable} anonymously pullable, ${doc.summary.signed} signed → ${out}`);
+  console.log(
+    `${doc.summary.refs} refs: ${doc.summary.anonymousPullable} anonymously pullable, ${doc.summary.signed} signed; attestations present on ${doc.summary.sbomAttested} (SBOM) and ${doc.summary.scanAttested} (scan), ${doc.summary.grandfathered} grandfathered → ${out}`,
+  );
   return 0;
 }
 
