@@ -79,3 +79,47 @@ describe('coerceScanSummary: waiver reason and issue', () => {
     expect(coerceScanSummary(withWaiver(over))).toBeUndefined();
   });
 });
+
+// Contract amendment A2 (spec 024): an applied waiver may say the finding cannot
+// affect the app, and the summary may carry a KEV record. Optional; malformed drops it.
+describe('coerceScanSummary: notAffected and the KEV record', () => {
+  const base = { id: 'CVE-2026-0002', repository: 'ghcr.io/example/app', expires: '2027-01-21' };
+  const KEV = {
+    catalogVersion: '2026.12.22',
+    dateReleased: '2026-12-22T17:01:55.6349Z',
+    sha256: 'a'.repeat(64),
+    exploited: ['CVE-2026-0002'],
+  };
+
+  test('summaries without them are kept exactly as before', () => {
+    const view = coerceScanSummary(scanSummary(DIGEST))!;
+    expect('kev' in view).toBe(false);
+    expect(Object.keys(view.waivers[0]!)).toEqual(['id', 'repository', 'expires']);
+  });
+
+  test('a summary with them keeps both', () => {
+    const view = coerceScanSummary(
+      scanSummary(DIGEST, { waivers: [{ ...base, notAffected: 'vulnerable_code_not_in_execute_path' }], kev: KEV }),
+    )!;
+    expect(view.waivers[0]!.notAffected).toBe('vulnerable_code_not_in_execute_path');
+    expect(view.kev).toEqual(KEV);
+    expect(coerceScanSummary(scanSummary(DIGEST, { kev: { ...KEV, exploited: [] } }))!.kev!.exploited).toEqual([]);
+    expect(coerceScanSummary(scanSummary(DIGEST, { kev: { ...KEV, dateReleased: '2026-12-22' } }))).toBeDefined();
+  });
+
+  test.each([
+    ['an unknown justification', { waivers: [{ ...base, notAffected: 'not_relevant' }] }],
+    ['a justification that is not a string', { waivers: [{ ...base, notAffected: true }] }],
+    ['a KEV record that is not an object', { kev: 'yes' }],
+    ['a KEV record with a bad digest', { kev: { ...KEV, sha256: 'xyz' } }],
+    ['a KEV record with free text as an id', { kev: { ...KEV, exploited: ['A remote attacker…'] } }],
+    ['a KEV record with a duplicate id', { kev: { ...KEV, exploited: ['CVE-1', 'CVE-1'] } }],
+    ['a KEV record whose ids are not a list', { kev: { ...KEV, exploited: 'CVE-1' } }],
+    ['a KEV record with an extra key', { kev: { ...KEV, note: 'details' } }],
+    ['a KEV record missing its date', { kev: { ...KEV, dateReleased: undefined } }],
+    ['a KEV record with a date that is not one', { kev: { ...KEV, dateReleased: 'yesterday' } }],
+    ['a KEV record with a bad catalog version', { kev: { ...KEV, catalogVersion: 'v 1' } }],
+  ])('drops the whole summary: %s', (_label, over) => {
+    expect(coerceScanSummary(scanSummary(DIGEST, over))).toBeUndefined();
+  });
+});

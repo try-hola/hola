@@ -202,6 +202,55 @@ cosign verify-attestation --type vuln --certificate-identity "$ID" --certificate
 registries); the absence of vulnerabilities (a scan reports the advisories one database
 snapshot knew at one time); grandfathered bundles unless they are backfilled.
 
+## Superseded vulnerable versions
+
+Spec 024. When a newer official catalog version fixes a vulnerability that an older version
+ships under a waiver, Hola says so, and for a known-exploited finding refuses new installs.
+
+**Where "fixed by" comes from.** Hola compares two **verified** scan summaries (above): the
+candidate version's and that of the newest version eligible on the candidate's channel that
+this Hola can run (a stable candidate is compared only with stable versions). A waived
+CRITICAL or HIGH finding of the candidate is fixed when the newer summary neither reports it as
+fixable nor waives it. Only summaries verified against the official trust root count; the
+catalog index only says which versions exist. Custom catalogs, install-by-ref of other
+registries and grandfathered or unattested versions are not assessed (an official-namespace
+install-by-ref from the app's own catalog repository is assessed like the catalog version its tag
+names).
+
+**Where "known exploited" comes from.** The scan summary may carry a `kev` record (contract
+amendment A2): which of the ids it considers the reviewed snapshot of CISA's Known Exploited
+Vulnerabilities catalog, committed in try-hola/apps, lists. A finding is known exploited when
+the candidate's or the fixing version's record lists it. Without a record the text says the
+status was **not recorded** — never "not exploited". A snapshot older than 30 days is shown as
+dated; nothing changes with age. A waiver marked `notAffected` (a VEX justification) is never
+warned about.
+
+| Rule | Install, or upgrade to an explicit older version | Rollback |
+|---|---|---|
+| 1. Superseded | refused with `409 SUPERSEDED_VERSION` naming the fixed version, unless confirmed (`--allow-superseded`, `allowSuperseded`, the dashboard checkbox) | never refused: a warning in the response, the job record and the log |
+| 2. Known exploited | refused with `409 SUPERSEDED_EXPLOITED`, even when confirmed, unless the server's operator (a principal with `manage:system`) overrides (`--allow-exploited`, `allowExploited`); anyone else gets `403` | never refused: a warning, as above |
+| Fixed version cannot be verified | `unverified`: confirmation required, never a refusal | warning |
+
+Every confirmation and override is recorded on the release (`supersession`: kind, who, when,
+the assessment) and logged at warning level with the advisory ids. The check adds no network
+dependency: it reuses the catalog version-detail pull, its cache and its timeouts, and runs
+only when the candidate has applicable waived findings and a newer eligible version exists.
+
+**Rule 3 — the update notice.** The update check (`GET /api/deployments/:id/update-check`,
+`hola show`, the dashboard detail) reports `fixesWaivedFindings` when the offered update fixes a
+waived finding of the installed release, or `unverified` when it cannot tell. The result is
+stored with both versions; the deployment list (API and `hola deployments`) and detail show it while they
+still match. Nothing is updated automatically.
+
+**Rollout.** The apps builder emits `notAffected` and `kev` only with its switch on
+(`SUPERSESSION_DATA`, off by default); turn it on only after a Hola release that accepts
+amendment A2 is the oldest one the official catalog supports. Until then rules 1 and 3 work from
+verified summaries and rule 2 has no data: findings read "not recorded".
+
+**Not covered:** a finding listed as exploited after the newer version was attested; versions
+that are not in the official catalog; an install-by-ref pinned by digest alone (no tag names its
+version); vulnerabilities no summary reports.
+
 ## Official versus custom catalogs
 
 - The **official** source (`hola`, refs under `ghcr.io/try-hola/`) carries the built-in

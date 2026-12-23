@@ -54,7 +54,7 @@ import {
   isValidHolaVersion,
 } from '@hola/shared';
 import { assertPlatformCompat, platformCompatFor, runningHolaVersion } from './platform-compat';
-import { coerceCatalogQualification, displayedQualification } from '@hola/shared';
+import { bundleRepository, coerceCatalogQualification, displayedQualification } from '@hola/shared';
 import type { CatalogQualification } from '@hola/shared';
 
 /**
@@ -333,6 +333,18 @@ export interface CatalogService {
     ociRef: string,
     credentials?: PullCredentials,
   ): Promise<GetCatalogAppVersionDetailResponse & { appId: string }>;
+  /**
+   * Spec 024: pull an OFFICIAL-namespace reference as the built-in official source
+   * would, so its attestations are judged by the official trust root, whether or
+   * not the catalog index still lists the version. Used only to read a verified
+   * scan summary for the superseded-version check; never installs anything.
+   * Optional so stub catalogs need not implement it (no assessment without it).
+   */
+  getOfficialVersionDetailByRef?(
+    appId: string,
+    version: string,
+    ociRef: string,
+  ): Promise<GetCatalogAppVersionDetailResponse>;
   /** Per-source outcome, so one bad source doesn't silently mask the others. */
   refresh(force?: boolean): Promise<Array<{ id: string; name: string; ok: boolean; error?: string }>>;
   /**
@@ -768,6 +780,32 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
     // Install-by-ref bypasses the catalog index entirely (#428): there is no
     // channel to resolve, so it's always `stable`.
     return { ...detail, appId, channel: STABLE_CHANNEL };
+  }
+
+  async getOfficialVersionDetailByRef(
+    appId: string,
+    version: string,
+    ociRef: string,
+  ): Promise<GetCatalogAppVersionDetailResponse> {
+    // Research R8: the ref's app id names the official app, and the ref must also
+    // be in that app's own bundle repository (one of its catalog entries'
+    // `refs.oci`). Another official-namespace repository that merely ends in the
+    // same name is a different bundle; nothing is pulled for it.
+    const { app, record } = await this.locateApp(appId, 'hola');
+    const repository = bundleRepository(ociRef);
+    const listed = this.wellFormedVersions(app, record.id).some(
+      (v) => typeof v.refs?.oci === 'string' && bundleRepository(v.refs.oci) === repository,
+    );
+    if (!listed) {
+      throw new Error(`REPOSITORY_NOT_IN_CATALOG: ${repository} is not the official '${appId}' bundle repository`);
+    }
+    return this.pullValidateBuild({
+      appId,
+      source: 'hola',
+      version,
+      ociRef,
+      ...(record.allowRegistries ? { extraAllowlist: record.allowRegistries } : {}),
+    });
   }
 
   /**

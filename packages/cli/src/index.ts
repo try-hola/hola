@@ -240,6 +240,16 @@ prog
   )
   .option('--ack', 'Acknowledge a restore risk by code, e.g. restore-env-not-carried (repeatable, or comma-separated)')
   .option('--allow-multiple', 'Install a second instance of a single-instance app (needs a distinct --name)', false)
+  .option(
+    '--allow-superseded',
+    'Install a version whose waived vulnerability a newer catalog version fixes (otherwise refused)',
+    false,
+  )
+  .option(
+    '--allow-exploited',
+    'Operator only (manage:system): install a superseded version whose finding is known exploited; logged',
+    false,
+  )
   .option('--source', 'Catalog source id to install from (default: hola)')
   .option(
     '--registry-cred',
@@ -393,6 +403,16 @@ prog
     'Consent to an elevated permission the new version adds, e.g. privileged:runner (repeatable)',
   )
   .option('--decline-elevated', 'Decline an elevated permission the new version adds (repeatable)')
+  .option(
+    '--allow-superseded',
+    'Upgrade to an --app-version whose waived vulnerability a newer catalog version fixes (otherwise refused)',
+    false,
+  )
+  .option(
+    '--allow-exploited',
+    'Operator only (manage:system): upgrade to a superseded version whose finding is known exploited; logged',
+    false,
+  )
   .option('--no-stream', 'Do not watch the upgrade job', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (deploymentId, opts) => {

@@ -961,5 +961,5 @@ Full guide: `docs/MCP_VM_TESTING.md`.
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan:
-`specs/023-catalog-supply-chain/plan.md`
+`specs/024-superseded-vulnerable-versions/plan.md`
 <!-- SPECKIT END -->

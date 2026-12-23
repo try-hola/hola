@@ -368,6 +368,36 @@ function requireGrantCapability(req: Request, answers: Array<unknown>): void {
   );
 }
 
+/**
+ * Spec 024 (owner decision 3): the known-exploited override is for the server's
+ * operator only — a principal holding `manage:system` (administrators, the admin
+ * key, the auth-disabled system principal). Checked whenever the field is sent,
+ * before any catalog data is read, so the answer never depends on the draft.
+ * A refusal is logged here (403); an override that installs is logged by the
+ * deployment service with the advisory ids.
+ */
+function requireExploitedOverrideCapability(
+  req: Request,
+  allowExploited: unknown,
+  context: Record<string, unknown>,
+): void {
+  if (allowExploited === undefined || allowExploited === null || allowExploited === false) return;
+  if (allowExploited !== true) throw new ValidationError("'allowExploited' must be a boolean.");
+  const principal = getPrincipal(req);
+  if (principal && principalHasCapability(principal, CAPABILITIES.MANAGE_SYSTEM)) return;
+  logger.warn('Known-exploited override refused: caller lacks manage:system', { ...context, actor: grantActor(req) });
+  throw new ForbiddenError(
+    `Overriding a known-exploited refusal requires the '${CAPABILITIES.MANAGE_SYSTEM}' capability (the server's operator only).`,
+  );
+}
+
+/** An optional boolean request flag; anything else is a 400, never coerced. */
+function optionalFlag(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'boolean') throw new ValidationError(`'${field}' must be a boolean.`);
+  return value;
+}
+
 /** A request field that must be a list of strings; anything else is a 400, never coerced. */
 function stringList(value: unknown, field = 'grants'): string[] | undefined {
   if (value === undefined || value === null) return undefined;
@@ -1603,6 +1633,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // attributed to the host's named admin (see installer-identity). Server-
       // supplied — we ignore any client-sent installedBy.
       requireGrantCapability(req, [body.grants, body.elevatedConsents, body.mcpConsents]);
+      requireExploitedOverrideCapability(req, body.allowExploited, { route: 'install', draftId: body.draftId });
       // Consent answers are lists of ids, never coerced: a bare string would be
       // read character by character (or substring-matched) further down.
       const grants = stringList(body.grants, 'grants');
@@ -1615,6 +1646,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
         elevatedConsents,
         mcpConsents,
         installedBy,
+        allowSuperseded: optionalFlag(body.allowSuperseded, 'allowSuperseded'),
+        allowExploited: optionalFlag(body.allowExploited, 'allowExploited'),
+        // Server-supplied, like installedBy: any client value is replaced.
+        supersessionActor: grantActor(req),
       });
       return json(payload);
     } catch (err) {
@@ -1816,6 +1851,9 @@ export async function route(url: URL, req: Request): Promise<Response> {
         body.declinedElevated,
         body.mcpConsents,
       ]);
+      requireExploitedOverrideCapability(req, body.allowExploited, { route: 'promote', deploymentId });
+      const allowSuperseded = optionalFlag(body.allowSuperseded, 'allowSuperseded');
+      const allowExploited = optionalFlag(body.allowExploited, 'allowExploited');
       const context = getRequestContext(req);
       const services = getServices();
       const detail = await services.deployments.getDeployment(deploymentId);
@@ -1943,6 +1981,8 @@ export async function route(url: URL, req: Request): Promise<Response> {
           declinedElevated: stringList(body.declinedElevated, 'declinedElevated'),
           mcpConsents: stringList(body.mcpConsents, 'mcpConsents'),
           principal: grantActor(req),
+          allowSuperseded,
+          allowExploited,
         });
         return json(payload);
       } catch (err) {

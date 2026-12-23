@@ -11,6 +11,7 @@ import { maybeNotifyUpdate } from '../../lib/update-notice';
 import type { Prompter } from '../../install/prompter';
 import { requireConfirmation, reportConfirmationError } from '../../lib/confirm';
 import { reportJobFailure } from '../../lib/job-failure';
+import { supersessionLines } from '../../lib/supersession-text';
 
 export interface ActionOptions {
   noStream?: boolean;
@@ -86,6 +87,9 @@ export interface UpgradeOptions extends ActionOptions {
   declineGrant?: string | string[];
   acceptElevated?: string | string[];
   declineElevated?: string | string[];
+  /** Spec 024: confirm an explicit superseded target / the operator's known-exploited override. */
+  allowSuperseded?: boolean;
+  allowExploited?: boolean;
 }
 
 /** One grant-answer field for the promote body, omitted when the flag was not given. */
@@ -127,6 +131,8 @@ export async function runUpgrade(
       ...answerList('declinedGrants', opts.declineGrant),
       ...answerList('elevatedConsents', opts.acceptElevated),
       ...answerList('declinedElevated', opts.declineElevated),
+      ...(opts.allowSuperseded ? { allowSuperseded: true } : {}),
+      ...(opts.allowExploited ? { allowExploited: true } : {}),
     })) as PromoteDeploymentResponse;
 
     let status: string | undefined;
@@ -194,6 +200,10 @@ export async function runRollback(
       ...(opts.imageOnly ? { imageOnly: true } : {}),
     })) as RollbackResponse;
     out(`Target release ${res.targetReleaseId} (was ${res.previousReleaseId}).`);
+    // Spec 024: a rollback onto a superseded version is warned, never refused.
+    if (res.supersession && !opts.json) {
+      for (const line of supersessionLines(res.supersession, 'rollback')) console.error(line);
+    }
 
     let status: string | undefined;
     if (res.jobId && !opts.noStream) {

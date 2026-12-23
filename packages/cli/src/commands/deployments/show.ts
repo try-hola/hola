@@ -4,6 +4,7 @@ import type { GetDeploymentResponse, NetworkIsolationMode } from '@hola/shared';
 import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { signatureLines } from '../../lib/signature-text';
 import { supplyChainLines } from '../../lib/supply-chain-text';
+import { supersessionLines } from '../../lib/supersession-text';
 import { waitingOnDetail } from '../../lib/waiting-on-text';
 import { connectionHint } from '../../lib/saved-credentials';
 
@@ -31,8 +32,14 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
   const sdk = injected?.sdk ?? new HolaSdk();
   try {
     const d = (await sdk.deployments.byId(deploymentId)) as GetDeploymentResponse;
+    // Spec 024 rule 3: the update check says whether the offered update fixes a
+    // waived vulnerability (and records it for the list). Best-effort: an older
+    // server or a failed check just leaves it out.
+    const updateCheck = d.updateAvailable
+      ? await sdk.deployments.updateCheck(deploymentId).catch(() => undefined)
+      : undefined;
     if (opts.json) {
-      console.log(JSON.stringify(d, null, 2));
+      console.log(JSON.stringify(updateCheck ? { ...d, updateCheck } : d, null, 2));
       return;
     }
     const rows: Array<[string, string | undefined]> = [
@@ -53,6 +60,10 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
     if (isolation) console.log(`${'Isolation:'.padEnd(13)}${isolation}`);
     for (const line of signatureLines(d.signature)) console.log(line);
     for (const line of supplyChainLines(d.supplyChain)) console.log(line);
+    // The update check that just ran replaces (and may have cleared) the stored notice
+    // the deployment read carried; that one is shown only when the check failed.
+    const fix = updateCheck ? updateCheck.fixesWaivedFindings : d.updateFixNotice;
+    if (fix) for (const line of supersessionLines(fix, 'installed', d.id)) console.log(line);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`Failed: ${msg}`);

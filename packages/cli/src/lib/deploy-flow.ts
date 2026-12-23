@@ -7,7 +7,15 @@ import { connectionHint } from './saved-credentials';
 import { streamSSE } from './sse';
 
 /** Raised after a user-facing failure has been reported; callers set the exit code. */
-export class DeployAbort extends Error {}
+export class DeployAbort extends Error {
+  /** `code`/`details` ride the `--json` error document (e.g. spec 024's SUPERSEDED_VERSION). */
+  constructor(
+    message: string,
+    readonly info: { code?: string; details?: unknown } = {},
+  ) {
+    super(message);
+  }
+}
 
 export interface DeployResult {
   deploymentId: string;
@@ -36,6 +44,9 @@ export async function finalizeAndDeploy(
     profiles?: string[];
     grants?: string[];
     elevatedConsents?: string[];
+    /** Spec 024: confirm a superseded version / the operator's known-exploited override. */
+    allowSuperseded?: boolean;
+    allowExploited?: boolean;
   },
   out: (msg: string) => void,
 ): Promise<DeployResult> {
@@ -92,6 +103,8 @@ export async function finalizeAndDeploy(
     profiles: opts.profiles,
     grants: opts.grants,
     elevatedConsents: opts.elevatedConsents,
+    ...(opts.allowSuperseded ? { allowSuperseded: true } : {}),
+    ...(opts.allowExploited ? { allowExploited: true } : {}),
   })) as CreateDeploymentFromDraftResponse;
   out(`Deployment ${dep.deploymentId} created (release ${dep.releaseId}).`);
 
@@ -320,7 +333,12 @@ export function isUnauthorizedError(err: unknown): boolean {
 export function reportDeployError(err: unknown, opts: { json?: boolean } = {}): undefined {
   process.exitCode = 1;
   if (err instanceof DeployAbort) {
-    if (opts.json) printJsonError({ message: err.message });
+    if (opts.json)
+      printJsonError({
+        ...(err.info.code ? { code: err.info.code } : {}),
+        message: err.message,
+        ...(err.info.details !== undefined ? { details: err.info.details } : {}),
+      });
     else console.error(err.message);
     return undefined;
   }
