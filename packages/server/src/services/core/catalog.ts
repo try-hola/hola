@@ -954,7 +954,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       // Coerce the optional auth block (drives SSO provisioning at deploy time).
       // Unknown manifest fields are dropped here unless explicitly carried — so
       // the auth block must be coerced or it silently vanishes downstream.
-      const auth = coerceManifestAuth(manifest.auth);
+      const auth = coerceManifestAuth(manifest.auth, this.logger, { appId, version });
 
       // Cross-app capabilities the app consumes (e.g. `app-registry`); generic,
       // so new capability names need no server change (ADR 0002).

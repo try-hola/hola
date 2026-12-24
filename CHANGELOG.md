@@ -12,9 +12,10 @@ the [releases page](https://github.com/try-hola/hola/releases).
 - **Backup exclusions for re-creatable paths** (#705): an app that accepts `backup@1` can
   list `backupExclude`, literal paths relative to its data root (a cache, downloadable
   models). The backup broker's prepare answer gives the provider the resolved absolute
-  paths in a new optional `exclude` field. Excluded paths are not restored: a restore
-  leaves each one empty. Entries that are absolute, contain `..`, name the data root or
-  `.hola`, contain glob characters or whitespace, or resolve outside the data root through
+  paths in a new optional `exclude` field. Exclusions only shrink new captures: a restore
+  restores whatever the capture holds, so an older capture that includes an excluded path
+  restores it (declare `restore[].discard` to delete a path on restore). Entries that are
+  absolute, contain `..`, name the data root or `.hola` (in any letter case), contain glob characters or whitespace, or resolve outside the data root through
   a symlink are dropped. Manifests without the field behave as before. See
   [docs/OPERATIONS.md](docs/OPERATIONS.md#app-backups-and-coverage).
 

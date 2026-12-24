@@ -152,7 +152,7 @@ export interface FinalizedManifest {
   // snapshot path can run them around the file capture.
   backup?: AppBackupDeclaration;
   // Data-root-relative paths `backup@1` leaves out (#705), carried so the broker
-  // and the restore sequence read them without re-reading the bundle.
+  // reads them without re-reading the bundle.
   backupExclude?: string[];
   // Per-backup-participation restore declarations (spec 007) carried from the
   // bundle manifest so the restore sequence can apply discards/hooks without

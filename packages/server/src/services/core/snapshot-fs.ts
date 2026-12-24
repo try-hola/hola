@@ -35,30 +35,6 @@ export async function dirHasContents(dir: string, ignore: readonly string[] = []
   }
 }
 
-/**
- * Leave `path` empty (#705: a restored `backupExclude` path). A directory keeps
- * its own inode (so its ownership and mode survive) and loses every entry
- * below it; a file or symlink is removed, and a symlink is never followed. A
- * path that does not exist is already empty. The caller has proved `path` is
- * strictly inside the data root.
- */
-export async function emptyPath(path: string): Promise<void> {
-  let info;
-  try {
-    info = await lstat(path);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw err;
-  }
-  if (!info.isDirectory()) {
-    await rm(path, { force: true });
-    return;
-  }
-  for (const entry of await readdir(path)) {
-    await rm(join(path, entry), { recursive: true, force: true });
-  }
-}
-
 /** Size of a file in bytes (0 if it can't be stat'd). */
 export async function fileSize(path: string): Promise<number> {
   try {

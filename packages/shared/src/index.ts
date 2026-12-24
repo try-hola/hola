@@ -2144,7 +2144,8 @@ export type GetCatalogAppVersionDetailResponse = {
   // Data-root-relative paths `backup@1` should not capture (#705): re-creatable
   // trees such as caches or downloadable models. Literal paths only (see
   // `BACKUP_EXCLUDE_PATH_PATTERN` in `@hola/shared/contracts`); the provider learns
-  // them from the prepare response, and a restore leaves each one empty. Optional:
+  // them from the prepare response. Exclusions only shrink new captures; a restore
+  // restores whatever the capture holds. Optional:
   // an app that omits it is captured whole, as before.
   backupExclude?: string[];
   // Directories the app declares as pushable (#409), each a data-root-relative
@@ -2569,8 +2570,9 @@ export type Draft = {
   // are accepted and normalised on read.
   backup?: AppBackupDeclaration;
   // Data-root-relative paths excluded from `backup@1` (#705), seeded from the
-  // bundle manifest and carried through finalize so the broker and the restore
-  // sequence read them without re-reading the bundle (read-only; not user-editable).
+  // bundle manifest and carried through finalize so the broker reads them without
+  // re-reading the bundle (read-only; not user-editable). Restore does not read
+  // them: it restores whatever the capture holds.
   backupExclude?: string[];
   // Pushable directories seeded from the bundle manifest (#409) and carried
   // through finalize so `push-targets` can resolve them against the deployment's
@@ -3703,7 +3705,8 @@ export type ContractBackupPrepareResponse = {
    * Absolute paths the provider should leave out of this capture (#705): each
    * accepting app's `backupExclude` entries, resolved against its data root and
    * proven to stay inside it. The apps root is mounted at the same path in the
-   * provider, so each is usable as-is. These are literal paths, never patterns.
+   * provider, so each is usable as-is. These are literal paths, never patterns:
+   * providers must match them literally and never resolve symlinks in them.
    * Absent when no accepting app excludes anything (a provider that ignores the
    * field captures everything, as before).
    */

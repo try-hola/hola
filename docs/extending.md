@@ -50,8 +50,11 @@ accepts, any elevated grants it needs, and the oldest Hola version it runs on
   or `..`, never inside `.hola` (the install markers), and with no whitespace or glob
   characters. An entry that breaks a rule is dropped with a warning and captured as usual,
   and so is one that a symlink resolves outside the data root. The backup provider
-  receives the resolved absolute paths in the broker's prepare answer (`exclude`).
-  **Excluded paths are not restored**: a restore leaves each one empty. Do not exclude
+  receives the resolved absolute paths in the broker's prepare answer (`exclude`), and
+  must match them literally and never resolve symlinks in them. Exclusions only shrink
+  new captures: a restore restores whatever the capture holds, so an older capture that
+  includes an excluded path restores it. To delete a path on restore, declare it in
+  `restore[].discard`. Do not exclude
   anything a restore needs, such as a dump a `preHook` writes or a file a restore `hook`
   reads ([OPERATIONS.md → App backups and coverage](OPERATIONS.md#app-backups-and-coverage)).
 
