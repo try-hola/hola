@@ -14,7 +14,7 @@ VERSION_FILE="$ROOT_DIR/VERSION"
 
 # Pin the platform images (server/web) to the released version. The release
 # bundle ships a VERSION file; a plain source checkout has none, so dev/local
-# falls back to :latest (the dev overlay swaps these images for oven/bun:1
+# falls back to :latest (the dev overlay swaps these images for oven/bun
 # anyway). An explicit HOLA_VERSION in the environment always wins.
 if [[ -z "${HOLA_VERSION:-}" && -f "$VERSION_FILE" ]]; then
   HOLA_VERSION=$(tr -d ' \t\r\n' < "$VERSION_FILE")

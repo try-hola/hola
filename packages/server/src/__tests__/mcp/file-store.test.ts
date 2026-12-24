@@ -6,7 +6,6 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtemp, rm, stat, readFile, readdir, writeFile, chmod, mkdir } from 'node:fs/promises';
 import * as fsp from 'node:fs/promises';
-import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -30,10 +29,6 @@ function recordingOps(failOn: string[] = []) {
   };
   const ops: McpFsOps = {
     ...fsp,
-    chmodSpecial: (path: string, mode: number) =>
-      new Promise<void>((resolve, reject) => {
-        execFile('chmod', [mode.toString(8), path], (e) => (e ? reject(e) : resolve()));
-      }),
     open: (async (path: string, flags: string, mode?: number) => {
       const real = await fsp.open(path, flags, mode);
       log.push(`open`);
@@ -45,7 +40,8 @@ function recordingOps(failOn: string[] = []) {
             if (prop === 'chown') log.push(`fchown:${String(args[1])}`);
             else if (prop === 'chmod') log.push(`fchmod:${(args[0] as number).toString(8)}`);
             else if (prop === 'sync') log.push('fsync');
-            if (prop === 'chown' || prop === 'chmod' || prop === 'sync' || prop === 'writeFile') maybeFail(String(prop));
+            if (prop === 'chown' || prop === 'chmod' || prop === 'sync' || prop === 'writeFile')
+              maybeFail(String(prop));
             return (value as (...a: unknown[]) => unknown).apply(target, args);
           };
         },
@@ -96,7 +92,9 @@ describe('RealMcpFileStore.writeGroupFile', () => {
       const path = join(dir, 'd.json');
       await new RealMcpFileStore().writeGroupFile(path, 'old', GID, 0o440);
       const { ops } = recordingOps([failing]);
-      await expect(new RealMcpFileStore(ops).writeGroupFile(path, 'new', GID, 0o440)).rejects.toThrow(`injected ${failing}`);
+      await expect(new RealMcpFileStore(ops).writeGroupFile(path, 'new', GID, 0o440)).rejects.toThrow(
+        `injected ${failing}`,
+      );
       expect(await readdir(dir)).toEqual(['d.json']);
       expect(await readFile(path, 'utf8')).toBe('old');
     });
