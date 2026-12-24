@@ -32,7 +32,9 @@ const VALID = [
   'models/ollama',
   'a..b',
   '.holax',
+  '.HOLAx',
   'x/.hola',
+  'x/.HOLA',
 ];
 const INVALID: unknown[] = [
   '',
@@ -48,6 +50,9 @@ const INVALID: unknown[] = [
   'cache//x',
   '.hola',
   '.hola/instance.json',
+  '.HOLA/x',
+  '.Hola',
+  '.hOlA/instance.json',
   'cache *',
   'cache/*',
   '**',

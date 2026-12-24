@@ -9,6 +9,7 @@
 
 import { describe, test, expect } from 'bun:test';
 import { coerceManifestAuth } from '../../services/core/manifest-auth';
+import type { LogContext, Logger } from '../../lib/logger';
 
 describe('coerceManifestAuth', () => {
   test('returns undefined for missing/non-object input', () => {
@@ -262,6 +263,36 @@ describe('coerceManifestAuth', () => {
       expect(result?.oidc?.roleClaim).toBeUndefined();
       expect(result?.oidc?.env).toBeDefined();
     }
+  });
+
+  test('a dropped roleClaim shape is logged with the app and the bad value (#704)', () => {
+    const warnings: Array<{ message: string; context?: LogContext }> = [];
+    const logger: Logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (message, context) => warnings.push({ message, context }),
+      error: () => {},
+      child: () => logger,
+    };
+    const oidc = {
+      redirectPath: '/cb',
+      scopes: ['openid'],
+      env: { issuer: 'ISS', clientId: 'CID', clientSecret: 'SEC' },
+    };
+    const result = coerceManifestAuth(
+      { mode: 'native-oidc', oidc: { ...oidc, roleClaim: { claim: 'abs_groups', shape: 'list' } } },
+      logger,
+      { appId: 'audiobookshelf', version: '2.17.0' },
+    );
+    expect(result?.oidc?.roleClaim).toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toMatch(/roleClaim/);
+    expect(warnings[0]?.context).toMatchObject({ appId: 'audiobookshelf', version: '2.17.0', shape: 'list' });
+
+    // A valid shape, or none, warns about nothing.
+    coerceManifestAuth({ mode: 'native-oidc', oidc: { ...oidc, roleClaim: { claim: 'g', shape: 'array' } } }, logger);
+    coerceManifestAuth({ mode: 'native-oidc', oidc: { ...oidc, roleClaim: { claim: 'g' } } }, logger);
+    expect(warnings).toHaveLength(1);
   });
 
   test('native-oidc credentialsFile missing its path degrades to undefined', () => {

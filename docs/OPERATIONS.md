@@ -968,10 +968,12 @@ naming which database is missing a hook when the state is partial.
 paths under its data root that hold only re-creatable content (a transcode cache,
 downloadable models, a metadata cache). Before each capture the broker's prepare
 answer gives the provider these as absolute paths, and a provider that honours
-them leaves them out. **Excluded paths are not restored**: a restore leaves each
-one empty (a directory is kept but emptied, a file is removed), even when the
-capture it restores from still holds them, and the app rebuilds the content
-after it starts. A provider that does not read the list captures everything, as
+them leaves them out. **Exclusions only shrink new captures**: a restore
+restores whatever the capture holds, so a capture taken before the path was
+excluded, or by a provider that ignored the list, restores it as captured. An
+author who needs a path deleted on restore declares it in `restore[].discard`.
+Bundle authors must not exclude a path a `preHook` dump writes or a restore hook
+reads. A provider that does not read the list captures everything, as
 before. The pre-upgrade snapshot is not affected and still captures the whole
 data root.
 

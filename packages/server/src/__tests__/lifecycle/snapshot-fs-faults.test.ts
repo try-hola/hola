@@ -7,11 +7,10 @@
  * cross-filesystem case) — so the cases run anywhere, deterministically.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { chmod, lstat, mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  emptyPath,
   landDirInto,
   moveDirDurable,
   realFsOps,
@@ -262,53 +261,5 @@ describe('US3: restoreTarGzInto faults and snapshot permissions', () => {
     } finally {
       process.umask(previousUmask);
     }
-  });
-});
-
-describe('emptyPath (#705)', () => {
-  let root: string;
-  beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'hola-empty-path-'));
-  });
-  afterEach(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-
-  it('empties a directory but keeps it, with its mode', async () => {
-    const dir = join(root, 'cache');
-    await mkdir(join(dir, 'deep', 'er'), { recursive: true });
-    await writeFile(join(dir, 'deep', 'er', 'f'), 'x');
-    await writeFile(join(dir, '.hidden'), 'x');
-    await chmod(dir, 0o750);
-    await emptyPath(dir);
-    expect(await readdir(dir)).toEqual([]);
-    expect((await stat(dir)).mode & 0o777).toBe(0o750);
-  });
-
-  it('removes a file, and a symlink without following it', async () => {
-    await writeFile(join(root, 'file'), 'x');
-    await mkdir(join(root, 'target'));
-    await writeFile(join(root, 'target', 'keep'), 'kept');
-    await symlink(join(root, 'target'), join(root, 'link'));
-    await emptyPath(join(root, 'file'));
-    await emptyPath(join(root, 'link'));
-    await expect(lstat(join(root, 'file'))).rejects.toThrow();
-    await expect(lstat(join(root, 'link'))).rejects.toThrow();
-    expect(await readFile(join(root, 'target', 'keep'), 'utf8')).toBe('kept');
-  });
-
-  it('a symlink inside an emptied directory is removed, its target kept', async () => {
-    await mkdir(join(root, 'cache'));
-    await mkdir(join(root, 'target'));
-    await writeFile(join(root, 'target', 'keep'), 'kept');
-    await symlink(join(root, 'target'), join(root, 'cache', 'link'));
-    await emptyPath(join(root, 'cache'));
-    expect(await readdir(join(root, 'cache'))).toEqual([]);
-    expect(await readFile(join(root, 'target', 'keep'), 'utf8')).toBe('kept');
-  });
-
-  it('a missing path is already empty', async () => {
-    await emptyPath(join(root, 'nope'));
-    expect(await readdir(root)).toEqual([]);
   });
 });

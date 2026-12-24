@@ -207,7 +207,6 @@ import {
   restoreTarGzInto,
   locateAppRootInTree,
   landDirInto,
-  emptyPath,
 } from './snapshot-fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { rm, chmod } from 'node:fs/promises';
@@ -11558,29 +11557,6 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         }
         await rm(resolved, { recursive: true, force: true });
       }
-    }
-
-    // Step 6b (#705): leave every `backupExclude` path of the release being
-    // installed EMPTY. A capture taken by a provider that honoured the list
-    // holds nothing there already; one taken by an older provider, or a
-    // local-origin capture, may — and the app re-creates the content anyway.
-    // A directory is emptied but kept (it may be a bind source or carry an
-    // ownership the app relies on); a file or symlink is removed, never
-    // followed. A path that resolves outside the data root (a symlink planted
-    // in the restored payload) refuses the restore, as a discard does.
-    const excludeRelPaths = backupExcludePaths(manifest?.backupExclude);
-    for (const relPath of excludeRelPaths) {
-      const resolved = resolveContainedDir(targetAppRoot, relPath);
-      if (!resolved || !isStrictlyInside(targetAppRoot, resolved)) {
-        throw new ConflictError(`Restore backupExclude path escapes the data root: '${relPath}'.`, {
-          code: 'RESTORE_HOOK_FAILED',
-          deploymentId: deployment.id,
-        });
-      }
-      await emptyPath(resolved);
-    }
-    if (excludeRelPaths.length > 0) {
-      await logBoth('info', `Restore: left ${excludeRelPaths.length} backup-excluded path(s) empty`);
     }
 
     // Step 7 (FR-018, R11): rewrite the instance marker. Two independent
