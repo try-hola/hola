@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-12-15T12:48:20.072Z",
+  "checkedAt": "2026-12-24T15:26:28.822Z",
   "checker": {
     "command": "bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps"
   },
@@ -61,8 +61,8 @@
         {
           "id": "private-vuln-reporting",
           "title": "Private vulnerability reporting",
-          "outcome": "absent",
-          "observed": "enabled: false",
+          "outcome": "present",
+          "observed": "enabled: true",
           "probe": "repos/try-hola/hola/private-vulnerability-reporting"
         },
         {
@@ -89,8 +89,8 @@
         {
           "id": "code-of-conduct",
           "title": "Code of conduct",
-          "outcome": "absent",
-          "observed": "files.code_of_conduct is null",
+          "outcome": "present",
+          "observed": "present in community profile",
           "probe": "repos/try-hola/hola/community/profile"
         },
         {
@@ -104,7 +104,7 @@
           "id": "actions-pinned",
           "title": "Third-party actions pinned to commit SHAs",
           "outcome": "present",
-          "observed": "9 workflow(s), every uses: pinned",
+          "observed": "12 workflow(s), every uses: pinned",
           "probe": "repos/try-hola/hola/contents/.github/workflows + each file"
         },
         {
@@ -132,8 +132,8 @@
         {
           "id": "support-policy",
           "title": "Support statement",
-          "outcome": "absent",
-          "observed": "no SUPPORT.md",
+          "outcome": "present",
+          "observed": "SUPPORT.md",
           "probe": "repos/try-hola/hola/contents/SUPPORT.md | repos/try-hola/hola/contents/.github/SUPPORT.md | repos/try-hola/hola/contents/docs/SUPPORT.md"
         },
         {
@@ -181,15 +181,15 @@
         {
           "id": "secret-scanning",
           "title": "Secret scanning",
-          "outcome": "absent",
-          "observed": "disabled",
+          "outcome": "present",
+          "observed": "enabled",
           "probe": "repos/try-hola/apps .security_and_analysis.secret_scanning.status"
         },
         {
           "id": "push-protection",
           "title": "Push protection",
-          "outcome": "absent",
-          "observed": "disabled",
+          "outcome": "present",
+          "observed": "enabled",
           "probe": "repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status"
         },
         {
@@ -202,36 +202,36 @@
         {
           "id": "private-vuln-reporting",
           "title": "Private vulnerability reporting",
-          "outcome": "absent",
-          "observed": "enabled: false",
+          "outcome": "present",
+          "observed": "enabled: true",
           "probe": "repos/try-hola/apps/private-vulnerability-reporting"
         },
         {
           "id": "codeowners",
           "title": "CODEOWNERS",
-          "outcome": "absent",
-          "observed": "no CODEOWNERS file",
+          "outcome": "present",
+          "observed": ".github/CODEOWNERS",
           "probe": "repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS"
         },
         {
           "id": "security-policy",
           "title": "Security policy",
-          "outcome": "absent",
-          "observed": "no SECURITY.md",
+          "outcome": "present",
+          "observed": "SECURITY.md",
           "probe": "repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md"
         },
         {
           "id": "contributing",
           "title": "CONTRIBUTING",
-          "outcome": "absent",
-          "observed": "files.contributing is null",
+          "outcome": "present",
+          "observed": "present in community profile",
           "probe": "repos/try-hola/apps/community/profile"
         },
         {
           "id": "code-of-conduct",
           "title": "Code of conduct",
-          "outcome": "absent",
-          "observed": "files.code_of_conduct is null",
+          "outcome": "present",
+          "observed": "present in community profile",
           "probe": "repos/try-hola/apps/community/profile"
         },
         {
@@ -245,7 +245,7 @@
           "id": "actions-pinned",
           "title": "Third-party actions pinned to commit SHAs",
           "outcome": "present",
-          "observed": "3 workflow(s), every uses: pinned",
+          "observed": "4 workflow(s), every uses: pinned",
           "probe": "repos/try-hola/apps/contents/.github/workflows + each file"
         },
         {
@@ -258,8 +258,8 @@
         {
           "id": "issue-templates",
           "title": "Issue and pull-request templates",
-          "outcome": "absent",
-          "observed": "no .github/ISSUE_TEMPLATE directory; no pull-request template",
+          "outcome": "present",
+          "observed": "app_request.yml, bug_report.yml; pull-request template: .github/PULL_REQUEST_TEMPLATE.md",
           "probe": "repos/try-hola/apps/contents/.github/ISSUE_TEMPLATE | repos/try-hola/apps/contents/.github/PULL_REQUEST_TEMPLATE.md | repos/try-hola/apps/contents/.github/pull_request_template.md | repos/try-hola/apps/contents/PULL_REQUEST_TEMPLATE.md"
         },
         {
@@ -273,8 +273,8 @@
         {
           "id": "support-policy",
           "title": "Support statement",
-          "outcome": "absent",
-          "observed": "no SUPPORT.md",
+          "outcome": "present",
+          "observed": "SUPPORT.md",
           "probe": "repos/try-hola/apps/contents/SUPPORT.md | repos/try-hola/apps/contents/.github/SUPPORT.md | repos/try-hola/apps/contents/docs/SUPPORT.md"
         },
         {

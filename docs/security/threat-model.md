@@ -76,11 +76,7 @@ findings, and whether they still hold, are in [september-findings.md](september-
    [september-findings.md](september-findings.md).
 9. **No signed release exists yet.** The verification above applies from the first release
    that contains spec 013 ([#652](https://github.com/try-hola/hola/issues/652)). Every release published so far is unsigned.
-10. **No private disclosure channel is enabled.** GitHub private vulnerability reporting is
-   off for this repository (see [GOVERNANCE.md](../release/GOVERNANCE.md)), so the channel
-   [SECURITY.md](../../SECURITY.md) names does not work until the owner enables it.
-
-11. **MCP aggregation is not shipped, and its model has limits.** The following describe the
+10. **MCP aggregation is not shipped, and its model has limits.** The following describe the
    unshipped design so an early tester knows what they would be accepting.
    - *Consent, grant and switch are three different acts.* The operator switch turns the endpoint
      on; a per-deployment consent lets an app's endpoint take part; a profile grant decides which

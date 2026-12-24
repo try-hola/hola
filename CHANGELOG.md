@@ -7,7 +7,14 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- **Security reporting commitment** ([SECURITY.md](SECURITY.md#what-to-expect)): the
+  maintainer acknowledges every report within 7 days; once a report is confirmed, we share a
+  plan for the fix, with no promised fix date; disclosure follows a 90-day coordinated window.
+  This replaces "within 5 business days". Private vulnerability reporting is now enabled on
+  both repositories, so the "Security contact request" fallback is gone, and the release
+  policy, community pages, threat model, launch claim HC-044 and governance record agree.
 
 ## 0.11.0-rc.21 (`cli-v0.11.0-rc.21`), 2026-12-24
 

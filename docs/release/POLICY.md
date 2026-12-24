@@ -50,13 +50,14 @@ each catalog app) are a separate thing, described in
 - **Current practice:** `bun audit` must report zero on `main`, enforced by
   `.github/workflows/audit.yml` ([DEPENDENCY_AUDIT.md](../DEPENDENCY_AUDIT.md)). Container
   images are scanned by `.github/workflows/image-scan.yml`.
-- **Proposed:** acknowledge a private report within 5 business days (as SECURITY.md already
-  says). Aim to release a fix for a confirmed high or critical issue within 30 days. Publish
-  an advisory once a fix is available, and at the latest **90 days** after the report unless
-  the reporter and the maintainers agree otherwise.
-- **Blocker:** private vulnerability reporting is **disabled** on this repository
-  ([GOVERNANCE.md](GOVERNANCE.md)), so the private channel SECURITY.md describes does not
-  work until the owner enables it.
+- **Current practice, reporting** ([SECURITY.md](../../SECURITY.md#what-to-expect)): the
+  maintainer acknowledges every private report within **7 days**. Once a report is
+  confirmed, we share a plan for the fix; we do not promise a fix date. We follow a
+  **90-day** coordinated-disclosure window: an advisory is published once a fix is
+  available, and at the latest 90 days after the report unless the reporter and the
+  maintainers agree otherwise.
+- **Private reporting:** GitHub private vulnerability reporting is enabled on this
+  repository (checked 2026-12-24, [GOVERNANCE.md](GOVERNANCE.md)).
 
 ## Breaking changes
 
