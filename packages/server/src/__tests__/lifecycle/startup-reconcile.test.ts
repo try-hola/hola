@@ -475,12 +475,13 @@ describe('boot health pass (host reboot)', () => {
     expect((await next.deployments.getDeployment(deploymentId)).status).toBe('running');
     await next.deployments.requestMcpReconcile();
 
+    // Identify the pass's restart by job id, not by status: on a loaded runner
+    // the job can already have finished by the time the list is read.
+    const before = new Set((await next.jobs.listJobs({ deploymentId })).map((j) => j.id));
     expect(await next.deployments.bootHealthPass()).toEqual([deploymentId]);
-    const heal = (await next.jobs.listJobs({ deploymentId })).find(
-      (j) => j.status === 'queued' || j.status === 'running',
-    );
-    expect(heal).toBeDefined();
-    await waitForJob(next.jobs, heal!.id);
+    const added = (await next.jobs.listJobs({ deploymentId })).filter((j) => !before.has(j.id));
+    expect(added).toHaveLength(1); // exactly one restart
+    await waitForJob(next.jobs, added[0].id);
   });
 
   it('after the boot pass, a crashed app the pass did not restart reads as stopped (#789)', async () => {
