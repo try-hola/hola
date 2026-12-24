@@ -24,10 +24,11 @@ import {
 import { coerceManifestPlatformFields } from '../../services/core/manifest-platform-fields';
 
 /**
- * try-hola/apps commit the fixture was copied from: branch `002-mcp-slice06` (spec 002 slice 06,
- * the `defaultEnv` `upgradeValue` field on top of slice 02's `mcp` schema, try-hola/apps#268).
+ * try-hola/apps commit the fixture was copied from: the merge of try-hola/apps#324 on `main`
+ * (`backupExclude`, hola#705, and `auth.oidc.roleClaim.shape`, hola#704, on top of the `mcp`,
+ * `profiles` and `upgradeValue` schema).
  */
-const APPS_FIXTURE_REF = '5cc197a596cc56ae89ee0c0360a5fb2e876720f3';
+const APPS_FIXTURE_REF = '633eb88c16c55f215ece3681fce5718f959d1ad7';
 const FIXTURE_PATH = join(import.meta.dir, '../fixtures/apps-manifest.schema.json');
 const FIXTURE_TEXT = readFileSync(FIXTURE_PATH, 'utf8');
 
@@ -432,6 +433,13 @@ describe('the evaluator keywords the mcp block relies on', () => {
     expect(accepts(node, 'a')).toBe(false); // both branches match
     expect(accepts(node, 'c')).toBe(false);
   });
+  test('uniqueItems rejects a repeated item', () => {
+    const node = { type: 'array', uniqueItems: true, items: { type: 'string' } };
+    expect(accepts(node, ['a', 'b'])).toBe(true);
+    expect(accepts(node, [])).toBe(true);
+    expect(accepts(node, ['a', 'a'])).toBe(false);
+    expect(accepts({ type: 'array', uniqueItems: false }, ['a', 'a'])).toBe(true);
+  });
   test('$ref resolves within the document and an unknown one is not accepted', () => {
     const root = { $defs: { n: { type: 'integer' } } };
     expect(accepts({ $ref: '#/$defs/n' }, 3, root)).toBe(true);
@@ -520,6 +528,105 @@ describe('the profiles block agrees with the apps schema (fixture)', () => {
     );
     expect(checkManifestAgreement(mutable(), contract).map((f) => `${f.path} ${f.rule}`)).toEqual([
       'profiles schema-rejects-server-honours',
+    ]);
+  });
+});
+
+// ---- hola#705 and hola#704: `backupExclude` and `auth.oidc.roleClaim.shape` ----
+
+describe('backupExclude and auth.oidc.roleClaim.shape agree with the apps schema (fixture)', () => {
+  const fieldRules = (s: unknown, prefix: string): string[] => [
+    ...new Set(
+      checkManifestAgreement(s)
+        .filter((f) => f.path.startsWith(prefix))
+        .map((f) => `${f.path} ${f.rule}`),
+    ),
+  ];
+  const roleClaim = (s: Mutable): Mutable => s.properties.auth.properties.oidc.properties.roleClaim;
+
+  test('the contract covers both fields and the fixture agrees', () => {
+    const paths = MANIFEST_FIELD_CONTRACT.map((c) => c.path);
+    expect(paths).toContain('backupExclude');
+    expect(paths).toContain('auth.oidc.roleClaim.shape');
+    expect(fieldRules(mutable(), 'backupExclude')).toEqual([]);
+    expect(fieldRules(mutable(), 'auth.oidc.roleClaim.shape')).toEqual([]);
+  });
+
+  // Each case perturbs ONE thing in the apps schema and expects the check to say so.
+  const perturbations: Array<[string, string, (s: Mutable) => void, string[]]> = [
+    [
+      'the backupExclude property is missing',
+      'backupExclude',
+      (s) => delete s.properties.backupExclude,
+      ['backupExclude missing-in-schema'],
+    ],
+    [
+      'a loosened entry pattern',
+      'backupExclude',
+      (s) => (s.properties.backupExclude.items.pattern = '^[A-Za-z0-9._@+/-]+$'),
+      ['backupExclude.items pattern-mismatch', 'backupExclude schema-accepts-server-drops'],
+    ],
+    [
+      'the entry pattern removed',
+      'backupExclude',
+      (s) => delete s.properties.backupExclude.items.pattern,
+      ['backupExclude.items pattern-mismatch', 'backupExclude schema-accepts-server-drops'],
+    ],
+    [
+      'a raised entry length cap',
+      'backupExclude',
+      (s) => (s.properties.backupExclude.items.maxLength = 512),
+      ['backupExclude schema-accepts-server-drops'],
+    ],
+    [
+      'the roleClaim shape property is missing',
+      'auth.oidc.roleClaim.shape',
+      (s) => delete roleClaim(s).properties.shape,
+      ['auth.oidc.roleClaim.shape missing-in-schema'],
+    ],
+    [
+      'a shape the server does not know',
+      'auth.oidc.roleClaim.shape',
+      (s) => roleClaim(s).properties.shape.enum.push('list'),
+      ['auth.oidc.roleClaim.shape schema-accepts-server-drops'],
+    ],
+    [
+      'the shape enum removed',
+      'auth.oidc.roleClaim.shape',
+      (s) => delete roleClaim(s).properties.shape.enum,
+      ['auth.oidc.roleClaim.shape schema-accepts-server-drops'],
+    ],
+  ];
+  for (const [name, prefix, perturb, expected] of perturbations) {
+    test(name, () => {
+      const s = mutable();
+      perturb(s);
+      expect(fieldRules(s, prefix)).toEqual(expected);
+    });
+  }
+
+  test('a coercer that honours an unknown shape is server-side drift', () => {
+    const contract = MANIFEST_FIELD_CONTRACT.map((c) =>
+      c.path === 'auth.oidc.roleClaim.shape'
+        ? { ...c, effective: (v: unknown) => (v === 'list' ? 'list' : c.effective(v)) }
+        : c,
+    );
+    expect(checkManifestAgreement(mutable(), contract).map((f) => `${f.path} ${f.rule}`)).toEqual([
+      'auth.oidc.roleClaim.shape schema-rejects-server-honours',
+    ]);
+  });
+
+  test('a coercer that keeps an absolute exclusion is server-side drift', () => {
+    const contract = MANIFEST_FIELD_CONTRACT.map((c) =>
+      c.path === 'backupExclude'
+        ? {
+            ...c,
+            effective: (v: unknown) => (Array.isArray(v) && v[0] === '/abs' ? ['/abs'] : c.effective(v)),
+          }
+        : c,
+    );
+    expect(checkManifestAgreement(mutable(), contract).map((f) => `${f.path} ${f.rule}`)).toEqual([
+      'backupExclude schema-rejects-server-honours',
     ]);
   });
 });

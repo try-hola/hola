@@ -269,6 +269,14 @@
                 },
                 "scope": {
                   "type": "string"
+                },
+                "shape": {
+                  "type": "string",
+                  "enum": [
+                    "string",
+                    "array"
+                  ],
+                  "description": "How the claim value is emitted (try-hola/hola#704): \"string\" (the default when omitted) emits adminValue/memberValue as a plain string; \"array\" emits a one-element list ([\"admin\"] or [\"user\"]) for an app that reads roles from a groups-style list claim. Hola drops the whole roleClaim -- no mapping is created -- for any other value, so the schema rejects it. \"array\" is required-class (an older host ignores shape and emits a string): bin/validate-manifest.mjs requires a minHolaVersion at or above the first Hola release that honours it, and refuses it while no release does."
                 }
               }
             }
@@ -434,6 +442,18 @@
           }
         }
       ]
+    },
+    "backupExclude": {
+      "type": "array",
+      "description": "Paths the backup@1 provider should leave out of new captures (try-hola/hola#705): re-creatable trees only -- a transcode or thumbnail cache, downloadable models. Each entry is a LITERAL path relative to the app data root (${HOLA_APP_DATA}), never a pattern: segments of [A-Za-z0-9._@+-] joined by single /, never absolute, never . or .., never .hola or anything under it, no whitespace or glob characters. The pattern is BACKUP_EXCLUDE_PATH_PATTERN in try-hola/hola packages/shared/src/contracts.ts, copied verbatim; Hola drops (with a warning) an entry that breaks it, or one a symlink resolves outside the data root, and captures it as usual. Requires \"backup@1\" in accepts[]. Never exclude a path a backup preHook writes (a dump) or a restore hook reads: exclusions only shrink new captures, and a restore restores whatever the capture holds. See README.md, Backup exclusions.",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^(?![.][hH][oO][lL][aA](?:\\/|$))(?!\\.{1,2}(?:\\/|$))[A-Za-z0-9._@+-]+(?:\\/(?!\\.{1,2}(?:\\/|$))[A-Za-z0-9._@+-]+)*$"
+      }
     },
     "restore": {
       "type": "array",
@@ -791,8 +811,10 @@
           "enum": [
             "hex",
             "base64",
+            "base64-standard",
             "fernet"
-          ]
+          ],
+          "description": "hex: lowercase hex. base64: urlsafe base64 without padding (base64url). base64-standard: standard base64 (+, /) with = padding, e.g. the part after base64: in a Laravel APP_KEY; needs a minHolaVersion at or above the first Hola release that mints it (bin/validate-manifest.mjs enforces this). fernet: a Fernet key (always 32 bytes)."
         },
         "length": {
           "type": "integer",
@@ -898,7 +920,7 @@
         },
         "upgradeValue": {
           "type": "string",
-          "description": "The value an upgrade gives this key when the running release did not declare it; a fresh install gets `value`. Lets a bundle add a setting whose new-install default would change what an existing install does. Must be a valid value of this key (enum option, pattern, length, required); never on a secret; needs minHolaVersion at or above the release that honours it. Hola 0.11.0 or later."
+          "description": "The value an upgrade gives this key when the running release did not declare it; a fresh install gets `value`. Lets a bundle add a setting whose new-install default would change what an existing install does. Must be a valid value of this key (enum option, pattern, length, required); never on a secret; needs minHolaVersion at or above the release that honours it. Hola 0.11.0-rc.19 or later."
         },
         "generate": {
           "$ref": "#/$defs/paramGenerate",

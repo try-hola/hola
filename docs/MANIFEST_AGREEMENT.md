@@ -18,8 +18,9 @@ honours something apps can never publish. `manifest-agreement` (hola#642) makes 
 `packages/server/src/services/core/manifest-contract.ts` lists, per field, what the server
 reads (`MANIFEST_FIELD_CONTRACT`): today `minHolaVersion`, `multiInstance`,
 `ingress.service` and `ingress.largeUploads`, plus the plural `mcp` block (spec 002, slice 02)
-and the `profiles` block (hola#162, checked since hola#703), both arrays of objects. Against the
-apps schema it checks:
+and the `profiles` block (hola#162, checked since hola#703), both arrays of objects, the
+`backupExclude` list (hola#705) and `auth.oidc.roleClaim.shape` (hola#704). Against the apps
+schema it checks:
 
 1. **Keywords.** The field exists at the same path with the same JSON type; a
    pattern-validated string (`minHolaVersion`) carries exactly the server's pattern
@@ -32,7 +33,7 @@ apps schema it checks:
 
 For `mcp` the evaluator also understands `items`, `minItems`, `maxItems`, `properties`,
 `required`, `additionalProperties`, `patternProperties`, `maxProperties`, `minimum`,
-`maximum`, `oneOf` and `$ref` (within the document). Its probes include the path attack
+`maximum`, `oneOf` and `$ref` (within the document), and for `backupExclude` `uniqueItems`. Its probes include the path attack
 corpus, the 256-character length edge and one entry per omitted required key, and the nested
 patterns (`id`, `service`, `path`, both env-key grammars, and the placeholder-name grammar as
 the `params.patternProperties` key) must match the server's regex `source` verbatim. Rules the schema cannot express (unique `id`,
@@ -63,6 +64,31 @@ describes. Two different keys naming the same `HOLA_PROFILE_<KEY>` variable (`gp
 `gpu-cuda`) make the server refuse the manifest (hola#702); the apps validator does not reject that
 yet, so such a bundle passes apps CI and is refused on the host. The apps-side twin of that rule
 is a follow-up in try-hola/apps.
+
+## `backupExclude` (hola#705)
+
+The contract carries the entry pattern verbatim (`BACKUP_EXCLUDE_PATH_PATTERN` in
+`packages/shared/src/contracts.ts`, at `items`) and probes the path attack corpus (absolute,
+`.`/`..` segments, empty segments, `.hola` in any letter case, globs, whitespace, non-ASCII) one
+entry at a time, the 256-character length edge, 32 entries, and an empty list, which excludes
+nothing and so reads as absent.
+
+Three cases are not probed, because the server reads the list entry by entry where the schema
+judges it whole: a duplicate entry, a 33rd entry and a list mixing valid and invalid entries. The
+schema rejects each (`uniqueItems`, `maxItems`, `items`), so apps never publishes one; the server
+keeps the valid, first-seen, first 32 entries and drops the rest with a warning. Both readings fail
+safe, since a dropped entry is captured as if it were never listed. The apps validator also requires
+`backup@1` in `accepts` (the server keeps the list and warns); that is a manifest-level rule and is
+not probed either.
+
+## `auth.oidc.roleClaim.shape` (hola#704)
+
+`"string"` (also the reading when `shape` is absent) and `"array"` are honoured; any other value
+drops the whole `roleClaim`, so no admin mapping is created, which the check counts as a refusal.
+The probes run inside a fixed `native-oidc` block so only `shape` varies. The apps validator refuses
+`"array"` below a `minHolaVersion` floor (`ROLE_CLAIM_ARRAY_MIN_HOLA_VERSION` in
+`bin/validate-manifest.mjs`, `null` until the first Hola release that honours it is tagged); that
+floor is manifest-level and is not probed.
 
 ## `defaultEnv[].upgradeValue` (slice 06)
 
