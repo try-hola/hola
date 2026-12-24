@@ -27,7 +27,13 @@ import type { DeploymentService } from '../../services/core/deployment';
 import { RealMcpAccessService } from '../../services/core/mcp/access';
 import { RealMcpAdapterStoreWriter } from '../../services/core/mcp/adapter-store-writer';
 import { RealMcpFileStore } from '../../services/core/mcp/files';
-import { mcpPaths, MCP_ADAPTER_GROUP_GID, MCP_ADAPTER_UID, MCP_GATEWAY_GROUP_GID, type McpPaths } from '../../services/core/mcp/types';
+import {
+  mcpPaths,
+  MCP_ADAPTER_GROUP_GID,
+  MCP_ADAPTER_UID,
+  MCP_GATEWAY_GROUP_GID,
+  type McpPaths,
+} from '../../services/core/mcp/types';
 import { RealMcpUpstreamCredentials } from '../../services/core/mcp/upstream-credentials';
 import { isRoot, requireRoot } from '../helpers/require-root';
 import { tokenSecret } from '../mcp/token-parts';
@@ -47,7 +53,7 @@ async function sh(cmd: string, timeout = 120_000): Promise<{ stdout: string; std
 const dockerOk = (await sh('docker version --format "{{.Server.Version}}"', 15_000)).stdout.trim().length > 0;
 if (!dockerOk) console.warn('[mcp-adapter.it] Docker unavailable: the adapter suite is NOT RUN');
 
-const BASE = 'mirror.gcr.io/oven/bun:1.3.14-slim';
+const BASE = 'mirror.gcr.io/oven/bun:1.4.5-slim';
 const IMAGE = 's04-mcp-auth-test:latest';
 const NET = 's04-adapter-net';
 const CONTAINER = 's04-mcp-auth';
@@ -72,8 +78,12 @@ async function volumePath(name: string): Promise<string> {
   return r.stdout.trim();
 }
 
-function buildService(env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'none', HOLA_MCP_DOMAIN: 'mcp.example.test' }): RealMcpAccessService {
-  const deployments = { getDeployment: async (id: string) => ({ id, mcpConsents: consents }) } as unknown as DeploymentService;
+function buildService(
+  env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'none', HOLA_MCP_DOMAIN: 'mcp.example.test' },
+): RealMcpAccessService {
+  const deployments = {
+    getDeployment: async (id: string) => ({ id, mcpConsents: consents }),
+  } as unknown as DeploymentService;
   return new RealMcpAccessService({
     files,
     paths,
@@ -88,17 +98,26 @@ function buildService(env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'none', HOLA_MC
   });
 }
 
-async function check(headers: Record<string, string>): Promise<{ status: number; body: Record<string, unknown>; www?: string }> {
+async function check(
+  headers: Record<string, string>,
+): Promise<{ status: number; body: Record<string, unknown>; www?: string }> {
   const res = await fetch(`${base}/check`, { method: 'POST', headers });
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : {}, www: res.headers.get('www-authenticate') ?? undefined };
+  return {
+    status: res.status,
+    body: text ? JSON.parse(text) : {},
+    www: res.headers.get('www-authenticate') ?? undefined,
+  };
 }
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
 
 /** A throwaway container with the given identity reading a mounted volume. */
 async function readAs(user: string, groups: number[], volume: string, file: string): Promise<boolean> {
   const g = groups.map((x) => `--group-add ${x}`).join(' ');
-  const r = await sh(`docker run --rm --user ${user} ${g} --network none -v ${volume}:/v:ro --entrypoint cat ${IMAGE} /v/${file}`, 60_000);
+  const r = await sh(
+    `docker run --rm --user ${user} ${g} --network none -v ${volume}:/v:ro --entrypoint cat ${IMAGE} /v/${file}`,
+    60_000,
+  );
   return r.ok;
 }
 
@@ -106,14 +125,18 @@ requireRoot('mcp-adapter.it.ts');
 
 describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real files)', () => {
   beforeAll(async () => {
-    await sh(`docker rm -f ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null`, 60_000);
+    await sh(
+      `docker rm -f ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null`,
+      60_000,
+    );
 
     // The test image: only the adapter's own files, at the compose service's working directory.
     const ctx = await mkdtemp(join(tmpdir(), 's04-adapter-image-'));
     const server = join(ctx, 'app/packages/server');
     await mkdir(join(server, 'src/services/core/mcp'), { recursive: true });
     await cp(join(REPO, 'packages/server/src/mcp-auth'), join(server, 'src/mcp-auth'), { recursive: true });
-    for (const f of ['types.ts', 'adapter-codec.ts']) await cp(join(REPO, 'packages/server/src/services/core/mcp', f), join(server, 'src/services/core/mcp', f));
+    for (const f of ['types.ts', 'adapter-codec.ts'])
+      await cp(join(REPO, 'packages/server/src/services/core/mcp', f), join(server, 'src/services/core/mcp', f));
     await cp(join(REPO, 'node_modules/jose'), join(ctx, 'app/node_modules/jose'), { recursive: true });
     await writeFile(join(ctx, 'Dockerfile'), `FROM ${BASE}\nCOPY app /app\nWORKDIR /app/packages/server\n`);
     const built = await sh(`docker build -t ${IMAGE} ${ctx}`, 300_000);
@@ -169,7 +192,10 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
   }, 600_000);
 
   afterAll(async () => {
-    await sh(`docker rm -f ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null; docker rmi ${IMAGE} 2>/dev/null`, 90_000);
+    await sh(
+      `docker rm -f ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null; docker rmi ${IMAGE} 2>/dev/null`,
+      90_000,
+    );
     if (work) await rm(work, { recursive: true, force: true });
   }, 120_000);
 
@@ -178,7 +204,9 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
     expect(id.stdout).toContain('uid=65533');
     expect(id.stdout).toContain('64991');
     expect((await sh(`docker exec ${CONTAINER} sh -c 'echo x > /etc/probe'`, 15_000)).ok).toBe(false);
-    expect((await sh(`docker exec ${CONTAINER} sh -c 'echo x >> /etc/hola-mcp-auth/store.json'`, 15_000)).ok).toBe(false);
+    expect((await sh(`docker exec ${CONTAINER} sh -c 'echo x >> /etc/hola-mcp-auth/store.json'`, 15_000)).ok).toBe(
+      false,
+    );
     const inspect = JSON.parse((await sh(`docker inspect ${CONTAINER}`, 15_000)).stdout)[0];
     expect(inspect.HostConfig.ReadonlyRootfs).toBe(true);
     expect(inspect.HostConfig.CapDrop).toEqual(['ALL']);
@@ -186,7 +214,11 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
 
   test('SEC-ROOT-CHOWN-VOLUME: files written by root through the real file store are 0440 root:64991 on the volume, and only the right identity reads them', async () => {
     const st = await stat(paths.adapterStore);
-    expect({ mode: st.mode & 0o7777, uid: st.uid, gid: st.gid }).toEqual({ mode: 0o440, uid: 0, gid: MCP_ADAPTER_GROUP_GID });
+    expect({ mode: st.mode & 0o7777, uid: st.uid, gid: st.gid }).toEqual({
+      mode: 0o440,
+      uid: 0,
+      gid: MCP_ADAPTER_GROUP_GID,
+    });
     const dir = await stat(paths.adapterDir);
     expect(dir.mode & 0o7777).toBe(0o2750);
     expect(dir.gid).toBe(MCP_ADAPTER_GROUP_GID);
@@ -201,7 +233,11 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
     const creds = new RealMcpUpstreamCredentials(files, paths);
     expect(await creds.prepare(TARGET, 'synthetic-upstream-credential-0001')).toEqual({ ok: true });
     const st = await stat(join(paths.secretsDir, `${TARGET}.token`));
-    expect({ mode: st.mode & 0o7777, uid: st.uid, gid: st.gid }).toEqual({ mode: 0o440, uid: 0, gid: MCP_GATEWAY_GROUP_GID });
+    expect({ mode: st.mode & 0o7777, uid: st.uid, gid: st.gid }).toEqual({
+      mode: 0o440,
+      uid: 0,
+      gid: MCP_GATEWAY_GROUP_GID,
+    });
     expect(await readAs('65532:65532', [MCP_GATEWAY_GROUP_GID], V_SECRETS, `${TARGET}.token`)).toBe(true);
     expect(await readAs('65533:65533', [MCP_ADAPTER_GROUP_GID], V_SECRETS, `${TARGET}.token`)).toBe(false);
     await creds.retain([]);
@@ -218,10 +254,13 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
     const viaBearer = await check(bearer(dev.token));
     expect(viaBearer.status).toBe(200);
     expect(viaBearer.body).toEqual({ profile: 'dev', principal: `token:${dev.id}` });
-    expect(await check({ 'x-api-key': ops.token })).toMatchObject({ status: 200, body: { profile: 'ops', principal: `token:${ops.id}` } });
+    expect(await check({ 'x-api-key': ops.token })).toMatchObject({
+      status: 200,
+      body: { profile: 'ops', principal: `token:${ops.id}` },
+    });
   });
 
-  test('decision rows over HTTP: missing, malformed, unknown id, wrong secret, ambiguous, SEC-B-CROSS (another token\'s secret under this id)', async () => {
+  test("decision rows over HTTP: missing, malformed, unknown id, wrong secret, ambiguous, SEC-B-CROSS (another token's secret under this id)", async () => {
     const a = await svc.createToken({ name: 'a', profile: 'dev' });
     const b = await svc.createToken({ name: 'b', profile: 'ops' });
     const secret = (t: string) => tokenSecret(t);
@@ -297,7 +336,7 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
     expect(seen).toBe(true);
     const st = await stat(paths.usageFile);
     expect({ mode: st.mode & 0o7777, uid: st.uid }).toEqual({ mode: 0o600, uid: MCP_ADAPTER_UID });
-    expect((await readFile(paths.usageFile, 'utf8'))).not.toContain('hola_mcp_');
+    expect(await readFile(paths.usageFile, 'utf8')).not.toContain('hola_mcp_');
     const listed = (await svc.listTokens()).find((x) => x.id === t.id)!;
     expect(listed.lastUsedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/);
   }, 150_000);
@@ -307,7 +346,7 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
     expect((await check(bearer(t.token))).status).toBe(200);
     // The projection on the volume survives; the canonical file is replaced by one from a different epoch.
     const loaded = await writer.load();
-    const accessText = JSON.parse((await readFile(paths.access, 'utf8')));
+    const accessText = JSON.parse(await readFile(paths.access, 'utf8'));
     accessText.epoch = 'f'.repeat(32);
     await writeFile(paths.access, `${JSON.stringify(accessText, null, 2)}\n`, { mode: 0o600 });
     const restarted = buildService();
@@ -348,7 +387,7 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
     expect((await check(bearer(dev.token))).status).toBe(200);
   });
 
-  test('no token or secret appears in the adapter\'s log lines', async () => {
+  test("no token or secret appears in the adapter's log lines", async () => {
     const t = await svc.createToken({ name: 'log-probe', profile: 'dev' });
     await svc.createProfile({ id: 'logprobe', name: 'Log probe' }).catch(() => undefined);
     const fresh = await svc.createToken({ name: 'log-probe-2', profile: 'dev' });

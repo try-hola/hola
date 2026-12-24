@@ -64,7 +64,7 @@ if (!dockerOk) console.warn('[spec 002] Docker unavailable: the MCP operator sui
 const RUN = `so${Date.now().toString(36)}`;
 const GATEWAY_IMAGE = DEFAULT_AGENTGATEWAY_IMAGE;
 const NODE = 'mirror.gcr.io/library/node:22-alpine';
-const BUN_BASE = 'mirror.gcr.io/oven/bun:1.3.14-slim';
+const BUN_BASE = 'mirror.gcr.io/oven/bun:1.4.5-slim';
 const ADAPTER_IMAGE = `${RUN}-mcp-auth-test:latest`;
 
 const NET = `${RUN}-hola`;
@@ -115,7 +115,10 @@ let rpcId = 1;
 const aggregation = new MockMcpAggregationService();
 
 async function ipOf(container: string, network: string): Promise<string> {
-  const r = await docker(['inspect', '-f', `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, container], 20_000);
+  const r = await docker(
+    ['inspect', '-f', `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, container],
+    20_000,
+  );
   return r.stdout.trim();
 }
 
@@ -138,7 +141,8 @@ async function must(args: string[], what: string, timeout = 180_000): Promise<st
 function wrapDocker(real: RealDockerService): DockerService {
   return new Proxy(real, {
     get(target, prop, receiver) {
-      if (prop === 'networkEndpoints') return async (name: string) => target.networkEndpoints(name === 'hola' ? NET : name);
+      if (prop === 'networkEndpoints')
+        return async (name: string) => target.networkEndpoints(name === 'hola' ? NET : name);
       const value = Reflect.get(target, prop, receiver);
       return typeof value === 'function' ? value.bind(target) : value;
     },
@@ -157,7 +161,13 @@ const fakeDeployments = {
     const values: string[] = [];
     for (const s of world.specs) {
       const row = (state: McpTargetStatus['state'], reason?: McpTargetStatus['reason']) =>
-        statuses.push({ targetId: s.targetId, deploymentId: s.deploymentId, endpointId: s.endpointId, state, ...(reason ? { reason } : {}) });
+        statuses.push({
+          targetId: s.targetId,
+          deploymentId: s.deploymentId,
+          endpointId: s.endpointId,
+          state,
+          ...(reason ? { reason } : {}),
+        });
       if (options?.excluded?.has(s.deploymentId)) {
         row('withdrawn', 'excluded');
         continue;
@@ -174,10 +184,23 @@ const fakeDeployments = {
         row('degraded', 'credential-unavailable');
         continue;
       }
-      targets.push({ targetId: s.targetId, ip, port: 8080, path: '/mcp', auth: 'bearer', deploymentId: s.deploymentId, endpointId: s.endpointId });
+      targets.push({
+        targetId: s.targetId,
+        ip,
+        port: 8080,
+        path: '/mcp',
+        auth: 'bearer',
+        deploymentId: s.deploymentId,
+        endpointId: s.endpointId,
+      });
       row('active');
     }
-    return { targets, statuses, deploymentIds: world.specs.map((s) => s.deploymentId), redact: (t) => values.reduce((acc, v) => acc.split(v).join('<redacted>'), t) };
+    return {
+      targets,
+      statuses,
+      deploymentIds: world.specs.map((s) => s.deploymentId),
+      redact: (t) => values.reduce((acc, v) => acc.split(v).join('<redacted>'), t),
+    };
   },
   async mcpEndpointRows() {
     return [];
@@ -192,7 +215,8 @@ async function buildAdapterImage(): Promise<void> {
   const server = join(ctx, 'app/packages/server');
   await mkdir(join(server, 'src/services/core/mcp'), { recursive: true });
   await cp(join(REPO, 'packages/server/src/mcp-auth'), join(server, 'src/mcp-auth'), { recursive: true });
-  for (const f of ['types.ts', 'adapter-codec.ts']) await cp(join(REPO, 'packages/server/src/services/core/mcp', f), join(server, 'src/services/core/mcp', f));
+  for (const f of ['types.ts', 'adapter-codec.ts'])
+    await cp(join(REPO, 'packages/server/src/services/core/mcp', f), join(server, 'src/services/core/mcp', f));
   await cp(join(REPO, 'node_modules/jose'), join(ctx, 'app/node_modules/jose'), { recursive: true });
   await writeFile(join(ctx, 'Dockerfile'), `FROM ${BUN_BASE}\nCOPY app /app\nWORKDIR /app/packages/server\n`);
   const built = await docker(['build', '-t', ADAPTER_IMAGE, ctx], 300_000);
@@ -254,7 +278,10 @@ async function control(method: string, path: string, body?: unknown): Promise<An
     json: (data, init) => Response.json(data, init),
     fail: (error) => {
       const e = error as { code?: string; status?: number; reason?: string; action?: string };
-      return Response.json({ code: e.code ?? 'INTERNAL', reason: e.reason, action: e.action }, { status: e.status ?? 500 });
+      return Response.json(
+        { code: e.code ?? 'INTERNAL', reason: e.reason, action: e.action },
+        { status: e.status ?? 500 },
+      );
     },
   });
   if (!answer) throw new Error(`no route for ${method} ${path}`);
@@ -266,7 +293,12 @@ async function control(method: string, path: string, body?: unknown): Promise<An
 async function dataPlane(token: string): Promise<{ status: number; names: string[] }> {
   const res = await fetch(`http://${gatewayIp}:3000/mcp`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', authorization: `Bearer ${token}` },
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': '2025-06-18',
+      authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method: 'tools/list' }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -322,36 +354,143 @@ describe.skipIf(!dockerOk || !isRoot)('MCP operator surfaces against a real gate
     await mkdir(p.usageDir, { recursive: true });
     await chown(p.usageDir, 65533, 65533);
     await chmod(p.usageDir, 0o700);
-    for (const [name, dir] of [[VOL.gateway, p.gatewayDir], [VOL.secrets, p.secretsDir], [VOL.sockets, p.socketsDir]] as const) {
-      await must(['volume', 'create', '--driver', 'local', '--opt', 'type=none', '--opt', 'o=bind', '--opt', `device=${dir}`, '--label', `${RUN}=1`, name], `volume ${name}`);
+    for (const [name, dir] of [
+      [VOL.gateway, p.gatewayDir],
+      [VOL.secrets, p.secretsDir],
+      [VOL.sockets, p.socketsDir],
+    ] as const) {
+      await must(
+        [
+          'volume',
+          'create',
+          '--driver',
+          'local',
+          '--opt',
+          'type=none',
+          '--opt',
+          'o=bind',
+          '--opt',
+          `device=${dir}`,
+          '--label',
+          `${RUN}=1`,
+          name,
+        ],
+        `volume ${name}`,
+      );
     }
     await rt.files.writeGroupFile(p.gatewayConfig, renderBootstrapConfig(), 0, 0o644);
 
     await buildAdapterImage();
-    await must([
-      'run', '-d', '--name', AUTH, '--network', NET, '--label', `${RUN}=1`,
-      '--label', 'com.docker.compose.project=hola', '--label', 'com.docker.compose.service=mcp-auth',
-      '--user', '65533:65533', '--group-add', '64991', '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-      '-v', `${p.adapterDir}:/etc/hola-mcp-auth:ro`, '-v', `${p.usageDir}:/var/lib/hola-mcp-auth`,
-      ADAPTER_IMAGE, 'bun', 'src/mcp-auth/main.ts',
-    ], 'adapter');
+    await must(
+      [
+        'run',
+        '-d',
+        '--name',
+        AUTH,
+        '--network',
+        NET,
+        '--label',
+        `${RUN}=1`,
+        '--label',
+        'com.docker.compose.project=hola',
+        '--label',
+        'com.docker.compose.service=mcp-auth',
+        '--user',
+        '65533:65533',
+        '--group-add',
+        '64991',
+        '--read-only',
+        '--tmpfs',
+        '/tmp',
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges:true',
+        '-v',
+        `${p.adapterDir}:/etc/hola-mcp-auth:ro`,
+        '-v',
+        `${p.usageDir}:/var/lib/hola-mcp-auth`,
+        ADAPTER_IMAGE,
+        'bun',
+        'src/mcp-auth/main.ts',
+      ],
+      'adapter',
+    );
 
     // Two fixture upstreams, each enforcing its own bearer; the second also offers a long-named tool.
-    for (const [name, network, tag, secret, file, extra] of [[UP1, APP1, 'one', S1, 'up1.token', ''], [UP2, APP2, 'two', S2, 'up2.token', LONG_TOOL]] as const) {
+    for (const [name, network, tag, secret, file, extra] of [
+      [UP1, APP1, 'one', S1, 'up1.token', ''],
+      [UP2, APP2, 'two', S2, 'up2.token', LONG_TOOL],
+    ] as const) {
       await writeFile(join(fixtureDir, file), secret);
-      await must(['run', '-d', '--name', name, '--network', network, '--label', `${RUN}=1`, '-e', `NAME=${tag}`, '-e', 'TOKEN_FILE=/run/up.token', '-e', `EXTRA_TOOL_NAMES=${extra}`,
-        '-v', `${join(fixtureDir, file)}:/run/up.token:ro`, '-v', `${join(FIXTURES, 'upstream')}:/app:ro`, NODE, 'node', '/app/server.mjs'], `fixture ${name}`);
+      await must(
+        [
+          'run',
+          '-d',
+          '--name',
+          name,
+          '--network',
+          network,
+          '--label',
+          `${RUN}=1`,
+          '-e',
+          `NAME=${tag}`,
+          '-e',
+          'TOKEN_FILE=/run/up.token',
+          '-e',
+          `EXTRA_TOOL_NAMES=${extra}`,
+          '-v',
+          `${join(fixtureDir, file)}:/run/up.token:ro`,
+          '-v',
+          `${join(FIXTURES, 'upstream')}:/app:ro`,
+          NODE,
+          'node',
+          '/app/server.mjs',
+        ],
+        `fixture ${name}`,
+      );
     }
 
     // The gateway container with the stack service's hardening and the Compose labels the listing checks.
-    await must([
-      'run', '-d', '--name', GW, '--network', NET, '--label', `${RUN}=1`,
-      '--label', 'com.docker.compose.project=hola', '--label', 'com.docker.compose.service=mcp-gateway',
-      '--user', '65532:65532', '--group-add', '64990', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-      '--pids-limit', '512', '--memory', '512m',
-      '-v', `${VOL.gateway}:/etc/agentgateway:ro`, '-v', `${VOL.secrets}:/run/secrets/hola-mcp:ro`, '-v', `${VOL.sockets}:/run/agentgateway`,
-      GATEWAY_IMAGE, '-f', '/etc/agentgateway/config.yaml',
-    ], 'gateway');
+    await must(
+      [
+        'run',
+        '-d',
+        '--name',
+        GW,
+        '--network',
+        NET,
+        '--label',
+        `${RUN}=1`,
+        '--label',
+        'com.docker.compose.project=hola',
+        '--label',
+        'com.docker.compose.service=mcp-gateway',
+        '--user',
+        '65532:65532',
+        '--group-add',
+        '64990',
+        '--read-only',
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
+        '--pids-limit',
+        '512',
+        '--memory',
+        '512m',
+        '-v',
+        `${VOL.gateway}:/etc/agentgateway:ro`,
+        '-v',
+        `${VOL.secrets}:/run/secrets/hola-mcp:ro`,
+        '-v',
+        `${VOL.sockets}:/run/agentgateway`,
+        GATEWAY_IMAGE,
+        '-f',
+        '/etc/agentgateway/config.yaml',
+      ],
+      'gateway',
+    );
     for (const n of [APP1, APP2]) await must(['network', 'connect', n, GW], `attach gateway to ${n}`);
     gatewayIp = await ipOf(GW, NET);
 
@@ -379,14 +518,19 @@ describe.skipIf(!dockerOk || !isRoot)('MCP operator surfaces against a real gate
   });
 
   test('profiles, grants and tokens through the control routes', async () => {
-    for (const [id, name] of [['exact', 'Exact'], ['everything', 'Everything']] as const) {
+    for (const [id, name] of [
+      ['exact', 'Exact'],
+      ['everything', 'Everything'],
+    ] as const) {
       expect((await control('POST', '/api/mcp/profiles', { id, name })).status).toBe(201);
     }
     // One exact tool of fixture A.
     const one = await control('PUT', '/api/mcp/profiles/exact/grants', { grants: [grant(DEP1, T1, ['search'])] });
     expect(one.status).toBe(200);
     // All tools of both targets (the all-tools choice is acknowledged in the grant).
-    const all = await control('PUT', '/api/mcp/profiles/everything/grants', { grants: [grant(DEP1, T1, 'all'), grant(DEP2, T2, 'all')] });
+    const all = await control('PUT', '/api/mcp/profiles/everything/grants', {
+      grants: [grant(DEP1, T1, 'all'), grant(DEP2, T2, 'all')],
+    });
     expect(all.status).toBe(200);
     const a = await control('POST', '/api/mcp/tokens', { name: 'exact-ci', profile: 'exact' });
     const b = await control('POST', '/api/mcp/tokens', { name: 'everything-ci', profile: 'everything' });
@@ -421,24 +565,30 @@ describe.skipIf(!dockerOk || !isRoot)('MCP operator surfaces against a real gate
     const byTarget = Object.fromEntries(listing.body.targets.map((t: any) => [t.targetId, t.tools]));
     expect(byTarget[T1].map((t: any) => t.name).sort()).toEqual(['admin_secret', 'echo', 'search']);
     expect(byTarget[T2].map((t: any) => t.name).sort()).toEqual(['admin_secret', 'echo', LONG_TOOL, 'search'].sort());
-    const flagged = listing.body.targets.flatMap((t: any) => t.tools.filter((x: any) => x.long).map((x: any) => x.publicName));
+    const flagged = listing.body.targets.flatMap((t: any) =>
+      t.tools.filter((x: any) => x.long).map((x: any) => x.publicName),
+    );
     expect(flagged).toEqual([`${T2}_${LONG_TOOL}`]);
     expect(listing.body.notCovered).toEqual([]);
     expect(listing.body.unmatched).toBe(0);
     expect(JSON.stringify(listing.body)).not.toContain(everything.token);
   });
 
-  test('O11: a revoked token\'s listing fails MCP_LISTING_UNAUTHORIZED with reason token-revoked', async () => {
+  test("O11: a revoked token's listing fails MCP_LISTING_UNAUTHORIZED with reason token-revoked", async () => {
     const made = await control('POST', '/api/mcp/tokens', { name: 'revoke-me', profile: 'everything' });
     await gateway.whenSettled();
     await applyNow();
     expect((await control('POST', '/api/mcp/tool-listings', { credential: made.body.token })).status).toBe(200);
     expect((await control('DELETE', `/api/mcp/tokens/${made.body.id}`)).status).toBe(204);
     let last: Answer = { status: 0, body: undefined };
-    const denied = await waitFor(async () => {
-      last = await control('POST', '/api/mcp/tool-listings', { credential: made.body.token });
-      return last.status === 422;
-    }, 10_000, 250);
+    const denied = await waitFor(
+      async () => {
+        last = await control('POST', '/api/mcp/tool-listings', { credential: made.body.token });
+        return last.status === 422;
+      },
+      10_000,
+      250,
+    );
     expect(denied).toBe(true);
     expect(last.body.code).toBe('MCP_LISTING_UNAUTHORIZED');
     expect(last.body.reason).toBe('token-revoked');
@@ -474,7 +624,12 @@ describe.skipIf(!dockerOk || !isRoot)('MCP operator surfaces against a real gate
     expect(on.body.effective).toBe('on');
     await gateway.whenSettled();
     const back = await waitFor(async () => (await dataPlane(everything.token)).status === 200, 30_000, 500);
-    if (!back) console.info('[mcp-operator.it] after enable:', JSON.stringify(gateway.status()), JSON.stringify(await dataPlane(everything.token)));
+    if (!back)
+      console.info(
+        '[mcp-operator.it] after enable:',
+        JSON.stringify(gateway.status()),
+        JSON.stringify(await dataPlane(everything.token)),
+      );
     expect(back).toBe(true);
     expect((await dataPlane(exact.token)).names).toEqual([`${T1}_search`]);
   }, 90_000);

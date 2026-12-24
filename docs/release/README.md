@@ -10,7 +10,7 @@ One rule runs through all of it: **unresolved access or verification is a blocke
 never a pass.** A tool that cannot see something says so; nothing here turns "could
 not check" into "fine".
 
-All commands run from the repository root with Bun 1.3.14 (`.bun-version`).
+All commands run from the repository root with Bun 1.4.5 (`.bun-version`).
 
 ## Regenerate the baseline
 

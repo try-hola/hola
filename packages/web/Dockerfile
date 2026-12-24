@@ -3,7 +3,7 @@
 #
 # A static nginx serves the built SPA and reverse-proxies /api to the API
 # server, so the browser uses a single origin (no CORS).
-FROM oven/bun:1 AS build
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS build
 WORKDIR /app
 COPY . .
 RUN bun install --frozen-lockfile

@@ -182,7 +182,7 @@ silence a finding: no `--skip`, no severity change in the workflow.
 and every devDependency (vitest, eslint, playwright, vite, typescript, …), 321 MB of
 `node_modules` in this checkout. The image is now two stages: a `deps` stage installs only
 the server's production closure (`bun install --frozen-lockfile --production --filter
-@hola/server`), and the runtime stage (`oven/bun:1.3.14-slim`) carries that closure — 2.0
+@hola/server`), and the runtime stage (`oven/bun:1.4.5-slim`) carries that closure — 2.0
 MB: `jose`, `yaml` and the `@hola/shared` workspace link — plus the server and shared
 sources with tests excluded (`packages/server/Dockerfile.dockerignore`), the Docker CLI and
 compose plugin, and checksum-verified ORAS and cosign. `bash

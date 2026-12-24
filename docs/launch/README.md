@@ -7,7 +7,7 @@ media stay private until the owner publishes them. Readiness tasks 40, 42, 43 an
 [ledger](../release/LEDGER.md) track it; the public website is task 41 and is out of scope
 here.
 
-All commands run from the repository root with Bun 1.3.14.
+All commands run from the repository root with Bun 1.4.5.
 
 ## The claims registry
 
