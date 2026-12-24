@@ -10,7 +10,6 @@
  * previous file intact. Bytes are not logged here.
  */
 
-import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -18,23 +17,15 @@ import { dirname, join } from 'node:path';
 import { MCP_GROUP_DIR_MODE, MCP_GROUP_FILE_MODE, MCP_PRIVATE_FILE_MODE, type McpFileStore } from './types';
 
 /** The slice of `node:fs/promises` the store uses; tests inject faults through it. */
-export type McpFsOps = Pick<typeof fsp, 'open' | 'rename' | 'unlink' | 'mkdir' | 'chown' | 'chmod' | 'stat' | 'readFile' | 'readdir'> & {
-  /**
-   * Set a mode that carries setuid/setgid/sticky bits. Bun's `fs.chmod` masks the mode to
-   * `0o777` (measured on 1.3.14: `chmod(dir, 0o2750)` leaves `0750`), so the bits are set
-   * with the system `chmod`, which every image that runs the server has.
-   */
-  chmodSpecial: (path: string, mode: number) => Promise<void>;
-};
+export type McpFsOps = Pick<
+  typeof fsp,
+  'open' | 'rename' | 'unlink' | 'mkdir' | 'chown' | 'chmod' | 'stat' | 'readFile' | 'readdir'
+>;
 
-const systemChmod = (path: string, mode: number): Promise<void> =>
-  new Promise((resolve, reject) => {
-    execFile('chmod', [mode.toString(8), path], (error) => (error ? reject(error) : resolve()));
-  });
+const realFsOps: McpFsOps = fsp;
 
-const realFsOps: McpFsOps = { ...fsp, chmodSpecial: systemChmod };
-
-const toBytes = (value: Uint8Array | string): Uint8Array => (typeof value === 'string' ? new TextEncoder().encode(value) : value);
+const toBytes = (value: Uint8Array | string): Uint8Array =>
+  typeof value === 'string' ? new TextEncoder().encode(value) : value;
 const isNotFound = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
 
 export class RealMcpFileStore implements McpFileStore {
@@ -42,16 +33,20 @@ export class RealMcpFileStore implements McpFileStore {
 
   async ensureGroupDir(dir: string, gid: number, mode: number = MCP_GROUP_DIR_MODE): Promise<void> {
     await this.fs.mkdir(dir, { recursive: true });
-    // Leave the owner as the process made it (root in the stack). The current uid is passed
-    // explicitly: Bun 1.3.14 turns a uid of -1 ("no change") into 4294967294, which a real daemon's
-    // file listing then shows as the owner.
-    await this.fs.chown(dir, (await this.fs.stat(dir)).uid, gid);
-    await this.fs.chmod(dir, mode & 0o777);
-    // Read back rather than assume: the runtime may drop the special bits (see McpFsOps.chmodSpecial).
-    if (((await this.fs.stat(dir)).mode & 0o7777) !== mode) await this.fs.chmodSpecial(dir, mode);
+    // Leave the owner as the process made it (root in the stack): uid -1 is "no change". The mode
+    // carries setgid (2750), which `fs.chmod` keeps. Bun 1.3.14 got both wrong (owner 4294967294,
+    // special bits dropped) and needed workarounds here; both were re-measured fixed on 1.4.5
+    // (hola#748) and are guarded by files-owner.test.ts.
+    await this.fs.chown(dir, -1, gid);
+    await this.fs.chmod(dir, mode);
   }
 
-  async writeGroupFile(path: string, bytes: Uint8Array | string, gid: number, mode: number = MCP_GROUP_FILE_MODE): Promise<void> {
+  async writeGroupFile(
+    path: string,
+    bytes: Uint8Array | string,
+    gid: number,
+    mode: number = MCP_GROUP_FILE_MODE,
+  ): Promise<void> {
     await this.writeAtomic(path, bytes, mode, gid);
   }
 
@@ -86,15 +81,20 @@ export class RealMcpFileStore implements McpFileStore {
     }
   }
 
-  private async writeAtomic(path: string, bytes: Uint8Array | string, mode: number, gid: number | undefined): Promise<void> {
+  private async writeAtomic(
+    path: string,
+    bytes: Uint8Array | string,
+    mode: number,
+    gid: number | undefined,
+  ): Promise<void> {
     const temp = join(dirname(path), `.tmp-${randomBytes(8).toString('hex')}`);
     // `wx` with the final mode: the temp is never wider than the file it becomes.
     const handle = await this.fs.open(temp, 'wx', mode);
     try {
       try {
         await handle.writeFile(toBytes(bytes));
-        // The owner is passed explicitly: Bun 1.3.14 turns uid -1 into 4294967294 (see ensureGroupDir).
-        if (gid !== undefined) await handle.chown((await handle.stat()).uid, gid);
+        // uid -1 leaves the owner as the process made it (see ensureGroupDir).
+        if (gid !== undefined) await handle.chown(-1, gid);
         // fchmod after fchown: a chown by a non-root caller can clear setuid/setgid bits, and the umask never applies here.
         await handle.chmod(mode);
         await handle.sync();
@@ -129,7 +129,12 @@ export class MockMcpFileStore implements McpFileStore {
     this.dirs.set(dir, { gid, mode });
   }
 
-  async writeGroupFile(path: string, bytes: Uint8Array | string, gid: number, mode: number = MCP_GROUP_FILE_MODE): Promise<void> {
+  async writeGroupFile(
+    path: string,
+    bytes: Uint8Array | string,
+    gid: number,
+    mode: number = MCP_GROUP_FILE_MODE,
+  ): Promise<void> {
     this.put(path, bytes, gid, mode);
   }
 

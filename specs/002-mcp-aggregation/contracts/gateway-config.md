@@ -446,7 +446,9 @@ instead of drifting silently.
    whole of every retry pass until a confirmation, never `healthy`.
 7. **Owner bits.** The file store passes the current uid to `chown` explicitly: Bun 1.3.14 turns a
    uid of `-1` ("leave unchanged") into `4294967294`, which made every written file and directory
-   show a nonsense owner.
+   show a nonsense owner. *(Superseded by the Bun 1.4.5 bump, hola#748: 1.4.5 honors `-1` and keeps
+   setgid on `chmod`, so the store now calls `chown(-1, gid)` and `chmod(dir, 0o2750)` directly;
+   `files-owner.test.ts` pins both runtime behaviors.)*
 
 ## Amendments from the joint acceptance (2026-12-18)
 
