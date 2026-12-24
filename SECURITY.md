@@ -27,12 +27,9 @@ Report privately through GitHub's
 (Security → Advisories → *Report a vulnerability*). This opens a confidential
 advisory visible only to the maintainers.
 
-> **Not available yet (checked 2026-12-15):** private vulnerability reporting is
-> currently **disabled** on this repository, so the link above does not open a form.
-> Until the owner enables it, open a public issue titled **"Security contact request"**
-> that contains **no details** of the vulnerability. A maintainer will arrange a private
-> channel. Enabling the setting is tracked in the release ledger
-> ([`docs/release/GOVERNANCE.md`](docs/release/GOVERNANCE.md)).
+Private vulnerability reporting is enabled on this repository (checked 2026-12-24).
+It is the only route for a report: please do not use public issues, discussions or
+pull requests.
 
 Please include:
 
@@ -43,7 +40,8 @@ Please include:
 
 ## What to expect
 
-- We aim to acknowledge a report within **5 business days**.
+The maintainer, [@pofallon](https://github.com/pofallon), acknowledges every report within 7 days. Once a report is confirmed, we share a plan for the fix; we do not promise a fix date. We follow a 90-day coordinated-disclosure window.
+
 - We will keep you informed as we investigate and work on a fix.
 - Once a fix is released, we are happy to credit you in the advisory unless you
   prefer to remain anonymous.

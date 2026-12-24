@@ -34,18 +34,17 @@ question can be answered without a round of follow-ups.
 
 Discussions, issues and pull requests are public. A vulnerability report in any of them
 discloses it to everyone before a fix exists. Use the private route in
-[SECURITY.md](../../SECURITY.md). Private vulnerability reporting is **not enabled yet**;
-until it is, SECURITY.md tells you to open an issue titled "Security contact request" that
-contains no details, and a maintainer arranges a private channel. Moderators delete or hide a
+[SECURITY.md](../../SECURITY.md): GitHub private vulnerability reporting, which is enabled
+on this repository. Moderators delete or hide a
 discussion that contains vulnerability details, and contact the author privately.
 
 ## How the categories are set up
 
 The forms in [`.github/DISCUSSION_TEMPLATE/`](../../.github/DISCUSSION_TEMPLATE/) take effect
 only when a category with the same slug (`help`, `requests`, `showcase`, `announcements`)
-exists. Creating the categories and enabling private vulnerability reporting are
-repository-settings changes that only the owner can make. They are tracked in the readiness
-ledger (task 44 and task 38) and are not done yet.
+exists. Creating the categories is a repository-settings change that only the owner can make.
+It is tracked in the readiness ledger (task 44) and is not done yet. Private vulnerability
+reporting, the other owner setting, was enabled on both repositories (checked 2026-12-24).
 
 Owner steps:
 
@@ -56,9 +55,9 @@ Owner steps:
    discussion), `announcements` (Announcement). Delete or archive the default categories that
    are not in the table, so every new discussion gets a form.
 3. Open one discussion in each category and check that its form appears.
-4. Enable private vulnerability reporting: **Settings → Advanced Security** (named
-   **Code security** on some accounts) **→ Private vulnerability reporting → Enable**. Then
-   remove the "Not available yet" note from [SECURITY.md](../../SECURITY.md) and the
-   matching sentences here and in the [community guidelines](guidelines.md).
+4. Done (checked 2026-12-24): private vulnerability reporting is enabled (**Settings →
+   Advanced Security**, named **Code security** on some accounts, **→ Private vulnerability
+   reporting**), and the "Not available yet" notes are gone from
+   [SECURITY.md](../../SECURITY.md), this page and the [community guidelines](guidelines.md).
 
 The rules for taking part are in the [community guidelines](guidelines.md).

@@ -621,12 +621,16 @@
     },
     {
       "id": "HC-044",
-      "statement": "Vulnerabilities are never reported in public. Private vulnerability reporting is not enabled yet; until it is, a reporter opens an issue titled \"Security contact request\" with no details.",
+      "statement": "Vulnerabilities are never reported in public: they go through GitHub private vulnerability reporting. The maintainer acknowledges every report within 7 days, shares a plan for the fix once a report is confirmed without promising a fix date, and follows a 90-day coordinated-disclosure window.",
       "kind": "process",
       "sources": [
         {
           "path": "SECURITY.md",
           "anchor": "reporting-a-vulnerability"
+        },
+        {
+          "path": "SECURITY.md",
+          "anchor": "what-to-expect"
         },
         {
           "path": "docs/release/GOVERNANCE.md"

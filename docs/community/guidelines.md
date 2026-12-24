@@ -57,9 +57,8 @@ put into practice.
 ## Security
 
 **Never post a vulnerability in a discussion, an issue or a pull request**, and never post a
-working exploit. Follow [SECURITY.md](../../SECURITY.md). Private vulnerability reporting is
-not enabled yet: until it is, open an issue titled "Security contact request" with no details,
-and a maintainer arranges a private channel.
+working exploit. Follow [SECURITY.md](../../SECURITY.md): report privately through GitHub's private
+vulnerability reporting.
 
 ## Moderation
 

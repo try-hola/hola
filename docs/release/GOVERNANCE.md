@@ -7,7 +7,7 @@ never changes a setting, and neither did spec 018.
 
 - **Checker:** `bun run --cwd packages/release governance check --repo try-hola/hola --repo try-hola/apps`
   (`packages/release/src/governance/controls.ts`). Every call is a `GET`.
-- **Results file:** [governance.json](governance.json), last run at 2026-12-15T12:48:20Z.
+- **Results file:** [governance.json](governance.json), last run at 2026-12-24T15:26:28Z.
 - **Hangar:** the policy checks from `get2knowio/hangar` (at `5ebdb64`) are mapped below. No
   Hangar run has been made against these repositories (`hangar-run` is UNKNOWN), and that
   is a blocker on ledger task 38.
@@ -21,7 +21,7 @@ was recorded as **absent**: with admin permission, a 404 means "not configured".
 owner should re-run the checker with an unproxied admin token** before acting on any absent
 setting.
 
-## Results (2026-12-15)
+## Results (2026-12-24)
 
 | Control | What | try-hola/hola | try-hola/apps |
 |---|---|---|---|
@@ -29,30 +29,31 @@ setting.
 | `required-checks` | Required status checks | present (build) | **absent** (HTTP 404 (not configured)) |
 | `required-reviews` | Required approving reviews | **absent** (required_approving_review_count: 0) | **absent** (HTTP 404 (not configured)) |
 | `force-push-blocked` | Force-push and deletion blocked | present (allow_force_pushes: false, allow_deletions: false) | **absent** (HTTP 404 (not configured)) |
-| `secret-scanning` | Secret scanning | present (enabled) | **absent** (disabled) |
-| `push-protection` | Push protection | present (enabled) | **absent** (disabled) |
+| `secret-scanning` | Secret scanning | present (enabled) | present (enabled) |
+| `push-protection` | Push protection | present (enabled) | present (enabled) |
 | `dependabot-alerts` | Dependabot alerts | UNKNOWN (HTTP 403 (needs admin access)) | UNKNOWN (HTTP 403 (needs admin access)) |
-| `private-vuln-reporting` | Private vulnerability reporting | **absent** (enabled: false) | **absent** (enabled: false) |
-| `codeowners` | CODEOWNERS | present (.github/CODEOWNERS) | **absent** (no CODEOWNERS file) |
-| `security-policy` | Security policy | present (SECURITY.md) | **absent** (no SECURITY.md) |
-| `contributing` | CONTRIBUTING | present (present in community profile) | **absent** (files.contributing is null) |
-| `code-of-conduct` | Code of conduct | **absent** (files.code_of_conduct is null) | **absent** (files.code_of_conduct is null) |
+| `private-vuln-reporting` | Private vulnerability reporting | present (enabled: true) | present (enabled: true) |
+| `codeowners` | CODEOWNERS | present (.github/CODEOWNERS) | present (.github/CODEOWNERS) |
+| `security-policy` | Security policy | present (SECURITY.md) | present (SECURITY.md) |
+| `contributing` | CONTRIBUTING | present (present in community profile) | present (present in community profile) |
+| `code-of-conduct` | Code of conduct | present (present in community profile) | present (present in community profile) |
 | `dependency-updates` | Dependency update automation | present (.github/dependabot.yml) | present (renovate.json) |
-| `actions-pinned` | Third-party actions pinned to commit SHAs | present (9 workflow(s), every uses: pinned) | present (3 workflow(s), every uses: pinned) |
+| `actions-pinned` | Third-party actions pinned to commit SHAs | present (12 workflow(s), every uses: pinned) | present (4 workflow(s), every uses: pinned) |
 | `default-token-read-only` | Default workflow token is read-only | UNKNOWN (HTTP 403 (needs admin access)) | UNKNOWN (HTTP 403 (needs admin access)) |
-| `issue-templates` | Issue and pull-request templates | present (bug_report.yml, feature_request.yml; pull-request template: .github/PULL_REQUEST_TEMPLA...) | **absent** (no .github/ISSUE_TEMPLATE directory; no pull-request template) |
+| `issue-templates` | Issue and pull-request templates | present (bug_report.yml, feature_request.yml; pull-request template: .github/PULL_REQUEST_TEMPLATE.md) | present (app_request.yml, bug_report.yml; pull-request template: .github/PULL_REQUEST_TEMPLATE.md) |
 | `org-2fa` | Organization requires two-factor authentication | UNKNOWN (HTTP 403 (needs organization owner access)) | UNKNOWN (HTTP 403 (needs organization owner access)) |
-| `support-policy` | Support statement | **absent** (no SUPPORT.md) | **absent** (no SUPPORT.md) |
+| `support-policy` | Support statement | present (SUPPORT.md) | present (SUPPORT.md) |
 | `hangar-run` | Hangar governance run | UNKNOWN (not performed by this check) | UNKNOWN (not performed by this check) |
 
-### Files added by spec 018 (present once merged)
+### Files added by spec 018
 
-The checker reads each repository's default branch, so these files show as absent until
-their pull requests merge:
+The checker reads each repository's default branch. These files showed as absent in the
+2026-12-15 run because their pull requests had not merged; the 2026-12-24 run reads them as
+present:
 
 - **hola:** `CODE_OF_CONDUCT.md`, `SUPPORT.md`, `CHANGELOG.md`. `SECURITY.md` and
   `.github/ISSUE_TEMPLATE/config.yml` were also corrected, because both pointed at a private
-  reporting form that is disabled.
+  reporting form that was disabled at the time.
 - **apps:** `SECURITY.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md`, a `CONTRIBUTING.md` pointer,
   `.github/CODEOWNERS`, issue templates, `.github/ISSUE_TEMPLATE/config.yml` and
   `.github/PULL_REQUEST_TEMPLATE.md`.
@@ -61,14 +62,15 @@ their pull requests merge:
 
 The same list is posted on [#375](https://github.com/try-hola/hola/issues/375), where the owner tracks settings work.
 
-None of these has been changed. Each one names the exact setting.
+Each one names the exact setting. Rows 1 and 4 read **present** in the 2026-12-24 run; the
+others are unchanged.
 
 | # | Repo | Setting (GitHub UI path) | Current reading | Why it matters |
 |---|---|---|---|---|
-| 1 | hola, apps | Settings → Code security → **Private vulnerability reporting** → Enable | absent on both | SECURITY.md's reporting channel does not work without it |
+| 1 | hola, apps | Settings → Code security → **Private vulnerability reporting** → Enable | **done**: present on both (2026-12-24) | SECURITY.md's reporting channel does not work without it |
 | 2 | apps | Settings → Branches → add a rule for `main`: require a pull request, require status checks, block force pushes and deletions | absent (404) | Nothing stops a direct push to the catalog that every install trusts |
 | 3 | hola, apps | Branch rule for `main` → **Require approvals** (at least 1) | 0 on hola; no rule on apps | With one maintainer this needs a decision: a second reviewer, or recording why not |
-| 4 | apps | Settings → Code security → **Secret scanning** and **Push protection** → Enable | absent on apps | Catalog bundles carry configuration and credentials templates |
+| 4 | apps | Settings → Code security → **Secret scanning** and **Push protection** → Enable | **done**: present on apps (2026-12-24) | Catalog bundles carry configuration and credentials templates |
 | 5 | hola, apps | Settings → Code security → **Dependabot alerts** | UNKNOWN (403) | Verify on |
 | 6 | hola, apps | Settings → Actions → General → **Workflow permissions** = "Read repository contents" | UNKNOWN (403) | Least-privilege `GITHUB_TOKEN` |
 | 7 | org `try-hola` | Organization settings → Authentication security → **Require two-factor authentication** | UNKNOWN (403, needs organization owner). The [#375](https://github.com/try-hola/hola/issues/375) checklist marks it done; that is the owner's own record, and the checker has not confirmed it. | Hangar `two_fa` |
