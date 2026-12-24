@@ -35,6 +35,9 @@
 import { checkPlatformCompat, HOLA_VERSION_PATTERN } from '@hola/shared';
 import type { AppEnvVar } from '@hola/shared';
 import {
+  BACKUP_EXCLUDE_MAX_PATHS,
+  BACKUP_EXCLUDE_PATH_MAX_LENGTH,
+  BACKUP_EXCLUDE_PATH_PATTERN,
   MCP_CONTRACT_REF,
   MCP_ENV_KEY_PATTERN,
   MCP_ID_PATTERN,
@@ -46,6 +49,8 @@ import {
   mcpPathPlaceholders,
 } from '@hola/shared/contracts';
 
+import { coerceManifestAuth } from './manifest-auth';
+import { coerceManifestBackupExclude } from './manifest-backup';
 import { coerceManifestMcp } from './manifest-mcp';
 import { coerceManifestProfiles, ManifestProfilesError, PROFILE_KEY_RE } from './manifest-profiles';
 import { coerceManifestPlatformFields } from './manifest-platform-fields';
@@ -164,7 +169,125 @@ export function buildContract(deps: ContractDeps): FieldContract[] {
     literalTrue('ingress.largeUploads', (m) => m.largeUploads),
     mcpFieldContract(),
     profilesFieldContract(),
+    backupExcludeFieldContract(),
+    roleClaimShapeFieldContract(),
   ];
+}
+
+// --- `backupExclude` (hola#705) -------------------------------------------------------
+
+/**
+ * `backupExclude` (`coerceManifestBackupExclude`): literal data-root-relative paths, each matching
+ * `BACKUP_EXCLUDE_PATH_PATTERN` (carried verbatim by the apps schema at `items`) and at most
+ * `BACKUP_EXCLUDE_PATH_MAX_LENGTH` characters. An empty list excludes nothing, which is the absent reading.
+ *
+ * Not probed, because the server reads entry by entry where the schema judges the whole list: a
+ * duplicate entry, a 33rd entry, and a list mixing valid and invalid entries. The schema rejects such a
+ * list (`uniqueItems`, `maxItems`, `items`), so apps never publishes one; the server keeps the valid,
+ * first-seen, first 32 entries and drops the rest with a warning. Both directions fail safe: a dropped
+ * entry is captured as if it were never listed. See docs/MANIFEST_AGREEMENT.md.
+ */
+function backupExcludeFieldContract(): FieldContract {
+  const longest = `${'a'.repeat(127)}/${'b'.repeat(BACKUP_EXCLUDE_PATH_MAX_LENGTH - 128)}`;
+  const invalid: unknown[] = [
+    '',
+    '/abs',
+    '/',
+    '.',
+    '..',
+    './x',
+    '../x',
+    'a/.',
+    'a/..',
+    'a/../b',
+    'a//b',
+    'a/',
+    '.hola',
+    '.hola/x',
+    '.HOLA',
+    '.Hola/markers',
+    'cache/*',
+    'cache/?',
+    '[ab]',
+    'a b',
+    'a\tb',
+    'a\nb',
+    'a\\b',
+    'a:b',
+    '~/x',
+    'é',
+    `${longest}c`,
+    5,
+    null,
+    true,
+    [],
+    {},
+  ];
+  const probes: unknown[] = [
+    ['cache'],
+    ['cache/thumbs', 'models'],
+    ['.cache', 'a.b/c_d@e+f-g'],
+    ['.holax', 'x/.hola'],
+    ['...', 'a/...'],
+    [longest],
+    Array.from({ length: BACKUP_EXCLUDE_MAX_PATHS }, (_, i) => `p${i}`),
+    [],
+    'cache',
+    { path: 'cache' },
+    ...invalid.map((entry) => [entry]),
+  ];
+  return {
+    path: 'backupExclude',
+    type: 'array',
+    probes,
+    effective: (v) => coerceManifestBackupExclude(v) ?? null,
+    canonical: (v) => (Array.isArray(v) && v.length === 0 ? null : v),
+    patterns: [{ at: 'items', pattern: BACKUP_EXCLUDE_PATH_PATTERN }],
+  };
+}
+
+// --- `auth.oidc.roleClaim.shape` (hola#704) ---------------------------------------------
+
+/** What the server keeps when an unknown `shape` drops the whole `roleClaim`: no admin mapping at all. */
+type DroppedRoleClaim = { refused: 'roleClaim dropped' };
+const isDroppedRoleClaim = (v: unknown): v is DroppedRoleClaim => typeof v === 'object' && v !== null && 'refused' in v;
+
+/**
+ * `auth.oidc.roleClaim.shape` (`coerceManifestAuth`): `"string"` or `"array"`; absent means `"string"`.
+ * Any other value drops the whole `roleClaim`, so no mapping is created: that is a refusal, never an
+ * honoured reading. Probed inside a fixed native-oidc block so only `shape` varies.
+ *
+ * Not probed: the apps validator's floor for `"array"` (a `minHolaVersion` at or above the first Hola
+ * release that honours it). It needs `minHolaVersion`, a manifest-level rule like the `mcp` block's
+ * `requires-accepts-and-floor`.
+ */
+function roleClaimShapeFieldContract(): FieldContract {
+  const read = (shape: unknown): unknown => {
+    const roleClaim: Record<string, unknown> = { claim: 'groups' };
+    if (shape !== undefined) roleClaim.shape = shape;
+    const auth = coerceManifestAuth({
+      mode: 'native-oidc',
+      oidc: {
+        redirectPath: '/oauth/callback',
+        scopes: ['openid'],
+        env: { issuer: 'OIDC_ISSUER', clientId: 'OIDC_CLIENT_ID', clientSecret: 'OIDC_CLIENT_SECRET' },
+        roleClaim,
+      },
+    });
+    // The fixed block must coerce, or every probe would read as dropped for the wrong reason.
+    if (!auth?.oidc) throw new Error('the roleClaim probe block no longer coerces as native-oidc');
+    const kept = auth.oidc.roleClaim;
+    if (!kept) return { refused: 'roleClaim dropped' } satisfies DroppedRoleClaim;
+    return kept.shape ?? null;
+  };
+  return {
+    path: 'auth.oidc.roleClaim.shape',
+    type: 'string',
+    probes: ['string', 'array', 'String', 'ARRAY', 'list', 'strings', ' array', '', ['string'], ['array']],
+    effective: read,
+    canonical: (v) => v,
+    refused: isDroppedRoleClaim,
+  };
 }
 
 // --- the `profiles` block (hola#162; agreement hola#703) ------------------------------
@@ -517,6 +640,7 @@ const ASSERTIONS = new Set([
   'items',
   'minItems',
   'maxItems',
+  'uniqueItems',
   'properties',
   'required',
   'additionalProperties',
@@ -630,6 +754,8 @@ export function schemaAccepts(node: Node, value: unknown, root?: Node): boolean 
   if (Array.isArray(value)) {
     if (typeof node.minItems === 'number' && value.length < node.minItems) return false;
     if (typeof node.maxItems === 'number' && value.length > node.maxItems) return false;
+    // Structural equality by serialization: enough for the scalar items the contract's fields carry.
+    if (node.uniqueItems === true && new Set(value.map((el) => JSON.stringify(el))).size !== value.length) return false;
     if (isNode(node.items) && !value.every((el) => schemaAccepts(node.items as Node, el, root))) return false;
   }
   if (isNode(value)) {
