@@ -9,6 +9,7 @@
 
 import { describe, test, expect } from 'bun:test';
 import { coerceManifestAuth } from '../../services/core/manifest-auth';
+import type { LogContext, Logger } from '../../lib/logger';
 
 describe('coerceManifestAuth', () => {
   test('returns undefined for missing/non-object input', () => {
@@ -83,7 +84,11 @@ describe('coerceManifestAuth', () => {
       oidc: {
         redirectPath: '/openid/callback',
         scopes: ['openid', 'email', 'profile'],
-        env: { issuer: 'ACTUAL_OPENID_DISCOVERY_URL', clientId: 'ACTUAL_OPENID_CLIENT_ID', clientSecret: 'ACTUAL_OPENID_CLIENT_SECRET' },
+        env: {
+          issuer: 'ACTUAL_OPENID_DISCOVERY_URL',
+          clientId: 'ACTUAL_OPENID_CLIENT_ID',
+          clientSecret: 'ACTUAL_OPENID_CLIENT_SECRET',
+        },
       },
     });
     expect(result).toEqual({
@@ -91,7 +96,11 @@ describe('coerceManifestAuth', () => {
       oidc: {
         redirectPath: '/openid/callback',
         scopes: ['openid', 'email', 'profile'],
-        env: { issuer: 'ACTUAL_OPENID_DISCOVERY_URL', clientId: 'ACTUAL_OPENID_CLIENT_ID', clientSecret: 'ACTUAL_OPENID_CLIENT_SECRET' },
+        env: {
+          issuer: 'ACTUAL_OPENID_DISCOVERY_URL',
+          clientId: 'ACTUAL_OPENID_CLIENT_ID',
+          clientSecret: 'ACTUAL_OPENID_CLIENT_SECRET',
+        },
       },
     });
   });
@@ -101,7 +110,7 @@ describe('coerceManifestAuth', () => {
       coerceManifestAuth({
         mode: 'native-oidc',
         oidc: { redirectPath: '/cb', scopes: ['openid'], env: { issuer: 'ISS', clientId: 'CID' } },
-      })
+      }),
     ).toBeUndefined();
   });
 
@@ -115,7 +124,12 @@ describe('coerceManifestAuth', () => {
       oidc: {
         redirectPath: '/cb',
         scopes: ['openid'],
-        setup: { user: 'git', check: ['gitea', 'admin', 'auth', 'list'], checkMatch: 'authentik', command: ['gitea', 'admin', 'auth', 'add-oauth', '--key', '{{clientId}}'] },
+        setup: {
+          user: 'git',
+          check: ['gitea', 'admin', 'auth', 'list'],
+          checkMatch: 'authentik',
+          command: ['gitea', 'admin', 'auth', 'add-oauth', '--key', '{{clientId}}'],
+        },
       },
     });
     expect(result).toEqual({
@@ -123,14 +137,22 @@ describe('coerceManifestAuth', () => {
       oidc: {
         redirectPath: '/cb',
         scopes: ['openid'],
-        setup: { user: 'git', check: ['gitea', 'admin', 'auth', 'list'], checkMatch: 'authentik', command: ['gitea', 'admin', 'auth', 'add-oauth', '--key', '{{clientId}}'] },
+        setup: {
+          user: 'git',
+          check: ['gitea', 'admin', 'auth', 'list'],
+          checkMatch: 'authentik',
+          command: ['gitea', 'admin', 'auth', 'add-oauth', '--key', '{{clientId}}'],
+        },
       },
     });
   });
 
   test('native-oidc setup without a command argv degrades to undefined', () => {
     expect(
-      coerceManifestAuth({ mode: 'native-oidc', oidc: { redirectPath: '/cb', scopes: ['openid'], setup: { check: ['x'] } } })
+      coerceManifestAuth({
+        mode: 'native-oidc',
+        oidc: { redirectPath: '/cb', scopes: ['openid'], setup: { check: ['x'] } },
+      }),
     ).toBeUndefined();
   });
 
@@ -173,7 +195,7 @@ describe('coerceManifestAuth', () => {
 
   test('native-oidc with neither env, setup, nor credentialsFile degrades to undefined', () => {
     expect(
-      coerceManifestAuth({ mode: 'native-oidc', oidc: { redirectPath: '/cb', scopes: ['openid'] } })
+      coerceManifestAuth({ mode: 'native-oidc', oidc: { redirectPath: '/cb', scopes: ['openid'] } }),
     ).toBeUndefined();
   });
 
@@ -209,12 +231,76 @@ describe('coerceManifestAuth', () => {
     expect(result?.oidc?.env).toBeDefined();
   });
 
+  test('native-oidc roleClaim carries shape "array" and "string" (#704)', () => {
+    const base = {
+      redirectPath: '/auth/openid/callback',
+      scopes: ['openid', 'profile'],
+      env: { issuer: 'ISS', clientId: 'CID', clientSecret: 'SEC' },
+    };
+    for (const shape of ['array', 'string'] as const) {
+      const result = coerceManifestAuth({
+        mode: 'native-oidc',
+        oidc: { ...base, roleClaim: { claim: 'abs_groups', shape } },
+      });
+      expect(result?.oidc?.roleClaim).toEqual({ claim: 'abs_groups', shape });
+    }
+    // Absent shape stays absent (the provisioner defaults it to a string).
+    const plain = coerceManifestAuth({ mode: 'native-oidc', oidc: { ...base, roleClaim: { claim: 'abs_groups' } } });
+    expect(plain?.oidc?.roleClaim).toEqual({ claim: 'abs_groups' });
+  });
+
+  test('native-oidc roleClaim with an unknown shape is dropped whole (the rest still coerces) (#704)', () => {
+    for (const shape of ['list', 'Array', '', 1, true, null, ['array']]) {
+      const result = coerceManifestAuth({
+        mode: 'native-oidc',
+        oidc: {
+          redirectPath: '/cb',
+          scopes: ['openid'],
+          env: { issuer: 'ISS', clientId: 'CID', clientSecret: 'SEC' },
+          roleClaim: { claim: 'abs_groups', shape },
+        },
+      });
+      expect(result?.oidc?.roleClaim).toBeUndefined();
+      expect(result?.oidc?.env).toBeDefined();
+    }
+  });
+
+  test('a dropped roleClaim shape is logged with the app and the bad value (#704)', () => {
+    const warnings: Array<{ message: string; context?: LogContext }> = [];
+    const logger: Logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (message, context) => warnings.push({ message, context }),
+      error: () => {},
+      child: () => logger,
+    };
+    const oidc = {
+      redirectPath: '/cb',
+      scopes: ['openid'],
+      env: { issuer: 'ISS', clientId: 'CID', clientSecret: 'SEC' },
+    };
+    const result = coerceManifestAuth(
+      { mode: 'native-oidc', oidc: { ...oidc, roleClaim: { claim: 'abs_groups', shape: 'list' } } },
+      logger,
+      { appId: 'audiobookshelf', version: '2.17.0' },
+    );
+    expect(result?.oidc?.roleClaim).toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toMatch(/roleClaim/);
+    expect(warnings[0]?.context).toMatchObject({ appId: 'audiobookshelf', version: '2.17.0', shape: 'list' });
+
+    // A valid shape, or none, warns about nothing.
+    coerceManifestAuth({ mode: 'native-oidc', oidc: { ...oidc, roleClaim: { claim: 'g', shape: 'array' } } }, logger);
+    coerceManifestAuth({ mode: 'native-oidc', oidc: { ...oidc, roleClaim: { claim: 'g' } } }, logger);
+    expect(warnings).toHaveLength(1);
+  });
+
   test('native-oidc credentialsFile missing its path degrades to undefined', () => {
     expect(
       coerceManifestAuth({
         mode: 'native-oidc',
         oidc: { redirectPath: '/cb', scopes: ['openid'], credentialsFile: {} },
-      })
+      }),
     ).toBeUndefined();
   });
 
@@ -223,7 +309,7 @@ describe('coerceManifestAuth', () => {
       coerceManifestAuth({
         mode: 'native-ldap',
         ldap: { env: { host: 'H', port: 'P', bindDn: 'B', bindPassword: 'PW', baseDn: 'BD' } },
-      })
+      }),
     ).toEqual({
       mode: 'native-ldap',
       ldap: { env: { host: 'H', port: 'P', bindDn: 'B', bindPassword: 'PW', baseDn: 'BD' } },
@@ -242,7 +328,7 @@ describe('coerceManifestAuth', () => {
       coerceManifestAuth({
         mode: 'forward-auth',
         forwardAuth: { allowedGroups: ['admins'], bypassPaths: ['/api/v1/setup/'] },
-      })
+      }),
     ).toEqual({
       mode: 'forward-auth',
       forwardAuth: { allowedGroups: ['admins'], bypassPaths: ['/api/v1/setup/'] },
@@ -250,14 +336,16 @@ describe('coerceManifestAuth', () => {
 
     // Entries not starting with `/`, the whole-app `/`, and non-strings are dropped;
     // when nothing valid survives, `bypassPaths` is omitted entirely.
-    expect(
-      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { bypassPaths: ['no-slash', '/', 123] } })
-    ).toEqual({ mode: 'forward-auth', forwardAuth: {} });
+    expect(coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { bypassPaths: ['no-slash', '/', 123] } })).toEqual({
+      mode: 'forward-auth',
+      forwardAuth: {},
+    });
 
     // A mix keeps only the valid entries.
-    expect(
-      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { bypassPaths: ['/', '/hooks/', 'x'] } })
-    ).toEqual({ mode: 'forward-auth', forwardAuth: { bypassPaths: ['/hooks/'] } });
+    expect(coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { bypassPaths: ['/', '/hooks/', 'x'] } })).toEqual({
+      mode: 'forward-auth',
+      forwardAuth: { bypassPaths: ['/hooks/'] },
+    });
   });
 
   test('coerces forward-auth protectedBypassPaths alongside plain bypassPaths, same validation', () => {
@@ -267,27 +355,28 @@ describe('coerceManifestAuth', () => {
       coerceManifestAuth({
         mode: 'forward-auth',
         forwardAuth: { bypassPaths: ['/api/v1/setup/'], protectedBypassPaths: ['/opds', '/kobo/'] },
-      })
+      }),
     ).toEqual({
       mode: 'forward-auth',
       forwardAuth: { bypassPaths: ['/api/v1/setup/'], protectedBypassPaths: ['/opds', '/kobo/'] },
     });
 
     // protectedBypassPaths alone (no plain bypassPaths) is valid.
-    expect(
-      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/opds'] } })
-    ).toEqual({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/opds'] } });
+    expect(coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/opds'] } })).toEqual({
+      mode: 'forward-auth',
+      forwardAuth: { protectedBypassPaths: ['/opds'] },
+    });
 
     // Same validation as bypassPaths: entries not starting with `/`, the
     // whole-app `/`, and non-strings are dropped; nothing valid surviving omits
     // the field entirely.
     expect(
-      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['no-slash', '/', 123] } })
+      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['no-slash', '/', 123] } }),
     ).toEqual({ mode: 'forward-auth', forwardAuth: {} });
 
     // A mix keeps only the valid entries.
     expect(
-      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/', '/opds', 'x'] } })
+      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/', '/opds', 'x'] } }),
     ).toEqual({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/opds'] } });
   });
 
@@ -297,7 +386,7 @@ describe('coerceManifestAuth', () => {
       coerceManifestAuth({
         mode: 'forward-auth',
         forwardAuth: { protectedBypassPaths: ['/opds'], bypassAuthPasswordEnv: 'OPDS_BYPASS_PASSWORD' },
-      })
+      }),
     ).toEqual({
       mode: 'forward-auth',
       forwardAuth: { protectedBypassPaths: ['/opds'], bypassAuthPasswordEnv: 'OPDS_BYPASS_PASSWORD' },
@@ -305,20 +394,30 @@ describe('coerceManifestAuth', () => {
 
     // Not a plain non-empty string (missing, empty, or wrong type) → omitted entirely.
     expect(
-      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/opds'], bypassAuthPasswordEnv: '' } })
+      coerceManifestAuth({
+        mode: 'forward-auth',
+        forwardAuth: { protectedBypassPaths: ['/opds'], bypassAuthPasswordEnv: '' },
+      }),
     ).toEqual({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/opds'] } });
     expect(
-      coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/opds'], bypassAuthPasswordEnv: 123 } })
+      coerceManifestAuth({
+        mode: 'forward-auth',
+        forwardAuth: { protectedBypassPaths: ['/opds'], bypassAuthPasswordEnv: 123 },
+      }),
     ).toEqual({ mode: 'forward-auth', forwardAuth: { protectedBypassPaths: ['/opds'] } });
   });
 
   test('coerces forward-auth identitySecretEnv as a plain key name', () => {
-    expect(coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { identitySecretEnv: 'IDENTITY_SECRET' } }))
-      .toEqual({ mode: 'forward-auth', forwardAuth: { identitySecretEnv: 'IDENTITY_SECRET' } });
-    expect(coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { identitySecretEnv: '' } }))
-      .toEqual({ mode: 'forward-auth', forwardAuth: {} });
+    expect(coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { identitySecretEnv: 'IDENTITY_SECRET' } })).toEqual(
+      { mode: 'forward-auth', forwardAuth: { identitySecretEnv: 'IDENTITY_SECRET' } },
+    );
+    expect(coerceManifestAuth({ mode: 'forward-auth', forwardAuth: { identitySecretEnv: '' } })).toEqual({
+      mode: 'forward-auth',
+      forwardAuth: {},
+    });
     // Only forward-auth mode parses forwardAuth at all.
-    expect(coerceManifestAuth({ mode: 'native-oidc', forwardAuth: { identitySecretEnv: 'IDENTITY_SECRET' } })?.forwardAuth)
-      .toBeUndefined();
+    expect(
+      coerceManifestAuth({ mode: 'native-oidc', forwardAuth: { identitySecretEnv: 'IDENTITY_SECRET' } })?.forwardAuth,
+    ).toBeUndefined();
   });
 });

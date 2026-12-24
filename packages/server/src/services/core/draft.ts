@@ -151,6 +151,9 @@ export interface FinalizedManifest {
   // Per-app pre/post-backup hooks (#121) carried from the bundle manifest so the
   // snapshot path can run them around the file capture.
   backup?: AppBackupDeclaration;
+  // Data-root-relative paths `backup@1` leaves out (#705), carried so the broker
+  // reads them without re-reading the bundle.
+  backupExclude?: string[];
   // Per-backup-participation restore declarations (spec 007) carried from the
   // bundle manifest so the restore sequence can apply discards/hooks without
   // re-reading the bundle.
@@ -923,6 +926,7 @@ export class RealDraftService implements DraftService {
         ingressService: defaults.ingressService,
         upgrade: defaults.upgrade,
         backup: defaults.backup,
+        backupExclude: defaults.backupExclude,
         restore: defaults.restore,
         push: defaults.push,
         mcp: defaults.mcp,
@@ -1074,6 +1078,7 @@ export class RealDraftService implements DraftService {
         ingressService: detail.ingressService,
         upgrade: detail.upgrade,
         backup: detail.backup,
+        backupExclude: detail.backupExclude,
         restore: detail.restore,
         push: detail.push,
         mcp: detail.mcp,
@@ -1477,6 +1482,7 @@ export class RealDraftService implements DraftService {
         ingressService: draft.ingressService,
         upgrade: draft.upgrade,
         backup: draft.backup,
+        backupExclude: draft.backupExclude,
         restore: draft.restore,
         push: draft.push,
         mcp: mcpDeclared.length ? mcpDeclared : undefined,
@@ -1606,6 +1612,7 @@ export class RealDraftService implements DraftService {
     ingressService?: string;
     upgrade?: AppUpgradeMeta;
     backup?: AppBackupDeclaration;
+    backupExclude?: string[];
     restore?: AppRestoreDeclaration[];
     push?: AppPushTarget[];
     mcp?: AppMcpEndpoint[];
@@ -1633,6 +1640,7 @@ export class RealDraftService implements DraftService {
         ingressService: versionDetail.ingressService,
         upgrade: versionDetail.upgrade,
         backup: versionDetail.backup,
+        backupExclude: versionDetail.backupExclude,
         restore: versionDetail.restore,
         push: versionDetail.push,
         mcp: versionDetail.mcp,
@@ -1865,6 +1873,7 @@ export class MockDraftService implements DraftService {
       ingressService: draft.ingressService,
       upgrade: draft.upgrade,
       backup: draft.backup,
+      backupExclude: draft.backupExclude,
       push: draft.push,
       mcp: draft.mcp,
       files: [],

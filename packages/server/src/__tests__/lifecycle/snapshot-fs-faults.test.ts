@@ -40,7 +40,8 @@ function faultyOps(opts: {
     rename: async (from, to) => {
       opts.calls?.push(`rename ${from} -> ${to}`);
       // `crossFsRoot` is its own filesystem: a rename across its boundary, either way, is EXDEV.
-      if (opts.crossFsRoot && from.startsWith(opts.crossFsRoot) !== to.startsWith(opts.crossFsRoot)) throw errno('EXDEV');
+      if (opts.crossFsRoot && from.startsWith(opts.crossFsRoot) !== to.startsWith(opts.crossFsRoot))
+        throw errno('EXDEV');
       if (opts.failRenameTo?.(to)) throw errno('EIO');
       return realFsOps.rename(from, to);
     },
@@ -100,11 +101,19 @@ describe('US3: durable, non-destructive landing', () => {
     await mkdir(join(dest, 'db'), { recursive: true });
     await writeFile(join(dest, 'db', 'data'), 'ORIGINAL');
   });
-  afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
 
   it('a failing rename into place leaves the original destination intact and the source present', async () => {
     let failed = false; // one-shot: only the landing rename fails, not the put-back
-    const ops = faultyOps({ failRenameTo: (to) => { if (to !== dest || failed) return false; failed = true; return true; } });
+    const ops = faultyOps({
+      failRenameTo: (to) => {
+        if (to !== dest || failed) return false;
+        failed = true;
+        return true;
+      },
+    });
     await expect(landDirInto(src, dest, staging, ops)).rejects.toThrow('EIO');
     expect(await tree(dest)).toEqual({ 'db/data': 'ORIGINAL' });
     expect(await tree(src)).toEqual({ 'a.txt': 'NEW-A', 'b.txt': 'NEW-B', 'sub/c.txt': 'NEW-C' });
@@ -142,7 +151,9 @@ describe('US3: durable, non-destructive landing', () => {
     const rmSrc = calls.indexOf(`rm ${src}`);
     expect(rmSrc).toBeGreaterThan(idx('verify'));
     expect(rmSrc).toBeGreaterThan(idx('flush'));
-    expect(rmSrc).toBeGreaterThan(calls.findIndex((c) => c.startsWith('rename') && c.endsWith(`-> ${dest}`) && c.includes('partial')));
+    expect(rmSrc).toBeGreaterThan(
+      calls.findIndex((c) => c.startsWith('rename') && c.endsWith(`-> ${dest}`) && c.includes('partial')),
+    );
     await expect(stat(src)).rejects.toThrow();
     // The superseded original was discarded only after landing.
     expect(await readdir(staging)).toEqual([]);
@@ -187,7 +198,9 @@ describe('US3: restoreTarGzInto faults and snapshot permissions', () => {
     archive = join(root, 'data.tar.gz');
     await tarGzipDir(content, archive);
   });
-  afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
 
   it('a corrupt archive leaves the destination untouched', async () => {
     const bad = join(root, 'bad.tar.gz');
@@ -212,7 +225,9 @@ describe('US3: restoreTarGzInto faults and snapshot permissions', () => {
     // Both renames onto `dest` fail: the landing, then the put-back.
     const ops = faultyOps({ failRenameTo: (to) => to === dest });
     const err = await restoreTarGzInto(archive, dest, staging, ops).then(
-      () => { throw new Error('expected the restore to fail'); },
+      () => {
+        throw new Error('expected the restore to fail');
+      },
       (e: unknown) => e as Error,
     );
     expect(err.message).toMatch(/could not be moved back and is preserved at /);

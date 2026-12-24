@@ -13,7 +13,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtemp, rm } from 'fs/promises';
+import { mkdir, mkdtemp, rm, symlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -111,7 +111,12 @@ class ExecSpy extends MockDockerService {
  */
 const BROKER_PROVIDER_APP = 'broker-provider';
 
-function makeCatalog(opts: { accepts?: string[]; provides?: string[]; backup?: AppBackupDeclaration }): CatalogArg {
+function makeCatalog(opts: {
+  accepts?: string[];
+  provides?: string[];
+  backup?: AppBackupDeclaration;
+  backupExclude?: string[];
+}): CatalogArg {
   return {
     getApp: async (appId: string) => ({ id: appId, name: appId, icon: '📦' }),
     getVersionDetail: async (appId: string) =>
@@ -123,6 +128,7 @@ function makeCatalog(opts: { accepts?: string[]; provides?: string[]; backup?: A
             accepts: opts.accepts,
             provides: opts.provides,
             backup: opts.backup,
+            backupExclude: opts.backupExclude,
           },
   } as unknown as CatalogArg;
 }
@@ -179,7 +185,12 @@ describe('capability contract broker: backup@1', () => {
   });
 
   /** A system whose catalog stub gives every app the same accepts/backup shape. */
-  function makeSystem(opts: { accepts?: string[]; provides?: string[]; backup?: AppBackupDeclaration }) {
+  function makeSystem(opts: {
+    accepts?: string[];
+    provides?: string[];
+    backup?: AppBackupDeclaration;
+    backupExclude?: string[];
+  }) {
     const storage = new RealStorageService({ holaDir: dataRoot });
     const database = new RealDatabaseService(storage);
     const logging = new RealLoggingService(storage);
@@ -221,6 +232,7 @@ describe('capability contract broker: backup@1', () => {
 
     return {
       storage,
+      logging,
       jobs,
       drafts,
       deployments,
@@ -239,6 +251,63 @@ describe('capability contract broker: backup@1', () => {
     expect((await waitForJob(sys.jobs, created.jobId!)).status).toBe('completed');
     return created.deploymentId;
   }
+
+  describe('backupExclude (#705)', () => {
+    let prevAppsRoot: string | undefined;
+    let appsRoot: string;
+    beforeEach(async () => {
+      prevAppsRoot = process.env.HOLA_APPS_BIND_ROOT;
+      appsRoot = join(dataRoot, 'apps');
+      await mkdir(appsRoot, { recursive: true });
+      process.env.HOLA_APPS_BIND_ROOT = appsRoot;
+    });
+    afterEach(() => {
+      if (prevAppsRoot === undefined) delete process.env.HOLA_APPS_BIND_ROOT;
+      else process.env.HOLA_APPS_BIND_ROOT = prevAppsRoot;
+    });
+
+    test('prepare hands the provider each accepting app’s exclusions as absolute paths inside its data root', async () => {
+      const sys = makeSystem({ accepts: ['backup@1'], backupExclude: ['cache', 'config/transcodes'] });
+      const jellyfin = await install(sys, 'jellyfin');
+
+      // No preHook anywhere: no job, but the exclusions still travel.
+      const prepared = await sys.prepare();
+      expect(prepared.jobId).toBeUndefined();
+      expect(prepared.exclude).toEqual([
+        join(appsRoot, jellyfin, 'cache'),
+        join(appsRoot, jellyfin, 'config/transcodes'),
+      ]);
+    });
+
+    test('exclusions ride alongside a hook-running prepare', async () => {
+      const sys = makeSystem({ accepts: ['backup@1'], backup: PG_BACKUP, backupExclude: ['models'] });
+      const webui = await install(sys, 'open-webui');
+
+      const prepared = await sys.prepare();
+      expect(prepared.apps).toEqual([webui]);
+      expect(prepared.exclude).toEqual([join(appsRoot, webui, 'models')]);
+      expect((await waitForJob(sys.jobs, prepared.jobId!)).status).toBe('completed');
+      await sys.finalize();
+    });
+
+    test('an app that does not accept backup@1 contributes nothing, and no exclusions means no field', async () => {
+      const notAccepting = makeSystem({ backupExclude: ['cache'] });
+      await install(notAccepting, 'jellyfin');
+      expect(await notAccepting.prepare()).toEqual({ apps: [], participations: [] });
+    });
+
+    test('a path a symlink carries out of the data root is dropped, not handed to the provider', async () => {
+      const sys = makeSystem({ accepts: ['backup@1'], backupExclude: ['escape', 'cache'] });
+      const app = await install(sys, 'jellyfin');
+      const outside = join(dataRoot, 'outside');
+      await mkdir(outside, { recursive: true });
+      await mkdir(join(appsRoot, app), { recursive: true });
+      await symlink(outside, join(appsRoot, app, 'escape'));
+
+      const prepared = await sys.prepare();
+      expect(prepared.exclude).toEqual([join(appsRoot, app, 'cache')]);
+    });
+  });
 
   test("runs every accepting app's preHook before the provider captures, and postHook after", async () => {
     const sys = makeSystem({ accepts: ['backup@1'], backup: PG_BACKUP });
@@ -404,6 +473,46 @@ describe('capability contract broker: backup@1', () => {
       expect(preExecs).toEqual(['postiz-postgres']);
       const cleaned = docker.execs.filter((e) => e.command.includes('rm')).map((e) => e.service);
       expect(cleaned).toEqual(['postiz-postgres']);
+    });
+
+    test('prepare reports progress after each participation and logs each outcome in the backup vocabulary (#521)', async () => {
+      // The prepare job runs the shared fail-closed runner and layers progress
+      // reporting on it; the progress steps and log lines are the ones the
+      // job's own loop produced before #521.
+      const sys = makeSystem({ accepts: ['backup@1'], backup: TRIPLE_BACKUP });
+      const postiz = await install(sys, 'postiz');
+
+      const prepared = await sys.prepare();
+      const progressBeforeEachDump: Array<number | undefined> = [];
+      docker.onExec = async (e) => {
+        if (e.command.join(' ').includes('pg_dump')) {
+          progressBeforeEachDump.push((await sys.jobs.getJob(prepared.jobId!))?.progress);
+        }
+      };
+      expect((await waitForJob(sys.jobs, prepared.jobId!)).status).toBe('completed');
+
+      // One step per participation: 1/3 → 33, 2/3 → 67 (the third lands at 100).
+      expect(progressBeforeEachDump.slice(1)).toEqual([33, 67]);
+      const logs = JSON.stringify(sys.logging.recentLogs({ kind: 'job', id: prepared.jobId! }));
+      for (const id of ['app-db', 'temporal-db', 'third-db']) {
+        expect(logs).toContain(`backup preHook ok: ${postiz}/${id}`);
+      }
+      expect(logs).toContain('All 3 preHook(s) completed; safe to capture');
+    });
+
+    test('a failing pre-hook logs its output and leaves progress at the step it failed on (#521)', async () => {
+      const sys = makeSystem({ accepts: ['backup@1'], backup: TRIPLE_BACKUP });
+      const postiz = await install(sys, 'postiz');
+      docker.failForServices = ['temporal-postgres'];
+
+      const prepared = await sys.prepare();
+      const job = await waitForJob(sys.jobs, prepared.jobId!);
+      expect(job.status).toBe('failed');
+      expect(job.progress).toBe(67);
+      const logs = JSON.stringify(sys.logging.recentLogs({ kind: 'job', id: prepared.jobId! }));
+      expect(logs).toContain(`backup preHook ok: ${postiz}/app-db`);
+      expect(logs).toContain(`backup preHook failed: ${postiz}/temporal-db: FATAL: could not connect to server`);
+      expect(logs).not.toContain(`${postiz}/third-db`);
     });
 
     test('prepare response lists participations in execution order, distinct from apps', async () => {

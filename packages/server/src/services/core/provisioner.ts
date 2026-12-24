@@ -20,7 +20,7 @@ import { getLogger } from '../../lib/logger';
 import { ProvisioningError } from '../../middleware/error-mapping';
 import { DEFAULT_AUTHENTIK_READY_TIMEOUT_MS, type AuthConfig } from '../../config/auth';
 import { DEFAULT_ADMIN_GROUP } from '../../config/oidc';
-import type { AuthMode, ProvisionedAuthRef, ForwardAuthMiddleware } from '@hola/shared';
+import type { AuthMode, ProvisionedAuthRef, ForwardAuthMiddleware, OidcRoleClaimShape } from '@hola/shared';
 import { APP_HOST_TOKEN } from '@hola/shared/compose-validate';
 import type { ServiceHealth, HealthCheckable } from './types';
 import type { NamedAdminIdentity } from '../auth/installer-identity';
@@ -59,7 +59,14 @@ export interface ProvisionInput {
     /** Admin-by-group via a scalar role claim (e.g. Immich's `immich_role`). The
      *  provisioner emits `claim`=`adminValue` for `adminGroup` members else
      *  `memberValue`, riding on `scope` (default `profile`). */
-    roleClaim?: { claim: string; adminGroup?: string; adminValue?: string; memberValue?: string; scope?: string };
+    roleClaim?: {
+      claim: string;
+      adminGroup?: string;
+      adminValue?: string;
+      memberValue?: string;
+      scope?: string;
+      shape?: OidcRoleClaimShape;
+    };
   };
   ldap?: {
     env: { host: string; port: string; bindDn: string; bindPassword: string; baseDn: string };
@@ -2230,11 +2237,15 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     const memberValue = roleClaim.memberValue ?? 'user';
     const scopeName = roleClaim.scope ?? this.defaultRoleClaimScope(requestedScopes);
     const managed = `goauthentik.io/hola/${slug}-roleclaim`;
-    // JSON.stringify yields double-quoted literals that are also valid Python strings.
+    // `array` (#704) wraps each value in a one-element list for apps that read
+    // roles from a groups-style list claim. JSON.stringify yields double-quoted
+    // literals (and, for an array of strings, a list literal) that are also
+    // valid Python.
+    const literal = (value: string): string => JSON.stringify(roleClaim.shape === 'array' ? [value] : value);
     const expression =
-      `return {${JSON.stringify(claim)}: ${JSON.stringify(adminValue)} ` +
+      `return {${JSON.stringify(claim)}: ${literal(adminValue)} ` +
       `if ak_is_group_member(request.user, name=${JSON.stringify(adminGroup)}) ` +
-      `else ${JSON.stringify(memberValue)}}`;
+      `else ${literal(memberValue)}}`;
     const body = {
       name: `hola ${claim} (${slug})`,
       scope_name: scopeName,

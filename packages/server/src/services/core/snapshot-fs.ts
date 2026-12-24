@@ -48,7 +48,9 @@ function run(cmd: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
-    child.stderr?.on('data', (d) => { stderr += String(d); });
+    child.stderr?.on('data', (d) => {
+      stderr += String(d);
+    });
     child.on('error', reject);
     child.on('close', (code) =>
       code === 0 ? resolve() : reject(new Error(`${cmd} exited ${code}: ${stderr.trim()}`)),
@@ -104,9 +106,7 @@ function run(cmd: string, args: string[]): Promise<void> {
  * image) is GNU either way.
  */
 export async function tarGzipDir(srcDir: string, destFile: string, ops: ArchiveModeOps = { chmod }): Promise<void> {
-  const tolerance = (await tarIsGnu())
-    ? ['--warning=no-file-changed', '--ignore-failed-read']
-    : [];
+  const tolerance = (await tarIsGnu()) ? ['--warning=no-file-changed', '--ignore-failed-read'] : [];
   // The archive holds the app's whole data root — database files, `.env`-style
   // secrets — so tar creates it under umask 077, i.e. 0600 from its first byte
   // (spec 014 FR-022). At the process umask (0644) every snapshot was
@@ -138,7 +138,9 @@ function runTar(args: string[], opts?: { privateUmask?: boolean }): Promise<TarR
       ? spawn('sh', ['-c', 'umask 077 && exec tar "$@"', 'tar', ...args], { stdio: ['ignore', 'ignore', 'pipe'] })
       : spawn('tar', args, { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
-    child.stderr?.on('data', (d) => { stderr += String(d); });
+    child.stderr?.on('data', (d) => {
+      stderr += String(d);
+    });
     child.on('error', reject);
     child.on('close', (code) =>
       code === 0 || code === 1
@@ -160,7 +162,9 @@ async function tarIsGnu(): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn('tar', ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
     let stdout = '';
-    child.stdout?.on('data', (d) => { stdout += String(d); });
+    child.stdout?.on('data', (d) => {
+      stdout += String(d);
+    });
     child.on('error', () => resolve(false));
     child.on('close', (code) => resolve(code === 0 && /GNU tar/i.test(stdout)));
   });
@@ -186,10 +190,7 @@ async function assertArchiveUsable(destFile: string, created: TarRun): Promise<v
     size = (await stat(destFile)).size;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    throw new Error(
-      `tar reported no fatal error but wrote no archive at ${destFile} (${context})`,
-      { cause: err },
-    );
+    throw new Error(`tar reported no fatal error but wrote no archive at ${destFile} (${context})`, { cause: err });
   }
   if (size === 0) {
     throw new Error(`tar wrote an empty archive at ${destFile} (${context})`);
@@ -199,7 +200,7 @@ async function assertArchiveUsable(destFile: string, created: TarRun): Promise<v
   if (listing.code !== 0) {
     throw new Error(
       `the archive at ${destFile} is not readable (tar -t exited ${listing.code}` +
-      `${listing.stderr ? `: ${listing.stderr}` : ''}; ${context})`,
+        `${listing.stderr ? `: ${listing.stderr}` : ''}; ${context})`,
     );
   }
   if (!listing.hasMember) {
@@ -231,7 +232,9 @@ function listArchive(destFile: string): Promise<{ code: number; stderr: string; 
       carry = lines.pop() ?? '';
       for (const line of lines) scan(line);
     });
-    child.stderr?.on('data', (d) => { stderr += String(d); });
+    child.stderr?.on('data', (d) => {
+      stderr += String(d);
+    });
     child.on('error', reject);
     child.on('close', (code) => {
       scan(carry);
@@ -275,7 +278,12 @@ function listArchive(destFile: string): Promise<{ code: number; stderr: string; 
  * Callers MUST still stop the app's containers first: this proves the archive,
  * not that nothing is writing to the directory.
  */
-export async function restoreTarGzInto(srcFile: string, destDir: string, stagingParent: string, ops: FsOps = realFsOps): Promise<void> {
+export async function restoreTarGzInto(
+  srcFile: string,
+  destDir: string,
+  stagingParent: string,
+  ops: FsOps = realFsOps,
+): Promise<void> {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const staged = join(stagingParent, `${basename(destDir)}.incoming-${stamp}`);
   const superseded = join(stagingParent, `${basename(destDir)}.superseded-${stamp}`);
@@ -484,8 +492,7 @@ export async function moveDirDurable(from: string, to: string, ops: FsOps = real
  * install-identity marker, or the capture's own recorded location.
  */
 export type LocateAppRootResult =
-  | { ok: true; path: string; via: 'marker' | 'location' }
-  | { ok: false; matchCount: number };
+  { ok: true; path: string; via: 'marker' | 'location' } | { ok: false; matchCount: number };
 
 /**
  * Locate the one directory inside `destination` that is the delivered app
@@ -608,7 +615,10 @@ async function resolveLocationHints(
   locationHint: string | undefined,
   markerDir: string,
 ): Promise<string[]> {
-  const relative = locationHint?.trim().replace(/^[/\\]+/, '').replace(/[/\\]+$/, '');
+  const relative = locationHint
+    ?.trim()
+    .replace(/^[/\\]+/, '')
+    .replace(/[/\\]+$/, '');
   if (!relative) return [];
 
   const last = basename(relative);

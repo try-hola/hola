@@ -15,7 +15,7 @@
  *    this harness. Covers the scenarios marked "U-fs".
  */
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtemp, rm, mkdir, writeFile, readFile } from 'fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, readFile, readlink, symlink } from 'fs/promises';
 import { existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -529,6 +529,7 @@ let defaultEnv: AppEnvVar[];
 let acceptsConfig: string[] | undefined;
 let backupConfig: AppBackupDeclaration | undefined;
 let restoreConfig: AppRestoreDeclaration[] | undefined;
+let backupExcludeConfig: string[] | undefined;
 let authConfig: AppAuthConfig | undefined;
 // Present-but-empty by default (`{}`, not `undefined`): every install in this
 // suite requests the SAME version as the source it restores from, so with
@@ -550,6 +551,7 @@ function makeCatalog(): CatalogArg {
       defaults: { ports: [], volumes: [] },
       accepts: acceptsConfig,
       backup: backupConfig,
+      backupExclude: backupExcludeConfig,
       restore: restoreConfig,
       auth: authConfig,
       upgrade: upgradeConfig,
@@ -592,6 +594,7 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     acceptsConfig = ['restore@1'];
     backupConfig = undefined;
     restoreConfig = undefined;
+    backupExcludeConfig = undefined;
     authConfig = undefined;
     upgradeConfig = {};
     multiInstanceConfig = true;
@@ -1141,6 +1144,38 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
       restoreFrom: { candidateId: source2.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
     });
     expect(escaping.job?.status).toBe('failed');
+  });
+
+  test('#705: a restore leaves backupExclude paths exactly as the capture holds them', async () => {
+    // Exclusions only shrink NEW captures. A capture that holds an excluded
+    // path (an older provider, a capture taken before the manifest listed it)
+    // restores it unchanged; an author who needs deletion uses `restore[].discard`.
+    const system = makeSystem();
+    const source = await install(system, { name: 'source' });
+    const src = join(appsRoot, source.deploymentId);
+    await writeExtraData(source.deploymentId, 'note.txt', 'hello');
+    await mkdir(join(src, 'cache', 'transcodes'), { recursive: true });
+    await writeFile(join(src, 'cache', 'transcodes', 'seg-1.ts'), 'video');
+    await writeFile(join(src, 'models.bin'), 'weights');
+    await mkdir(join(src, 'keep'), { recursive: true });
+    await writeFile(join(src, 'keep', 'data.txt'), 'kept');
+    await symlink('keep', join(src, 'link'));
+
+    acceptsConfig = ['restore@1', 'backup@1'];
+    backupExcludeConfig = ['cache', 'models.bin', 'link', 'not-there'];
+
+    const restored = await install(system, {
+      name: 'restored',
+      restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
+    });
+    expect(restored.job?.status).toBe('completed');
+    const dst = join(appsRoot, restored.deploymentId);
+    expect(await readFile(join(dst, 'cache', 'transcodes', 'seg-1.ts'), 'utf8')).toBe('video');
+    expect(await readFile(join(dst, 'models.bin'), 'utf8')).toBe('weights');
+    expect(await readlink(join(dst, 'link'))).toBe('keep');
+    expect(await readFile(join(dst, 'keep', 'data.txt'), 'utf8')).toBe('kept');
+    expect(await readExtraData(restored.deploymentId, 'note.txt')).toBe('hello');
+    expect(existsSync(join(dst, 'not-there'))).toBe(false);
   });
 
   test("scenario 21: after a restore, .hola/instance.json describes the NEW install while lineageId is the source's", async () => {

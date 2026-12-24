@@ -32,9 +32,10 @@ import { coerceManifestProfiles } from './manifest-profiles';
 import { coerceConsumes } from './app-registry';
 import { coerceProvides, coerceAccepts, findUndeclaredAcceptorBlocks } from './contracts';
 import { coerceManifestUpgrade } from './manifest-upgrade';
-import { coerceManifestBackup } from './manifest-backup';
+import { coerceManifestBackup, coerceManifestBackupExclude } from './manifest-backup';
 import { coerceManifestRestore } from './manifest-restore';
 import { coerceManifestPush } from './manifest-push';
+import { BACKUP_CONTRACT_REF } from '@hola/shared/contracts';
 import { coerceManifestMcp } from './manifest-mcp';
 import { coerceManifestPlatformFields } from './manifest-platform-fields';
 import { validateParamSpec, validateParamValue, PARAM_TYPES, GENERATE_KINDS } from '@hola/shared/param-validate';
@@ -886,6 +887,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         security?: unknown;
         upgrade?: unknown;
         backup?: unknown;
+        backupExclude?: unknown;
         restore?: unknown;
         push?: unknown;
         mcp?: unknown;
@@ -952,7 +954,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       // Coerce the optional auth block (drives SSO provisioning at deploy time).
       // Unknown manifest fields are dropped here unless explicitly carried — so
       // the auth block must be coerced or it silently vanishes downstream.
-      const auth = coerceManifestAuth(manifest.auth);
+      const auth = coerceManifestAuth(manifest.auth, this.logger, { appId, version });
 
       // Cross-app capabilities the app consumes (e.g. `app-registry`); generic,
       // so new capability names need no server change (ADR 0002).
@@ -1004,6 +1006,15 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
       // the only reader downstream).
       const backup = coerceManifestBackup(manifest.backup, this.logger, { appId, version });
 
+      // Re-creatable paths `backup@1` leaves out (#705). Each entry is a literal
+      // data-root-relative path; malformed ones are dropped with a warning (a
+      // dropped entry is simply captured). Meaningless without accepting the
+      // contract, so that is reported like an undeclared acceptor block.
+      const backupExclude = coerceManifestBackupExclude(manifest.backupExclude, this.logger, { appId, version });
+      if (backupExclude && !accepts?.includes(BACKUP_CONTRACT_REF)) {
+        this.logger.warn('Manifest declares backupExclude without accepting backup@1', { appId, version });
+      }
+
       // Per-backup-participation restore declarations (spec 007). Coerced
       // narrowly like `backup`; unlike `backup` there is no legacy singular
       // form to accept — this field is new with this feature.
@@ -1034,6 +1045,7 @@ export class RealCatalogService implements CatalogService, HealthCheckable {
         security,
         upgrade,
         backup,
+        backupExclude,
         restore,
         push,
         mcp,

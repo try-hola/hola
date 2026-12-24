@@ -1,4 +1,5 @@
 import type { AppBackupHook, AppBackupParticipation } from '@hola/shared';
+import { BACKUP_EXCLUDE_MAX_PATHS, isBackupExcludePath } from '@hola/shared/contracts';
 import type { Logger } from '../../lib/logger';
 
 /**
@@ -113,4 +114,48 @@ export function coerceManifestBackup(
   if (!rec) return undefined;
 
   return coerceSingular(rec);
+}
+
+/**
+ * Coercion for the manifest's optional top-level `backupExclude` list (#705):
+ * data-root-relative paths `backup@1` should not capture. Each entry must match
+ * `BACKUP_EXCLUDE_PATH_PATTERN` exactly (no trimming, no normalising): a path
+ * that is absolute, climbs with `..`, names the data root (`.`), carries a glob
+ * or whitespace, or reaches into `.hola` is dropped with a warning, as is a
+ * duplicate and anything past `BACKUP_EXCLUDE_MAX_PATHS`.
+ *
+ * Dropping fails safe: a dropped entry is simply captured, as it was before the
+ * field existed. A non-array value is dropped whole. Returns `undefined` when
+ * nothing survives, so a manifest without the field is unchanged downstream.
+ */
+export function coerceManifestBackupExclude(
+  value: unknown,
+  logger?: Logger,
+  ctx: CoerceCtx = {},
+): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    logger?.warn('Dropping backupExclude: not an array', { ...ctx });
+    return undefined;
+  }
+  const out: string[] = [];
+  for (const entry of value) {
+    if (!isBackupExcludePath(entry)) {
+      logger?.warn('Dropping backupExclude entry: not a literal data-root-relative path', {
+        ...ctx,
+        entry: typeof entry === 'string' ? entry.slice(0, 64) : typeof entry,
+      });
+      continue;
+    }
+    if (out.includes(entry)) {
+      logger?.warn('Dropping backupExclude entry: duplicate', { ...ctx, entry });
+      continue;
+    }
+    if (out.length >= BACKUP_EXCLUDE_MAX_PATHS) {
+      logger?.warn('Dropping backupExclude entry: too many entries', { ...ctx, entry, max: BACKUP_EXCLUDE_MAX_PATHS });
+      continue;
+    }
+    out.push(entry);
+  }
+  return out.length > 0 ? out : undefined;
 }

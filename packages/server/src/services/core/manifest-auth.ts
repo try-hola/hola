@@ -3,7 +3,12 @@
 // catalog.ts: anything malformed degrades to `undefined` (treated as no-auth)
 // rather than throwing, so a sloppy manifest never breaks catalog browsing.
 
-import type { AppAuthConfig, AuthMode, OidcSetupCommand } from '@hola/shared';
+import { OIDC_ROLE_CLAIM_SHAPES } from '@hola/shared';
+import type { AppAuthConfig, AuthMode, OidcRoleClaimShape, OidcSetupCommand } from '@hola/shared';
+
+import type { Logger } from '../../lib/logger';
+
+type CoerceCtx = { appId?: string; version?: string };
 
 const AUTH_MODES: readonly AuthMode[] = ['none', 'native-oidc', 'native-ldap', 'forward-auth'];
 
@@ -48,9 +53,7 @@ function coerceEnvMap<K extends string>(v: unknown, keys: readonly K[]): Record<
  * dropping them silently left such apps with a half-wired OIDC env (issuer +
  * client creds but no endpoints), so their login-link endpoint 500'd.
  */
-function coerceOidcEnv(
-  v: unknown
-):
+function coerceOidcEnv(v: unknown):
   | {
       issuer: string;
       clientId: string;
@@ -95,14 +98,19 @@ function coerceOidcCredentialsFile(v: unknown): { path: string } | undefined {
 }
 
 /** Coerce an admin-by-group role-claim directive. `claim` is required; the rest
- *  (admin group, claim values, the scope it rides on) have provisioner defaults. */
-function coerceOidcRoleClaim(
-  v: unknown
-): { claim: string; adminGroup?: string; adminValue?: string; memberValue?: string; scope?: string } | undefined {
+ *  (admin group, claim values, the scope it rides on, the claim's shape) have
+ *  provisioner defaults. A `shape` that is present but not one of
+ *  {@link OIDC_ROLE_CLAIM_SHAPES} drops the whole directive (#704): emitting a
+ *  string where the app expects a list (or the reverse) would leave admins
+ *  unpromoted at best and misread at worst, so no mapping is the safer reading.
+ *  The drop is logged as a warning naming the app and the bad value. */
+type CoercedRoleClaim = NonNullable<NonNullable<AppAuthConfig['oidc']>['roleClaim']>;
+
+function coerceOidcRoleClaim(v: unknown, logger?: Logger, ctx: CoerceCtx = {}): CoercedRoleClaim | undefined {
   const rec = asRecord(v);
   const claim = asString(rec?.claim);
   if (!claim) return undefined;
-  const out: { claim: string; adminGroup?: string; adminValue?: string; memberValue?: string; scope?: string } = { claim };
+  const out: CoercedRoleClaim = { claim };
   const adminGroup = asString(rec?.adminGroup);
   if (adminGroup) out.adminGroup = adminGroup;
   const adminValue = asString(rec?.adminValue);
@@ -111,6 +119,17 @@ function coerceOidcRoleClaim(
   if (memberValue) out.memberValue = memberValue;
   const scope = asString(rec?.scope);
   if (scope) out.scope = scope;
+  if (rec && Object.hasOwn(rec, 'shape')) {
+    if (!OIDC_ROLE_CLAIM_SHAPES.includes(rec.shape as OidcRoleClaimShape)) {
+      logger?.warn('Dropping auth.oidc.roleClaim: unknown shape', {
+        ...ctx,
+        shape: typeof rec.shape === 'string' ? rec.shape.slice(0, 64) : JSON.stringify(rec.shape)?.slice(0, 64),
+        allowed: [...OIDC_ROLE_CLAIM_SHAPES],
+      });
+      return undefined;
+    }
+    out.shape = rec.shape as OidcRoleClaimShape;
+  }
   return out;
 }
 
@@ -137,8 +156,10 @@ function coerceOidcSetup(value: unknown): OidcSetupCommand | undefined {
  * Returns undefined when absent or unusable (caller treats as `none`).
  * For a mode that requires sub-config (oidc/ldap), a missing/invalid sub-block
  * yields undefined so we never half-provision against a bad manifest.
+ * `logger` (optional) reports drops that would otherwise be silent, such as a
+ * roleClaim with an unknown `shape`; `ctx` names the app in those warnings.
  */
-export function coerceManifestAuth(value: unknown): AppAuthConfig | undefined {
+export function coerceManifestAuth(value: unknown, logger?: Logger, ctx: CoerceCtx = {}): AppAuthConfig | undefined {
   const rec = asRecord(value);
   if (!rec) return undefined;
 
@@ -159,7 +180,7 @@ export function coerceManifestAuth(value: unknown): AppAuthConfig | undefined {
     const staticEnv = coerceStringRecord(oidc?.staticEnv);
     const extraRedirectUris = asStringArray(oidc?.extraRedirectUris);
     const credentialsFile = coerceOidcCredentialsFile(oidc?.credentialsFile);
-    const roleClaim = coerceOidcRoleClaim(oidc?.roleClaim);
+    const roleClaim = coerceOidcRoleClaim(oidc?.roleClaim, logger, ctx);
     // Require redirectPath + scopes, and at least one wiring mechanism (env, setup,
     // or a creds file a bundle sidecar renders). Unknown manifest fields are dropped
     // downstream (see catalog.ts), so every carried field must be coerced explicitly.

@@ -9,6 +9,22 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Added
 
+- **Backup exclusions for re-creatable paths** (#705): an app that accepts `backup@1` can
+  list `backupExclude`, literal paths relative to its data root (a cache, downloadable
+  models). The backup broker's prepare answer gives the provider the resolved absolute
+  paths in a new optional `exclude` field. Exclusions only shrink new captures: a restore
+  restores whatever the capture holds, so an older capture that includes an excluded path
+  restores it (declare `restore[].discard` to delete a path on restore). Entries that are
+  absolute, contain `..`, name the data root or `.hola` (in any letter case), contain glob characters or whitespace, or resolve outside the data root through
+  a symlink are dropped. Manifests without the field behave as before. See
+  [docs/OPERATIONS.md](docs/OPERATIONS.md#app-backups-and-coverage).
+
+- **Array-valued admin role claims** (#704): `auth.oidc.roleClaim` accepts an optional
+  `shape`. `"array"` emits the admin or member value as a one-element list, for apps that
+  read roles from a groups-style list claim; `"string"` (the default, and what a manifest
+  without `shape` gets) is unchanged. A `roleClaim` with any other `shape` is ignored, so no
+  mapping is created. See [docs/extending.md](docs/extending.md#apps-are-oci-bundles-described-by-a-manifest).
+
 - **SBOM and vulnerability scan evidence for catalog apps** (spec 023): the server verifies
   the SBOM and scan attestations of a catalog bundle with the same trust root and policy as
   its signature. Under `required` (the default for the official catalog), a bundle published
@@ -47,6 +63,9 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Changed
 
+- The `backup@1` prepare job now runs the server's single fail-closed pre-hook runner instead of
+  its own copy of the loop (#521). Cancellation, progress and per-app locking are options of
+  that runner; declaration order, stop-at-first-failure and started-only cleanup are unchanged.
 - The API documentation tooling in `@hola/shared` (OpenAPI, Swagger and ReDoc generators,
   examples, type browser, changelog) moved to the `@hola/shared/docs` subpath and is no longer
   re-exported from the package root, which the dashboard imports (#535). The dashboard's build
