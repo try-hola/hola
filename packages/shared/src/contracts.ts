@@ -472,6 +472,60 @@ export function backupParticipations(value: unknown): AppBackupParticipation[] {
 }
 
 // ---------------------------------------------------------------------------
+// Backup exclusions: the `backupExclude` list (#705)
+// ---------------------------------------------------------------------------
+
+/**
+ * One entry of a manifest's `backupExclude` list: a literal path RELATIVE to the
+ * app's data root (`${HOLA_APP_DATA}`), naming a re-creatable tree (a transcode
+ * cache, downloadable models) that `backup@1` should not capture.
+ *
+ * Canonical by construction, because the provider hands these to its capture
+ * tool and restore empties them:
+ * - segments of `[A-Za-z0-9._@+-]` separated by single `/` — no leading or
+ *   trailing `/` (so never absolute), no empty segment, and no `.` or `..`
+ *   segment (so never the data root itself and never a climb out of it);
+ * - no glob or escape characters (`*`, `?`, `[`, `\`) and no whitespace: an
+ *   entry is a path, never a pattern, so a capture tool that reads exclusions as
+ *   patterns cannot be made to match more than the named path;
+ * - never `.hola` or anything under it: that directory holds the install
+ *   markers restore relies on.
+ *
+ * The containment proof against the real filesystem (symlinks) is the server's,
+ * at the point a path is used; this pattern is the syntactic half.
+ */
+export const BACKUP_EXCLUDE_PATH_PATTERN =
+  /^(?!\.hola(?:\/|$))(?!\.{1,2}(?:\/|$))[A-Za-z0-9._@+-]+(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._@+-]+)*$/;
+export const BACKUP_EXCLUDE_PATH_MAX_LENGTH = 256;
+export const BACKUP_EXCLUDE_MAX_PATHS = 32;
+
+/** Whether `value` is a well-formed `backupExclude` entry (see {@link BACKUP_EXCLUDE_PATH_PATTERN}). */
+export function isBackupExcludePath(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= BACKUP_EXCLUDE_PATH_MAX_LENGTH &&
+    BACKUP_EXCLUDE_PATH_PATTERN.test(value)
+  );
+}
+
+/**
+ * The one reader of a stored `backupExclude` list: well-formed entries in
+ * declaration order, duplicates dropped, at most {@link BACKUP_EXCLUDE_MAX_PATHS}
+ * kept. Anything but an array reads as no exclusions. Pure and warning-less like
+ * `backupParticipations`; `coerceManifestBackupExclude` (server) is where an
+ * author gets one warning per drop.
+ */
+export function backupExcludePaths(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (out.length >= BACKUP_EXCLUDE_MAX_PATHS) break;
+    if (isBackupExcludePath(entry) && !out.includes(entry)) out.push(entry);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // MCP aggregation: the plural `mcp` block (spec 002, slice 02; D02-1, D02-6)
 // ---------------------------------------------------------------------------
 
