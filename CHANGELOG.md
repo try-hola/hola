@@ -9,6 +9,12 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Added
 
+- **Array-valued admin role claims** (#704): `auth.oidc.roleClaim` accepts an optional
+  `shape`. `"array"` emits the admin or member value as a one-element list, for apps that
+  read roles from a groups-style list claim; `"string"` (the default, and what a manifest
+  without `shape` gets) is unchanged. A `roleClaim` with any other `shape` is ignored, so no
+  mapping is created. See [docs/extending.md](docs/extending.md#apps-are-oci-bundles-described-by-a-manifest).
+
 - **SBOM and vulnerability scan evidence for catalog apps** (spec 023): the server verifies
   the SBOM and scan attestations of a catalog bundle with the same trust root and policy as
   its signature. Under `required` (the default for the official catalog), a bundle published

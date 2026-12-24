@@ -34,6 +34,15 @@ accepts, any elevated grants it needs, and the oldest Hola version it runs on
   gets `HOLA_PROFILE_<KEY>=true|false` for each declared profile, so an always-on service can
   read `${HOLA_PROFILE_OLLAMA:-false}`
   ([ARCHITECTURE.md → Optional Compose profiles](ARCHITECTURE.md#optional-compose-profiles)).
+- **Admin role claim.** A `native-oidc` app can declare `auth.oidc.roleClaim`
+  (`claim`, plus optional `adminGroup`, `adminValue`, `memberValue`, `scope` and `shape`).
+  Hola then adds an Authentik scope mapping that emits `claim` as `adminValue` (default
+  `admin`) for members of `adminGroup` (default the platform admin group) and `memberValue`
+  (default `user`) for everyone else. `shape` is `string` (the default) or `array`; `array`
+  emits a one-element list (`["admin"]` or `["user"]`) for an app that reads roles from a
+  groups-style list claim. Any other `shape` value drops the whole `roleClaim`, so no
+  mapping is created. Pick a claim name that no other scope mapping emits (for example, not
+  `groups`, which Authentik's `profile` mapping already sets).
 
 ## Install from your own catalog, or by reference
 

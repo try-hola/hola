@@ -252,6 +252,57 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     expect(pbody.property_mappings).toEqual(['scope-openid', 'scope-profile', 'scope-email', 'roleclaim-pk']);
   });
 
+  test('native-oidc role claim with shape "array" emits a one-element list (#704)', async () => {
+    installFetch();
+    const svc = new RealAuthentikProvisionerService(CONFIG);
+
+    await svc.provision({
+      deploymentId: 'dep-abs00000123456789',
+      appName: 'audiobookshelf',
+      mode: 'native-oidc' as const,
+      host: 'audiobookshelf.example.com',
+      oidc: {
+        redirectPath: '/auth/openid/callback',
+        scopes: ['openid', 'profile', 'email'],
+        roleClaim: { claim: 'abs_groups', adminGroup: 'hola-admins', shape: 'array' },
+      },
+    });
+
+    const mapCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/propertymappings/provider/scope/')!;
+    expect(mapCall).toBeDefined();
+    // Defaults still apply (admin/user); each is wrapped in a list literal, which is valid Python.
+    expect((mapCall.body as Record<string, string>).expression).toBe(
+      'return {"abs_groups": ["admin"] if ak_is_group_member(request.user, name="hola-admins") else ["user"]}',
+    );
+    const pbody = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!.body as Record<
+      string,
+      unknown
+    >;
+    expect(pbody.property_mappings).toEqual(['scope-openid', 'scope-profile', 'scope-email', 'roleclaim-pk']);
+  });
+
+  test('native-oidc role claim with shape "string" emits the same expression as no shape (#704)', async () => {
+    installFetch();
+    const svc = new RealAuthentikProvisionerService(CONFIG);
+
+    await svc.provision({
+      deploymentId: 'dep-immich0123456789',
+      appName: 'immich',
+      mode: 'native-oidc' as const,
+      host: 'immich.example.com',
+      oidc: {
+        redirectPath: '/auth/login',
+        scopes: ['openid', 'profile', 'email'],
+        roleClaim: { claim: 'immich_role', adminGroup: 'hola-admins', shape: 'string' },
+      },
+    });
+
+    const mapCall = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/propertymappings/provider/scope/')!;
+    expect((mapCall.body as Record<string, string>).expression).toBe(
+      'return {"immich_role": "admin" if ak_is_group_member(request.user, name="hola-admins") else "user"}',
+    );
+  });
+
   test('native-oidc role claim rides on a scope the client actually requests (not a hardcoded profile)', async () => {
     installFetch();
     const svc = new RealAuthentikProvisionerService(CONFIG);

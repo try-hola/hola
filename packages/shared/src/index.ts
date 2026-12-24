@@ -2199,6 +2199,11 @@ export type OidcSetupCommand = {
   command: string[];
 };
 
+/** The JSON type an OIDC `roleClaim` is emitted as (#704). */
+export type OidcRoleClaimShape = 'string' | 'array';
+
+export const OIDC_ROLE_CLAIM_SHAPES: readonly OidcRoleClaimShape[] = ['string', 'array'];
+
 export type AppAuthConfig = {
   mode: AuthMode;
   // For `native-oidc`: how Hola wires the provisioned OIDC client into the app.
@@ -2256,12 +2261,19 @@ export type AppAuthConfig = {
     // platform admin group), else `memberValue`, and rides it on the `scope` the
     // client already requests (default `profile`). Lets the first SSO login land a
     // member of the admin group as an app admin with no manual promotion.
+    //
+    // `shape` (#704) picks the claim's JSON type: `string` (the default) emits the
+    // value itself, `array` emits a one-element list (`["admin"]` / `["user"]`) for
+    // apps that read roles from a groups-style list claim (e.g. Audiobookshelf).
+    // Any other `shape` drops the whole directive, so no user is promoted on a
+    // value the app would misread.
     roleClaim?: {
       claim: string;
       adminGroup?: string;
       adminValue?: string;
       memberValue?: string;
       scope?: string;
+      shape?: OidcRoleClaimShape;
     };
   };
   // For `native-ldap`: the env-var NAMES this app expects its LDAP bind settings in.

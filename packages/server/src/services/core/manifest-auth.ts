@@ -3,7 +3,8 @@
 // catalog.ts: anything malformed degrades to `undefined` (treated as no-auth)
 // rather than throwing, so a sloppy manifest never breaks catalog browsing.
 
-import type { AppAuthConfig, AuthMode, OidcSetupCommand } from '@hola/shared';
+import { OIDC_ROLE_CLAIM_SHAPES } from '@hola/shared';
+import type { AppAuthConfig, AuthMode, OidcRoleClaimShape, OidcSetupCommand } from '@hola/shared';
 
 const AUTH_MODES: readonly AuthMode[] = ['none', 'native-oidc', 'native-ldap', 'forward-auth'];
 
@@ -48,9 +49,7 @@ function coerceEnvMap<K extends string>(v: unknown, keys: readonly K[]): Record<
  * dropping them silently left such apps with a half-wired OIDC env (issuer +
  * client creds but no endpoints), so their login-link endpoint 500'd.
  */
-function coerceOidcEnv(
-  v: unknown
-):
+function coerceOidcEnv(v: unknown):
   | {
       issuer: string;
       clientId: string;
@@ -95,14 +94,18 @@ function coerceOidcCredentialsFile(v: unknown): { path: string } | undefined {
 }
 
 /** Coerce an admin-by-group role-claim directive. `claim` is required; the rest
- *  (admin group, claim values, the scope it rides on) have provisioner defaults. */
-function coerceOidcRoleClaim(
-  v: unknown
-): { claim: string; adminGroup?: string; adminValue?: string; memberValue?: string; scope?: string } | undefined {
+ *  (admin group, claim values, the scope it rides on, the claim's shape) have
+ *  provisioner defaults. A `shape` that is present but not one of
+ *  {@link OIDC_ROLE_CLAIM_SHAPES} drops the whole directive (#704): emitting a
+ *  string where the app expects a list (or the reverse) would leave admins
+ *  unpromoted at best and misread at worst, so no mapping is the safer reading. */
+type CoercedRoleClaim = NonNullable<NonNullable<AppAuthConfig['oidc']>['roleClaim']>;
+
+function coerceOidcRoleClaim(v: unknown): CoercedRoleClaim | undefined {
   const rec = asRecord(v);
   const claim = asString(rec?.claim);
   if (!claim) return undefined;
-  const out: { claim: string; adminGroup?: string; adminValue?: string; memberValue?: string; scope?: string } = { claim };
+  const out: CoercedRoleClaim = { claim };
   const adminGroup = asString(rec?.adminGroup);
   if (adminGroup) out.adminGroup = adminGroup;
   const adminValue = asString(rec?.adminValue);
@@ -111,6 +114,10 @@ function coerceOidcRoleClaim(
   if (memberValue) out.memberValue = memberValue;
   const scope = asString(rec?.scope);
   if (scope) out.scope = scope;
+  if (rec && Object.hasOwn(rec, 'shape')) {
+    if (!OIDC_ROLE_CLAIM_SHAPES.includes(rec.shape as OidcRoleClaimShape)) return undefined;
+    out.shape = rec.shape as OidcRoleClaimShape;
+  }
   return out;
 }
 
