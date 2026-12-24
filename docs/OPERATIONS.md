@@ -964,6 +964,17 @@ installed app:
 Each app's own detail page shows the same judgement under its **Backups** tab,
 naming which database is missing a hook when the state is partial.
 
+**Excluded paths.** An accepting app's manifest can list `backupExclude`:
+paths under its data root that hold only re-creatable content (a transcode cache,
+downloadable models, a metadata cache). Before each capture the broker's prepare
+answer gives the provider these as absolute paths, and a provider that honours
+them leaves them out. **Excluded paths are not restored**: a restore leaves each
+one empty (a directory is kept but emptied, a file is removed), even when the
+capture it restores from still holds them, and the app rebuilds the content
+after it starts. A provider that does not read the list captures everything, as
+before. The pre-upgrade snapshot is not affected and still captures the whole
+data root.
+
 **It is a view, not a control panel.** Hola offers no "take a backup now" and no
 "delete this backup": it brokers captures, it does not perform them, and the
 provider app runs on its own schedule. Both actions previously existed in the API

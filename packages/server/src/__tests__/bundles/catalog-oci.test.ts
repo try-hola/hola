@@ -327,6 +327,27 @@ describe('OCI bundle resolution', () => {
     expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${OCI_REF} -o `)]);
   });
 
+  test('getVersionDetail carries a valid backupExclude list and drops malformed entries (#705)', async () => {
+    const manifest = BUNDLE_MANIFEST as Record<string, unknown>;
+    Object.assign(manifest, { accepts: ['backup@1'], backupExclude: ['cache', '../escape', 'config/transcodes'] });
+    try {
+      const svc = catalogService(await bundleService([]));
+      fixture.respond(jsonResponse(CATALOG_V1));
+      const detail = await svc.getVersionDetail('oci-test', 'latest');
+      expect(detail.backupExclude).toEqual(['cache', 'config/transcodes']);
+    } finally {
+      delete manifest.accepts;
+      delete manifest.backupExclude;
+    }
+  });
+
+  test('getVersionDetail leaves backupExclude absent for a manifest without it (#705)', async () => {
+    const svc = catalogService(await bundleService([]));
+    fixture.respond(jsonResponse(CATALOG_V1));
+    const detail = await svc.getVersionDetail('oci-test', 'latest');
+    expect(detail.backupExclude).toBeUndefined();
+  });
+
   test('getVersionDetail names the app or version the catalog does not have', async () => {
     const log: string[] = [];
     const svc = catalogService(await bundleService(log));

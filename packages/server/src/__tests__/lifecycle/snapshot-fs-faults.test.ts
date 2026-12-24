@@ -7,10 +7,11 @@
  * cross-filesystem case) — so the cases run anywhere, deterministically.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { chmod, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  emptyPath,
   landDirInto,
   moveDirDurable,
   realFsOps,
@@ -40,7 +41,8 @@ function faultyOps(opts: {
     rename: async (from, to) => {
       opts.calls?.push(`rename ${from} -> ${to}`);
       // `crossFsRoot` is its own filesystem: a rename across its boundary, either way, is EXDEV.
-      if (opts.crossFsRoot && from.startsWith(opts.crossFsRoot) !== to.startsWith(opts.crossFsRoot)) throw errno('EXDEV');
+      if (opts.crossFsRoot && from.startsWith(opts.crossFsRoot) !== to.startsWith(opts.crossFsRoot))
+        throw errno('EXDEV');
       if (opts.failRenameTo?.(to)) throw errno('EIO');
       return realFsOps.rename(from, to);
     },
@@ -100,11 +102,19 @@ describe('US3: durable, non-destructive landing', () => {
     await mkdir(join(dest, 'db'), { recursive: true });
     await writeFile(join(dest, 'db', 'data'), 'ORIGINAL');
   });
-  afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
 
   it('a failing rename into place leaves the original destination intact and the source present', async () => {
     let failed = false; // one-shot: only the landing rename fails, not the put-back
-    const ops = faultyOps({ failRenameTo: (to) => { if (to !== dest || failed) return false; failed = true; return true; } });
+    const ops = faultyOps({
+      failRenameTo: (to) => {
+        if (to !== dest || failed) return false;
+        failed = true;
+        return true;
+      },
+    });
     await expect(landDirInto(src, dest, staging, ops)).rejects.toThrow('EIO');
     expect(await tree(dest)).toEqual({ 'db/data': 'ORIGINAL' });
     expect(await tree(src)).toEqual({ 'a.txt': 'NEW-A', 'b.txt': 'NEW-B', 'sub/c.txt': 'NEW-C' });
@@ -142,7 +152,9 @@ describe('US3: durable, non-destructive landing', () => {
     const rmSrc = calls.indexOf(`rm ${src}`);
     expect(rmSrc).toBeGreaterThan(idx('verify'));
     expect(rmSrc).toBeGreaterThan(idx('flush'));
-    expect(rmSrc).toBeGreaterThan(calls.findIndex((c) => c.startsWith('rename') && c.endsWith(`-> ${dest}`) && c.includes('partial')));
+    expect(rmSrc).toBeGreaterThan(
+      calls.findIndex((c) => c.startsWith('rename') && c.endsWith(`-> ${dest}`) && c.includes('partial')),
+    );
     await expect(stat(src)).rejects.toThrow();
     // The superseded original was discarded only after landing.
     expect(await readdir(staging)).toEqual([]);
@@ -187,7 +199,9 @@ describe('US3: restoreTarGzInto faults and snapshot permissions', () => {
     archive = join(root, 'data.tar.gz');
     await tarGzipDir(content, archive);
   });
-  afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
 
   it('a corrupt archive leaves the destination untouched', async () => {
     const bad = join(root, 'bad.tar.gz');
@@ -212,7 +226,9 @@ describe('US3: restoreTarGzInto faults and snapshot permissions', () => {
     // Both renames onto `dest` fail: the landing, then the put-back.
     const ops = faultyOps({ failRenameTo: (to) => to === dest });
     const err = await restoreTarGzInto(archive, dest, staging, ops).then(
-      () => { throw new Error('expected the restore to fail'); },
+      () => {
+        throw new Error('expected the restore to fail');
+      },
       (e: unknown) => e as Error,
     );
     expect(err.message).toMatch(/could not be moved back and is preserved at /);
@@ -246,5 +262,53 @@ describe('US3: restoreTarGzInto faults and snapshot permissions', () => {
     } finally {
       process.umask(previousUmask);
     }
+  });
+});
+
+describe('emptyPath (#705)', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'hola-empty-path-'));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('empties a directory but keeps it, with its mode', async () => {
+    const dir = join(root, 'cache');
+    await mkdir(join(dir, 'deep', 'er'), { recursive: true });
+    await writeFile(join(dir, 'deep', 'er', 'f'), 'x');
+    await writeFile(join(dir, '.hidden'), 'x');
+    await chmod(dir, 0o750);
+    await emptyPath(dir);
+    expect(await readdir(dir)).toEqual([]);
+    expect((await stat(dir)).mode & 0o777).toBe(0o750);
+  });
+
+  it('removes a file, and a symlink without following it', async () => {
+    await writeFile(join(root, 'file'), 'x');
+    await mkdir(join(root, 'target'));
+    await writeFile(join(root, 'target', 'keep'), 'kept');
+    await symlink(join(root, 'target'), join(root, 'link'));
+    await emptyPath(join(root, 'file'));
+    await emptyPath(join(root, 'link'));
+    await expect(lstat(join(root, 'file'))).rejects.toThrow();
+    await expect(lstat(join(root, 'link'))).rejects.toThrow();
+    expect(await readFile(join(root, 'target', 'keep'), 'utf8')).toBe('kept');
+  });
+
+  it('a symlink inside an emptied directory is removed, its target kept', async () => {
+    await mkdir(join(root, 'cache'));
+    await mkdir(join(root, 'target'));
+    await writeFile(join(root, 'target', 'keep'), 'kept');
+    await symlink(join(root, 'target'), join(root, 'cache', 'link'));
+    await emptyPath(join(root, 'cache'));
+    expect(await readdir(join(root, 'cache'))).toEqual([]);
+    expect(await readFile(join(root, 'target', 'keep'), 'utf8')).toBe('kept');
+  });
+
+  it('a missing path is already empty', async () => {
+    await emptyPath(join(root, 'nope'));
+    expect(await readdir(root)).toEqual([]);
   });
 });

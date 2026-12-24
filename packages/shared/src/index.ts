@@ -2141,6 +2141,12 @@ export type GetCatalogAppVersionDetailResponse = {
   // are fine with crash-consistent file snapshots and omit it. Plural participations
   // (spec 004) are accepted from the manifest and normalised on read.
   backup?: AppBackupDeclaration;
+  // Data-root-relative paths `backup@1` should not capture (#705): re-creatable
+  // trees such as caches or downloadable models. Literal paths only (see
+  // `BACKUP_EXCLUDE_PATH_PATTERN` in `@hola/shared/contracts`); the provider learns
+  // them from the prepare response, and a restore leaves each one empty. Optional:
+  // an app that omits it is captured whole, as before.
+  backupExclude?: string[];
   // Directories the app declares as pushable (#409), each a data-root-relative
   // path `hola app data push` can bulk-load into. Optional: most apps take their
   // data through their own UI and omit it.
@@ -2562,6 +2568,10 @@ export type Draft = {
   // file capture (read-only; not user-editable). Plural participations (spec 004)
   // are accepted and normalised on read.
   backup?: AppBackupDeclaration;
+  // Data-root-relative paths excluded from `backup@1` (#705), seeded from the
+  // bundle manifest and carried through finalize so the broker and the restore
+  // sequence read them without re-reading the bundle (read-only; not user-editable).
+  backupExclude?: string[];
   // Pushable directories seeded from the bundle manifest (#409) and carried
   // through finalize so `push-targets` can resolve them against the deployment's
   // data root (read-only; not user-editable).
@@ -3689,6 +3699,15 @@ export type ContractBackupPrepareResponse = {
    * at the participation grain — an app with two participations appears twice.
    */
   participations: Array<{ deploymentId: string; participationId: string }>;
+  /**
+   * Absolute paths the provider should leave out of this capture (#705): each
+   * accepting app's `backupExclude` entries, resolved against its data root and
+   * proven to stay inside it. The apps root is mounted at the same path in the
+   * provider, so each is usable as-is. These are literal paths, never patterns.
+   * Absent when no accepting app excludes anything (a provider that ignores the
+   * field captures everything, as before).
+   */
+  exclude?: string[];
 };
 
 /**

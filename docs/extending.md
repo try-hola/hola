@@ -43,6 +43,17 @@ accepts, any elevated grants it needs, and the oldest Hola version it runs on
   groups-style list claim. Any other `shape` value drops the whole `roleClaim`, so no
   mapping is created. Pick a claim name that no other scope mapping emits (for example, not
   `groups`, which Authentik's `profile` mapping already sets).
+- **Backup exclusions.** An app that accepts `backup@1` can list `backupExclude`: up to 32
+  paths relative to its data root (`${HOLA_APP_DATA}`) that hold only re-creatable data,
+  such as a cache or downloadable models. Each entry is a literal path, not a pattern:
+  segments of letters, digits and `._@+-` joined by single `/`, never absolute, never `.`
+  or `..`, never inside `.hola` (the install markers), and with no whitespace or glob
+  characters. An entry that breaks a rule is dropped with a warning and captured as usual,
+  and so is one that a symlink resolves outside the data root. The backup provider
+  receives the resolved absolute paths in the broker's prepare answer (`exclude`).
+  **Excluded paths are not restored**: a restore leaves each one empty. Do not exclude
+  anything a restore needs, such as a dump a `preHook` writes or a file a restore `hook`
+  reads ([OPERATIONS.md → App backups and coverage](OPERATIONS.md#app-backups-and-coverage)).
 
 ## Install from your own catalog, or by reference
 

@@ -207,6 +207,7 @@ import {
   restoreTarGzInto,
   locateAppRootInTree,
   landDirInto,
+  emptyPath,
 } from './snapshot-fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { rm, chmod } from 'node:fs/promises';
@@ -302,6 +303,7 @@ import {
   missingGrantConsents,
   providerGrantsFor,
   backupParticipations,
+  backupExcludePaths,
   isDatabaseImage,
   judgeBackupCoverage,
   judgeRestoreCoverage,
@@ -9167,12 +9169,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     // disarms the timer but not the record.
     await this.expireOpenPrepareIfStale('a new prepare arrived');
 
+    // Re-creatable paths every accepting app asks to leave out (#705). Computed
+    // before the early return: a host where no app needs a hook still has caches.
+    const exclude = await this.backupExclusions();
+    const excludeField = exclude.length > 0 ? { exclude } : {};
+
     const participants = (await this.backupParticipants()).filter((p) => p.preHook);
     if (participants.length === 0) {
       // Nothing to quiesce — every installed app is already safe to copy as-is.
       // No job, so the provider proceeds straight to its capture.
       this.logger.info('Backup prepare: no app declares a preHook; nothing to run');
-      return { apps: [], participations: [] };
+      return { apps: [], participations: [], ...excludeField };
     }
 
     const apps = Array.from(new Set(participants.map((p) => p.deploymentId)));
@@ -9185,7 +9192,49 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       payload: { action: CONTRACT_BACKUP_PREPARE_ACTION, apps },
     });
     this.logger.info('Backup prepare enqueued', { jobId: job.id, participations: participants.length });
-    return { jobId: job.id, apps, participations };
+    return { jobId: job.id, apps, participations, ...excludeField };
+  }
+
+  /**
+   * The absolute paths a `backup@1` provider should leave out (#705): every
+   * deployment that accepts the contract — running or stopped, since a stopped
+   * app's files are captured too — contributes its active release's
+   * `backupExclude` entries, each resolved against its own data root.
+   *
+   * An entry is already a literal, `..`-free relative path (the manifest
+   * coercer and `backupExcludePaths` enforce that), so what is left to prove is
+   * the physical half: `resolveContainedDir` follows symlinks, and the result
+   * must be STRICTLY inside the data root — never the root itself. An entry
+   * that fails is dropped and logged, which fails safe: the provider then
+   * captures it. Sorted by deployment id, then declaration order.
+   */
+  private async backupExclusions(): Promise<string[]> {
+    await this.ensureLoaded();
+    const out: string[] = [];
+    const deployments = [...this.deployments.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (const deployment of deployments) {
+      let manifest: FinalizedManifest | undefined;
+      try {
+        manifest = await this.readActiveManifest(deployment);
+      } catch {
+        // backupParticipants() already logs an unreadable manifest for this run.
+        continue;
+      }
+      if (!manifest?.accepts?.includes(BACKUP_CONTRACT_REF)) continue;
+      const appRoot = this.appRootFor(deployment.id);
+      for (const relPath of backupExcludePaths(manifest.backupExclude)) {
+        const resolved = resolveContainedDir(appRoot, relPath);
+        if (!resolved || !isStrictlyInside(appRoot, resolved)) {
+          this.logger.warn('Ignoring a backupExclude path that resolves outside the app data root', {
+            deploymentId: deployment.id,
+            path: relPath,
+          });
+          continue;
+        }
+        out.push(resolved);
+      }
+    }
+    return out;
   }
 
   /**
@@ -11457,6 +11506,29 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         }
         await rm(resolved, { recursive: true, force: true });
       }
+    }
+
+    // Step 6b (#705): leave every `backupExclude` path of the release being
+    // installed EMPTY. A capture taken by a provider that honoured the list
+    // holds nothing there already; one taken by an older provider, or a
+    // local-origin capture, may — and the app re-creates the content anyway.
+    // A directory is emptied but kept (it may be a bind source or carry an
+    // ownership the app relies on); a file or symlink is removed, never
+    // followed. A path that resolves outside the data root (a symlink planted
+    // in the restored payload) refuses the restore, as a discard does.
+    const excludeRelPaths = backupExcludePaths(manifest?.backupExclude);
+    for (const relPath of excludeRelPaths) {
+      const resolved = resolveContainedDir(targetAppRoot, relPath);
+      if (!resolved || !isStrictlyInside(targetAppRoot, resolved)) {
+        throw new ConflictError(`Restore backupExclude path escapes the data root: '${relPath}'.`, {
+          code: 'RESTORE_HOOK_FAILED',
+          deploymentId: deployment.id,
+        });
+      }
+      await emptyPath(resolved);
+    }
+    if (excludeRelPaths.length > 0) {
+      await logBoth('info', `Restore: left ${excludeRelPaths.length} backup-excluded path(s) empty`);
     }
 
     // Step 7 (FR-018, R11): rewrite the instance marker. Two independent
