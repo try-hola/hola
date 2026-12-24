@@ -63,6 +63,11 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Changed
 
+- **Bun 1.4.5** (from 1.3.14): `.bun-version`, `packageManager`, `@types/bun`, CI, and the
+  server, web and dev-overlay `oven/bun` images, now pinned by multi-arch digest (the web build
+  and dev overlay used the floating `oven/bun:1`). 1.4.5 fixes `fs.chown(path, -1, gid)` (1.3.14
+  set the owner to `4294967294`) and `fs.chmod` dropping setuid/setgid/sticky bits, so the MCP
+  file store no longer works around either (#748). Also takes lucide-react 1.93.0.
 - The `backup@1` prepare job now runs the server's single fail-closed pre-hook runner instead of
   its own copy of the loop (#521). Cancellation, progress and per-app locking are options of
   that runner; declaration order, stop-at-first-failure and started-only cleanup are unchanged.

@@ -21,7 +21,7 @@ packages/
 
 ## Setting up
 
-Prerequisites: **Bun** matching `.bun-version` (1.3.14).
+Prerequisites: **Bun** matching `.bun-version` (1.4.5).
 
 ```bash
 git clone https://github.com/try-hola/hola.git

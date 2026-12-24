@@ -80,7 +80,7 @@ if (!dockerOk)
 const RUN = `sj${Date.now().toString(36)}`;
 const GATEWAY_IMAGE = DEFAULT_AGENTGATEWAY_IMAGE;
 const NODE = 'mirror.gcr.io/library/node:22-alpine';
-const BUN_BASE = 'mirror.gcr.io/oven/bun:1.3.14-slim';
+const BUN_BASE = 'mirror.gcr.io/oven/bun:1.4.5-slim';
 const AK_IMAGE = 'ghcr.io/goauthentik/server:2025.10';
 const PG_IMAGE = 'postgres:16-alpine';
 const TRAEFIK_IMAGE = 'traefik:v3.5.6';

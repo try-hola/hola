@@ -142,7 +142,7 @@ Key entry points:
 
 ## Tech Stack
 
-- Runtime/tooling: Bun 1.3.14 (see `.bun-version`)
+- Runtime/tooling: Bun 1.4.5 (see `.bun-version`)
 - Language: TypeScript 6.x
 - Frontend: Vite, React, TailwindCSS, React Router
 - Server: Bun-native HTTP with real-time SSE
@@ -211,7 +211,7 @@ hola --help
 > [Install (production, single host)](#install-production-single-host) above.
 
 Prerequisites
-- Bun installed matching `.bun-version` (1.3.14)
+- Bun installed matching `.bun-version` (1.4.5)
   - Linux/macOS: `curl -fsSL https://bun.sh/install | bash`
   - Windows (PowerShell): `powershell -c "irm bun.com/install.ps1 | iex"`
 

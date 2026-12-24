@@ -17,7 +17,7 @@
     "@hola/sdk": "workspace:*",
     "@hola/shared": "workspace:*",
     "@tanstack/react-query": "^5.108.7",
-    "lucide-react": "^1.91.0",
+    "lucide-react": "^1.93.0",
     "oidc-client-ts": "^3.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
