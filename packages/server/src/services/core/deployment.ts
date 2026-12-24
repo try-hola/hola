@@ -460,6 +460,17 @@ type BackupParticipant = {
  */
 type HookVocabulary = 'backup' | 'restore';
 
+/** A participation the pre-hook runner was told not to run, and why (#521). */
+type SkippedParticipation = BrokerParticipationRef & { reason: 'busy' | 'removed' };
+
+/**
+ * One participant's turn in {@link RealDeploymentService.runPreHooksFailClosed}:
+ * either its preHook ran (and `result` says how it went) or the caller declined
+ * to run it — the app was busy or gone — which skips it without failing the run.
+ */
+type PreHookAttempt =
+  { ran: true; result: { ok: boolean; output?: string } } | { ran: false; reason: SkippedParticipation['reason'] };
+
 // Where a provider reaches the contract channel (`DEFAULT_INTERNAL_API_URL`) is
 // defined beside the gateway attachment that makes it resolve (hola#660).
 
@@ -8980,42 +8991,91 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    *
    * `vocabulary` names the subsystem this run belongs to (#494) — the policy is
    * shared, the noun in the log is not.
+   *
+   * This is the ONLY implementation of that policy (#521): the broker's prepare
+   * job needs cancellation, progress and per-participant locking on top of it,
+   * and gets them through `options` rather than through a second loop. None of
+   * the options changes the policy:
+   * - `isCancelled` is checked before each participant; a cancel stops the run
+   *   exactly where a failure would, and returns `cancelled: true` with the
+   *   same `started` set, so the caller cleans up the same participations.
+   * - `onProgress(done, total)` is called after each hook-bearing participant
+   *   (ran, skipped or failed); `total` counts only participants with a preHook.
+   * - `runHook` replaces the direct hook call, so the caller can wrap it (in a
+   *   lock, say). It may decline to run a participant (`ran: false`): that
+   *   participant is skipped and reported, never counted as started, and does
+   *   not stop the run — only a hook that RAN and failed is fail-closed.
    */
   private async runPreHooksFailClosed(
     parts: BackupParticipant[],
     vocabulary: HookVocabulary,
-    log: (level: 'info' | 'error', message: string) => void | Promise<void>,
+    log: (level: 'info' | 'warn' | 'error', message: string) => void | Promise<void>,
+    options: {
+      isCancelled?: () => boolean;
+      onProgress?: (done: number, total: number) => void | Promise<void>;
+      runHook?: (part: BackupParticipant, preHook: AppBackupHook) => Promise<PreHookAttempt>;
+    } = {},
   ): Promise<{
     ok: boolean;
     started: BackupParticipant[];
+    skipped: SkippedParticipation[];
+    cancelled?: true;
     failed?: { deploymentId: string; participationId: string; output?: string };
   }> {
+    const runHook =
+      options.runHook ??
+      (async (part: BackupParticipant, preHook: AppBackupHook): Promise<PreHookAttempt> => ({
+        ran: true,
+        result: await this.runParticipationHook(
+          part.deploymentId,
+          preHook,
+          'preHook',
+          vocabulary,
+          part.participationId,
+        ),
+      }));
+    const total = parts.filter((p) => p.preHook).length;
     const started: BackupParticipant[] = [];
+    const skipped: SkippedParticipation[] = [];
+    let done = 0;
     for (const part of parts) {
       if (!part.preHook) continue;
-      const res = await this.runParticipationHook(
-        part.deploymentId,
-        part.preHook,
-        'preHook',
-        vocabulary,
-        part.participationId,
-      );
+      if (options.isCancelled?.()) return { ok: false, cancelled: true, started, skipped };
+      const attempt = await runHook(part, part.preHook);
+      done += 1;
+      if (!attempt.ran) {
+        skipped.push({
+          deploymentId: part.deploymentId,
+          participationId: part.participationId,
+          reason: attempt.reason,
+        });
+        await log(
+          'warn',
+          `${vocabulary} preHook skipped: ${part.deploymentId}/${part.participationId}: ${attempt.reason === 'busy' ? 'a lifecycle operation holds this app (it is not dumped mid-change; the backup will report it)' : 'the app was removed'}`,
+        );
+        await options.onProgress?.(done, total);
+        continue;
+      }
+      const res = attempt.result;
       started.push(part);
       if (res.ok) {
         await log('info', `${vocabulary} preHook ok: ${part.deploymentId}/${part.participationId}`);
+        await options.onProgress?.(done, total);
       } else {
         await log(
           'error',
           `${vocabulary} preHook failed: ${part.deploymentId}/${part.participationId}: ${res.output ?? 'no output'}`,
         );
+        await options.onProgress?.(done, total);
         return {
           ok: false,
           started,
+          skipped,
           failed: { deploymentId: part.deploymentId, participationId: part.participationId, output: res.output },
         };
       }
     }
-    return { ok: true, started };
+    return { ok: true, started, skipped };
   }
 
   /**
@@ -9202,60 +9262,46 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   private async runContractBackupPrepare(ctx: JobContext): Promise<void> {
     const participants = (await this.backupParticipants()).filter((p) => p.preHook);
     const total = participants.length;
-    const started: BackupParticipant[] = [];
-    const ran: BrokerParticipationRef[] = [];
-    const skipped: Array<BrokerParticipationRef & { reason: 'busy' | 'removed' }> = [];
-    let failure: { deploymentId: string; participationId: string; output?: string } | undefined;
 
-    for (const [index, part] of participants.entries()) {
-      if (ctx.isCancelled()) {
-        // A cancel leaves the same half-finished dumps a failure does, and the
-        // provider will never call finalize for an aborted prepare — so clean up
-        // the started set before unwinding, exactly as the failure branch does
-        // (FR-007). Otherwise cancelling mid-prepare strands a dump in every app
-        // that already ran.
-        await this.runPostHooksLocked(started, 'backup');
-        throw new JobCancelledError();
-      }
-      const ref = { deploymentId: part.deploymentId, participationId: part.participationId };
-      const attempt = await this.jobService.tryRunExclusive(part.deploymentId, 0, async () => {
-        // Re-checked under the lock: an uninstall that won the lock first is gone now.
-        if (!this.deployments.has(part.deploymentId)) return undefined;
-        return this.runParticipationHook(part.deploymentId, part.preHook!, 'preHook', 'backup', part.participationId);
-      });
-      if (!attempt.ran || attempt.value === undefined) {
-        const reason = attempt.ran ? 'removed' : 'busy';
-        skipped.push({ ...ref, reason });
-        await ctx.log(
-          'warn',
-          `backup preHook skipped: ${part.deploymentId}/${part.participationId}: ${reason === 'busy' ? 'a lifecycle operation holds this app (it is not dumped mid-change; the backup will report it)' : 'the app was removed'}`,
-        );
-        await ctx.setProgress(Math.round(((index + 1) / total) * 100));
-        continue;
-      }
-      const res = attempt.value;
-      started.push(part);
-      if (res.ok) {
-        ran.push(ref);
-        await ctx.log('info', `backup preHook ok: ${part.deploymentId}/${part.participationId}`);
-      } else {
-        failure = { deploymentId: part.deploymentId, participationId: part.participationId, output: res.output };
-        await ctx.log(
-          'error',
-          `backup preHook failed: ${part.deploymentId}/${part.participationId}: ${res.output ?? 'no output'}`,
-        );
-      }
-      await ctx.setProgress(Math.round(((index + 1) / total) * 100));
-      // Fail-closed (FR-006): stop at the first failure. No participation after
-      // this one — in this app or a later one — ever starts.
-      if (failure) break;
+    // The fail-closed policy (FR-006/FR-007) is the shared runner's (#521); this
+    // job only adds cancellation, progress and the per-participant lock.
+    const prepared = await this.runPreHooksFailClosed(
+      participants,
+      'backup',
+      (level, message) => ctx.log(level, message),
+      {
+        isCancelled: () => ctx.isCancelled(),
+        onProgress: (done, of) => ctx.setProgress(Math.round((done / of) * 100)),
+        runHook: async (part, preHook) => {
+          const attempt = await this.jobService.tryRunExclusive(part.deploymentId, 0, async () => {
+            // Re-checked under the lock: an uninstall that won the lock first is gone now.
+            if (!this.deployments.has(part.deploymentId)) return undefined;
+            return this.runParticipationHook(part.deploymentId, preHook, 'preHook', 'backup', part.participationId);
+          });
+          if (!attempt.ran) return { ran: false, reason: 'busy' };
+          if (attempt.value === undefined) return { ran: false, reason: 'removed' };
+          return { ran: true, result: attempt.value };
+        },
+      },
+    );
+
+    if (prepared.cancelled) {
+      // A cancel leaves the same half-finished dumps a failure does, and the
+      // provider will never call finalize for an aborted prepare — so clean up
+      // the started set before unwinding, exactly as the failure branch does
+      // (FR-007). Otherwise cancelling mid-prepare strands a dump in every app
+      // that already ran.
+      await this.runPostHooksLocked(prepared.started, 'backup');
+      throw new JobCancelledError();
     }
 
+    const { skipped } = prepared;
+    const failure = prepared.failed;
     if (failure) {
       // Cleanup runs the postHook of every participation whose preHook was
       // STARTED (succeeded or failed) — never one that never ran (FR-007) —
       // each under its own lock (spec 014 FR-018).
-      const cleanup = await this.runPostHooksLocked(started, 'backup');
+      const cleanup = await this.runPostHooksLocked(prepared.started, 'backup');
       const unclean = cleanup.filter((r) => !r.ok);
       if (unclean.length > 0) {
         await ctx.log(
@@ -9267,6 +9313,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         `backup preHook failed for 1 of ${total} participation(s): ${failure.deploymentId}/${failure.participationId}`,
       );
     }
+
+    // On success every started participation ran ok.
+    const ran: BrokerParticipationRef[] = prepared.started.map((p) => ({
+      deploymentId: p.deploymentId,
+      participationId: p.participationId,
+    }));
 
     if (skipped.length > 0) {
       await ctx.log(

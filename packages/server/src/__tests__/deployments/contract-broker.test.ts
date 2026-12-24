@@ -221,6 +221,7 @@ describe('capability contract broker: backup@1', () => {
 
     return {
       storage,
+      logging,
       jobs,
       drafts,
       deployments,
@@ -404,6 +405,46 @@ describe('capability contract broker: backup@1', () => {
       expect(preExecs).toEqual(['postiz-postgres']);
       const cleaned = docker.execs.filter((e) => e.command.includes('rm')).map((e) => e.service);
       expect(cleaned).toEqual(['postiz-postgres']);
+    });
+
+    test('prepare reports progress after each participation and logs each outcome in the backup vocabulary (#521)', async () => {
+      // The prepare job runs the shared fail-closed runner and layers progress
+      // reporting on it; the progress steps and log lines are the ones the
+      // job's own loop produced before #521.
+      const sys = makeSystem({ accepts: ['backup@1'], backup: TRIPLE_BACKUP });
+      const postiz = await install(sys, 'postiz');
+
+      const prepared = await sys.prepare();
+      const progressBeforeEachDump: Array<number | undefined> = [];
+      docker.onExec = async (e) => {
+        if (e.command.join(' ').includes('pg_dump')) {
+          progressBeforeEachDump.push((await sys.jobs.getJob(prepared.jobId!))?.progress);
+        }
+      };
+      expect((await waitForJob(sys.jobs, prepared.jobId!)).status).toBe('completed');
+
+      // One step per participation: 1/3 → 33, 2/3 → 67 (the third lands at 100).
+      expect(progressBeforeEachDump.slice(1)).toEqual([33, 67]);
+      const logs = JSON.stringify(sys.logging.recentLogs({ kind: 'job', id: prepared.jobId! }));
+      for (const id of ['app-db', 'temporal-db', 'third-db']) {
+        expect(logs).toContain(`backup preHook ok: ${postiz}/${id}`);
+      }
+      expect(logs).toContain('All 3 preHook(s) completed; safe to capture');
+    });
+
+    test('a failing pre-hook logs its output and leaves progress at the step it failed on (#521)', async () => {
+      const sys = makeSystem({ accepts: ['backup@1'], backup: TRIPLE_BACKUP });
+      const postiz = await install(sys, 'postiz');
+      docker.failForServices = ['temporal-postgres'];
+
+      const prepared = await sys.prepare();
+      const job = await waitForJob(sys.jobs, prepared.jobId!);
+      expect(job.status).toBe('failed');
+      expect(job.progress).toBe(67);
+      const logs = JSON.stringify(sys.logging.recentLogs({ kind: 'job', id: prepared.jobId! }));
+      expect(logs).toContain(`backup preHook ok: ${postiz}/app-db`);
+      expect(logs).toContain(`backup preHook failed: ${postiz}/temporal-db: FATAL: could not connect to server`);
+      expect(logs).not.toContain(`${postiz}/third-db`);
     });
 
     test('prepare response lists participations in execution order, distinct from apps', async () => {

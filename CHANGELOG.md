@@ -47,6 +47,9 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Changed
 
+- The `backup@1` prepare job now runs the server's single fail-closed pre-hook runner instead of
+  its own copy of the loop (#521). Cancellation, progress and per-app locking are options of
+  that runner; declaration order, stop-at-first-failure and started-only cleanup are unchanged.
 - The API documentation tooling in `@hola/shared` (OpenAPI, Swagger and ReDoc generators,
   examples, type browser, changelog) moved to the `@hola/shared/docs` subpath and is no longer
   re-exported from the package root, which the dashboard imports (#535). The dashboard's build
