@@ -7,25 +7,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.11.0-rc.21 (`cli-v0.11.0-rc.21`), 2026-12-24
+
 ### Added
 
-- **Backup exclusions for re-creatable paths** (#705): an app that accepts `backup@1` can
-  list `backupExclude`, literal paths relative to its data root (a cache, downloadable
-  models). The backup broker's prepare answer gives the provider the resolved absolute
-  paths in a new optional `exclude` field. Exclusions only shrink new captures: a restore
-  restores whatever the capture holds, so an older capture that includes an excluded path
-  restores it (declare `restore[].discard` to delete a path on restore). Entries that are
-  absolute, contain `..`, name the data root or `.hola` (in any letter case), contain glob characters or whitespace, or resolve outside the data root through
-  a symlink are dropped. Manifests without the field behave as before. See
-  [docs/OPERATIONS.md](docs/OPERATIONS.md#app-backups-and-coverage).
-
-- **Array-valued admin role claims** (#704): `auth.oidc.roleClaim` accepts an optional
-  `shape`. `"array"` emits the admin or member value as a one-element list, for apps that
-  read roles from a groups-style list claim; `"string"` (the default, and what a manifest
-  without `shape` gets) is unchanged. A `roleClaim` with any other `shape` is ignored, so no
-  mapping is created. See [docs/extending.md](docs/extending.md#apps-are-oci-bundles-described-by-a-manifest).
-
-- **SBOM and vulnerability scan evidence for catalog apps** (spec 023): the server verifies
+- **SBOM and vulnerability scan evidence for catalog apps** (spec 023, #795): the server verifies
   the SBOM and scan attestations of a catalog bundle with the same trust root and policy as
   its signature. Under `required` (the default for the official catalog), a bundle published
   after attestations began must carry both verified, or the install fails with
@@ -35,15 +23,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
   show the images by digest, scan date, advisory counts and waivers, and download verified
   SBOMs. `artifacts check` now reports attestation coverage (`artifact-trust.json` schema 2).
   See [docs/release/ARTIFACT_TRUST.md](docs/release/ARTIFACT_TRUST.md).
-
-- **Waiver reasons on the supply-chain panel and in the CLI** (spec 023, scan-summary
-  amendment A1): when a catalog bundle's scan summary lists waivers in effect and carries their
+- **Waiver reasons on the supply-chain panel and in the CLI** (spec 023 amendment A1,
+  #799): when a catalog bundle's scan summary lists waivers in effect and carries their
   reviewed reason and tracking issue, the install review and deployment panels, `hola show` and
   `hola app inspect` (text and `--json`) show them. Summaries without them are accepted exactly as
   before; a malformed reason or an issue link outside `https://github.com/try-hola/` is treated
   like any other malformed summary.
-
-- **Warnings and refusals for superseded vulnerable versions** (spec 024): installing an
+- **Warnings and refusals for superseded vulnerable versions** (spec 024, #802): installing an
   official catalog version whose waived vulnerability a newer version fixes now needs a
   confirmation (`hola install --allow-superseded`, the dashboard checkbox, `allowSuperseded`),
   otherwise it is refused with `SUPERSEDED_VERSION`; when the finding is recorded as known
@@ -52,7 +38,6 @@ the [releases page](https://github.com/try-hola/hola/releases).
   `hola deployments` and the dashboard say when an update fixes a waived vulnerability. Scan
   summaries may carry a `kev` record and a `notAffected` justification (amendment A2). See
   [docs/release/ARTIFACT_TRUST.md](docs/release/ARTIFACT_TRUST.md).
-
 - **HSTS on app and dashboard routes** (#708): every HTTPS route Hola emits (apps, the
   dashboard, the Traefik dashboard, Authentik and the base-domain redirect) now sends
   `Strict-Transport-Security` with a 180-day `max-age` and never `preload`. Traefik sends it only
@@ -60,6 +45,20 @@ the [releases page](https://github.com/try-hola/hola/releases).
   off unless `HOLA_HSTS=include-subdomains` is set, which only an operator who owns and serves
   the whole domain over HTTPS should do; `HOLA_HSTS=off` removes the header. The Compose file
   passes `HOLA_HSTS` to the server. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
+- **Backup exclusions for re-creatable paths** (#705): an app that accepts `backup@1` can list
+  `backupExclude`, literal paths relative to its data root (a cache, downloadable models). The
+  backup broker's prepare answer gives the provider the resolved absolute paths in a new
+  optional `exclude` field. Exclusions only shrink new captures: a restore restores whatever the
+  capture holds, so an older capture that includes an excluded path restores it (declare
+  `restore[].discard` to delete a path on restore). Entries that are absolute, contain `..`,
+  name the data root or `.hola` (in any letter case), contain glob characters or whitespace, or
+  resolve outside the data root through a symlink are dropped. Manifests without the field
+  behave as before. See [docs/OPERATIONS.md](docs/OPERATIONS.md#app-backups-and-coverage).
+- **Array-valued admin role claims** (#704): `auth.oidc.roleClaim` accepts an optional
+  `shape`. `"array"` emits the admin or member value as a one-element list, for apps that
+  read roles from a groups-style list claim; `"string"` (the default, and what a manifest
+  without `shape` gets) is unchanged. A `roleClaim` with any other `shape` is ignored, so no
+  mapping is created. See [docs/extending.md](docs/extending.md#apps-are-oci-bundles-described-by-a-manifest).
 
 ### Changed
 
@@ -89,6 +88,10 @@ the [releases page](https://github.com/try-hola/hola/releases).
   tool-name grammar is exported once from `@hola/shared` and used by the server, the CLI and the
   dashboard; and an operator listing removes from the tool picker a tool that its profile was
   granted by name and no longer sees, so the picker stops offering a tool an app has dropped.
+- Release-channel examples in `hola install --help`, the CLI README and docs/OPERATIONS.md
+  install `hangar` instead of `remo`, which left the catalog (#800).
+- Platform images: the companion for Tailscale ingress (**experimental**) now runs
+  `tailscale/tailscale` v1.106.6 (from v1.106.5).
 
 ### Fixed
 

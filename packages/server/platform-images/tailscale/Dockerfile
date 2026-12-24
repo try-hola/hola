@@ -19,4 +19,4 @@
 # from packages/server against a Docker daemon, and for a new minor go through
 # the real-tailnet list in specs/010-tailscale-ingress/validation.md.
 # See docs/TAILSCALE_INGRESS.md, "Updating the companion image".
-FROM tailscale/tailscale:v1.106.5@sha256:9119cc18a8d35d208f30dab95072c4311516c05f2419bc58b6f380008d10b387
+FROM tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
