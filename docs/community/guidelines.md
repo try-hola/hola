@@ -1,5 +1,10 @@
 # Community guidelines
 
+> **The community channel is on hold.** The Discussions categories named below (**Help**,
+> **Requests**, **Showcase**, **Announcements**) have not been created yet, and a channel such as
+> Discord may come later instead ([discussions.md](discussions.md)). Until then, use issues and
+> [SUPPORT.md](../../SUPPORT.md). These rules apply to whichever channel opens.
+
 These guidelines cover Hola's public spaces: [GitHub Discussions](https://github.com/try-hola/hola/discussions),
 issues and pull requests in this repository and in the [catalog repository](https://github.com/try-hola/apps).
 Where the categories are and what each is for: [discussions.md](discussions.md). Everything happens

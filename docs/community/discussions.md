@@ -1,13 +1,22 @@
 # Where to talk about Hola
 
-Hola's community lives in **[GitHub Discussions](https://github.com/try-hola/hola/discussions)**
-on this repository. A GitHub account is all you need: there is no Discord, Slack, Matrix or
-mailing list to join first, and nothing is announced only in a chat room.
+> **The community channel is on hold.** The Discussions categories on this page have not been
+> created, so their forms do not appear yet, and a different channel (Discord, for example) may
+> come later instead. Until then, report a bug or ask for a feature or an app with an
+> [issue](https://github.com/try-hola/hola/issues/new/choose), and follow [SUPPORT.md](../../SUPPORT.md)
+> for everything else. Security reports always go through [SECURITY.md](../../SECURITY.md).
+
+This page is the plan for a community space in
+**[GitHub Discussions](https://github.com/try-hola/hola/discussions)** on this repository. Today
+a GitHub account is all you need: there is no Discord, Slack, Matrix or mailing list to join
+first, and nothing is announced only in a chat room.
 
 Hola is a public beta run by a small team, with no support contract and no guaranteed
 response times ([SUPPORT.md](../../SUPPORT.md)).
 
 ## Categories
+
+The planned categories, for when the channel opens. None of them exists yet.
 
 | Category | Use it for | Format | Who can start one | Form |
 |---|---|---|---|---|
@@ -23,10 +32,10 @@ question can be answered without a round of follow-ups.
 
 | You have... | Go to |
 |---|---|
-| A question, or something that might be a bug but you are not sure | **Help** |
+| A question, or something that might be a bug but you are not sure | **Help** (on hold: see [SUPPORT.md](../../SUPPORT.md) for now) |
 | A reproducible bug in Hola | [Open an issue](https://github.com/try-hola/hola/issues/new/choose), with the redacted support bundle from `hola doctor --export` |
 | A problem with one catalog app | The [catalog repository](https://github.com/try-hola/apps/issues) |
-| An idea or an app request | **Requests**. A maintainer turns an accepted request into an issue and links it |
+| An idea or an app request | **Requests** (on hold: [open an issue](https://github.com/try-hola/hola/issues/new/choose) for now). A maintainer turns an accepted request into an issue and links it |
 | A security vulnerability | **Never a discussion or a public issue.** Follow [SECURITY.md](../../SECURITY.md) |
 | A conduct problem | Not in public. See [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md#reporting) |
 
@@ -43,10 +52,11 @@ discussion that contains vulnerability details, and contact the author privately
 The forms in [`.github/DISCUSSION_TEMPLATE/`](../../.github/DISCUSSION_TEMPLATE/) take effect
 only when a category with the same slug (`help`, `requests`, `showcase`, `announcements`)
 exists. Creating the categories is a repository-settings change that only the owner can make.
-It is tracked in the readiness ledger (task 44) and is not done yet. Private vulnerability
+The owner has put the community channel on hold, so the categories are not being created for now;
+the readiness ledger records task 44 as deferred. Private vulnerability
 reporting, the other owner setting, was enabled on both repositories (checked 2026-12-24).
 
-Owner steps:
+Owner steps, for when the channel is resumed with GitHub Discussions:
 
 1. Discussions is already enabled (**Settings → General → Features → Discussions**).
 2. In the **Discussions** tab, open **Categories** (the pencil next to "Categories") and create

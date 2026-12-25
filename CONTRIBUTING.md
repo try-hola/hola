@@ -135,9 +135,10 @@ re-enabled, it auto-reviews PRs and can be summoned on demand with an
 ## Getting help
 
 - Check existing docs and code for patterns.
-- Ask questions in [GitHub Discussions](https://github.com/try-hola/hola/discussions)
-  (**Help**), and propose a larger change in **Requests** before you build it. Which category
-  is for what: [docs/community/discussions.md](docs/community/discussions.md); how to take part:
+- Propose a larger change in an [issue](https://github.com/try-hola/hola/issues/new/choose)
+  before you build it. The community channel is on hold: the Discussions categories are not
+  set up yet, and a channel such as Discord may come later
+  ([docs/community/discussions.md](docs/community/discussions.md)); how to take part:
   [docs/community/guidelines.md](docs/community/guidelines.md).
 - Never report a security vulnerability in a discussion, issue or pull request: see
   [SECURITY.md](SECURITY.md).

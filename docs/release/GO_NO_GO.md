@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `8602b45953a340cbe9e0324f4f3518f96b13b763f940b5a5cd439c1f9b8b80a8`.
+Approval on record: absent. Input fingerprint: `122c709ebf487aa6ee66b06975d83a3f4926db9095d26c2078d6a2dd9c0974fb`.
 
 ## Why
 
@@ -67,7 +67,7 @@ Not frozen because:
 | G09 | Experimental/unsupported features and known limitations are clearly identified. | In progress | no | no | 1/1 | 1 | 14, 27, 31, 33 |
 | G10 | External preview users have successfully installed and operated Hola; critical feedback resolved and retested. | In progress | no | yes | 0/1 | 1 | 45 |
 | G11 | Website, release, README, catalog and announcement describe the same qualified product. | In progress | no | no | 0/1 | 2 | 31, 40, 41, 42 |
-| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | no | no | 0/2 | 19 | 30, 34, 35, 36, 37, 38, 39, 44 |
+| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | no | no | 0/2 | 19 | 30, 34, 35, 36, 37, 38, 39 |
 
 ### G01 open blockers
 
@@ -180,16 +180,16 @@ Not frozen because:
 | 32 | P1 | In review | - | hola#692, hola#695 | 2 | 2 |
 | 33 | P1 | In review | - | - | 2 | 1 |
 | 34 | P1 | In review | - | hola#693 | 2 | 2 |
-| 35 | P1 | In review | - | - | 2 | 2 |
+| 35 | P1 | In review | - | - | 3 | 1 |
 | 36 | P1 | In review | - | - | 2 | 1 |
-| 37 | P1 | In review | - | - | 2 | 2 |
+| 37 | P1 | In review | - | - | 3 | 1 |
 | 38 | P1 | In progress | - | hola#375 | 4 | 24 |
 | 39 | P1 | In review | - | hola#694 | 2 | 2 |
 | 40 | P1 | In review | - | - | 4 | 3 |
 | 41 | P1 | Not started | - | - | 0 | 1 |
 | 42 | P1 | In progress | - | hola#698 | 5 | 3 |
 | 43 | P1 | In review | - | hola#593 | 3 | 3 |
-| 44 | P1 | In review | - | hola#375, hola#699 | 3 | 2 |
+| 44 | P1 | Deferred | - | hola#375, hola#699 | 4 | 0 |
 | 45 | P1 | In progress | - | - | 3 | 3 |
 
 ## Qualification reports
@@ -259,12 +259,8 @@ Open critical issues: none.
 - Owner chooses the candidate version.
 - Owner chooses the candidate version; the release workflow then builds the artifacts and `candidate freeze --version <x.y.z>` records them.
 - Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013.
-- Owner creates the categories (docs/community/discussions.md, owner steps) and checks each form (hola#699). (hola#699)
 - Owner delivers the get2know.io redesign (prompt 09) so the website exists. (hola#719)
 - Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
-- Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1).
-- Owner enables private vulnerability reporting (hola#375, ledger task 38). (hola#375)
-- Owner enables private vulnerability reporting on both repositories.
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).

@@ -478,15 +478,14 @@
         "36",
         "37",
         "38",
-        "39",
-        "44"
+        "39"
       ],
       "passed": false,
       "status": "In progress",
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "8602b45953a340cbe9e0324f4f3518f96b13b763f940b5a5cd439c1f9b8b80a8",
+  "inputFingerprint": "122c709ebf487aa6ee66b06975d83a3f4926db9095d26c2078d6a2dd9c0974fb",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -581,25 +580,11 @@
       "action": "Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013."
     },
     {
-      "action": "Owner creates the categories (docs/community/discussions.md, owner steps) and checks each form (hola#699).",
-      "anchor": "hola#699"
-    },
-    {
       "action": "Owner delivers the get2know.io redesign (prompt 09) so the website exists.",
       "anchor": "hola#719"
     },
     {
       "action": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed."
-    },
-    {
-      "action": "Owner enables private vulnerability reporting (docs/release/GOVERNANCE.md owner checklist #1)."
-    },
-    {
-      "action": "Owner enables private vulnerability reporting (hola#375, ledger task 38).",
-      "anchor": "hola#375"
-    },
-    {
-      "action": "Owner enables private vulnerability reporting on both repositories."
     },
     {
       "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status)."
@@ -1636,9 +1621,9 @@
     },
     {
       "anchors": [],
-      "evidence": 2,
+      "evidence": 3,
       "id": "35",
-      "openBlockers": 2,
+      "openBlockers": 1,
       "priority": "P1",
       "risk": null,
       "status": "In review"
@@ -1654,9 +1639,9 @@
     },
     {
       "anchors": [],
-      "evidence": 2,
+      "evidence": 3,
       "id": "37",
-      "openBlockers": 2,
+      "openBlockers": 1,
       "priority": "P1",
       "risk": null,
       "status": "In review"
@@ -1728,12 +1713,12 @@
         "hola#375",
         "hola#699"
       ],
-      "evidence": 3,
+      "evidence": 4,
       "id": "44",
-      "openBlockers": 2,
+      "openBlockers": 0,
       "priority": "P1",
       "risk": null,
-      "status": "In review"
+      "status": "Deferred"
     },
     {
       "anchors": [],
