@@ -121,9 +121,12 @@ _at_install_exec() {
 # Return codes: 0 = installed, 1 = real failure, 2 = needs manual (non-secret)
 # config so the sweep should SKIP it (sets AT_SKIP_REASON).
 AT_SKIP_REASON=""
+# Set when the install failed for a reason no retry can change (a consent refusal): the
+# server's own message, for the caller's reason.
+AT_INSTALL_ERROR=""
 at_install() {
   local app=$1 logdir=$2
-  AT_DEPLOY_ID=""; AT_APP_URL=""; AT_SKIP_REASON=""
+  AT_DEPLOY_ID=""; AT_APP_URL=""; AT_SKIP_REASON=""; AT_INSTALL_ERROR=""
   # `--set KEY=VALUE` args we accumulate to satisfy required SECRET env vars the
   # app's manifest demands (generated tokens — safe for secrets; we never invent
   # values for non-secret required config, which would need real meaning).
@@ -180,6 +183,29 @@ at_install() {
       [[ -n "$AT_DEPLOY_ID" ]] && at_cli uninstall "$AT_DEPLOY_ID" --yes >/dev/null 2>&1 || true
       AT_DEPLOY_ID=""
       return 2
+    fi
+
+    # A consent refusal (a privileged contract or an elevated container permission the app
+    # declares and this install did not consent to) is decided from the request alone: the
+    # same flags get the same answer, so retrying it only burns the backoff. Fail fast with
+    # the server's message. The refusal may be on stderr or in the JSON error body.
+    # `--json` puts the error on stdout ({"error":{"code","message"}}); read that first.
+    local refusal ecode emsg
+    ecode=$(jq -r '.error.code // empty' <<<"$out" 2>/dev/null || true)
+    emsg=$(jq -r '.error.message // empty' <<<"$out" 2>/dev/null || true)
+    refusal=""
+    if [[ "$ecode" == GRANT_CONSENT_REQUIRED || "$ecode" == ELEVATED_CONSENT_REQUIRED ]]; then
+      refusal="$ecode: ${emsg:-consent required}"
+    else
+      refusal=$( { cat "$errf" 2>/dev/null; printf '%s\n' "$out"; } \
+        | grep -m1 -E 'GRANT_CONSENT_REQUIRED|ELEVATED_CONSENT_REQUIRED|requires consent for (privileged access|elevated container permissions)' || true)
+    fi
+    if [[ -n "$refusal" ]]; then
+      AT_INSTALL_ERROR=$(sed -E 's/^[[:space:]]*(error:[[:space:]]*)?//' <<<"$refusal" | head -c 400)
+      err "    install refused for missing consent (not retried): $AT_INSTALL_ERROR"
+      [[ -n "$AT_DEPLOY_ID" ]] && at_cli uninstall "$AT_DEPLOY_ID" --yes >/dev/null 2>&1 || true
+      AT_DEPLOY_ID=""
+      return 1
     fi
 
     at_capture_diag "$logdir" "install-$logn"

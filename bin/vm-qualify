@@ -460,7 +460,7 @@ q_phase_failed_check() {
 }
 
 # --- the update phase ----------------------------------------------------------------
-UP_SENTINEL_SHA=""; UP_SENTINEL_FILE=""; UP_REG_EMAIL=""; UP_REG_BODY=""; UP_ENV_BEFORE=""; UP_ACME_SHA=""; UP_ACME_MODE=""; UP_DEP_ID=""
+UP_SENTINEL_SHA=""; UP_SENTINEL_FILE=""; UP_REG_EMAIL=""; UP_REG_ITER=""; UP_ENV_BEFORE=""; UP_ACME_SHA=""; UP_ACME_MODE=""; UP_DEP_ID=""
 
 q_from_cli_bin() {
   local arch bin url
@@ -495,15 +495,56 @@ q_apps_root() {
   printf '%s' "${r:-/srv/hola/apps}"
 }
 q_rand() { (openssl rand -hex "${1:-12}" 2>/dev/null) || echo "q$RANDOM$RANDOM$RANDOM$RANDOM"; }
-q_register_body() {
-  jq -nc --arg e "$1" --arg h "$2" '{email:$e, masterPasswordHash:$h, masterPasswordHint:null, name:"qualify", kdf:0, kdfIterations:600000, key:"2.qualify|qualify|qualify", keys:{publicKey:"qualify", encryptedPrivateKey:"2.qualify|qualify|qualify"}}'
+# Vaultwarden sign-up (vaultwarden/server 1.37.5, the catalog's vaultwarden 1.4.6). The single
+# POST /identity/accounts/register is gone since 1.37.4 (it answers 404); upstream's
+# src/api/identity.rs at 1.37.5 has a two-step flow:
+#   1. POST /identity/accounts/register/send-verification-email {email, name} -> with mail
+#      not configured (the catalog compose sets SIGNUPS_ALLOWED=true and no SMTP_*), the
+#      sign-up token comes back in the body: a JSON string with `Accept: application/json`,
+#      plain text otherwise. With mail AND SIGNUPS_VERIFY on it is 204 and mailed instead.
+#   2. POST /identity/accounts/register/finish {email, emailVerificationToken,
+#      masterPasswordHash, key, kdf, kdfIterations, keys, ...} (src/api/core/accounts.rs
+#      RegisterData; the flat "old" shape is still accepted) -> 200 {"object":"registerFinish"}.
+# The KDF iteration count is per run and deliberately NOT one of the values prelogin hands an
+# unknown address (see q_vw_account_kdf_iter), so the survival check is unambiguous.
+q_register_body() { # q_register_body <email> <password-hash> <kdf-iterations> <token>
+  jq -nc --arg e "$1" --arg h "$2" --argjson i "$3" --arg t "$4" '{email:$e, emailVerificationToken:$t, masterPasswordHash:$h, masterPasswordHint:null, kdf:0, kdfIterations:$i, key:"2.qualify|qualify|qualify", keys:{publicKey:"qualify", encryptedPrivateKey:"2.qualify|qualify|qualify"}}'
 }
-# q_register <body> — prints "<http-code> <body-text>" for POST /identity/accounts/register.
+# q_vw_post <path> <json> [extra curl args...] — prints "<http-code> <body-text>" for a POST to
+# the installed app under /identity.
+q_vw_post() {
+  local path=$1 body=$2 resp; shift 2
+  resp=$(curl $(tt_curl_tls) -sS --max-time 30 -X POST -H 'Content-Type: application/json' "$@" -d "$body" -w '\n%{http_code}' \
+    "$AT_APP_URL/identity$path" 2>/dev/null) || { echo "000 request failed"; return 0; }
+  printf '%s %s\n' "${resp##*$'\n'}" "$(head -c 2000 <<<"${resp%$'\n'*}" | tr '\n' ' ')"
+}
+# q_register <email> <password-hash> <kdf-iterations> — sign up through the current flow.
+# Returns 0 on a 2xx finish; otherwise sets Q_REASON naming the step and its HTTP code.
 q_register() {
-  local resp
-  resp=$(curl $(tt_curl_tls) -sS --max-time 30 -X POST -H 'Content-Type: application/json' -d "$1" -w '\n%{http_code}' \
-    "$AT_APP_URL/identity/accounts/register" 2>/dev/null) || { echo "000 request failed"; return 0; }
-  printf '%s %s\n' "${resp##*$'\n'}" "$(head -c 300 <<<"${resp%$'\n'*}" | tr '\n' ' ')"
+  local email=$1 hash=$2 iter=$3 out code text token
+  out=$(q_vw_post /accounts/register/send-verification-email "$(jq -nc --arg e "$email" '{email:$e, name:"qualify"}')" -H 'Accept: application/json')
+  code=${out%% *}; text=${out#* }
+  [[ "$code" == 200 ]] || { Q_REASON="vaultwarden send-verification-email answered HTTP $code (204 means it mailed the token: SIGNUPS_VERIFY with mail configured)"; return 1; }
+  # A JSON string with Accept: application/json; tolerate the plain-text form too.
+  token=$(jq -er 'strings' <<<"$text" 2>/dev/null) || token=${text%% }
+  token=${token//[[:space:]]/}
+  [[ -n "$token" ]] || { Q_REASON="vaultwarden send-verification-email returned no sign-up token"; return 1; }
+  out=$(q_vw_post /accounts/register/finish "$(q_register_body "$email" "$hash" "$iter" "$token")")
+  code=${out%% *}
+  [[ "$code" =~ ^2 ]] || { Q_REASON="vaultwarden register/finish answered HTTP $code"; return 1; }
+}
+# q_vw_account_kdf_iter <email> — prints the kdfIterations POST /identity/accounts/prelogin
+# reports for the address ("" on failure). For a known account it is the account's own
+# setting; for an unknown address 1.37.5 answers one of a fixed list (600000, 100000, 5000,
+# or Argon2id 3/6), chosen by a keyed hash of the address so it cannot be told from a real
+# account by asking twice. A registered count outside that list can only come from the
+# account itself — which is why the survival check reads prelogin rather than re-registering
+# (the new finish step refuses a duplicate with the same 400 it gives a bad token, and the
+# token step answers the same for a known and an unknown address when mail is off).
+q_vw_account_kdf_iter() {
+  local out; out=$(q_vw_post /accounts/prelogin "$(jq -nc --arg e "$1" '{email:$e}')")
+  [[ "${out%% *}" == 200 ]] || return 0
+  jq -r '.kdfIterations // empty' <<<"${out#* }" 2>/dev/null || true
 }
 q_capture_state() { # q_capture_state <env-out> -> sets UP_ACME_SHA / UP_ACME_MODE
   at_ssh 'cat /opt/hola/.env' > "$1" || return 1
@@ -523,9 +564,11 @@ q_seed_data() {
   [[ -n "$UP_SENTINEL_SHA" ]] || { Q_REASON="could not hash the data-root sentinel"; return 1; }
   if [[ "$APP" == "vaultwarden" ]]; then
     UP_REG_EMAIL="qualify-$(q_rand 5)@example.com"
-    UP_REG_BODY=$(q_register_body "$UP_REG_EMAIL" "$(q_rand 32)")
-    local out; out=$(q_register "$UP_REG_BODY")
-    [[ "${out%% *}" =~ ^2 ]] || { Q_REASON="vaultwarden registration answered HTTP ${out%% *}"; return 1; }
+    # 600001..699999: valid PBKDF2 (>= 100000) and never a value prelogin invents.
+    UP_REG_ITER=$(( 600001 + (RANDOM * 32768 + RANDOM) % 99999 ))
+    q_register "$UP_REG_EMAIL" "$(q_rand 32)" "$UP_REG_ITER" || return 1
+    [[ "$(q_vw_account_kdf_iter "$UP_REG_EMAIL")" == "$UP_REG_ITER" ]] \
+      || { Q_REASON="vaultwarden accepted the sign-up, but prelogin does not report the new account's KDF settings"; return 1; }
   fi
 }
 q_seed_sentinels() {
@@ -612,10 +655,11 @@ q_check_data() {
   local when=$1 now; now=$(at_ssh "\$(id -u | grep -qx 0 || echo 'sudo -n') sha256sum '$UP_SENTINEL_FILE'" | awk '{print $1}' | head -1 || true)
   [[ "$now" == "$UP_SENTINEL_SHA" ]] || { Q_REASON="data-root sentinel missing or changed after $when"; return 1; }
   if [[ "$APP" == "vaultwarden" ]]; then
-    local out; out=$(q_register "$UP_REG_BODY")
-    # A database that survived refuses the duplicate; a fresh one would accept it (2xx).
-    [[ "${out%% *}" =~ ^4 && "$out" =~ [Aa]lready ]] \
-      || { Q_REASON="vaultwarden account did not survive the $when (re-registration answered HTTP ${out%% *})"; return 1; }
+    # prelogin reports the account's own KDF iteration count only while the account exists;
+    # a fresh database answers a fixed unknown-address value instead (q_vw_account_kdf_iter).
+    local iter; iter=$(q_vw_account_kdf_iter "$UP_REG_EMAIL")
+    [[ -n "$UP_REG_ITER" && "$iter" == "$UP_REG_ITER" ]] \
+      || { Q_REASON="vaultwarden account did not survive the $when (prelogin reports kdfIterations ${iter:-none}, not the account's)"; return 1; }
   fi
 }
 q_env_preserved() {
@@ -802,7 +846,7 @@ q_cross_origin() {
 q_deployment_ids() { at_cli deployments --json 2>/dev/null | jq -r '.items[]?.id' | sort | paste -sd, -; }
 q_container() { at_ssh "docker ps --filter 'name=hola-$1' --format '{{.Names}}' | head -1" | tr -d '\r\n '; }
 
-# A provider app declares a privileged grant (backup@1). Without consent the install must be
+# A provider app declares privileged grants (backup@1, restore@1). Without consent the install must be
 # REFUSED and leave no deployment behind; the next case installs it WITH consent.
 q_consent_refused() {
   if is_dry; then return 0; fi
@@ -832,25 +876,33 @@ q_consent_refused() {
 }
 
 Q_PROV_ID=""; Q_PROV_URL=""; Q_PROV_TOKEN=""
+# Every privileged contract the provider app declares (try-hola/apps src/backrest/src/
+# manifest.json `provides`; backrest 3.x added restore@1). The server refuses an install
+# that does not consent to ALL of them (GRANT_CONSENT_REQUIRED), so this list must follow
+# the catalog. One `--grant` per ref: the CLI takes repeated flags or a comma list.
+Q_PROVIDER_GRANTS=(backup@1 restore@1)
 q_provider_install() {
   if is_dry; then return 0; fi
   mkdir -p "$LOG_DIR/fresh/provider"
-  local sid=$AT_DEPLOY_ID surl=$AT_APP_URL rc=0 grants ctr
-  AT_INSTALL_EXTRA=(--grant backup@1)
+  local sid=$AT_DEPLOY_ID surl=$AT_APP_URL rc=0 grants ctr g flags=()
+  for g in "${Q_PROVIDER_GRANTS[@]}"; do flags+=(--grant "$g"); done
+  AT_INSTALL_EXTRA=("${flags[@]}")
   at_install "$PROVIDER_APP" "$LOG_DIR/fresh/provider" || rc=$?
   AT_INSTALL_EXTRA=()
   Q_PROV_ID=$AT_DEPLOY_ID; Q_PROV_URL=$AT_APP_URL
   AT_DEPLOY_ID=$sid; AT_APP_URL=$surl
-  if (( rc != 0 )); then Q_PROV_ID=""; Q_REASON="install of $PROVIDER_APP with --grant backup@1 ${AT_SKIP_REASON:-failed} (logs/vm-qualify/fresh/provider/)"; return 1; fi
+  if (( rc != 0 )); then Q_PROV_ID=""; Q_REASON="install of $PROVIDER_APP with ${flags[*]} ${AT_INSTALL_ERROR:+was refused: }${AT_INSTALL_ERROR:-${AT_SKIP_REASON:-failed}} (logs/vm-qualify/fresh/provider/)"; return 1; fi
   grants=$(at_cli grants list "$Q_PROV_ID" --json 2>/dev/null) || true
-  jq -e '(.contracts.granted // []) | index("backup@1") != null' <<<"$grants" >/dev/null 2>&1 \
-    || { Q_REASON="the server does not list backup@1 as granted on the consented install"; return 1; }
+  for g in "${Q_PROVIDER_GRANTS[@]}"; do
+    jq -e --arg g "$g" '(.contracts.granted // []) | index($g) != null' <<<"$grants" >/dev/null 2>&1 \
+      || { Q_REASON="the server does not list $g as granted on the consented install"; return 1; }
+  done
   ctr=$(q_container "$Q_PROV_ID")
   [[ -n "$ctr" ]] || { Q_REASON="no running container for the provider deployment $Q_PROV_ID"; return 1; }
   Q_PROV_TOKEN=$(at_ssh "docker inspect $ctr --format '{{range .Config.Env}}{{println .}}{{end}}'" | tr -d '\r' | sed -n 's/^HOLA_CONTRACT_TOKEN=//p' | head -1)
   [[ -n "$Q_PROV_TOKEN" ]] || { Q_REASON="the consented provider's container carries no contract token"; return 1; }
   qr_add_secret HOLA_CONTRACT_TOKEN "$Q_PROV_TOKEN"
-  Q_REASON="consented install recorded backup@1 and injected the contract token"
+  Q_REASON="consented install recorded ${Q_PROVIDER_GRANTS[*]} and injected the contract token"
 }
 q_need_provider() { [[ -n "$Q_PROV_ID" ]] || { Q_REASON="provider app not installed (grant-applied did not pass)"; return 1; }; }
 
