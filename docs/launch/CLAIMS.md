@@ -62,16 +62,16 @@ Current ledger statuses: `bun run --cwd packages/release launch claims check`.
 | HC-039 | The interfaces (CLI, API, manifest) carry no compatibility promise yet; the release and support policy is proposed and not yet approved. |  | `docs/extending.md`<br>`docs/release/POLICY.md` | task:37 |
 | HC-040 | Tested server hosts are Ubuntu 24.04 x86_64 VMs; arm64 hosts are expected but untested, and Windows or macOS cannot be the server host. |  | `docs/host-support.md#the-server-host` | task:33 |
 | HC-042 | Anyone with root on the host or access to its Docker daemon controls Hola and every app on it; catalog apps are semi-trusted. |  | `docs/security/threat-model.md#scope-and-assumptions` | task:35 |
+| HC-043 | There is no community channel yet: it is on hold, the GitHub Discussions categories are not set up, and a channel such as Discord may come later. Feature and app requests go to issues; no chat account is needed. |  | `docs/community/discussions.md`<br>`SUPPORT.md` | task:44 |
 
 ## How the project works
 
 | ID | Claim | Qualifier | Sources | Ledger |
 |---|---|---|---|---|
 | HC-023 | The manifest reference, contributor quickstart and review checklist for packaging an app live in the catalog repository. |  | <https://github.com/try-hola/apps/blob/main/docs/contributing/manifest-reference.md><br><https://github.com/try-hola/apps/blob/main/docs/contributing/quickstart.md><br><https://github.com/try-hola/apps/blob/main/docs/contributing/review-checklist.md> | task:30 |
-| HC-043 | Questions, requests, showcases and announcements live in GitHub Discussions; no Discord or other chat account is needed. |  | `docs/community/discussions.md`<br>`SUPPORT.md` | task:44 |
 | HC-044 | Vulnerabilities are never reported in public: they go through GitHub private vulnerability reporting. The maintainer acknowledges every report within 7 days, shares a plan for the fix once a report is confirmed without promising a fix date, and follows a 90-day coordinated-disclosure window. |  | `SECURITY.md#reporting-a-vulnerability`<br>`SECURITY.md#what-to-expect`<br>`docs/release/GOVERNANCE.md` | task:38 |
 | HC-045 | Hola is maintained by a small team with no support contract and no guaranteed response times; the latest release and `main` are supported. |  | `SUPPORT.md`<br>`docs/release/POLICY.md#supported-versions` | task:37 |
-| HC-046 | Contributions follow CONTRIBUTING.md; community conduct and moderation follow the community guidelines. |  | `CONTRIBUTING.md`<br>`docs/community/guidelines.md` | task:44 |
+| HC-046 | Contributions follow CONTRIBUTING.md; community conduct and moderation follow the community guidelines. |  | `CONTRIBUTING.md`<br>`docs/community/guidelines.md` | task:38 |
 | HC-047 | Readiness for launch is tracked in a public evidence ledger, where an unresolved verification is a blocker, never a pass. |  | `docs/release/README.md`<br>`docs/release/LEDGER.md` | task:31 |
 | HC-048 | Hola is open source under the GNU Affero General Public License v3. |  | `LICENSE`<br>`README.md#license` | task:39 |
 | HC-049 | Launch screenshots, the install GIF and the demo are captured by `bin/vm-capture` from an exact qualified release tag on a disposable VM, and pass the sanitization check before use. | no capture has run yet: no release is qualified | `bin/vm-capture`<br>`docs/launch/README.md` | task:42 |

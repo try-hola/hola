@@ -607,8 +607,8 @@
     },
     {
       "id": "HC-043",
-      "statement": "Questions, requests, showcases and announcements live in GitHub Discussions; no Discord or other chat account is needed.",
-      "kind": "process",
+      "statement": "There is no community channel yet: it is on hold, the GitHub Discussions categories are not set up, and a channel such as Discord may come later. Feature and app requests go to issues; no chat account is needed.",
+      "kind": "limit",
       "sources": [
         {
           "path": "docs/community/discussions.md"
@@ -665,7 +665,7 @@
           "path": "docs/community/guidelines.md"
         }
       ],
-      "ledger": "task:44"
+      "ledger": "task:38"
     },
     {
       "id": "HC-047",

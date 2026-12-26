@@ -7,7 +7,7 @@ guaranteed response times.
 |---|---|
 | Install Hola for the first time | [Quickstart](docs/quickstart.md), then [Getting started](docs/GETTING_STARTED.md) |
 | Update, back up, restore, uninstall | [Operator handbook](docs/operator-handbook.md) |
-| Ask a question, request a feature or an app, or show your setup | [GitHub Discussions](https://github.com/try-hola/hola/discussions): **Help**, **Requests** or **Showcase** ([which category for what](docs/community/discussions.md)) |
+| Request a feature or an app, or ask a question the docs above do not answer | [Open an issue](https://github.com/try-hola/hola/issues/new/choose). The community channel is on hold: there are no Discussions categories yet, and a channel such as Discord may come later ([details](docs/community/discussions.md)) |
 | Report a bug | [Open an issue](https://github.com/try-hola/hola/issues/new/choose) |
 | Report a problem with a catalog app | The [catalog repository](https://github.com/try-hola/apps/issues) |
 | Report a security vulnerability | **Not a public issue.** See [SECURITY.md](SECURITY.md) |

@@ -15,6 +15,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
   This replaces "within 5 business days". Private vulnerability reporting is now enabled on
   both repositories, so the "Security contact request" fallback is gone, and the release
   policy, community pages, threat model, launch claim HC-044 and governance record agree.
+- **Community channel on hold** ([docs/community/discussions.md](docs/community/discussions.md)):
+  the GitHub Discussions categories are not being created for now, and a channel such as
+  Discord may come later. The community pages, SUPPORT.md and CONTRIBUTING.md say so and send
+  feature and app requests to issues; the discussion forms stay committed. The readiness
+  ledger records task 44 as deferred with the owner's approval, and closes the
+  private-reporting blockers on tasks 35, 37 and 44 now that the setting reads enabled on
+  both repositories.
 
 ## 0.11.0-rc.21 (`cli-v0.11.0-rc.21`), 2026-12-24
 
