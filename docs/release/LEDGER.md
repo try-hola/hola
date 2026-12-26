@@ -79,7 +79,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | 35 | Security model: trusted operator, Docker socket, app isolation, grants, trust policy, exposure and authentication limits. | TBD | In review | - | 08 | G12 | - | 3 | 1 |
 | 36 | Extension docs: OCI bundles, manifests, capability contracts, custom catalogs, CLI/SDK/API, only existing MCP capabilities. | TBD | In review | - | 08 | G12 | - | 2 | 1 |
 | 37 | Release, support, security maintenance, changelog, prerelease and breaking-change policies. | TBD | In review | - | 08 | G12 | - | 3 | 1 |
-| 38 | Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies. | TBD | In progress | - | 01 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375) | 4 | 24 |
+| 38 | Run Hangar governance checks across both repos; verify protected main, code review, dependency/secret scanning, private disclosure, CODEOWNERS, community policies. | TBD | In progress | - | 01 | G12 | [hola#375](https://github.com/try-hola/hola/issues/375) | 5 | 22 |
 | 39 | Public content audit incl. history, logs, images and examples; redact secrets/private infrastructure details, rotate any confirmed exposed credentials, escalate destructive history rewrite for approval. | TBD | In review | - | 08 | G12 | [hola#694](https://github.com/try-hola/hola/issues/694) | 2 | 2 |
 
 ### Marketing and community
@@ -108,7 +108,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | G09 | Experimental/unsupported features and known limitations are clearly identified. | In progress | 14, 27, 31, 33 | 1 | 1 |
 | G10 | External preview users have successfully installed and operated Hola; critical feedback resolved and retested. | In progress | 45 | 1 | 1 |
 | G11 | Website, release, README, catalog and announcement describe the same qualified product. | In progress | 31, 40, 41, 42 | 1 | 2 |
-| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | 30, 34, 35, 36, 37, 38, 39, 44 | 2 | 19 |
+| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | 30, 34, 35, 36, 37, 38, 39, 44 | 3 | 17 |
 
 ## Evidence and blockers
 
@@ -740,9 +740,15 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Evidence `skip` at `3fddb4e` on 2026-12-15: `(read) docs/release/governance.json` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
   - Governance settings read from the committed docs/release/governance.json; not re-run here because the check rewrites it and needs admin access (HTTP 403 for several controls).
   - docs/release/governance.json
+- Evidence `pass` at `e8eb0cc` on 2026-12-25: `gh api repos/try-hola/hola/private-vulnerability-reporting && gh api repos/try-hola/apps/private-vulnerability-reporting` [Claude Code cloud session (Linux, no Docker daemon), gh CLI (REST GET only), Bun 1.4.5, main e8eb0cc]
+  - Private vulnerability reporting reads {"enabled":true} on both try-hola/hola and try-hola/apps (re-read 2026-12-25). SECURITY.md names it as the only private route in both repositories (hola#808, merged as e8eb0cc; apps#327, merged as b5f8a27), and hola#808 committed a fresh governance check run in docs/release/governance.json with private-vuln-reporting present on both. Settings read only; no real-host behaviour is claimed.
+  - hola#808
+  - apps#327
+  - SECURITY.md
+  - docs/release/governance.json
 - Blocker (open) since 2026-12-14: try-hola/hola: required-reviews is absent (required_approving_review_count: 0). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
 - Blocker (open) since 2026-12-14: try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
-- Blocker (open) since 2026-12-14: try-hola/hola: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
+- Blocker (closed) since 2026-12-14: try-hola/hola: private-vuln-reporting is absent (enabled: false). Closed 2026-12-25: private vulnerability reporting reads enabled: true on both repositories (gh api, evidence above), and the governance check run committed in hola#808 records it present on both. Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
 - Blocker (open) since 2026-12-14: try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).
 - Blocker (open) since 2026-12-14: try-hola/hola: hangar-run is unverifiable (not performed by this check). Removable by: Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
 - Blocker (open) since 2026-12-14: try-hola/apps: branch-protection is absent (HTTP 404 (not configured)). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).
@@ -752,7 +758,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-14: try-hola/apps: secret-scanning is absent (disabled). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).
 - Blocker (open) since 2026-12-14: try-hola/apps: push-protection is absent (disabled). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).
 - Blocker (open) since 2026-12-14: try-hola/apps: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.
-- Blocker (open) since 2026-12-14: try-hola/apps: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).
+- Blocker (closed) since 2026-12-14: try-hola/apps: private-vuln-reporting is absent (enabled: false). Closed 2026-12-25: private vulnerability reporting reads enabled: true on both repositories (gh api, evidence above), and the governance check run committed in hola#808 records it present on both. Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).
 - Blocker (open) since 2026-12-14: try-hola/apps: codeowners is absent (no CODEOWNERS file). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).
 - Blocker (open) since 2026-12-14: try-hola/apps: security-policy is absent (no SECURITY.md). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).
 - Blocker (open) since 2026-12-14: try-hola/apps: contributing is absent (files.contributing is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).
@@ -969,9 +975,15 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Evidence `blocked` at `3fddb4e` on 2026-12-15: `see ledger tasks` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
   - Partial. Documents, governance read and community policies exist; settings-level items remain open blockers (private vulnerability reporting, required reviews, Discussions categories hola#699).
   - docs/release/governance.json
+- Evidence `pass` at `e8eb0cc` on 2026-12-25: `gh api repos/try-hola/hola/private-vulnerability-reporting && gh api repos/try-hola/apps/private-vulnerability-reporting` [Claude Code cloud session (Linux, no Docker daemon), gh CLI (REST GET only), Bun 1.4.5, main e8eb0cc]
+  - Private vulnerability reporting reads {"enabled":true} on both try-hola/hola and try-hola/apps (re-read 2026-12-25). SECURITY.md names it as the only private route in both repositories (hola#808, merged as e8eb0cc; apps#327, merged as b5f8a27), and hola#808 committed a fresh governance check run in docs/release/governance.json with private-vuln-reporting present on both. Settings read only; no real-host behaviour is claimed.
+  - hola#808
+  - apps#327
+  - SECURITY.md
+  - docs/release/governance.json
 - Blocker (open) since 2026-12-14: try-hola/hola: required-reviews is absent (required_approving_review_count: 0). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
 - Blocker (open) since 2026-12-14: try-hola/hola: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
-- Blocker (open) since 2026-12-14: try-hola/hola: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
+- Blocker (closed) since 2026-12-14: try-hola/hola: private-vuln-reporting is absent (enabled: false). Closed 2026-12-25: private vulnerability reporting reads enabled: true on both repositories (gh api, evidence above), and the governance check run committed in hola#808 records it present on both. Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
 - Blocker (open) since 2026-12-14: try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).
 - Blocker (open) since 2026-12-14: try-hola/hola: hangar-run is unverifiable (not performed by this check). Removable by: Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
 - Blocker (open) since 2026-12-14: try-hola/apps: branch-protection is absent (HTTP 404 (not configured)). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/branches/main/protection).
@@ -981,7 +993,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-14: try-hola/apps: secret-scanning is absent (disabled). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).
 - Blocker (open) since 2026-12-14: try-hola/apps: push-protection is absent (disabled). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).
 - Blocker (open) since 2026-12-14: try-hola/apps: dependabot-alerts is unverifiable (HTTP 403 (needs admin access)). Removable by: Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.
-- Blocker (open) since 2026-12-14: try-hola/apps: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).
+- Blocker (closed) since 2026-12-14: try-hola/apps: private-vuln-reporting is absent (enabled: false). Closed 2026-12-25: private vulnerability reporting reads enabled: true on both repositories (gh api, evidence above), and the governance check run committed in hola#808 records it present on both. Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).
 - Blocker (open) since 2026-12-14: try-hola/apps: codeowners is absent (no CODEOWNERS file). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).
 - Blocker (open) since 2026-12-14: try-hola/apps: security-policy is absent (no SECURITY.md). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).
 - Blocker (open) since 2026-12-14: try-hola/apps: contributing is absent (files.contributing is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).

@@ -3201,6 +3201,20 @@
             "docs/release/governance.json"
           ],
           "summary": "Governance settings read from the committed docs/release/governance.json; not re-run here because the check rewrites it and needs admin access (HTTP 403 for several controls)."
+        },
+        {
+          "ref": "e8eb0cc",
+          "command": "gh api repos/try-hola/hola/private-vulnerability-reporting && gh api repos/try-hola/apps/private-vulnerability-reporting",
+          "environment": "Claude Code cloud session (Linux, no Docker daemon), gh CLI (REST GET only), Bun 1.4.5, main e8eb0cc",
+          "result": "pass",
+          "date": "2026-12-25",
+          "links": [
+            "hola#808",
+            "apps#327",
+            "SECURITY.md",
+            "docs/release/governance.json"
+          ],
+          "summary": "Private vulnerability reporting reads {\"enabled\":true} on both try-hola/hola and try-hola/apps (re-read 2026-12-25). SECURITY.md names it as the only private route in both repositories (hola#808, merged as e8eb0cc; apps#327, merged as b5f8a27), and hola#808 committed a fresh governance check run in docs/release/governance.json with private-vuln-reporting present on both. Settings read only; no real-host behaviour is claimed."
         }
       ],
       "blockers": [
@@ -3217,10 +3231,10 @@
           "open": true
         },
         {
-          "what": "try-hola/hola: private-vuln-reporting is absent (enabled: false).",
+          "what": "try-hola/hola: private-vuln-reporting is absent (enabled: false). Closed 2026-12-25: private vulnerability reporting reads enabled: true on both repositories (gh api, evidence above), and the governance check run committed in hola#808 records it present on both.",
           "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).",
           "since": "2026-12-14",
-          "open": true
+          "open": false
         },
         {
           "what": "try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null).",
@@ -3277,10 +3291,10 @@
           "open": true
         },
         {
-          "what": "try-hola/apps: private-vuln-reporting is absent (enabled: false).",
+          "what": "try-hola/apps: private-vuln-reporting is absent (enabled: false). Closed 2026-12-25: private vulnerability reporting reads enabled: true on both repositories (gh api, evidence above), and the governance check run committed in hola#808 records it present on both.",
           "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).",
           "since": "2026-12-14",
-          "open": true
+          "open": false
         },
         {
           "what": "try-hola/apps: codeowners is absent (no CODEOWNERS file).",
@@ -4315,6 +4329,20 @@
             "docs/release/governance.json"
           ],
           "summary": "Partial. Documents, governance read and community policies exist; settings-level items remain open blockers (private vulnerability reporting, required reviews, Discussions categories hola#699)."
+        },
+        {
+          "ref": "e8eb0cc",
+          "command": "gh api repos/try-hola/hola/private-vulnerability-reporting && gh api repos/try-hola/apps/private-vulnerability-reporting",
+          "environment": "Claude Code cloud session (Linux, no Docker daemon), gh CLI (REST GET only), Bun 1.4.5, main e8eb0cc",
+          "result": "pass",
+          "date": "2026-12-25",
+          "links": [
+            "hola#808",
+            "apps#327",
+            "SECURITY.md",
+            "docs/release/governance.json"
+          ],
+          "summary": "Private vulnerability reporting reads {\"enabled\":true} on both try-hola/hola and try-hola/apps (re-read 2026-12-25). SECURITY.md names it as the only private route in both repositories (hola#808, merged as e8eb0cc; apps#327, merged as b5f8a27), and hola#808 committed a fresh governance check run in docs/release/governance.json with private-vuln-reporting present on both. Settings read only; no real-host behaviour is claimed."
         }
       ],
       "blockers": [
@@ -4331,10 +4359,10 @@
           "open": true
         },
         {
-          "what": "try-hola/hola: private-vuln-reporting is absent (enabled: false).",
+          "what": "try-hola/hola: private-vuln-reporting is absent (enabled: false). Closed 2026-12-25: private vulnerability reporting reads enabled: true on both repositories (gh api, evidence above), and the governance check run committed in hola#808 records it present on both.",
           "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).",
           "since": "2026-12-14",
-          "open": true
+          "open": false
         },
         {
           "what": "try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null).",
@@ -4391,10 +4419,10 @@
           "open": true
         },
         {
-          "what": "try-hola/apps: private-vuln-reporting is absent (enabled: false).",
+          "what": "try-hola/apps: private-vuln-reporting is absent (enabled: false). Closed 2026-12-25: private vulnerability reporting reads enabled: true on both repositories (gh api, evidence above), and the governance check run committed in hola#808 records it present on both.",
           "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).",
           "since": "2026-12-14",
-          "open": true
+          "open": false
         },
         {
           "what": "try-hola/apps: codeowners is absent (no CODEOWNERS file).",

@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `122c709ebf487aa6ee66b06975d83a3f4926db9095d26c2078d6a2dd9c0974fb`.
+Approval on record: absent. Input fingerprint: `72ad6f902ff58b128625125be34b80d0e40554cc7f20f23d025b40457099ed45`.
 
 ## Why
 
@@ -34,7 +34,7 @@ Approval on record: absent. Input fingerprint: `122c709ebf487aa6ee66b06975d83a3f
 | G10 | gate-missing-candidate-evidence | G10 has no passing evidence carrying the current candidate fingerprint |
 | G10 | gate-not-verified | G10 is In progress with 1 open blocker(s) |
 | G11 | gate-not-verified | G11 is In progress with 2 open blocker(s) |
-| G12 | gate-not-verified | G12 is In progress with 19 open blocker(s) |
+| G12 | gate-not-verified | G12 is In progress with 17 open blocker(s) |
 
 ## Candidate
 
@@ -67,7 +67,7 @@ Not frozen because:
 | G09 | Experimental/unsupported features and known limitations are clearly identified. | In progress | no | no | 1/1 | 1 | 14, 27, 31, 33 |
 | G10 | External preview users have successfully installed and operated Hola; critical feedback resolved and retested. | In progress | no | yes | 0/1 | 1 | 45 |
 | G11 | Website, release, README, catalog and announcement describe the same qualified product. | In progress | no | no | 0/1 | 2 | 31, 40, 41, 42 |
-| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | no | no | 0/2 | 19 | 30, 34, 35, 36, 37, 38, 39 |
+| G12 | Support, contribution and private vulnerability reporting are ready. | In progress | no | no | 1/3 | 17 | 30, 34, 35, 36, 37, 38, 39 |
 
 ### G01 open blockers
 
@@ -132,10 +132,8 @@ Not frozen because:
 - try-hola/apps: contributing is absent (files.contributing is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).
 - try-hola/apps: codeowners is absent (no CODEOWNERS file). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).
 - try-hola/apps: security-policy is absent (no SECURITY.md). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).
-- try-hola/apps: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).
 - try-hola/hola: required-reviews is absent (required_approving_review_count: 0). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
 - try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).
-- try-hola/hola: private-vuln-reporting is absent (enabled: false). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
 - Hangar governance run not performed: the Hangar tooling is not available to this environment. Removable by: Owner runs the Hangar governance checks across both repositories and records the result.
 - try-hola/apps: hangar-run is unverifiable (not performed by this check). Removable by: Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
 - try-hola/hola: hangar-run is unverifiable (not performed by this check). Removable by: Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
@@ -183,7 +181,7 @@ Not frozen because:
 | 35 | P1 | In review | - | - | 3 | 1 |
 | 36 | P1 | In review | - | - | 2 | 1 |
 | 37 | P1 | In review | - | - | 3 | 1 |
-| 38 | P1 | In progress | - | hola#375 | 4 | 24 |
+| 38 | P1 | In progress | - | hola#375 | 5 | 22 |
 | 39 | P1 | In review | - | hola#694 | 2 | 2 |
 | 40 | P1 | In review | - | - | 4 | 3 |
 | 41 | P1 | Not started | - | - | 0 | 1 |
@@ -267,10 +265,8 @@ Open critical issues: none.
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/.github/CODEOWNERS | repos/try-hola/apps/contents/CODEOWNERS | repos/try-hola/apps/contents/docs/CODEOWNERS).
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md).
-- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).
-- Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).
 - Owner installs on a qualification VM after the backfill and records the verdicts (hola#652). (hola#652)
 - Owner marks the check required after 10 green runs. (hola#635)
 - Owner provides a tailnet and a qualified candidate. (hola#593)

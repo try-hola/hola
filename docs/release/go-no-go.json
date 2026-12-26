@@ -378,6 +378,13 @@
       "candidateBound": false,
       "evidence": [
         {
+          "counts": true,
+          "date": "2026-12-25",
+          "ref": "e8eb0cc",
+          "result": "pass",
+          "summary": "Private vulnerability reporting reads {\"enabled\":true} on both try-hola/hola and try-hola/apps (re-read 2026-12-25). SECURITY.md names it as the only private route in both repositories (hola#808, merged as e8eb0cc; apps#327, merged as b5f8a27), and hola#808 committed a fresh governance check run in docs/release/governance.json with private-vuln-reporting present on both. Settings read only; no real-host behaviour is claimed."
+        },
+        {
           "counts": false,
           "date": "2026-12-14",
           "ref": "d9d22ad",
@@ -435,20 +442,12 @@
           "what": "try-hola/apps: security-policy is absent (no SECURITY.md)."
         },
         {
-          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting).",
-          "what": "try-hola/apps: private-vuln-reporting is absent (enabled: false)."
-        },
-        {
           "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection).",
           "what": "try-hola/hola: required-reviews is absent (required_approving_review_count: 0)."
         },
         {
           "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile).",
           "what": "try-hola/hola: code-of-conduct is absent (files.code_of_conduct is null)."
-        },
-        {
-          "removableBy": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting).",
-          "what": "try-hola/hola: private-vuln-reporting is absent (enabled: false)."
         },
         {
           "removableBy": "Owner runs the Hangar governance checks across both repositories and records the result.",
@@ -485,7 +484,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "122c709ebf487aa6ee66b06975d83a3f4926db9095d26c2078d6a2dd9c0974fb",
+  "inputFingerprint": "72ad6f902ff58b128625125be34b80d0e40554cc7f20f23d025b40457099ed45",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -605,16 +604,10 @@
       "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/contents/SECURITY.md | repos/try-hola/apps/contents/.github/SECURITY.md | repos/try-hola/apps/contents/docs/SECURITY.md)."
     },
     {
-      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/private-vulnerability-reporting)."
-    },
-    {
       "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/branches/main/protection)."
     },
     {
       "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/community/profile)."
-    },
-    {
-      "action": "Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/hola/private-vulnerability-reporting)."
     },
     {
       "action": "Owner installs on a qualification VM after the backfill and records the verdicts (hola#652).",
@@ -839,7 +832,7 @@
     },
     {
       "gate": "G12",
-      "message": "G12 is In progress with 19 open blocker(s)",
+      "message": "G12 is In progress with 17 open blocker(s)",
       "rule": "gate-not-verified"
     }
   ],
@@ -1650,9 +1643,9 @@
       "anchors": [
         "hola#375"
       ],
-      "evidence": 4,
+      "evidence": 5,
       "id": "38",
-      "openBlockers": 24,
+      "openBlockers": 22,
       "priority": "P1",
       "risk": null,
       "status": "In progress"
