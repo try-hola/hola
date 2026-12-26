@@ -50,6 +50,12 @@ case "$args" in
   *" stop "*) echo stopped > "$QS_DIR/dstate" ;;
   *" restart "*) echo running > "$QS_DIR/dstate"; echo "restarting dep1"; echo '{"status":"completed"}' ;;
   *" uninstall dep-prov"*) echo absent > "$QS_DIR/pstate" ;;
+  *" uninstall dep1"*)
+    touch "$QS_DIR/uninstall-ran"
+    # QS_UNINSTALL_404: the field failure of rc.21 — the DELETE went out, the record was already
+    # gone when the server answered, and the CLI exited 1 with the server's message.
+    if [[ -n "${QS_UNINSTALL_404:-}" ]]; then echo absent > "$QS_DIR/dstate"; echo "Uninstalling dep1…"; echo "Deployment not found: dep1" >&2; exit 1; fi
+    echo absent > "$QS_DIR/dstate" ;;
   *" uninstall "*) echo absent > "$QS_DIR/dstate" ;;
   *" deployments "*)
     [[ -z "${QS_LIST_DOWN:-}" ]] || { echo "error: the API is unreachable" >&2; exit 1; }
@@ -181,7 +187,21 @@ case "$cmd" in
   *"docker compose ps --format"*)
     if (( rebooted )) && [[ -n "${QS_REBOOT_STACKDOWN:-}" ]]; then printf 'traefik running\nserver running\nweb exited\n'
     else printf 'traefik running\nserver running\nweb running\n'; fi ;;
-  *"docker ps --filter"*) case "$cmd" in *dep-prov*) echo hola-dep-prov-app-1 ;; *) echo hola-dep1-app-1 ;; esac ;;
+  # The provider is multi-service like the real backrest: its yq sidecar is listed FIRST, has no
+  # exposed port and no routing alias; only the ingress (main) service carries the alias
+  # `<deployment id>`. QS_NO_ALIAS: no container carries it (cannot tell the main apart).
+  *"label=sh.hola.deployment="*"xargs"*)
+    al=" dep-prov"; [[ -n "${QS_NO_ALIAS:-}" ]] && al=""
+    case "$cmd" in
+      *dep-prov*) printf '/hola-dep-prov-backrest-hola-autowire-1|backrest-hola-autowire|backrest-hola-autowire \n/hola-dep-prov-app-1|app|app%s \n' "$al" ;;
+      *) printf '/hola-dep1-app-1|app|app dep1 \n' ;;
+    esac ;;
+  # The old name-substring pick (`docker ps --filter name=... | head -1`): the sidecar comes first.
+  *"docker ps --filter"*) case "$cmd" in *dep-prov*) echo hola-dep-prov-backrest-hola-autowire-1 ;; *) echo hola-dep1-app-1 ;; esac ;;
+  *"docker compose logs"*)
+    # A platform log line carrying the VM's admin key, which the kept copy must not.
+    key=$(sed -n 's/^HOLA_API_KEY=//p' "$QUALIFY_ENV_OUT" 2>/dev/null | head -1)
+    for svc in server traefik web; do [[ "$cmd" == *" $svc" ]] && echo "2026-12-26T00:00:00Z $svc DELETE /api/deployments/dep1 Authorization: Bearer ${key:-no-key}"; done ;;
   *"--network container:"*)
     targets=${cmd##*"' sh "}
     if [[ "$cmd" == *CONTROL=ok* ]]; then
@@ -207,9 +227,9 @@ case "$cmd" in
       *" authentik-server "*) echo "hola=172.18.0.6 hola-identity=172.19.0.2 " ;;
       *" authentik-postgres "*) echo "hola-identity=172.19.0.3 " ;;
     esac ;;
-  *'$k'*) case "$cmd" in *dep-prov*) echo "app-dep-prov " ;; *) echo "app-dep1 $([[ -n "${QS_HOLA_LEAK:-}" ]] && echo hola)" ;; esac ;;
+  *'$k'*) case "$cmd" in *autowire*) echo "app-dep-prov $([[ -n "${QS_SIDECAR_LEAK:-}" ]] && echo hola)" ;; *dep-prov*) echo "app-dep-prov " ;; *) echo "app-dep1 $([[ -n "${QS_HOLA_LEAK:-}" ]] && echo hola)" ;; esac ;;
   *IPAddress*) case "$cmd" in *dep-prov*) echo "172.31.1.2 " ;; *) echo "172.30.1.2 " ;; esac ;;
-  *ExposedPorts*) case "$cmd" in *dep-prov*) echo "9898/tcp " ;; *) echo "80/tcp " ;; esac ;;
+  *ExposedPorts*) case "$cmd" in *autowire*) echo " " ;; *dep-prov*) echo "9898/tcp " ;; *) echo "80/tcp " ;; esac ;;
   *"docker inspect --format '{{.Image}}' hola-server"*) echo sha256:0000000000000000000000000000000000000000000000000000000000000001 ;;
   *"docker volume ls"*) printf 'hola_hola-data\nhola_authentik-postgres\nhola_authentik-media\nhola_authentik-templates\nhola_authentik-certs\n' ;;
   *"tar -czf -"*) tar -czf - --files-from /dev/null ;;
@@ -241,7 +261,7 @@ case "$cmd" in
   *"stat -c %a"*) echo 600 ;;
   *sha256sum*sentinel*) if (( rebooted )) && [[ -n "${QS_REBOOT_DATALOSS:-}" ]]; then echo "dddd  sentinel"; else echo "cccc  sentinel"; fi ;;
   *"docker ps -a --filter"*) printf 'hola-dep1-app-1\tUp 5 minutes\n' ;;
-  *"docker ps -a --format"*) exit 1 ;;
+  *"docker ps -a --format"*) [[ -n "${QS_UNINSTALL_LEFTOVER:-}" && -f "$QS_DIR/uninstall-ran" ]] && { echo hola-dep1-app-1; exit 0; }; exit 1 ;;
 esac
 exit 0
 STUB
@@ -274,6 +294,10 @@ run_q() {
     fi
     # QS_CRASH: the `stop` step dies on an unbound variable, killing the shell mid-phase.
     if [[ -n "${QS_CRASH:-}" ]]; then q_stop() { : "$QS_VARIABLE_THAT_IS_NEVER_SET"; }; fi
+    # QS_OLD_QCONTAINER: the pre-hola#810 pick, "the first docker ps name match" (perturbation).
+    if [[ -n "${QS_OLD_QCONTAINER:-}" ]]; then
+      q_container() { Q_CTR=$(at_ssh "docker ps --filter 'name=hola-$1' --format '{{.Names}}' | head -1" | tr -d '\r\n '); Q_CTR_SVC=unknown; [[ -n "$Q_CTR" ]]; }
+    fi
     # QS_STALE: a previous run left a QUALIFIED report at the same path.
     if [[ -n "${QS_STALE:-}" ]]; then echo '{"verdict":"QUALIFIED","phases":[{"cases":[{"critical":true,"result":"PASS"}]}]}' > "$QREPORT"; fi
     set +e
@@ -311,6 +335,10 @@ check "full: backrest installed with backup@1 and restore@1" bash -c "grep -q --
 check "full: sign-up uses send-verification-email then finish" bash -c "grep -q '^send ' '$T/run-full/vw-calls' && grep -q '^finish ' '$T/run-full/vw-calls'"
 check "full: survival is read through prelogin" bash -c "test \$(grep -c '^prelogin ' '$T/run-full/vw-calls') -ge 3"
 check "full: no removed Vaultwarden endpoint was called" bash -c "! grep -q '^gone ' '$T/run-full/vw-calls'"
+# hola#810: the stub lists backrest's yq sidecar first, as the rc.21 run saw it; the main
+# (ingress) service is what the isolation cases probe and the token is read from.
+check "full: isolation-peer probed the main services" reason_has fresh isolation-peer "neither main service (app, app)"
+check "full: the contract token is read from the main service" reason_has fresh grant-applied "into its main service (app)"
 
 # 2. browser-login failure
 QS_FAIL_WEBCHECK=1 run_q login on --phase fresh
@@ -525,6 +553,40 @@ check "gwopen: provider-remove is non-critical cleanup" test "$(case_field fresh
 QS_PEER_LEAK=1 run_q peerleak on --phase fresh
 check "peerleak: isolation-peer FAIL" test "$(case_field fresh isolation-peer result)" = FAIL
 check "peerleak: not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+
+# hola#810 (1): the main service, never "the first docker ps match". The stub lists backrest's
+# yq sidecar first, as the rc.21 run saw it; the full run above passed with it there.
+# perturbation: the old pick selects the sidecar and reproduces the field failure
+broken oldpick fresh isolation-peer FAIL QS_OLD_QCONTAINER=1 --phase fresh
+check "oldpick: the field reason (no port to probe)" reason_has fresh isolation-peer "exposes no address and port to probe"
+check "oldpick: it probed the sidecar" reason_has fresh isolation-peer "hola-dep-prov-backrest-hola-autowire-1"
+# no container carries the routing alias: refuse to guess
+broken noalias fresh grant-applied FAIL QS_NO_ALIAS=1 --phase fresh
+check "noalias: reason says the main service cannot be told apart" reason_has fresh grant-applied "none of dep-prov's containers carry its routing alias"
+check "noalias: isolation-platform FAIL too" test "$(case_field fresh isolation-platform result)" = FAIL
+# a SIDECAR on the shared network is a breach too (the old check looked at one container each)
+broken sidecarleak fresh isolation-peer FAIL QS_SIDECAR_LEAK=1 --phase fresh
+check "sidecarleak: reason names the sidecar" reason_has fresh isolation-peer "hola-dep-prov-backrest-hola-autowire-1 is attached to the hola network"
+
+# hola#810 (2): a failing `hola uninstall` is reported in the CLI's own words, the host is still
+# checked, and the server/Traefik/web logs of the failure are kept (scrubbed).
+broken un404 fresh uninstall FAIL QS_UNINSTALL_404=1 --phase fresh
+check "un404: reason quotes the CLI" reason_has fresh uninstall "hola uninstall exited 1: Deployment not found: dep1"
+check "un404: reason says the DELETE was sent" reason_has fresh uninstall "after the DELETE was sent"
+check "un404: reason reports the host" reason_has fresh uninstall "no containers were left behind"
+check "un404: not the misleading old reason" bash -c "! grep -q 'uninstall left containers behind' '$QREPORT'"
+for svc in server traefik web; do
+  check "un404: $svc log kept" test -s "$QS_DIR/logs/fresh/uninstall-$svc.log"
+  check "un404: the report points at the $svc log" reason_has fresh uninstall "$QS_DIR/logs/fresh/uninstall-$svc.log"
+done
+check "un404: kept logs are scrubbed" bash -c "grep -q 'Bearer <redacted:HOLA_API_KEY>' '$QS_DIR/logs/fresh/uninstall-server.log' && ! grep -q no-key '$QS_DIR/logs/fresh/uninstall-server.log'"
+UNINSTALL_TIMEOUT=1 QS_UNINSTALL_LEFTOVER=1 broken unboth fresh uninstall FAIL QS_UNINSTALL_404=1 --phase fresh
+check "unboth: reason has the CLI error" reason_has fresh uninstall "Deployment not found: dep1"
+check "unboth: and the leftover containers" reason_has fresh uninstall "containers left behind: hola-dep1-app-1"
+UNINSTALL_TIMEOUT=1 broken unleft fresh uninstall FAIL QS_UNINSTALL_LEFTOVER=1 --phase fresh
+check "unleft: a clean CLI exit with leftovers says so" reason_has fresh uninstall "after a successful uninstall: hola-dep1-app-1"
+check "unleft: logs kept" test -s "$QS_DIR/logs/fresh/uninstall-server.log"
+check "full: a clean uninstall keeps no failure logs" test ! -e "$T/run-full/logs/fresh/uninstall-server.log"
 
 # the reboot cases are real in the dry run too (listed, never executed)
 run_q dry on --phase full --dry-run

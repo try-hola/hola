@@ -373,7 +373,9 @@ q_stack_restart() {
   q_verify_stack || return 1
   q_authentik_ready
 }
-q_uninstall() { is_dry && return 0; at_uninstall "$APP" "$LOG_DIR/$1" || { Q_REASON="uninstall left containers behind"; return 1; }; }
+# The reason quotes the CLI's own error when it failed and says what the host shows either way;
+# the server/Traefik/web logs of the failure are kept beside it (at_uninstall).
+q_uninstall() { is_dry && return 0; at_uninstall "$APP" "$LOG_DIR/$1" || { Q_REASON=$(at_uninstall_reason "$ROOT_DIR"); return 1; }; }
 
 # --- teardown (recorded, never affects the verdict) ----------------------------------
 q_teardown_phase() {
@@ -844,7 +846,34 @@ q_cross_origin() {
 }
 
 q_deployment_ids() { at_cli deployments --json 2>/dev/null | jq -r '.items[]?.id' | sort | paste -sd, -; }
-q_container() { at_ssh "docker ps --filter 'name=hola-$1' --format '{{.Names}}' | head -1" | tr -d '\r\n '; }
+# The containers of deployment <id>, one per line as `name|compose service|aliases`: every
+# running container Hola labels `sh.hola.deployment=<id>` (compose-defaults.ts puts the label
+# on every service), never a name-substring match.
+q_deployment_containers() {
+  at_ssh "docker ps -q --filter 'label=sh.hola.deployment=$1' | xargs -r docker inspect --format '{{.Name}}|{{index .Config.Labels \"com.docker.compose.service\"}}|{{range .NetworkSettings.Networks}}{{range .Aliases}}{{.}} {{end}}{{end}}'" \
+    | tr -d '\r' | sed 's#^/##' || true
+}
+# q_container <id> — the deployment's MAIN container into Q_CTR (its compose service into
+# Q_CTR_SVC). The main service is the ingress service: the one Traefik routes to, and the only
+# one Hola gives the routing alias `<id>` (attachRoutingAlias / attachToHolaNetwork,
+# compose-network.ts, from the manifest's `ingress.service`). Exactly one container must carry
+# it. A multi-service app lists its sidecars too (backrest's yq `backrest-hola-autowire`), so
+# "the first `docker ps` match" probed a sidecar with no exposed port (hola#810).
+Q_CTR=""; Q_CTR_SVC=""
+q_container() {
+  local id=$1 rows main n names
+  Q_CTR=""; Q_CTR_SVC=""
+  rows=$(q_deployment_containers "$id")
+  [[ -n "${rows//[[:space:]]/}" ]] || { Q_REASON="no running container is labelled sh.hola.deployment=$id"; return 1; }
+  main=$(awk -F'|' -v id="$id" '{ n = split($3, a, " "); for (i = 1; i <= n; i++) if (a[i] == id) { print; break } }' <<<"$rows")
+  n=$(grep -c . <<<"$main" || true)
+  names=$(awk -F'|' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $1, ($2 == "" ? "no compose service" : $2) }' <<<"$rows")
+  if (( n != 1 )); then
+    Q_REASON="$( ((n == 0)) && echo "none" || echo "$n") of $id's containers carry its routing alias '$id', so its main service cannot be told apart: $names"
+    return 1
+  fi
+  Q_CTR=${main%%|*}; Q_CTR_SVC=$(cut -d'|' -f2 <<<"$main")
+}
 
 # A provider app declares privileged grants (backup@1, restore@1). Without consent the install must be
 # REFUSED and leave no deployment behind; the next case installs it WITH consent.
@@ -897,12 +926,12 @@ q_provider_install() {
     jq -e --arg g "$g" '(.contracts.granted // []) | index($g) != null' <<<"$grants" >/dev/null 2>&1 \
       || { Q_REASON="the server does not list $g as granted on the consented install"; return 1; }
   done
-  ctr=$(q_container "$Q_PROV_ID")
-  [[ -n "$ctr" ]] || { Q_REASON="no running container for the provider deployment $Q_PROV_ID"; return 1; }
+  q_container "$Q_PROV_ID" || { Q_REASON="the provider's main container: $Q_REASON"; return 1; }
+  ctr=$Q_CTR
   Q_PROV_TOKEN=$(at_ssh "docker inspect $ctr --format '{{range .Config.Env}}{{println .}}{{end}}'" | tr -d '\r' | sed -n 's/^HOLA_CONTRACT_TOKEN=//p' | head -1)
   [[ -n "$Q_PROV_TOKEN" ]] || { Q_REASON="the consented provider's container carries no contract token"; return 1; }
   qr_add_secret HOLA_CONTRACT_TOKEN "$Q_PROV_TOKEN"
-  Q_REASON="consented install recorded ${Q_PROVIDER_GRANTS[*]} and injected the contract token"
+  Q_REASON="consented install recorded ${Q_PROVIDER_GRANTS[*]} and injected the contract token into its main service ($Q_CTR_SVC)"
 }
 q_need_provider() { [[ -n "$Q_PROV_ID" ]] || { Q_REASON="provider app not installed (grant-applied did not pass)"; return 1; }; }
 
@@ -947,9 +976,11 @@ q_ip_targets() {
 q_isolation_platform() {
   if is_dry; then return 0; fi
   q_need_provider || return 1
-  local actr pctr
-  actr=$(q_container "$AT_DEPLOY_ID"); pctr=$(q_container "$Q_PROV_ID")
-  [[ -n "$actr" && -n "$pctr" ]] || { Q_REASON="no running container for the app or the provider"; return 1; }
+  local actr pctr asvc psvc
+  q_container "$AT_DEPLOY_ID" || { Q_REASON="the app's main container: $Q_REASON"; return 1; }
+  actr=$Q_CTR; asvc=$Q_CTR_SVC
+  q_container "$Q_PROV_ID" || { Q_REASON="the provider's main container: $Q_REASON"; return 1; }
+  pctr=$Q_CTR; psvc=$Q_CTR_SVC
   q_ip_targets "$actr" hola-server:3001 hola-contracts:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 \
     || { Q_REASON="app: $Q_REASON"; return 1; }
   # shellcheck disable=SC2086 # Q_IP_TARGETS is ip:port words
@@ -962,7 +993,7 @@ q_isolation_platform() {
   # shellcheck disable=SC2086
   q_probe_blocked "$pctr" hola-api:3001 hola-web:80 authentik-server:9000 authentik-postgres:5432 $Q_IP_TARGETS \
     || { Q_REASON="provider: $Q_REASON"; return 1; }
-  Q_REASON="from the app and the provider, the API, dashboard, identity provider and its database are unreachable by name and by address"
+  Q_REASON="from the app's ($asvc) and the provider's ($psvc) main services, the API, dashboard, identity provider and its database are unreachable by name and by address"
 }
 q_peer_targets() { # q_peer_targets <container> -> ip:port pairs of that container, one per line
   local c=$1 ips ports ip port
@@ -973,27 +1004,32 @@ q_peer_targets() { # q_peer_targets <container> -> ip:port pairs of that contain
 q_isolation_peer() {
   if is_dry; then return 0; fi
   q_need_provider || return 1
-  local actr pctr members nets id c targets
-  actr=$(q_container "$AT_DEPLOY_ID"); pctr=$(q_container "$Q_PROV_ID")
-  [[ -n "$actr" && -n "$pctr" ]] || { Q_REASON="no running container for the app or the provider"; return 1; }
+  local actr pctr asvc psvc members nets id c targets all
+  q_container "$AT_DEPLOY_ID" || { Q_REASON="the app's main container: $Q_REASON"; return 1; }
+  actr=$Q_CTR; asvc=$Q_CTR_SVC
+  q_container "$Q_PROV_ID" || { Q_REASON="the provider's main container: $Q_REASON"; return 1; }
+  pctr=$Q_CTR; psvc=$Q_CTR_SVC
   members=$(at_ssh "docker network inspect hola --format '{{range .Containers}}{{.Name}} {{end}}'" || true)
   for id in $AT_DEPLOY_ID $Q_PROV_ID; do
     if grep -q "hola-$id" <<<"$members"; then Q_REASON="the app container of $id is on the shared hola network"; return 1; fi
   done
-  for c in $actr $pctr; do
+  # EVERY container of both deployments, sidecars included: a sidecar on the shared network is
+  # as much a breach as the main service.
+  all=$( { q_deployment_containers "$AT_DEPLOY_ID"; q_deployment_containers "$Q_PROV_ID"; } | cut -d'|' -f1)
+  for c in $all; do
     nets=$(at_ssh "docker inspect $c --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}'" || true)
     [[ -n "${nets// /}" ]] || { Q_REASON="could not read $c's networks"; return 1; }
     if grep -qE '(^| )hola( |$)' <<<"$nets"; then Q_REASON="$c is attached to the hola network"; return 1; fi
   done
   targets=$(q_peer_targets "$pctr" | paste -sd' ' -)
-  [[ -n "$targets" ]] || { Q_REASON="the provider exposes no address and port to probe"; return 1; }
+  [[ -n "$targets" ]] || { Q_REASON="the provider's main service ($psvc, $pctr) exposes no address and port to probe"; return 1; }
   # shellcheck disable=SC2086 # targets are host:port words
   q_probe_blocked "$actr" $targets || { Q_REASON="app -> provider: $Q_REASON"; return 1; }
   targets=$(q_peer_targets "$actr" | paste -sd' ' -)
-  [[ -n "$targets" ]] || { Q_REASON="the app exposes no address and port to probe"; return 1; }
+  [[ -n "$targets" ]] || { Q_REASON="the app's main service ($asvc, $actr) exposes no address and port to probe"; return 1; }
   # shellcheck disable=SC2086
   q_probe_blocked "$pctr" $targets || { Q_REASON="provider -> app: $Q_REASON"; return 1; }
-  Q_REASON="neither app is on the hola network and neither reaches the other's address"
+  Q_REASON="no container of either app is on the hola network, and neither main service ($asvc, $psvc) reaches the other's address"
 }
 # The provider's contract token is the real under-privileged principal: it may use its own
 # contract routes and nothing else (authorizeRequest, `outside-contract`). A read-only OIDC
@@ -1018,8 +1054,8 @@ q_gateway_scope() {
   if is_dry; then return 0; fi
   q_need_provider || return 1
   local pctr out c
-  pctr=$(q_container "$Q_PROV_ID")
-  [[ -n "$pctr" ]] || { Q_REASON="no running container for the provider"; return 1; }
+  q_container "$Q_PROV_ID" || { Q_REASON="the provider's main container: $Q_REASON"; return 1; }
+  pctr=$Q_CTR
   out=$(q_probe "$pctr" "$GW_SCRIPT" /api/deployments /api/system/status /api/contracts/backup/status/qualify-probe) \
     || { Q_REASON="the probe container could not run in the provider's network"; return 1; }
   Q_BAD=""
@@ -1039,7 +1075,7 @@ q_provider_remove() {
   AT_DEPLOY_ID=$Q_PROV_ID; AT_APP_URL=$Q_PROV_URL
   at_uninstall "$PROVIDER_APP" "$LOG_DIR/fresh/provider" || rc=$?
   AT_DEPLOY_ID=$sid; AT_APP_URL=$surl; Q_PROV_ID=""; Q_PROV_TOKEN=""
-  (( rc == 0 )) || { Q_REASON="the provider's containers were left behind"; return 1; }
+  (( rc == 0 )) || { Q_REASON="provider: $(at_uninstall_reason "$ROOT_DIR")"; return 1; }
 }
 
 # --- replacement-host recovery (G06), opt-in phase `recovery` ----------------------------
@@ -1293,7 +1329,7 @@ q_bundle_remove() {
   local app; app=$(q_bundle_app "$1")
   [[ -n "$Q_BUNDLE_ID" ]] || { Q_REASON="$app is not installed (its install case failed)"; return 1; }
   AT_DEPLOY_ID=$Q_BUNDLE_ID
-  at_uninstall "$app" "$LOG_DIR/catalog/$app" || { Q_REASON="$app's containers were left behind"; return 1; }
+  at_uninstall "$app" "$LOG_DIR/catalog/$app" || { Q_REASON="$app: $(at_uninstall_reason "$ROOT_DIR")"; return 1; }
   Q_BUNDLE_ID=""
 }
 run_catalog_phase() {
@@ -1438,7 +1474,7 @@ q_finish_and_scrub() {
   snapshots=$(find "$LOG_DIR" -type f -name 'env.*' 2>/dev/null | tr '\n' ' ' || true)
   QR_SECRET_FILES="$HOLA_ENV_OUT $snapshots"
   qr_finish > "$LOG_DIR/.verdict" 2>&1 || true
-  logfiles=$(find "$LOG_DIR" -type f \( -name '*.log' -o -name '*.err' -o -name '*.json' -o -name 'env.*' \) ! -name 'report.json' 2>/dev/null || true)
+  logfiles=$(find "$LOG_DIR" -type f \( -name '*.log' -o -name '*.err' -o -name '*.json' -o -name '*.txt' -o -name 'env.*' \) ! -name 'report.json' 2>/dev/null || true)
   # shellcheck disable=SC2086
   [[ -z "$logfiles" ]] || qr_scrub $logfiles
 }
