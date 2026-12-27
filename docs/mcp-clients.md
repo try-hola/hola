@@ -81,24 +81,32 @@ A user's access is decided by a binding to a profile, per user only (`hola mcp b
 <userUuid> --profile <id>`); a binding to a whole group is not supported. Under `none` mode only
 Hola tokens are offered.
 
-## Named clients: NOT RUN
+## Client and exposure matrix
 
-| Client | Status |
-|---|---|
-| Claude Code | NOT RUN |
-| Claude Desktop | NOT RUN |
-| Cursor | NOT RUN |
-| VS Code | NOT RUN |
+A row says "tested" only with a passing run recorded in
+`specs/002-mcp-aggregation/qualification/mcp-qualification.md`, with the client's version and date.
+None has one yet.
 
-No named client has been qualified against the endpoint. A client that speaks Streamable HTTP and
-can send one of the two headers above may work; that is untested. Slice 07 of the spec owns
-qualification.
+| Client | Private exposure | Public exposure |
+|---|---|---|
+| Claude Code (OAuth) | not tested | not tested |
+| Claude Code (header token) | not tested | not tested |
+| Claude Desktop / claude.ai connector | not tested | not tested |
+| Claude API MCP connector | not tested | not tested |
+| ChatGPT connector | not tested | not tested |
+| Cursor | not tested | not tested |
+| VS Code | not tested | not tested |
+
+Tailscale exposure is not supported. A client that speaks Streamable HTTP and can send one of the two
+headers above may work; that is untested.
 
 ## Protocol versions and list refresh
 
-The gateway is stateless: it keeps no session for a client. The aggregate offers every client the
-protocol version `2025-06-18` surface that the pinned gateway supports, and the setup forms send
-`MCP-Protocol-Version: 2025-06-18`. A changed tool list is seen only when the client lists tools
+The gateway is stateless: it keeps no session for a client. Measured against the pinned gateway, a
+client asking for `2025-03-26`, `2025-06-18` or `2025-11-25` gets that version and can list tools.
+A `2026-07-28` request was refused (`initialize` answered "method not found" and `tools/list` asked
+for request metadata) with upstreams that do not implement that revision; serving it with upstreams
+that do has not been run. The setup forms send `MCP-Protocol-Version: 2025-06-18`. A changed tool list is seen only when the client lists tools
 again, so a client must refresh (or reconnect) after an operator changes a grant or an app adds a
 tool. A revoked or rotated token stops working on the next request. A token's "last used" time is
 updated about every two minutes, not on every request.

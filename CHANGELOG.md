@@ -7,8 +7,21 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+### Added
+
+- **A cap on MCP requests in progress** (experimental, off by default): `HOLA_MCP_MAX_IN_FLIGHT`
+  (default 64, 1 to 1000) is enforced by Traefik on the MCP route, over it answers `429`, and
+  `hola mcp status` and Settings → MCP show it.
+- **`bin/vm-qualify --phase mcp`**: the maintainers' real-host checks of the MCP gateway. It runs
+  only when named and its report is not release evidence.
+- Settings → MCP says that some apps turn MCP on with their own setting, on the app's
+  Configuration tab ([#812](https://github.com/try-hola/hola/issues/812)).
+
 ### Changed
 
+- **MCP wording**: the README, extending guide and launch claims HC-026 and HC-027 now say the
+  platform MCP endpoint is implemented but experimental and off by default, and that a fresh
+  install of Omnigraph 0.2.0 or Hindsight 0.3.2 closes the app's own `/mcp` by default.
 - **Security reporting commitment** ([SECURITY.md](SECURITY.md#what-to-expect)): the
   maintainer acknowledges every report within 7 days; once a report is confirmed, we share a
   plan for the fix, with no promised fix date; disclosure follows a 90-day coordinated window.

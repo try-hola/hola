@@ -173,8 +173,12 @@ is for a maintainer or early tester who switches it on deliberately. Client form
   adapter's recent allow and refuse decisions. There is no tool-call view.
 - **Doctor.** `hola doctor` has an `mcp` area with an action for each failing check, and the
   support bundle (`hola doctor --export`) has an `mcp` section of states and counts.
+- **Upgrade and rollback.** One that changes what an endpoint declares withdraws it until it is
+  consented again.
 - **Restore.** A restore leaves MCP off, even if the host gate is on, and keeps the audit log. Enable
   it again deliberately and review profiles and tokens first.
+- **Limits.** Concurrency, token deletion, network reach and unsupported features are listed in
+  [OPERATIONS.md](OPERATIONS.md#mcp-gateway-settings-not-shipped).
 
 ## Troubleshoot
 
