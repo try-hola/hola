@@ -20,7 +20,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
 ### Changed
 
 - **MCP wording**: the README, extending guide and launch claims HC-026 and HC-027 now say the
-  platform MCP endpoint is implemented but experimental and off by default, and that a fresh
+  platform MCP endpoint is implemented but experimental, off by default and not shipped as supported, and that a fresh
   install of Omnigraph 0.2.0 or Hindsight 0.3.2 closes the app's own `/mcp` by default.
 - **Security reporting commitment** ([SECURITY.md](SECURITY.md#what-to-expect)): the
   maintainer acknowledges every report within 7 days; once a report is confirmed, we share a
