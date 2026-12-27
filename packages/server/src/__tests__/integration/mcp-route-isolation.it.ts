@@ -137,7 +137,11 @@ interface Wire {
 }
 
 /** `tools/list` from the host, through Traefik's published TLS port. */
-function viaTraefik(key?: string, rpc: object = { jsonrpc: '2.0', id: rpcId++, method: 'tools/list' }): Promise<Wire> {
+function viaTraefik(
+  key?: string,
+  rpc: object = { jsonrpc: '2.0', id: rpcId++, method: 'tools/list' },
+  hostHeader: string = DOMAIN,
+): Promise<Wire> {
   const body = JSON.stringify(rpc);
   return new Promise((resolve) => {
     const req = https.request(
@@ -149,7 +153,7 @@ function viaTraefik(key?: string, rpc: object = { jsonrpc: '2.0', id: rpcId++, m
         servername: DOMAIN,
         rejectUnauthorized: false,
         headers: {
-          host: DOMAIN,
+          host: hostHeader,
           'content-type': 'application/json',
           accept: 'application/json, text/event-stream',
           'mcp-protocol-version': '2025-06-18',
@@ -171,13 +175,17 @@ function viaTraefik(key?: string, rpc: object = { jsonrpc: '2.0', id: rpcId++, m
 }
 
 /** One `tools/call` through Traefik; `id` is the JSON-RPC id the upstream counts. */
-function callViaTraefik(id: number): Promise<Wire> {
-  return viaTraefik('key-alpha', {
-    jsonrpc: '2.0',
-    id,
-    method: 'tools/call',
-    params: { name: `${T1}_search`, arguments: {} },
-  });
+function callViaTraefik(id: number, hostHeader: string = DOMAIN): Promise<Wire> {
+  return viaTraefik(
+    'key-alpha',
+    {
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name: `${T1}_search`, arguments: {} },
+    },
+    hostHeader,
+  );
 }
 
 interface UpstreamStats {
@@ -545,9 +553,14 @@ describe.skipIf(!dockerOk || !isRoot)(
         const before = await authzDecisions();
         const refused = await callViaTraefik(9100);
         expect(refused.status).toBe(429);
+        // The same route under another spelling of its Host header (the router matches both) is the same
+        // bucket, not a fresh one.
+        expect((await callViaTraefik(9101, DOMAIN.toUpperCase())).status).toBe(429);
+        expect((await callViaTraefik(9102, `${DOMAIN}:443`)).status).toBe(429);
         // Refused at the ingress: neither the adapter nor the upstream saw it.
         expect(await authzDecisions()).toBe(before);
-        expect((await upstreamControl<UpstreamStats>('/__control/stats')).callIds).not.toHaveProperty('9100');
+        const seen = (await upstreamControl<UpstreamStats>('/__control/stats')).callIds;
+        for (const id of ['9100', '9101', '9102']) expect(seen).not.toHaveProperty(id);
         for (const answer of await Promise.all(open)) expect(answer.status).toBe(200);
       } finally {
         await upstreamControl('/__control/mode', { mode: 'ok' });

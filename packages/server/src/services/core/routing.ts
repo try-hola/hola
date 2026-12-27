@@ -312,6 +312,9 @@ export function mcpRouteDecision(env: NodeJS.ProcessEnv, ctx: McpRouteContext): 
   };
 }
 
+/** The request header the MCP route's in-flight cap groups on; set and removed by Traefik, never forwarded. */
+export const MCP_INFLIGHT_BUCKET_HEADER = 'X-Hola-Mcp-Inflight';
+
 /** The MCP route's Traefik file (deterministic). */
 function renderMcpRouteConfig(route: McpRoute, baseDomain: string, certResolver?: string): string {
   const router: Record<string, unknown> = {
@@ -321,10 +324,18 @@ function renderMcpRouteConfig(route: McpRoute, baseDomain: string, certResolver?
     tls: routerTlsBlock(baseDomain, certResolver),
   };
   // The source check runs first, so a refused source never occupies an in-flight slot. The bound is one
-  // bucket for the whole route (grouped by request host), not one per client address.
+  // bucket for the whole route, not one per client address. Grouping by request host would not be one:
+  // Traefik keys that on the raw Host header, so `MCP.example.com` or `mcp.example.com:443` match the
+  // router and each get a bucket of their own. Instead every request carries the same value in a header
+  // Hola sets (overwriting any client value), the cap groups on it, and the header is removed again
+  // before the request leaves for the gateway.
   const middlewares: Record<string, unknown> = {
     ...(route.sourceRange ? { 'hola-mcp-private': { ipAllowList: { sourceRange: route.sourceRange } } } : {}),
-    'hola-mcp-inflight': { inFlightReq: { amount: route.maxInFlight, sourceCriterion: { requestHost: true } } },
+    'hola-mcp-inflight-bucket': { headers: { customRequestHeaders: { [MCP_INFLIGHT_BUCKET_HEADER]: 'route' } } },
+    'hola-mcp-inflight': {
+      inFlightReq: { amount: route.maxInFlight, sourceCriterion: { requestHeaderName: MCP_INFLIGHT_BUCKET_HEADER } },
+    },
+    'hola-mcp-inflight-unbucket': { headers: { customRequestHeaders: { [MCP_INFLIGHT_BUCKET_HEADER]: '' } } },
   };
   router.middlewares = Object.keys(middlewares);
   const http: Record<string, unknown> = {

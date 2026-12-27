@@ -647,8 +647,8 @@ any case or with a trailing dot, is refused like any other platform name. Under
 
 **Limits and behavior.** These are what an early tester should know before turning the switch on.
 
-- *Concurrency.* The cap counts requests in progress per route host, not per credential or client, so
-  one client can use all of it. With 200 concurrent slow calls at the default, 64 were served and 136
+- *Concurrency.* The cap counts requests in progress across the whole route, not per credential or
+  client, so one client can use all of it. With 200 concurrent slow calls at the default, 64 were served and 136
   refused; the gateway used about 25 MiB (about 54 MiB with no cap). `hola mcp status` shows the value.
   Each response is also held in memory while it is relayed.
 - *Result size.* In the measured run a 1 MB tool result was delivered, and results of 4 MB and

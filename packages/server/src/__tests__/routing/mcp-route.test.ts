@@ -7,6 +7,7 @@ import { describe, test, expect } from 'bun:test';
 import { parse as parseYAML } from 'yaml';
 
 import {
+  MCP_INFLIGHT_BUCKET_HEADER,
   mcpRouteDecision,
   RealRoutingService,
   reservedCoreHosts,
@@ -14,6 +15,14 @@ import {
   type McpRouteContext,
 } from '../../services/core/routing';
 import { MockStorageService } from '../../services/core/storage';
+
+/** The in-flight cap's middlewares, in router order (set the bucket value, cap, remove the value). */
+const INFLIGHT_CHAIN = ['hola-mcp-inflight-bucket', 'hola-mcp-inflight', 'hola-mcp-inflight-unbucket'];
+const inflightBlocks = (amount: number): Record<string, unknown> => ({
+  'hola-mcp-inflight-bucket': { headers: { customRequestHeaders: { 'X-Hola-Mcp-Inflight': 'route' } } },
+  'hola-mcp-inflight': { inFlightReq: { amount, sourceCriterion: { requestHeaderName: 'X-Hola-Mcp-Inflight' } } },
+  'hola-mcp-inflight-unbucket': { headers: { customRequestHeaders: { 'X-Hola-Mcp-Inflight': '' } } },
+});
 
 const READY: McpRouteContext = {
   providerEnabled: true,
@@ -102,11 +111,10 @@ describe('emitMcpRoute', () => {
     expect(router.service).toBe('hola-mcp');
     expect(router.tls).toBeDefined();
     // The source check runs first, so a refused source never occupies an in-flight slot.
-    expect(router.middlewares).toEqual(['hola-mcp-private', 'hola-mcp-inflight']);
-    // One bucket for the whole route (by request host), not one per client address.
-    expect(doc.http.middlewares['hola-mcp-inflight']).toEqual({
-      inFlightReq: { amount: 8, sourceCriterion: { requestHost: true } },
-    });
+    expect(router.middlewares).toEqual(['hola-mcp-private', ...INFLIGHT_CHAIN]);
+    // One bucket for the whole route, not one per client address or per spelling of the Host header.
+    expect(Object.keys(doc.http.middlewares)).toEqual(['hola-mcp-private', ...INFLIGHT_CHAIN]);
+    for (const name of INFLIGHT_CHAIN) expect(doc.http.middlewares[name]).toEqual(inflightBlocks(8)[name]);
     expect(doc.http.services['hola-mcp'].loadBalancer.servers).toEqual([{ url: 'http://172.18.0.5:3000' }]);
     expect(doc.http.middlewares['hola-mcp-private']).toEqual({
       ipAllowList: { sourceRange: ['10.0.0.0/8', 'fc00::/7'] },
@@ -117,8 +125,27 @@ describe('emitMcpRoute', () => {
   test('public: only the in-flight cap', async () => {
     const { storage } = await emit({ host: 'mcp.example.com', url: 'http://172.18.0.5:3000', maxInFlight: 8 });
     const doc = parseYAML(await storage.readFileAsString('runtime/traefik/mcp.yml'));
-    expect(doc.http.routers['hola-mcp'].middlewares).toEqual(['hola-mcp-inflight']);
-    expect(Object.keys(doc.http.middlewares)).toEqual(['hola-mcp-inflight']);
+    expect(doc.http.routers['hola-mcp'].middlewares).toEqual(INFLIGHT_CHAIN);
+    expect(doc.http.middlewares).toEqual(inflightBlocks(8));
+  });
+
+  test('the cap groups on a value Hola sets, never on the client-controlled Host header, and the value is not forwarded', async () => {
+    const { storage } = await emit(privateRoute);
+    const doc = parseYAML(await storage.readFileAsString('runtime/traefik/mcp.yml'));
+    // Traefik keys `requestHost` on the raw Host header: `MCP.example.com` or `mcp.example.com:443` would
+    // each get a bucket of their own. The header is overwritten before the cap reads it.
+    expect(JSON.stringify(doc)).not.toMatch(/requestHost|ipStrategy/);
+    const set = doc.http.middlewares['hola-mcp-inflight-bucket'].headers.customRequestHeaders;
+    const cap = doc.http.middlewares['hola-mcp-inflight'].inFlightReq.sourceCriterion;
+    const unset = doc.http.middlewares['hola-mcp-inflight-unbucket'].headers.customRequestHeaders;
+    expect(cap).toEqual({ requestHeaderName: MCP_INFLIGHT_BUCKET_HEADER });
+    expect(set).toEqual({ [MCP_INFLIGHT_BUCKET_HEADER]: 'route' });
+    // An empty value is Traefik's way of removing a request header: the gateway never sees it.
+    expect(unset).toEqual({ [MCP_INFLIGHT_BUCKET_HEADER]: '' });
+    const chain = doc.http.routers['hola-mcp'].middlewares as string[];
+    expect(chain.indexOf('hola-mcp-inflight-bucket')).toBeLessThan(chain.indexOf('hola-mcp-inflight'));
+    expect(chain.indexOf('hola-mcp-inflight')).toBeLessThan(chain.indexOf('hola-mcp-inflight-unbucket'));
+    expect(chain.at(-1)).toBe('hola-mcp-inflight-unbucket');
   });
 
   test('absent: the file is removed (it is never left stale)', async () => {
