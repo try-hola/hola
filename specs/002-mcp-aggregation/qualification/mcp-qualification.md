@@ -300,8 +300,19 @@ Merge gates (plan.md § Merge gates (slice 07)):
 
 - [x] 1. Every R-row is PASS with output, FAIL with the reason, or NOT RUN with its blocker (R4 failed
   its volume clause at the candidate and passes on the branch).
-- [ ] 2. Gates and release checks exit 0 and the decision report's unmet conditions match `main`'s:
-  see the final gate run below.
+- [x] 2. Gates and release checks exit 0 (below); the decision report is unchanged by this branch
+  (NO-GO, 23 reasons, no decision file edited).
 - [x] 3. Pending 8, 13, 14, 15 recorded; non-chosen conditional tasks marked not applicable. T864
   waits for the bench (T842/T843).
 - [x] 4. No issue closed, nothing tagged, published or announced.
+
+## Final gates (T889), 2026-12-27, branch head
+
+| Gate | Result |
+|---|---|
+| `bun run lint` | 0 errors, 1 web warning (present before this branch) |
+| `bun run typecheck`, `bun run build` | exit 0 |
+| `bun run test` | server 4732, web 608, cli 868 (+6 skipped), release 464; 0 failed |
+| `format:check` | clean |
+| `bin/**/*.selftest.sh` | all 16 pass |
+| `docs check`, `launch claims check`, `ledger check`, `decision check` | exit 0 |
