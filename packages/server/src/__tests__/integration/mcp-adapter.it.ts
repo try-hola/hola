@@ -202,6 +202,39 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
     await expectVolumesRemoved(volumes);
   }, 120_000);
 
+  test('adapter cost per request, idle and under load (hola#751 item 3; measurement, not a bound)', async () => {
+    await svc.createProfile({ id: 'measure', name: 'Measure' });
+    const t = await svc.createToken({ name: 'measure', profile: 'measure' });
+    const memory = async () =>
+      (await sh(`docker stats --no-stream --format '{{.MemUsage}}' ${CONTAINER}`, 30_000)).stdout.split('/')[0]!.trim();
+    const timed = async () => {
+      const started = performance.now();
+      const answer = await check(bearer(t.token));
+      return { status: answer.status, ms: performance.now() - started };
+    };
+    const summary = (runs: { status: number; ms: number }[]) => {
+      const ms = runs.map((r) => r.ms).sort((a, b) => a - b);
+      const at = (q: number) => Number(ms[Math.min(ms.length - 1, Math.floor(q * ms.length))]!.toFixed(1));
+      return {
+        requests: runs.length,
+        ok: runs.filter((r) => r.status === 200).length,
+        p50ms: at(0.5),
+        p95ms: at(0.95),
+        maxMs: at(1),
+      };
+    };
+    const idle: { status: number; ms: number }[] = [];
+    for (let i = 0; i < 50; i++) idle.push(await timed());
+    const memoryIdle = await memory();
+    const loaded = await Promise.all(Array.from({ length: 200 }, timed));
+    console.log(
+      `[qualification] adapter ${JSON.stringify({ idle: summary(idle), concurrent200: summary(loaded), memoryIdle, memoryAfterLoad: await memory() })}`,
+    );
+    expect(idle.every((r) => r.status === 200)).toBe(true);
+    expect(loaded.every((r) => r.status === 200)).toBe(true);
+    await svc.revokeToken(t.id);
+  }, 120_000);
+
   test('the container runs as uid 65533 with group 64991, on a read-only root, with no capabilities', async () => {
     const id = await sh(`docker exec ${CONTAINER} id`, 15_000);
     expect(id.stdout).toContain('uid=65533');
