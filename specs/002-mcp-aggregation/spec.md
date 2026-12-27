@@ -700,6 +700,25 @@ tasks: [tasks-slice07.md](./tasks-slice07.md).
   trust check, the fixture rows stay on the Docker lane (where they already pass) and the real-host
   two-app row uses the two pilot apps; the record says which.
 
+### Session 2026-12-27 (slice 07 owner decisions)
+
+The owner answered the four open decisions of the slice 07 design pass. Pending 16 stays
+conditional: it is raised only if R22's measurement is positive.
+
+- Q: Pending 8, the concurrency bound? → A: **(B)**, a generic cap on in-flight MCP requests at the
+  ingress (Traefik `inFlightReq` on the MCP route), sized by `HOLA_MCP_MAX_IN_FLIGHT` and reported in
+  status. Tasks T859 and T860 apply.
+- Q: Pending 13, the privilege used to delete Authentik tokens (#747 item 2)? → A: **(a)**, not
+  ship-blocking. It is documented as a known limit and #747 stays open. T862 applies; T863 does not.
+- Q: Pending 14, the network path as shipped (#661, #740)? → A: **(a)**, acceptable once the
+  real-host isolation checks (R16) pass on the test bench. Nothing is closed by this decision: #661's
+  closure comment is drafted, conditional on the bench result, and #740 stays open with its reopen
+  trigger. T864 applies after T842 and T843; T865 does not.
+- Q: Pending 15, the release decision? → A: **(B)**, MCP stays experimental and disabled by default.
+  Docs and claims say so (HC-026 and HC-027 are corrected for accuracy, not promoted). #812's note on
+  Settings → MCP is in; #813's enablement panel is not part of this slice. No release notes promote
+  MCP. T888 (B) applies; T886 and T887 do not.
+
 ## Fixed Decisions for Planning
 
 The implementation plan MUST treat these decisions as settled unless implementation research
@@ -2799,12 +2818,12 @@ Recorded, not decided. None blocks slice 02 unless stated.
    automatically; see Clarifications, Session 2026-12-18 (slice 05).)* ~~exact tool allowlist by
    default vs explicit all-tools with disclosure (FR-049 allows both; the UI default is a slice 05
    decision the owner may want to make).~~
-8. **Concurrency bound**: accept `localRateLimit` + `responseIdleTimeout` as the MVP resource bound,
+8. *(**Decided 2026-12-27 by the owner: option (B)** — a generic in-flight cap at the ingress, with a setting and a status field; see Clarifications, Session 2026-12-27 (slice 07 owner decisions).)* **Concurrency bound**: accept `localRateLimit` + `responseIdleTimeout` as the MVP resource bound,
    or require a concurrency cap the gateway lacks (CONC-1) before launch (slice 03/07).
    *(2026-12-17, slice 03 design: slice 03 ships `localRateLimit` + `responseIdleTimeout` as the
    MVP bound, configurable and reported as `concurrencyBound: none` in status; the launch decision
    is still open and belongs to slice 07.)*
-   **OPEN for the owner (2026-12-27, slice 07 design).** Options and blast radii:
+   Options and blast radii as put to the owner (2026-12-27, slice 07 design):
    **(A) Accept the rate limit and idle timeout as the bound** (today: 600 requests a minute and a
    120 s response idle timeout, both configurable), measured by R20 and stated as a limit; status keeps
    `concurrencyBound: none`. Blast radius: none in code; a burst of slow calls can hold up to roughly
@@ -2855,7 +2874,7 @@ Recorded, not decided. None blocks slice 02 unless stated.
    bundle version adds the new version's default on upgrade (`upgrade-env.ts`), so a gateway-only default
    would also have closed the route of every upgraded install. Options: plan.md § Slice 06, OPEN-2.
 
-13. **OPEN — FR-057 token-deletion privilege (#747 item 2)** *(added 2026-12-27 by the slice 07
+13. **Decided 2026-12-27 by the owner: option (a)** (not ship-blocking; documented as a known limit, #747 stays open). **FR-057 token-deletion privilege (#747 item 2)** *(added 2026-12-27 by the slice 07
    design pass).* When an OAuth binding is removed, Hola deletes the user's MCP access and refresh
    tokens in Authentik with the **admin bootstrap token**, because Authentik 2025.10 lets only a
    token's owner or a superuser list and delete it (`provisioner.ts` `deleteMcpAccessTokens`). The
@@ -2875,7 +2894,7 @@ Recorded, not decided. None blocks slice 02 unless stated.
    status. Blast radius: a settings and status change; operators who remove the bootstrap token lose
    clean-up silently unless status is watched.
    **Recommendation: (a).** Slice 07 tasks T862 (a) or T863 (b, c) plug in.
-14. **OPEN — the network path as shipped (#661, #740)** *(added 2026-12-27).* The gateway reaches an
+14. **Decided 2026-12-27 by the owner: option (a)** (acceptable once the real-host isolation checks of R16 pass; #661 is not closed by this decision, #740 stays open). **The network path as shipped (#661, #740)** *(added 2026-12-27).* The gateway reaches an
    app through a declared attachment to that deployment's **whole default network** while its MCP
    participation is enabled, and is confined to the consented endpoint by generated configuration
    (owner decision 2, 2026-12-16; ADR 0008 `mcp` row), not by a per-service network. Measured so far:
@@ -2897,7 +2916,7 @@ Recorded, not decided. None blocks slice 02 unless stated.
    until (b). Blast radius: Pending 15 cannot be "optional beta".
    **Recommendation: (a)**, decided after R16's result; if R16 fails, the result is a blocker and this
    question returns to the owner with the failing case.
-15. **OPEN — the release decision** *(added 2026-12-27; the brief requires an explicit owner go/no-go).*
+15. **Decided 2026-12-27 by the owner: option (B)** (MCP stays experimental and off by default; docs and claims say so; #812's Settings → MCP note ships, #813's panel does not; no release notes promoting MCP). **The release decision** *(added 2026-12-27; the brief requires an explicit owner go/no-go).*
    Today the platform code is in `cli-v0.11.0-rc.19` through `rc.21`, off by default, documented as
    not shipped; the pilot bundles are offered as gated versions to rc.20+ hosts. Options:
    **(A) Qualified optional beta.** Documented as a supported, optional beta for exactly the
@@ -3007,9 +3026,9 @@ Follow-ups recorded (out of scope here): migrate other app secrets out of releas
 > **Status 2026-12-27 (slice 07 design):** slice 07 is planned in
 > [plan.md § Slice 07 detailed design](./plan.md#slice-07-detailed-design-mcp-gateway-07) and
 > [tasks-slice07.md](./tasks-slice07.md) (T800–); answers in Clarifications, Session 2026-12-27
-> (slice 07). Owner Decisions Pending 8 and 13–15 are **OPEN** for the owner (16 is raised only if a
-> measurement calls for it). The release verdict is the owner's (Pending 15); until it is taken MCP
-> aggregation stays off by default and documented as not shipped.
+> (slice 07). Owner Decisions Pending 8 and 13–15 were decided by the owner on 2026-12-27 (8: (B); 13: (a);
+> 14: (a), conditional on R16; 15: (B)); 16 is raised only if a measurement calls for it. MCP
+> aggregation stays experimental, off by default and not a supported feature.
 >
 > **Status 2026-12-20 (slice 06 design):** slice 06 is planned in
 > [plan.md § Slice 06 detailed design](./plan.md#slice-06-detailed-design-mcp-gateway-06),
