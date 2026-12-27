@@ -1,0 +1,39 @@
+{
+  "name": "fixture-a",
+  "version": "1.0.0",
+  "title": "Fixture-A",
+  "description": "A test fixture MCP upstream for release qualification. Not for use.",
+  "category": "developer-tools",
+  "tags": [
+    "mcp",
+    "test"
+  ],
+  "ingress": {
+    "service": "upstream",
+    "port": 8080
+  },
+  "defaults": {
+    "ports": [
+      {
+        "container": 8080,
+        "protocol": "tcp"
+      }
+    ]
+  },
+  "defaultEnv": [],
+  "accepts": [
+    "mcp@1"
+  ],
+  "mcp": [
+    {
+      "id": "default",
+      "transport": "streamable-http",
+      "service": "upstream",
+      "port": 8080,
+      "path": "/mcp",
+      "auth": {
+        "mode": "none"
+      }
+    }
+  ]
+}
