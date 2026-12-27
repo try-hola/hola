@@ -38,7 +38,14 @@ describe('mcp@1 contract entry', () => {
   test('is a provisioned, platform-provided, declared contract with an `mcp` block and no grant', () => {
     expect(MCP_CONTRACT_REF).toBe('mcp@1');
     const def = parseContractRef(MCP_CONTRACT_REF);
-    expect(def).toMatchObject({ id: 'mcp', version: 1, shape: 'provisioned', providerKind: 'platform', participation: 'declared', acceptorBlock: 'mcp' });
+    expect(def).toMatchObject({
+      id: 'mcp',
+      version: 1,
+      shape: 'provisioned',
+      providerKind: 'platform',
+      participation: 'declared',
+      acceptorBlock: 'mcp',
+    });
     expect(def?.providerGrant).toBeUndefined();
   });
 
@@ -151,10 +158,38 @@ describe('checkMcpEndpoint: each field of AppMcpEndpoint', () => {
 
 describe('checkMcpEndpoint: the path attack corpus', () => {
   const bad = [
-    '', 'mcp', '/mcp//x', '//', '/mcp/..', '/..', '/.', '/mcp/./x', '/mcp/../x',
-    '/%2e%2e/', '/%2E%2E', '/mcp%2Fx', '/mcp%2fx', '/a%00', '/%',
-    '/a\\b', '\\', '/a:b', '/a@b', '/a?x=1', '/a#f', '/a b', '/a\tb', '/a\nb', '/a\u0000b', '/a\u007fb',
-    '/ünï', '/a/é', 'http://x/', '//host/path', '/.hidden', '/a/.b',
+    '',
+    'mcp',
+    '/mcp//x',
+    '//',
+    '/mcp/..',
+    '/..',
+    '/.',
+    '/mcp/./x',
+    '/mcp/../x',
+    '/%2e%2e/',
+    '/%2E%2E',
+    '/mcp%2Fx',
+    '/mcp%2fx',
+    '/a%00',
+    '/%',
+    '/a\\b',
+    '\\',
+    '/a:b',
+    '/a@b',
+    '/a?x=1',
+    '/a#f',
+    '/a b',
+    '/a\tb',
+    '/a\nb',
+    '/a\u0000b',
+    '/a\u007fb',
+    '/ünï',
+    '/a/é',
+    'http://x/',
+    '//host/path',
+    '/.hidden',
+    '/a/.b',
     '/' + 'a'.repeat(65),
   ];
   test.each(bad)('rejects %j', (path) => {
@@ -255,4 +290,30 @@ describe('exported patterns', () => {
     expect(MCP_ENV_KEY_PATTERN.test('A-B')).toBe(false);
     expect(MCP_ENV_KEY_PATTERN.test('A'.repeat(129))).toBe(false);
   });
+});
+
+/** CEL, YAML and shell metacharacters: none may survive the shared grammar (R15). */
+const METACHARACTERS = ['"', "'", '\\', '(', ')', '&&', '||', '\n'];
+
+describe('checkMcpEndpoint: metacharacters and host-shaped services (R15)', () => {
+  test.each(METACHARACTERS)('%j is refused in an id, a service, a path, a param name and an env key', (meta) => {
+    for (const [field, value] of [
+      ['id', `a${meta}b`],
+      ['service', `a${meta}b`],
+      ['path', `/a${meta}b`],
+      ['path', `/a/{b${meta}}`],
+      ['params', { [`b${meta}`]: { env: 'K' } }],
+      ['params', { b: { env: `K${meta}` } }],
+      ['auth', { mode: 'bearer', secretEnv: `K${meta}` }],
+    ] as const) {
+      expect([field, value, checkMcpEndpoint(withField(field, value)).ok]).toEqual([field, value, false]);
+    }
+  });
+
+  test.each(['10.0.0.1', '127.0.0.1', 'api.internal', 'api:3000', 'user@api', '//api', 'http://api', '[::1]'])(
+    'a host-shaped service %j is refused',
+    (service) => {
+      expect(checkMcpEndpoint(withField('service', service)).ok).toBe(false);
+    },
+  );
 });

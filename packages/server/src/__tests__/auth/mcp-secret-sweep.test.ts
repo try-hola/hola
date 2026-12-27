@@ -5,6 +5,9 @@
  * service wrote, read back as text.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parse as parseYAML } from 'yaml';
 
 import type { DiagnosticsReport } from '@hola/shared';
 
@@ -15,6 +18,7 @@ import { mcpChecks } from '../../services/core/mcp/diagnostics';
 import { publishMcpEvents } from '../../services/core/mcp/events';
 import { RealMcpToolListing } from '../../services/core/mcp/tool-listing';
 import { MockMcpToolListing } from '../../services/core/mcp/tool-listing';
+import { mcpPaths } from '../../services/core/mcp/types';
 import { RealMcpUpstreamCredentials } from '../../services/core/mcp/upstream-credentials';
 import { getServices } from '../../services/simple-factory';
 import { started, USER_A, grantAll, type Harness } from '../mcp/access-harness';
@@ -109,6 +113,24 @@ describe('secret sweep', () => {
     }
     expect(message).not.toContain(UPSTREAM);
     expect(logs.join('\n')).not.toContain(UPSTREAM);
+  });
+});
+
+// ---- slice 07 (R14): what a copy of hola-data can hold ---------------------------------------------------------
+
+describe('a backup of hola-data holds no MCP secret', () => {
+  test('the two files holding a secret value live on their own volumes, mounted over hola-data', async () => {
+    const compose = parseYAML(await readFile(join(import.meta.dir, '../../../../compose/docker-compose.yml'), 'utf8'), {
+      merge: true,
+    }) as { services: Record<string, { volumes?: string[] }> };
+    const paths = mcpPaths('/data');
+    const mounts = (compose.services.server?.volumes ?? []).map((v) => v.split(':'));
+    expect(mounts.find(([, at]) => at === '/data')?.[0]).toBeDefined();
+    for (const file of [`${paths.secretsDir}/abcdefghij.token`, paths.adapterIntrospectionSecret]) {
+      const over = mounts.find(([source, at]) => file.startsWith(`${at}/`) && at !== '/data' && source !== undefined);
+      expect(over, `${file} is stored inside hola-data`).toBeDefined();
+      expect(over![0]).not.toBe(mounts.find(([, at]) => at === '/data')![0]);
+    }
   });
 });
 

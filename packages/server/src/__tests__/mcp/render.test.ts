@@ -614,6 +614,20 @@ describe('grammar refusals', () => {
     );
   });
 
+  test('no metacharacter reaches an expression: every input a CEL rule is built from refuses them', () => {
+    for (const meta of ['"', "'", '\\', '(', ')', '&&', '||', '\n']) {
+      const value = `a${meta}b`;
+      expect(bad({ profiles: [{ id: value, grants: [] }] })).toThrow(/profile id/);
+      expect(bad({ targets: [target({ targetId: value })] })).toThrow(/target id/);
+      expect(bad({ profiles: [{ id: 'p', grants: [{ targetId: value, tools: { kind: 'all' } }] }] })).toThrow(
+        /grant target id/,
+      );
+      expect(
+        bad({ profiles: [{ id: 'p', grants: [{ targetId: T1, tools: { kind: 'tools', names: [value] } }] }] }),
+      ).toThrow(/tool name/);
+    }
+  });
+
   test('metadata document fields', () => {
     const prm = (over: Record<string, unknown>) => ({
       resource: 'https://mcp.example.test/mcp',

@@ -3,22 +3,48 @@
  * status, challenge, `error`, reason code, profile and principal.
  */
 import { describe, test, expect } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { decide } from '../../mcp-auth/decide';
+import { startAdapter } from '../../mcp-auth/main';
 import { indexStore } from '../../mcp-auth/view';
-import { configDoc, fakeDeps, fakeToken, FAKE_JWT, NOW, RESOURCE_METADATA, SUB, sha256Hex, storeDoc, tokenRecord } from './fixtures';
+import { serializeAdapterConfig, serializeAdapterStore } from '../../services/core/mcp/adapter-codec';
+import {
+  configDoc,
+  fakeDeps,
+  fakeToken,
+  FAKE_JWT,
+  NOW,
+  RESOURCE_METADATA,
+  SUB,
+  sha256Hex,
+  storeDoc,
+  tokenRecord,
+} from './fixtures';
 
 const t = fakeToken();
-const challenge = (error?: string): string => `Bearer resource_metadata="${RESOURCE_METADATA}"${error ? `, error="${error}"` : ''}`;
+const challenge = (error?: string): string =>
+  `Bearer resource_metadata="${RESOURCE_METADATA}"${error ? `, error="${error}"` : ''}`;
 
 describe('decide: credentials and the Hola-token path (rows 1-6a)', () => {
   test('row 1: both headers → 401 invalid_request ambiguous-credentials', async () => {
     const d = await decide({ authorization: `Bearer ${t.token}`, apiKey: t.token }, fakeDeps());
-    expect(d).toMatchObject({ status: 401, error: 'invalid_request', reason: 'ambiguous-credentials', challenge: challenge('invalid_request') });
+    expect(d).toMatchObject({
+      status: 401,
+      error: 'invalid_request',
+      reason: 'ambiguous-credentials',
+      challenge: challenge('invalid_request'),
+    });
   });
 
   test('row 1 wins over a store failure (nothing past the headers is consulted)', async () => {
-    const d = await decide({ authorization: 'Bearer x', apiKey: 'y' }, fakeDeps({ store: { ok: false, code: 'ENOENT' } }));
+    const d = await decide(
+      { authorization: 'Bearer x', apiKey: 'y' },
+      fakeDeps({ store: { ok: false, code: 'ENOENT' } }),
+    );
     expect(d.reason).toBe('ambiguous-credentials');
   });
 
@@ -32,7 +58,12 @@ describe('decide: credentials and the Hola-token path (rows 1-6a)', () => {
     ['a Bearer hola_mcp_ prefix with characters outside token68', { authorization: 'Bearer hola_mcp_a b' }],
   ])('row 2: %s → 401 invalid_token token-malformed', async (_name, input) => {
     const d = await decide(input, fakeDeps());
-    expect(d).toMatchObject({ status: 401, error: 'invalid_token', reason: 'token-malformed', challenge: challenge('invalid_token') });
+    expect(d).toMatchObject({
+      status: 401,
+      error: 'invalid_token',
+      reason: 'token-malformed',
+      challenge: challenge('invalid_token'),
+    });
   });
 
   test('row 2 is decided before the store is read and never reaches the JWT path', async () => {
@@ -60,21 +91,29 @@ describe('decide: credentials and the Hola-token path (rows 1-6a)', () => {
   });
 
   test('row 4: a revoked record → token-revoked', async () => {
-    const d = await decide({ apiKey: t.token }, fakeDeps({ store: storeDoc({ tokens: [tokenRecord(t, { revoked: true })] }) }));
+    const d = await decide(
+      { apiKey: t.token },
+      fakeDeps({ store: storeDoc({ tokens: [tokenRecord(t, { revoked: true })] }) }),
+    );
     expect(d).toMatchObject({ status: 401, error: 'invalid_token', reason: 'token-revoked', tokenId: t.id });
   });
 
   test('row 5: an expired record → token-expired; zero leeway at the boundary', async () => {
     const expired = fakeDeps({ store: storeDoc({ tokens: [tokenRecord(t, { expiresAt: '2026-12-17T11:59:59Z' })] }) });
     expect((await decide({ apiKey: t.token }, expired)).reason).toBe('token-expired');
-    const boundary = fakeDeps({ store: storeDoc({ tokens: [tokenRecord(t, { expiresAt: NOW.toISOString().replace('.000Z', 'Z') })] }) });
+    const boundary = fakeDeps({
+      store: storeDoc({ tokens: [tokenRecord(t, { expiresAt: NOW.toISOString().replace('.000Z', 'Z') })] }),
+    });
     expect((await decide({ apiKey: t.token }, boundary)).reason).toBe('token-expired');
     const live = fakeDeps({ store: storeDoc({ tokens: [tokenRecord(t, { expiresAt: '2026-12-17T12:00:01Z' })] }) });
     expect((await decide({ apiKey: t.token }, live)).status).toBe(200);
   });
 
   test('row 4 is checked before row 5 (revoked and expired reads revoked)', async () => {
-    const d = await decide({ apiKey: t.token }, fakeDeps({ store: storeDoc({ tokens: [tokenRecord(t, { revoked: true, expiresAt: '2020-01-01T00:00:00Z' })] }) }));
+    const d = await decide(
+      { apiKey: t.token },
+      fakeDeps({ store: storeDoc({ tokens: [tokenRecord(t, { revoked: true, expiresAt: '2020-01-01T00:00:00Z' })] }) }),
+    );
     expect(d.reason).toBe('token-revoked');
   });
 
@@ -98,7 +137,10 @@ describe('decide: credentials and the Hola-token path (rows 1-6a)', () => {
   });
 
   test('row 6: a token naming a profile not in `profiles` resolves to `none`, which is never barred', async () => {
-    const store = storeDoc({ tokens: [tokenRecord(t, { profile: 'ghost' })], barred: [{ profile: 'none', generation: 2, since: '2026-12-17T11:00:00Z' }] });
+    const store = storeDoc({
+      tokens: [tokenRecord(t, { profile: 'ghost' })],
+      barred: [{ profile: 'none', generation: 2, since: '2026-12-17T11:00:00Z' }],
+    });
     const d = await decide({ apiKey: t.token }, fakeDeps({ store }));
     expect(d).toMatchObject({ status: 200, profile: 'none' });
   });
@@ -106,7 +148,12 @@ describe('decide: credentials and the Hola-token path (rows 1-6a)', () => {
   test('row 6a: a valid token whose profile is barred → 503 temporarily_unavailable withdrawal-pending, no challenge', async () => {
     const store = storeDoc({ barred: [{ profile: 'dev', generation: 9, since: '2026-12-17T11:00:00Z' }] });
     const d = await decide({ apiKey: t.token }, fakeDeps({ store }));
-    expect(d).toMatchObject({ status: 503, error: 'temporarily_unavailable', reason: 'withdrawal-pending', profile: 'dev' });
+    expect(d).toMatchObject({
+      status: 503,
+      error: 'temporarily_unavailable',
+      reason: 'withdrawal-pending',
+      profile: 'dev',
+    });
     expect(d.challenge).toBeUndefined();
   });
 
@@ -133,7 +180,10 @@ describe('decide: the OAuth path (rows 7-14a)', () => {
   test('the challenge names resource_metadata only when config.json names one', async () => {
     const d = await decide({}, fakeDeps({ config: configDoc({ resourceMetadataUrl: undefined }) }));
     expect(d.challenge).toBe('Bearer');
-    const e = await decide({ authorization: 'Basic abc' }, fakeDeps({ config: configDoc({ resourceMetadataUrl: undefined }) }));
+    const e = await decide(
+      { authorization: 'Basic abc' },
+      fakeDeps({ config: configDoc({ resourceMetadataUrl: undefined }) }),
+    );
     expect(e.challenge).toBe('Bearer error="invalid_token"');
   });
 
@@ -142,10 +192,18 @@ describe('decide: the OAuth path (rows 7-14a)', () => {
     expect(d).toMatchObject({ status: 401, reason: 'missing', challenge: 'Bearer' });
   });
 
-  test.each([['Basic dXNlcjpwdw=='], ['Bearer'], ['Bearer '], ['Bearer a b'], ['Token abc'], ['Bearer a,b']])('row 8: %j → 401 invalid_token malformed', async (authorization) => {
-    const d = await decide({ authorization }, fakeDeps());
-    expect(d).toMatchObject({ status: 401, error: 'invalid_token', reason: 'malformed', challenge: challenge('invalid_token') });
-  });
+  test.each([['Basic dXNlcjpwdw=='], ['Bearer'], ['Bearer '], ['Bearer a b'], ['Token abc'], ['Bearer a,b']])(
+    'row 8: %j → 401 invalid_token malformed',
+    async (authorization) => {
+      const d = await decide({ authorization }, fakeDeps());
+      expect(d).toMatchObject({
+        status: 401,
+        error: 'invalid_token',
+        reason: 'malformed',
+        challenge: challenge('invalid_token'),
+      });
+    },
+  );
 
   test('row 8a: a Bearer JWT while config.json has no oauth block → 401 oauth-unavailable (HOLA_AUTH_MODE=none)', async () => {
     const deps = fakeDeps({ config: configDoc({ oauth: undefined, resourceMetadataUrl: undefined }) });
@@ -165,12 +223,23 @@ describe('decide: the OAuth path (rows 7-14a)', () => {
   });
 
   test('row 9: a JWT failing local validation → 401 jwt-invalid:<code>', async () => {
-    const d = await decide({ authorization: `Bearer ${FAKE_JWT}` }, fakeDeps({ jwt: { ok: false, verdict: 'invalid', code: 'ERR_JWT_EXPIRED' } }));
-    expect(d).toMatchObject({ status: 401, error: 'invalid_token', reason: 'jwt-invalid:ERR_JWT_EXPIRED', challenge: challenge('invalid_token') });
+    const d = await decide(
+      { authorization: `Bearer ${FAKE_JWT}` },
+      fakeDeps({ jwt: { ok: false, verdict: 'invalid', code: 'ERR_JWT_EXPIRED' } }),
+    );
+    expect(d).toMatchObject({
+      status: 401,
+      error: 'invalid_token',
+      reason: 'jwt-invalid:ERR_JWT_EXPIRED',
+      challenge: challenge('invalid_token'),
+    });
   });
 
   test('row 10: JWKS unreachable → 503 jwks-unavailable', async () => {
-    const d = await decide({ authorization: `Bearer ${FAKE_JWT}` }, fakeDeps({ jwt: { ok: false, verdict: 'unavailable', code: 'ERR_JWKS_TIMEOUT' } }));
+    const d = await decide(
+      { authorization: `Bearer ${FAKE_JWT}` },
+      fakeDeps({ jwt: { ok: false, verdict: 'unavailable', code: 'ERR_JWKS_TIMEOUT' } }),
+    );
     expect(d).toMatchObject({ status: 503, error: 'temporarily_unavailable', reason: 'jwks-unavailable' });
     expect(d.challenge).toBeUndefined();
   });
@@ -188,13 +257,21 @@ describe('decide: the OAuth path (rows 7-14a)', () => {
   });
 
   test('row 13: introspection active:false → 401 revoked-or-inactive', async () => {
-    const d = await decide({ authorization: `Bearer ${FAKE_JWT}` }, fakeDeps({ introspect: { ok: true, active: false } }));
+    const d = await decide(
+      { authorization: `Bearer ${FAKE_JWT}` },
+      fakeDeps({ introspect: { ok: true, active: false } }),
+    );
     expect(d).toMatchObject({ status: 401, error: 'invalid_token', reason: 'revoked-or-inactive' });
   });
 
   test('row 14: active → 200, profile from the subject binding, principal oauth:<12 hex of sha256(sub)>', async () => {
     const d = await decide({ authorization: `Bearer ${FAKE_JWT}` }, fakeDeps());
-    expect(d).toMatchObject({ status: 200, profile: 'dev', principal: `oauth:${sha256Hex(SUB).slice(0, 12)}`, via: 'jwt' });
+    expect(d).toMatchObject({
+      status: 200,
+      profile: 'dev',
+      principal: `oauth:${sha256Hex(SUB).slice(0, 12)}`,
+      via: 'jwt',
+    });
     expect(d.principal).not.toContain(SUB);
   });
 
@@ -209,7 +286,10 @@ describe('decide: the OAuth path (rows 7-14a)', () => {
   });
 
   test('the profile is NEVER taken from a token claim: a JWT result carries no profile and a header cannot name one', async () => {
-    const d = await decide({ authorization: `Bearer ${FAKE_JWT}` }, fakeDeps({ jwt: { ok: true, sub: SUB, profile: 'ops', hola_mcp_profile: 'ops' } as never }));
+    const d = await decide(
+      { authorization: `Bearer ${FAKE_JWT}` },
+      fakeDeps({ jwt: { ok: true, sub: SUB, profile: 'ops', hola_mcp_profile: 'ops' } as never }),
+    );
     expect(d.profile).toBe('dev');
   });
 
@@ -220,7 +300,10 @@ describe('decide: the OAuth path (rows 7-14a)', () => {
   });
 
   test('an unbound subject (none) is not turned into a 503 by a bar on another profile', async () => {
-    const store = storeDoc({ subjects: [], barred: [{ profile: 'dev', generation: 4, since: '2026-12-17T11:00:00Z' }] });
+    const store = storeDoc({
+      subjects: [],
+      barred: [{ profile: 'dev', generation: 4, since: '2026-12-17T11:00:00Z' }],
+    });
     expect((await decide({ authorization: `Bearer ${FAKE_JWT}` }, fakeDeps({ store }))).status).toBe(200);
   });
 });
@@ -232,7 +315,11 @@ describe('decide: the store and internal errors', () => {
     ['Bearer JWT', { authorization: `Bearer ${FAKE_JWT}` }],
   ])('a missing or unreadable store.json → 503 token-store-unavailable:<code> on the %s path', async (_n, input) => {
     const d = await decide(input, fakeDeps({ store: { ok: false, code: 'ENOENT' } }));
-    expect(d).toMatchObject({ status: 503, error: 'temporarily_unavailable', reason: 'token-store-unavailable:ENOENT' });
+    expect(d).toMatchObject({
+      status: 503,
+      error: 'temporarily_unavailable',
+      reason: 'token-store-unavailable:ENOENT',
+    });
     expect(d.challenge).toBeUndefined();
   });
 
@@ -243,12 +330,68 @@ describe('decide: the store and internal errors', () => {
     };
     expect(await decide({ apiKey: t.token }, deps)).toMatchObject({ status: 503, reason: 'adapter-error' });
     const deps2 = fakeDeps({ jwt: () => Promise.reject(new Error('boom')) });
-    expect(await decide({ authorization: `Bearer ${FAKE_JWT}` }, deps2)).toMatchObject({ status: 503, reason: 'adapter-error' });
+    expect(await decide({ authorization: `Bearer ${FAKE_JWT}` }, deps2)).toMatchObject({
+      status: 503,
+      reason: 'adapter-error',
+    });
   });
 
   test('indexStore keeps tokens by id and subjects by hash', () => {
     const v = indexStore(storeDoc());
     expect(v.tokens.get(t.id)?.profile).toBe('dev');
     expect(v.profiles.has('ops')).toBe(true);
+  });
+});
+
+/** What a client may add to a request to claim an identity, an address or an earlier decision. */
+const FORGED: Record<string, string> = {
+  'x-hola-profile': 'ops',
+  'x-hola-principal': 'token:forged',
+  'x-hola-subject': 'sha256:forged',
+  'x-hola-token-id': 'forged',
+  'x-ext-authz-profile': 'ops',
+  'x-auth-request-user': 'admin',
+  'x-authentik-username': 'admin',
+  'x-forwarded-for': '127.0.0.1',
+  'x-forwarded-host': 'mcp.example.test',
+  'x-real-ip': '127.0.0.1',
+  forwarded: 'for=127.0.0.1;host=mcp.example.test',
+};
+
+describe('forged client headers are inert (R11)', () => {
+  const check = (port: number, headers: Record<string, string>) =>
+    new Promise<{ status: number; body: string; headers: Record<string, unknown> }>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path: '/check', method: 'POST', headers }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => {
+          const { date: _date, ...rest } = res.headers;
+          resolve({ status: res.statusCode ?? 0, body, headers: rest });
+        });
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+  test('neither a refusal nor an acceptance changes, and no forged value is answered or logged', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-forged-'));
+    const lines: string[] = [];
+    await writeFile(join(dir, 'store.json'), serializeAdapterStore(storeDoc()));
+    await writeFile(join(dir, 'config.json'), serializeAdapterConfig(configDoc()));
+    await writeFile(join(dir, 'introspection.secret'), 'synthetic');
+    const adapter = await startAdapter({ dir, usageDir: dir, port: 0, host: '127.0.0.1', out: (l) => lines.push(l) });
+    try {
+      for (const credential of [{}, { 'x-api-key': 'wrong' }, { 'x-api-key': t.token }] as Record<string, string>[]) {
+        const plain = await check(adapter.port, credential);
+        expect(await check(adapter.port, { ...credential, ...FORGED })).toEqual(plain);
+      }
+      const accepted = await check(adapter.port, { 'x-api-key': t.token, ...FORGED });
+      expect(accepted.status).toBe(200);
+      expect(JSON.parse(accepted.body).profile).toBe('dev');
+      expect(lines.join('\n')).not.toContain('forged');
+    } finally {
+      await adapter.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
