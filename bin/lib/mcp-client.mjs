@@ -95,9 +95,7 @@ async function rpc() {
 async function burst() {
   const count = Number(opts.count);
   const answers = await Promise.all(
-    Array.from({ length: count }, () =>
-      post(message('tools/call', { name: opts.tool, arguments: {} }), 180000),
-    ),
+    Array.from({ length: count }, () => post(message('tools/call', { name: opts.tool, arguments: {} }), 180000)),
   );
   const status = (s) => answers.filter((a) => a.status === s).length;
   out({
@@ -117,9 +115,7 @@ async function sdk() {
   let Transport;
   if (opts.major === '1') {
     ({ Client } = await load('@modelcontextprotocol/sdk/client/index.js'));
-    ({ StreamableHTTPClientTransport: Transport } = await load(
-      '@modelcontextprotocol/sdk/client/streamableHttp.js',
-    ));
+    ({ StreamableHTTPClientTransport: Transport } = await load('@modelcontextprotocol/sdk/client/streamableHttp.js'));
   } else {
     ({ Client, StreamableHTTPClientTransport: Transport } = await load('@modelcontextprotocol/client'));
   }
