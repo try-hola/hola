@@ -38,6 +38,7 @@ import { createMcpRuntime } from '../../services/core/mcp/runtime';
 import type { McpRenderTarget, McpRuntime } from '../../services/core/mcp/types';
 import { MockMcpAggregationService } from '../../services/core/mcp-aggregation';
 import { DEFAULT_AGENTGATEWAY_IMAGE } from '../../services/core/platform-images';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execFileAsync = promisify(execFile);
@@ -503,9 +504,11 @@ describe.skipIf(!dockerOk || !isRoot)('MCP operator surfaces against a real gate
     (rt?.access as unknown as { stop?: () => void } | undefined)?.stop?.();
     const own = await docker(['ps', '-aq', '--filter', `label=${RUN}=1`]);
     const ids = own.stdout.split('\n').filter(Boolean);
+    const volumes = await anonymousVolumesOf(ids);
     if (ids.length) await docker(['rm', '-f', '-v', ...ids], 180_000);
     for (const n of [NET, APP1, APP2]) await docker(['network', 'rm', n]);
     for (const v of Object.values(VOL)) await docker(['volume', 'rm', '-f', v]);
+    await expectVolumesRemoved(volumes);
     await docker(['rmi', ADAPTER_IMAGE]);
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
   }, 240_000);

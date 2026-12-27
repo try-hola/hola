@@ -42,6 +42,7 @@ import type { McpAccessControl, McpRuntime } from '../../services/core/mcp/types
 import { DEFAULT_AGENTGATEWAY_IMAGE } from '../../services/core/platform-images';
 import { mcpRouteDecision, RealRoutingService } from '../../services/core/routing';
 import { RealStorageService } from '../../services/core/storage';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execFileAsync = promisify(execFile);
@@ -472,9 +473,11 @@ describe.skipIf(!dockerOk || !isRoot)(
       await gateway?.stop().catch(() => undefined);
       const own = await docker(['ps', '-aq', '--filter', `label=${RUN}=1`]);
       const ids = own.stdout.split('\n').filter(Boolean);
+      const volumes = await anonymousVolumesOf(ids);
       if (ids.length) await docker(['rm', '-f', '-v', ...ids], 120_000);
       for (const n of [APP, HOLA]) await docker(['network', 'rm', n]);
       for (const v of Object.values(VOL)) await docker(['volume', 'rm', '-f', v]);
+      await expectVolumesRemoved(volumes);
       if (dataDir) await rm(dataDir, { recursive: true, force: true });
     }, 180_000);
 

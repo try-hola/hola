@@ -35,6 +35,7 @@ import { renderBootstrapConfig } from '../../services/core/mcp/render';
 import { createMcpRuntime } from '../../services/core/mcp/runtime';
 import { RealMcpUpstreamCredentials } from '../../services/core/mcp/upstream-credentials';
 import type { McpAccessControl, McpRenderProfile, McpRuntime } from '../../services/core/mcp/types';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execFileAsync = promisify(execFile);
@@ -460,7 +461,12 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
     await gateway?.stop();
     const own = await docker(['ps', '-aq', '--filter', `label=${RUN}=1`]);
     const ids = own.stdout.split('\n').filter(Boolean);
-    if (ids.length) await docker(['rm', '-f', ...ids]);
+    // Both the labelled containers and the Compose project's own, before anything removes them.
+    const volumes = await anonymousVolumesOf([
+      ...ids,
+      ...(await compose('ps', '-aq')).stdout.split('\n').filter(Boolean),
+    ]);
+    if (ids.length) await docker(['rm', '-f', '-v', ...ids]);
     await compose('down', '-v', '--remove-orphans');
     await docker(['network', 'rm', HOLA]);
     for (const v of Object.values(VOL)) await docker(['volume', 'rm', '-f', v]);
@@ -470,6 +476,7 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
       );
       await rm(dataDir, { recursive: true, force: true });
     }
+    await expectVolumesRemoved(volumes);
   }, 180_000);
 
   test('P3: the gateway reaches the app as the MCP actor and reads what it wrote on a graph whose policy names it', async () => {
@@ -714,7 +721,10 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
     afterAll(async () => {
       const own = await docker(['ps', '-aq', '--filter', `label=${RUN}=1`]);
       const ids = own.stdout.split('\n').filter(Boolean);
-      if (ids.length) await docker(['rm', '-f', ...ids]);
+      const volumes = await anonymousVolumesOf(ids);
+      for (const compose of [hsComposeOf(hsA), ...(hsB ? [hsComposeOf(hsB)] : []), ...(ogB ? [composeOf(ogB)] : [])])
+        volumes.push(...(await anonymousVolumesOf((await compose('ps', '-aq')).stdout.split('\n').filter(Boolean))));
+      if (ids.length) await docker(['rm', '-f', '-v', ...ids]);
       await hsComposeOf(hsA)('down', '-v', '--remove-orphans');
       if (hsB) await hsComposeOf(hsB)('down', '-v', '--remove-orphans');
       if (ogB) await composeOf(ogB)('down', '-v', '--remove-orphans');
@@ -722,6 +732,7 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
         await docker(['run', '--rm', '--user', '0:0', '-v', `${dataDir}:/d`, NODE, 'rm', '-rf', `/d/${d}`]).catch(
           () => undefined,
         );
+      await expectVolumesRemoved(volumes);
     }, 300_000);
 
     const hsCall = (target: string, tool: string, args: Record<string, unknown>, key = 'key-alpha') =>

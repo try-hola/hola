@@ -50,6 +50,7 @@ import { RealAuthentikProvisionerService } from '../../services/core/provisioner
 import { mcpRouteDecision, RealRoutingService } from '../../services/core/routing';
 import { RealStorageService } from '../../services/core/storage';
 import { authorize, claims, tokensFor, type PkceContext } from '../helpers/authentik-pkce';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 import { tokenSecret } from '../mcp/token-parts';
 
@@ -845,9 +846,11 @@ describe.skipIf(!dockerOk || !isRoot)(
       if (rt) stopAccess(rt.access);
       const own = await docker(['ps', '-aq', '--filter', `label=${RUN}=1`]);
       const ids = own.stdout.split('\n').filter(Boolean);
+      const volumes = await anonymousVolumesOf(ids);
       if (ids.length) await docker(['rm', '-f', '-v', ...ids], 180_000);
       for (const n of [NET, APP1, APP2]) await docker(['network', 'rm', n]);
       for (const v of Object.values(VOL)) await docker(['volume', 'rm', '-f', v]);
+      await expectVolumesRemoved(volumes);
       await docker(['rmi', ADAPTER_IMAGE]);
       if (dataDir) await rm(dataDir, { recursive: true, force: true });
     }, 240_000);

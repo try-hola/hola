@@ -35,6 +35,7 @@ import {
   type McpPaths,
 } from '../../services/core/mcp/types';
 import { RealMcpUpstreamCredentials } from '../../services/core/mcp/upstream-credentials';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 import { tokenSecret } from '../mcp/token-parts';
 
@@ -126,7 +127,7 @@ requireRoot('mcp-adapter.it.ts');
 describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real files)', () => {
   beforeAll(async () => {
     await sh(
-      `docker rm -f ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null`,
+      `docker rm -f -v ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null`,
       60_000,
     );
 
@@ -192,11 +193,13 @@ describe.skipIf(!dockerOk || !isRoot)('MCP auth adapter (real container, real fi
   }, 600_000);
 
   afterAll(async () => {
+    const volumes = await anonymousVolumesOf([CONTAINER]);
     await sh(
-      `docker rm -f ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null; docker rmi ${IMAGE} 2>/dev/null`,
+      `docker rm -f -v ${CONTAINER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} ${V_SECRETS} 2>/dev/null; docker rmi ${IMAGE} 2>/dev/null`,
       90_000,
     );
     if (work) await rm(work, { recursive: true, force: true });
+    await expectVolumesRemoved(volumes);
   }, 120_000);
 
   test('the container runs as uid 65533 with group 64991, on a read-only root, with no capabilities', async () => {
