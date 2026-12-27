@@ -307,6 +307,7 @@ mq_oauth_pkce() {
     timeout 300 bun "$MQ_LIB_DIR/mcp-oauth.mjs" 2>"$MQ_DIR/oauth.err") || { mq_fail "the PKCE sign-in failed (logs/vm-qualify-mcp/mcp/oauth.err)"; return 1; }
   Q_DETAIL=$(jq -c '{iss, aud}' <<<"$out")
   qr_add_secret MCP_ACCESS_TOKEN "$(cat "$MQ_SEC/oauth.token")"
+  [[ ! -s "$MQ_SEC/oauth.idtoken" ]] || qr_add_secret MCP_ID_TOKEN "$(cat "$MQ_SEC/oauth.idtoken")"
   local a; a=$(mq_rpc "$MQ_SEC/oauth.token" bearer --method tools/list)
   mq_tools "$a" | grep -qx "${MQ_TID_A}_search" || { mq_fail "the access token does not list the bound profile's tools"; return 1; }
   mq_served "$(mq_rpc "$MQ_SEC/oauth.token" bearer --method tools/call --params "{\"name\":\"${MQ_TID_A}_search\",\"arguments\":{}}")" \
@@ -355,6 +356,8 @@ mq_protocol_versions() {
 mq_auth_negatives() {
   local before_a before_b a bad=""
   before_a=$(mq_tool_calls "$MQ_A"); before_b=$(mq_tool_calls "$MQ_B")
+  # Unreadable counters would compare equal (both empty) and prove nothing.
+  [[ "$before_a" =~ ^[0-9]+$ && "$before_b" =~ ^[0-9]+$ ]] || { mq_fail "could not read the upstream counters"; return 1; }
   local admin="$MQ_SEC/admin.token"; (umask 077; printf '%s' "$API_KEY" > "$admin")
   for a in "$(mq_rpc "$admin" bearer --method tools/list)" "$(mq_rpc "$admin" apikey --method tools/list)"; do
     [[ "$(mq_status_code "$a")" == 401 ]] || bad+="the dashboard API key was not refused with 401; "
@@ -457,15 +460,16 @@ mq_redaction() {
   local found
   found=$(at_ssh 'cd /tmp/mcpq && rm -rf sweep && mkdir sweep
     for c in hola-server hola-mcp-gateway hola-mcp-auth traefik; do docker logs $c > sweep/$c.log 2>&1; done
-    docker exec hola-server sh -c "cat /data/runtime/mcp/gateway/*.yaml" > sweep/rendered-config 2>&1
+    docker exec hola-server sh -c "cat /data/runtime/mcp/gateway/*.yaml" > sweep/rendered-config 2>/dev/null
     docker run --rm -v hola_hola-data:/data:ro -v $PWD/sweep:/out alpine:3.20 tar czf /out/backup.tgz -C /data . && mkdir sweep/backup && tar xzf sweep/backup.tgz -C sweep/backup && rm sweep/backup.tgz
     test -s sweep/hola-server.log && test -s sweep/rendered-config || echo MISSING-SURFACE
     grep -rlFf values sweep || true; rm -f values') || { mq_fail "the sweep could not run on the VM"; return 1; }
   [[ "$found" != *MISSING-SURFACE* ]] || { mq_fail "a surface to sweep is empty"; return 1; }
   at_cli mcp status --json > "$MQ_DIR/sweep-status.json" 2>&1
-  at_cli doctor --export "$MQ_DIR/support-bundle.json" --yes --force > "$MQ_DIR/sweep-doctor.txt" 2>&1
+  # .log, not .txt: kept logs are scrubbed by extension, and this one matters most when it leaks.
+  at_cli doctor --export "$MQ_DIR/support-bundle.json" --yes --force > "$MQ_DIR/sweep-doctor.log" 2>&1
   [[ -s "$MQ_DIR/support-bundle.json" ]] || { mq_fail "hola doctor --export wrote nothing"; return 1; }
-  local local_found; local_found=$(grep -lFf "$values" "$MQ_DIR/sweep-status.json" "$MQ_DIR/support-bundle.json" "$MQ_DIR/sweep-doctor.txt" 2>/dev/null || true)
+  local local_found; local_found=$(grep -lFf "$values" "$MQ_DIR/sweep-status.json" "$MQ_DIR/support-bundle.json" "$MQ_DIR/sweep-doctor.log" 2>/dev/null || true)
   [[ -z "$found$local_found" ]] || { mq_fail "a secret value appears in: $(printf '%s %s' "$found" "$local_found" | xargs -n1 basename 2>/dev/null | paste -sd' ' -)"; return 1; }
 }
 mq_malicious_input() {

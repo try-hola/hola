@@ -364,6 +364,8 @@ def ssh(cmd):
         down = BUG == "container-unhealthy" or s["env"].get("HOLA_MCP_ENABLED") != "true"
         out("false none" if down else "true healthy")
     elif "__control/stats" in cmd:
+        if BUG == "stats-unreadable":
+            fail()
         dep = dep_in(cmd, s)
         headers = [{"authorization": "present" if BUG == "credential-forwarded" and "fixture-a" in dep else "absent",
                     "names": ["host"]}]

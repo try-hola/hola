@@ -1320,6 +1320,8 @@ q_on_exit() {
   [[ "$Q_FINISHED" != 1 && -n "${QR_FILE:-}" ]] || return "$rc"
   Q_FINISHED=1
   q_recovery_cleanup
+  # The mcp phase's per-run credentials (bin/lib/mcp-qualify.sh) go with an interrupted run too.
+  [[ -z "${MQ_SEC:-}" ]] || rm -rf -- "$MQ_SEC"
   if [[ "$Q_VM_OPEN" == 1 ]]; then
     local v action=destroyed detail=""
     Q_VM_OPEN=0
