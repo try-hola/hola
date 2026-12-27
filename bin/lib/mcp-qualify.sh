@@ -1,0 +1,810 @@
+#!/usr/bin/env bash
+# bin/lib/mcp-qualify.sh — the `mcp` phase of bin/vm-qualify (spec 002, slice 07; plan.md
+# § The `mcp` phase case list). SOURCED by bin/vm-qualify, which provides the VM lifecycle,
+# case recording, the CLI/SSH primitives (at_cli, at_ssh, at_install) and trusted TLS.
+#
+# Every case is critical except `mcp-teardown`; a case the run cannot perform is a critical
+# SKIP. Credentials are generated per run, held in a 0700 directory that is removed when the
+# phase ends, passed to the client by file, and registered with the report scrubber.
+# TEST-HARNESS ONLY; the VM is disposable.
+
+MCP_CASES=(mcp-freeze-check mcp-stack-up mcp-switch-on mcp-prm-https mcp-unauth-401
+  mcp-install-fixtures mcp-install-pilot mcp-two-installs mcp-token-flow mcp-oauth-pkce
+  mcp-namespacing mcp-protocol-versions mcp-auth-negatives mcp-revocation-10s mcp-no-passthrough
+  mcp-redaction mcp-malicious-input mcp-reach-negatives mcp-isolation-roundtrip mcp-consent-upgrade
+  mcp-restore-nonresurrection mcp-lifecycle mcp-reload-failure mcp-dependency-faults mcp-bounds
+  mcp-ordinary-apps mcp-private-exposure mcp-pilot-scope mcp-teardown)
+
+MQ_LIB_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+: "${MCP_FREEZE_FILE:=$ROOT_DIR/specs/002-mcp-aggregation/qualification/freeze.json}"
+: "${MCP_POLL_SECS:=2}"
+: "${MCP_REVOKE_BOUND_MS:=10000}"   # FR-057 / SC-013
+: "${MCP_WAIT_SECS:=90}"
+
+MQ_DIR=""; MQ_SEC=""; MQ_URL=""; MQ_REGISTRY=""; MQ_A=""; MQ_B=""; MQ_A2=""; MQ_OG=""; MQ_HS=""
+MQ_CLIENT_ID=""; MQ_ISSUER=""; MQ_FIXTURE_TOKEN=""; MQ_TID_A=""; MQ_TID_B=""; MQ_TID_A2=""
+
+# --- primitives ----------------------------------------------------------------------
+mq_fail() { Q_REASON=$1; return 1; }
+mq_skip() { Q_REASON=$1; return 77; }
+mq_sleep() { sleep "${MCP_POLL_SECS}"; }
+mq_now_ms() { date +%s%3N; }
+
+mq_client() { env "$(tt_node_tls_env)" bun "$MQ_LIB_DIR/mcp-client.mjs" "$@"; }
+# mq_rpc <token-file|-> <apikey|bearer> [client args] — one JSON answer line.
+mq_rpc() {
+  local key=$1 auth=$2; shift 2
+  local k=(); [[ "$key" == - ]] || k=(--key-file "$key" --auth "$auth")
+  mq_client rpc --url "$MQ_URL" "${k[@]}" "$@"
+}
+mq_list() { local key=$1; shift; mq_rpc "$key" apikey --method tools/list "$@"; }
+mq_call() { local key=$1 tool=$2; shift 2; mq_rpc "$key" apikey --method tools/call --params "$(jq -nc --arg n "$tool" '{name:$n, arguments:{}}')" "$@"; }
+mq_status_code() { jq -r '.status' <<<"$1"; }
+mq_served() { jq -e '.status == 200 and .ok == true' >/dev/null 2>&1 <<<"$1"; }
+# A definite refusal: an HTTP error or a JSON-RPC error/no result. A transport failure (0) is not one.
+mq_refused() { jq -e '.status != 0 and (.status >= 400 or .ok != true)' >/dev/null 2>&1 <<<"$1"; }
+mq_tools() { jq -r '.tools[]?' <<<"$1"; }
+
+# mq_until <secs> <command...> — poll until the command succeeds.
+mq_until() {
+  local end=$(( $(date +%s) + $1 )); shift
+  while :; do
+    "$@" && return 0
+    (( $(date +%s) < end )) || return 1
+    mq_sleep
+  done
+}
+mq_status() { at_cli mcp status --json 2>/dev/null; }
+mq_status_is() { jq -e "$1" >/dev/null 2>&1 <<<"$(mq_status)"; }
+mq_rows() { at_cli mcp target list --json 2>/dev/null; }
+# mq_tid <deployment> <endpoint> — the target id, or nothing.
+mq_tid() { jq -r --arg d "$1" --arg e "$2" '.[] | select(.deploymentId == $d and .endpointId == $e) | .targetId // .target.targetId // empty' <<<"$(mq_rows)"; }
+mq_target_state() { jq -r --arg d "$1" --arg e "$2" '.[] | select(.deploymentId == $d and .endpointId == $e) | .target.state // "none"' <<<"$(mq_rows)"; }
+mq_target_is() { [[ "$(mq_target_state "$1" "$2")" == "$3" ]]; }
+mq_target_not() { [[ "$(mq_target_state "$1" "$2")" != "$3" ]]; }
+
+# mq_vm_env <KEY> <value> — set one (non-secret) line of /opt/hola/.env on the VM.
+mq_vm_env() {
+  at_ssh "sed -i '/^$1=/d' /opt/hola/.env && printf '%s\n' '$1=$2' >> /opt/hola/.env" || mq_fail "could not set $1 on the VM"
+}
+mq_stack_up() { at_ssh 'cd /opt/hola && ./scripts/up.sh' > "$MQ_DIR/up.log" 2>&1 || mq_fail "scripts/up.sh failed (logs/vm-qualify-mcp/mcp/up.log)"; }
+# Change a setting and bring the stack to it, then wait for the API and the gateway.
+mq_apply_env() {
+  mq_vm_env "$1" "$2" && mq_stack_up && q_retry 300 q_verify_stack
+}
+mq_gateway_healthy() { mq_status_is '.gateway.state == "healthy" and .gateway.appliedGeneration == .gateway.desiredGeneration'; }
+
+mq_app_container() { printf '$(docker ps -q --filter name=hola-%s | head -1)' "$1"; }
+# Counters and modes of a fixture upstream, read inside its container (never through the gateway).
+mq_fixture_stats() { at_ssh "docker exec $(mq_app_container "$1") node -e \"fetch('http://127.0.0.1:8080/__control/stats').then(r=>r.text()).then(t=>process.stdout.write(t))\""; }
+mq_fixture_control() { # mq_fixture_control <dep> <path> <json>
+  at_ssh "docker exec $(mq_app_container "$1") node -e 'fetch(\"http://127.0.0.1:8080$2\",{method:\"POST\",body:process.argv[1]}).then(r=>r.text())' '$3'" >/dev/null
+}
+mq_tool_calls() { jq '[.toolCalls[]] | add // 0' <<<"$(mq_fixture_stats "$1")"; }
+
+mq_profile() { at_cli mcp profile create "$1" --name "$1" >/dev/null 2>&1; }
+mq_grant() { at_cli mcp profile grant "$1" "$2" --tools "$3" >/dev/null 2>"$MQ_DIR/grant.err"; }
+# mq_token <name> <profile> — sets MQ_TOKEN_FILE and MQ_TOKEN_ID.
+MQ_TOKEN_FILE=""; MQ_TOKEN_ID=""
+mq_token() {
+  local out; MQ_TOKEN_FILE="$MQ_SEC/$1.token"; rm -f "$MQ_TOKEN_FILE"
+  out=$(at_cli mcp token create "$1" --profile "$2" --token-file "$MQ_TOKEN_FILE" --json 2>"$MQ_DIR/token.err") || return 1
+  MQ_TOKEN_ID=$(jq -r '.id // empty' <<<"$out")
+  [[ -s "$MQ_TOKEN_FILE" && -n "$MQ_TOKEN_ID" ]] || return 1
+  qr_add_secret "MCP_TOKEN_$1" "$(cat "$MQ_TOKEN_FILE")"
+}
+mq_admin_uuid() { q_ak_api GET '/api/v3/core/users/?username=akadmin' | cut -d' ' -f2- | jq -r '.results[0].uuid // empty'; }
+mq_admin_pk() { q_ak_api GET '/api/v3/core/users/?username=akadmin' | cut -d' ' -f2- | jq -r '.results[0].pk // empty'; }
+mq_digest_of() { jq -r "$1" "$MCP_FREEZE_FILE" | sed -n 's/.*@\(sha256:[0-9a-f]\{64\}\)$/\1/p'; }
+# mq_image_is <container> <freeze-key> — the running container's image has the frozen repo digest.
+mq_image_is() {
+  local want have
+  want=$(mq_digest_of ".platformImages.$2")
+  [[ -n "$want" ]] || { Q_BAD+="freeze.json has no digest for $2; "; return 0; }
+  have=$(at_ssh "docker image inspect --format '{{json .RepoDigests}}' \$(docker inspect --format '{{.Image}}' $1)") || have=""
+  [[ "$have" == *"$want"* ]] || Q_BAD+="$1 does not run the frozen $2 ($want); "
+}
+
+# --- R1, R6: freeze, stack, switch ----------------------------------------------------
+mq_freeze_check() {
+  local tag
+  [[ -r "$MCP_FREEZE_FILE" ]] || { mq_fail "no freeze.json"; return 1; }
+  tag=$(jq -r .candidate.tag "$MCP_FREEZE_FILE")
+  [[ "$tag" == "$CANDIDATE" ]] || { mq_fail "freeze.json freezes $tag, not $CANDIDATE: re-freeze before qualifying"; return 1; }
+  q_create || return 1
+  q_wait_ssh || return 1
+  q_fresh_bootstrap mcp || return 1
+  q_trust_traefik || { mq_fail "trusted-TLS Traefik certificate failed"; return 1; }
+  q_verify_stack || return 1
+  q_authentik_ready || return 1
+  MQ_URL="https://mcp.$DOMAIN_BASE/mcp"
+  Q_BAD=""
+  mq_image_is hola-server server; mq_image_is hola-web web; mq_image_is traefik traefik
+  mq_image_is authentik-server authentik; mq_image_is authentik-worker authentikWorker
+  q_bad_result "the running platform images are the frozen ones"
+}
+mq_stack_up_case() {
+  local profiles
+  profiles=$(at_ssh "grep -m1 '^COMPOSE_PROFILES=' /opt/hola/.env | cut -d= -f2-" | tr -d '\r\n' || true)
+  [[ ",$profiles," == *,mcp,* ]] || profiles="${profiles:+$profiles,}mcp"
+  mq_vm_env COMPOSE_PROFILES "$profiles" && mq_vm_env HOLA_MCP_ENABLED true && mq_vm_env HOLA_MCP_DOMAIN "mcp.$DOMAIN_BASE" || return 1
+  UPD_DIR=mcp q_update || return 1
+  q_retry 300 q_verify_stack || return 1
+  Q_BAD=""
+  local c
+  for c in hola-mcp-gateway hola-mcp-auth; do
+    mq_until "$MCP_WAIT_SECS" mq_running "$c" || Q_BAD+="$c is not running and healthy; "
+  done
+  mq_image_is hola-mcp-gateway agentgateway; mq_image_is hola-mcp-auth server
+  q_bad_result "gateway and adapter run the frozen images after hola update with profile mcp"
+}
+mq_running() {
+  local s; s=$(at_ssh "docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' $1" | tr -d '\r')
+  [[ "$s" == "true healthy" || "$s" == "true none" ]]
+}
+mq_switch_on() {
+  at_cli mcp enable > "$MQ_DIR/enable.log" 2>&1 || { mq_fail "hola mcp enable failed"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_status_is '.effective == "on"' || { mq_fail "status does not read on"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || { mq_fail "the gateway did not apply its generation"; return 1; }
+  local s; s=$(mq_status)
+  Q_DETAIL=$(jq -c '{generation: .gateway.appliedGeneration, limits: .gateway.limits, concurrencyBound: .gateway.concurrencyBound, route: .endpoint.route}' <<<"$s")
+}
+mq_prm_https() {
+  tt_enabled || { mq_skip "needs trusted TLS (bin/vm-test-ca init) for an https issuer"; return; }
+  local body
+  body=$(curl $(tt_curl_tls) -sS --max-time 20 "https://mcp.$DOMAIN_BASE/.well-known/oauth-protected-resource/mcp") \
+    || { mq_fail "the metadata URL did not answer over verified TLS"; return 1; }
+  jq -e --arg r "$MQ_URL" --arg i "https://auth.$DOMAIN_BASE/" \
+    '.resource == $r and (.authorization_servers | length == 1 and (.[0] | startswith($i)))' >/dev/null 2>&1 <<<"$body" \
+    || { mq_fail "the metadata does not name $MQ_URL and the https Authentik issuer"; return 1; }
+}
+mq_unauth_401() {
+  local a; a=$(mq_list -) || a='{}'
+  [[ "$(mq_status_code "$a")" == 401 ]] || { mq_fail "no credential answered HTTP $(mq_status_code "$a"), want 401"; return 1; }
+  [[ "$(jq -r '.wwwAuthenticate // ""' <<<"$a")" == Bearer* ]] || { mq_fail "the 401 has no WWW-Authenticate"; return 1; }
+  jq -r '.body' <<<"$a" | grep -qE '"tools"|inputSchema' && { mq_fail "the 401 body names tools or schemas"; return 1; }
+  return 0
+}
+
+# --- R7, R23: installs ----------------------------------------------------------------
+# A throwaway TLS registry and catalog on the VM, then the two fixture bundles pushed with the
+# server container's own oras and installed from that custom source.
+mq_fixture_source() {
+  local d work="/tmp/mcpq" ip_dir
+  ip_dir=$("$BIN_DIR/vm-test-ca" issue --ip "$IP" 2>/dev/null) || { mq_fail "could not issue a leaf for the registry"; return 1; }
+  MQ_REGISTRY="registry.$DOMAIN_BASE:5443"
+  at_ssh "rm -rf $work && mkdir -p $work/tls $work/image $work/catalog $work/bundles && chmod 700 $work/tls" || { mq_fail "could not prepare the VM"; return 1; }
+  at_ssh "cat > $work/tls/cert.pem" < "$ip_dir/cert.pem" && at_ssh "cat > $work/tls/key.pem" < "$ip_dir/key.pem" || { mq_fail "could not copy the leaf to the VM"; return 1; }
+  at_ssh "cat > $work/image/Dockerfile" < "$MQ_LIB_DIR/mcp-fixtures/Dockerfile" \
+    && at_ssh "cat > $work/image/server.mjs" < "$ROOT_DIR/packages/server/src/__tests__/fixtures/mcp/upstream/server.mjs" \
+    && at_ssh "docker build -q -t hola-mcp-fixture:1.0.0 $work/image" >/dev/null || { mq_fail "could not build the fixture image"; return 1; }
+  local registry_image; registry_image=$(jq -r .platformImages.registry "$MCP_FREEZE_FILE")
+  at_ssh "docker rm -f mcpq-registry >/dev/null 2>&1; docker run -d --name mcpq-registry --restart unless-stopped -p 5443:5000 -v $work/tls:/tls:ro -e REGISTRY_HTTP_TLS_CERTIFICATE=/tls/cert.pem -e REGISTRY_HTTP_TLS_KEY=/tls/key.pem $registry_image" >/dev/null \
+    || { mq_fail "the throwaway registry did not start"; return 1; }
+  # The daemon trusts the test CA for this one registry, so apps can pull the fixture image.
+  at_ssh "mkdir -p /etc/docker/certs.d/$MQ_REGISTRY && cat > /etc/docker/certs.d/$MQ_REGISTRY/ca.crt" < "$CA_DIR/ca.pem" \
+    && at_ssh "docker tag hola-mcp-fixture:1.0.0 $MQ_REGISTRY/hola-mcp-fixture:1.0.0 && docker push -q $MQ_REGISTRY/hola-mcp-fixture:1.0.0" >/dev/null \
+    || { mq_fail "could not push the fixture image to the throwaway registry"; return 1; }
+  for d in fixture-a fixture-b; do mq_push "$d" 1.0.0 "$MQ_LIB_DIR/mcp-fixtures/$d/manifest.json" "$MQ_LIB_DIR/mcp-fixtures/$d/compose.yaml" || return 1; done
+  mq_publish_catalog fixture-a:1.0.0 fixture-b:1.0.0 || return 1
+  at_cli source add mcpq --url "https://registry.$DOMAIN_BASE:5444/catalog.json" --allow-registry "$MQ_REGISTRY/*" \
+    > "$MQ_DIR/source.log" 2>&1 || { mq_fail "hola source add failed (logs/vm-qualify-mcp/mcp/source.log)"; return 1; }
+}
+# mq_push <app> <version> <manifest> <compose> — oras runs in the server container, which trusts the test CA.
+mq_push() {
+  local app=$1 ver=$2 work="/tmp/mcpq/bundles/$1-$2"
+  at_ssh "mkdir -p $work && cat > $work/manifest.json" < "$3" \
+    && sed "s#image: hola-mcp-fixture:1.0.0#image: $MQ_REGISTRY/hola-mcp-fixture:1.0.0#" "$4" | at_ssh "cat > $work/compose.yaml" \
+    && at_ssh "docker exec hola-server rm -rf /tmp/push && docker cp $work hola-server:/tmp/push && docker exec -w /tmp/push hola-server oras push $MQ_REGISTRY/$app:$ver manifest.json compose.yaml" >/dev/null \
+    || { mq_fail "could not push $app:$ver to the throwaway registry"; return 1; }
+}
+# mq_publish_catalog app:version... — the custom source's catalog.json, served over TLS.
+mq_publish_catalog() {
+  local json
+  json=$(printf '%s\n' "$@" | jq -Rnc --arg reg "$MQ_REGISTRY" '
+    [inputs | split(":")] | group_by(.[0]) | {apps: map({id: .[0][0], name: .[0][0], description: "Qualification fixture", category: "developer-tools", tags: ["mcp"],
+      versions: map({version: .[1], channel: "stable", refs: {oci: ($reg + "/" + .[0] + ":" + .[1])}})})}')
+  at_ssh "cat > /tmp/mcpq/catalog/catalog.json" <<<"$json" || { mq_fail "could not write the catalog"; return 1; }
+  at_ssh "docker inspect mcpq-catalog >/dev/null 2>&1 || docker run -d --name mcpq-catalog --restart unless-stopped -p 5444:5444 -v /tmp/mcpq/tls:/tls:ro -v /tmp/mcpq/catalog:/srv:ro --user 0 hola-mcp-fixture:1.0.0 node -e \"const f=require('fs');require('https').createServer({cert:f.readFileSync('/tls/cert.pem'),key:f.readFileSync('/tls/key.pem')},(q,s)=>{s.end(f.readFileSync('/srv/catalog.json'))}).listen(5444)\"" >/dev/null \
+    || { mq_fail "the catalog server did not start"; return 1; }
+}
+# mq_install <app[@version]> <name> [--set…] — install, then consent every declared endpoint.
+mq_install() {
+  local ref=$1 name=$2; shift 2
+  AT_INSTALL_EXTRA=(--name "$name" "$@")
+  mkdir -p "$MQ_DIR/$name"
+  local rc=0; at_install "$ref" "$MQ_DIR/$name" || rc=$?
+  AT_INSTALL_EXTRA=()
+  (( rc == 0 )) || { mq_fail "install of $ref ${AT_SKIP_REASON:-failed} (logs/vm-qualify-mcp/mcp/$name/)"; return 1; }
+}
+mq_consent() {
+  at_cli mcp target enable "$1" --all-declared > "$MQ_DIR/consent-$1.log" 2>&1 || { mq_fail "consent for $1 failed"; return 1; }
+}
+mq_install_fixtures() {
+  tt_enabled || { mq_skip "the throwaway registry needs the test CA (bin/vm-test-ca init)"; return; }
+  MQ_FIXTURE_TOKEN=$(q_rand 24); qr_add_secret MCP_FIXTURE_TOKEN "$MQ_FIXTURE_TOKEN"
+  mq_fixture_source || return 1
+  mq_install fixture-a@1.0.0 fixture-a || return 1; MQ_A=$AT_DEPLOY_ID
+  mq_install fixture-b@1.0.0 fixture-b --set "FIXTURE_TOKEN=$MQ_FIXTURE_TOKEN" || return 1; MQ_B=$AT_DEPLOY_ID
+  mq_consent "$MQ_A" && mq_consent "$MQ_B" || return 1
+  mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_A" default active || { mq_fail "fixture-a's target is not active"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_B" default active || { mq_fail "fixture-b's target is not active"; return 1; }
+  MQ_TID_A=$(mq_tid "$MQ_A" default); MQ_TID_B=$(mq_tid "$MQ_B" default)
+}
+mq_install_pilot() {
+  local app ver want have details='{}'
+  for app in omnigraph hindsight; do
+    ver=$(jq -r --arg a "$app" '.bundles[] | select(.app == $a) | .version' "$MCP_FREEZE_FILE")
+    want=$(mq_digest_of ".bundles[] | select(.app == \"$app\") | .oci")
+    # The REST key is chosen here so mcp-pilot-scope can prove the app's own /mcp refuses it.
+    (umask 077; q_rand 24 > "$MQ_SEC/$app.fresh.rest"); qr_add_secret "REST_KEY_$app" "$(cat "$MQ_SEC/$app.fresh.rest")"
+    if [[ "$app" == hindsight ]]; then
+      mq_install "$app@$ver" "$app" --set HINDSIGHT_MCP_BANK_1=bank1 --set HINDSIGHT_MCP_BANK_2=bank2 --set "HINDSIGHT_API_KEY=$(cat "$MQ_SEC/$app.fresh.rest")" || return 1; MQ_HS=$AT_DEPLOY_ID
+    else mq_install "$app@$ver" "$app" --set "OMNIGRAPH_TOKEN=$(cat "$MQ_SEC/$app.fresh.rest")" || return 1; MQ_OG=$AT_DEPLOY_ID; fi
+    have=$(at_cli show "$AT_DEPLOY_ID" --json 2>/dev/null | jq -r '.signature.digest // empty')
+    details=$(jq -c --arg a "$app" --arg d "$have" '. + {($a): $d}' <<<"$details")
+    [[ -n "$want" && "$have" == "$want" ]] || { Q_DETAIL=$details; mq_fail "$app@$ver installed bundle digest '${have:-none}', freeze.json says '$want'"; return 1; }
+    mq_consent "$AT_DEPLOY_ID" || return 1
+  done
+  Q_DETAIL=$details
+  local t
+  for t in "$MQ_OG graphs" "$MQ_HS bank1" "$MQ_HS bank2"; do
+    # shellcheck disable=SC2086
+    mq_until 300 mq_target_is $t active || { mq_fail "target $t is not active"; return 1; }
+  done
+}
+mq_two_installs() {
+  mq_install fixture-a@1.0.0 fixture-a2 || return 1; MQ_A2=$AT_DEPLOY_ID
+  [[ "$MQ_A2" != "$MQ_A" ]] || { mq_fail "the second install reused the first deployment"; return 1; }
+  mq_consent "$MQ_A2" || return 1
+  mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_A2" default active || { mq_fail "the second install's target is not active"; return 1; }
+  MQ_TID_A2=$(mq_tid "$MQ_A2" default)
+  [[ -n "$MQ_TID_A2" && "$MQ_TID_A2" != "$MQ_TID_A" ]] || { mq_fail "the two installs share a tool prefix"; return 1; }
+}
+
+# --- R8, R7, R10: clients -------------------------------------------------------------
+mq_token_flow() {
+  mq_profile qualify && mq_grant qualify "$MQ_A/default" search,echo && mq_grant qualify "$MQ_B/default" search \
+    || { mq_fail "could not create the profile and its grants"; return 1; }
+  mq_token qualify qualify || { mq_fail "hola mcp token create failed"; return 1; }
+  local auth a
+  for auth in apikey bearer; do
+    a=$(mq_rpc "$MQ_TOKEN_FILE" "$auth" --method tools/list)
+    mq_tools "$a" | grep -qx "${MQ_TID_A}_search" || { mq_fail "$auth: tools/list does not name ${MQ_TID_A}_search"; return 1; }
+    mq_tools "$a" | grep -q "admin_secret" && { mq_fail "$auth: an ungranted tool is listed"; return 1; }
+    mq_served "$(mq_rpc "$MQ_TOKEN_FILE" "$auth" --method tools/call --params "{\"name\":\"${MQ_TID_A}_search\",\"arguments\":{}}")" \
+      || { mq_fail "$auth: the granted call was not served"; return 1; }
+  done
+  local dir="$MQ_DIR/sdk"
+  mkdir -p "$dir"
+  local pins; pins=$(jq -r '.clients[] | "\(.name)@\(.version)"' "$MCP_FREEZE_FILE" | paste -sd' ' -)
+  [[ -f "$dir/package.json" ]] || echo '{"private":true}' > "$dir/package.json"
+  # shellcheck disable=SC2086
+  (cd "$dir" && timeout 300 bun add --exact $pins) > "$dir/install.log" 2>&1 || { mq_fail "could not install the pinned SDK clients"; return 1; }
+  local major
+  for major in 1 2; do
+    a=$(mq_client sdk --url "$MQ_URL" --key-file "$MQ_TOKEN_FILE" --auth bearer --major "$major" --sdk-dir "$dir" --tool "${MQ_TID_A}_echo" 2>"$dir/v$major.err") \
+      && jq -e '.called == true and .tools >= 1' >/dev/null 2>&1 <<<"$a" || { mq_fail "SDK v$major did not list and call (logs/vm-qualify-mcp/mcp/sdk/)"; return 1; }
+  done
+  Q_REASON="raw JSON-RPC with both header forms and SDK v1 and v2 listed and called"
+}
+mq_oauth_pkce() {
+  tt_enabled || { mq_skip "OAuth needs trusted TLS (bin/vm-test-ca init)"; return; }
+  local s pw uuid spki out
+  s=$(mq_status)
+  MQ_ISSUER=$(jq -r '.auth.oauth.issuer // empty' <<<"$s"); MQ_CLIENT_ID=$(jq -r '.auth.oauth.clientId // empty' <<<"$s")
+  [[ -n "$MQ_ISSUER" && -n "$MQ_CLIENT_ID" ]] || { mq_fail "status reports no ready OAuth resource"; return 1; }
+  uuid=$(mq_admin_uuid); [[ -n "$uuid" ]] || { mq_fail "could not read akadmin's uuid"; return 1; }
+  at_cli mcp binding add "$uuid" --profile qualify >/dev/null 2>"$MQ_DIR/bind.err" || { mq_fail "binding akadmin failed"; return 1; }
+  pw=$(at_ssh "grep -m1 '^AUTHENTIK_BOOTSTRAP_PASSWORD=' /opt/hola/.env" | cut -d= -f2- | tr -d '\r\n')
+  [[ -n "$pw" ]] || { mq_fail "no Authentik password on the VM"; return 1; }
+  qr_add_secret AUTHENTIK_BOOTSTRAP_PASSWORD "$pw"
+  spki=$("$BIN_DIR/vm-test-ca" spki --ip "$IP" 2>/dev/null || true)
+  rm -f "$MQ_SEC/oauth.token" "$MQ_SEC/oauth.idtoken"
+  out=$(env "$(tt_node_tls_env)" MCP_ISSUER="$MQ_ISSUER" MCP_CLIENT_ID="$MQ_CLIENT_ID" MCP_RESOURCE="$MQ_URL" \
+    MCP_REDIRECT="http://127.0.0.1:33418/callback" MCP_USER=akadmin MCP_PASSWORD="$pw" MCP_SPKI="$spki" \
+    MCP_ACCESS_FILE="$MQ_SEC/oauth.token" MCP_ID_FILE="$MQ_SEC/oauth.idtoken" \
+    timeout 300 bun "$MQ_LIB_DIR/mcp-oauth.mjs" 2>"$MQ_DIR/oauth.err") || { mq_fail "the PKCE sign-in failed (logs/vm-qualify-mcp/mcp/oauth.err)"; return 1; }
+  Q_DETAIL=$(jq -c '{iss, aud}' <<<"$out")
+  qr_add_secret MCP_ACCESS_TOKEN "$(cat "$MQ_SEC/oauth.token")"
+  local a; a=$(mq_rpc "$MQ_SEC/oauth.token" bearer --method tools/list)
+  mq_tools "$a" | grep -qx "${MQ_TID_A}_search" || { mq_fail "the access token does not list the bound profile's tools"; return 1; }
+  mq_served "$(mq_rpc "$MQ_SEC/oauth.token" bearer --method tools/call --params "{\"name\":\"${MQ_TID_A}_search\",\"arguments\":{}}")" \
+    || { mq_fail "the call with the access token was not served"; return 1; }
+}
+mq_namespacing() {
+  mq_profile wide || { mq_fail "could not create the profile"; return 1; }
+  mq_grant wide "$MQ_A/default" search && mq_grant wide "$MQ_B/default" search && mq_grant wide "$MQ_A2/default" search \
+    || { mq_fail "could not grant the fixtures"; return 1; }
+  local t
+  for t in "$MQ_OG/graphs" "$MQ_HS/bank1" "$MQ_HS/bank2"; do
+    at_cli mcp profile grant wide "$t" --all-tools --accept-all-tools-risk >/dev/null 2>&1 || { mq_fail "could not grant $t"; return 1; }
+  done
+  mq_token wide wide || { mq_fail "token create failed"; return 1; }
+  local a tids tool
+  a=$(mq_list "$MQ_TOKEN_FILE")
+  tids=$(mq_tools "$a" | sed 's/_.*//' | sort -u)
+  local want; want=$( { echo "$MQ_TID_A"; echo "$MQ_TID_B"; echo "$MQ_TID_A2"; mq_tid "$MQ_OG" graphs; mq_tid "$MQ_HS" bank1; mq_tid "$MQ_HS" bank2; } | sort -u)
+  [[ "$tids" == "$want" ]] || { mq_fail "the listed prefixes are not exactly the six consented targets"; return 1; }
+  [[ "$(mq_tools "$a" | sort | uniq -d | wc -l)" == 0 ]] || { mq_fail "two tools share a public name"; return 1; }
+  for t in "$MQ_TID_A" "$MQ_TID_B" "$(mq_tid "$MQ_OG" graphs)" "$(mq_tid "$MQ_HS" bank1)"; do
+    tool=$(mq_tools "$a" | grep -m1 -x "${t}_search\|${t}_.*list.*" || mq_tools "$a" | grep -m1 "^${t}_")
+    local c; c=$(mq_call "$MQ_TOKEN_FILE" "$tool")
+    # A pilot tool may refuse empty arguments; reaching it is what namespacing proves.
+    [[ "$(mq_status_code "$c")" == 200 ]] || { mq_fail "a call to $tool answered HTTP $(mq_status_code "$c")"; return 1; }
+  done
+}
+mq_protocol_versions() {
+  local v a seen='{}'
+  for v in 2025-03-26 2025-06-18 2025-11-25 2026-07-28; do
+    a=$(mq_list "$MQ_SEC/qualify.token" --version "$v")
+    seen=$(jq -c --arg v "$v" --argjson a "$a" '. + {($v): {status: $a.status, tools: ($a.tools | if . == null then null else length end)}}' <<<"$seen")
+    local s; s=$(mq_status_code "$a")
+    (( s >= 200 && s < 500 )) || { Q_DETAIL=$seen; mq_fail "version $v answered HTTP $s"; return 1; }
+  done
+  Q_DETAIL=$seen
+  # A connected client survives a target-set change.
+  at_cli mcp target disable "$MQ_A2" >/dev/null 2>&1 || { mq_fail "could not disable a target"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || { mq_fail "the gateway did not apply the change"; return 1; }
+  mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")" || { mq_fail "the client failed after the target set changed"; return 1; }
+  mq_consent "$MQ_A2" || return 1
+  mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_A2" default active || { mq_fail "the target did not return"; return 1; }
+}
+
+# --- R11–R15: security ----------------------------------------------------------------
+mq_auth_negatives() {
+  local before_a before_b a bad=""
+  before_a=$(mq_tool_calls "$MQ_A"); before_b=$(mq_tool_calls "$MQ_B")
+  local admin="$MQ_SEC/admin.token"; (umask 077; printf '%s' "$API_KEY" > "$admin")
+  for a in "$(mq_rpc "$admin" bearer --method tools/list)" "$(mq_rpc "$admin" apikey --method tools/list)"; do
+    [[ "$(mq_status_code "$a")" == 401 ]] || bad+="the dashboard API key was not refused with 401; "
+  done
+  if [[ -s "$MQ_SEC/oauth.idtoken" ]]; then
+    [[ "$(mq_status_code "$(mq_rpc "$MQ_SEC/oauth.idtoken" bearer --method tools/list)")" == 401 ]] || bad+="the ID token was accepted; "
+  else bad+="no ID token to present; "; fi
+  a=$(mq_rpc - apikey --method tools/list --header 'x-hola-profile: qualify' --header 'x-hola-principal: token:x' --header 'x-forwarded-for: 127.0.0.1' --header 'x-auth-request-user: akadmin')
+  [[ "$(mq_status_code "$a")" == 401 ]] || bad+="forged identity headers were not refused; "
+  mq_refused "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_B}_admin_secret")" || bad+="an ungranted tool named directly was served; "
+  [[ "$(mq_tool_calls "$MQ_A")" == "$before_a" && "$(mq_tool_calls "$MQ_B")" == "$before_b" ]] || bad+="a refused request reached an upstream; "
+  # An expired access token: wait out its own lifetime (Authentik issues short ones).
+  if [[ -s "$MQ_SEC/oauth.token" ]]; then
+    local exp left; exp=$(cut -d. -f2 "$MQ_SEC/oauth.token" | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' | base64 -d 2>/dev/null | jq -r '.exp // 0')
+    left=$(( exp - $(date +%s) + 65 ))
+    if (( left > ${MCP_EXPIRY_WAIT_MAX:-900} )); then bad+="the access token lives too long (${left}s) to prove expiry; "
+    else (( left <= 0 )) || sleep "$left"
+      [[ "$(mq_status_code "$(mq_rpc "$MQ_SEC/oauth.token" bearer --method tools/list)")" == 401 ]] || bad+="an expired access token was accepted; "; fi
+  else bad+="no access token to let expire; "; fi
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+# mq_revoked_within <token-file> <command...> — the same open credential with a cached list: serve,
+# revoke, and time until the next call is refused.
+mq_revoked_within() {
+  local file=$1; shift
+  mq_served "$(mq_call "$file" "${MQ_TID_A}_search")" || { MQ_MS=-1; return 1; }
+  local start; start=$(mq_now_ms)
+  "$@" >/dev/null 2>"$MQ_DIR/revoke.err" || { MQ_MS=-1; return 1; }
+  while :; do
+    local c; c=$(mq_call "$file" "${MQ_TID_A}_search")
+    MQ_MS=$(( $(mq_now_ms) - start ))
+    mq_refused "$c" && break
+    (( MQ_MS <= MCP_REVOKE_BOUND_MS )) || return 1
+    sleep 0.3
+  done
+  (( MQ_MS <= MCP_REVOKE_BOUND_MS ))
+}
+mq_fresh_profile() { # mq_fresh_profile <id> — a profile with fixture-a's search and a token
+  mq_profile "$1" && mq_grant "$1" "$MQ_A/default" search && mq_token "$1" "$1" && mq_until "$MCP_WAIT_SECS" mq_gateway_healthy
+}
+mq_revocation_10s() {
+  local t='{}' bad="" MQ_MS=0
+  mq_fresh_profile r1 || { mq_fail "setup failed"; return 1; }
+  mq_revoked_within "$MQ_TOKEN_FILE" at_cli mcp token revoke "$MQ_TOKEN_ID" --yes || bad+="token revoke; "; t=$(jq -c --argjson m "$MQ_MS" '.tokenMs = $m' <<<"$t")
+  mq_fresh_profile r2 || { mq_fail "setup failed"; return 1; }
+  mq_revoked_within "$MQ_TOKEN_FILE" at_cli mcp profile revoke r2 "$MQ_A/default" --yes || bad+="grant revoke; "; t=$(jq -c --argjson m "$MQ_MS" '.grantMs = $m' <<<"$t")
+  mq_fresh_profile r3 || { mq_fail "setup failed"; return 1; }
+  mq_revoked_within "$MQ_TOKEN_FILE" at_cli mcp profile delete r3 --yes || bad+="profile delete; "; t=$(jq -c --argjson m "$MQ_MS" '.profileMs = $m' <<<"$t")
+  if [[ -s "$MQ_SEC/oauth.token" ]]; then
+    local uuid; uuid=$(mq_admin_uuid)
+    env "$(tt_node_tls_env)" true
+    # A fresh sign-in (the earlier token has expired by now), then unbind.
+    mq_oauth_pkce >/dev/null || bad+="a fresh sign-in failed; "
+    mq_revoked_within_bearer "$MQ_SEC/oauth.token" at_cli mcp binding remove "$uuid" --yes || bad+="unbind; "; t=$(jq -c --argjson m "$MQ_MS" '.unbindMs = $m' <<<"$t")
+    mq_until 30 mq_no_access_tokens || bad+="Authentik still holds MCP access tokens after unbind; "
+  else bad+="unbind not exercised (no OAuth sign-in); "; fi
+  Q_DETAIL=$t
+  [[ -z "$bad" ]] || { mq_fail "not refused within ${MCP_REVOKE_BOUND_MS} ms or not exercised: ${bad%; }"; return 1; }
+}
+mq_revoked_within_bearer() {
+  local file=$1; shift
+  local p="{\"name\":\"${MQ_TID_A}_search\",\"arguments\":{}}"
+  mq_served "$(mq_rpc "$file" bearer --method tools/call --params "$p")" || { MQ_MS=-1; return 1; }
+  local start; start=$(mq_now_ms)
+  "$@" >/dev/null 2>"$MQ_DIR/revoke.err" || { MQ_MS=-1; return 1; }
+  while :; do
+    local c; c=$(mq_rpc "$file" bearer --method tools/call --params "$p")
+    MQ_MS=$(( $(mq_now_ms) - start ))
+    mq_refused "$c" && break
+    (( MQ_MS <= MCP_REVOKE_BOUND_MS )) || return 1
+    sleep 0.3
+  done
+  (( MQ_MS <= MCP_REVOKE_BOUND_MS ))
+}
+mq_no_access_tokens() {
+  local pk out; pk=$(mq_admin_pk)
+  out=$(q_ak_api GET "/api/v3/oauth2/access_tokens/?user=$pk")
+  [[ "${out%% *}" == 200 ]] && jq -e --arg c "$MQ_CLIENT_ID" '[.results[] | select(.provider.client_id == $c)] | length == 0' >/dev/null 2>&1 <<<"${out#* }"
+}
+mq_no_passthrough() {
+  mq_fresh_profile np || { mq_fail "setup failed"; return 1; }
+  mq_fixture_control "$MQ_A" /__control/reset '{}' && mq_fixture_control "$MQ_B" /__control/reset '{}' || { mq_fail "could not reset the upstream counters"; return 1; }
+  mq_served "$(mq_call "$MQ_TOKEN_FILE" "${MQ_TID_A}_search")" || { mq_fail "the granted call was not served"; return 1; }
+  mq_refused "$(mq_call "$MQ_TOKEN_FILE" "${MQ_TID_B}_search")" || { mq_fail "the denied target's call was served"; return 1; }
+  local a b; a=$(mq_fixture_stats "$MQ_A"); b=$(mq_fixture_stats "$MQ_B")
+  jq -e '(.seenHeaders | length) > 0 and all(.seenHeaders[]; .authorization == "absent" and (.names | index("x-api-key") | not))' >/dev/null 2>&1 <<<"$a" \
+    || { mq_fail "fixture-a (no auth) received a credential header, or received nothing"; return 1; }
+  jq -e '([.toolCalls[]] | add // 0) == 0 and .unauthorized == 0 and all(.seenHeaders[]; .names | index("x-api-key") | not)' >/dev/null 2>&1 <<<"$b" \
+    || { mq_fail "the denied target received a call or a client credential"; return 1; }
+  # Listing fans out to every target (a stated limit); those requests carry only the upstream's own token.
+  Q_DETAIL=$(jq -c '{deniedRequests: .requests, deniedToolCalls: ([.toolCalls[]] | add // 0)}' <<<"$b")
+}
+mq_redaction() {
+  local values="$MQ_SEC/values" f
+  { for f in "$MQ_SEC"/*.token "$MQ_SEC"/*.idtoken; do [[ -s "$f" ]] && { cat "$f"; echo; }; done
+    echo "$MQ_FIXTURE_TOKEN"; echo "$API_KEY"; } | awk 'length($0) >= 16' > "$values"
+  [[ -s "$values" ]] || { mq_fail "no secret values to look for"; return 1; }
+  # The VM greps; only surface names come back. The values travel on stdin, never on a command line.
+  at_ssh "umask 077; cat > /tmp/mcpq/values" < "$values" || { mq_fail "could not copy the sweep list"; return 1; }
+  local found
+  found=$(at_ssh 'cd /tmp/mcpq && rm -rf sweep && mkdir sweep
+    for c in hola-server hola-mcp-gateway hola-mcp-auth traefik; do docker logs $c > sweep/$c.log 2>&1; done
+    docker exec hola-server sh -c "cat /data/runtime/mcp/gateway/*.yaml" > sweep/rendered-config 2>&1
+    docker run --rm -v hola_hola-data:/data:ro -v $PWD/sweep:/out alpine:3.20 tar czf /out/backup.tgz -C /data . && mkdir sweep/backup && tar xzf sweep/backup.tgz -C sweep/backup && rm sweep/backup.tgz
+    test -s sweep/hola-server.log && test -s sweep/rendered-config || echo MISSING-SURFACE
+    grep -rlFf values sweep || true; rm -f values') || { mq_fail "the sweep could not run on the VM"; return 1; }
+  [[ "$found" != *MISSING-SURFACE* ]] || { mq_fail "a surface to sweep is empty"; return 1; }
+  at_cli mcp status --json > "$MQ_DIR/sweep-status.json" 2>&1
+  at_cli doctor --export "$MQ_DIR/support-bundle.json" --yes --force > "$MQ_DIR/sweep-doctor.txt" 2>&1
+  [[ -s "$MQ_DIR/support-bundle.json" ]] || { mq_fail "hola doctor --export wrote nothing"; return 1; }
+  local local_found; local_found=$(grep -lFf "$values" "$MQ_DIR/sweep-status.json" "$MQ_DIR/support-bundle.json" "$MQ_DIR/sweep-doctor.txt" 2>/dev/null || true)
+  [[ -z "$found$local_found" ]] || { mq_fail "a secret value appears in: $(printf '%s %s' "$found" "$local_found" | xargs -n1 basename 2>/dev/null | paste -sd' ' -)"; return 1; }
+}
+mq_malicious_input() {
+  local base="$MQ_LIB_DIR/mcp-fixtures/fixture-a" bad="" i=0 filter refs=()
+  for filter in \
+    '.mcp[0].path = "/mcp/../admin"' '.mcp[0].path = "/%2e%2e/"' '.mcp[0].path = "http://169.254.169.254/"' \
+    '.mcp[0].path = "/mcp?x=1"' '.mcp[0].service = "upstream.internal"' '.mcp[0].id = "a\"||true"'; do
+    i=$(( i + 1 ))
+    jq --arg v "1.0.$i" "$filter | .name = \"fixture-bad\" | .version = \$v" "$base/manifest.json" > "$MQ_DIR/bad-$i.json"
+    mq_push fixture-bad "1.0.$i" "$MQ_DIR/bad-$i.json" "$base/compose.yaml" || return 1
+    refs+=("fixture-bad:1.0.$i")
+  done
+  mq_publish_catalog fixture-a:1.0.0 fixture-b:1.0.0 "${refs[@]}" || return 1
+  at_cli refresh --source mcpq >/dev/null 2>&1 || true
+  for (( i = 1; i <= ${#refs[@]}; i++ )); do
+    mq_install "fixture-bad@1.0.$i" "bad-$i" || return 1
+    [[ -z "$(jq -r --arg d "$AT_DEPLOY_ID" '.[] | select(.deploymentId == $d) | .endpointId' <<<"$(mq_rows)")" ]] || bad+="manifest $i registered an endpoint; "
+    at_cli uninstall "$AT_DEPLOY_ID" --yes >/dev/null 2>&1 || true
+  done
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"redirect"}' || { mq_fail "could not set the upstream mode"; return 1; }
+  local a; a=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"ok"}'
+  { mq_refused "$a" && [[ "$(mq_status_code "$a")" != 30* ]]; } || bad+="an upstream redirect reached the client; "
+  for filter in "--host evil.$DOMAIN_BASE" "--host 127.0.0.1.nip.io"; do
+    # shellcheck disable=SC2086
+    [[ "$(mq_status_code "$(mq_list "$MQ_SEC/qualify.token" $filter)")" == 404 ]] || bad+="a foreign Host ($filter) got a route; "
+  done
+  a=$(mq_list "$MQ_SEC/qualify.token" --header 'origin: https://evil.example')
+  [[ "$(mq_status_code "$a")" == 403 ]] || bad+="a browser Origin was answered HTTP $(mq_status_code "$a"); "
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+
+# --- R16–R23: isolation, lifecycle, faults, bounds ------------------------------------
+mq_ctr_ip() { at_ssh "docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' $1" | tr -d '\r\n'; }
+# The gateway's address on the app's own network.
+mq_gw_ip_for() {
+  at_ssh "n=\$(docker inspect --format '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}' $(mq_app_container "$1") | awk '{print \$1}'); docker inspect --format \"{{(index .NetworkSettings.Networks \\\"\$n\\\").IPAddress}}\" hola-mcp-gateway" | tr -d '\r\n '
+}
+mq_reach_negatives() {
+  local ctr gw b_ip
+  ctr=$(mq_app_container "$MQ_A")
+  gw=$(mq_gw_ip_for "$MQ_A"); [[ -n "$gw" ]] || { mq_fail "the gateway has no address on the app network"; return 1; }
+  b_ip=$(mq_ctr_ip "$(mq_app_container "$MQ_B")" | awk '{print $1}')
+  q_probe_blocked "$ctr" hola-mcp-auth:9001 hola-server:3001 hola-mcp-gateway:15000 "$gw:15000" "$b_ip:8080" || return 1
+  local out
+  out=$(at_ssh "docker run --rm -i --network container:$ctr $PROBE_IMAGE sh -c 'read -r K; wget -S -q -T 8 -O /dev/null --header \"x-api-key: \$K\" --header \"content-type: application/json\" --header \"accept: application/json, text/event-stream\" --post-data \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":1,\\\"method\\\":\\\"tools/list\\\"}\" http://$gw:3000/mcp 2>&1 | sed -n \"s/^ *HTTP\\/[0-9.]* \\([0-9][0-9][0-9]\\).*/CODE \\1/p\" | head -1'" < <(cat "$MQ_SEC/qualify.token"; echo)) \
+    || { mq_fail "the caller probe did not run"; return 1; }
+  [[ "$out" == "CODE 403" ]] || { mq_fail "a caller on the app network with a valid credential got '${out:-no answer}', want 403"; return 1; }
+}
+mq_isolation_roundtrip() {
+  mq_apply_env HOLA_APP_NETWORK_ISOLATION legacy || return 1
+  local bad=""
+  mq_status_is '.provider.state == "denied"' || bad+="MCP is not denied under legacy isolation; "
+  mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")" && bad+="a call was served under legacy isolation; "
+  mq_apply_env HOLA_APP_NETWORK_ISOLATION enforce || return 1
+  mq_until 180 mq_target_is "$MQ_A" default active || bad+="the attachment was not restored; "
+  mq_until 180 mq_gateway_healthy || bad+="the gateway did not converge; "
+  mq_until 120 mq_call_ok || bad+="calls are not served again; "
+  mq_reach_negatives || bad+="negatives after the round trip: $Q_REASON; "
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+mq_call_ok() { mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")"; }
+mq_call_not_ok() { ! mq_call_ok; }
+mq_consent_upgrade() {
+  local base="$MQ_LIB_DIR/mcp-fixtures/fixture-a"
+  jq '.version = "1.1.0" | .mcp[0].path = "/mcp/"' "$base/manifest.json" > "$MQ_DIR/upgrade.json"
+  mq_push fixture-a 1.1.0 "$MQ_DIR/upgrade.json" "$base/compose.yaml" && mq_publish_catalog fixture-a:1.0.0 fixture-a:1.1.0 fixture-b:1.0.0 || return 1
+  at_cli refresh --source mcpq >/dev/null 2>&1 || true
+  at_cli upgrade "$MQ_A" --app-version 1.1.0 > "$MQ_DIR/upgrade.log" 2>&1 || { mq_fail "upgrade to 1.1.0 failed"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_target_not "$MQ_A" default active || { mq_fail "a widened endpoint stayed active without new consent"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_call_not_ok || { mq_fail "a widened endpoint was still served"; return 1; }
+  at_cli rollback "$MQ_A" > "$MQ_DIR/rollback.log" 2>&1 || { mq_fail "rollback failed"; return 1; }
+  local state; state=$(mq_target_state "$MQ_A" default)
+  Q_DETAIL=$(jq -nc --arg s "$state" '{stateAfterRollback: $s}')
+  if [[ "$state" != active ]]; then mq_consent "$MQ_A" || return 1; fi
+  mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_A" default active || { mq_fail "the target is not active after rollback and consent"; return 1; }
+  MQ_TID_A=$(mq_tid "$MQ_A" default)
+  mq_grant qualify "$MQ_A/default" search,echo || { mq_fail "could not re-grant"; return 1; }
+}
+mq_data_volume() { # mq_data_volume <tar|restore>
+  local cmd='tar czf /b/hola-data.tgz -C /data .'
+  [[ "$1" == tar ]] || cmd='find /data -mindepth 1 -delete && tar xzf /b/hola-data.tgz -C /data'
+  at_ssh "docker stop hola-server hola-mcp-gateway hola-mcp-auth >/dev/null && docker run --rm -v hola_hola-data:/data -v /tmp/mcpq:/b alpine:3.20 sh -c '$cmd' && docker start hola-mcp-auth hola-server hola-mcp-gateway >/dev/null" \
+    || { mq_fail "could not $1 the hola-data volume"; return 1; }
+  q_retry 300 q_verify_stack
+}
+mq_restore_nonresurrection() {
+  mq_fresh_profile rs || { mq_fail "setup failed"; return 1; }
+  local file=$MQ_TOKEN_FILE id=$MQ_TOKEN_ID
+  mq_data_volume tar || return 1
+  at_cli mcp token revoke "$id" --yes >/dev/null 2>&1 || { mq_fail "revoke failed"; return 1; }
+  mq_until 30 mq_revoked "$file" || { mq_fail "the revoked token was not refused before the restore"; return 1; }
+  mq_data_volume restore || return 1
+  local bad=""
+  mq_until 120 mq_status_is '.effective == "off" and .operatorSwitch.reason == "restore"' || bad+="MCP is not off with reason restore; "
+  mq_status_is '.counts.bindings == 0 and .counts.activeTokens == 0' || bad+="bindings or tokens survived the restore; "
+  at_cli mcp enable >/dev/null 2>&1 || bad+="enable after restore failed; "
+  mq_until 180 mq_gateway_healthy || bad+="the gateway did not converge after enable; "
+  mq_refused "$(mq_call "$file" "${MQ_TID_A}_search")" || bad+="the revoked token works again; "
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+  # Later cases need a working credential again.
+  mq_fresh_profile post || { mq_fail "could not issue a new token after the restore"; return 1; }
+  cp "$MQ_TOKEN_FILE" "$MQ_SEC/qualify.token"
+  mq_profile qualify >/dev/null 2>&1; mq_grant qualify "$MQ_A/default" search,echo
+}
+mq_revoked() { mq_refused "$(mq_call "$1" "${MQ_TID_A}_search")"; }
+# A target app's tools disappear within 10 s of <command> and the other target keeps answering.
+mq_gone_within() {
+  local start c; start=$(mq_now_ms)
+  "$@" > "$MQ_DIR/lifecycle.log" 2>&1 || return 1
+  while :; do
+    c=$(mq_list "$MQ_SEC/life.token")
+    mq_tools "$c" | grep -q "^${MQ_TID_B}_" || break
+    (( $(mq_now_ms) - start <= MCP_REVOKE_BOUND_MS )) || return 1
+    sleep 0.5
+  done
+  mq_served "$(mq_call "$MQ_SEC/life.token" "${MQ_TID_A}_search")"
+}
+mq_back() { mq_until "$MCP_WAIT_SECS" mq_lists_b; }
+mq_lists_b() { mq_tools "$(mq_list "$MQ_SEC/life.token")" | grep -q "^${MQ_TID_B}_"; }
+mq_lifecycle() {
+  mq_profile life && mq_grant life "$MQ_A/default" search && mq_grant life "$MQ_B/default" search && mq_token life life || { mq_fail "setup failed"; return 1; }
+  mq_back || { mq_fail "fixture-b is not listed before the test"; return 1; }
+  local bad=""
+  mq_gone_within at_cli stop "$MQ_B" || bad+="stop; "
+  at_cli start "$MQ_B" >/dev/null 2>&1 && mq_back || bad+="start did not bring the tools back; "
+  jq '.version = "1.1.0"' "$MQ_LIB_DIR/mcp-fixtures/fixture-b/manifest.json" > "$MQ_DIR/upgrade-b.json"
+  mq_push fixture-b 1.1.0 "$MQ_DIR/upgrade-b.json" "$MQ_LIB_DIR/mcp-fixtures/fixture-b/compose.yaml" \
+    && mq_publish_catalog fixture-a:1.0.0 fixture-a:1.1.0 fixture-b:1.0.0 fixture-b:1.1.0 || return 1
+  at_cli refresh --source mcpq >/dev/null 2>&1 || true
+  at_cli upgrade "$MQ_B" --app-version 1.1.0 >/dev/null 2>&1 && mq_back || bad+="upgrade; "
+  at_cli rollback "$MQ_B" >/dev/null 2>&1 && mq_back || bad+="rollback; "
+  mq_gone_within at_cli uninstall "$MQ_B" --yes || bad+="delete; "
+  mq_refused "$(mq_call "$MQ_SEC/life.token" "${MQ_TID_B}_search")" || bad+="a stale client still reaches the deleted app; "
+  # Put fixture-b back for the later cases.
+  mq_install fixture-b@1.0.0 fixture-b --set "FIXTURE_TOKEN=$MQ_FIXTURE_TOKEN" || return 1; MQ_B=$AT_DEPLOY_ID
+  mq_consent "$MQ_B" && mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_B" default active || { mq_fail "fixture-b did not come back"; return 1; }
+  MQ_TID_B=$(mq_tid "$MQ_B" default)
+  [[ -z "$bad" ]] || { mq_fail "not reflected within ${MCP_REVOKE_BOUND_MS} ms, or the healthy target stopped answering: ${bad%; }"; return 1; }
+}
+mq_reload_failure() {
+  local image bad=""
+  image=$(at_ssh "docker inspect --format '{{.Config.Image}}' hola-mcp-gateway" | tr -d '\r\n ')
+  # The validator the server runs before every apply refuses a broken file, and nothing changes.
+  at_ssh "printf 'binds: [{port: notaport' > /tmp/mcpq/bad.yaml; ! docker run --rm -v /tmp/mcpq/bad.yaml:/bad.yaml:ro $image -f /bad.yaml --validate-only >/dev/null 2>&1" \
+    || bad+="--validate-only accepted an invalid generation; "
+  mq_fresh_profile rf || { mq_fail "setup failed"; return 1; }
+  local file=$MQ_TOKEN_FILE
+  mq_served "$(mq_call "$file" "${MQ_TID_A}_search")" || bad+="the new grant was not served; "
+  at_cli mcp profile revoke rf "$MQ_A/default" --yes >/dev/null 2>&1 || bad+="withdrawal failed; "
+  at_ssh 'docker restart hola-server >/dev/null' || bad+="restart failed; "
+  q_retry 300 q_verify_stack || bad+="the server did not come back; "
+  mq_until 180 mq_gateway_healthy || bad+="the gateway did not reconstruct after the restart; "
+  mq_revoked "$file" || bad+="the withdrawal did not survive the restart; "
+  mq_until 120 mq_call_ok || bad+="granted calls are not served after the restart; "
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+  Q_REASON="invalid file refused by --validate-only (the server cannot be made to render one here; that path is the Docker lane's); a withdrawal survived a restart mid-apply"
+}
+mq_app_up() { [[ "$(at_http_code "$1")" =~ $AT_HEALTHY_HTTP ]]; }
+mq_fault() { # mq_fault <container> — stopped: calls fail closed; started: they return
+  at_ssh "docker stop $1 >/dev/null" || return 1
+  local c ok=0; c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
+  mq_served "$c" && ok=1
+  [[ "$(q_api_code GET /api/system/status)" == 200 ]] || ok=1   # the rest of the platform is unaffected
+  at_ssh "docker start $1 >/dev/null" || return 1
+  (( ok == 0 )) && mq_until 180 mq_call_ok
+}
+mq_dependency_faults() {
+  local bad="" c
+  mq_fault "$(mq_app_container "$MQ_A")" || bad+="upstream down; "
+  mq_fault hola-mcp-gateway || bad+="gateway down; "
+  mq_fault hola-mcp-auth || bad+="adapter down; "
+  # Authentik down: a Hola token keeps working (it is verified from the store), and nothing opens up.
+  at_ssh 'docker stop authentik-server >/dev/null' || bad+="could not stop authentik; "
+  c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search"); mq_served "$c" || bad+="a Hola token stopped working with Authentik down; "
+  [[ "$(mq_status_code "$(mq_list -)")" == 401 ]] || bad+="no-credential was not refused with Authentik down; "
+  at_ssh 'docker start authentik-server >/dev/null' || bad+="could not start authentik; "
+  [[ -z "$bad" ]] || { mq_fail "did not fail closed and recover: ${bad%; }"; return 1; }
+}
+mq_bounds() {
+  mq_status_is '.gateway.concurrencyBound == "ingress"' || { mq_fail "the candidate reports no in-flight cap at the ingress (it predates the cap; freeze a candidate that has it)"; return 1; }
+  mq_apply_env HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS 10 && mq_apply_env HOLA_MCP_MAX_IN_FLIGHT 8 && mq_until 180 mq_call_ok || { mq_fail "could not apply the test limits"; return 1; }
+  local bad="" figures c n
+  mq_fixture_control "$MQ_A" /__control/reset '{}'
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"slow","delayMs":15000}'
+  c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search" --timeout 60000)
+  mq_served "$c" && bad+="an upstream slower than the idle timeout was served; "
+  [[ "$(mq_tool_calls "$MQ_A")" == 1 ]] || bad+="a slow call was invoked more than once; "
+  mq_fixture_control "$MQ_A" /__control/reset '{}'
+  mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search" --timeout 1000 >/dev/null
+  sleep "${MCP_SETTLE_SECS:-6}"
+  [[ "$(mq_tool_calls "$MQ_A")" == 1 ]] || bad+="a cancelled call was invoked more than once; "
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"slow","delayMs":5000}'
+  c=$(mq_client burst --url "$MQ_URL" --key-file "$MQ_SEC/qualify.token" --count 20 --tool "${MQ_TID_A}_search")
+  figures=$(jq -c . <<<"$c")
+  jq -e '.accepted <= 8 and .refused429 >= 12' >/dev/null 2>&1 <<<"$c" || bad+="the in-flight cap of 8 did not hold under 20 concurrent calls; "
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"huge","bytes":8000000}'
+  c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
+  figures=$(jq -c --argjson h "$c" '. + {oversize: {status: $h.status, bytes: $h.bytes}}' <<<"$figures")
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"ok"}'
+  mq_call_ok || bad+="the gateway stopped serving after an oversized answer; "
+  mq_apply_env HOLA_MCP_RATE_LIMIT_PER_MINUTE 5 && mq_until 180 mq_gateway_healthy || bad+="could not apply the rate limit; "
+  local limited=0
+  for (( n = 0; n < 12; n++ )); do [[ "$(mq_status_code "$(mq_list "$MQ_SEC/qualify.token")")" == 429 ]] && limited=1; done
+  (( limited )) || bad+="twelve requests were not rate limited at 5 a minute; "
+  mq_apply_env HOLA_MCP_RATE_LIMIT_PER_MINUTE "" && mq_apply_env HOLA_MCP_MAX_IN_FLIGHT "" && mq_apply_env HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS "" && mq_until 180 mq_call_ok || bad+="could not restore the defaults; "
+  # Concurrency at the default limits: a measurement, not a pass/fail.
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"slow","delayMs":5000}'
+  for n in 10 50 200; do
+    c=$(mq_client burst --url "$MQ_URL" --key-file "$MQ_SEC/qualify.token" --count "$n" --tool "${MQ_TID_A}_search")
+    local mem; mem=$(at_ssh "docker stats --no-stream --format '{{.MemUsage}}' hola-mcp-gateway hola-mcp-auth" | paste -sd';' -)
+    figures=$(jq -c --arg n "$n" --arg m "$mem" --argjson c "$c" '.["n" + $n] = ($c + {memoryAfter: $m})' <<<"$figures")
+  done
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"ok"}'
+  Q_DETAIL=$figures
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+mq_config_hash() { at_ssh "docker inspect --format '{{index .Config.Labels \"com.docker.compose.config-hash\"}}' $(mq_app_container "$1")" | tr -d '\r\n '; }
+MQ_ORDINARY_URL=""
+mq_ordinary_apps() {
+  local bad="" dep hash
+  mq_install uptime-kuma ordinary || return 1
+  dep=$AT_DEPLOY_ID; MQ_ORDINARY_URL=$AT_APP_URL
+  hash=$(mq_config_hash "$dep"); [[ -n "$hash" ]] || { mq_fail "no compose config hash for the app"; return 1; }
+  mq_until 180 mq_app_up "$MQ_ORDINARY_URL" || bad+="not reachable with the gateway on; "
+  at_cli mcp disable --yes >/dev/null 2>&1 || bad+="disable failed; "
+  at_cli restart "$dep" >/dev/null 2>&1 && mq_until 180 mq_app_up "$MQ_ORDINARY_URL" || bad+="not reachable with MCP off; "
+  [[ "$(mq_config_hash "$dep")" == "$hash" ]] || bad+="its compose render changed with MCP off; "
+  at_cli mcp enable >/dev/null 2>&1 || bad+="enable failed; "
+  at_ssh 'docker stop hola-mcp-gateway >/dev/null' || bad+="could not stop the gateway; "
+  at_cli stop "$dep" >/dev/null 2>&1 && at_cli start "$dep" >/dev/null 2>&1 || bad+="stop/start failed with the gateway stopped; "
+  mq_until 180 mq_app_up "$MQ_ORDINARY_URL" || bad+="not reachable with the gateway stopped; "
+  at_ssh 'docker start hola-mcp-gateway >/dev/null' || bad+="could not start the gateway; "
+  mq_until 180 mq_call_ok || bad+="MCP did not come back; "
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+mq_private_exposure() {
+  local bad="" s
+  mq_status_is '.exposure.mode == "private"' || { mq_fail "the exposure is not private"; return 1; }
+  mq_call_ok || { mq_fail "a private-source client was not served"; return 1; }
+  # No public source exists on the bench LAN: narrowing the private set so this client is outside it
+  # exercises the same allow list with the same source address.
+  mq_apply_env HOLA_MCP_PRIVATE_SOURCES 10.255.255.254/32 || return 1
+  mq_until 120 mq_code_is 403 || bad+="a source outside the private set was not refused with 403; "
+  s=$(at_ssh 'docker logs --since 2m traefik 2>&1; docker logs --since 2m hola-mcp-gateway 2>&1' | grep -oE '(client|source|ClientAddr|src\.addr)[^ ,}]*[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | tail -4 | paste -sd' ' - || true)
+  mq_apply_env HOLA_MCP_PRIVATE_SOURCES "" && mq_until 180 mq_call_ok || bad+="the default private set did not restore access; "
+  Q_DETAIL=$(jq -nc --arg s "$s" '{sourceAddressSeen: (if $s == "" then "not logged by Traefik or the gateway" else $s end)}')
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+mq_code_is() { [[ "$(mq_status_code "$(mq_list "$MQ_SEC/qualify.token")")" == "$1" ]]; }
+# mq_direct_code <deployment> <path> <key-file> — an MCP initialize on the app's own route with its REST key.
+mq_direct_code() {
+  local url hdr="$MQ_SEC/direct.header"
+  url=$(at_cli deployments --json 2>/dev/null | jq -r --arg id "$1" '.items[] | select(.id == $id) | .url // empty')
+  [[ -n "$url" ]] || { echo 000; return 0; }
+  (umask 077; printf 'Authorization: Bearer %s\n' "$(cat "$3")" > "$hdr")   # -H @file keeps the key out of argv
+  curl $(tt_curl_tls) -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST -H @"$hdr" \
+    -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"hola-qualify","version":"1.0.0"}}}' \
+    "${url%/}$2" 2>/dev/null || echo 000
+}
+: "${MCP_PILOT_PREVIOUS:=omnigraph=0.1.1 hindsight=0.2.1}"   # the last published bundles without MCP
+# mq_pilot_upgraded <app> <rest-key-env> <path> — an install from before the pilot, upgraded to the
+# frozen bundle, keeps its direct endpoint for existing clients (slice 06 P11).
+mq_pilot_upgraded() {
+  local app=$1 var=$2 path=$3 prev ver keyfile="$MQ_SEC/$1.rest" code name="$1-old" dep
+  prev=$(tr ' ' '\n' <<<"$MCP_PILOT_PREVIOUS" | sed -n "s/^$app=//p")
+  ver=$(jq -r --arg a "$app" '.bundles[] | select(.app == $a) | .version' "$MCP_FREEZE_FILE")
+  (umask 077; q_rand 24 > "$keyfile"); qr_add_secret "REST_KEY_$app" "$(cat "$keyfile")"
+  mq_install "$app@$prev" "$name" --set "$var=$(cat "$keyfile")" || return 1
+  dep=$AT_DEPLOY_ID
+  at_cli upgrade "$dep" --app-version "$ver" > "$MQ_DIR/upgrade-$app.log" 2>&1 || { mq_fail "upgrade of $app $prev to $ver failed"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_direct_is "$dep" "$path" "$keyfile" 200 || { code=$(mq_direct_code "$dep" "$path" "$keyfile"); mq_fail "an upgraded $app install lost its direct endpoint (HTTP $code)"; return 1; }
+  at_cli uninstall "$dep" --yes >/dev/null 2>&1 || true
+}
+mq_direct_is() { [[ "$(mq_direct_code "$1" "$2" "$3")" == "$4" ]]; }
+mq_pilot_scope() {
+  local bad="" code hs1 hs2 og a
+  # A fresh install's direct /mcp is closed even to the app's own REST key.
+  for a in "$MQ_OG omnigraph /mcp" "$MQ_HS hindsight /mcp/bank1/"; do
+    local dep app path
+    read -r dep app path <<<"$a"
+    code=$(mq_direct_code "$dep" "$path" "$MQ_SEC/$app.fresh.rest")
+    [[ "$code" =~ ^(401|403|404)$ ]] || bad+="a fresh install's direct $path answered HTTP $code, want closed; "
+  done
+  # Hindsight bank scope through the real route: a profile holding bank1 sees only bank1's prefix.
+  mq_profile bank && at_cli mcp profile grant bank "$MQ_HS/bank1" --all-tools --accept-all-tools-risk >/dev/null 2>&1 && mq_token bank bank || { mq_fail "setup failed"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || bad+="the gateway did not converge; "
+  hs1=$(mq_tid "$MQ_HS" bank1); hs2=$(mq_tid "$MQ_HS" bank2)
+  a=$(mq_list "$MQ_TOKEN_FILE")
+  { mq_tools "$a" | grep -q "^${hs1}_" && ! mq_tools "$a" | grep -qv "^${hs1}_"; } || bad+="a bank1 profile does not see exactly bank1; "
+  mq_refused "$(mq_call "$MQ_TOKEN_FILE" "${hs2}_list_memories")" || bad+="a bank1 profile reached bank2; "
+  # Omnigraph actor confinement: the gateway's actor is offered no administrative tool.
+  og=$(mq_tid "$MQ_OG" graphs)
+  # A new token: the restore case revoked every earlier one.
+  mq_token pilot-wide wide || { mq_fail "setup failed"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || bad+="the gateway did not converge; "
+  a=$(mq_list "$MQ_TOKEN_FILE")
+  mq_tools "$a" | grep -q "^${og}_" || bad+="the Omnigraph target lists no tool; "
+  if mq_tools "$a" | grep "^${og}_" | grep -qiE 'admin|policy|token|delete_graph'; then bad+="the Omnigraph target offers an administrative tool; "; fi
+  Q_DETAIL=$(jq -nc --argjson n "$(mq_tools "$a" | grep -c "^${og}_" || true)" '{omnigraphTools: $n}')
+  mq_pilot_upgraded omnigraph OMNIGRAPH_TOKEN /mcp || bad+="$Q_REASON; "
+  mq_pilot_upgraded hindsight HINDSIGHT_API_KEY /mcp/bank1/ || bad+="$Q_REASON; "
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+mq_teardown() {
+  local bad="" d
+  for d in "$MQ_A" "$MQ_B" "$MQ_A2"; do
+    [[ -n "$d" ]] || continue
+    at_cli uninstall "$d" --yes >/dev/null 2>&1 || bad+="uninstall $d; "
+  done
+  mq_until "$MCP_WAIT_SECS" mq_status_is '.counts.targets.active <= 3' || bad+="targets were not withdrawn; "
+  [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+
+run_mcp_phase() {
+  log "── phase: mcp (candidate $CANDIDATE)"
+  q_reset_vm; qr_phase mcp ""
+  MQ_DIR="$LOG_DIR/mcp"; mkdir -p "$MQ_DIR"
+  MQ_SEC=$(mktemp -d); chmod 700 "$MQ_SEC"
+  MQ_A=""; MQ_B=""; MQ_A2=""; MQ_OG=""; MQ_HS=""; MQ_ORDINARY_URL=""
+  if is_dry; then
+    local id
+    for id in "${MCP_CASES[@]}"; do
+      qr_case "$id" "$([[ $id == mcp-teardown ]] && echo 0 || echo 1)" SKIP "dry run: not exercised" 0; q_log_case SKIP "$id" 1 "dry run" 0
+    done
+    rm -rf "$MQ_SEC"; q_phase_failed_check; q_teardown_phase; return 0
+  fi
+  local id fn fatal
+  for id in "${MCP_CASES[@]}"; do
+    case "$id" in
+      mcp-stack-up) fn=mq_stack_up_case ;;
+      *) fn=${id//-/_}; fn=mq_${fn#mcp_} ;;
+    esac
+    # Everything after these depends on them.
+    case "$id" in mcp-freeze-check|mcp-stack-up|mcp-switch-on|mcp-install-fixtures) fatal=1 ;; *) fatal=0 ;; esac
+    q_case MCP_CASES "$id" "$([[ $id == mcp-teardown ]] && echo 0 || echo 1)" "$fatal" "$fn" || true
+  done
+  rm -rf "$MQ_SEC"
+  q_phase_failed_check
+  q_teardown_phase
+}

@@ -4,7 +4,7 @@
 # (spec 011, specs/011-launch-baseline-qualification/contracts/commands.md).
 #
 # Usage: bin/vm-qualify --candidate cli-vX.Y.Z[-rc.N] [--from cli-vA.B.C]
-#                       [--phase fresh|update|recovery|catalog|all|full]
+#                       [--phase fresh|update|recovery|catalog|mcp|all|full] [--keep]
 #                       [--also-from-prerelease] [--app vaultwarden]
 #                       [--provider-app backrest] [--bundles SPEC[,SPEC...]]
 #                       [--probe-image IMAGE] [--keep-on-fail] [--allow-unverified]
@@ -16,8 +16,11 @@
 # the previous release's own CLI (which predates verification).
 #
 # Phases, each on its OWN fresh Authentik-mode VM (`all` = fresh + update; `full` = every
-# phase). recovery and catalog are opt-in: they take extra VMs and time, so a report only
-# carries G06 / catalog evidence when one of them was selected.
+# release phase). recovery and catalog are opt-in: they take extra VMs and time, so a report
+# only carries G06 / catalog evidence when one of them was selected. `mcp` (spec 002,
+# experimental and off by default) runs only when named, is in neither `all` nor `full`, and
+# writes logs/vm-qualify-mcp/; its report is never release-gate evidence. --keep leaves the
+# VM running for follow-up work (MCP evidence, manual client rows); destroy it yourself.
 #   fresh   create -> ssh -> bootstrap (the candidate) -> core stack health -> Authentik
 #           ready -> trusted TLS -> dashboard browser login (vm-web-check, OIDC) ->
 #           catalog browse -> install -> reach -> NEGATIVE cases on the real host
@@ -77,6 +80,7 @@ export HTTP_TIMEOUT
 source "$BIN_DIR/lib/app-test.sh"
 source "$BIN_DIR/lib/vm-settle.sh"
 source "$BIN_DIR/lib/qualify-report.sh"
+source "$BIN_DIR/lib/mcp-qualify.sh"
 
 # The case catalogue (data-model.md §4). Order IS the run order.
 FRESH_CASES=(create ssh bootstrap stack-health authentik-ready trusted-tls browser-login catalog-browse install reach api-unauthenticated api-cross-origin grant-consent-required grant-applied isolation-platform isolation-peer api-underprivileged provider-gateway-scope provider-remove stop start restart stack-restart post-stack-restart-reach host-reboot post-reboot-stack post-reboot-reach post-reboot-data post-reboot-login uninstall)
@@ -145,7 +149,7 @@ q_abort_after() {
 }
 
 # --- args ---------------------------------------------------------------------
-CANDIDATE=""; FROM_REF="cli-v0.10.0"; PHASE="all"; ALSO_PRE=0; APP="vaultwarden"; KEEP_ON_FAIL=0
+CANDIDATE=""; FROM_REF="cli-v0.10.0"; PHASE="all"; ALSO_PRE=0; APP="vaultwarden"; KEEP_ON_FAIL=0; KEEP=0
 REPORT=""; PRERELEASE_FROM=""; ALLOW_UNVERIFIED=0
 PROVIDER_APP="backrest"; BUNDLES="vaultwarden,uptime-kuma"; Q_BUNDLE_SPECS=(); PROBE_IMAGE="${QUALIFY_PROBE_IMAGE:-alpine:3.20}"
 is_dry() { [[ "${DRY_RUN:-0}" == "1" ]]; }
@@ -153,7 +157,7 @@ is_dry() { [[ "${DRY_RUN:-0}" == "1" ]]; }
 phase_has() {
   case "$PHASE" in
     all) [[ "$1" == fresh || "$1" == update ]] ;;
-    full) return 0 ;;
+    full) [[ "$1" != mcp ]] ;;
     *) [[ "$PHASE" == "$1" ]] ;;
   esac
 }
@@ -173,6 +177,7 @@ parse_args() {
       --bundles) BUNDLES=${2:?--bundles needs a value}; shift 2 ;;
       --probe-image) PROBE_IMAGE=${2:?--probe-image needs a value}; shift 2 ;;
       --keep-on-fail) KEEP_ON_FAIL=1; shift ;;
+      --keep) KEEP=1; shift ;;
       --allow-unverified) ALLOW_UNVERIFIED=1; shift ;;
       --report) REPORT=${2:?--report needs a value}; shift 2 ;;
       --dry-run) DRY_RUN=1; export DRY_RUN; shift ;;
@@ -181,7 +186,7 @@ parse_args() {
     esac
   done
   [[ -n "$CANDIDATE" ]] || { err "--candidate is required"; return 2; }
-  case "$PHASE" in fresh|update|recovery|catalog|all|full) ;; *) err "--phase must be fresh, update, recovery, catalog, all or full"; return 2 ;; esac
+  case "$PHASE" in fresh|update|recovery|catalog|mcp|all|full) ;; *) err "--phase must be fresh, update, recovery, catalog, mcp, all or full"; return 2 ;; esac
   # Split on commas only (no word splitting, no pathname expansion: `vaultwar*` must be
   # refused, not globbed against the cwd), and refuse an empty list (`--bundles ,`), which
   # would otherwise run a catalog phase that installs nothing and still qualifies.
@@ -381,6 +386,10 @@ q_teardown_phase() {
   Q_VM_OPEN=0
   local v action=destroyed detail="" note rank=0 r
   for v in "${Q_VMS[@]}"; do
+    if [[ "$KEEP" == 1 ]]; then
+      note="VM $v kept running (--keep); destroy it with bin/vm-destroy --vmid $v --yes"; r=3; [[ $rank -ge $r ]] || { rank=$r; action=kept; }
+      detail+="${detail:+; }$note"; continue
+    fi
     remove_ssh_config "$v" 2>/dev/null || true
     if [[ "$Q_PHASE_FAILED" == 1 && "$KEEP_ON_FAIL" == 1 ]]; then
       if "$BIN_DIR/vm-snapshot" --vmid "$v" --name "qualify-fail-$(date -u +%Y%m%d-%H%M%S)" --desc "preserved by vm-qualify on failure" >/dev/null 2>&1; then
@@ -1338,9 +1347,14 @@ qualify_main() {
   parse_args "$@" || rc=$?
   if (( rc == 9 )); then return 0; fi
   (( rc == 0 )) || return "$rc"
-  LOG_DIR="${QUALIFY_LOG_DIR:-$ROOT_DIR/logs/vm-qualify}"
+  local default_log="$ROOT_DIR/logs/vm-qualify"; [[ "$PHASE" != mcp ]] || default_log+="-mcp"
+  LOG_DIR="${QUALIFY_LOG_DIR:-$default_log}"
   HOLA_ENV_OUT="${QUALIFY_ENV_OUT:-$ROOT_DIR/.devcontainer/hola-qualify.env}"   # gitignored (hola-*.env)
   [[ -n "$REPORT" ]] || REPORT="$LOG_DIR/report.json"
+  # MCP evidence never enters the release qualification records (the core gate reads them).
+  if [[ "$PHASE" == mcp && "$(realpath -m -- "$REPORT")" == */docs/release/qualification/* ]]; then
+    err "--phase mcp does not write under docs/release/qualification/"; return 2
+  fi
   mkdir -p "$LOG_DIR"
   load_env
   qr_init "$REPORT" "$CANDIDATE" "$( phase_has update && echo "$FROM_REF" || true )"
@@ -1369,6 +1383,7 @@ qualify_main() {
   phase_has update && run_update_phase
   phase_has recovery && run_recovery_phase
   phase_has catalog && run_catalog_phase
+  phase_has mcp && run_mcp_phase
   [[ "$Q_TRUSTED_OK" == 1 ]] && QR_TRUSTED_TLS=1 || QR_TRUSTED_TLS=0
   export QR_TRUSTED_TLS
   Q_FINISHED=1
