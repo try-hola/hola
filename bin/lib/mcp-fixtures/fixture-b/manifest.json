@@ -27,7 +27,11 @@
       "isSecret": true,
       "label": "Token",
       "description": "The bearer token this upstream requires.",
-      "required": true
+      "required": true,
+      "generate": {
+        "kind": "hex",
+        "length": 24
+      }
     }
   ],
   "accepts": [
