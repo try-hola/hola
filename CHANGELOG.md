@@ -12,7 +12,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
 - **A cap on MCP requests in progress** (experimental, off by default): `HOLA_MCP_MAX_IN_FLIGHT`
   (default 64, 1 to 1000) is enforced by Traefik on the MCP route, over it answers `429`, and
   `hola mcp status` and Settings → MCP show it.
-- **`bin/vm-qualify --phase mcp`**: the maintainers' real-host checks of the MCP gateway. It runs
+- **`bin/vm-qualify --phase mcp`**: the maintainers' real-host checks of the MCP gateway (not shipped). It runs
   only when named and its report is not release evidence.
 - Settings → MCP says that some apps turn MCP on with their own setting, on the app's
   Configuration tab ([#812](https://github.com/try-hola/hola/issues/812)).
