@@ -292,7 +292,7 @@ like any `defaultEnv` key) defined in [contracts/pilot-bundles.md](./contracts/p
 | hindsight | `HINDSIGHT_MCP_TOKEN` | secret, generated, required | 32-byte hex | the endpoints' `secretEnv`; `HINDSIGHT_API_MCP_AUTH_TOKEN` in `gateway-only` |
 | hindsight | `HINDSIGHT_MCP_DIRECT_ROUTE` | enum as above | as above | the API wrapper and nginx `location /mcp` |
 | hindsight | `HINDSIGHT_MCP_BANK_1` | string, required, parameter grammar | `default` | endpoint `bank1` `params.bank` |
-| hindsight | `HINDSIGHT_MCP_BANK_2`, `_3` | string, optional, advanced | empty (endpoint `invalid` until set) | endpoints `bank2`, `bank3` |
+| hindsight | `HINDSIGHT_MCP_BANK_2`, `_3` | string, optional, advanced | empty (endpoint ~~`invalid`~~ `unused` until set; *amended 2026-12-27, #767*) | endpoints `bank2`, `bank3` |
 
 **Mode transitions**: `gateway-only ↔ direct` by an operator settings change and redeploy. A value
 other than exactly `direct` reads as `gateway-only` (fail closed).
@@ -309,3 +309,38 @@ each key the active release does not declare, but an earlier one did, to the id 
 drops the key, deleted when an activation declares it; values are never copied into the record. On
 upgrade, a remembered value that is a valid value of the new version's key wins over `upgradeValue`
 and the default. A restore without carry-forward keeps the fresh-install default.
+
+## Slice 07
+
+*(Added 2026-12-27, design.)* Slice 07 adds no product state, unless the owner takes Pending 8 (B),
+which adds one setting. It adds three evidence artifacts under `specs/002-mcp-aggregation/qualification/`,
+none of which the release decision engine reads (spec Q1).
+
+**`freeze.json`** (written by T801, checked by T802 and re-resolved by T840):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `frozenAt` | ISO date | when the refs were resolved |
+| `candidate` | `{ tag: "cli-v<semver>", commit: <40 hex> }` | the hola release under test |
+| `platformImages` | `{ server, web, agentgateway, authentik, authentikWorker?, traefik }` | each `name@sha256:<64 hex>` or `{ unresolved: <reason> }` |
+| `bundles` | `[{ app, version, oci: "name@sha256:…", upstreamImages: [...] }]` | the pilot bundles from the official catalog and the two VM fixtures |
+| `clients` | `[{ name, version }]` | filled as each client row runs; harness clients marked `harness: true` |
+| `appsCommit` | 40 hex | try-hola/apps `main` at freeze |
+
+A ref that differs at T840 stops the run; the difference is recorded, never re-pinned silently.
+
+**`runs/<YYYY-MM-DD>-<candidate>-mcp-<verdict>.json`**: the `bin/vm-qualify` report (schema
+`specs/011-launch-baseline-qualification/contracts/qualification-report.schema.json`, phase name
+`mcp`), scrubbed, with per-case `detail` (timings for revocation, counters for passthrough and
+exactly-once, observed source addresses for exposure). **`runs/<YYYY-MM-DD>-docker-<commit>.md`**:
+the Docker lane summary (T820).
+
+**`mcp-qualification.md`** (T880): header (commits, candidate, freeze), the R1–R28 table (result
+PASS / FAIL / NOT RUN, lane, evidence link, blocker), M01–M10 status, the FR-001–FR-061 and
+SC-001–SC-018 trace, the client matrix (client × auth form × exposure × version × callback × result),
+the exposure matrix (private, public, Tailscale: NOT RUN / unsupported), known limits, the owner
+brief (T866) and the evidence drafts for issues (T883).
+
+**Conditional, Pending 8 (B) only**: `HOLA_MCP_MAX_IN_FLIGHT` (positive integer; blank means the
+default), reported in status; `McpGatewayStatus.concurrencyBound` widens from `'none'` to
+`'none' | 'ingress'` with the configured value beside it.
