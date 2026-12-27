@@ -365,8 +365,8 @@ describe('forged client headers are inert (R11)', () => {
         let body = '';
         res.on('data', (c) => (body += c));
         res.on('end', () => {
-          const { date: _date, ...rest } = res.headers;
-          resolve({ status: res.statusCode ?? 0, body, headers: rest });
+          const headers = Object.fromEntries(Object.entries(res.headers).filter(([name]) => name !== 'date'));
+          resolve({ status: res.statusCode ?? 0, body, headers });
         });
       });
       req.on('error', reject);

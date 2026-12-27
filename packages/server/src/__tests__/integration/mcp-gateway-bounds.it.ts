@@ -187,10 +187,16 @@ const rpc = (method: string, params?: object, id: number = rpcId++) => ({
 const call = (tool = 'search', opts: SendOptions = {}, id?: number) =>
   send(rpc('tools/call', { name: `${T1}_${tool}`, arguments: {} }, id), opts);
 
-const parsed = (w: Wire): Record<string, any> | undefined => {
+/** The JSON-RPC members these rows read. */
+interface Answer {
+  result?: { protocolVersion?: string; tools?: unknown[] };
+  error?: { message?: string };
+}
+
+const parsed = (w: Wire): Answer | undefined => {
   const sse = /^data: (.*)$/m.exec(w.text);
   try {
-    return JSON.parse(sse ? sse[1]! : w.text) as Record<string, any>;
+    return JSON.parse(sse ? sse[1]! : w.text) as Answer;
   } catch {
     return undefined;
   }

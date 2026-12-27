@@ -82,7 +82,7 @@ describe.skipIf(!dockerOk || !isRoot)('mcp-init on fresh named volumes', () => {
       if (!r.ok) throw new Error(`volume ${m.volume}: ${r.stderr}`);
     }
     // Twice: the one-shot runs on every `up`, over volumes that already have content.
-    for (const _ of [1, 2]) {
+    for (let run = 0; run < 2; run++) {
       const r = await docker([
         'run',
         '--rm',
