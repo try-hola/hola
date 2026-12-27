@@ -348,7 +348,10 @@ blocker in `qualification/mcp-qualification.md`; nothing is passed from a mock o
    ([docs/release/README.md](../../docs/release/README.md)): `.devcontainer/mcp.env` with
    `PROXMOX_API_URL`, `PROXMOX_NODE`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET` and
    `VM_TEMPLATE_ID`; the test CA (`bin/vm-test-ca status` prints `trusted`; else `bin/vm-test-ca init`);
-   the probe image pullable from the VM. Then, from a checkout of this branch:
+   the probe image pullable from the VM; on the machine running the harness, `bun install` and
+   `bunx playwright install --with-deps chromium` (the OAuth case signs in with a headless browser).
+   The frozen candidate must carry the in-flight cap (`freeze.json`'s tag predating it fails
+   `mcp-bounds`): re-freeze on such a candidate first. Then, from a checkout of this branch:
 
    ```bash
    bin/mcp-setup --check
@@ -359,6 +362,10 @@ blocker in `qualification/mcp-qualification.md`; nothing is passed from a mock o
    jq '.verdict, [.phases[].cases[] | select(.result != "PASS") | {id, result, reason}]' \
      logs/vm-qualify-mcp/report.json
    ```
+
+   `bin/vm-qualify --phase mcp` runs only when named (`all` and `full` leave it out). Its cases
+   are those of plan.md § "The `mcp` phase case list"; logs go to `logs/vm-qualify-mcp/`. It can be
+   added to `--keep` instead of `--keep-on-fail` to leave the VM up for step 6.
 
    Commit the scrubbed report as `specs/002-mcp-aggregation/qualification/runs/<YYYY-MM-DD>-<tag>-mcp-<verdict>.json`
    (T841), never under `docs/release/qualification/`.
