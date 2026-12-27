@@ -1919,6 +1919,10 @@ behaviors. Exact route grouping may follow existing conventions.
   - **Amended 2026-12-17 (slice 03 design):** slice 03 renders `localRateLimit` (default 600 requests/60 s) and
     `responseIdleTimeout` (default 120 s), both bounded settings, never a retry policy, and reports
     `concurrencyBound: none`; the launch decision stays Owner Decisions Pending 8.
+  - **Amended 2026-12-27 (slice 07, Pending 8 (B)):** the MCP route also carries a Traefik
+    `inFlightReq` cap, `HOLA_MCP_MAX_IN_FLIGHT` (default 64, 1–1000; an invalid value withholds the
+    route), counted as one bucket for the whole route whatever the client or Host spelling, after the
+    private-source check; status reports `concurrencyBound: ingress` with the value in `limits`.
 
 ### Operations and visibility
 

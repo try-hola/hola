@@ -179,7 +179,7 @@ from `McpProfileSource.renderProfiles()`, front CIDRs and adapter IP read now, l
 
 | Entity | Fields |
 |---|---|
-| `McpGatewayStatus` | `state: 'disabled' \| 'starting' \| 'healthy' \| 'degraded'`, `reason?`, `desiredGeneration`, `appliedGeneration`, `lastGood?`, `lastError?` (sanitized), `barrier: { profiles: number; since?: string }`, `route: 'emitted' \| 'withheld'`, `routeReason?`, `limits`, `concurrencyBound: 'none'`, `toolNames: 'not-observed'`, `targets: McpTargetStatus[]` |
+| `McpGatewayStatus` | `state: 'disabled' \| 'starting' \| 'healthy' \| 'degraded'`, `reason?`, `desiredGeneration`, `appliedGeneration`, `lastGood?`, `lastError?` (sanitized), `barrier: { profiles: number; since?: string }`, `route: 'emitted' \| 'withheld'`, `routeReason?`, `limits` (`rateLimitPerMinute`, `responseIdleTimeoutSeconds`, `maxInFlightRequests`), `concurrencyBound: 'none' \| 'ingress'` (slice 07: `ingress`), `toolNames: 'not-observed'`, `targets: McpTargetStatus[]` |
 | `McpTargetStatus` | `targetId`, `deploymentId`, `endpointId`, `state: 'active' \| 'pending' \| 'degraded' \| 'withdrawn'`, `reason?: 'not-running' \| 'multi-replica' \| 'unreadable' \| 'credential-unavailable' \| 'attachment-refused' \| 'apply-unconfirmed' \| 'excluded'` |
 
 ### 14. Access store (slice 04) — `config/mcp/access.json`, `0600`, read fails closed — [mcp-access-service.md](./contracts/mcp-access-service.md)
