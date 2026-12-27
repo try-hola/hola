@@ -312,7 +312,7 @@ Merge gates (plan.md § Merge gates (slice 07)):
 |---|---|
 | `bun run lint` | 0 errors, 1 web warning (present before this branch) |
 | `bun run typecheck`, `bun run build` | exit 0 |
-| `bun run test` | server 4732, web 608, cli 868 (+6 skipped), release 464; 0 failed |
+| `bun run test` | server 4733, web 608, cli 868 (+6 skipped), release 464; 0 failed |
 | `format:check` | clean |
-| `bin/**/*.selftest.sh` | all 16 pass |
+| `bin/**/*.selftest.sh` | all 16 pass (mcp-qualify 105, vm-qualify 284) |
 | `docs check`, `launch claims check`, `ledger check`, `decision check` | exit 0 |
