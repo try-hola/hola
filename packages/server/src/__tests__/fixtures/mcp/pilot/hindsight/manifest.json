@@ -1,6 +1,6 @@
 {
   "name": "hindsight",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "title": "Hindsight",
   "description": "Long-term memory for AI agents. Agents retain, recall and reflect on what they learn through a REST API or MCP (Claude Code, Cursor and others), with a web UI to browse memory banks. Uses an LLM of your choice, such as an Anthropic API key; embeddings run locally.",
   "icon": "https://raw.githubusercontent.com/try-hola/apps/main/icons/hindsight.svg",
@@ -200,7 +200,7 @@
       "command": [
         "sh",
         "-c",
-        "pg_dump -U hindsight -d hindsight -f /backups/hindsight.sql"
+        "set -eu; umask 077; rm -f /backups/hindsight.sql; pg_dump -U hindsight -d hindsight -f /backups/hindsight.sql"
       ]
     },
     "postHook": {
@@ -238,7 +238,7 @@
     "auth@1",
     "mcp@1"
   ],
-  "minHolaVersion": "0.11.0",
+  "minHolaVersion": "0.11.0-rc.20",
   "mcp": [
     {
       "id": "bank1",
