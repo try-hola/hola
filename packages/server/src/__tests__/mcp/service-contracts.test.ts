@@ -11,6 +11,7 @@ import { MockMcpAccessService } from '../../services/core/mcp/access';
 import { MockMcpAdapterStoreWriter, RealMcpAdapterStoreWriter } from '../../services/core/mcp/adapter-store-writer';
 import { MockMcpAuditLog, RealMcpAuditLog } from '../../services/core/mcp/audit-log';
 import { MockMcpFileStore, RealMcpFileStore } from '../../services/core/mcp/files';
+import { MockMcpGatewayService, type McpGatewayService } from '../../services/core/mcp/gateway';
 import { MockMcpProviderSwitch, RealMcpProviderSwitch } from '../../services/core/mcp/provider-switch';
 import { MockMcpToolListing, RealMcpToolListing } from '../../services/core/mcp/tool-listing';
 import { MockMcpToolObservations } from '../../services/core/mcp/tool-observations';
@@ -23,6 +24,7 @@ import {
 import { MockMcpUpstreamCredentials, RealMcpUpstreamCredentials } from '../../services/core/mcp/upstream-credentials';
 import { MockMcpAggregationService, RealMcpAggregationService } from '../../services/core/mcp-aggregation';
 import { started, TARGET } from './access-harness';
+import { World } from './gateway-world';
 
 const paths = mcpPaths('/data');
 const UUID = '11111111-2222-4333-8444-555555555555';
@@ -242,5 +244,41 @@ describe('McpAggregationService: Real and Mock', () => {
       expect(mock.providerStatus()).toEqual(real.providerStatus());
       expect(mock.participation(input)).toEqual(real.participation(input));
     }
+  });
+});
+
+describe('McpGatewayService: Real and Mock', () => {
+  /** What the routes and the deployment lifecycle observe, from boot to a withdrawn deployment. */
+  async function observe(gateway: McpGatewayService) {
+    await gateway.beginBoot();
+    await gateway.start();
+    await gateway.whenSettled();
+    const booted = gateway.status();
+    gateway.setRoute({ state: 'withheld', reason: 'not-ready' });
+    const withheld = gateway.status();
+    gateway.setRoute({ state: 'emitted' });
+    const emitted = gateway.status();
+    const withdraw = await outcome(() => gateway.withdrawDeployment('dep-unknown'));
+    const include = await outcome(() => gateway.include('dep-unknown'));
+    await gateway.whenSettled();
+    await gateway.stop();
+    const afterStop = await outcome(() => gateway.withdrawDeployment('dep-unknown'));
+    return {
+      state: booted.state,
+      limits: booted.limits,
+      concurrencyBound: booted.concurrencyBound,
+      withheld: [withheld.route, withheld.routeReason],
+      emitted: [emitted.route, emitted.routeReason],
+      withdraw,
+      include,
+      afterStop,
+    };
+  }
+
+  test('status, the route report and the lifecycle calls behave alike', async () => {
+    const real = await observe(new World().build());
+    expect(await observe(new MockMcpGatewayService())).toEqual(real);
+    expect(real.state).toBe('healthy');
+    expect(real.emitted).toEqual(['emitted', undefined]);
   });
 });
