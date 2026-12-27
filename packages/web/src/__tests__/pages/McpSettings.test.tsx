@@ -80,6 +80,20 @@ describe('Settings → MCP: read-only principal', () => {
   });
 });
 
+describe('Settings → MCP: apps that switch MCP on themselves (#812)', () => {
+  it('says where the setting is and links to the installed apps, next to Targets', async () => {
+    fake.db.principal = READ_ONLY;
+    renderPage();
+
+    const note = await screen.findByTestId('mcp-app-setting-note', undefined, WAIT);
+    expect(note).toHaveTextContent(
+      'Some apps turn MCP on with their own setting, found on the app’s Configuration tab.',
+    );
+    expect(within(note).getByRole('link', { name: 'Installed apps' })).toHaveAttribute('href', '/apps');
+    expect(screen.getByRole('heading', { name: /targets/i })).toBeInTheDocument();
+  });
+});
+
 describe('Settings → MCP: provider card', () => {
   it('shows "last checked" and a healthy badge only when status says healthy', async () => {
     renderPage();
