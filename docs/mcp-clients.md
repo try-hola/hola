@@ -83,7 +83,7 @@ Hola tokens are offered.
 
 ## Client and exposure matrix
 
-A row says "tested" only with a passing run recorded in
+The platform endpoint is not shipped. A row says "tested" only with a passing run recorded in
 `specs/002-mcp-aggregation/qualification/mcp-qualification.md`, with the client's version and date.
 None has one yet.
 
@@ -97,7 +97,7 @@ None has one yet.
 | Cursor | not tested | not tested |
 | VS Code | not tested | not tested |
 
-Tailscale exposure is not supported. A client that speaks Streamable HTTP and can send one of the two
+Tailscale ingress is experimental, and exposing the MCP route through it is not supported. A client that speaks Streamable HTTP and can send one of the two
 headers above may work; that is untested.
 
 ## Protocol versions and list refresh
