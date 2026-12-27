@@ -2570,6 +2570,20 @@ NOT RUN blocker, is the qualification record `qualification/mcp-qualification.md
 a disposable VM run on the owner's test bench through `bin/vm-qualify --phase mcp`; rows that need real client
 accounts, public HTTPS, an arm64 host or a tailnet are owner-gated and stay NOT RUN when unavailable.
 
+### Slice 07 coverage (added 2026-12-27)
+
+Only rows whose named test passed. The full trace, with each NOT RUN row, is
+[qualification/mcp-qualification.md](./qualification/mcp-qualification.md). No real-host or real-client row has run.
+
+| Requirement | Covered by |
+|---|---|
+| FR-039, Real/Mock parity | server `mcp/service-contracts.test.ts`, `contract/real-services-contract.test.ts` |
+| FR-002–004, FR-027 (hostile manifest text, forged headers) | server `shared/mcp-endpoints.test.ts`, `mcp/render.test.ts`, `mcp-auth/decide.test.ts` |
+| FR-029 (backup holds no MCP secret) | server `auth/mcp-secret-sweep.test.ts` |
+| FR-033 (in-flight cap, Pending 8 (B)) | server `routing/mcp-route.test.ts`, `mcp/settings.test.ts`; IT `mcp-route-isolation.it.ts` (request N+1 refused) |
+| FR-047, SC-017 (protocol versions, as measured) | IT `mcp-gateway-bounds.it.ts` |
+| FR-030 (volume ownership on real volumes) | IT `mcp-init-volumes.it.ts` |
+
 ### Slice 05 coverage (added 2026-12-19)
 
 Tests are under `packages/<package>/src/__tests__/`; every hermetic row passed in the full `bun run test` of

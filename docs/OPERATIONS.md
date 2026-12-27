@@ -651,6 +651,8 @@ any case or with a trailing dot, is refused like any other platform name. Under
   one client can use all of it. With 200 concurrent slow calls at the default, 64 were served and 136
   refused; the gateway used about 25 MiB (about 54 MiB with no cap). `hola mcp status` shows the value.
   Each response is also held in memory while it is relayed.
+- *Result size.* In the measured run a 1 MB tool result was delivered, and results of 4 MB and
+  32 MB were answered with HTTP 500; the gateway kept serving.
 - *Upgrade, rollback and restore.* An upgrade or rollback that changes what an endpoint declares
   withdraws it until it is consented again. A restore leaves MCP off, revokes every Hola token and
   drops every OAuth binding.

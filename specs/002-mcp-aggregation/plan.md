@@ -353,18 +353,18 @@ first.)*
 
 ## Gates M01–M10
 
-| Gate (owner brief) | Spec requirements | Owning slice | Status 2026-12-16 |
+| Gate (owner brief) | Spec requirements | Owning slice | Status (2026-12-16; a dated cell is current) |
 |---|---|---|---|
 | M01 Pinned gateway + Authentik qualify the agreed client/protocol matrix; spec 002 revised | PoC gates 1–11; Clarifications | 01 | Partially met: infrastructure qualified (amd64, TS SDKs); real clients and arm64 NOT RUN (research.md §3.4) |
-| M02 `mcp@1`, plural schema, upgrade compatibility, opt-in consent, no widening | FR-001–004, FR-048, SC-016 | 02 | Not started |
-| M03 Real Docker: gateway reaches only declared endpoints; apps isolated from each other and from gateway admin; no host ports or shared network; app unaffected with gateway off; *(2026-12-17)* name-resolution hardening, spoofed `hostname:` refused and 100% of calls reach the genuine upstream | FR-044–046, FR-059–061, FR-032, SC-008, SC-012, SC-018 | 02 + 03 | PoC evidence only (ISO-1..6, ADMIN-2); not on Hola's reconciler. *(2026-12-17: plus combined PoC CIDR-NETAUTHZ, SOCKETS, HOST-* — two app networks, same service name; still not on Hola's reconciler)* |
-| M04 One stable endpoint, two native apps, namespaced tools, duplicates and multiple installs safe | FR-010–011, FR-055, SC-001, SC-002 | 03 + 06 | PoC (AGG-1) with fixtures only. *(2026-12-20: both pilot apps measured through one hand-configured v1.8.1 gateway, GW-E2E; Omnigraph needs OPEN-1)* |
-| M05 OAuth real client PKCE + resource binding, named scoped token, revocation/expiry ≤ 10 s, deny guessed tool before upstream, no leaks | FR-020–027, FR-049, FR-050, FR-056, FR-057, SC-004, SC-009, SC-010, SC-013 | 04 | Harness PASS (E2E1/2, RV3/4, AUTHZ-1, GW6); real client NOT RUN. *(2026-12-17: plus combined PoC TOK-*, JWT-OK, OUT-* — `Bearer hola_mcp_…`, Authentik outage)* |
-| M06 Least-privilege upstream identities or disclosed exceptions; bank/graph isolation; rotation; no passthrough; redacted audit | FR-027–031, FR-038, FR-053 | 04 + 06 | PoC (UPAUTH-1/2b, SECRET-1); pilot identities open (pending 4). *(2026-12-20: pilot identities decided and measured — dedicated Omnigraph actor confined by graph policy; Hindsight MCP-only token reaches every bank, disclosed; § Slice 06)* |
-| M07 Lifecycle incl. reload failure and stale clients; removal fail closed; healthy targets continue | FR-012–019, FR-047, FR-052, SC-003, SC-006, SC-007, SC-015, SC-017 | 03 | PoC (RELOAD-1/2, SESS-*, ERA-*, FAIL-1) |
-| M08 UI/CLI/SDK/API parity, safe defaults, catalog support/status, diagnostics, backup/restore/revocation semantics | FR-034–036, FR-058 | 05 | Not started. *(2026-12-18: designed, [§ Slice 05](#slice-05-detailed-design-mcp-gateway-05), rows O1–O13)* |
-| M09 VM qualification incl. client interoperability, malicious input/SSRF/headers/Origin, resource bounds, failure injection, exposure modes | FR-042, SC-011 | 07 | Not started |
-| M10 Docs, security model, launch claims accurate; owner decision; no publication until authorized | FR-043, docs claims | 05 + 07 | ADR amendments proposed in this change; claims unchanged ("not shipped"). *(2026-12-18: slice 05 half designed, docs set and O14; the verdict stays 07)* |
+| M02 `mcp@1`, plural schema, upgrade compatibility, opt-in consent, no widening | FR-001–004, FR-048, SC-016 | 02 | Met hermetically (slice 02); real host NOT RUN (slice 07 R17). *(2026-12-27)* |
+| M03 Real Docker: gateway reaches only declared endpoints; apps isolated from each other and from gateway admin; no host ports or shared network; app unaffected with gateway off; *(2026-12-17)* name-resolution hardening, spoofed `hostname:` refused and 100% of calls reach the genuine upstream | FR-044–046, FR-059–061, FR-032, SC-008, SC-012, SC-018 | 02 + 03 | Met in Docker on Hola's reconciler (slice 07); real host NOT RUN (R16, R21). *(2026-12-27)* |
+| M04 One stable endpoint, two native apps, namespaced tools, duplicates and multiple installs safe | FR-010–011, FR-055, SC-001, SC-002 | 03 + 06 | Met in Docker with fixtures and both pilot apps; real host NOT RUN (R6, R7). *(2026-12-27)* |
+| M05 OAuth real client PKCE + resource binding, named scoped token, revocation/expiry ≤ 10 s, deny guessed tool before upstream, no leaks | FR-020–027, FR-049, FR-050, FR-056, FR-057, SC-004, SC-009, SC-010, SC-013 | 04 | Met with the harness and real Authentik in Docker; real client NOT RUN (R8, R9). *(2026-12-27)* |
+| M06 Least-privilege upstream identities or disclosed exceptions; bank/graph isolation; rotation; no passthrough; redacted audit | FR-027–031, FR-038, FR-053 | 04 + 06 | Met in Docker; real host NOT RUN (R23); tool-call audit not built (#762). *(2026-12-27)* |
+| M07 Lifecycle incl. reload failure and stale clients; removal fail closed; healthy targets continue | FR-012–019, FR-047, FR-052, SC-003, SC-006, SC-007, SC-015, SC-017 | 03 | Met in Docker; real host NOT RUN (R18, R19). *(2026-12-27)* |
+| M08 UI/CLI/SDK/API parity, safe defaults, catalog support/status, diagnostics, backup/restore/revocation semantics | FR-034–036, FR-058 | 05 | Met (slice 05, #764). *(2026-12-27)* |
+| M09 VM qualification incl. client interoperability, malicious input/SSRF/headers/Origin, resource bounds, failure injection, exposure modes | FR-042, SC-011 | 07 | Not met: the `mcp` harness phase is built and selftested, not run. *(2026-12-27)* |
+| M10 Docs, security model, launch claims accurate; owner decision; no publication until authorized | FR-043, docs claims | 05 + 07 | Docs and claims accurate, owner decisions recorded (slice 07); nothing published. *(2026-12-27)* |
 
 *Reconciled 2026-12-27 (slice 07 design; the Status column above is the 2026-12-16 snapshot and its
 dated notes):* **M02** shipped in slice 02 (#736); hermetic coverage in tasks.md. **M03** Docker
@@ -2130,3 +2130,22 @@ Critical unless marked (n). Cases a given run cannot perform are critical SKIPs.
 | R26 | M01–M10 and FR-001–FR-061 / SC-001–SC-018 traced to evidence or NOT RUN | M10 | here |
 | R27 | Owner decisions 8, 13, 14, 15 recorded; conditional tasks resolved; release material staged privately, conditional | M10 | here |
 | R28 | Issue evidence drafts (#145, #661, #739, #747, #750, #751, #763); nothing closed or published | M10 | here |
+
+### Slice 07 R-row → test map (2026-12-27)
+
+Results and blockers are in [qualification/mcp-qualification.md](./qualification/mcp-qualification.md). Bench
+rows map to the cases of `bin/vm-qualify --phase mcp` (`bin/lib/mcp-qualify.sh`), which are selftested
+against a fake host and have not run on a real one.
+
+| Row | Here | Bench case or owner step |
+|---|---|---|
+| R1 | `mcp/qualification-freeze.test.ts` | `mcp-freeze-check` |
+| R2, R3 | full gates; `catalog/manifest-agreement.test.ts`, `catalog/pilot-bundles.test.ts`, `mcp/service-contracts.test.ts`, `contract/real-services-contract.test.ts` | - |
+| R4 | every `mcp-*.it.ts` | - |
+| R5–R8 | `mcp-gateway-bounds.it.ts` (R5, stand-in issuer) | `mcp-prm-https`, `mcp-stack-up`, `mcp-switch-on`, `mcp-install-*`, `mcp-two-installs`, `mcp-namespacing`, `mcp-token-flow`, `mcp-oauth-pkce` |
+| R9 | - | quickstart § Slice 07 step 6 |
+| R10–R15 | `mcp-gateway-bounds.it.ts`, `mcp-adapter.it.ts`, `mcp-oauth.it.ts`, `auth/mcp-secret-sweep.test.ts`, `mcp-auth/decide.test.ts`, `shared/mcp-endpoints.test.ts` | `mcp-protocol-versions`, `mcp-unauth-401`, `mcp-auth-negatives`, `mcp-revocation-10s`, `mcp-no-passthrough`, `mcp-redaction`, `mcp-malicious-input` |
+| R16–R21 | `mcp-channel-isolation.it.ts`, `mcp-gateway.it.ts`, `mcp-gateway-bounds.it.ts`, `mcp-route-isolation.it.ts` | `mcp-reach-negatives`, `mcp-isolation-roundtrip`, `mcp-consent-upgrade`, `mcp-restore-nonresurrection`, `mcp-lifecycle`, `mcp-reload-failure`, `mcp-dependency-faults`, `mcp-bounds`, `mcp-ordinary-apps` |
+| R22, R23 | `mcp-pilot.it.ts` (R23) | `mcp-private-exposure`, `mcp-pilot-scope`; public half is owner step 6 |
+| R24 | - | owner, arm64 host |
+| R25–R28 | docs and claims checks, `McpSettings.test.tsx`, the record | - |
