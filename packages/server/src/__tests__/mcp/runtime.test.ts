@@ -12,7 +12,15 @@ import { createMcpRuntime, createMockMcpRuntime } from '../../services/core/mcp/
 import { MockMcpToolObservations } from '../../services/core/mcp/tool-observations';
 import type { McpAccessControl, McpAdapterStoreV1, McpGatewayControl } from '../../services/core/mcp/types';
 
-const loadedStore: McpAdapterStoreV1 = { version: 1, revision: 3, source: { epoch: 'e'.repeat(32), revision: 2 }, tokens: [], subjects: [], profiles: [], barred: [] };
+const loadedStore: McpAdapterStoreV1 = {
+  version: 1,
+  revision: 3,
+  source: { epoch: 'e'.repeat(32), revision: 2 },
+  tokens: [],
+  subjects: [],
+  profiles: [],
+  barred: [],
+};
 
 const HEALTHY: McpGatewayStatus = {
   state: 'healthy',
@@ -20,8 +28,8 @@ const HEALTHY: McpGatewayStatus = {
   appliedGeneration: 1,
   barrier: { profiles: 0 },
   route: 'withheld',
-  limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 300 },
-  concurrencyBound: 'none',
+  limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 300, maxInFlightRequests: 64 },
+  concurrencyBound: 'ingress',
   toolNames: 'not-observed',
   targets: [],
 };
@@ -38,7 +46,8 @@ function recorder() {
     status: () => HEALTHY,
   } satisfies McpGatewayControl;
   const access = {
-    start: async (loaded: McpAdapterStoreV1 | undefined) => void log.push(`access.start:${loaded ? loaded.revision : 'none'}`),
+    start: async (loaded: McpAdapterStoreV1 | undefined) =>
+      void log.push(`access.start:${loaded ? loaded.revision : 'none'}`),
     status: () => ({ state: 'ready' as const }),
   } as unknown as McpAccessControl;
   return { log, gateway, access };
@@ -134,7 +143,8 @@ describe('createMcpRuntime', () => {
 
 describe('createMcpRuntime with the gateway wiring (slice 03)', () => {
   const dataDir = '/tmp/hola-mcp-runtime-wiring-unused';
-  const build = (env: Record<string, string>) => createMcpRuntime({ dataDir, docker: new MockDockerService(), env: env as NodeJS.ProcessEnv });
+  const build = (env: Record<string, string>) =>
+    createMcpRuntime({ dataDir, docker: new MockDockerService(), env: env as NodeJS.ProcessEnv });
 
   test('provider off (the default): the gateway is built but not started, and the ledger is not built', () => {
     const rt = build({});
@@ -148,9 +158,17 @@ describe('createMcpRuntime with the gateway wiring (slice 03)', () => {
   });
 
   test('provider off: start() reads the adapter store and starts nothing (no barrier, no file)', async () => {
-    const rt = createMcpRuntime({ dataDir: '/tmp/hola-mcp-runtime-off-unused', docker: new MockDockerService(), env: {} });
+    const rt = createMcpRuntime({
+      dataDir: '/tmp/hola-mcp-runtime-off-unused',
+      docker: new MockDockerService(),
+      env: {},
+    });
     const calls: string[] = [];
-    rt.gateway = { ...rt.gateway, beginBoot: async () => void calls.push('beginBoot'), start: async () => void calls.push('start') } as McpGatewayControl;
+    rt.gateway = {
+      ...rt.gateway,
+      beginBoot: async () => void calls.push('beginBoot'),
+      start: async () => void calls.push('start'),
+    } as McpGatewayControl;
     await rt.start();
     expect(calls).toEqual([]);
   });
@@ -158,7 +176,11 @@ describe('createMcpRuntime with the gateway wiring (slice 03)', () => {
   test('provider on: the gateway slot is built and reports starting; the ledger exists but refuses consents until it is read', () => {
     const rt = build({ HOLA_MCP_ENABLED: 'true' });
     expect(rt.gateway).toBeDefined();
-    expect(rt.status().gateway).toMatchObject({ state: 'starting', appliedGeneration: 0, limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 } });
+    expect(rt.status().gateway).toMatchObject({
+      state: 'starting',
+      appliedGeneration: 0,
+      limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
+    });
     expect(rt.targetLedger?.available).toBe(false);
   });
 
@@ -167,7 +189,11 @@ describe('createMcpRuntime with the gateway wiring (slice 03)', () => {
     const observations = new MockMcpToolObservations();
     rt.observations = observations;
     const A = 'abcdefghij';
-    await observations.record({ generation: 1, observedAt: '2026-12-19T10:00:00.000Z', targets: [{ targetId: A, names: ['search'] }] });
+    await observations.record({
+      generation: 1,
+      observedAt: '2026-12-19T10:00:00.000Z',
+      targets: [{ targetId: A, names: ['search'] }],
+    });
     await observations.acknowledge('dev', [{ targetId: A, acknowledgedAt: '2026-12-19T10:01:00.000Z' }]);
     expect(rt.targetLedger?.available).toBe(false);
     await rt.gateway.stop(); // the gateway's change signal
@@ -177,7 +203,13 @@ describe('createMcpRuntime with the gateway wiring (slice 03)', () => {
   });
 
   test('settings reach the gateway limits', () => {
-    const rt = build({ HOLA_MCP_ENABLED: 'true', HOLA_MCP_RATE_LIMIT_PER_MINUTE: '60', HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS: '30' });
-    expect(rt.status().gateway).toMatchObject({ limits: { rateLimitPerMinute: 60, responseIdleTimeoutSeconds: 30 } });
+    const rt = build({
+      HOLA_MCP_ENABLED: 'true',
+      HOLA_MCP_RATE_LIMIT_PER_MINUTE: '60',
+      HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS: '30',
+    });
+    expect(rt.status().gateway).toMatchObject({
+      limits: { rateLimitPerMinute: 60, responseIdleTimeoutSeconds: 30, maxInFlightRequests: 64 },
+    });
   });
 });

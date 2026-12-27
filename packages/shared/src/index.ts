@@ -567,8 +567,10 @@ export type McpGatewayStatus = {
   barrier: { profiles: number; since?: string };
   route: 'emitted' | 'withheld';
   routeReason?: string;
-  limits: { rateLimitPerMinute: number; responseIdleTimeoutSeconds: number };
-  concurrencyBound: 'none';
+  /** `maxInFlightRequests` bounds the whole MCP route at the ingress (`HOLA_MCP_MAX_IN_FLIGHT`). */
+  limits: { rateLimitPerMinute: number; responseIdleTimeoutSeconds: number; maxInFlightRequests: number };
+  /** `ingress`: the MCP route carries the in-flight cap above. `none`: no cap on concurrent requests. */
+  concurrencyBound: 'none' | 'ingress';
   /** Coverage of the operator's tool listings over the active targets (slice 05, D05-7). */
   toolNames: McpToolCoverage;
   targets: McpTargetStatus[];

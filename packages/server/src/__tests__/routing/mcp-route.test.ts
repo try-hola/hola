@@ -57,12 +57,23 @@ describe('mcpRouteDecision', () => {
     ['rate-limit-invalid', { HOLA_MCP_RATE_LIMIT_PER_MINUTE: '0' }, {}],
     ['idle-timeout-invalid', { HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS: '5' }, {}],
     ['sources-invalid', { HOLA_MCP_PRIVATE_SOURCES: 'nope' }, {}],
+    ['max-in-flight-invalid', { HOLA_MCP_MAX_IN_FLIGHT: '0' }, {}],
   ] as const)('withheld: %s', (reason, env, ctx) => {
     expect(decide(env, ctx)).toEqual({ state: 'withheld', reason });
   });
 
   test('private exposure is allowed under HOLA_AUTH_MODE=none', () => {
     expect(decide({ HOLA_AUTH_MODE: 'none' }).state).toBe('emitted');
+  });
+});
+
+describe('the in-flight bound on the route', () => {
+  test('the decision carries the default bound, and the operator setting replaces it', () => {
+    expect(decide()).toMatchObject({ state: 'emitted', route: { maxInFlight: 64 } });
+    expect(decide({ HOLA_MCP_MAX_IN_FLIGHT: '8' })).toMatchObject({ state: 'emitted', route: { maxInFlight: 8 } });
+    expect(decide({ HOLA_MCP_EXPOSURE: 'public', HOLA_MCP_MAX_IN_FLIGHT: '8' })).toMatchObject({
+      route: { maxInFlight: 8 },
+    });
   });
 });
 
@@ -77,9 +88,10 @@ describe('emitMcpRoute', () => {
     host: 'mcp.example.com',
     url: 'http://172.18.0.5:3000',
     sourceRange: ['10.0.0.0/8', 'fc00::/7'],
+    maxInFlight: 8,
   };
 
-  test('writes runtime/traefik/mcp.yml: both paths on the MCP host, websecure, the gateway service, an ipAllowList, no auth middleware', async () => {
+  test('writes runtime/traefik/mcp.yml: both paths on the MCP host, websecure, the gateway service, an ipAllowList before the in-flight cap, no auth middleware', async () => {
     const { storage } = await emit(privateRoute);
     const doc = parseYAML(await storage.readFileAsString('runtime/traefik/mcp.yml'));
     const router = doc.http.routers['hola-mcp'];
@@ -89,7 +101,12 @@ describe('emitMcpRoute', () => {
     expect(router.entryPoints).toEqual(['websecure']);
     expect(router.service).toBe('hola-mcp');
     expect(router.tls).toBeDefined();
-    expect(router.middlewares).toEqual(['hola-mcp-private']);
+    // The source check runs first, so a refused source never occupies an in-flight slot.
+    expect(router.middlewares).toEqual(['hola-mcp-private', 'hola-mcp-inflight']);
+    // One bucket for the whole route (by request host), not one per client address.
+    expect(doc.http.middlewares['hola-mcp-inflight']).toEqual({
+      inFlightReq: { amount: 8, sourceCriterion: { requestHost: true } },
+    });
     expect(doc.http.services['hola-mcp'].loadBalancer.servers).toEqual([{ url: 'http://172.18.0.5:3000' }]);
     expect(doc.http.middlewares['hola-mcp-private']).toEqual({
       ipAllowList: { sourceRange: ['10.0.0.0/8', 'fc00::/7'] },
@@ -97,11 +114,11 @@ describe('emitMcpRoute', () => {
     expect(JSON.stringify(doc)).not.toMatch(/forwardAuth|basicAuth/i);
   });
 
-  test('public: no middleware at all', async () => {
-    const { storage } = await emit({ host: 'mcp.example.com', url: 'http://172.18.0.5:3000' });
+  test('public: only the in-flight cap', async () => {
+    const { storage } = await emit({ host: 'mcp.example.com', url: 'http://172.18.0.5:3000', maxInFlight: 8 });
     const doc = parseYAML(await storage.readFileAsString('runtime/traefik/mcp.yml'));
-    expect(doc.http.routers['hola-mcp'].middlewares).toBeUndefined();
-    expect(doc.http.middlewares).toBeUndefined();
+    expect(doc.http.routers['hola-mcp'].middlewares).toEqual(['hola-mcp-inflight']);
+    expect(Object.keys(doc.http.middlewares)).toEqual(['hola-mcp-inflight']);
   });
 
   test('absent: the file is removed (it is never left stale)', async () => {

@@ -239,7 +239,7 @@ function buildRuntime(): { rt: McpRuntime; gateway: RealMcpGatewayService } {
     container: GW,
     network: NET,
     adapter: { container: AUTH, service: 'mcp-auth' },
-    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
   });
   const setRoute = gw.setRoute.bind(gw);
   gw.setRoute = (route) => {

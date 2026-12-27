@@ -446,7 +446,7 @@ describe.skipIf(!dockerOk || !isRoot)('the Omnigraph pilot bundle through the ga
       container: GW,
       network: HOLA,
       adapter: { container: AUTH, service: 'mcp-auth' },
-      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
     });
     rt.gateway = gateway;
     world.profiles = [{ id: 'alpha', grants: [{ targetId: T1, tools: { kind: 'all' } }] }];

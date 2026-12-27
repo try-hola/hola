@@ -520,7 +520,7 @@ function buildRuntime(env: Record<string, string> = baseEnv): { rt: McpRuntime; 
     container: GW,
     network: NET,
     adapter: { container: AUTH, service: 'mcp-auth' },
-    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
   });
   runtime.gateway = gw;
   runtime.bindDeployments(fakeDeployments);

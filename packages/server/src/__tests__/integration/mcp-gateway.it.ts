@@ -367,7 +367,7 @@ function buildGateway(): RealMcpGatewayService {
     container: GW,
     network: HOLA,
     adapter: { container: AUTH, service: 'mcp-auth' },
-    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
   });
 }
 
@@ -424,7 +424,7 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
       container: GW,
       network: HOLA,
       adapter: { container: AUTH, service: 'mcp-auth' },
-      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
     });
     rt.gateway = gateway;
     world.profiles = profilesAlphaBeta();
@@ -510,7 +510,7 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
       container: GW,
       network: HOLA,
       adapter: { container: AUTH, service: 'mcp-auth' },
-      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
     });
     rt.gateway = fresh;
     gateway = fresh;

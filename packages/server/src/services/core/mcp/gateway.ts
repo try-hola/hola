@@ -63,7 +63,7 @@ export interface McpGatewayOptions {
   network: string;
   /** The adapter's container and Compose service, read for its address on `network`. */
   adapter: { container: string; service: string };
-  limits: { rateLimitPerMinute: number; responseIdleTimeoutSeconds: number };
+  limits: McpGatewayStatus['limits'];
   timings?: Partial<McpGatewayTimings>;
   /** Injected in tests. */
   sleep?: (ms: number) => Promise<void>;
@@ -110,14 +110,16 @@ const GENERATION_MARKER = /hola-mcp-g(\d+)/;
 
 /** A short, single-line, address-free, token-free rendering of an error line for the status. */
 export function sanitizeGatewayError(text: string): string {
-  return text
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/hola_mcp_[a-z2-7]{12}_[A-Za-z0-9_-]{20,}/g, '<token>')
-    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<ip>')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 500);
+  return (
+    text
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+      .replace(/hola_mcp_[a-z2-7]{12}_[A-Za-z0-9_-]{20,}/g, '<token>')
+      .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<ip>')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 500)
+  );
 }
 
 export class RealMcpGatewayService implements McpGatewayService {
@@ -177,14 +179,29 @@ export class RealMcpGatewayService implements McpGatewayService {
   /** Boot step 2: continue the generation numbering past anything on disk, and bar every profile until it confirms. */
   async beginBoot(): Promise<void> {
     // The ledger is read first: nothing may consent to an endpoint (or be re-minted) before it is.
-    await this.rt.targetLedger?.reload().catch((error) => this.logger.warn('Could not read the MCP target ledger', { error: error instanceof Error ? error.message : String(error) }));
+    await this.rt.targetLedger?.reload().catch((error) =>
+      this.logger.warn('Could not read the MCP target ledger', {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
     let generation = 0;
     try {
       const text = await this.rt.files.read(this.rt.paths.gatewayState);
-      const parsed = text ? (JSON.parse(text) as { desiredGeneration?: unknown; appliedGeneration?: unknown; appliedHash?: unknown; stoppedForSafety?: unknown }) : undefined;
-      if (typeof parsed?.desiredGeneration === 'number' && Number.isInteger(parsed.desiredGeneration)) generation = parsed.desiredGeneration;
+      const parsed = text
+        ? (JSON.parse(text) as {
+            desiredGeneration?: unknown;
+            appliedGeneration?: unknown;
+            appliedHash?: unknown;
+            stoppedForSafety?: unknown;
+          })
+        : undefined;
+      if (typeof parsed?.desiredGeneration === 'number' && Number.isInteger(parsed.desiredGeneration))
+        generation = parsed.desiredGeneration;
       if (typeof parsed?.appliedGeneration === 'number' && Number.isInteger(parsed.appliedGeneration)) {
-        this.carriedApplied = { generation: parsed.appliedGeneration, ...(typeof parsed.appliedHash === 'string' ? { hash: parsed.appliedHash } : {}) };
+        this.carriedApplied = {
+          generation: parsed.appliedGeneration,
+          ...(typeof parsed.appliedHash === 'string' ? { hash: parsed.appliedHash } : {}),
+        };
       }
       // A container Hola stopped for safety is started again by this process's first apply, exactly as
       // if the stop had happened in it. Without the record a stopped container is an operator's.
@@ -193,7 +210,10 @@ export class RealMcpGatewayService implements McpGatewayService {
         this.stoppedRecord = record;
         this.recordOnDisk = true;
         this.stoppedFailClosed = true;
-        this.logger.warn('The MCP gateway was stopped for safety before this start; it is started again once its configuration is confirmed', { generation: record.generation, at: record.at });
+        this.logger.warn(
+          'The MCP gateway was stopped for safety before this start; it is started again once its configuration is confirmed',
+          { generation: record.generation, at: record.at },
+        );
       }
     } catch {
       // An unreadable state file starts the numbering from what the config file says.
@@ -217,7 +237,9 @@ export class RealMcpGatewayService implements McpGatewayService {
       await this.rt.adapterStore.barAll(this.desiredGeneration + 1);
     } catch (error) {
       this.bootBarrierFailed = true;
-      this.logger.warn('Could not bar every MCP profile at start-up; the first apply raises the barrier again', { error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Could not bar every MCP profile at start-up; the first apply raises the barrier again', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -262,7 +284,10 @@ export class RealMcpGatewayService implements McpGatewayService {
       await Promise.race([done, bound]);
       if (timer) clearTimeout(timer);
     } catch (error) {
-      this.logger.warn('Could not withdraw a deployment from the MCP gateway', { deploymentId, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Could not withdraw a deployment from the MCP gateway', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -275,7 +300,13 @@ export class RealMcpGatewayService implements McpGatewayService {
     const since = barred.map((b) => b.since).sort()[0];
     // A gateway Hola stopped for safety is reported from the moment it is known, ahead of any later pass's reason.
     const reason = this.disabled ?? (this.stoppedFailClosed ? 'stopped-fail-closed' : this.degraded);
-    const state: McpGatewayStatus['state'] = this.disabled ? 'disabled' : reason ? 'degraded' : this.appliedGeneration > 0 ? 'healthy' : 'starting';
+    const state: McpGatewayStatus['state'] = this.disabled
+      ? 'disabled'
+      : reason
+        ? 'degraded'
+        : this.appliedGeneration > 0
+          ? 'healthy'
+          : 'starting';
     return {
       state,
       ...(reason ? { reason } : {}),
@@ -287,10 +318,16 @@ export class RealMcpGatewayService implements McpGatewayService {
       route: this.route.state,
       ...(this.route.reason ? { routeReason: this.route.reason } : {}),
       limits: { ...this.options.limits },
-      concurrencyBound: 'none',
-      toolNames: this.rt.observations?.summary(this.lastStatuses.filter((t) => t.state === 'active').map((t) => t.targetId), this.appliedGeneration || undefined).observed ?? 'not-observed',
+      concurrencyBound: 'ingress',
+      toolNames:
+        this.rt.observations?.summary(
+          this.lastStatuses.filter((t) => t.state === 'active').map((t) => t.targetId),
+          this.appliedGeneration || undefined,
+        ).observed ?? 'not-observed',
       targets: this.lastStatuses.map((t) =>
-        this.unconfirmed && t.state === 'active' && !this.appliedTargetIds.has(t.targetId) ? { ...t, state: 'degraded' as const, reason: 'apply-unconfirmed' as const } : t,
+        this.unconfirmed && t.state === 'active' && !this.appliedTargetIds.has(t.targetId)
+          ? { ...t, state: 'degraded' as const, reason: 'apply-unconfirmed' as const }
+          : t,
       ),
     };
   }
@@ -331,7 +368,8 @@ export class RealMcpGatewayService implements McpGatewayService {
       this.release(false);
       this.options.onChange?.();
       if (outcome === 'retry' && !this.stopped) {
-        this.retryDelay = this.retryDelay === 0 ? this.timings.retryInitialMs : Math.min(this.retryDelay * 2, this.timings.retryMaxMs);
+        this.retryDelay =
+          this.retryDelay === 0 ? this.timings.retryInitialMs : Math.min(this.retryDelay * 2, this.timings.retryMaxMs);
         await this.sleep(this.retryDelay);
         if (!this.stopped) this.wanted = true;
       } else {
@@ -372,7 +410,10 @@ export class RealMcpGatewayService implements McpGatewayService {
     try {
       desired = await deployments.mcpDesiredTargets({ excluded: new Set(this.excluded) });
     } catch (error) {
-      return this.block('gateway-absent', `could not read the desired targets: ${error instanceof Error ? error.message : String(error)}`);
+      return this.block(
+        'gateway-absent',
+        `could not read the desired targets: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     this.lastStatuses = desired.statuses;
     if (desired.redact) this.redact = desired.redact;
@@ -384,7 +425,10 @@ export class RealMcpGatewayService implements McpGatewayService {
     try {
       profiles = this.rt.access ? await this.rt.access.renderProfiles() : [];
     } catch (error) {
-      return this.block('access-store-unavailable', `could not read the profiles: ${error instanceof Error ? error.message : String(error)}`);
+      return this.block(
+        'access-store-unavailable',
+        `could not read the profiles: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
 
     let frontCidrs: string[];
@@ -393,7 +437,8 @@ export class RealMcpGatewayService implements McpGatewayService {
     } catch {
       frontCidrs = [];
     }
-    if (frontCidrs.length === 0) return this.block('gateway-absent', `the subnets of ${this.options.network} could not be read`);
+    if (frontCidrs.length === 0)
+      return this.block('gateway-absent', `the subnets of ${this.options.network} could not be read`);
 
     const adapter = await readPlatformAddress(this.rt.deps.docker, {
       network: this.options.network,
@@ -401,7 +446,8 @@ export class RealMcpGatewayService implements McpGatewayService {
       project: 'hola',
       service: this.options.adapter.service,
     });
-    if (!adapter.ok) return this.block('adapter-absent', `the auth adapter's address could not be read (${adapter.reason})`);
+    if (!adapter.ok)
+      return this.block('adapter-absent', `the auth adapter's address could not be read (${adapter.reason})`);
 
     const prm = this.options.prm?.();
     const input: Omit<McpRenderInput, 'generation'> = {
@@ -413,7 +459,9 @@ export class RealMcpGatewayService implements McpGatewayService {
       profiles,
     };
     // The hash ignores the generation (it is the one thing that always differs), so "nothing changed" is a content test.
-    const hash = `sha256:${createHash('sha256').update(renderGatewayConfig({ ...input, generation: 1 })).digest('hex')}`;
+    const hash = `sha256:${createHash('sha256')
+      .update(renderGatewayConfig({ ...input, generation: 1 }))
+      .digest('hex')}`;
     // An unconfirmed apply stays reported until a confirmation: the retry pass is not "healthy" while it runs.
     if (!this.unconfirmed) this.degraded = undefined;
     if (hash === this.appliedHash && !this.stoppedFailClosed && !this.unconfirmed) {
@@ -434,7 +482,7 @@ export class RealMcpGatewayService implements McpGatewayService {
       hash: hash.slice(0, 'sha256:'.length + 12),
       targets: input.targets.length,
       profiles: input.profiles.length,
-      outcome: outcome === 'applied' ? 'applied' : this.degraded ?? outcome,
+      outcome: outcome === 'applied' ? 'applied' : (this.degraded ?? outcome),
       durationMs: Date.now() - started,
     });
   }
@@ -479,7 +527,10 @@ export class RealMcpGatewayService implements McpGatewayService {
         barrierFailed = false;
       } catch (error) {
         barrierFailed = true;
-        this.logger.warn('Could not raise the MCP withdrawal barrier', { generation, error: error instanceof Error ? error.message : String(error) });
+        this.logger.warn('Could not raise the MCP withdrawal barrier', {
+          generation,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
 
@@ -494,7 +545,9 @@ export class RealMcpGatewayService implements McpGatewayService {
     }
 
     // A container that could not be started cannot confirm anything, so it is not asked to.
-    const confirmed = this.stoppedFailClosed ? { ok: false as const, detail: 'the gateway could not be started again' } : await this.confirm(generation);
+    const confirmed = this.stoppedFailClosed
+      ? { ok: false as const, detail: 'the gateway could not be started again' }
+      : await this.confirm(generation);
     if (!confirmed.ok) {
       this.unconfirmed = true;
       this.lastError = sanitizeGatewayError(this.redact(confirmed.detail));
@@ -523,7 +576,11 @@ export class RealMcpGatewayService implements McpGatewayService {
     this.lastGood = this.now().toISOString();
     // Confirmed: the stop is over, so the record goes with the persisted state below.
     this.stoppedRecord = undefined;
-    await this.rt.credentials?.retain([...this.appliedTargetIds].sort()).catch((error) => this.logger.warn('Could not clean up credential files', { error: error instanceof Error ? error.message : String(error) }));
+    await this.rt.credentials?.retain([...this.appliedTargetIds].sort()).catch((error) =>
+      this.logger.warn('Could not clean up credential files', {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
     await this.persistState();
     // A record still on disk would start a container an operator stops later, after a restart: retried until it is gone.
     return this.recordInSync() ? 'applied' : 'retry';
@@ -535,7 +592,10 @@ export class RealMcpGatewayService implements McpGatewayService {
       await this.rt.adapterStore.raiseBarrier(narrowed, generation);
       return;
     } catch (error) {
-      this.logger.warn('Could not raise the MCP withdrawal barrier for a candidate that did not validate', { generation, error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Could not raise the MCP withdrawal barrier for a candidate that did not validate', {
+        generation,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
     if (this.stoppedFailClosed) return;
     await this.stopForSafety(generation);
@@ -550,15 +610,25 @@ export class RealMcpGatewayService implements McpGatewayService {
     // A container already stopped, with no stop of Hola's on record, is an operator's: it serves nothing,
     // so failing closed needs no stop, and recording one would have Hola start it later.
     if (!this.stoppedRecord && (await this.stoppedByOthers())) {
-      this.logger.warn('The MCP gateway is already stopped by someone else; it is left stopped and not recorded as stopped for safety', { generation });
+      this.logger.warn(
+        'The MCP gateway is already stopped by someone else; it is left stopped and not recorded as stopped for safety',
+        { generation },
+      );
       return;
     }
     // A stop that repeats keeps the first record: it says since when, and for which apply.
     this.stoppedRecord ??= { at: this.now().toISOString(), generation };
-    if (!(await this.persistState())) this.logger.warn('Could not record that the MCP gateway is stopped for safety; it will not be started again by a restart', { generation });
+    if (!(await this.persistState()))
+      this.logger.warn(
+        'Could not record that the MCP gateway is stopped for safety; it will not be started again by a restart',
+        { generation },
+      );
     const stopped = await this.rt.deps.docker.stopContainer(this.options.container);
     if (stopped.success) this.stoppedFailClosed = true;
-    else this.logger.warn('Could not stop the MCP gateway while failing closed', { output: sanitizeGatewayError(stopped.output) });
+    else
+      this.logger.warn('Could not stop the MCP gateway while failing closed', {
+        output: sanitizeGatewayError(stopped.output),
+      });
   }
 
   /**
@@ -627,7 +697,8 @@ export class RealMcpGatewayService implements McpGatewayService {
 
   /** Persist the generations, the applied hash and, while the gateway is stopped for safety, the record of it. */
   private async persistState(): Promise<boolean> {
-    const applied = this.appliedGeneration > 0 ? { generation: this.appliedGeneration, hash: this.appliedHash } : this.carriedApplied;
+    const applied =
+      this.appliedGeneration > 0 ? { generation: this.appliedGeneration, hash: this.appliedHash } : this.carriedApplied;
     const state = {
       version: STATE_VERSION,
       desiredGeneration: this.desiredGeneration,
@@ -640,7 +711,9 @@ export class RealMcpGatewayService implements McpGatewayService {
       this.recordOnDisk = this.stoppedRecord !== undefined;
       return true;
     } catch (error) {
-      this.logger.warn('Could not persist the MCP gateway state', { error: error instanceof Error ? error.message : String(error) });
+      this.logger.warn('Could not persist the MCP gateway state', {
+        error: error instanceof Error ? error.message : String(error),
+      });
       return false;
     }
   }
@@ -655,8 +728,8 @@ export class MockMcpGatewayService implements McpGatewayService {
     appliedGeneration: 1,
     barrier: { profiles: 0 },
     route: 'withheld',
-    limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 },
-    concurrencyBound: 'none',
+    limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
+    concurrencyBound: 'ingress',
     toolNames: 'not-observed',
     targets: [],
   };

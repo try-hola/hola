@@ -21,13 +21,32 @@ function build(opts: { lastLine?: string; admin?: { synchronized: boolean; lastE
   const store = new MockMcpAdapterStoreWriter();
   const docker = new MockDockerService();
   docker.networkSubnetList.set('hola', ['172.20.0.0/16']);
-  docker.existingNetworks.set('hola', [{ id: 'a', name: 'hola-mcp-auth', project: 'hola', service: 'mcp-auth', state: 'running', ipv4Address: '172.20.0.9' }] as never);
+  docker.existingNetworks.set('hola', [
+    {
+      id: 'a',
+      name: 'hola-mcp-auth',
+      project: 'hola',
+      service: 'mcp-auth',
+      state: 'running',
+      ipv4Address: '172.20.0.9',
+    },
+  ] as never);
   if (opts.lastLine !== undefined) docker.ephemeralResult = { exitCode: 1, lastLine: opts.lastLine };
   const rt = createMockMcpRuntime({ files, adapterStore: store });
   (rt as { deps: { docker: unknown } }).deps.docker = docker;
   rt.bindDeployments({
     mcpDesiredTargets: async (): Promise<McpDesiredTargets> => ({
-      targets: [{ targetId: 'aaaaaaaaaa', ip: '172.30.0.10', port: 3000, path: '/mcp/', auth: 'bearer', deploymentId: 'd1', endpointId: 'notes' }],
+      targets: [
+        {
+          targetId: 'aaaaaaaaaa',
+          ip: '172.30.0.10',
+          port: 3000,
+          path: '/mcp/',
+          auth: 'bearer',
+          deploymentId: 'd1',
+          endpointId: 'notes',
+        },
+      ],
       statuses: [{ targetId: 'aaaaaaaaaa', deploymentId: 'd1', endpointId: 'notes', state: 'active' }],
       deploymentIds: ['d1'],
       redact: (text) => redactKnownSecrets(text, [SECRET]),
@@ -37,14 +56,17 @@ function build(opts: { lastLine?: string; admin?: { synchronized: boolean; lastE
   rt.credentials = { prepare: async () => ({ ok: true }), retain: async () => {} };
   const gateway: RealMcpGatewayService = new RealMcpGatewayService(
     rt,
-    { runtime: async () => ({ synchronized: opts.admin?.synchronized ?? true, lastError: opts.admin?.lastError }), hasMarker: async () => (opts.admin?.synchronized ?? true) },
+    {
+      runtime: async () => ({ synchronized: opts.admin?.synchronized ?? true, lastError: opts.admin?.lastError }),
+      hasMarker: async () => opts.admin?.synchronized ?? true,
+    },
     {
       image: 'agentgateway:test',
       volumes: { gateway: 'g', secrets: 's' },
       container: 'hola-mcp-gateway',
       network: 'hola',
       adapter: { container: 'hola-mcp-auth', service: 'mcp-auth' },
-      limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 },
+      limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
       timings: { confirmBoundMs: 200, confirmPollMs: 100 },
       // A retry (any delay but the confirmation poll) ends the loop: these tests look at one apply.
       sleep: async (ms) => {
@@ -84,7 +106,9 @@ describe('lastError', () => {
   });
 
   test('a reload error from the gateway is sanitized the same way', async () => {
-    const { gateway } = build({ admin: { synchronized: false, lastError: `invalid ${SECRET} at 172.30.0.10 with ${TOKEN}` } });
+    const { gateway } = build({
+      admin: { synchronized: false, lastError: `invalid ${SECRET} at 172.30.0.10 with ${TOKEN}` },
+    });
     await gateway.beginBoot();
     await gateway.start();
     await gateway.whenSettled();
@@ -131,9 +155,13 @@ describe('an unconfirmed apply whose container is absent', () => {
 });
 
 describe('status fields', () => {
-  test('constants: toolNames is not-observed and concurrencyBound is none', async () => {
+  test('toolNames is not-observed; the concurrency bound is the ingress cap, with its value', async () => {
     const { gateway } = build();
-    expect(gateway.status()).toMatchObject({ toolNames: 'not-observed', concurrencyBound: 'none' });
+    expect(gateway.status()).toMatchObject({
+      toolNames: 'not-observed',
+      concurrencyBound: 'ingress',
+      limits: { maxInFlightRequests: 64 },
+    });
   });
 
   test('the barrier count and since come from the adapter store', async () => {
@@ -161,14 +189,19 @@ describe('status fields', () => {
     await gateway.beginBoot();
     await gateway.start();
     const status = gateway.status();
-    expect(status.targets).toEqual([{ targetId: 'aaaaaaaaaa', deploymentId: 'd1', endpointId: 'notes', state: 'active' }]);
+    expect(status.targets).toEqual([
+      { targetId: 'aaaaaaaaaa', deploymentId: 'd1', endpointId: 'notes', state: 'active' },
+    ]);
     expect(status).toMatchObject({ state: 'healthy', desiredGeneration: 1, appliedGeneration: 1 });
     expect(status.lastGood).toMatch(/^\d{4}-/);
   });
 });
 
 describe('the apply audit line', () => {
-  const auditLines = () => lines.filter((l) => l.includes('MCP gateway apply')).map((l) => JSON.parse(l) as { message: string; context: Record<string, unknown> });
+  const auditLines = () =>
+    lines
+      .filter((l) => l.includes('MCP gateway apply'))
+      .map((l) => JSON.parse(l) as { message: string; context: Record<string, unknown> });
 
   test('one structured line per apply: generation, hash prefix, counts, outcome, duration', async () => {
     const { gateway } = build();

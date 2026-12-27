@@ -55,7 +55,7 @@ async function render(hsts: string | undefined, uploadLane = false) {
     held: true,
   });
   await routing.emitCoreRoutes(coreRoutesFromEnv(CORE_ENV));
-  await routing.emitMcpRoute({ host: 'mcp.example.com', url: 'http://172.18.0.5:3000' });
+  await routing.emitMcpRoute({ host: 'mcp.example.com', url: 'http://172.18.0.5:3000', maxInFlight: 64 });
   return {
     dynamic: parseYAML(await storage.readFileAsString(DYNAMIC)),
     core: parseYAML(await storage.readFileAsString(CORE)),
@@ -120,8 +120,10 @@ describe('HSTS (hola#708)', () => {
   test('a held host gets no router at all, and the MCP route gets no HSTS', async () => {
     const { dynamic, mcp } = await render(undefined);
     expect(Object.keys(dynamic.http.routers).some((n) => n.startsWith('held-a'))).toBe(false);
-    expect(mcp.http.routers['hola-mcp'].middlewares).toBeUndefined();
-    expect(mcp.http.middlewares).toBeUndefined();
+    // Its only middleware here is the in-flight cap; no HSTS and no header rewriting of any kind.
+    expect(mcp.http.routers['hola-mcp'].middlewares).toEqual(['hola-mcp-inflight']);
+    expect(Object.keys(mcp.http.middlewares)).toEqual(['hola-mcp-inflight']);
+    expect(JSON.stringify(mcp)).not.toMatch(/hsts|stsSeconds|headers/i);
   });
 
   test('HOLA_HSTS=include-subdomains: the operator who owns the whole domain opts in; still no preload', async () => {

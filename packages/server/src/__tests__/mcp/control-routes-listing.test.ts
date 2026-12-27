@@ -30,8 +30,8 @@ async function setup(): Promise<{ w: ControlWorld; listing: MockMcpToolListing; 
     appliedGeneration: 2,
     barrier: { profiles: 0 },
     route: 'emitted',
-    limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 },
-    concurrencyBound: 'none',
+    limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
+    concurrencyBound: 'ingress',
     toolNames: 'not-observed',
     targets: [{ targetId: A, deploymentId: 'dep1', endpointId: 'notes', state: 'active' }],
   });
@@ -94,7 +94,10 @@ describe('POST /api/mcp/tool-listings', () => {
     const { w, listing, restoreRows } = await setup();
     world = w;
     const { McpAccessError } = await import('../../services/core/mcp/access-store');
-    listing.failWith = new McpAccessError('MCP_LISTING_UNAUTHORIZED', 'x', 422, undefined, { action: 'Use a current token', reason: 'token-revoked' });
+    listing.failWith = new McpAccessError('MCP_LISTING_UNAUTHORIZED', 'x', 422, undefined, {
+      action: 'Use a current token',
+      reason: 'token-revoked',
+    });
     const res = await w.call('POST', '/api/mcp/tool-listings', { credential: TOKEN });
     restoreRows();
     expect(res.status).toBe(422);
@@ -106,7 +109,13 @@ describe('POST /api/mcp/tool-listings', () => {
   test('a bad body is a validation error and echoes nothing', async () => {
     const { w, restoreRows } = await setup();
     world = w;
-    for (const body of [{}, { credential: 5 }, { credential: 'not a credential secret-marker' }, { credential: TOKEN, extra: 'secret-marker' }, 'not json secret-marker']) {
+    for (const body of [
+      {},
+      { credential: 5 },
+      { credential: 'not a credential secret-marker' },
+      { credential: TOKEN, extra: 'secret-marker' },
+      'not json secret-marker',
+    ]) {
       const res = await w.call('POST', '/api/mcp/tool-listings', body);
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
@@ -133,7 +142,9 @@ describe('the all-tools review', () => {
   test('acknowledging an all-tools grant snapshots the names listed so far; later names appear as added, and an exact grant has no review', async () => {
     const { w, listing, restoreRows } = await setup();
     world = w;
-    w.rt.bindDeployments({ getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: A }] }) } as never);
+    w.rt.bindDeployments({
+      getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: A }] }),
+    } as never);
     await w.call('POST', '/api/mcp/profiles', { id: 'dev', name: 'Dev' });
     await w.call('POST', '/api/mcp/profiles', { id: 'ops', name: 'Ops' });
     listing.names.set(A, ['search']);
@@ -141,7 +152,9 @@ describe('the all-tools review', () => {
     const grant = (tools: unknown) => ({ grants: [{ deploymentId: 'dep1', endpointId: 'notes', targetId: A, tools }] });
     await w.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'all', acknowledgedAt: '2026-12-19T10:00:00Z' }));
     await w.call('PUT', '/api/mcp/profiles/ops/grants', grant({ kind: 'tools', names: ['search'] }));
-    expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toEqual([expect.objectContaining({ profile: 'dev', targetId: A, added: [] })]);
+    expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toEqual([
+      expect.objectContaining({ profile: 'dev', targetId: A, added: [] }),
+    ]);
 
     listing.names.set(A, ['search', 'delete']);
     const second = await w.call('POST', '/api/mcp/tool-listings', { credential: TOKEN });
@@ -156,19 +169,27 @@ describe('the all-tools review', () => {
   test('an all-tools grant sent back unchanged keeps its review and who acknowledged it; narrowing or deleting drops the review', async () => {
     const { w, listing, restoreRows } = await setup();
     world = w;
-    w.rt.bindDeployments({ getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: A }] }) } as never);
+    w.rt.bindDeployments({
+      getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: A }] }),
+    } as never);
     await w.call('POST', '/api/mcp/profiles', { id: 'dev', name: 'Dev' });
     listing.names.set(A, ['search']);
     await w.call('POST', '/api/mcp/tool-listings', { credential: TOKEN });
     const grant = (tools: unknown) => ({ grants: [{ deploymentId: 'dep1', endpointId: 'notes', targetId: A, tools }] });
-    const first = await w.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'all', acknowledgedAt: '2026-12-19T10:00:00Z' }));
+    const first = await w.call(
+      'PUT',
+      '/api/mcp/profiles/dev/grants',
+      grant({ kind: 'all', acknowledgedAt: '2026-12-19T10:00:00Z' }),
+    );
     listing.names.set(A, ['search', 'delete']);
     await w.call('POST', '/api/mcp/tool-listings', { credential: TOKEN });
 
     // What an editor does when another grant changes: every held grant is sent back as it was.
     const resent = await w.call('PUT', '/api/mcp/profiles/dev/grants', grant(first.body.grants[0].tools));
     expect(resent.body.grants[0].tools).toEqual(first.body.grants[0].tools);
-    expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toEqual([expect.objectContaining({ profile: 'dev', targetId: A, added: ['delete'] })]);
+    expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toEqual([
+      expect.objectContaining({ profile: 'dev', targetId: A, added: ['delete'] }),
+    ]);
 
     await w.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'tools', names: ['search'] }));
     expect((await w.call('GET', '/api/mcp/tool-listings')).body.reviews).toEqual([]);
@@ -195,10 +216,20 @@ describe('GET /api/mcp/tool-listings', () => {
 
 describe('capability', () => {
   test('both routes need manage:grants', () => {
-    const readonly = { id: 'u', type: 'user' as const, name: 'Viewer', roles: ['user'], capabilities: [...READONLY_CAPABILITIES] };
+    const readonly = {
+      id: 'u',
+      type: 'user' as const,
+      name: 'Viewer',
+      roles: ['user'],
+      capabilities: [...READONLY_CAPABILITIES],
+    };
     for (const method of ['GET', 'POST']) {
       expect(getRequiredCapability('/api/mcp/tool-listings', method)).toBe('manage:grants');
-      expect(authorizeRequest(readonly, getRequiredCapability('/api/mcp/tool-listings', method), (p, c) => principalHasCapability(p, c))).toBe('missing-capability');
+      expect(
+        authorizeRequest(readonly, getRequiredCapability('/api/mcp/tool-listings', method), (p, c) =>
+          principalHasCapability(p, c),
+        ),
+      ).toBe('missing-capability');
     }
   });
 });

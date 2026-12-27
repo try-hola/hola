@@ -64,6 +64,7 @@ describe('Settings → MCP: read-only principal', () => {
 
     expect(await screen.findByText('Healthy', undefined, WAIT)).toBeInTheDocument();
     expect(screen.getByTestId('mcp-last-checked')).toHaveTextContent('Last checked');
+    expect(screen.getByText('600 requests a minute · 60 s idle timeout · 64 requests in flight')).toBeInTheDocument();
 
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('radio', { name: /public/i })).toBeNull();

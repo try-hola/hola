@@ -32,19 +32,36 @@ const PLANTED = ['upstream-said-9f3a', 'planted-input-77c1', '10.77.5.21', 'ECON
 
 const gatewayStatus = (over: Record<string, unknown> = {}) =>
   ({
-    state: 'healthy', desiredGeneration: 2, appliedGeneration: 2, barrier: { profiles: 0 }, route: 'emitted',
-    limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 }, concurrencyBound: 'none', toolNames: 'not-observed',
-    targets: [{ targetId: TARGET, deploymentId: 'dep1', endpointId: 'notes', state: 'active' }], ...over,
+    state: 'healthy',
+    desiredGeneration: 2,
+    appliedGeneration: 2,
+    barrier: { profiles: 0 },
+    route: 'emitted',
+    limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
+    concurrencyBound: 'ingress',
+    toolNames: 'not-observed',
+    targets: [{ targetId: TARGET, deploymentId: 'dep1', endpointId: 'notes', state: 'active' }],
+    ...over,
   }) as never;
 
 async function setup(): Promise<ControlWorld> {
   const w = await controlWorld({ realAccess: true });
-  w.rt.bindDeployments({ getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: TARGET }] }), mcpEndpointRows: async () => [] } as never);
+  w.rt.bindDeployments({
+    getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: TARGET }] }),
+    mcpEndpointRows: async () => [],
+  } as never);
   w.gateway.setStatus(gatewayStatus());
   return w;
 }
 
-function expectActionable(res: { status: number; text: string; body: { error: { code: string; message: string; action?: string; [k: string]: unknown } } }, expected: { code: string; status: number }): void {
+function expectActionable(
+  res: {
+    status: number;
+    text: string;
+    body: { error: { code: string; message: string; action?: string; [k: string]: unknown } };
+  },
+  expected: { code: string; status: number },
+): void {
   expect(res.status).toBe(expected.status);
   expect(res.body.error.code).toBe(expected.code);
   expect(typeof res.body.error.message).toBe('string');
@@ -58,28 +75,47 @@ describe('a failed grant policy', () => {
   test('an unacknowledged all-tools grant and a grant on an unconsented target each have a code and an action, and the message does not depend on the input', async () => {
     world = await setup();
     await world.call('POST', '/api/mcp/profiles', { id: 'dev', name: 'Dev' });
-    const grant = (tools: unknown, targetId = TARGET) => ({ grants: [{ deploymentId: 'dep1', endpointId: 'notes', targetId, tools }] });
+    const grant = (tools: unknown, targetId = TARGET) => ({
+      grants: [{ deploymentId: 'dep1', endpointId: 'notes', targetId, tools }],
+    });
 
     const first = await world.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'all' }));
     expectActionable(first, { code: 'MCP_ALL_TOOLS_UNACKNOWLEDGED', status: 400 });
-    const second = await world.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'all', note: 'planted-input-77c1' }));
+    const second = await world.call(
+      'PUT',
+      '/api/mcp/profiles/dev/grants',
+      grant({ kind: 'all', note: 'planted-input-77c1' }),
+    );
     expect(second.body.error.message).toBe(first.body.error.message);
 
-    world.rt.bindDeployments({ getDeployment: async () => ({ id: 'dep1', mcpConsents: [] }), mcpEndpointRows: async () => [] } as never);
-    const unknown = await world.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'tools', names: ['search'] }));
+    world.rt.bindDeployments({
+      getDeployment: async () => ({ id: 'dep1', mcpConsents: [] }),
+      mcpEndpointRows: async () => [],
+    } as never);
+    const unknown = await world.call(
+      'PUT',
+      '/api/mcp/profiles/dev/grants',
+      grant({ kind: 'tools', names: ['search'] }),
+    );
     expectActionable(unknown, { code: 'MCP_GRANT_TARGET_UNKNOWN', status: 400 });
-    const other = await world.call('PUT', '/api/mcp/profiles/dev/grants', grant({ kind: 'tools', names: ['search'] }, 'planted-input-77c1'.slice(0, 10)));
+    const other = await world.call(
+      'PUT',
+      '/api/mcp/profiles/dev/grants',
+      grant({ kind: 'tools', names: ['search'] }, 'planted-input-77c1'.slice(0, 10)),
+    );
     expect(other.body.error.message).toBe(unknown.body.error.message);
   });
 });
 
 describe('a failed gateway reload', () => {
-  test('validate-failed is a stable reason on the status, the gateway\'s own line reaches it only sanitized, and the doctor says what to do', async () => {
+  test("validate-failed is a stable reason on the status, the gateway's own line reaches it only sanitized, and the doctor says what to do", async () => {
     world = await setup();
     // `lastError` is the gateway service's sanitized line (slice 03): addresses and tokens are already replaced.
     const lastError = sanitizeGatewayError(`candidate rejected near 10.77.5.21 with ${TOKEN}`);
     expect(lastError).toContain('<ip>');
-    world.gateway.setStatus(gatewayStatus({ state: 'degraded', reason: 'validate-failed', appliedGeneration: 1, lastError }));
+    world.gateway.setStatus(
+      gatewayStatus({ state: 'degraded', reason: 'validate-failed', appliedGeneration: 1, lastError }),
+    );
     const status = await world.call('GET', '/api/mcp/status');
     expect(status.status).toBe(200);
     expect(status.body.gateway).toMatchObject({ state: 'degraded', reason: 'validate-failed' });
@@ -90,7 +126,8 @@ describe('a failed gateway reload', () => {
     expect(gateway.status).not.toBe('pass');
     expect(gateway.action).toContain('hola mcp reconcile');
     expect(gateway.evidence).toContain('validate-failed');
-    for (const check of checks) for (const text of ['10.77.5.21', TOKEN]) expect(JSON.stringify(check)).not.toContain(text);
+    for (const check of checks)
+      for (const text of ['10.77.5.21', TOKEN]) expect(JSON.stringify(check)).not.toContain(text);
   });
 });
 
@@ -99,7 +136,15 @@ describe('a credential failure', () => {
     world = await setup();
     upstream = Bun.serve({
       port: 0,
-      fetch: () => new Response(JSON.stringify({ error: 'invalid_token', error_description: 'token-revoked', detail: 'upstream-said-9f3a 10.77.5.21 stack trace' }), { status: 401, headers: { 'content-type': 'application/json' } }),
+      fetch: () =>
+        new Response(
+          JSON.stringify({
+            error: 'invalid_token',
+            error_description: 'token-revoked',
+            detail: 'upstream-said-9f3a 10.77.5.21 stack trace',
+          }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        ),
     });
     world.rt.toolListing = new RealMcpToolListing({
       endpoint: async () => ({ ok: true, url: `http://127.0.0.1:${upstream!.port}/mcp` }),
@@ -111,7 +156,9 @@ describe('a credential failure', () => {
     const res = await world.call('POST', '/api/mcp/tool-listings', { credential: TOKEN });
     expectActionable(res, { code: 'MCP_LISTING_UNAUTHORIZED', status: 422 });
     expect(res.body.error.reason).toBe('token-revoked');
-    const again = await world.call('POST', '/api/mcp/tool-listings', { credential: `hola_mcp_bbbbbbbbbbbb_${'C'.repeat(43)}` });
+    const again = await world.call('POST', '/api/mcp/tool-listings', {
+      credential: `hola_mcp_bbbbbbbbbbbb_${'C'.repeat(43)}`,
+    });
     expect(again.body.error.message).toBe(res.body.error.message);
   });
 });

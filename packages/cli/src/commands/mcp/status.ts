@@ -4,7 +4,12 @@ import { emit, type McpContext } from './shared';
 
 export function describeStatus(s: McpStatusResponse): string[] {
   const op = s.operatorSwitch;
-  const operator = op.state === 'absent' ? 'not set' : op.state === 'unreadable' ? 'unreadable' : `${op.state} (${op.reason}, changed ${op.changedAt}${op.changedBy ? ` by ${op.changedBy}` : ''})`;
+  const operator =
+    op.state === 'absent'
+      ? 'not set'
+      : op.state === 'unreadable'
+        ? 'unreadable'
+        : `${op.state} (${op.reason}, changed ${op.changedAt}${op.changedBy ? ` by ${op.changedBy}` : ''})`;
   const lines = [
     `MCP aggregation:  ${s.effective}`,
     `Host gate:        ${s.hostGate.enabled ? 'enabled' : 'not enabled'}${s.hostGate.warning ? ` — ${s.hostGate.warning}` : ''}`,
@@ -16,6 +21,13 @@ export function describeStatus(s: McpStatusResponse): string[] {
     const g = s.gateway;
     lines.push(
       `Gateway:          ${g.state}${g.reason ? ` (${g.reason})` : ''} — generation ${g.appliedGeneration} applied of ${g.desiredGeneration} wanted`,
+    );
+    const cap =
+      g.concurrencyBound === 'ingress'
+        ? `${g.limits.maxInFlightRequests} in flight at the ingress`
+        : 'no in-flight cap';
+    lines.push(
+      `Limits:           ${g.limits.rateLimitPerMinute} requests a minute, ${g.limits.responseIdleTimeoutSeconds} s idle timeout, ${cap}`,
     );
     if (g.lastError) lines.push(`Last error:       ${g.lastError}`);
   } else {

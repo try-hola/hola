@@ -250,6 +250,8 @@ export interface McpRoute {
   url: string;
   /** Source ranges allowed to connect; absent = public exposure. */
   sourceRange?: string[];
+  /** Requests held open on the route at once, across all clients (`HOLA_MCP_MAX_IN_FLIGHT`). */
+  maxInFlight: number;
 }
 
 export type McpRouteWithheldReason =
@@ -305,6 +307,7 @@ export function mcpRouteDecision(env: NodeJS.ProcessEnv, ctx: McpRouteContext): 
       host: settings.domain,
       url: ctx.gatewayUrl,
       ...(exposure === 'private' ? { sourceRange: settings.privateSources } : {}),
+      maxInFlight: settings.maxInFlightRequests,
     },
   };
 }
@@ -317,14 +320,18 @@ function renderMcpRouteConfig(route: McpRoute, baseDomain: string, certResolver?
     entryPoints: ['websecure'],
     tls: routerTlsBlock(baseDomain, certResolver),
   };
+  // The source check runs first, so a refused source never occupies an in-flight slot. The bound is one
+  // bucket for the whole route (grouped by request host), not one per client address.
+  const middlewares: Record<string, unknown> = {
+    ...(route.sourceRange ? { 'hola-mcp-private': { ipAllowList: { sourceRange: route.sourceRange } } } : {}),
+    'hola-mcp-inflight': { inFlightReq: { amount: route.maxInFlight, sourceCriterion: { requestHost: true } } },
+  };
+  router.middlewares = Object.keys(middlewares);
   const http: Record<string, unknown> = {
     routers: { 'hola-mcp': router },
     services: { 'hola-mcp': { loadBalancer: { servers: [{ url: route.url }] } } },
+    middlewares,
   };
-  if (route.sourceRange) {
-    router.middlewares = ['hola-mcp-private'];
-    http.middlewares = { 'hola-mcp-private': { ipAllowList: { sourceRange: route.sourceRange } } };
-  }
   return stringifyYAML({ http });
 }
 
