@@ -7,7 +7,9 @@
 **Status**: ~~Draft — ready for planning~~ **Revised in place 2026-12-16** (MCP Gateway 01:
 reconciliation with shipped specs 003–022 and the agentgateway/Authentik proofs of concept).
 Planned in [plan.md](./plan.md) as slices 02–07; PoC report in [research.md](./research.md);
-proposed contracts in [contracts/](./contracts/README.md). Not implemented.
+proposed contracts in [contracts/](./contracts/README.md). ~~Not implemented.~~ *(2026-12-27:
+slices 02–06 are implemented and merged, in releases `cli-v0.11.0-rc.19` and later, off by default
+and not a supported feature; slice 07 qualifies it and the owner decides its release, Pending 15.)*
 
 **Revised**: 2026-12-16 — see [Clarifications](#clarifications). Superseded text is kept and
 struck through; an amendment note that follows a clause takes precedence over it. Requirements no
@@ -583,6 +585,120 @@ the coordinator; both paths follow from Q3b (Pending 12, option (A)) as first bu
   route with the setting if they want it. A restore WITH carry-forward merges the source install's
   environment record as before (a pre-pilot record does not declare the key, so it gets
   `upgradeValue`). Applied: the same documents.
+
+### Session 2026-12-27 (slice 07)
+
+Design pass for MCP Gateway 07 (end-to-end qualification, security regression and the release
+decision). Reconciled against hola `main` at `28cc9c6` (slices 02–06 merged: #736, #743, #764, #769,
+and the follow-up sweeps #771, #785, #791, #794) and try-hola/apps `main` (the pilot bundles,
+apps#273, merged 2026-12-22 with the owner's rollout approval). Every answer below was auto-accepted
+as the defensible option for an editorial or technical question, except those marked **OPEN**, which
+are the owner's and are listed in [§ Owner Decisions Pending](#owner-decisions-pending) 8 and 13–16.
+Design: [plan.md § Slice 07 detailed design](./plan.md#slice-07-detailed-design-mcp-gateway-07);
+evidence: [research.md § Slice 07 reconciliation](./research.md#slice-07-reconciliation-mcp-gateway-07-2026-12-27);
+tasks: [tasks-slice07.md](./tasks-slice07.md).
+
+**Reconciliation (what shipped, what the spec said).**
+
+- Slice 06's "nothing is published" is superseded by events: the owner approved the rollout on
+  2026-12-22 and apps#273 merged. Omnigraph 0.2.0 and Hindsight 0.3.2 are in the public catalog as
+  `gatedVersions` floored at `0.11.0-rc.20`, so every rc.20 or later host is offered them. The
+  platform code ships in `cli-v0.11.0-rc.19` through `rc.21` behind `HOLA_MCP_ENABLED` (default off).
+  MCP aggregation is still **not a supported feature**: no claim says otherwise and slice 07 is
+  what decides whether one may. Applied: Compatibility and Migration is unchanged in substance; the
+  qualification target is the published digests, not the local builds slice 06 measured.
+- Inputs that have since shipped: #747 item 1 (the Authentik cleanup queue persists,
+  `config/mcp/oauth-cleanup.json`, `4c30b80`); #763 items 1–6 (`28eef05`); #744 (an upstream's
+  auth response or redirect is replaced by a neutral gateway error, `031bd0f`); #766, #767, #768,
+  #770, #779, #780 (closed); #750 item 6 (handshake fan-out documented in
+  `docs/mcp-clients.md`), item 7 (Tailscale exposure documented as unsupported) and item 8 (the
+  `Integration` workflow runs `test:integration:root`, which includes every MCP suite); #751's two
+  plan-text gaps (corrected in plan.md). Their issues are still open; slice 07 prepares closure
+  evidence and never closes one without the owner's approval.
+- Stale statements found and corrected by slice 07 tasks: launch claim HC-027 says spec 002 is "a
+  draft with no implementation" (it is implemented and off by default); HC-026 says Hindsight's and
+  Omnigraph's own `/mcp` is routed like any other endpoint (a fresh install of the pilot versions
+  closes it by default, owner decision on Pending 6); Hindsight's qualification record says an empty
+  bank slot is shown as invalid (it reads `unused` since #767); plan.md § Gates M01–M10 still says
+  "Not started" for M02 and M08.
+
+**Questions and answers.**
+
+- Q1: where does slice 07's evidence live, given that the core release decision reads every report
+  in `docs/release/qualification/`? → A: **In this feature directory, never there.** The MCP
+  qualification record is `specs/002-mcp-aggregation/qualification/mcp-qualification.md` (the
+  M01–M10 and FR/SC trace, the client and exposure matrices, exact refs, NOT RUN rows) with each raw
+  harness report beside it. A report with only an MCP phase must not count toward, or against, the
+  core candidate's qualification, and the 45-task ledger gains no task and no gate. The core ledger
+  is touched only where an existing row already names MCP (task 01's #661 blocker, tasks 36 and 43's
+  MCP wording), and only with the owner's decision.
+- Q2: how does the real-host run happen without changing the core harness's verdict? → A: **A new
+  opt-in `mcp` phase of `bin/vm-qualify`**, selected only by `--phase mcp` (never by `all` or
+  `full`), with its own case list, its report written to `logs/vm-qualify-mcp/`, and the report
+  schema's phase enum extended by `mcp`. The verdict rule is unchanged (critical SKIP is NOT
+  QUALIFIED). It runs on the owner's test bench, the machine that holds the Proxmox credentials in
+  `.devcontainer/mcp.env`; here only `--dry-run` and the selftest run.
+- Q3: what is frozen? → A: **One candidate tag and everything it pulls**: the hola `cli-v*` tag the
+  owner names (the latest release candidate when the run starts; `cli-v0.11.0-rc.21` today), its
+  server and web image digests, the agentgateway pin (v1.8.1, digest in the pin file), the Authentik
+  and Traefik images resolved to digests at run time (the compose file pins tags, `2025.10` and
+  `v3.5.6`, so the digest the host actually pulled is recorded, not re-pinned in this slice), the
+  pilot bundles' published OCI digests, the fixture bundles' digests, and each client's version. A
+  digest that moves between the freeze and the run is a blocker, not a re-pin.
+- Q4: which clients count, and how? → A: **Each client row is RUN with its version, or NOT RUN with
+  its blocker; nothing is mocked as real.** Harness clients (MCP TypeScript SDK v1 and v2) run here
+  in Docker and on the VM. Claude Code (OAuth with the pre-registered client, and the header token
+  fallback) runs from the owner's machine against private exposure with the test CA trusted.
+  Claude Desktop and claude.ai custom connectors, the Claude API MCP connector and ChatGPT need
+  public HTTPS for both MCP and Authentik and real accounts, so they are owner-gated; Cursor and VS
+  Code are owner-gated by account and machine. The callback each client uses (`127.0.0.1:33418` or
+  `localhost:33418`) is recorded from the run, not assumed (#750 item 3).
+- Q5: which protocol versions? → A: **Measure what the pinned gateway answers** for
+  `MCP-Protocol-Version` `2025-03-26`, `2025-06-18`, `2025-11-25` and `2026-07-28`, with one SDK
+  line per era where one exists; claim only the measured result (FR-047). The setup forms keep
+  `2025-06-18`.
+- Q6: which exposure modes? → A: **Private (default) on the VM; public only in an isolated,
+  authorized environment (owner-gated); Tailscale NOT RUN and unsupported.** Tailscale exposure of
+  the MCP route is documented as unsupported (#750 item 7) and stays excluded from every claim; no
+  build in this slice. Whether a public client can look private behind Docker's userland proxy
+  (#750 item 5) is measured on the VM; a positive result is **OPEN** (Pending 16), not fixed here.
+- Q7 (**OPEN**, Pending 8): the launch concurrency bound. Slice 07 measures the bound either way.
+- Q8 (**OPEN**, Pending 13): whether narrowing the FR-057 token-deletion privilege is ship-blocking
+  (#747 item 2). Item 1 has shipped.
+- Q9 (**OPEN**, Pending 14): whether the network path as shipped (declared attachment to the app's
+  whole default network, confined by gateway configuration; #661, #740) is acceptable for launch.
+- Q10 (**OPEN**, Pending 15): the release decision itself.
+- Q11: does slice 07 build the per-tool-call audit (#762)? → A: **No.** It needs a gateway-config
+  contract amendment (a correlation header the gateway logs) or upstream gateway support. The gap
+  (FR-038's tool-call half) is a stated limit in the docs and an input to Pending 15.
+- Q12: group bindings (#760) and the catalog-index MCP field (#761)? → A: **Out**, as decided
+  (owner 2026-12-18; slice 06 Q7). Per-user bindings only is a stated limit.
+- Q13: #751 items 1 (separate adapter image), 2 (encryption at rest, platform-wide), 3
+  (synchronous file calls in the adapter's request path) and 5 (a rename primitive)? → A: **Item 3
+  is measured** inside the resource-bounds row (adapter latency and throughput under load); items
+  1, 2 and 5 stay follow-ups and are stated limits where they affect a claim.
+- Q14: Settings → MCP guidance (#812, #813)? → A: **#812's note belongs in slice 07** (an operator
+  finds the wrong switch, which is a docs-accuracy defect under M10): one sentence near the
+  Targets card pointing to an app's own MCP setting on its Configuration tab. **#813's panel**
+  (exact commands with the install directory filled in and a copy button, no server-side change to
+  its own stack) is a slice 07 task **conditional on Pending 15** choosing the optional beta; under
+  any other outcome the existing line stays, kept accurate. #813's proposed one-step CLI
+  (`hola mcp install`, which edits the host's `.env`) is not in slice 07 and stays on #813.
+- Q15: issue updates? → A: **Drafted, not posted, unless the coordinating session says so.**
+  Evidence and closure recommendations for #145, #661, #739, #747, #750, #751 and #763 are
+  written into the qualification record; nothing is closed and no duplicate is filed.
+- Q16: release material? → A: **Staged privately and conditional**: release-note lines, a demo
+  script and the "agents" article section are drafted against the launch claims registry with the
+  claims that Pending 15's outcome permits, and nothing is published, tagged or announced. MCP stays
+  an optional enhancement: no change to the 45-task core gate or the release date.
+- Q17: arm64? → A: **Owner-gated** (needs an arm64 host): the gateway's arm64 runtime row stays NOT
+  RUN otherwise. Omnigraph's upstream image is amd64 only, so the pilot is unsupported on arm64 hosts
+  whatever the gateway does; recorded as a limit.
+- Q18: fixture apps on a real host? → A: **Two fixture bundles served from a throwaway registry
+  on the VM** through Hola's custom-catalog path, the same way the apps#273 disposable-host run
+  served its local builds. If the custom-source trust rules cannot admit them without weakening a
+  trust check, the fixture rows stay on the Docker lane (where they already pass) and the real-host
+  two-app row uses the two pilot apps; the record says which.
 
 ## Fixed Decisions for Planning
 
@@ -2426,6 +2542,15 @@ All rows are planned; none has passed. Rows that need the real pinned images (P3
 Docker-gated; rows that need Hola's lifecycle (P11, P13) run on a disposable Hola host. Rows that
 depend on Pending 11 (OPEN-1) or Pending 12 (OPEN-2) were blocked until the owner answered on 2026-12-20 (options (a) and (A)).
 
+### Slice 07 planned coverage (added 2026-12-27, design)
+
+Slice 07's requirement → task map is [tasks-slice07.md § Requirement map](./tasks-slice07.md#requirement-map),
+with acceptance rows R1–R28 in [plan.md § Slice 07 acceptance](./plan.md#slice-07-acceptance-r1r28). All rows are
+planned; none has passed. The full M01–M10 and FR-001–FR-061 / SC-001–SC-018 trace, with every row's evidence or
+NOT RUN blocker, is the qualification record `qualification/mcp-qualification.md` that T880 writes. Rows that need
+a disposable VM run on the owner's test bench through `bin/vm-qualify --phase mcp`; rows that need real client
+accounts, public HTTPS, an arm64 host or a tailnet are owner-gated and stay NOT RUN when unavailable.
+
 ### Slice 05 coverage (added 2026-12-19)
 
 Tests are under `packages/<package>/src/__tests__/`; every hermetic row passed in the full `bun run test` of
@@ -2679,6 +2804,22 @@ Recorded, not decided. None blocks slice 02 unless stated.
    *(2026-12-17, slice 03 design: slice 03 ships `localRateLimit` + `responseIdleTimeout` as the
    MVP bound, configurable and reported as `concurrencyBound: none` in status; the launch decision
    is still open and belongs to slice 07.)*
+   **OPEN for the owner (2026-12-27, slice 07 design).** Options and blast radii:
+   **(A) Accept the rate limit and idle timeout as the bound** (today: 600 requests a minute and a
+   120 s response idle timeout, both configurable), measured by R20 and stated as a limit; status keeps
+   `concurrencyBound: none`. Blast radius: none in code; a burst of slow calls can hold up to roughly
+   rate × idle-timeout requests open, so an upstream app or the host can be saturated by one
+   credential.
+   **(B) Add a generic in-flight cap at the ingress** (a Traefik `inFlightReq` middleware on the MCP
+   route Hola already emits, sized by a new `HOLA_MCP_MAX_IN_FLIGHT` setting) and report it in status
+   (`concurrencyBound` gains a value). Blast radius: `routing.ts` route emission, `settings.ts`, the
+   shared status type and its API/SDK/CLI/web display, docs; no gateway change; caps the whole route,
+   not each target.
+   **(C) Block launch until the gateway has a per-target cap** (CONC-1). Blast radius: the MCP release
+   waits on upstream agentgateway; no Hola work.
+   **Recommendation:** (A) while MCP stays experimental (Pending 15 (B)); **(B) if the owner takes the
+   optional beta**, because it is a small generic change and the measurement in R20 tells the owner
+   what (A) actually allows. Tasks T858 (measure, always), T859 (B) plug in.
 9. ~~*(Added 2026-12-17, from the combined PoC — blocker for slice 03/04 secret handling.)*
    **Owner-only file modes (Decision 4 wording).**~~ *(Decided 2026-12-17: layout B, per-consumer group — `0440` files in `2750` directories owned `root:<per-consumer group>`, gateway joins via `--group-add`, atomic writes; see Clarifications, Session 2026-12-17.)* ~~Decision 4 says `0600` files and `0700`
    directories readable by Hola, mounted read-only into the gateway; measured, the gateway (uid
@@ -2713,6 +2854,78 @@ Recorded, not decided. None blocks slice 02 unless stated.
    both pilot bundles default `gateway-only` with `upgradeValue: "direct"`).* Hola gave a setting a new
    bundle version adds the new version's default on upgrade (`upgrade-env.ts`), so a gateway-only default
    would also have closed the route of every upgraded install. Options: plan.md § Slice 06, OPEN-2.
+
+13. **OPEN — FR-057 token-deletion privilege (#747 item 2)** *(added 2026-12-27 by the slice 07
+   design pass).* When an OAuth binding is removed, Hola deletes the user's MCP access and refresh
+   tokens in Authentik with the **admin bootstrap token**, because Authentik 2025.10 lets only a
+   token's owner or a superuser list and delete it (`provisioner.ts` `deleteMcpAccessTokens`). The
+   cleanup queue itself now persists (item 1, `4c30b80`). Question: is narrowing this privilege
+   ship-blocking for an MCP release? Options and blast radii:
+   **(a) Not blocking; document it.** The threat model and operations guide name the operation and
+   the token it uses. Authorization does not depend on the deletion: the adapter denies a user as
+   soon as the binding is gone (slice 04 projection), so the deletion is clean-up, measured within
+   10 s by R12. The server already holds and uses the bootstrap token for one other operation (the
+   LDAP outpost). #747 stays open for a narrower Authentik mechanism. Blast radius: none in code;
+   one more documented use of an admin credential.
+   **(b) Blocking until narrowed.** Find or wait for an Authentik role or API that can delete
+   another user's provider tokens without superuser rights, or drop FR-057's deletion and rely on
+   token expiry alone. Blast radius: the release waits on Authentik (no such mechanism is known in
+   2025.10), or FR-057 is amended and revoked users keep a valid-but-denied token until expiry.
+   **(c) Make deletion optional.** Without a bootstrap token, Hola skips deletion and says so in
+   status. Blast radius: a settings and status change; operators who remove the bootstrap token lose
+   clean-up silently unless status is watched.
+   **Recommendation: (a).** Slice 07 tasks T862 (a) or T863 (b, c) plug in.
+14. **OPEN — the network path as shipped (#661, #740)** *(added 2026-12-27).* The gateway reaches an
+   app through a declared attachment to that deployment's **whole default network** while its MCP
+   participation is enabled, and is confined to the consented endpoint by generated configuration
+   (owner decision 2, 2026-12-16; ADR 0008 `mcp` row), not by a per-service network. Measured so far:
+   cross-app denial, gateway-admin denial, spoofed-name refusal and the front-CIDR rule on a real
+   Docker daemon (#739 comment; `mcp-channel-isolation.it.ts`, `mcp-gateway.it.ts`,
+   `mcp-route-isolation.it.ts`). Not yet measured: the same on a real host and the `enforce` →
+   `legacy` → `enforce` round trip (#739). Question: is this acceptable for launch? Options:
+   **(a) Acceptable, conditional on R16 passing on the VM.** #661's acceptance (declared attachment;
+   apps cannot reach each other) is then met: the owner may close it, which also removes the open
+   blocker on core ledger task 01 that names it. #740 stays open with its reopen trigger (a
+   configuration-level escape found in qualification). Blast radius: none in code; the docs state
+   that a co-resident service on the app's network can be reached by the gateway's network identity
+   and is excluded only by configuration.
+   **(b) Blocking until the channel is narrowed** to the selected Compose service (a Hola-injected
+   per-deployment network or a sidecar). Blast radius: an ADR 0008 change touching Compose
+   materialization, `hola-network-names.ts`, the byte-identical render guarantee and every MCP app;
+   the MCP release moves by at least one slice.
+   **(c) Acceptable for an experimental feature only.** Keep it disabled by default and unclaimed
+   until (b). Blast radius: Pending 15 cannot be "optional beta".
+   **Recommendation: (a)**, decided after R16's result; if R16 fails, the result is a blocker and this
+   question returns to the owner with the failing case.
+15. **OPEN — the release decision** *(added 2026-12-27; the brief requires an explicit owner go/no-go).*
+   Today the platform code is in `cli-v0.11.0-rc.19` through `rc.21`, off by default, documented as
+   not shipped; the pilot bundles are offered as gated versions to rc.20+ hosts. Options:
+   **(A) Qualified optional beta.** Documented as a supported, optional beta for exactly the
+   qualified scope (private exposure; the clients and protocol versions that passed; the two pilot
+   apps; the stated limits: per-user bindings only, no per-tool-call audit (#762), handshake fan-out,
+   no Tailscale, no hosted clients unless the public-exposure rows passed). Requires: every mandatory
+   safety row (R4, R11–R16, R18–R21) PASS on the frozen candidate, at least one real client PASS,
+   Pending 8, 13 and 14 decided, and claims HC-026/HC-027/HC-097 rewritten. Released after the core
+   release (separate notes, no change to the core gate or date). Blast radius: support load, a public
+   promise about security behavior, the claims registry and docs flip.
+   **(B) Keep experimental, disabled by default (today's state).** Docs keep "not shipped" with
+   accurate wording; no launch claim; the qualification record is kept for a later promotion. Blast
+   radius: none; early testers keep using it unsupported, as #812/#813's reporter did.
+   **(C) Defer.** Treat MCP as absent from the beta: docs say only that the code exists and is
+   unsupported; the pilot bundles' gated versions stay offered (withdrawing them would need an apps
+   change and the owner's approval). Blast radius: as (B), plus the qualification work is parked.
+   **Recommendation: (B) now, promoted to (A) only when the evidence exists.** If the bench run (R5–R24)
+   is QUALIFIED on the frozen candidate and at least Claude Code passes on private exposure before the
+   core release is cut, the owner can take (A) for an MCP-specific release after the core one; with
+   any mandatory row FAIL or NOT RUN, (B) stands and nothing is announced.
+16. **CONDITIONAL — private sources behind a userland proxy (#750 item 5)** *(added 2026-12-27;
+   raised only if R22's measurement is positive).* If a public client can appear to come from a
+   private source address on a supported host layout (for example through Docker's userland proxy),
+   private exposure does not mean what the docs say. Options then: (a) refuse to enable private
+   exposure on such a layout and say why in status; (b) require public-mode authentication rules
+   everywhere and drop "private" as a security property; (c) document the layout as unsupported.
+   Blast radius: settings, status and docs; possibly the exposure model. No recommendation until
+   measured; T847 records the result.
 
 Follow-ups recorded (out of scope here): migrate other app secrets out of release manifests
 (owner decision 4); hola#730 fix in the provisioner; SBOM for the pinned gateway image
@@ -2791,6 +3004,13 @@ Follow-ups recorded (out of scope here): migrate other app secrets out of releas
 
 ## Planning Handoff Notes
 
+> **Status 2026-12-27 (slice 07 design):** slice 07 is planned in
+> [plan.md § Slice 07 detailed design](./plan.md#slice-07-detailed-design-mcp-gateway-07) and
+> [tasks-slice07.md](./tasks-slice07.md) (T800–); answers in Clarifications, Session 2026-12-27
+> (slice 07). Owner Decisions Pending 8 and 13–15 are **OPEN** for the owner (16 is raised only if a
+> measurement calls for it). The release verdict is the owner's (Pending 15); until it is taken MCP
+> aggregation stays off by default and documented as not shipped.
+>
 > **Status 2026-12-20 (slice 06 design):** slice 06 is planned in
 > [plan.md § Slice 06 detailed design](./plan.md#slice-06-detailed-design-mcp-gateway-06),
 > [tasks-slice06.md](./tasks-slice06.md) (T700–) and [contracts/pilot-bundles.md](./contracts/pilot-bundles.md);
