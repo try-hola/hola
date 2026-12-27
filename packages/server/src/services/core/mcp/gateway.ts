@@ -764,7 +764,8 @@ export class MockMcpGatewayService implements McpGatewayService {
   async whenSettled(): Promise<void> {}
   setRoute(route: { state: 'emitted' | 'withheld'; reason?: string }): void {
     this.calls.push(`route:${route.state}`);
-    const { routeReason: _previous, ...rest } = this.current;
-    this.current = { ...rest, route: route.state, ...(route.reason ? { routeReason: route.reason } : {}) };
+    const next: McpGatewayStatus = { ...this.current, route: route.state };
+    delete next.routeReason;
+    this.current = { ...next, ...(route.reason ? { routeReason: route.reason } : {}) };
   }
 }
