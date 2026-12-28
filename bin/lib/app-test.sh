@@ -121,9 +121,12 @@ _at_install_exec() {
 # Return codes: 0 = installed, 1 = real failure, 2 = needs manual (non-secret)
 # config so the sweep should SKIP it (sets AT_SKIP_REASON).
 AT_SKIP_REASON=""
+# Set when the install failed for a reason no retry can change (a consent refusal): the
+# server's own message, for the caller's reason.
+AT_INSTALL_ERROR=""
 at_install() {
   local app=$1 logdir=$2
-  AT_DEPLOY_ID=""; AT_APP_URL=""; AT_SKIP_REASON=""
+  AT_DEPLOY_ID=""; AT_APP_URL=""; AT_SKIP_REASON=""; AT_INSTALL_ERROR=""
   # `--set KEY=VALUE` args we accumulate to satisfy required SECRET env vars the
   # app's manifest demands (generated tokens — safe for secrets; we never invent
   # values for non-secret required config, which would need real meaning).
@@ -180,6 +183,29 @@ at_install() {
       [[ -n "$AT_DEPLOY_ID" ]] && at_cli uninstall "$AT_DEPLOY_ID" --yes >/dev/null 2>&1 || true
       AT_DEPLOY_ID=""
       return 2
+    fi
+
+    # A consent refusal (a privileged contract or an elevated container permission the app
+    # declares and this install did not consent to) is decided from the request alone: the
+    # same flags get the same answer, so retrying it only burns the backoff. Fail fast with
+    # the server's message. The refusal may be on stderr or in the JSON error body.
+    # `--json` puts the error on stdout ({"error":{"code","message"}}); read that first.
+    local refusal ecode emsg
+    ecode=$(jq -r '.error.code // empty' <<<"$out" 2>/dev/null || true)
+    emsg=$(jq -r '.error.message // empty' <<<"$out" 2>/dev/null || true)
+    refusal=""
+    if [[ "$ecode" == GRANT_CONSENT_REQUIRED || "$ecode" == ELEVATED_CONSENT_REQUIRED ]]; then
+      refusal="$ecode: ${emsg:-consent required}"
+    else
+      refusal=$( { cat "$errf" 2>/dev/null; printf '%s\n' "$out"; } \
+        | grep -m1 -E 'GRANT_CONSENT_REQUIRED|ELEVATED_CONSENT_REQUIRED|requires consent for (privileged access|elevated container permissions)' || true)
+    fi
+    if [[ -n "$refusal" ]]; then
+      AT_INSTALL_ERROR=$(sed -E 's/^[[:space:]]*(error:[[:space:]]*)?//' <<<"$refusal" | head -c 400)
+      err "    install refused for missing consent (not retried): $AT_INSTALL_ERROR"
+      [[ -n "$AT_DEPLOY_ID" ]] && at_cli uninstall "$AT_DEPLOY_ID" --yes >/dev/null 2>&1 || true
+      AT_DEPLOY_ID=""
+      return 1
     fi
 
     at_capture_diag "$logdir" "install-$logn"
@@ -252,13 +278,52 @@ at_stop() {
   [[ "$st" != "running" ]]
 }
 
-# at_uninstall <app> <logdir> — uninstall and assert the user-facing outcome: the
-# app's containers are gone from the host. A lingering `error` tombstone record is
+# at_collect_failure_logs <logdir> <tag> — keep the platform's side of a failed step: the
+# last AT_FAILURE_LOG_SINCE (default 15m) of the server, Traefik and the dashboard's nginx (the
+# /api/ hop between them) as <logdir>/<tag>-{server,traefik,web}.log, plus the deployment's
+# containers. Best-effort: a log that cannot be read is an empty file, never a second failure.
+# Named *.log so vm-qualify's scrubber redacts known secrets in them like every other kept log.
+# Sets AT_FAILURE_LOGS to the files written (space-separated).
+AT_FAILURE_LOGS=""
+at_collect_failure_logs() {
+  local logdir=$1 tag=$2 since=${AT_FAILURE_LOG_SINCE:-15m} svc
+  AT_FAILURE_LOGS=""
+  for svc in server traefik web; do
+    at_ssh "cd /opt/hola && docker compose logs --since $since --timestamps --no-color $svc" > "$logdir/$tag-$svc.log" 2>/dev/null || true
+    AT_FAILURE_LOGS+="${AT_FAILURE_LOGS:+ }$logdir/$tag-$svc.log"
+  done
+  [[ -z "${AT_DEPLOY_ID:-}" ]] || at_ssh "docker ps -a --filter 'label=sh.hola.deployment=${AT_DEPLOY_ID}' --format '{{.Names}}\t{{.Status}}'" \
+    > "$logdir/$tag-containers.log" 2>/dev/null || true
+}
+
+# The CLI's own error text from a captured run: every line but its progress prose, ANSI-free,
+# joined with " / " and capped, so a reason quotes what the CLI said rather than a guess.
+at_cli_error_text() {
+  sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$1" 2>/dev/null \
+    | grep -vE '^[[:space:]]*$|^(Force-)?[Uu]ninstall(ing|ed) ' | awk '{ printf "%s%s", (n++ ? " / " : ""), $0 }' | head -c 400 || true
+}
+
+# at_uninstall <app> <logdir> — uninstall and assert the user-facing outcome: the CLI succeeds
+# and the app's containers are gone from the host. A lingering `error` tombstone record is
 # only a warning (a known, separate server ordering quirk), not a failure.
+# A failing CLI is reported in its OWN words (AT_UNINSTALL_ERROR) and the containers are still
+# checked (AT_UNINSTALL_LEFTOVER), so a failure says both what the CLI said and what the host
+# shows; either failure keeps the server/Traefik/web logs (AT_FAILURE_LOGS).
+# AT_UNINSTALL_SENT says whether the CLI got as far as sending the DELETE (its "Uninstalling"
+# line): `hola uninstall` reads the deployment first, and both reads answer "Deployment not
+# found" when the record is gone.
+AT_UNINSTALL_ERROR=""; AT_UNINSTALL_LEFTOVER=""; AT_UNINSTALL_SENT=0
 at_uninstall() {
-  local app=$1 logdir=$2 rc=0
+  local app=$1 logdir=$2 rc=0 failed=0
+  AT_UNINSTALL_ERROR=""; AT_UNINSTALL_LEFTOVER=""; AT_UNINSTALL_SENT=0; AT_FAILURE_LOGS=""
   at_cli uninstall "$AT_DEPLOY_ID" --yes > "$logdir/uninstall.log" 2>&1 || rc=$?
-  [[ "$rc" == 0 ]] || { err "    uninstall command failed (exit $rc)"; return 1; }
+  grep -qE "^(Force-)?[Uu]ninstalling ${AT_DEPLOY_ID}" "$logdir/uninstall.log" 2>/dev/null && AT_UNINSTALL_SENT=1
+  if [[ "$rc" != 0 ]]; then
+    AT_UNINSTALL_ERROR=$(at_cli_error_text "$logdir/uninstall.log")
+    AT_UNINSTALL_ERROR="hola uninstall exited $rc: ${AT_UNINSTALL_ERROR:-no output}"
+    err "    $AT_UNINSTALL_ERROR"
+    failed=1
+  fi
   # `compose down` of a multi-container stack can lag the API response, so poll for
   # the containers to actually disappear rather than asserting immediately (avoids a
   # false "still present" on a slow teardown).
@@ -266,14 +331,39 @@ at_uninstall() {
   while at_ssh "docker ps -a --format '{{.Names}}' | grep -q 'hola-${AT_DEPLOY_ID}'"; do
     if [[ $(date +%s) -ge $deadline ]]; then
       at_ssh "docker ps -a --filter 'name=hola-${AT_DEPLOY_ID}' --format '{{.Names}}\t{{.Status}}'" > "$logdir/uninstall-leftover.txt" 2>/dev/null || true
-      err "    container(s) for $AT_DEPLOY_ID still present ${UNINSTALL_TIMEOUT:-45}s after uninstall"; return 1
+      AT_UNINSTALL_LEFTOVER=$(cut -f1 "$logdir/uninstall-leftover.txt" 2>/dev/null | tr -d '\r' | grep . | paste -sd' ' - || true)
+      AT_UNINSTALL_LEFTOVER=${AT_UNINSTALL_LEFTOVER:-"(the listing could not be read)"}
+      err "    container(s) for $AT_DEPLOY_ID still present ${UNINSTALL_TIMEOUT:-45}s after uninstall: $AT_UNINSTALL_LEFTOVER"
+      failed=1; break
     fi
     sleep 3
   done
+  if (( failed )); then
+    at_collect_failure_logs "$logdir" uninstall
+    err "    kept: $AT_FAILURE_LOGS"
+    return 1
+  fi
   log "    host containers for $AT_DEPLOY_ID removed"
   local st; st=$(at_deploy_status "$AT_DEPLOY_ID")
   [[ -n "$st" && "$st" != "absent" ]] && warn "    note: a tombstone record lingers in '$st' state"
   return 0
+}
+
+# at_uninstall_reason [root] — one line for a report: the CLI's error, what the host shows, and
+# where the platform logs went (paths relative to [root] when given). Call after at_uninstall.
+at_uninstall_reason() {
+  local root=${1:-} r="" files="" f
+  if [[ -n "$AT_UNINSTALL_ERROR" ]]; then
+    r="$AT_UNINSTALL_ERROR ($( ((AT_UNINSTALL_SENT)) && echo "after the DELETE was sent" || echo "before any DELETE: the deployment read failed"))"
+    if [[ -n "$AT_UNINSTALL_LEFTOVER" ]]; then r+="; containers left behind: $AT_UNINSTALL_LEFTOVER"; else r+="; no containers were left behind"; fi
+  elif [[ -n "$AT_UNINSTALL_LEFTOVER" ]]; then
+    r="containers left behind ${UNINSTALL_TIMEOUT:-45}s after a successful uninstall: $AT_UNINSTALL_LEFTOVER"
+  else
+    r="uninstall failed"
+  fi
+  for f in $AT_FAILURE_LOGS; do files+="${files:+ }${f#"${root:+$root/}"}"; done
+  [[ -z "$files" ]] || r+="; platform logs kept: $files"
+  printf '%s' "$r"
 }
 
 # at_sso_trust <app> <logdir> — (trusted TLS only) assert a native-OIDC app's container

@@ -20,7 +20,7 @@
 # Flow: vm-create -> vm-wait-ssh -> settle -> env (Authentik mode, generated admin key) ->
 # trusted-TLS runtime -> `hola bootstrap --ref <tag>` with a timed transcript -> trusted-TLS
 # Traefik certificate -> install homepage, dozzle (--grant container-logs@1) and backrest
-# (--grant backup@1) -> bin/lib/capture.mjs record -> ffmpeg (install GIF, <= 30 s) ->
+# (--grant backup@1 --grant restore@1) -> bin/lib/capture.mjs record -> ffmpeg (install GIF, <= 30 s) ->
 # `launch sanitize` over the output with the run's known secrets -> teardown.
 #
 # Output: logs/capture/<tag>/ (never committed): screens/*.png, install.gif, demo.webm,
@@ -53,7 +53,16 @@ source "$BIN_DIR/lib/vm-settle.sh"
 source "$BIN_DIR/lib/qualify-report.sh"
 
 CAPTURE_APPS=(homepage dozzle backrest)
-declare -A CAPTURE_GRANTS=([dozzle]="container-logs@1" [backrest]="backup@1")
+# Every privileged contract each app declares (try-hola/apps src/<app>/src/manifest.json
+# `provides`), space-separated: the server refuses an install that does not consent to all
+# of them (GRANT_CONSENT_REQUIRED). Backrest 3.x added restore@1.
+declare -A CAPTURE_GRANTS=([dozzle]="container-logs@1" [backrest]="backup@1 restore@1")
+# c_grant_flags <app> — sets C_GRANT_FLAGS to one `--grant <ref>` per declared contract.
+C_GRANT_FLAGS=()
+c_grant_flags() {
+  local g; C_GRANT_FLAGS=()
+  for g in ${CAPTURE_GRANTS[$1]:-}; do C_GRANT_FLAGS+=(--grant "$g"); done
+}
 TAG_RE='^cli-v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$'
 
 RELEASE=""; OUT=""; KEEP_ON_FAIL=0
@@ -209,18 +218,18 @@ c_sso_password() {
 # app-test.sh's install, with the provider grants each capture app needs.
 _at_install_exec() {
   local app=$1 errf=$2; shift 2
-  local -a grant=()
-  [[ -n "${CAPTURE_GRANTS[$app]:-}" ]] && grant=(--grant "${CAPTURE_GRANTS[$app]}")
+  c_grant_flags "$app"
   timeout "$INSTALL_TIMEOUT" env "$(tt_node_tls_env)" HOLA_NO_UPDATE_NOTICE=1 \
     HOLA_API_URL="$DASHBOARD_URL" HOLA_TOKEN="$API_KEY" \
-    bun --cwd "$ROOT_DIR/packages/cli" src/index.ts install "$app" "${grant[@]}" "$@" --json 2>"$errf"
+    bun --cwd "$ROOT_DIR/packages/cli" src/index.ts install "$app" "${C_GRANT_FLAGS[@]}" "$@" --json 2>"$errf"
 }
 C_APPS_JSON="[]"
 c_install_apps() {
   local app logdir
   for app in "${CAPTURE_APPS[@]}"; do
     if is_dry; then
-      log "DRY_RUN: hola install $app ${CAPTURE_GRANTS[$app]:+--grant ${CAPTURE_GRANTS[$app]}}"
+      c_grant_flags "$app"
+      log "DRY_RUN: hola install $app${C_GRANT_FLAGS[*]:+ ${C_GRANT_FLAGS[*]}}"
       AT_APP_URL="https://$app.$DOMAIN_BASE"
     else
       logdir="$C_PRIV/install-$app"; mkdir -p "$logdir"

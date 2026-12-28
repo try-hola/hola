@@ -26,11 +26,23 @@ case "$args" in
   *" update "*) touch "$QS_DIR/updated"; exit 0 ;;
   *" catalog "*) echo '{"items":[{"id":"vaultwarden"}]}' ;;
   *" install backrest"*)
-    if [[ "$args" != *"--grant backup@1"* && -n "${QS_CONSENT_ELEVATED:-}" ]]; then echo "'backrest' requires consent for elevated container permissions: privileged:backrest." >&2; exit 1; fi
-    if [[ "$args" != *"--grant backup@1"* && -z "${QS_CONSENT_BYPASS:-}" ]]; then echo "'backrest' requires consent for privileged access it declares: backup@1." >&2; exit 1; fi
+    # Like the server: every contract the catalog's backrest declares (3.1.0: backup@1 and
+    # restore@1; QS_PROVIDER_DECLARES overrides) must be consented to, by repeated --grant
+    # or a comma list, or the install is refused naming the ones missing.
+    echo "$args" >> "$QS_DIR/provider-installs"
+    granted=" "; prev=""
+    for a in "$@"; do [[ "$prev" == --grant ]] && granted+="${a//,/ } "; prev=$a; done
+    missing=""
+    for c in ${QS_PROVIDER_DECLARES:-backup@1 restore@1}; do [[ "$granted" == *" $c "* ]] || missing+="${missing:+, }$c"; done
+    if [[ "$granted" == " " && -n "${QS_CONSENT_ELEVATED:-}" ]]; then echo "'backrest' requires consent for elevated container permissions: privileged:backrest." >&2; exit 1; fi
+    if [[ -n "$missing" && -z "${QS_CONSENT_BYPASS:-}" ]]; then
+      echo "{\"error\":{\"status\":400,\"code\":\"GRANT_CONSENT_REQUIRED\",\"message\":\"'backrest' requires consent for privileged access it declares: $missing. Approve it in the install wizard, or pass --grant $missing (CLI).\"}}"; exit 1
+    fi
     echo running > "$QS_DIR/pstate"; echo '{"status":"completed","deploymentId":"dep-prov"}' ;;
   *" grants list dep-prov"*)
-    if [[ -n "${QS_NOGRANT:-}" ]]; then echo '{"deploymentId":"dep-prov","contracts":{"granted":[]}}'; else echo '{"deploymentId":"dep-prov","contracts":{"granted":["backup@1"]}}'; fi ;;
+    if [[ -n "${QS_NOGRANT:-}" ]]; then echo '{"deploymentId":"dep-prov","contracts":{"granted":[]}}'
+    elif [[ -n "${QS_NORESTOREGRANT:-}" ]]; then echo '{"deploymentId":"dep-prov","contracts":{"granted":["backup@1"]}}'
+    else echo '{"deploymentId":"dep-prov","contracts":{"granted":["backup@1","restore@1"]}}'; fi ;;
   *" show "*)
     if [[ -n "${QS_NODIGEST:-}" ]]; then echo '{"id":"dep1","version":"1.2.3"}'
     else echo "{\"id\":\"dep1\",\"version\":\"1.2.3\",\"signature\":{\"status\":\"verified\",\"digest\":\"sha256:${QS_DIGEST:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}\"}}"; fi ;;
@@ -38,6 +50,12 @@ case "$args" in
   *" stop "*) echo stopped > "$QS_DIR/dstate" ;;
   *" restart "*) echo running > "$QS_DIR/dstate"; echo "restarting dep1"; echo '{"status":"completed"}' ;;
   *" uninstall dep-prov"*) echo absent > "$QS_DIR/pstate" ;;
+  *" uninstall dep1"*)
+    touch "$QS_DIR/uninstall-ran"
+    # QS_UNINSTALL_404: the field failure of rc.21 — the DELETE went out, the record was already
+    # gone when the server answered, and the CLI exited 1 with the server's message.
+    if [[ -n "${QS_UNINSTALL_404:-}" ]]; then echo absent > "$QS_DIR/dstate"; echo "Uninstalling dep1…"; echo "Deployment not found: dep1" >&2; exit 1; fi
+    echo absent > "$QS_DIR/dstate" ;;
   *" uninstall "*) echo absent > "$QS_DIR/dstate" ;;
   *" deployments "*)
     [[ -z "${QS_LIST_DOWN:-}" ]] || { echo "error: the API is unreachable" >&2; exit 1; }
@@ -78,13 +96,36 @@ if [[ "$args" == *"/api/"* && "$args" != *"/identity/"* && "$args" != *"/actions
   exit 0
 fi
 if [[ "$args" == *"/actions"* ]]; then echo running > "$QS_DIR/dstate"; printf '{}\n200'; exit 0; fi
-if [[ "$args" == *"/identity/accounts/register"* ]]; then
-  # Registered accounts are per VM (a fresh VM has a fresh database) and per address.
-  em=$(grep -o 'qualify-[a-z0-9]*@example.com' <<<"$args" | head -1); k="$QS_DIR/reg-${em:-x}-$(cat "$QS_DIR/vmn" 2>/dev/null || echo 0)"
-  n=$(cat "$k" 2>/dev/null || echo 0); echo $((n+1)) > "$k"
-  # A restored replacement host carries the source's accounts unless the restore lost them.
-  if [[ -f "$QS_DIR/restored" && -z "${QS_RESTORE_DATALOSS:-}" && "$n" == 0 ]]; then n=1; fi
-  if (( n == 0 )) || [[ -n "${QS_REGISTER_FRESHDB:-}" ]]; then printf '{}\n200'; else printf '{"message":"Email already registered"}\n400'; fi
+# A fake Vaultwarden 1.37.5: only the current sign-up flow and prelogin exist. The single
+# POST /identity/accounts/register was removed upstream in 1.37.4 and answers 404 here too.
+# Accounts are per VM (a fresh VM has a fresh database) and per address; each holds the KDF
+# iteration count it signed up with.
+if [[ "$args" == *"/identity/accounts/"* ]]; then
+  vmn=$(cat "$QS_DIR/vmn" 2>/dev/null || echo 0)
+  em=$(grep -o 'qualify-[a-z0-9]*@example.com' <<<"$args" | head -1)
+  acct() { # the account's iteration count as this VM sees it ("" = no such account)
+    [[ -n "${QS_VW_LOST_ON_UPDATE:-}" && -f "$QS_DIR/updated" ]] && return 0
+    if [[ -f "$QS_DIR/vw-$em-$vmn" ]]; then cat "$QS_DIR/vw-$em-$vmn"; return 0; fi
+    # A restored replacement host carries the source's accounts unless the restore lost them.
+    if [[ -f "$QS_DIR/restored" && -z "${QS_RESTORE_DATALOSS:-}" ]]; then cat "$QS_DIR"/vw-"$em"-* 2>/dev/null | head -1; fi
+  }
+  case "$args" in
+    *"/identity/accounts/register/send-verification-email"*)
+      echo "send $em" >> "$QS_DIR/vw-calls"
+      # Mail configured with SIGNUPS_VERIFY: the token is mailed, not returned.
+      if [[ -n "${QS_VW_MAILED:-}" ]]; then printf '\n204'; exit 0; fi
+      if [[ "$args" == *"Accept: application/json"* ]]; then printf '"tok-%s"\n200' "$em"; else printf 'tok-%s\n200' "$em"; fi ;;
+    *"/identity/accounts/register/finish"*)
+      echo "finish $em" >> "$QS_DIR/vw-calls"
+      [[ "$args" == *"\"emailVerificationToken\":\"tok-$em\""* ]] || { printf '{"message":"Registration is missing required parameters"}\n400'; exit 0; }
+      if [[ -n "$(acct)" ]]; then printf '{"message":"Registration not allowed or user already exists"}\n400'; exit 0; fi
+      it=$(grep -o '"kdfIterations":[0-9]*' <<<"$args" | head -1 | cut -d: -f2)
+      echo "${it:-600000}" > "$QS_DIR/vw-$em-$vmn"; printf '{"object":"registerFinish"}\n200' ;;
+    *"/identity/accounts/prelogin"*)
+      echo "prelogin $em" >> "$QS_DIR/vw-calls"
+      it=$(acct); printf '{"kdf":0,"kdfIterations":%s,"kdfMemory":null,"kdfParallelism":null,"salt":null}\n200' "${it:-600000}" ;;
+    *) echo "gone $args" >> "$QS_DIR/vw-calls"; printf '\n404' ;;
+  esac
   exit 0
 fi
 printf 200
@@ -146,7 +187,21 @@ case "$cmd" in
   *"docker compose ps --format"*)
     if (( rebooted )) && [[ -n "${QS_REBOOT_STACKDOWN:-}" ]]; then printf 'traefik running\nserver running\nweb exited\n'
     else printf 'traefik running\nserver running\nweb running\n'; fi ;;
-  *"docker ps --filter"*) case "$cmd" in *dep-prov*) echo hola-dep-prov-app-1 ;; *) echo hola-dep1-app-1 ;; esac ;;
+  # The provider is multi-service like the real backrest: its yq sidecar is listed FIRST, has no
+  # exposed port and no routing alias; only the ingress (main) service carries the alias
+  # `<deployment id>`. QS_NO_ALIAS: no container carries it (cannot tell the main apart).
+  *"label=sh.hola.deployment="*"xargs"*)
+    al=" dep-prov"; [[ -n "${QS_NO_ALIAS:-}" ]] && al=""
+    case "$cmd" in
+      *dep-prov*) printf '/hola-dep-prov-backrest-hola-autowire-1|backrest-hola-autowire|backrest-hola-autowire \n/hola-dep-prov-app-1|app|app%s \n' "$al" ;;
+      *) printf '/hola-dep1-app-1|app|app dep1 \n' ;;
+    esac ;;
+  # The old name-substring pick (`docker ps --filter name=... | head -1`): the sidecar comes first.
+  *"docker ps --filter"*) case "$cmd" in *dep-prov*) echo hola-dep-prov-backrest-hola-autowire-1 ;; *) echo hola-dep1-app-1 ;; esac ;;
+  *"docker compose logs"*)
+    # A platform log line carrying the VM's admin key, which the kept copy must not.
+    key=$(sed -n 's/^HOLA_API_KEY=//p' "$QUALIFY_ENV_OUT" 2>/dev/null | head -1)
+    for svc in server traefik web; do [[ "$cmd" == *" $svc" ]] && echo "2026-12-26T00:00:00Z $svc DELETE /api/deployments/dep1 Authorization: Bearer ${key:-no-key}"; done ;;
   *"--network container:"*)
     targets=${cmd##*"' sh "}
     if [[ "$cmd" == *CONTROL=ok* ]]; then
@@ -172,9 +227,9 @@ case "$cmd" in
       *" authentik-server "*) echo "hola=172.18.0.6 hola-identity=172.19.0.2 " ;;
       *" authentik-postgres "*) echo "hola-identity=172.19.0.3 " ;;
     esac ;;
-  *'$k'*) case "$cmd" in *dep-prov*) echo "app-dep-prov " ;; *) echo "app-dep1 $([[ -n "${QS_HOLA_LEAK:-}" ]] && echo hola)" ;; esac ;;
+  *'$k'*) case "$cmd" in *autowire*) echo "app-dep-prov $([[ -n "${QS_SIDECAR_LEAK:-}" ]] && echo hola)" ;; *dep-prov*) echo "app-dep-prov " ;; *) echo "app-dep1 $([[ -n "${QS_HOLA_LEAK:-}" ]] && echo hola)" ;; esac ;;
   *IPAddress*) case "$cmd" in *dep-prov*) echo "172.31.1.2 " ;; *) echo "172.30.1.2 " ;; esac ;;
-  *ExposedPorts*) case "$cmd" in *dep-prov*) echo "9898/tcp " ;; *) echo "80/tcp " ;; esac ;;
+  *ExposedPorts*) case "$cmd" in *autowire*) echo " " ;; *dep-prov*) echo "9898/tcp " ;; *) echo "80/tcp " ;; esac ;;
   *"docker inspect --format '{{.Image}}' hola-server"*) echo sha256:0000000000000000000000000000000000000000000000000000000000000001 ;;
   *"docker volume ls"*) printf 'hola_hola-data\nhola_authentik-postgres\nhola_authentik-media\nhola_authentik-templates\nhola_authentik-certs\n' ;;
   *"tar -czf -"*) tar -czf - --files-from /dev/null ;;
@@ -206,7 +261,7 @@ case "$cmd" in
   *"stat -c %a"*) echo 600 ;;
   *sha256sum*sentinel*) if (( rebooted )) && [[ -n "${QS_REBOOT_DATALOSS:-}" ]]; then echo "dddd  sentinel"; else echo "cccc  sentinel"; fi ;;
   *"docker ps -a --filter"*) printf 'hola-dep1-app-1\tUp 5 minutes\n' ;;
-  *"docker ps -a --format"*) exit 1 ;;
+  *"docker ps -a --format"*) [[ -n "${QS_UNINSTALL_LEFTOVER:-}" && -f "$QS_DIR/uninstall-ran" ]] && { echo hola-dep1-app-1; exit 0; }; exit 1 ;;
 esac
 exit 0
 STUB
@@ -226,7 +281,7 @@ run_q() {
   (
     export PATH="$T/path:$PATH" MCP_ENV_FILE="$T/none.env" VM_STATE_FILE="$QS_DIR/state" VM_TEST_CA_DIR="$T/noca"
     export QUALIFY_REBOOT_GRACE=0 QUALIFY_REBOOT_TIMEOUT=3 QUALIFY_REBOOT_POLL=1 QUALIFY_REBOOT_RECOVERY=2 QUALIFY_REBOOT_SSH_WAIT=1
-    export QUALIFY_POLL_SECS=0 QUALIFY_LOG_DIR="$QS_DIR/logs" QUALIFY_ENV_OUT="$QS_DIR/hola-qualify.env" QUALIFY_FROM_CLI_BIN="$T/old-cli"
+    export INSTALL_BACKOFF=0 QUALIFY_POLL_SECS=0 QUALIFY_LOG_DIR="$QS_DIR/logs" QUALIFY_ENV_OUT="$QS_DIR/hola-qualify.env" QUALIFY_FROM_CLI_BIN="$T/old-cli"
     export PROXMOX_API_URL="${QS_PROXMOX_URL-https://pve.invalid:8006}" PROXMOX_NODE=pve PROXMOX_TOKEN_ID=t@pve\!x
     export PROXMOX_TOKEN_SECRET=pve-secret-value-123 VM_TEMPLATE_ID=9000
     if [[ -n "${QS_TRUSTED_TLS:-}" ]]; then export VM_TRUSTED_TLS=$QS_TRUSTED_TLS; else unset VM_TRUSTED_TLS; fi
@@ -239,6 +294,10 @@ run_q() {
     fi
     # QS_CRASH: the `stop` step dies on an unbound variable, killing the shell mid-phase.
     if [[ -n "${QS_CRASH:-}" ]]; then q_stop() { : "$QS_VARIABLE_THAT_IS_NEVER_SET"; }; fi
+    # QS_OLD_QCONTAINER: the pre-hola#810 pick, "the first docker ps name match" (perturbation).
+    if [[ -n "${QS_OLD_QCONTAINER:-}" ]]; then
+      q_container() { Q_CTR=$(at_ssh "docker ps --filter 'name=hola-$1' --format '{{.Names}}' | head -1" | tr -d '\r\n '); Q_CTR_SVC=unknown; [[ -n "$Q_CTR" ]]; }
+    fi
     # QS_STALE: a previous run left a QUALIFIED report at the same path.
     if [[ -n "${QS_STALE:-}" ]]; then echo '{"verdict":"QUALIFIED","phases":[{"cases":[{"critical":true,"result":"PASS"}]}]}' > "$QREPORT"; fi
     # QS_MQSTUB: every `mcp` case passes without a host; QS_MQSKIP names one that cannot be performed.
@@ -260,6 +319,7 @@ run_q() {
 case_field() { jq -r --arg ph "$1" --arg id "$2" --arg f "$3" '.phases[] | select(.name==$ph) | .cases[] | select(.id==$id) | .[$f]' "$QREPORT" | head -1; }
 case_detail() { jq -c --arg ph "$1" --arg id "$2" '.phases[] | select(.name==$ph) | .cases[] | select(.id==$id) | .detail' "$QREPORT"; }
 verdict() { jq -r .verdict "$QREPORT"; }
+reason_has() { [[ "$(case_field "$1" "$2" reason)" == *"$3"* ]]; } # <phase> <case-id> <substring>
 
 FRESH_IDS="create ssh bootstrap stack-health authentik-ready trusted-tls browser-login catalog-browse install reach api-unauthenticated api-cross-origin grant-consent-required grant-applied isolation-platform isolation-peer api-underprivileged provider-gateway-scope stop start restart stack-restart post-stack-restart-reach host-reboot post-reboot-stack post-reboot-reach post-reboot-data post-reboot-login uninstall"
 UPDATE_IDS="from-bootstrap trusted-tls from-install seed-sentinels update post-update-health post-update-reach data-preserved env-preserved acme-preserved deployment-preserved"
@@ -280,6 +340,17 @@ check "full: report holds no pve secret" bash -c "! grep -q pve-secret-value-123
 check "full: env snapshots kept" test -f "$QS_DIR/logs/update/env.after"
 check "full: logs hold no VM .env secret" bash -c "! grep -rq filledvalue '$QS_DIR/logs' '$QREPORT'"
 check "full: VM .env secret redacted by name" bash -c "grep -q '^AUTHENTIK_SECRET_KEY=<redacted:AUTHENTIK_SECRET_KEY>$' '$QS_DIR/logs/update/env.after'"
+
+# 1b. hola#807: the provider install consents to EVERY contract backrest declares, and the
+# Vaultwarden account is made through the current sign-up flow only.
+check "full: backrest installed with backup@1 and restore@1" bash -c "grep -q -- '--grant backup@1 --grant restore@1' '$T/run-full/provider-installs'"
+check "full: sign-up uses send-verification-email then finish" bash -c "grep -q '^send ' '$T/run-full/vw-calls' && grep -q '^finish ' '$T/run-full/vw-calls'"
+check "full: survival is read through prelogin" bash -c "test \$(grep -c '^prelogin ' '$T/run-full/vw-calls') -ge 3"
+check "full: no removed Vaultwarden endpoint was called" bash -c "! grep -q '^gone ' '$T/run-full/vw-calls'"
+# hola#810: the stub lists backrest's yq sidecar first, as the rc.21 run saw it; the main
+# (ingress) service is what the isolation cases probe and the token is read from.
+check "full: isolation-peer probed the main services" reason_has fresh isolation-peer "neither main service (app, app)"
+check "full: the contract token is read from the main service" reason_has fresh grant-applied "into its main service (app)"
 
 # 2. browser-login failure
 QS_FAIL_WEBCHECK=1 run_q login on --phase fresh
@@ -322,9 +393,11 @@ QS_ACME_AFTER=diff run_q acme on --phase update
 check "acme: FAIL" test "$(case_field update acme-preserved result)" = FAIL
 check "acme: others still PASS" test "$(case_field update env-preserved result)" = PASS
 
-# 8. data lost: the duplicate registration is accepted by a fresh database
-QS_REGISTER_FRESHDB=1 run_q data on --phase update
+# 8. data lost: after the update the database no longer knows the account (prelogin gives
+# the unknown-address answer)
+QS_VW_LOST_ON_UPDATE=1 run_q data on --phase update
 check "data: FAIL" test "$(case_field update data-preserved result)" = FAIL
+check "data: reason names prelogin" reason_has update data-preserved "prelogin reports kdfIterations 600000"
 
 # 9. teardown failure is recorded but does not change the verdict
 QS_FAIL_DESTROY=1 run_q td on --phase fresh
@@ -466,6 +539,18 @@ broken gwopen fresh provider-gateway-scope FAIL QS_GATEWAY_OPEN=1 --phase fresh
 broken gwclosed fresh provider-gateway-scope FAIL QS_GATEWAY_CLOSED=1 --phase fresh
 # a refusal by the ELEVATED-permission gate is not the grant-consent refusal the case names
 broken consentelev fresh grant-consent-required FAIL QS_CONSENT_ELEVATED=1 --phase fresh
+# hola#807: a consented install must have EVERY declared contract granted, not only backup@1
+broken norestore fresh grant-applied FAIL QS_NORESTOREGRANT=1 --phase fresh
+check "norestore: reason names restore@1" reason_has fresh grant-applied "restore@1 as granted"
+# a consent refusal is answered from the request alone: fail fast with the server's message,
+# never retry it (the 2026-12-24 run retried it three times)
+broken undeclared fresh grant-applied FAIL "QS_PROVIDER_DECLARES=backup@1 restore@1 extra@1" --phase fresh
+check "undeclared: reason carries the server's refusal" reason_has fresh grant-applied "requires consent for privileged access it declares: extra@1"
+check "undeclared: the refused install is not retried" test "$(grep -c -- '--grant' "$T/run-undeclared/provider-installs")" = 1
+# Vaultwarden configured to MAIL the sign-up token (204): the seed fails and says why
+broken vwmailed fresh host-reboot FAIL QS_VW_MAILED=1 --phase fresh
+check "vwmailed: reason names the 204" reason_has fresh host-reboot "send-verification-email answered HTTP 204"
+broken vwmailedup update seed-sentinels FAIL QS_VW_MAILED=1 --phase update
 # an empty deployment listing on both sides of the refused install proves no record was left
 ACTION_TIMEOUT=1 QS_LIST_DOWN=1 run_q listdown on --phase fresh   # every status poll fails fast too
 check "listdown: grant-consent-required FAIL" test "$(case_field fresh grant-consent-required result)" = FAIL
@@ -480,6 +565,40 @@ check "gwopen: provider-remove is non-critical cleanup" test "$(case_field fresh
 QS_PEER_LEAK=1 run_q peerleak on --phase fresh
 check "peerleak: isolation-peer FAIL" test "$(case_field fresh isolation-peer result)" = FAIL
 check "peerleak: not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
+
+# hola#810 (1): the main service, never "the first docker ps match". The stub lists backrest's
+# yq sidecar first, as the rc.21 run saw it; the full run above passed with it there.
+# perturbation: the old pick selects the sidecar and reproduces the field failure
+broken oldpick fresh isolation-peer FAIL QS_OLD_QCONTAINER=1 --phase fresh
+check "oldpick: the field reason (no port to probe)" reason_has fresh isolation-peer "exposes no address and port to probe"
+check "oldpick: it probed the sidecar" reason_has fresh isolation-peer "hola-dep-prov-backrest-hola-autowire-1"
+# no container carries the routing alias: refuse to guess
+broken noalias fresh grant-applied FAIL QS_NO_ALIAS=1 --phase fresh
+check "noalias: reason says the main service cannot be told apart" reason_has fresh grant-applied "none of dep-prov's containers carry its routing alias"
+check "noalias: isolation-platform FAIL too" test "$(case_field fresh isolation-platform result)" = FAIL
+# a SIDECAR on the shared network is a breach too (the old check looked at one container each)
+broken sidecarleak fresh isolation-peer FAIL QS_SIDECAR_LEAK=1 --phase fresh
+check "sidecarleak: reason names the sidecar" reason_has fresh isolation-peer "hola-dep-prov-backrest-hola-autowire-1 is attached to the hola network"
+
+# hola#810 (2): a failing `hola uninstall` is reported in the CLI's own words, the host is still
+# checked, and the server/Traefik/web logs of the failure are kept (scrubbed).
+broken un404 fresh uninstall FAIL QS_UNINSTALL_404=1 --phase fresh
+check "un404: reason quotes the CLI" reason_has fresh uninstall "hola uninstall exited 1: Deployment not found: dep1"
+check "un404: reason says the DELETE was sent" reason_has fresh uninstall "after the DELETE was sent"
+check "un404: reason reports the host" reason_has fresh uninstall "no containers were left behind"
+check "un404: not the misleading old reason" bash -c "! grep -q 'uninstall left containers behind' '$QREPORT'"
+for svc in server traefik web; do
+  check "un404: $svc log kept" test -s "$QS_DIR/logs/fresh/uninstall-$svc.log"
+  check "un404: the report points at the $svc log" reason_has fresh uninstall "$QS_DIR/logs/fresh/uninstall-$svc.log"
+done
+check "un404: kept logs are scrubbed" bash -c "grep -q 'Bearer <redacted:HOLA_API_KEY>' '$QS_DIR/logs/fresh/uninstall-server.log' && ! grep -q no-key '$QS_DIR/logs/fresh/uninstall-server.log'"
+UNINSTALL_TIMEOUT=1 QS_UNINSTALL_LEFTOVER=1 broken unboth fresh uninstall FAIL QS_UNINSTALL_404=1 --phase fresh
+check "unboth: reason has the CLI error" reason_has fresh uninstall "Deployment not found: dep1"
+check "unboth: and the leftover containers" reason_has fresh uninstall "containers left behind: hola-dep1-app-1"
+UNINSTALL_TIMEOUT=1 broken unleft fresh uninstall FAIL QS_UNINSTALL_LEFTOVER=1 --phase fresh
+check "unleft: a clean CLI exit with leftovers says so" reason_has fresh uninstall "after a successful uninstall: hola-dep1-app-1"
+check "unleft: logs kept" test -s "$QS_DIR/logs/fresh/uninstall-server.log"
+check "full: a clean uninstall keeps no failure logs" test ! -e "$T/run-full/logs/fresh/uninstall-server.log"
 
 # the reboot cases are real in the dry run too (listed, never executed)
 run_q dry on --phase full --dry-run

@@ -7,7 +7,8 @@
 #   * required SECRET env vars are auto-filled with generated tokens and the install
 #     retried (so apps like gitea install unattended);
 #   * an app needing NON-secret manual config is reported SKIP, not FAIL;
-#   * a genuinely broken install is reported FAIL at the install stage.
+#   * a genuinely broken install is reported FAIL at the install stage;
+#   * a consent refusal (GRANT_/ELEVATED_CONSENT_REQUIRED) fails fast, never retried.
 # Run: bash bin/lib/app-test.selftest.sh   (exit 0 = pass)
 set -euo pipefail
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -36,6 +37,13 @@ _at_install_exec() {
     cfgapp)  # needs NON-secret config we won't fabricate -> SKIP
       echo "  error: Environment variable 'SOME_DOMAIN' is required but empty" >> "$errf"; return 1 ;;
     badapp)  echo "  error: boom" >> "$errf"; return 1 ;;
+    consentapp)  # a provider whose install lacks consent: refused the same way every time
+      echo "$app" >> "$CONSENT_CALLS"
+      echo '{"error":{"status":400,"code":"GRANT_CONSENT_REQUIRED","message":"'"'"'consentapp'"'"' requires consent for privileged access it declares: restore@1. Approve it in the install wizard, or pass --grant restore@1 (CLI)."}}'
+      return 1 ;;
+    elevapp)  # the elevated-permission gate, reported on stderr only
+      echo "$app" >> "$CONSENT_CALLS"
+      echo "  error: 'elevapp' requires consent for elevated container permissions: privileged:elevapp." >> "$errf"; return 1 ;;
     oidc-ok|oidc-bad|oidc-skip|plain) echo "{\"status\":\"completed\",\"deploymentId\":\"$app-id\"}"; return 0 ;;
   esac
 }
@@ -59,6 +67,7 @@ at_http_code() { echo 200; }
 
 # --- drive the same loop vm-catalog-test uses -------------------------------
 LOG=$(mktemp -d); trap 'rm -rf "$LOG" "$VM_TEST_CA_DIR"' EXIT
+CONSENT_CALLS="$LOG/consent-calls"
 declare -a OUTCOME=()
 for app in gitea uptime-kuma vaultwarden cfgapp badapp; do
   rc=0
@@ -77,6 +86,18 @@ ok=1
 for i in "${!expected[@]}"; do
   [[ "${OUTCOME[$i]:-}" == "${expected[$i]}" ]] || { echo "FAIL: app $i expected '${expected[$i]}' got '${OUTCOME[$i]:-<none>}'"; ok=0; }
 done
+
+# --- a consent refusal is not retried (hola#807) ------------------------------
+# The server decides it from the request alone, so a retry gets the same answer: fail fast
+# with the server's message instead of burning INSTALL_ATTEMPTS backoffs on it.
+for app in consentapp elevapp; do
+  : > "$CONSENT_CALLS"; rc=0; mkdir -p "$LOG/$app"
+  at_install "$app" "$LOG/$app" 2>"$LOG/$app.log" || rc=$?
+  [[ "$rc" == 1 ]] || { echo "FAIL: $app consent refusal should fail (rc 1), got $rc"; ok=0; }
+  [[ "$(wc -l < "$CONSENT_CALLS")" -eq 1 ]] || { echo "FAIL: $app consent refusal was retried ($(wc -l < "$CONSENT_CALLS") installs)"; ok=0; }
+  [[ "${AT_INSTALL_ERROR:-}" == *"requires consent for"* ]] || { echo "FAIL: $app AT_INSTALL_ERROR lacks the server's message: '${AT_INSTALL_ERROR:-}'"; ok=0; }
+done
+[[ "${AT_INSTALL_ERROR:-}" != *"error:"* ]] || { echo "FAIL: AT_INSTALL_ERROR keeps the CLI's 'error:' prefix"; ok=0; }
 
 # --- sso-trust stage (spec 009, FR-014/FR-015/SC-005) -------------------------
 # tt_oidc_probe is stubbed: ok / covered-but-failing / SKIP / not-run (rc 0/1/2/3).

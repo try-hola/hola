@@ -168,8 +168,36 @@ sec=$(cat "$T/sec.log")
 if grep -rq 'dry-run-password-not-real' "$T/out" "$T/cap" "$T/audit.log"; then bad "a secret leaked into output, files or audit"; else ok "no secret in stdout/stderr, output files or the audit log"; fi
 grep -qE $'^[0-9]+\t' "$T/cap/install.transcript.txt" && grep -q 'hola.example' "$T/cap/install.transcript.txt" \
   && ok "transcript is timed and uses documentation names" || bad "transcript: $(cat "$T/cap/install.transcript.txt")"
-grep -q 'hola install dozzle --grant container-logs@1' <<<"$OUT" && grep -q 'hola install backrest --grant backup@1' <<<"$OUT" \
+grep -q 'hola install dozzle --grant container-logs@1' <<<"$OUT" && grep -q 'hola install backrest --grant backup@1 --grant restore@1' <<<"$OUT" \
   && ok "Dozzle and Backrest are installed with their provider grants" || bad "grants: $OUT"
+
+# The real install path (vm-capture's own _at_install_exec), against a fake CLI that refuses,
+# like the server, an install missing consent to any contract the catalog app declares
+# (try-hola/apps: backrest 3.1.0 provides backup@1 and restore@1, dozzle container-logs@1).
+mkdir -p "$T/fakecli" "$T/inst"
+cat > "$T/fakecli/bun" <<'S'
+#!/usr/bin/env bash
+app=""; granted=" "; prev=""
+for a in "$@"; do
+  [[ "$prev" == install ]] && app=$a
+  [[ "$prev" == --grant ]] && granted+="${a//,/ } "
+  prev=$a
+done
+case "$app" in backrest) declares="backup@1 restore@1" ;; dozzle) declares="container-logs@1" ;; *) declares="" ;; esac
+missing=""
+for c in $declares; do [[ "$granted" == *" $c "* ]] || missing+="${missing:+, }$c"; done
+if [[ -n "$missing" ]]; then
+  echo "{\"error\":{\"code\":\"GRANT_CONSENT_REQUIRED\",\"message\":\"'$app' requires consent for privileged access it declares: $missing.\"}}"; exit 1
+fi
+echo "{\"status\":\"completed\",\"deploymentId\":\"$app-1\"}"
+S
+chmod +x "$T/fakecli/bun"
+INST=$(env -i PATH="$T/fakecli:$T/stubs:$T/sys" HOME="$T" TMPDIR="$T/tmp" STUB_LOG="$T/stub.log" SEC_PATH_LOG="$T/sec.log" \
+  MCP_ENV_FILE="$T/none.env" VM_AUDIT_LOG="$T/audit.log" VM_STATE_FILE="$T/state" VM_TEST_CA_DIR="$T/noca" \
+  bash -c 'source "$1"; for app in "${CAPTURE_APPS[@]}"; do if _at_install_exec "$app" "$2/$app.err" >/dev/null; then echo "installed $app"; else echo "refused $app"; fi; done' \
+  _ "$T/root/bin/vm-capture" "$T/inst" 2>&1 || true)
+[[ "$INST" == $'installed homepage\ninstalled dozzle\ninstalled backrest' ]] \
+  && ok "every capture app's install consents to all the contracts it declares (backrest: backup@1 and restore@1)" || bad "capture installs: $INST"
 
 run -- --release "$TAG" --dry-run --out "$T/cap"
 [[ "$RC" == 2 ]] && grep -q 'is not empty' <<<"$OUT" && ok "a non-empty output dir is refused: exit 2" || bad "non-empty out: rc=$RC $OUT"
