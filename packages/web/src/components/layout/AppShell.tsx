@@ -88,7 +88,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     setIsMobileNavOpen(false);
   }
 
-  // The drawer only exists below `md`; widening the window docks the sidebar.
+  // The drawer only exists below `md`; widening the window (or turning a phone
+  // to landscape) docks the sidebar and forgets the open drawer, so narrowing
+  // it again does not reopen the drawer, lock the page and steal focus.
+  if (isDesktop && isMobileNavOpen) setIsMobileNavOpen(false);
   const drawerOpen = isMobileNavOpen && !isDesktop;
   const closeMobileNav = useCallback(() => setIsMobileNavOpen(false), []);
   const openMobileNav = useCallback(() => setIsMobileNavOpen(true), []);
@@ -108,8 +111,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   return (
     // Below `md` the document itself scrolls, so iOS Safari can collapse its
     // toolbars and nothing sits hidden under them; from `md` up the shell is
-    // viewport-high and only <main> scrolls, exactly as before.
-    <div className="min-h-dvh w-full bg-surface-0 text-text-strong font-sans md:flex md:h-screen md:min-h-0 md:overflow-hidden">
+    // viewport-high and only <main> scrolls, exactly as before. With
+    // viewport-fit=cover a landscape phone is `md` wide, so the docked shell
+    // keeps clear of the notch and rounded corners itself.
+    <div className="min-h-dvh w-full bg-surface-0 text-text-strong font-sans md:flex md:h-screen md:min-h-0 md:overflow-hidden md:pl-[env(safe-area-inset-left)] md:pr-[env(safe-area-inset-right)]">
       <Sidebar
         ref={sidebarRef}
         isCollapsed={isDesktop && isSidebarCollapsed}
@@ -135,7 +140,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         />
         <UpdateAvailableBanner />
         <main className="flex-1 relative md:overflow-y-auto">
-          <div className="px-4 pt-5 pb-[calc(1.75rem+env(safe-area-inset-bottom))] sm:px-6 md:px-8 md:py-7 max-w-[1280px] mx-auto">
+          <div className="px-4 pt-5 pb-[calc(1.75rem+env(safe-area-inset-bottom))] sm:px-6 md:px-8 md:pt-7 max-w-[1280px] mx-auto">
             {children}
           </div>
         </main>

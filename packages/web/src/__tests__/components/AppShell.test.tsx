@@ -37,16 +37,20 @@ function CurrentPath() {
   return <div data-testid="current-path">{location.pathname}</div>;
 }
 
-function renderShell(path = '/apps') {
-  return render(
+function shell(path = '/apps') {
+  return (
     <MemoryRouter initialEntries={[path]}>
       <AppShell>
         <Routes>
           <Route path="*" element={<CurrentPath />} />
         </Routes>
       </AppShell>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+}
+
+function renderShell(path = '/apps') {
+  return render(shell(path));
 }
 
 const menuButton = () => screen.getByRole('button', { name: 'Open navigation' });
@@ -120,6 +124,22 @@ describe('AppShell navigation drawer (below md)', () => {
     openDrawer();
     fireEvent.click(within(sidebar()).getByRole('link', { name: /Deployments/ }));
     expect(screen.getByTestId('current-path')).toHaveTextContent('/deployments');
+    expectClosed();
+  });
+
+  it('forgets an open drawer once the sidebar docks, so narrowing again does not reopen it', () => {
+    const { rerender } = renderShell();
+    openDrawer();
+
+    // Widen past md (a phone turned to landscape): the sidebar docks.
+    setViewport(true);
+    rerender(shell());
+    expect(sidebar()).not.toHaveAttribute('inert');
+    expect(document.body.style.overflow).toBe('');
+
+    // Narrow again: the drawer stays closed until it is asked for.
+    setViewport(false);
+    rerender(shell());
     expectClosed();
   });
 

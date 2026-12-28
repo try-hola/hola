@@ -80,9 +80,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id={SIDEBAR_ID}
       aria-label="Main navigation"
       inert={hiddenDrawer}
+      // Tailwind v4's translate-x-* set the `translate` property, not `transform`.
+      // Visibility is transitioned only on the way out (it stays visible while the
+      // drawer slides away); on the way in it must flip at once, or the element is
+      // still `visibility: hidden` when the focus trap moves focus into it.
       className={`${isCollapsed ? 'md:w-[64px]' : 'md:w-[228px]'} ${
-        mobileOpen ? 'max-md:translate-x-0 max-md:shadow-dialog' : 'max-md:-translate-x-full max-md:invisible'
-      } fixed inset-y-0 left-0 z-40 w-[280px] max-w-[85vw] md:static md:z-auto md:max-w-none flex-none bg-surface-1 border-r border-border flex flex-col transition-[width,transform,visibility] duration-200 overflow-hidden`}
+        mobileOpen
+          ? 'max-md:translate-x-0 max-md:shadow-dialog transition-[width,translate]'
+          : 'max-md:-translate-x-full max-md:invisible transition-[width,translate,visibility]'
+      } fixed inset-y-0 left-0 z-40 w-[280px] max-w-[85vw] md:static md:z-auto md:max-w-none flex-none bg-surface-1 border-r border-border flex flex-col duration-200 overflow-hidden`}
     >
       {/* Brand */}
       <div className="h-[calc(60px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-[60px] md:pt-0 flex-none flex items-center gap-3 px-[18px] border-b border-border-soft">
@@ -134,7 +140,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* Version + collapse */}
-      <div className="flex-none p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-3 border-t border-border-soft flex flex-col gap-px">
+      <div className="flex-none p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t border-border-soft flex flex-col gap-px">
         <SidebarVersion isCollapsed={isCollapsed} />
         {/* Collapsing to an icon rail is a docked-sidebar affordance only. */}
         {isDesktop && (
