@@ -87,7 +87,7 @@ export const TokensPanel: React.FC<{
       ) : tokens.length === 0 ? (
         <p className="m-0 text-[13px] text-text-muted">No tokens yet.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full text-[13px]">
             <caption className="sr-only">MCP tokens</caption>
             <thead>

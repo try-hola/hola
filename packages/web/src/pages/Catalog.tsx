@@ -63,10 +63,14 @@ const InstallFromRefModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-surface-0 rounded-xl border border-border w-full max-w-lg overflow-hidden">
+      <div className="bg-surface-0 rounded-xl border border-border w-full max-w-lg max-h-full overflow-y-auto">
         <div className="flex items-center justify-between p-6 border-b border-border">
           <h2 className="text-lg font-semibold">Install from OCI reference</h2>
-          <button onClick={onClose} className="text-text-muted hover:text-text-strong transition-colors">
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            className="p-2 -m-2 text-text-muted hover:text-text-strong transition-colors"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -254,38 +258,38 @@ export const Catalog: React.FC = () => {
   return (
     <div className="animate-fadein">
       {/* Header */}
-      <div className="flex items-end gap-3.5 mb-[18px] flex-wrap">
-        <div>
+      <div className="flex items-end gap-2.5 sm:gap-3.5 mb-[18px] flex-wrap">
+        <div className="max-sm:w-full">
           <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Catalog</h1>
           <p className="mt-1.5 text-text-muted text-sm">
             {appsData?.total || 0} apps available — install with one click.
           </p>
         </div>
-        <div className="flex-1" />
+        <div className="flex-1 max-sm:hidden" />
         <button
           onClick={handleRefresh}
           disabled={refreshing}
           title="Re-pull every configured catalog source"
-          className="h-[38px] px-3.5 flex items-center gap-2 bg-surface-1 border border-border rounded-[9px] text-[13px] font-medium text-text-muted hover:text-text-strong transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          className="h-11 sm:h-[38px] px-3.5 flex items-center gap-2 whitespace-nowrap bg-surface-1 border border-border rounded-[9px] text-[13px] font-medium text-text-muted hover:text-text-strong transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
         >
           <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
           Refresh
         </button>
         <button
           onClick={() => setShowRefModal(true)}
-          className="h-[38px] px-3.5 flex items-center gap-2 bg-surface-1 border border-border rounded-[9px] text-[13px] font-medium text-text-muted hover:text-text-strong transition-colors"
+          className="h-11 sm:h-[38px] px-3.5 flex items-center gap-2 whitespace-nowrap bg-surface-1 border border-border rounded-[9px] text-[13px] font-medium text-text-muted hover:text-text-strong transition-colors"
         >
           <Terminal className="w-4 h-4" />
           Install from reference
         </button>
-        <div className="relative flex items-center">
+        <div className="relative flex items-center max-sm:w-full">
           <Search className="absolute left-[11px] w-4 h-4 text-text-faint pointer-events-none" />
           <input
             type="text"
             placeholder="Search apps…"
             value={searchTerm}
             onChange={(e) => handleSearch(e.target.value)}
-            className="h-[38px] w-60 bg-surface-1 border border-border rounded-[9px] text-text-strong pl-[34px] pr-3 text-[13.5px] outline-none focus:border-primary"
+            className="h-11 sm:h-[38px] w-full sm:w-60 bg-surface-1 border border-border rounded-[9px] text-text-strong pl-[34px] pr-3 text-[13.5px] outline-none focus:border-primary"
           />
         </div>
       </div>
@@ -314,7 +318,7 @@ export const Catalog: React.FC = () => {
             <button
               key={category}
               onClick={() => handleCategoryChange(category)}
-              className={`h-8 px-[13px] flex items-center rounded-lg text-[13px] font-medium cursor-pointer border transition ${
+              className={`h-10 sm:h-8 px-[13px] flex items-center rounded-lg text-[13px] font-medium cursor-pointer border transition ${
                 active
                   ? 'bg-primary-weak text-primary border-primary'
                   : 'bg-surface-1 text-text-muted border-border hover:text-text-strong'
@@ -387,7 +391,7 @@ export const Catalog: React.FC = () => {
                 <div
                   key={`${app.source}/${app.id}`}
                   onClick={() => navigate(primaryGoTo)}
-                  className="bg-surface-1 border border-border rounded-card p-[18px] flex flex-col cursor-pointer transition hover:border-primary hover:-translate-y-[2px]"
+                  className="relative bg-surface-1 border border-border rounded-card p-[18px] flex flex-col cursor-pointer transition hover:border-primary hover:-translate-y-[2px]"
                 >
                   <div className="flex items-start gap-[13px] mb-[13px]">
                     <AppIcon name={app.name} emoji={app.icon} size={44} />
@@ -474,7 +478,7 @@ export const Catalog: React.FC = () => {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between mt-6 pt-4 border-t border-border">
+            <div className="flex flex-wrap items-center justify-between gap-3 mt-6 pt-4 border-t border-border">
               <div className="text-sm text-text-muted">
                 Showing {(currentPage - 1) * appsPerPage + 1}-
                 {Math.min(currentPage * appsPerPage, appsData?.total || 0)} of {appsData?.total || 0} applications
@@ -484,7 +488,7 @@ export const Catalog: React.FC = () => {
                 <button
                   onClick={() => handlePageChange(currentPage - 1)}
                   disabled={currentPage === 1}
-                  className="h-8 px-3 flex items-center rounded-lg border border-border text-[13px] text-text-muted hover:text-text-strong hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed transition"
+                  className="h-10 sm:h-8 px-3 flex items-center rounded-lg border border-border text-[13px] text-text-muted hover:text-text-strong hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed transition"
                 >
                   Prev
                 </button>
@@ -505,7 +509,7 @@ export const Catalog: React.FC = () => {
                     <button
                       key={pageNum}
                       onClick={() => handlePageChange(pageNum)}
-                      className={`h-8 px-[11px] flex items-center text-[13px] rounded-lg border transition ${
+                      className={`h-10 sm:h-8 min-w-10 sm:min-w-0 justify-center px-[11px] flex items-center text-[13px] rounded-lg border transition ${
                         currentPage === pageNum
                           ? 'bg-primary-weak text-primary border-primary'
                           : 'bg-surface-1 text-text-muted border-border hover:text-text-strong'
@@ -519,7 +523,7 @@ export const Catalog: React.FC = () => {
                 <button
                   onClick={() => handlePageChange(currentPage + 1)}
                   disabled={currentPage === totalPages}
-                  className="h-8 px-3 flex items-center rounded-lg border border-border text-[13px] text-text-muted hover:text-text-strong hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed transition"
+                  className="h-10 sm:h-8 px-3 flex items-center rounded-lg border border-border text-[13px] text-text-muted hover:text-text-strong hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed transition"
                 >
                   Next
                 </button>

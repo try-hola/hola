@@ -72,12 +72,12 @@ export const Sessions: React.FC = () => {
     <div className="animate-fadein max-w-[860px]">
       <Link
         to="/settings"
-        className="inline-flex items-center gap-1 text-[13px] text-text-muted hover:text-text-strong mb-3"
+        className="inline-flex items-center gap-1 max-sm:min-h-11 text-[13px] text-text-muted hover:text-text-strong mb-3 max-sm:mb-1"
       >
         <ChevronLeft className="w-4 h-4" />
         Settings
       </Link>
-      <div className="mb-[22px] flex items-end justify-between gap-4">
+      <div className="mb-[22px] flex max-sm:flex-col sm:items-end justify-between gap-4">
         <div>
           <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Browser sessions</h1>
           <p className="mt-1.5 text-text-muted text-sm">
@@ -88,7 +88,7 @@ export const Sessions: React.FC = () => {
           type="button"
           disabled={loading || !!error || others.length === 0}
           onClick={() => open({ kind: 'others', count: others.length })}
-          className="flex-none h-[36px] px-[13px] inline-flex items-center gap-[7px] bg-surface-2 text-danger border border-border rounded-lg text-[13px] font-semibold hover:border-danger transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="flex-none h-11 sm:h-[36px] px-[13px] inline-flex items-center self-start sm:self-auto gap-[7px] whitespace-nowrap bg-surface-2 text-danger border border-border rounded-lg text-[13px] font-semibold hover:border-danger transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <LogOut className="w-4 h-4" />
           Revoke all other sessions
@@ -117,8 +117,10 @@ export const Sessions: React.FC = () => {
       ) : sessions.length === 0 ? (
         <p className="text-sm text-text-muted">No browser sessions are signed in.</p>
       ) : (
-        <div className="bg-surface-1 border border-border rounded-card overflow-hidden">
-          <table className="w-full text-[13px]">
+        // A six-column table does not fit a phone: it scrolls sideways inside its
+        // card there, which keeps the real table semantics screen readers use.
+        <div className="bg-surface-1 border border-border rounded-card relative overflow-x-auto">
+          <table className="w-full min-w-[720px] md:min-w-0 text-[13px]">
             <caption className="sr-only">Signed-in browser sessions</caption>
             <thead>
               <tr className="text-left text-xs text-text-faint border-b border-border-soft">
@@ -174,7 +176,7 @@ export const Sessions: React.FC = () => {
                           type="button"
                           onClick={() => open({ kind: 'one', session: s })}
                           aria-label={`Revoke session of ${who}${s.userAgent ? ` on ${s.userAgent}` : ''}`}
-                          className="h-[30px] px-[11px] inline-flex items-center bg-surface-2 text-danger border border-border rounded-lg text-[12.5px] font-semibold hover:border-danger transition-colors"
+                          className="h-11 md:h-[30px] px-[11px] inline-flex items-center whitespace-nowrap bg-surface-2 text-danger border border-border rounded-lg text-[12.5px] font-semibold hover:border-danger transition-colors"
                         >
                           Revoke
                         </button>

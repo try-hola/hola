@@ -70,7 +70,7 @@ export const AuthCallback: React.FC = () => {
   const stuck = mode !== null && mode !== 'oidc' && hasOidcCode;
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-surface-0 text-text-strong px-4">
+    <div className="min-h-dvh flex items-center justify-center bg-surface-0 text-text-strong px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <div className="flex flex-col items-center gap-3 animate-fadein">
         {error || stuck ? (
           <>

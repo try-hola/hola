@@ -913,7 +913,7 @@ export const DeploymentDetail: React.FC = () => {
             {/* Private Tailscale ingress (spec 010). */}
             <TailscaleIngressCard deploymentId={deployment.id} appName={deployment.app} />
 
-            <div className="grid grid-cols-[1.5fr_1fr] gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-[1.5fr_1fr] gap-4">
               {/* Details */}
               <div className="bg-surface-1 border border-border rounded-card p-5">
                 <div className="font-semibold text-[15px] mb-4">Details</div>
@@ -987,7 +987,7 @@ export const DeploymentDetail: React.FC = () => {
 
       case 'metrics':
         return (
-          <div className="animate-fadein grid grid-cols-2 gap-4">
+          <div className="animate-fadein grid grid-cols-1 sm:grid-cols-2 gap-4">
             {resourceBars.map((m) => (
               <div key={m.label} className="bg-surface-1 border border-border rounded-card p-[18px]">
                 <div className="flex justify-between items-baseline mb-[14px]">
@@ -1089,9 +1089,9 @@ export const DeploymentDetail: React.FC = () => {
           return (
             <div
               key={envVar.key}
-              className="flex items-center gap-[14px] px-[18px] py-[11px] border-b border-border-soft last:border-b-0"
+              className="flex flex-wrap sm:flex-nowrap items-center gap-x-[14px] gap-y-1.5 px-4 sm:px-[18px] py-[11px] border-b border-border-soft last:border-b-0"
             >
-              <span className="font-mono text-[12.5px] text-text-muted w-[200px] flex-none break-all">
+              <span className="font-mono text-[12.5px] text-text-muted w-full sm:w-[200px] flex-none break-all">
                 {envVar.label ?? envVar.key}
                 {envVar.composeLiteral && (
                   <span
@@ -1273,7 +1273,7 @@ export const DeploymentDetail: React.FC = () => {
                 {Object.entries(systemOverrides).map(([key, value]) => (
                   <div
                     key={key}
-                    className="flex items-center gap-[14px] px-[18px] py-[11px] border-b border-border-soft last:border-b-0"
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-x-[14px] gap-y-1.5 px-4 sm:px-[18px] py-[11px] border-b border-border-soft last:border-b-0"
                   >
                     {isEditing ? (
                       <>
@@ -1281,13 +1281,13 @@ export const DeploymentDetail: React.FC = () => {
                           type="text"
                           defaultValue={key}
                           onBlur={(e) => renameSystemOverride(key, e.target.value.trim())}
-                          className="w-[200px] flex-none px-3 py-1 bg-surface-0 border border-border rounded text-[12.5px] font-mono"
+                          className="w-full sm:w-[200px] flex-none px-3 py-1 bg-surface-0 border border-border rounded text-[12.5px] font-mono"
                         />
                         <input
                           type="text"
                           value={value}
                           onChange={(e) => updateSystemOverride(key, e.target.value)}
-                          className="flex-1 px-3 py-1 bg-surface-0 border border-border rounded text-[12.5px] font-mono"
+                          className="flex-1 min-w-0 px-3 py-1 bg-surface-0 border border-border rounded text-[12.5px] font-mono"
                         />
                         <button
                           onClick={() => removeSystemOverride(key)}
@@ -1298,7 +1298,7 @@ export const DeploymentDetail: React.FC = () => {
                       </>
                     ) : (
                       <>
-                        <span className="font-mono text-[12.5px] text-text-muted w-[200px] flex-none break-all">
+                        <span className="font-mono text-[12.5px] text-text-muted w-full sm:w-[200px] flex-none break-all">
                           {key}
                         </span>
                         <span className="flex-1 font-mono text-[12.5px] break-all">{value || '(empty)'}</span>
@@ -1739,19 +1739,21 @@ export const DeploymentDetail: React.FC = () => {
       />
 
       {/* Header card */}
-      <div className="bg-surface-1 border border-border rounded-[14px] p-[20px_22px] mb-4">
+      <div className="bg-surface-1 border border-border rounded-[14px] p-4 sm:p-[20px_22px] mb-4">
         <div className="flex items-center gap-[15px] flex-wrap">
           <AppIcon name={deployment.name} emoji={deployment.icon} size={52} />
           <div className="min-w-0">
-            <div className="flex items-center gap-[10px]">
-              <span className="text-[21px] font-semibold tracking-[-0.02em]">{deployment.name}</span>
+            <div className="flex flex-wrap items-center gap-[10px]">
+              <span className="text-[21px] font-semibold tracking-[-0.02em] break-words min-w-0">
+                {deployment.name}
+              </span>
               <StatusDot status={deployment.status} />
               <StatusBadge status={deployment.status} dot={false} />
             </div>
             {openUrl && (
               <div
                 onClick={openApp}
-                className="inline-flex items-center gap-1.5 mt-[5px] font-mono text-[12.5px] text-primary cursor-pointer"
+                className="inline-flex items-center gap-1.5 mt-[5px] font-mono text-[12.5px] text-primary cursor-pointer break-all"
               >
                 <Globe className="w-3.5 h-3.5" />
                 {openUrl}
@@ -1772,7 +1774,7 @@ export const DeploymentDetail: React.FC = () => {
                 }}
                 disabled={operationLoading.upgrade}
                 title={`Upgrade to ${deployment.latestVersion}${upgradeChannelSuffix}`}
-                className="h-[38px] px-[14px] flex items-center gap-[7px] bg-primary text-white border border-primary rounded-[9px] text-[13.5px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-60"
+                className="h-11 sm:h-[38px] px-[14px] flex items-center gap-[7px] whitespace-nowrap bg-primary text-white border border-primary rounded-[9px] text-[13.5px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-60"
               >
                 <ArrowUpCircle className="w-4 h-4" />
                 {operationLoading.upgrade
@@ -1782,14 +1784,14 @@ export const DeploymentDetail: React.FC = () => {
             )}
             <button
               onClick={() => handleAction('restart')}
-              className="h-[38px] px-[14px] flex items-center gap-[7px] bg-surface-2 text-text-strong border border-border rounded-[9px] text-[13.5px] font-semibold hover:border-primary transition-colors"
+              className="h-11 sm:h-[38px] px-[14px] flex items-center gap-[7px] whitespace-nowrap bg-surface-2 text-text-strong border border-border rounded-[9px] text-[13.5px] font-semibold hover:border-primary transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
               Restart
             </button>
             <button
               onClick={() => handleAction(isRunning ? 'stop' : 'start')}
-              className="h-[38px] px-[14px] flex items-center gap-[7px] bg-surface-2 text-text-strong border border-border rounded-[9px] text-[13.5px] font-semibold hover:border-primary transition-colors"
+              className="h-11 sm:h-[38px] px-[14px] flex items-center gap-[7px] whitespace-nowrap bg-surface-2 text-text-strong border border-border rounded-[9px] text-[13.5px] font-semibold hover:border-primary transition-colors"
             >
               {isRunning ? <Square className="w-4 h-4" /> : <Play className="w-4 h-4" />}
               {isRunning ? 'Stop' : 'Start'}
@@ -1800,7 +1802,7 @@ export const DeploymentDetail: React.FC = () => {
               title={
                 deployment.rollbackTarget?.version ? `Roll back to ${deployment.rollbackTarget.version}` : undefined
               }
-              className="h-[38px] px-[14px] flex items-center gap-[7px] bg-surface-2 text-text-strong border border-border rounded-[9px] text-[13.5px] font-semibold hover:border-primary transition-colors disabled:opacity-60"
+              className="h-11 sm:h-[38px] px-[14px] flex items-center gap-[7px] whitespace-nowrap bg-surface-2 text-text-strong border border-border rounded-[9px] text-[13.5px] font-semibold hover:border-primary transition-colors disabled:opacity-60"
             >
               <RotateCw className="w-4 h-4" />
               Rollback
@@ -1810,7 +1812,7 @@ export const DeploymentDetail: React.FC = () => {
                 setRemoveError(null);
                 setShowRemoveConfirm(true);
               }}
-              className="h-[38px] px-[14px] flex items-center gap-[7px] bg-danger-weak text-danger border border-transparent rounded-[9px] text-[13.5px] font-semibold hover:bg-danger hover:text-white transition-colors"
+              className="h-11 sm:h-[38px] px-[14px] flex items-center gap-[7px] whitespace-nowrap bg-danger-weak text-danger border border-transparent rounded-[9px] text-[13.5px] font-semibold hover:bg-danger hover:text-white transition-colors"
             >
               <Trash2 className="w-4 h-4" />
               Remove
@@ -1819,14 +1821,14 @@ export const DeploymentDetail: React.FC = () => {
         </div>
 
         {/* Tab bar seated on the card's bottom border */}
-        <div className="flex gap-1 border-b border-border-soft -mb-5 -mx-[22px] px-[22px] mt-[18px]">
+        <div className="flex gap-1 border-b border-border-soft -mb-4 -mx-4 px-4 sm:-mb-5 sm:-mx-[22px] sm:px-[22px] mt-[18px] max-sm:overflow-x-auto max-sm:overflow-y-hidden [scrollbar-width:none]">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <div
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-[14px] py-[11px] text-[13.5px] font-semibold cursor-pointer border-b-2 -mb-px ${
+                className={`flex-none whitespace-nowrap px-[14px] py-[11px] text-[13.5px] font-semibold cursor-pointer border-b-2 -mb-px ${
                   isActive
                     ? 'text-text-strong border-primary'
                     : 'text-text-muted border-transparent hover:text-text-strong'

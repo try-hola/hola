@@ -69,44 +69,46 @@ export const BindingsPanel: React.FC<{
       ) : bindings.length === 0 ? (
         <p className="m-0 text-[13px] text-text-muted">No users are bound.</p>
       ) : (
-        <table className="w-full text-[13px]">
-          <caption className="sr-only">OAuth bindings</caption>
-          <thead>
-            <tr className="border-b border-border-soft">
-              <Th>User</Th>
-              <Th>Profile</Th>
-              <Th>Bound</Th>
-              <Th>
-                <span className="sr-only">Actions</span>
-              </Th>
-            </tr>
-          </thead>
-          <tbody>
-            {bindings.map((b) => (
-              <tr key={b.userUuid} className="border-b border-border-soft last:border-b-0">
-                <td className="px-3 py-2.5">
-                  <div className="font-medium">{b.username ?? b.userUuid}</div>
-                  {b.username && <div className="font-mono text-[12px] text-text-faint">{b.userUuid}</div>}
-                </td>
-                <td className="px-3 py-2.5 font-mono">{b.profile}</td>
-                <td className="px-3 py-2.5">{formatAt(b.boundAt)}</td>
-                <td className="px-3 py-2.5 text-right">
-                  <button
-                    type="button"
-                    className={buttonClass('danger')}
-                    aria-label={`Remove binding of ${b.username ?? b.userUuid}`}
-                    onClick={() => {
-                      setDialogError(null);
-                      setRemoving(b);
-                    }}
-                  >
-                    Remove
-                  </button>
-                </td>
+        <div className="relative overflow-x-auto">
+          <table className="w-full text-[13px]">
+            <caption className="sr-only">OAuth bindings</caption>
+            <thead>
+              <tr className="border-b border-border-soft">
+                <Th>User</Th>
+                <Th>Profile</Th>
+                <Th>Bound</Th>
+                <Th>
+                  <span className="sr-only">Actions</span>
+                </Th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {bindings.map((b) => (
+                <tr key={b.userUuid} className="border-b border-border-soft last:border-b-0">
+                  <td className="px-3 py-2.5">
+                    <div className="font-medium">{b.username ?? b.userUuid}</div>
+                    {b.username && <div className="font-mono text-[12px] text-text-faint">{b.userUuid}</div>}
+                  </td>
+                  <td className="px-3 py-2.5 font-mono">{b.profile}</td>
+                  <td className="px-3 py-2.5">{formatAt(b.boundAt)}</td>
+                  <td className="px-3 py-2.5 text-right">
+                    <button
+                      type="button"
+                      className={buttonClass('danger')}
+                      aria-label={`Remove binding of ${b.username ?? b.userUuid}`}
+                      onClick={() => {
+                        setDialogError(null);
+                        setRemoving(b);
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <div className="mt-4 pt-4 border-t border-border-soft">

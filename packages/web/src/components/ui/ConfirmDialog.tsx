@@ -71,7 +71,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       }}
     >
       <div
-        className="bg-surface-0 rounded-xl border border-border w-full max-w-md overflow-hidden"
+        className="bg-surface-0 rounded-xl border border-border w-full max-w-md max-h-full overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"

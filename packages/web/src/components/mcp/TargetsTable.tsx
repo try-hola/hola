@@ -30,7 +30,7 @@ export const TargetsTable: React.FC<{ rows: McpTargetRow[] | null; loading: bool
     ) : rows.length === 0 ? (
       <p className="m-0 text-[13px] text-text-muted">No installed app declares an MCP endpoint.</p>
     ) : (
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full text-[13px]">
           <caption className="sr-only">MCP targets</caption>
           <thead>

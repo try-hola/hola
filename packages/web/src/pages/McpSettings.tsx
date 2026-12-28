@@ -46,7 +46,7 @@ export const McpSettings: React.FC = () => {
     <div className="animate-fadein max-w-[980px]">
       <Link
         to="/settings"
-        className="inline-flex items-center gap-1 text-[13px] text-text-muted hover:text-text-strong mb-3"
+        className="inline-flex items-center gap-1 max-sm:min-h-11 text-[13px] text-text-muted hover:text-text-strong mb-3 max-sm:mb-1"
       >
         <ChevronLeft className="w-4 h-4" />
         Settings

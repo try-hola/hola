@@ -2678,8 +2678,8 @@ services:
       {/* Header */}
       <div className="flex items-center gap-[14px] mb-6">
         <AppIcon name={app.name} emoji={app.icon} size={48} />
-        <div>
-          <div className="text-[21px] font-semibold tracking-[-0.02em]">Install {app.name}</div>
+        <div className="min-w-0">
+          <div className="text-[21px] font-semibold tracking-[-0.02em] break-words">Install {app.name}</div>
           {mcpEndpoints.length > 0 && (
             <div data-testid="mcp-support-line" className="text-[12.5px] text-text-muted mt-0.5">
               MCP: {mcpEndpoints.length} {mcpEndpoints.length === 1 ? 'endpoint' : 'endpoints'} (off until enabled)
@@ -2746,7 +2746,7 @@ services:
                   </div>
                   {index < steps.length - 1 && (
                     <div
-                      className={`flex-1 h-[2px] mx-[10px] rounded min-w-[14px] ${index < currentStep ? 'bg-success' : 'bg-border'}`}
+                      className={`flex-1 h-[2px] mx-[6px] sm:mx-[10px] rounded min-w-[8px] sm:min-w-[14px] ${index < currentStep ? 'bg-success' : 'bg-border'}`}
                     />
                   )}
                 </React.Fragment>
@@ -2755,7 +2755,7 @@ services:
           </div>
 
           {/* Step Content */}
-          <div className="bg-surface-1 border border-border rounded-[14px] p-6">
+          <div className="bg-surface-1 border border-border rounded-[14px] p-4 sm:p-6">
             {renderStepContent()}
 
             {/* Navigation */}
@@ -2763,7 +2763,7 @@ services:
               <button
                 onClick={handleBack}
                 disabled={currentStep === 0}
-                className="h-[42px] px-[18px] bg-transparent text-text-muted border border-border rounded-[10px] text-sm font-semibold hover:text-text-strong hover:border-text-faint disabled:opacity-50 transition-colors"
+                className="h-11 sm:h-[42px] px-[18px] bg-transparent text-text-muted border border-border rounded-[10px] text-sm font-semibold hover:text-text-strong hover:border-text-faint disabled:opacity-50 transition-colors"
               >
                 Back
               </button>
@@ -2777,7 +2777,7 @@ services:
                     Boolean(platformRefusal) ||
                     (Boolean(supersession) && !supersessionAcked)
                   }
-                  className="h-[42px] px-[22px] flex items-center gap-2 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
+                  className="h-11 sm:h-[42px] px-[22px] flex items-center gap-2 whitespace-nowrap bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
                 >
                   {isLoading ? (
                     <>
@@ -2792,7 +2792,7 @@ services:
                 <button
                   onClick={handleNext}
                   disabled={!canProceed()}
-                  className="h-[42px] px-[22px] flex items-center gap-2 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
+                  className="h-11 sm:h-[42px] px-[22px] flex items-center gap-2 whitespace-nowrap bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
                 >
                   Next
                   <ChevronRight className="w-4 h-4" />

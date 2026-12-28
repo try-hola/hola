@@ -29,7 +29,12 @@ export const QualificationBadge: React.FC<{ qualification?: CatalogQualification
   const method = qualificationMethod(qualification?.assessedBy);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
-    <details className="relative inline-block" data-testid="qualification-badge" onClick={stop} onKeyDown={stop}>
+    <details
+      className="relative max-sm:static inline-block"
+      data-testid="qualification-badge"
+      onClick={stop}
+      onKeyDown={stop}
+    >
       <summary
         data-level={key}
         title={QUALIFICATION_MEANING[key]}
@@ -39,7 +44,7 @@ export const QualificationBadge: React.FC<{ qualification?: CatalogQualification
         {was && !compact && <span className="ml-1 font-normal">({was})</span>}
       </summary>
       <div
-        className="absolute z-20 left-0 mt-1 w-72 max-w-[80vw] rounded-[9px] border border-border bg-surface-1 p-3 text-[12px] text-text-muted shadow-lg cursor-default"
+        className="absolute z-20 left-0 max-sm:right-0 mt-1 w-72 max-w-[80vw] max-sm:w-auto max-sm:max-w-none rounded-[9px] border border-border bg-surface-1 p-3 text-[12px] text-text-muted shadow-lg cursor-default"
         data-testid="qualification-panel"
       >
         <p className="m-0 text-text">{QUALIFICATION_MEANING[key]}</p>

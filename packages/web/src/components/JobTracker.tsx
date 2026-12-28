@@ -85,24 +85,24 @@ export const JobTracker: React.FC<JobTrackerProps> = ({
     <div className={`bg-surface-1 rounded-lg border border-border ${className}`}>
       {/* Header */}
       <div className="p-4 border-b border-border">
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <h3 className="font-medium">{deploymentId ? 'Deployment Jobs' : 'Recent Jobs'}</h3>
-            <div className="flex items-center space-x-4 text-sm text-text-muted mt-1">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-text-muted mt-1">
               {summary.running > 0 && (
-                <span className="flex items-center space-x-1">
+                <span className="flex items-center space-x-1 whitespace-nowrap">
                   <Activity className="w-3 h-3 text-info" />
                   <span>{summary.running} running</span>
                 </span>
               )}
               {summary.failed > 0 && (
-                <span className="flex items-center space-x-1">
+                <span className="flex items-center space-x-1 whitespace-nowrap">
                   <XCircle className="w-3 h-3 text-danger" />
                   <span>{summary.failed} failed</span>
                 </span>
               )}
               {summary.completed > 0 && (
-                <span className="flex items-center space-x-1">
+                <span className="flex items-center space-x-1 whitespace-nowrap">
                   <CheckCircle className="w-3 h-3 text-success" />
                   <span>{summary.completed} completed</span>
                 </span>
@@ -111,22 +111,22 @@ export const JobTracker: React.FC<JobTrackerProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-none items-center space-x-2">
             {finishedCount > 0 && (
               <button
                 onClick={handleClearFinished}
                 disabled={clearing}
-                className="flex items-center gap-1.5 px-2.5 h-9 bg-surface-2 hover:bg-surface-0 rounded text-sm text-text-muted hover:text-text-strong transition-colors disabled:opacity-50"
+                className="flex items-center gap-1.5 px-2.5 h-11 sm:h-9 whitespace-nowrap bg-surface-2 hover:bg-surface-0 rounded text-sm text-text-muted hover:text-text-strong transition-colors disabled:opacity-50"
                 title={`Clear ${finishedCount} finished ${finishedCount === 1 ? 'job' : 'jobs'}`}
               >
                 {clearing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                <span>Clear finished</span>
+                <span className="max-sm:sr-only">Clear finished</span>
               </button>
             )}
             <button
               onClick={refetch}
               disabled={loading}
-              className="p-2 bg-surface-2 hover:bg-surface-0 rounded transition-colors disabled:opacity-50"
+              className="p-2 max-sm:w-11 max-sm:h-11 max-sm:flex max-sm:items-center max-sm:justify-center bg-surface-2 hover:bg-surface-0 rounded transition-colors disabled:opacity-50"
               title="Refresh jobs"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />

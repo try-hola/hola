@@ -66,7 +66,7 @@ export const Login: React.FC = () => {
   // hasn't yet decided whether to redirect or fall back to the manual button.
   if (status === 'loading' || autoRedirecting || (mode === 'oidc' && !decided.current)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-surface-0 text-text-strong px-4">
+      <div className="min-h-dvh flex items-center justify-center bg-surface-0 text-text-strong px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <div className="flex flex-col items-center gap-3 animate-fadein">
           <Loader2 className="w-6 h-6 text-primary animate-spin" />
           <p className="text-text-muted text-sm">Signing you in…</p>
@@ -97,7 +97,7 @@ export const Login: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-surface-0 text-text-strong px-4">
+    <div className="min-h-dvh flex items-center justify-center bg-surface-0 text-text-strong px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <div className="w-full max-w-[380px] animate-fadein">
         <div className="flex items-center gap-3 mb-7 justify-center">
           <div className="w-10 h-10 rounded-[11px] bg-primary/15 border border-primary/30 flex items-center justify-center">
