@@ -20,12 +20,16 @@
 //                   dashboard sends the browser to Authentik; never printed)
 //   WEB_CHECK_SSO_USER      default akadmin
 //   WEB_CHECK_OUT   screenshot output dir (default ./logs/web-check)
+//
+// After the desktop (1280x800) assertions it reopens the same signed-in session at
+// iPhone 14 size and fails if any routed page scrolls sideways
+// (document.documentElement.scrollWidth wider than the phone's 390 px viewport).
 //   WEB_CHECK_SPKI  base64 SHA-256 SPKI of the test CA's leaf (bin/vm-test-ca spki). When
 //                   set (trusted-TLS mode, spec 009) Chromium accepts that key via
 //                   --ignore-certificate-errors-spki-list and certificate errors are NOT
 //                   ignored, so the check really verifies TLS (and the page is a secure
 //                   context, so service workers register). Unset: unchanged behaviour.
-import { chromium } from 'playwright';
+import { chromium, devices } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { authentikFlow } from './authentik-login.mjs';
@@ -126,6 +130,58 @@ async function signInWithSso() {
   await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => {});
 }
 
+// Phone layout: below the `md` breakpoint the sidebar is an off-canvas drawer and every
+// page must fit the viewport. Reuses the signed-in session (cookies + the OIDC user in
+// localStorage) in an iPhone 14 context and checks each top-level route for sideways
+// page scroll. A wider page also makes mobile Chromium widen its layout viewport, so the
+// check compares against the device width, not only against innerWidth. It also checks
+// that <main> spans the viewport: a sidebar left docked beside it squeezes the content
+// without making the page itself any wider.
+const PHONE = devices['iPhone 14'];
+const PHONE_PATHS = [
+  '/apps',
+  '/dashboard',
+  '/catalog',
+  '/deployments',
+  '/backups',
+  '/notifications',
+  '/settings',
+  '/settings/sessions',
+  '/settings/mcp',
+];
+async function phoneLayoutCheck() {
+  const phone = await browser.newContext({
+    ...PHONE,
+    ignoreHTTPSErrors: !SPKI,
+    storageState: await ctx.storageState(),
+  });
+  const p = await phone.newPage();
+  let pass = true;
+  try {
+    for (const path of PHONE_PATHS) {
+      await p.goto(new URL(path, BASE).href, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await p.locator('main').first().waitFor({ state: 'visible', timeout: 20000 });
+      await p.waitForTimeout(1500);
+      const m = await p.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        mainWidth: Math.round(document.querySelector('main')?.getBoundingClientRect().width ?? 0),
+      }));
+      const fits =
+        m.scrollWidth <= m.innerWidth && m.innerWidth <= PHONE.viewport.width && m.mainWidth >= m.innerWidth - 1;
+      await shot(p, `3-phone${path.replaceAll('/', '-')}`);
+      log(
+        `phone ${path}: scrollWidth ${m.scrollWidth}, main ${m.mainWidth} / viewport ${PHONE.viewport.width} — ${fits ? 'fits' : 'DOES NOT FIT'}`,
+      );
+      if (!fits) pass = false;
+    }
+  } finally {
+    await phone.close();
+  }
+  if (!pass) log('FAIL: a dashboard page does not fit the phone viewport (sideways scroll or squeezed content)');
+  return pass;
+}
+
 // Which principal the dashboard's OIDC session maps to (useAuth keeps the token in
 // oidc-client-ts's localStorage user store and sends it as a Bearer header).
 async function oidcPrincipal() {
@@ -207,6 +263,8 @@ try {
     }
   }
   log(`final URL: ${page.url()}`);
+
+  if (ok && !(await phoneLayoutCheck())) ok = false;
 } catch (err) {
   ok = false;
   log(`FAIL: ${err.message}`);
