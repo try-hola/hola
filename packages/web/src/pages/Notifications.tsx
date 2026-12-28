@@ -11,10 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import type {
-  NotificationItem,
-  NotificationType
-} from '@hola/shared';
+import type { NotificationItem, NotificationType } from '@hola/shared';
 import { useNotificationsApi } from '../hooks/useNotificationsApi';
 
 // Helper functions
@@ -74,70 +71,76 @@ export const Notifications: React.FC = () => {
   // State management
   const [filter, setFilter] = useState<'all' | 'unread' | `type:${NotificationType}`>('all');
   const [currentPage, setCurrentPage] = useState(1);
-  
+
   // Use API hook for data fetching
-  const { 
-    data: notificationsData, 
-    loading, 
-    error, 
+  const {
+    data: notificationsData,
+    loading,
+    error,
     refetch,
     markAsRead,
     dismissNotification,
     markAllAsRead,
-    dismissAll
+    dismissAll,
   } = useNotificationsApi(filter, currentPage);
-  
+
   // Operations state
   const [operationLoading, setOperationLoading] = useState<{ [key: string]: boolean }>({});
 
   // Handle individual operations
-  const handleMarkAsRead = useCallback(async (id: string) => {
-    const operationKey = `mark-read-${id}`;
-    setOperationLoading(prev => ({ ...prev, [operationKey]: true }));
-    
-    try {
-      await markAsRead(id);
-    } catch (err) {
-      console.error('Failed to mark notification as read:', err);
-    } finally {
-      setOperationLoading(prev => ({ ...prev, [operationKey]: false }));
-    }
-  }, [markAsRead]);
+  const handleMarkAsRead = useCallback(
+    async (id: string) => {
+      const operationKey = `mark-read-${id}`;
+      setOperationLoading((prev) => ({ ...prev, [operationKey]: true }));
 
-  const handleDismissNotification = useCallback(async (id: string) => {
-    const operationKey = `dismiss-${id}`;
-    setOperationLoading(prev => ({ ...prev, [operationKey]: true }));
-    
-    try {
-      await dismissNotification(id);
-    } catch (err) {
-      console.error('Failed to dismiss notification:', err);
-    } finally {
-      setOperationLoading(prev => ({ ...prev, [operationKey]: false }));
-    }
-  }, [dismissNotification]);
+      try {
+        await markAsRead(id);
+      } catch (err) {
+        console.error('Failed to mark notification as read:', err);
+      } finally {
+        setOperationLoading((prev) => ({ ...prev, [operationKey]: false }));
+      }
+    },
+    [markAsRead],
+  );
+
+  const handleDismissNotification = useCallback(
+    async (id: string) => {
+      const operationKey = `dismiss-${id}`;
+      setOperationLoading((prev) => ({ ...prev, [operationKey]: true }));
+
+      try {
+        await dismissNotification(id);
+      } catch (err) {
+        console.error('Failed to dismiss notification:', err);
+      } finally {
+        setOperationLoading((prev) => ({ ...prev, [operationKey]: false }));
+      }
+    },
+    [dismissNotification],
+  );
 
   const handleMarkAllAsRead = useCallback(async () => {
-    setOperationLoading(prev => ({ ...prev, 'mark-all-read': true }));
-    
+    setOperationLoading((prev) => ({ ...prev, 'mark-all-read': true }));
+
     try {
       await markAllAsRead();
     } catch (err) {
       console.error('Failed to mark all notifications as read:', err);
     } finally {
-      setOperationLoading(prev => ({ ...prev, 'mark-all-read': false }));
+      setOperationLoading((prev) => ({ ...prev, 'mark-all-read': false }));
     }
   }, [markAllAsRead]);
 
   const handleDismissAll = useCallback(async () => {
-    setOperationLoading(prev => ({ ...prev, 'dismiss-all': true }));
-    
+    setOperationLoading((prev) => ({ ...prev, 'dismiss-all': true }));
+
     try {
       await dismissAll();
     } catch (err) {
       console.error('Failed to dismiss all notifications:', err);
     } finally {
-      setOperationLoading(prev => ({ ...prev, 'dismiss-all': false }));
+      setOperationLoading((prev) => ({ ...prev, 'dismiss-all': false }));
     }
   }, [dismissAll]);
 
@@ -201,10 +204,7 @@ export const Notifications: React.FC = () => {
         <div className="bg-danger-weak border border-danger/20 text-danger rounded-card p-4 text-sm flex items-center gap-2 mb-4">
           <AlertTriangle className="w-4 h-4 flex-none" />
           <span className="flex-1">{error}</span>
-          <button
-            onClick={() => refetch()}
-            className="p-1 hover:bg-danger/20 rounded transition-colors"
-          >
+          <button onClick={() => refetch()} className="p-1 hover:bg-danger/20 rounded transition-colors">
             <X className="w-3 h-3" />
           </button>
         </div>
@@ -220,9 +220,7 @@ export const Notifications: React.FC = () => {
               onClick={() => handleFilterChange(filterOption.key)}
               disabled={loading}
               className={`h-[30px] px-[14px] flex items-center rounded-[7px] text-[13px] font-medium cursor-pointer disabled:opacity-50 transition-colors ${
-                active
-                  ? 'bg-primary-weak text-primary'
-                  : 'text-text-muted hover:text-text-strong'
+                active ? 'bg-primary-weak text-primary' : 'text-text-muted hover:text-text-strong'
               }`}
             >
               {filterOption.label}
@@ -273,9 +271,7 @@ export const Notifications: React.FC = () => {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-[13.5px] font-semibold">{notification.title}</span>
-                  {!notification.read && (
-                    <span className="w-[7px] h-[7px] flex-none rounded-full bg-primary" />
-                  )}
+                  {!notification.read && <span className="w-[7px] h-[7px] flex-none rounded-full bg-primary" />}
                 </div>
                 <div className="text-[12.5px] text-text-muted mt-[3px]">{notification.message}</div>
               </div>
@@ -304,8 +300,8 @@ export const Notifications: React.FC = () => {
       {notificationsData && Math.ceil(notificationsData.total / notificationsData.limit) > 1 && (
         <div className="flex items-center justify-between mt-4 px-[18px] py-[13px] bg-surface-1 border border-border rounded-card">
           <div className="text-[13px] text-text-muted">
-            Page {notificationsData.page} of {Math.ceil(notificationsData.total / notificationsData.limit)} ·
-            showing {notificationsData.items.length} of {notificationsData.total}
+            Page {notificationsData.page} of {Math.ceil(notificationsData.total / notificationsData.limit)} · showing{' '}
+            {notificationsData.items.length} of {notificationsData.total}
           </div>
           <div className="flex items-center gap-2">
             <button

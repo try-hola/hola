@@ -77,9 +77,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
               to={item.path}
               title={item.name}
               className={`relative flex items-center gap-3 px-[11px] py-[9px] rounded-[9px] text-[13.5px] font-medium whitespace-nowrap transition-colors ${
-                active
-                  ? 'bg-primary-weak text-primary'
-                  : 'text-text-muted hover:bg-surface-2 hover:text-text-strong'
+                active ? 'bg-primary-weak text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-strong'
               }`}
             >
               <span className={`flex flex-none ${active ? 'text-primary' : ''}`}>
@@ -91,9 +89,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
                   {item.badge}
                 </span>
               )}
-              {item.badge && isCollapsed && (
-                <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-primary" />
-              )}
+              {item.badge && isCollapsed && <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-primary" />}
             </Link>
           );
         })}

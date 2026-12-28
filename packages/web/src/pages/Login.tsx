@@ -11,7 +11,9 @@ function takeFlag(key: string): boolean {
     const had = window.sessionStorage.getItem(key) === '1';
     if (had) window.sessionStorage.removeItem(key);
     return had;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -113,12 +115,15 @@ export const Login: React.FC = () => {
           </p>
 
           {mode === 'oidc' && rejected && (
-            <div role="alert" className="mb-4 rounded-[10px] border border-warning/40 bg-warning/10 p-3 text-[13px] text-text-strong">
+            <div
+              role="alert"
+              className="mb-4 rounded-[10px] border border-warning/40 bg-warning/10 p-3 text-[13px] text-text-strong"
+            >
               <p className="font-semibold mb-1">The Hola server did not accept your sign-in.</p>
               <p className="text-text-muted">
-                Your identity provider signed you in, but the server could not verify the token —
-                usually because it cannot fetch the provider&apos;s keys (for example over a certificate it
-                does not trust). Run <code>hola doctor</code> on your machine to see why, then try again.
+                Your identity provider signed you in, but the server could not verify the token — usually because it
+                cannot fetch the provider&apos;s keys (for example over a certificate it does not trust). Run{' '}
+                <code>hola doctor</code> on your machine to see why, then try again.
               </p>
             </div>
           )}

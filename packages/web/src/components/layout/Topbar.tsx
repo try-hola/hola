@@ -23,7 +23,7 @@ const TITLES: Record<string, { title: string; crumb: string }> = {
 };
 
 function pageInfo(pathname: string): { title: string; crumb: string } {
-  if (pathname === '/' ) return TITLES['/apps'];
+  if (pathname === '/') return TITLES['/apps'];
   if (pathname.startsWith('/catalog/')) return { title: 'Install app', crumb: 'Catalog → Install' };
   if (pathname.startsWith('/deployments/')) return { title: 'Deployment', crumb: 'Deployments → Detail' };
   const key = Object.keys(TITLES).find((k) => pathname.startsWith(k));
@@ -81,7 +81,9 @@ export const Topbar: React.FC = () => {
       </div>
       {showAccount && (
         <button
-          onClick={() => { void logout(); }}
+          onClick={() => {
+            void logout();
+          }}
           title="Sign out"
           className="w-9 h-9 flex-none flex items-center justify-center bg-surface-1 border border-border rounded-[9px] text-text-muted cursor-pointer hover:text-danger hover:border-danger transition-colors"
         >

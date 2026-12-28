@@ -65,16 +65,23 @@ export const TokensPanel: React.FC<{
       }
       setPending(null);
     } catch (e) {
-      setDialogError(describeMcpError(e, pending.kind === 'rotate' ? 'The token was not rotated.' : 'The token was not revoked.'));
+      setDialogError(
+        describeMcpError(e, pending.kind === 'rotate' ? 'The token was not rotated.' : 'The token was not revoked.'),
+      );
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <McpSection title="Tokens" hint="A token acts as one profile. The value is shown once, when it is created or rotated.">
+    <McpSection
+      title="Tokens"
+      hint="A token acts as one profile. The value is shown once, when it is created or rotated."
+    >
       {error ? (
-        <p role="alert" className="m-0 text-[13px] text-danger">Could not load tokens: {error}</p>
+        <p role="alert" className="m-0 text-[13px] text-danger">
+          Could not load tokens: {error}
+        </p>
       ) : loading || !tokens ? (
         <p className="m-0 text-[13px] text-text-muted">Loading tokens…</p>
       ) : tokens.length === 0 ? (
@@ -93,7 +100,9 @@ export const TokensPanel: React.FC<{
                   Last used <span className="font-normal">(updated about every two minutes)</span>
                 </th>
                 <Th>State</Th>
-                <Th><span className="sr-only">Actions</span></Th>
+                <Th>
+                  <span className="sr-only">Actions</span>
+                </Th>
               </tr>
             </thead>
             <tbody>
@@ -103,18 +112,38 @@ export const TokensPanel: React.FC<{
                   <td className="px-3 py-2.5 font-mono">{t.profile}</td>
                   <td className="px-3 py-2.5">{formatAt(t.createdAt)}</td>
                   <td className="px-3 py-2.5">{formatAt(t.expiresAt)}</td>
-                  <td className="px-3 py-2.5" data-testid="last-used">{t.lastUsedAt ? formatAt(t.lastUsedAt) : 'Never'}</td>
+                  <td className="px-3 py-2.5" data-testid="last-used">
+                    {t.lastUsedAt ? formatAt(t.lastUsedAt) : 'Never'}
+                  </td>
                   <td className="px-3 py-2.5">
                     <Pill tone={t.state === 'active' ? 'ok' : t.state === 'expired' ? 'warn' : 'muted'}>{t.state}</Pill>
-                    {t.revokedReason && <div className="font-mono text-[12px] text-text-faint mt-0.5">{t.revokedReason}</div>}
+                    {t.revokedReason && (
+                      <div className="font-mono text-[12px] text-text-faint mt-0.5">{t.revokedReason}</div>
+                    )}
                   </td>
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
                     {t.state === 'active' && (
                       <>
-                        <button type="button" className={`${buttonClass()} mr-2`} aria-label={`Rotate token ${t.name}`} onClick={() => { setDialogError(null); setPending({ kind: 'rotate', token: t }); }}>
+                        <button
+                          type="button"
+                          className={`${buttonClass()} mr-2`}
+                          aria-label={`Rotate token ${t.name}`}
+                          onClick={() => {
+                            setDialogError(null);
+                            setPending({ kind: 'rotate', token: t });
+                          }}
+                        >
                           Rotate
                         </button>
-                        <button type="button" className={buttonClass('danger')} aria-label={`Revoke token ${t.name}`} onClick={() => { setDialogError(null); setPending({ kind: 'revoke', token: t }); }}>
+                        <button
+                          type="button"
+                          className={buttonClass('danger')}
+                          aria-label={`Revoke token ${t.name}`}
+                          onClick={() => {
+                            setDialogError(null);
+                            setPending({ kind: 'revoke', token: t });
+                          }}
+                        >
                           Revoke
                         </button>
                       </>
@@ -131,22 +160,45 @@ export const TokensPanel: React.FC<{
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-[13px]">
             <span className="block mb-1 font-medium">Token name</span>
-            <input aria-label="Token name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} className={inputClass} />
+            <input
+              aria-label="Token name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={64}
+              className={inputClass}
+            />
           </label>
           <label className="text-[13px]">
             <span className="block mb-1 font-medium">Token profile</span>
-            <select aria-label="Token profile" value={profile} onChange={(e) => setProfile(e.target.value)} className={inputClass}>
+            <select
+              aria-label="Token profile"
+              value={profile}
+              onChange={(e) => setProfile(e.target.value)}
+              className={inputClass}
+            >
               <option value="">Choose a profile…</option>
               {(profiles ?? []).map((p) => (
-                <option key={p.id} value={p.id}>{p.id}</option>
+                <option key={p.id} value={p.id}>
+                  {p.id}
+                </option>
               ))}
             </select>
           </label>
           <label className="text-[13px]">
             <span className="block mb-1 font-medium">Expires in (days)</span>
-            <input aria-label="Expires in days" type="number" min={1} max={365} value={days} onChange={(e) => setDays(e.target.value)} className={`${inputClass} w-24`} />
+            <input
+              aria-label="Expires in days"
+              type="number"
+              min={1}
+              max={365}
+              value={days}
+              onChange={(e) => setDays(e.target.value)}
+              className={`${inputClass} w-24`}
+            />
           </label>
-          <button type="button" disabled={busy} onClick={() => void create()} className={buttonClass('primary')}>Create token</button>
+          <button type="button" disabled={busy} onClick={() => void create()} className={buttonClass('primary')}>
+            Create token
+          </button>
         </div>
         {formError && <ErrorNote>{formError}</ErrorNote>}
       </div>
@@ -167,7 +219,14 @@ export const TokensPanel: React.FC<{
         onCancel={() => setPending(null)}
       />
 
-      {revealed && <TokenReveal token={revealed.token} name={revealed.name} rotated={revealed.rotated} onClose={() => setRevealed(null)} />}
+      {revealed && (
+        <TokenReveal
+          token={revealed.token}
+          name={revealed.name}
+          rotated={revealed.rotated}
+          onClose={() => setRevealed(null)}
+        />
+      )}
     </McpSection>
   );
 };

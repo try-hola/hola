@@ -20,18 +20,16 @@ import {
  * Display-only: pass `app.qualification` as served; never re-derive a level.
  * Render it only for official-catalog apps (other sources are badged by source).
  */
-export const QualificationBadge: React.FC<{ qualification?: CatalogQualification; compact?: boolean }> = ({ qualification, compact }) => {
+export const QualificationBadge: React.FC<{ qualification?: CatalogQualification; compact?: boolean }> = ({
+  qualification,
+  compact,
+}) => {
   const key = qualification?.level ?? 'none';
   const was = qualification ? qualificationWasNote(qualification) : undefined;
   const method = qualificationMethod(qualification?.assessedBy);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
-    <details
-      className="relative inline-block"
-      data-testid="qualification-badge"
-      onClick={stop}
-      onKeyDown={stop}
-    >
+    <details className="relative inline-block" data-testid="qualification-badge" onClick={stop} onKeyDown={stop}>
       <summary
         data-level={key}
         title={QUALIFICATION_MEANING[key]}
@@ -50,17 +48,38 @@ export const QualificationBadge: React.FC<{ qualification?: CatalogQualification
             {qualification.invalidated && <p className="mt-2 mb-0 text-warning">{qualification.invalidated}</p>}
             {(qualification.assessedVersion || qualification.assessedAt || method) && (
               <dl className="mt-2 mb-0 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
-                {qualification.assessedVersion && (<><dt>Bundle</dt><dd className="m-0 font-mono">{qualification.assessedVersion}</dd></>)}
-                {qualification.assessedAt && (<><dt>Assessed</dt><dd className="m-0">{qualification.assessedAt}</dd></>)}
-                {method && (<><dt>How</dt><dd className="m-0">{method}</dd></>)}
-                {qualification.platform && (<><dt>Hola</dt><dd className="m-0 font-mono">{qualification.platform}</dd></>)}
+                {qualification.assessedVersion && (
+                  <>
+                    <dt>Bundle</dt>
+                    <dd className="m-0 font-mono">{qualification.assessedVersion}</dd>
+                  </>
+                )}
+                {qualification.assessedAt && (
+                  <>
+                    <dt>Assessed</dt>
+                    <dd className="m-0">{qualification.assessedAt}</dd>
+                  </>
+                )}
+                {method && (
+                  <>
+                    <dt>How</dt>
+                    <dd className="m-0">{method}</dd>
+                  </>
+                )}
+                {qualification.platform && (
+                  <>
+                    <dt>Hola</dt>
+                    <dd className="m-0 font-mono">{qualification.platform}</dd>
+                  </>
+                )}
               </dl>
             )}
             {qualification.limitations.length > 0 && (
               <ul className="mt-2 mb-0 pl-4 space-y-1">
                 {qualification.limitations.map((l, i) => (
                   <li key={i}>
-                    <span className={`font-semibold ${SEVERITY_TONE[l.severity]}`}>{SEVERITY_LABEL[l.severity]}:</span> {l.summary}
+                    <span className={`font-semibold ${SEVERITY_TONE[l.severity]}`}>{SEVERITY_LABEL[l.severity]}:</span>{' '}
+                    {l.summary}
                     {l.issues.map((url) => (
                       <a key={url} href={url} target="_blank" rel="noreferrer" className="ml-1 text-primary underline">
                         {issueLabel(url)}
@@ -71,7 +90,12 @@ export const QualificationBadge: React.FC<{ qualification?: CatalogQualification
               </ul>
             )}
             {qualification.evidenceUrl && (
-              <a href={qualification.evidenceUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-primary underline">
+              <a
+                href={qualification.evidenceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-primary underline"
+              >
                 Evidence
               </a>
             )}

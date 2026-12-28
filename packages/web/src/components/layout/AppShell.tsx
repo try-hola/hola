@@ -16,10 +16,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-surface-0 text-text-strong font-sans">
-      <Sidebar
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={() => setIsSidebarCollapsed((v) => !v)}
-      />
+      <Sidebar isCollapsed={isSidebarCollapsed} onToggleCollapse={() => setIsSidebarCollapsed((v) => !v)} />
       <div className="flex flex-1 flex-col min-w-0">
         <Topbar />
         <UpdateAvailableBanner />

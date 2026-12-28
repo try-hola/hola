@@ -11,7 +11,12 @@ import { buttonClass } from './styles';
  * and no route returns it again. It is a modal that does not close on a click
  * outside, so a stray click cannot lose a value that cannot be fetched again.
  */
-export const TokenReveal: React.FC<{ token: string; name: string; rotated?: boolean; onClose: () => void }> = ({ token, name, rotated, onClose }) => {
+export const TokenReveal: React.FC<{ token: string; name: string; rotated?: boolean; onClose: () => void }> = ({
+  token,
+  name,
+  rotated,
+  onClose,
+}) => {
   const titleId = useId();
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
   const doneRef = useRef<HTMLButtonElement>(null);
@@ -31,13 +36,20 @@ export const TokenReveal: React.FC<{ token: string; name: string; rotated?: bool
 
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="bg-surface-0 rounded-xl border border-border w-full max-w-xl p-6">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="bg-surface-0 rounded-xl border border-border w-full max-w-xl p-6"
+      >
         <div className="flex items-start gap-3">
           <div className="w-9 h-9 flex-none flex items-center justify-center rounded-full bg-primary/10 text-primary">
             <KeyRound className="w-[18px] h-[18px]" />
           </div>
           <div className="min-w-0">
-            <h2 id={titleId} className="m-0 text-lg font-semibold">{rotated ? `New token for ${name}` : `Token ${name} created`}</h2>
+            <h2 id={titleId} className="m-0 text-lg font-semibold">
+              {rotated ? `New token for ${name}` : `Token ${name} created`}
+            </h2>
             <p className="mt-1.5 mb-0 text-sm text-text-muted">
               Copy it now. It is shown this once and cannot be shown again; if it is lost, rotate it for a new one.
               {rotated ? ' The previous value no longer works.' : ''}
@@ -53,15 +65,23 @@ export const TokenReveal: React.FC<{ token: string; name: string; rotated?: bool
         </code>
 
         <div className="mt-4 flex items-center justify-end gap-2.5">
-          {copy === 'copied' && <span role="status" className="text-[13px] text-success mr-auto">Copied.</span>}
+          {copy === 'copied' && (
+            <span role="status" className="text-[13px] text-success mr-auto">
+              Copied.
+            </span>
+          )}
           {copy === 'failed' && (
-            <span role="alert" className="text-[13px] text-danger mr-auto">Copying was not allowed here. Select the value above and copy it by hand.</span>
+            <span role="alert" className="text-[13px] text-danger mr-auto">
+              Copying was not allowed here. Select the value above and copy it by hand.
+            </span>
           )}
           <button type="button" onClick={() => void doCopy()} className={buttonClass()}>
             <Copy className="w-3.5 h-3.5" />
             Copy token
           </button>
-          <button ref={doneRef} type="button" onClick={onClose} className={buttonClass('primary')}>Done</button>
+          <button ref={doneRef} type="button" onClick={onClose} className={buttonClass('primary')}>
+            Done
+          </button>
         </div>
       </div>
     </div>

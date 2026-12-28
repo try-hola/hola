@@ -1,10 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Box,
-  Download,
-  ChevronLeft,
-  ChevronRight,
-} from 'lucide-react';
+import { Box, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { BackupStatus } from '@hola/shared';
 import { BACKUP_CONTRACT_REF, RESTORE_CONTRACT_REF } from '@hola/shared/contracts';
 import { useBackupsApi } from '../hooks/useBackupsApi';
@@ -35,12 +30,7 @@ const GRID = 'grid grid-cols-[2.4fr_1.3fr_0.8fr_1.2fr_1fr_110px] gap-[14px] px-[
 
 export const Backups: React.FC = () => {
   // API hook for data management
-  const {
-    data: backupsData,
-    loading,
-    error,
-    downloadBackup,
-  } = useBackupsApi();
+  const { data: backupsData, loading, error, downloadBackup } = useBackupsApi();
 
   // Who provides backup, and which installed apps the provider actually covers
   // (ADR 0004 Phase 4). This is the page's primary content: Hola brokers backups,
@@ -95,8 +85,8 @@ export const Backups: React.FC = () => {
         <div>
           <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Backups</h1>
           <p className="mt-1.5 text-text-muted text-sm">
-            Backups are taken by an installed provider app. Hola quiesces every app that
-            accepts the backup contract before each run.
+            Backups are taken by an installed provider app. Hola quiesces every app that accepts the backup contract
+            before each run.
           </p>
         </div>
         <div className="flex-1" />
@@ -116,9 +106,7 @@ export const Backups: React.FC = () => {
 
       {/* Error Display */}
       {error && (
-        <div className="bg-danger-weak border border-danger/20 text-danger rounded-card p-4 text-sm mb-4">
-          {error}
-        </div>
+        <div className="bg-danger-weak border border-danger/20 text-danger rounded-card p-4 text-sm mb-4">{error}</div>
       )}
 
       <BackupCoverage
@@ -149,10 +137,7 @@ export const Backups: React.FC = () => {
           {items.map((backup) => {
             const pill = statusPill(backup.status);
             return (
-              <div
-                key={backup.id}
-                className={`${GRID} py-[14px] border-b border-border-soft items-center`}
-              >
+              <div key={backup.id} className={`${GRID} py-[14px] border-b border-border-soft items-center`}>
                 {/* Backup name */}
                 <div className="flex items-center gap-[11px]">
                   <span className="w-8 h-8 flex-none rounded-lg bg-surface-2 text-text-muted flex items-center justify-center">
@@ -167,14 +152,10 @@ export const Backups: React.FC = () => {
                 </div>
 
                 {/* Size */}
-                <div className="font-mono text-[12.5px] text-text-muted">
-                  {formatBytes(backup.sizeBytes)}
-                </div>
+                <div className="font-mono text-[12.5px] text-text-muted">{formatBytes(backup.sizeBytes)}</div>
 
                 {/* Created */}
-                <div className="text-[12.5px] text-text-faint">
-                  {new Date(backup.timestamp).toLocaleString()}
-                </div>
+                <div className="text-[12.5px] text-text-faint">{new Date(backup.timestamp).toLocaleString()}</div>
 
                 {/* Status */}
                 <div>
@@ -208,8 +189,7 @@ export const Backups: React.FC = () => {
           {totalPages > 1 && backupsData && (
             <div className="flex items-center justify-between px-[18px] py-4">
               <div className="text-sm text-text-muted">
-                Page {backupsData.page} of {totalPages} (showing {items.length} of{' '}
-                {backupsData.total})
+                Page {backupsData.page} of {totalPages} (showing {items.length} of {backupsData.total})
               </div>
               <div className="flex items-center gap-1">
                 <button

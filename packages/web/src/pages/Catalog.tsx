@@ -1,21 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  Search,
-  Plus,
-  Star,
-  Download,
-  RefreshCw,
-  AlertCircle,
-  Terminal,
-  X,
-} from 'lucide-react';
-import type {
-  CatalogApp,
-  GetCatalogAppsRequest,
-  GetDeploymentsRequest,
-  RegistryCredentialRecord,
-} from '@hola/shared';
+import { Search, Plus, Star, Download, RefreshCw, AlertCircle, Terminal, X } from 'lucide-react';
+import type { CatalogApp, GetCatalogAppsRequest, GetDeploymentsRequest, RegistryCredentialRecord } from '@hola/shared';
 import { STABLE_CHANNEL } from '@hola/shared';
 import { useCatalogAppsApi } from '../hooks/useCatalogApi';
 import { useDeploymentsApi } from '../hooks/useDeploymentsApi';
@@ -26,7 +12,17 @@ import { usePrereleaseEnrolment } from '../hooks/usePrereleaseEnrolment';
 import { api } from '../utils/api-hybrid';
 import { globalCache } from '../utils/cache';
 
-const categories = ['All', 'Productivity', 'Home Automation', 'Media', 'Monitoring', 'Security', 'Database', 'Infrastructure', 'Networking'];
+const categories = [
+  'All',
+  'Productivity',
+  'Home Automation',
+  'Media',
+  'Monitoring',
+  'Security',
+  'Database',
+  'Infrastructure',
+  'Networking',
+];
 
 // Installed apps are read off the deployments list so the catalog can hide the
 // install path for something that's already here. One page is plenty — a host
@@ -46,8 +42,12 @@ const InstallFromRefModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
   useEffect(() => {
     if (!isOpen) return;
-    setRef(''); setCredentialRef('');
-    api.registryCredentials.list().then(r => setCreds(r.items)).catch(() => setCreds([]));
+    setRef('');
+    setCredentialRef('');
+    api.registryCredentials
+      .list()
+      .then((r) => setCreds(r.items))
+      .catch(() => setCreds([]));
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -78,11 +78,16 @@ const InstallFromRefModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
               type="text"
               value={ref}
               onChange={(e) => setRef(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submit();
+              }}
               placeholder="ghcr.io/acme/hola-cms:0.1.0"
               className="w-full h-[38px] bg-surface-1 border border-border rounded-lg px-3 text-[13.5px] text-text-strong outline-none focus:border-primary"
             />
-            <p className="mt-1.5 text-xs text-text-muted">The loose-OCI package ref (compose.yaml + manifest.json). Validated against the same strict rules as catalog apps.</p>
+            <p className="mt-1.5 text-xs text-text-muted">
+              The loose-OCI package ref (compose.yaml + manifest.json). Validated against the same strict rules as
+              catalog apps.
+            </p>
           </div>
           <div>
             <label className="block text-sm font-medium mb-1.5">Registry credential (for private registries)</label>
@@ -92,13 +97,22 @@ const InstallFromRefModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
               className="w-full h-[38px] bg-surface-1 border border-border rounded-lg px-3 text-[13.5px] text-text-strong outline-none focus:border-primary"
             >
               <option value="">None (public)</option>
-              {creds.map(c => <option key={c.id} value={c.id}>{c.id} — {c.registry}</option>)}
+              {creds.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.id} — {c.registry}
+                </option>
+              ))}
             </select>
             <p className="mt-1.5 text-xs text-text-muted">Manage credentials in Settings → Registry Credentials.</p>
           </div>
         </div>
         <div className="flex items-center justify-end gap-2 p-6 border-t border-border bg-surface-1">
-          <button onClick={onClose} className="px-4 py-2 rounded-lg text-text-muted hover:text-text-strong transition-colors">Cancel</button>
+          <button
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg text-text-muted hover:text-text-strong transition-colors"
+          >
+            Cancel
+          </button>
           <button
             onClick={submit}
             disabled={!ref.trim()}
@@ -135,10 +149,10 @@ export const Catalog: React.FC = () => {
       limit: appsPerPage,
     };
     if (!prereleaseEnrolled) params.hidePrereleaseOnly = true;
-    
+
     if (searchTerm) params.query = searchTerm;
     if (selectedCategory !== 'All') params.category = selectedCategory;
-    
+
     return params;
   }, [searchTerm, selectedCategory, currentPage, appsPerPage, prereleaseEnrolled]);
 
@@ -161,8 +175,11 @@ export const Catalog: React.FC = () => {
       const failed = result.sources.filter((s) => !s.ok);
       setRefreshMessage(
         failed.length > 0
-          ? { text: `${failed.length} of ${result.sources.length} catalog source(s) failed to refresh: ${failed.map((s) => s.name).join(', ')}`, failed: true }
-          : { text: `Refreshed ${result.sources.length} catalog source(s).`, failed: false }
+          ? {
+              text: `${failed.length} of ${result.sources.length} catalog source(s) failed to refresh: ${failed.map((s) => s.name).join(', ')}`,
+              failed: true,
+            }
+          : { text: `Refreshed ${result.sources.length} catalog source(s).`, failed: false },
       );
     } catch (e) {
       setRefreshMessage({ text: e instanceof Error ? e.message : 'Catalog refresh failed', failed: true });
@@ -171,16 +188,15 @@ export const Catalog: React.FC = () => {
     }
   };
 
-
   // Extract data from API response
   const apps = useMemo(() => appsData?.items || [], [appsData?.items]);
   const totalPages = useMemo(() => {
     if (!appsData?.total) return 1;
     return Math.ceil(appsData.total / appsPerPage);
   }, [appsData?.total, appsPerPage]);
-  
+
   // Calculate featured apps
-  const featuredApps = useMemo(() => apps.filter(app => app.featured), [apps]);
+  const featuredApps = useMemo(() => apps.filter((app) => app.featured), [apps]);
 
   // Map catalog app id -> the deployment already installed for it, so a card can
   // offer "manage" instead of a second install. Every status counts, not just
@@ -214,7 +230,7 @@ export const Catalog: React.FC = () => {
     if (searchTerm) params.set('query', searchTerm);
     if (selectedCategory !== 'All') params.set('category', selectedCategory);
     if (currentPage > 1) params.set('page', currentPage.toString());
-    
+
     setSearchParams(params, { replace: true });
   }, [searchTerm, selectedCategory, currentPage, setSearchParams]);
 
@@ -233,10 +249,7 @@ export const Catalog: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const featuredIds = useMemo(
-    () => new Set(featuredApps.map((app) => app.id)),
-    [featuredApps],
-  );
+  const featuredIds = useMemo(() => new Set(featuredApps.map((app) => app.id)), [featuredApps]);
 
   return (
     <div className="animate-fadein">
@@ -367,9 +380,8 @@ export const Catalog: React.FC = () => {
               // show; route its primary install straight to the first channel
               // that does have one (the install flow's own channel choice, if
               // it renders, still lists every channel with versions).
-              const primaryInstallTo = !app.version && nonStableChannels.length > 0
-                ? installToWithChannel(nonStableChannels[0])
-                : installTo;
+              const primaryInstallTo =
+                !app.version && nonStableChannels.length > 0 ? installToWithChannel(nonStableChannels[0]) : installTo;
               const primaryGoTo = installedId ? `/deployments/${installedId}` : primaryInstallTo;
               return (
                 <div
@@ -390,7 +402,11 @@ export const Catalog: React.FC = () => {
                         <span>
                           {app.category}
                           {app.version && <span className="font-mono ml-1.5">· v{app.version}</span>}
-                          {custom && <span className="ml-1.5 text-warning">· {app.source} ({app.trust})</span>}
+                          {custom && (
+                            <span className="ml-1.5 text-warning">
+                              · {app.source} ({app.trust})
+                            </span>
+                          )}
                         </span>
                         {/* #428: enrolled operators see a pill naming the
                             app's other published channels; unenrolled
@@ -408,9 +424,7 @@ export const Catalog: React.FC = () => {
                     </span>
                   </div>
 
-                  <p className="m-0 text-[13px] text-text-muted leading-relaxed flex-1">
-                    {app.description}
-                  </p>
+                  <p className="m-0 text-[13px] text-text-muted leading-relaxed flex-1">{app.description}</p>
 
                   <div className="flex items-center gap-[10px] mt-4 pt-[14px] border-t border-border-soft flex-wrap">
                     <span className="inline-flex items-center gap-1.5 text-[11.5px] text-warning font-medium whitespace-nowrap flex-none">
@@ -463,8 +477,7 @@ export const Catalog: React.FC = () => {
             <div className="flex items-center justify-between mt-6 pt-4 border-t border-border">
               <div className="text-sm text-text-muted">
                 Showing {(currentPage - 1) * appsPerPage + 1}-
-                {Math.min(currentPage * appsPerPage, appsData?.total || 0)} of {appsData?.total || 0}{' '}
-                applications
+                {Math.min(currentPage * appsPerPage, appsData?.total || 0)} of {appsData?.total || 0} applications
               </div>
 
               <div className="flex items-center gap-2">

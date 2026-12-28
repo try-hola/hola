@@ -70,7 +70,10 @@ export const Sessions: React.FC = () => {
 
   return (
     <div className="animate-fadein max-w-[860px]">
-      <Link to="/settings" className="inline-flex items-center gap-1 text-[13px] text-text-muted hover:text-text-strong mb-3">
+      <Link
+        to="/settings"
+        className="inline-flex items-center gap-1 text-[13px] text-text-muted hover:text-text-strong mb-3"
+      >
         <ChevronLeft className="w-4 h-4" />
         Settings
       </Link>
@@ -93,13 +96,19 @@ export const Sessions: React.FC = () => {
       </div>
 
       {notice && (
-        <div role="status" className="mb-4 text-[13px] text-text-strong bg-surface-1 border border-border rounded-card px-4 py-3">
+        <div
+          role="status"
+          className="mb-4 text-[13px] text-text-strong bg-surface-1 border border-border rounded-card px-4 py-3"
+        >
           {notice}
         </div>
       )}
 
       {error ? (
-        <div role="alert" className="bg-danger-weak border border-danger/20 text-danger rounded-card p-4 text-sm flex items-center gap-2">
+        <div
+          role="alert"
+          className="bg-danger-weak border border-danger/20 text-danger rounded-card p-4 text-sm flex items-center gap-2"
+        >
           <AlertTriangle className="w-4 h-4 flex-none" />
           <span>Could not load sessions: {error}</span>
         </div>
@@ -113,12 +122,24 @@ export const Sessions: React.FC = () => {
             <caption className="sr-only">Signed-in browser sessions</caption>
             <thead>
               <tr className="text-left text-xs text-text-faint border-b border-border-soft">
-                <th scope="col" className="px-4 py-2.5 font-medium">Who</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">Browser</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">Signed in</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">Last seen</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">Expires</th>
-                <th scope="col" className="px-4 py-2.5 font-medium"><span className="sr-only">Actions</span></th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  Who
+                </th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  Browser
+                </th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  Signed in
+                </th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  Last seen
+                </th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  Expires
+                </th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -138,9 +159,15 @@ export const Sessions: React.FC = () => {
                       <div className="break-all">{s.userAgent ?? 'Unknown browser'}</div>
                       {s.ip && <div className="font-mono text-[12px] text-text-faint">{s.ip}</div>}
                     </td>
-                    <td className="px-4 py-3"><time dateTime={s.createdAt}>{formatAt(s.createdAt)}</time></td>
-                    <td className="px-4 py-3"><time dateTime={s.lastSeenAt}>{formatAt(s.lastSeenAt)}</time></td>
-                    <td className="px-4 py-3"><time dateTime={s.expiresAt}>{formatAt(s.expiresAt)}</time></td>
+                    <td className="px-4 py-3">
+                      <time dateTime={s.createdAt}>{formatAt(s.createdAt)}</time>
+                    </td>
+                    <td className="px-4 py-3">
+                      <time dateTime={s.lastSeenAt}>{formatAt(s.lastSeenAt)}</time>
+                    </td>
+                    <td className="px-4 py-3">
+                      <time dateTime={s.expiresAt}>{formatAt(s.expiresAt)}</time>
+                    </td>
                     <td className="px-4 py-3 text-right">
                       {!s.current && (
                         <button
@@ -178,7 +205,10 @@ export const Sessions: React.FC = () => {
         busy={busy}
         error={actionError}
         onConfirm={confirm}
-        onCancel={() => { setPending(null); setActionError(null); }}
+        onCancel={() => {
+          setPending(null);
+          setActionError(null);
+        }}
       />
     </div>
   );

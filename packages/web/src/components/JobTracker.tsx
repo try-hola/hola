@@ -20,7 +20,7 @@ export const JobTracker: React.FC<JobTrackerProps> = ({
   autoRefresh = true,
   refreshInterval = 5000,
   onJobClick,
-  className = ''
+  className = '',
 }) => {
   // Use the jobs API hook with appropriate parameters
   const { data, loading, error, refetch } = useJobsApi({
@@ -33,9 +33,9 @@ export const JobTracker: React.FC<JobTrackerProps> = ({
   const jobs = data?.items || [];
 
   // Filter running jobs for priority display
-  const runningJobs = jobs.filter(job => job.status === 'running');
-  const otherJobs = jobs.filter(job => job.status !== 'running');
-  
+  const runningJobs = jobs.filter((job) => job.status === 'running');
+  const otherJobs = jobs.filter((job) => job.status !== 'running');
+
   // Show running jobs first, then others
   const prioritizedJobs = [...runningJobs, ...otherJobs];
 
@@ -46,10 +46,10 @@ export const JobTracker: React.FC<JobTrackerProps> = ({
   };
 
   const getJobSummary = () => {
-    const running = jobs.filter(job => job.status === 'running').length;
-    const failed = jobs.filter(job => job.status === 'failed').length;
-    const completed = jobs.filter(job => job.status === 'completed').length;
-    
+    const running = jobs.filter((job) => job.status === 'running').length;
+    const failed = jobs.filter((job) => job.status === 'failed').length;
+    const completed = jobs.filter((job) => job.status === 'completed').length;
+
     return { running, failed, completed, total: jobs.length };
   };
 
@@ -87,9 +87,7 @@ export const JobTracker: React.FC<JobTrackerProps> = ({
       <div className="p-4 border-b border-border">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="font-medium">
-              {deploymentId ? 'Deployment Jobs' : 'Recent Jobs'}
-            </h3>
+            <h3 className="font-medium">{deploymentId ? 'Deployment Jobs' : 'Recent Jobs'}</h3>
             <div className="flex items-center space-x-4 text-sm text-text-muted mt-1">
               {summary.running > 0 && (
                 <span className="flex items-center space-x-1">
@@ -109,12 +107,10 @@ export const JobTracker: React.FC<JobTrackerProps> = ({
                   <span>{summary.completed} completed</span>
                 </span>
               )}
-              {summary.total === 0 && (
-                <span>No jobs found</span>
-              )}
+              {summary.total === 0 && <span>No jobs found</span>}
             </div>
           </div>
-          
+
           <div className="flex items-center space-x-2">
             {finishedCount > 0 && (
               <button

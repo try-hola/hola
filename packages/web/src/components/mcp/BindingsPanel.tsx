@@ -13,7 +13,10 @@ export const BindingsPanel: React.FC<{
   oauth: McpStatusResponse['auth']['oauth'];
   loading: boolean;
   error: string | null;
-  actions: { bind: (userUuid: string, profile: string) => Promise<unknown>; unbind: (userUuid: string) => Promise<unknown> };
+  actions: {
+    bind: (userUuid: string, profile: string) => Promise<unknown>;
+    unbind: (userUuid: string) => Promise<unknown>;
+  };
 }> = ({ bindings, profiles, oauth, loading, error, actions }) => {
   const [user, setUser] = useState('');
   const [profile, setProfile] = useState('');
@@ -53,9 +56,14 @@ export const BindingsPanel: React.FC<{
   };
 
   return (
-    <McpSection title="OAuth bindings" hint="A user who signs in with OAuth gets a profile only through a binding made here, one user at a time.">
+    <McpSection
+      title="OAuth bindings"
+      hint="A user who signs in with OAuth gets a profile only through a binding made here, one user at a time."
+    >
       {error ? (
-        <p role="alert" className="m-0 text-[13px] text-danger">Could not load bindings: {error}</p>
+        <p role="alert" className="m-0 text-[13px] text-danger">
+          Could not load bindings: {error}
+        </p>
       ) : loading || !bindings ? (
         <p className="m-0 text-[13px] text-text-muted">Loading bindings…</p>
       ) : bindings.length === 0 ? (
@@ -68,7 +76,9 @@ export const BindingsPanel: React.FC<{
               <Th>User</Th>
               <Th>Profile</Th>
               <Th>Bound</Th>
-              <Th><span className="sr-only">Actions</span></Th>
+              <Th>
+                <span className="sr-only">Actions</span>
+              </Th>
             </tr>
           </thead>
           <tbody>
@@ -81,7 +91,15 @@ export const BindingsPanel: React.FC<{
                 <td className="px-3 py-2.5 font-mono">{b.profile}</td>
                 <td className="px-3 py-2.5">{formatAt(b.boundAt)}</td>
                 <td className="px-3 py-2.5 text-right">
-                  <button type="button" className={buttonClass('danger')} aria-label={`Remove binding of ${b.username ?? b.userUuid}`} onClick={() => { setDialogError(null); setRemoving(b); }}>
+                  <button
+                    type="button"
+                    className={buttonClass('danger')}
+                    aria-label={`Remove binding of ${b.username ?? b.userUuid}`}
+                    onClick={() => {
+                      setDialogError(null);
+                      setRemoving(b);
+                    }}
+                  >
                     Remove
                   </button>
                 </td>
@@ -96,21 +114,39 @@ export const BindingsPanel: React.FC<{
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-[13px]">
               <span className="block mb-1 font-medium">User id</span>
-              <input aria-label="User id" value={user} onChange={(e) => setUser(e.target.value)} placeholder="Authentik user UUID" className={`${inputClass} w-[320px] font-mono`} />
+              <input
+                aria-label="User id"
+                value={user}
+                onChange={(e) => setUser(e.target.value)}
+                placeholder="Authentik user UUID"
+                className={`${inputClass} w-[320px] font-mono`}
+              />
             </label>
             <label className="text-[13px]">
               <span className="block mb-1 font-medium">Binding profile</span>
-              <select aria-label="Binding profile" value={profile} onChange={(e) => setProfile(e.target.value)} className={inputClass}>
+              <select
+                aria-label="Binding profile"
+                value={profile}
+                onChange={(e) => setProfile(e.target.value)}
+                className={inputClass}
+              >
                 <option value="">Choose a profile…</option>
                 {(profiles ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>{p.id}</option>
+                  <option key={p.id} value={p.id}>
+                    {p.id}
+                  </option>
                 ))}
               </select>
             </label>
-            <button type="button" disabled={busy} onClick={() => void bind()} className={buttonClass('primary')}>Bind user</button>
+            <button type="button" disabled={busy} onClick={() => void bind()} className={buttonClass('primary')}>
+              Bind user
+            </button>
           </div>
         ) : (
-          <p className="m-0 text-[13px] text-text-muted">OAuth sign-in is {oauth.state === 'unavailable' ? 'unavailable' : 'not offered'} on this host, so there is nothing to bind.</p>
+          <p className="m-0 text-[13px] text-text-muted">
+            OAuth sign-in is {oauth.state === 'unavailable' ? 'unavailable' : 'not offered'} on this host, so there is
+            nothing to bind.
+          </p>
         )}
         {formError && <ErrorNote>{formError}</ErrorNote>}
       </div>

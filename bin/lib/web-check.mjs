@@ -35,11 +35,18 @@ const KEY = process.env.HOLA_API_KEY || '';
 const SSO_USER = process.env.WEB_CHECK_SSO_USER || 'akadmin';
 const SSO_PASSWORD = process.env.WEB_CHECK_SSO_PASSWORD || '';
 const OUT = process.env.WEB_CHECK_OUT || join(process.cwd(), 'logs', 'web-check');
-if (!BASE) { console.error('HOLA_BASE_URL is required'); process.exit(2); }
+if (!BASE) {
+  console.error('HOLA_BASE_URL is required');
+  process.exit(2);
+}
 mkdirSync(OUT, { recursive: true });
 
 const log = (m) => console.log(`[web-check] ${m}`);
-const shot = async (page, name) => { const p = join(OUT, `${name}.png`); await page.screenshot({ path: p, fullPage: true }); log(`screenshot: ${p}`); };
+const shot = async (page, name) => {
+  const p = join(OUT, `${name}.png`);
+  await page.screenshot({ path: p, fullPage: true });
+  log(`screenshot: ${p}`);
+};
 
 const SPKI = process.env.WEB_CHECK_SPKI || '';
 const browser = SPKI
@@ -52,16 +59,28 @@ const page = await ctx.newPage();
 let ok = true;
 
 const DASH_HOST = new URL(BASE).host;
-const host = () => { try { return new URL(page.url()).host; } catch { return ''; } };
+const host = () => {
+  try {
+    return new URL(page.url()).host;
+  } catch {
+    return '';
+  }
+};
 const onDashboard = () => host() === DASH_HOST;
 
 // The mode the server reports, read from the real endpoint through the browser's own
 // network stack (same TLS as the page). Informational + used to pick the sign-in path.
 async function authMode() {
-  return page.evaluate(async () => {
-    try { const r = await fetch('/api/auth/config', { credentials: 'include' }); return r.ok ? (await r.json()).mode : `http-${r.status}`; }
-    catch (e) { return `error: ${e.message}`; }
-  }).catch(() => 'unknown');
+  return page
+    .evaluate(async () => {
+      try {
+        const r = await fetch('/api/auth/config', { credentials: 'include' });
+        return r.ok ? (await r.json()).mode : `http-${r.status}`;
+      } catch (e) {
+        return `error: ${e.message}`;
+      }
+    })
+    .catch(() => 'unknown');
 }
 
 // SSO sign-in: the dashboard has sent us to Authentik (or offers the SSO button).
@@ -72,22 +91,33 @@ async function signInWithSso() {
     const sso = page.getByRole('button', { name: /sign in with sso/i });
     await Promise.race([
       page.waitForURL((u) => u.host !== DASH_HOST, { timeout: 30_000 }),
-      sso.waitFor({ state: 'visible', timeout: 30_000 }).then(async () => { if (onDashboard()) await sso.click(); }),
+      sso.waitFor({ state: 'visible', timeout: 30_000 }).then(async () => {
+        if (onDashboard()) await sso.click();
+      }),
     ]).catch(() => {});
-    await page.waitForURL((u) => u.host !== DASH_HOST, { timeout: 30_000 })
-      .catch(() => { throw new Error('the dashboard reported OIDC but did not send the browser to its identity provider'); });
+    await page
+      .waitForURL((u) => u.host !== DASH_HOST, { timeout: 30_000 })
+      .catch(() => {
+        throw new Error('the dashboard reported OIDC but did not send the browser to its identity provider');
+      });
   }
   const authHost = host();
   log(`dashboard sent the browser to its identity provider (${authHost}) — signing in via Authentik as ${SSO_USER}`);
   if (!SSO_PASSWORD) {
-    throw new Error('the dashboard signs in through Authentik, but no WEB_CHECK_SSO_PASSWORD was given '
-      + '(bin/vm-web-check reads AUTHENTIK_BOOTSTRAP_PASSWORD from the VM; pass --vmid)');
+    throw new Error(
+      'the dashboard signs in through Authentik, but no WEB_CHECK_SSO_PASSWORD was given ' +
+        '(bin/vm-web-check reads AUTHENTIK_BOOTSTRAP_PASSWORD from the VM; pass --vmid)',
+    );
   }
   await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
   await shot(page, '1b-authentik');
   try {
     await authentikFlow(page, {
-      authHost, user: SSO_USER, password: SSO_PASSWORD, isDone: onDashboard, target: 'the dashboard',
+      authHost,
+      user: SSO_USER,
+      password: SSO_PASSWORD,
+      isDone: onDashboard,
+      target: 'the dashboard',
       shot: (tag) => shot(page, `1c-authentik-${tag}`),
     });
   } catch (e) {
@@ -126,7 +156,7 @@ try {
   } else {
     // The login screen asks for the admin API key. Sign in if we have one.
     const keyInput = page.locator('input').first();
-    if (KEY && await keyInput.isVisible().catch(() => false)) {
+    if (KEY && (await keyInput.isVisible().catch(() => false))) {
       log('login page detected — signing in with admin key');
       await keyInput.fill(KEY);
       await page.getByRole('button', { name: /sign in/i }).click();
@@ -139,22 +169,41 @@ try {
   const dash = page.getByText(/your apps/i).first();
   await dash.waitFor({ state: 'visible', timeout: 20000 });
   const onApps = /\/apps(\b|$)/.test(page.url());
-  const nav = (await page.getByText('Catalog', { exact: true }).first().isVisible().catch(() => false))
-           && (await page.getByText('Deployments', { exact: true }).first().isVisible().catch(() => false));
+  const nav =
+    (await page
+      .getByText('Catalog', { exact: true })
+      .first()
+      .isVisible()
+      .catch(() => false)) &&
+    (await page
+      .getByText('Deployments', { exact: true })
+      .first()
+      .isVisible()
+      .catch(() => false));
   await shot(page, '2-dashboard');
   log(`/apps reached: ${onApps} | "Your apps" visible: yes | sidebar nav (Catalog+Deployments): ${nav}`);
-  if (!onApps || !nav) { ok = false; log('FAIL: dashboard did not fully render after sign-in'); }
+  if (!onApps || !nav) {
+    ok = false;
+    log('FAIL: dashboard did not fully render after sign-in');
+  }
 
   // SSO only: the render assertions above hold for a read-only user too, so say which
   // one we got. The server makes a user admin via HOLA_OIDC_ADMIN_GROUP (default
   // hola-admins), into which it seeds Authentik's superusers — akadmin among them — so
   // anything but admin here is a real regression, not a harness limitation.
   if (principal) {
-    if (principal.error) { ok = false; log(`FAIL: could not resolve the signed-in principal: ${principal.error}`); }
-    else {
+    if (principal.error) {
+      ok = false;
+      log(`FAIL: could not resolve the signed-in principal: ${principal.error}`);
+    } else {
       const admin = principal.roles.includes('admin') || principal.capabilities.includes('*');
-      log(`signed in as "${principal.name}" | roles: ${principal.roles.join(',') || '-'} | dashboard admin: ${admin ? 'yes' : 'no'}`);
-      if (!admin) { ok = false; log(`FAIL: ${SSO_USER} is read-only on the dashboard (not in the OIDC admin group)`); }
+      log(
+        `signed in as "${principal.name}" | roles: ${principal.roles.join(',') || '-'} | dashboard admin: ${admin ? 'yes' : 'no'}`,
+      );
+      if (!admin) {
+        ok = false;
+        log(`FAIL: ${SSO_USER} is read-only on the dashboard (not in the OIDC admin group)`);
+      }
     }
   }
   log(`final URL: ${page.url()}`);
