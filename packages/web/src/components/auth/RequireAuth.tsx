@@ -15,7 +15,7 @@ export const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children 
 
   if (status === 'loading') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-surface-0">
+      <div className="min-h-dvh flex items-center justify-center bg-surface-0">
         <Loader2 className="w-6 h-6 text-primary animate-spin" />
       </div>
     );

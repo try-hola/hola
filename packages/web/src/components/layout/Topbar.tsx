@@ -1,6 +1,6 @@
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-import { Search, Moon, Sun, LogOut } from 'lucide-react';
+import { Search, Moon, Sun, LogOut, Menu } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
 import { useAuth } from '../../hooks/useAuth';
 
@@ -30,7 +30,23 @@ function pageInfo(pathname: string): { title: string; crumb: string } {
   return key ? TITLES[key] : { title: 'Hola', crumb: '' };
 }
 
-export const Topbar: React.FC = () => {
+interface TopbarProps {
+  /** Below `md`: the menu button that opens the navigation drawer. */
+  menuButtonRef?: React.Ref<HTMLButtonElement>;
+  mobileNavId?: string;
+  mobileNavOpen?: boolean;
+  onOpenMobileNav?: () => void;
+}
+
+/** Icon buttons are 44 px tap targets on phones and keep their 36 px size from `md` up. */
+const ICON_BUTTON = 'w-11 h-11 md:w-9 md:h-9 flex-none flex items-center justify-center rounded-[9px]';
+
+export const Topbar: React.FC<TopbarProps> = ({
+  menuButtonRef,
+  mobileNavId,
+  mobileNavOpen = false,
+  onOpenMobileNav,
+}) => {
   const location = useLocation();
   const { applied, toggle } = useTheme();
   const { user, mode, logout } = useAuth();
@@ -39,10 +55,28 @@ export const Topbar: React.FC = () => {
   const label = user?.name || user?.email;
 
   return (
-    <header className="h-[60px] flex-none flex items-center gap-4 px-[22px] border-b border-border bg-surface-0/80 backdrop-blur-md z-[5]">
-      <div className="min-w-0">
-        <div className="text-base font-semibold tracking-[-0.01em] leading-tight">{title}</div>
-        <div className="text-xs text-text-faint leading-snug">{crumb}</div>
+    <header className="sticky top-0 md:static h-[calc(60px+env(safe-area-inset-top))] md:h-[60px] pt-[env(safe-area-inset-top)] md:pt-0 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] md:px-[22px] flex-none flex items-center gap-2 md:gap-4 border-b border-border bg-surface-0/80 backdrop-blur-md z-[5]">
+      {/* Phones: menu button + logo mark open the off-canvas navigation */}
+      <button
+        ref={menuButtonRef}
+        type="button"
+        onClick={onOpenMobileNav}
+        aria-label="Open navigation"
+        aria-controls={mobileNavId}
+        aria-expanded={mobileNavOpen}
+        className={`${ICON_BUTTON} md:hidden text-text-muted cursor-pointer hover:text-text-strong hover:bg-surface-2 transition-colors`}
+      >
+        <Menu className="w-[22px] h-[22px]" />
+      </button>
+      <div
+        aria-hidden="true"
+        className="md:hidden w-[30px] h-[30px] flex-none rounded-lg bg-gradient-to-br from-primary to-violet flex items-center justify-center text-white font-bold text-[17px] shadow-[0_2px_10px_rgba(91,140,255,0.4)]"
+      >
+        h
+      </div>
+      <div className="min-w-0 ml-1 md:ml-0">
+        <div className="text-base font-semibold tracking-[-0.01em] leading-tight truncate">{title}</div>
+        <div className="text-xs text-text-faint leading-snug truncate max-md:hidden">{crumb}</div>
       </div>
 
       <div className="flex-1" />
@@ -67,14 +101,15 @@ export const Topbar: React.FC = () => {
       <button
         onClick={toggle}
         title="Toggle theme"
-        className="w-9 h-9 flex-none flex items-center justify-center bg-surface-1 border border-border rounded-[9px] text-text-muted cursor-pointer hover:text-text-strong hover:border-primary transition-colors"
+        aria-label="Toggle theme"
+        className={`${ICON_BUTTON} bg-surface-1 border border-border text-text-muted cursor-pointer hover:text-text-strong hover:border-primary transition-colors`}
       >
         {applied === 'dark' ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
       </button>
 
       {/* Avatar + sign out (only when auth is enabled) */}
       <div
-        className="w-9 h-9 flex-none flex items-center justify-center bg-surface-2 border border-border rounded-[9px] text-text-strong font-semibold text-[13px]"
+        className={`${ICON_BUTTON} bg-surface-2 border border-border text-text-strong font-semibold text-[13px]`}
         title={label ?? 'Account'}
       >
         {initials(label)}
@@ -85,7 +120,8 @@ export const Topbar: React.FC = () => {
             void logout();
           }}
           title="Sign out"
-          className="w-9 h-9 flex-none flex items-center justify-center bg-surface-1 border border-border rounded-[9px] text-text-muted cursor-pointer hover:text-danger hover:border-danger transition-colors"
+          aria-label="Sign out"
+          className={`${ICON_BUTTON} bg-surface-1 border border-border text-text-muted cursor-pointer hover:text-danger hover:border-danger transition-colors`}
         >
           <LogOut className="w-[18px] h-[18px]" />
         </button>
