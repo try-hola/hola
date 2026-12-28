@@ -14,12 +14,12 @@ export const UpdateAvailableBanner: React.FC = () => {
   if (!data?.updateAvailable || dismissed) return null;
 
   return (
-    <div className="flex-none flex items-center gap-3 px-[22px] py-[10px] border-b border-warning/30 bg-warning/10 text-[13px]">
+    <div className="flex-none flex items-center gap-3 px-4 md:px-[22px] py-[10px] border-b border-warning/30 bg-warning/10 text-[13px]">
       <ArrowUpCircle className="w-[18px] h-[18px] flex-none text-warning" />
       <div className="min-w-0 flex-1 text-text-strong">
         <span className="font-semibold">Hola {data.latest}</span> is available — you&rsquo;re on{' '}
         <span className="font-mono text-text-muted">{data.current}</span>. Update with{' '}
-        <code className="font-mono text-[12px] px-[5px] py-px bg-surface-2 border border-border rounded-[5px]">
+        <code className="whitespace-nowrap font-mono text-[12px] px-[5px] py-px bg-surface-2 border border-border rounded-[5px]">
           hola update --host …
         </code>
       </div>
@@ -39,7 +39,7 @@ export const UpdateAvailableBanner: React.FC = () => {
       <button
         onClick={() => setDismissed(true)}
         aria-label="Dismiss update notification"
-        className="w-7 h-7 flex-none flex items-center justify-center rounded-[7px] text-text-muted cursor-pointer hover:text-text-strong hover:bg-surface-2 transition-colors"
+        className="w-11 h-11 -my-2 -mr-2 md:w-7 md:h-7 md:my-0 md:mr-0 flex-none flex items-center justify-center rounded-[7px] text-text-muted cursor-pointer hover:text-text-strong hover:bg-surface-2 transition-colors"
       >
         <X className="w-4 h-4" />
       </button>

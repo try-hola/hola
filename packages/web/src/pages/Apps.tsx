@@ -45,15 +45,15 @@ export const Apps: React.FC = () => {
   return (
     <div className="animate-fadein">
       <div className="flex items-end gap-3.5 mb-[22px] flex-wrap">
-        <div>
+        <div className="max-sm:w-full">
           <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Your apps</h1>
           <p className="mt-1.5 text-text-muted text-sm">
             {apps.length === 0 ? 'Nothing installed yet.' : `${runningCount} running · ${apps.length} installed`}
           </p>
         </div>
-        <div className="flex-1" />
+        <div className="flex-1 max-sm:hidden" />
         {apps.length > 0 && (
-          <div className="relative flex items-center">
+          <div className="relative flex items-center max-sm:flex-1 min-w-0">
             <span className="absolute left-[11px] flex text-text-faint">
               <Search className="w-4 h-4" />
             </span>
@@ -62,13 +62,13 @@ export const Apps: React.FC = () => {
               placeholder="Search apps…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="h-10 w-56 bg-surface-1 border border-border rounded-[10px] text-text-strong pl-[34px] pr-3 text-[13.5px] outline-none focus:border-primary"
+              className="h-10 w-full sm:w-56 bg-surface-1 border border-border rounded-[10px] text-text-strong pl-[34px] pr-3 text-[13.5px] outline-none focus:border-primary"
             />
           </div>
         )}
         <Link
           to="/catalog"
-          className="flex items-center gap-2 h-10 px-4 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition"
+          className="flex flex-none items-center gap-2 h-10 px-4 whitespace-nowrap bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition"
         >
           <Plus className="w-[18px] h-[18px]" />
           <span>Install app</span>
@@ -84,7 +84,7 @@ export const Apps: React.FC = () => {
       )}
 
       {!loading && !error && visibleApps.length > 0 && (
-        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">
+        <div className="grid gap-3 sm:gap-4 grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">
           {visibleApps.map((app) => {
             // Name + icon are persisted on the deployment at install (seeded from
             // the catalog), falling back to the app id for older records.
@@ -139,7 +139,7 @@ export const Apps: React.FC = () => {
                   onClick={(e) => e.stopPropagation()}
                   title="Manage & logs"
                   aria-label={`Manage ${displayName}`}
-                  className="absolute top-2.5 right-2.5 z-[2] w-7 h-7 flex items-center justify-center rounded-[8px] text-text-faint opacity-0 group-hover:opacity-100 hover:text-primary hover:bg-primary-weak transition"
+                  className="absolute top-2.5 right-2.5 z-[2] w-7 h-7 flex items-center justify-center rounded-[8px] text-text-faint opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 pointer-coarse:w-10 pointer-coarse:h-10 pointer-coarse:top-1 pointer-coarse:right-1 hover:text-primary hover:bg-primary-weak transition"
                 >
                   <SlidersHorizontal className="w-[15px] h-[15px]" />
                 </Link>

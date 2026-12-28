@@ -1,10 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Box,
-  Download,
-  ChevronLeft,
-  ChevronRight,
-} from 'lucide-react';
+import { Box, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { BackupStatus } from '@hola/shared';
 import { BACKUP_CONTRACT_REF, RESTORE_CONTRACT_REF } from '@hola/shared/contracts';
 import { useBackupsApi } from '../hooks/useBackupsApi';
@@ -35,12 +30,7 @@ const GRID = 'grid grid-cols-[2.4fr_1.3fr_0.8fr_1.2fr_1fr_110px] gap-[14px] px-[
 
 export const Backups: React.FC = () => {
   // API hook for data management
-  const {
-    data: backupsData,
-    loading,
-    error,
-    downloadBackup,
-  } = useBackupsApi();
+  const { data: backupsData, loading, error, downloadBackup } = useBackupsApi();
 
   // Who provides backup, and which installed apps the provider actually covers
   // (ADR 0004 Phase 4). This is the page's primary content: Hola brokers backups,
@@ -92,11 +82,11 @@ export const Backups: React.FC = () => {
           (ADR 0004). A button that posted to a stub and reported success was worse
           than no button, because it read as a backup that had been taken. */}
       <div className="flex items-end gap-3.5 mb-[18px] flex-wrap">
-        <div>
+        <div className="max-sm:w-full">
           <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Backups</h1>
           <p className="mt-1.5 text-text-muted text-sm">
-            Backups are taken by an installed provider app. Hola quiesces every app that
-            accepts the backup contract before each run.
+            Backups are taken by an installed provider app. Hola quiesces every app that accepts the backup contract
+            before each run.
           </p>
         </div>
         <div className="flex-1" />
@@ -104,7 +94,7 @@ export const Backups: React.FC = () => {
           <select
             value={statusFilter}
             onChange={(e) => handleStatusFilterChange(e.target.value as BackupStatus | 'all')}
-            className="h-10 px-3 bg-surface-1 border border-border rounded-[10px] text-sm text-text-muted focus:outline-none focus:border-primary"
+            className="h-11 sm:h-10 px-3 max-sm:w-full bg-surface-1 border border-border rounded-[10px] text-sm text-text-muted focus:outline-none focus:border-primary"
           >
             <option value="all">All status</option>
             <option value="completed">Completed</option>
@@ -116,9 +106,7 @@ export const Backups: React.FC = () => {
 
       {/* Error Display */}
       {error && (
-        <div className="bg-danger-weak border border-danger/20 text-danger rounded-card p-4 text-sm mb-4">
-          {error}
-        </div>
+        <div className="bg-danger-weak border border-danger/20 text-danger rounded-card p-4 text-sm mb-4">{error}</div>
       )}
 
       <BackupCoverage
@@ -133,83 +121,81 @@ export const Backups: React.FC = () => {
           this stays out of the way rather than showing an empty table. */}
       {items.length > 0 ? (
         <div className="mt-[18px] bg-surface-1 border border-border rounded-card overflow-hidden">
-          {/* Header row */}
-          <div
-            className={`${GRID} py-3 border-b border-border text-[11.5px] font-semibold text-text-faint uppercase tracking-[0.04em]`}
-          >
-            <div>Backup</div>
-            <div>Scope</div>
-            <div>Size</div>
-            <div>Created</div>
-            <div>Status</div>
-            <div className="text-right">Actions</div>
-          </div>
-
-          {/* Body rows */}
-          {items.map((backup) => {
-            const pill = statusPill(backup.status);
-            return (
+          {/* Six columns do not fit a phone: the table scrolls sideways inside
+              its card there rather than squeezing every column. */}
+          <div className="relative overflow-x-auto">
+            <div className="min-w-[680px] lg:min-w-0">
+              {/* Header row */}
               <div
-                key={backup.id}
-                className={`${GRID} py-[14px] border-b border-border-soft items-center`}
+                className={`${GRID} py-3 border-b border-border text-[11.5px] font-semibold text-text-faint uppercase tracking-[0.04em]`}
               >
-                {/* Backup name */}
-                <div className="flex items-center gap-[11px]">
-                  <span className="w-8 h-8 flex-none rounded-lg bg-surface-2 text-text-muted flex items-center justify-center">
-                    <Box className="w-[18px] h-[18px]" />
-                  </span>
-                  <span className="font-medium text-[13.5px]">{backup.app}</span>
-                </div>
+                <div>Backup</div>
+                <div>Scope</div>
+                <div>Size</div>
+                <div>Created</div>
+                <div>Status</div>
+                <div className="text-right">Actions</div>
+              </div>
 
-                {/* Scope */}
-                <div className="text-[13px] text-text-muted">
-                  {backup.type === 'automatic' ? 'Automatic' : 'Manual'}
-                </div>
+              {/* Body rows */}
+              {items.map((backup) => {
+                const pill = statusPill(backup.status);
+                return (
+                  <div key={backup.id} className={`${GRID} py-[14px] border-b border-border-soft items-center`}>
+                    {/* Backup name */}
+                    <div className="flex items-center gap-[11px]">
+                      <span className="w-8 h-8 flex-none rounded-lg bg-surface-2 text-text-muted flex items-center justify-center">
+                        <Box className="w-[18px] h-[18px]" />
+                      </span>
+                      <span className="font-medium text-[13.5px]">{backup.app}</span>
+                    </div>
 
-                {/* Size */}
-                <div className="font-mono text-[12.5px] text-text-muted">
-                  {formatBytes(backup.sizeBytes)}
-                </div>
+                    {/* Scope */}
+                    <div className="text-[13px] text-text-muted">
+                      {backup.type === 'automatic' ? 'Automatic' : 'Manual'}
+                    </div>
 
-                {/* Created */}
-                <div className="text-[12.5px] text-text-faint">
-                  {new Date(backup.timestamp).toLocaleString()}
-                </div>
+                    {/* Size */}
+                    <div className="font-mono text-[12.5px] text-text-muted">{formatBytes(backup.sizeBytes)}</div>
 
-                {/* Status */}
-                <div>
-                  <span
-                    className={`inline-flex items-center h-6 px-[9px] rounded-[7px] text-xs font-semibold ${pill.cls}`}
-                  >
-                    {pill.label}
-                  </span>
-                </div>
+                    {/* Created */}
+                    <div className="text-[12.5px] text-text-faint">{new Date(backup.timestamp).toLocaleString()}</div>
 
-                {/* Actions. No Delete: it posted to a route that reported a
+                    {/* Status */}
+                    <div>
+                      <span
+                        className={`inline-flex items-center h-6 px-[9px] rounded-[7px] text-xs font-semibold ${pill.cls}`}
+                      >
+                        {pill.label}
+                      </span>
+                    </div>
+
+                    {/* Actions. No Delete: it posted to a route that reported a
                     deletion it had not performed (F12), and a backup an operator
                     believes they deleted is a worse outcome than one they cannot
                     delete from here. Deleting a capture is the provider app's
                     own job until #160 surfaces its snapshots with real verbs. */}
-                <div className="flex items-center gap-1 justify-end">
-                  <button
-                    onClick={() => handleDownloadBackup(backup.id)}
-                    disabled={operationLoading[`download-${backup.id}`]}
-                    title="Download"
-                    className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-text-strong hover:bg-surface-3 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Download className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+                    <div className="flex items-center gap-1 justify-end">
+                      <button
+                        onClick={() => handleDownloadBackup(backup.id)}
+                        disabled={operationLoading[`download-${backup.id}`]}
+                        title="Download"
+                        className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-text-strong hover:bg-surface-3 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Download className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
           {/* Pagination */}
           {totalPages > 1 && backupsData && (
-            <div className="flex items-center justify-between px-[18px] py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-[18px] py-4">
               <div className="text-sm text-text-muted">
-                Page {backupsData.page} of {totalPages} (showing {items.length} of{' '}
-                {backupsData.total})
+                Page {backupsData.page} of {totalPages} (showing {items.length} of {backupsData.total})
               </div>
               <div className="flex items-center gap-1">
                 <button

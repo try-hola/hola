@@ -171,6 +171,7 @@ STUB
 cat > "$T/bin/vm-web-check" <<'STUB'
 #!/usr/bin/env bash
 [[ -n "${QS_FAIL_WEBCHECK:-}" ]] && { echo "login failed" >&2; exit 1; }
+[[ -n "${QS_WEBCHECK_LAYOUT:-}" ]] && { echo "phone layout does not fit" >&2; exit 3; }
 [[ -n "${QS_FAIL_WEBCHECK_AFTER_REBOOT:-}" && -f "$QS_DIR/rebooted" ]] && { echo "login failed" >&2; exit 1; }
 [[ -n "${QS_FAIL_WEBCHECK_RECOVERY:-}" && "$(cat "$QS_DIR/vmn" 2>/dev/null || echo 0)" -ge 2 ]] && { echo "login failed" >&2; exit 1; }
 exit 0
@@ -360,6 +361,14 @@ QS_FAIL_WEBCHECK=1 run_q login on --phase fresh
 check "login: exit 1" test "$rc" = 1
 check "login: NOT QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
 check "login: browser-login FAIL" test "$(case_field fresh browser-login result)" = FAIL
+check "login: reason is a failed sign-in" reason_has fresh browser-login "could not sign in"
+
+# 2b. signed in, but a page does not fit a phone (vm-web-check exit 3): still a FAIL,
+# reported as the layout failure it is, not as a failed sign-in.
+QS_WEBCHECK_LAYOUT=1 run_q layout on --phase fresh
+check "layout: browser-login FAIL" test "$(case_field fresh browser-login result)" = FAIL
+check "layout: reason names the phone layout" reason_has fresh browser-login "does not fit a phone viewport"
+check "layout: reason does not claim a failed sign-in" test "$(reason_has fresh browser-login "could not sign in" && echo yes)" != yes
 
 # 3. no test CA: trusted-tls is a critical SKIP in BOTH phases, everything else passes
 run_q noca off --phase all

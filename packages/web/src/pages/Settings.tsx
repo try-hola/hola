@@ -76,7 +76,7 @@ export const PrereleaseCard: React.FC = () => {
   };
 
   return (
-    <div className="bg-surface-1 border border-border rounded-card p-5">
+    <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
       <div className="font-semibold text-[15px] mb-1">Pre-release apps</div>
       <p className="text-[13px] text-text-muted mb-3.5">
         Pre-release versions may be unstable. You can join or leave a channel per app at any time.
@@ -187,7 +187,7 @@ const RegistryCredentialsCard: React.FC<{ inputClass: string; labelClass: string
   };
 
   return (
-    <div className="bg-surface-1 border border-border rounded-card p-5">
+    <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
       <div className="font-semibold text-[15px] mb-1">Registry Credentials</div>
       <p className="text-[13px] text-text-muted mb-3.5">
         Tokens for pulling private catalog packages and their images (e.g. a GHCR PAT with <code>read:packages</code>).
@@ -486,7 +486,7 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
   };
 
   return (
-    <div className="bg-surface-1 border border-border rounded-card p-5">
+    <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
       <div className="font-semibold text-[15px] mb-1">Catalog Sources</div>
       <p className="text-[13px] text-text-muted mb-3.5">
         Add your own app catalogs (the same <code>catalog.json</code> schema, hosted anywhere). Apps from custom sources
@@ -729,7 +729,7 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
  * operator page. The page itself decides what each principal may see.
  */
 export const PlatformCapabilitiesCard: React.FC = () => (
-  <div className="bg-surface-1 border border-border rounded-card p-5 flex items-center gap-4">
+  <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5 flex max-sm:flex-col max-sm:items-start items-center gap-3 sm:gap-4">
     <div className="flex-1">
       <div className="font-semibold text-[15px] mb-1">Platform capabilities</div>
       <p className="m-0 text-[13px] text-text-muted">
@@ -739,7 +739,7 @@ export const PlatformCapabilitiesCard: React.FC = () => (
     </div>
     <Link
       to="/settings/mcp"
-      className="flex-none h-[34px] px-[13px] inline-flex items-center bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
+      className="flex-none h-11 sm:h-[34px] px-[13px] inline-flex items-center whitespace-nowrap bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
     >
       Manage MCP
     </Link>
@@ -901,7 +901,7 @@ export const Settings: React.FC = () => {
 
       <div className="flex flex-col gap-4">
         {/* Profile — the signed-in identity, from the auth provider. */}
-        <div className="bg-surface-1 border border-border rounded-card p-5">
+        <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
           <div className="font-semibold text-[15px] mb-1">Profile</div>
           <p className="text-[13px] text-text-muted mb-3.5">
             {mode === 'oidc'
@@ -921,7 +921,7 @@ export const Settings: React.FC = () => {
         </div>
 
         {/* Appearance */}
-        <div className="bg-surface-1 border border-border rounded-card p-5">
+        <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
           <div className="font-semibold text-[15px] mb-1">Appearance</div>
           <p className="text-[13px] text-text-muted mb-3.5">Choose how ¡Hola! looks. System follows your device.</p>
           <div className="flex gap-2">
@@ -945,7 +945,7 @@ export const Settings: React.FC = () => {
         </div>
 
         {/* Notifications */}
-        <div className="bg-surface-1 border border-border rounded-card p-5">
+        <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
           <div className="font-semibold text-[15px] mb-4">Notifications</div>
           {notificationToggles.map((t) => {
             const on = notifications[t.key];
@@ -992,7 +992,7 @@ export const Settings: React.FC = () => {
         </div>
 
         {/* Backup */}
-        <div className="bg-surface-1 border border-border rounded-card p-5">
+        <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
           <div className="font-semibold text-[15px] mb-1">Backup</div>
           <p className="text-[13px] text-text-muted mb-3.5">Configure automated backup schedules and retention.</p>
 
@@ -1064,12 +1064,12 @@ export const Settings: React.FC = () => {
         </div>
 
         {/* System environment variables */}
-        <div className="bg-surface-1 border border-border rounded-card p-5">
-          <div className="flex items-start justify-between mb-1">
+        <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-3 mb-1">
             <div className="font-semibold text-[15px]">System environment variables</div>
             <button
               onClick={addSystemEnvVar}
-              className="h-9 px-[12px] bg-primary-weak text-primary rounded-[9px] text-[13px] font-semibold hover:bg-primary hover:text-white flex items-center gap-1.5"
+              className="h-11 sm:h-9 px-[12px] flex-none whitespace-nowrap bg-primary-weak text-primary rounded-[9px] text-[13px] font-semibold hover:bg-primary hover:text-white flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
               <span>Add variable</span>
@@ -1079,15 +1079,15 @@ export const Settings: React.FC = () => {
 
           <div className="flex flex-col gap-2">
             {localSystemEnvVars.map((envVar: SystemEnvVar, index: number) => (
-              <div key={index} className="flex items-center gap-2">
+              <div key={index} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                 <input
                   type="text"
                   placeholder="VARIABLE_NAME"
                   value={envVar.key}
                   onChange={(e) => updateSystemEnvVar(index, 'key', e.target.value)}
-                  className={`${inputClass} font-mono w-[34%] flex-none`}
+                  className={`${inputClass} font-mono w-full sm:w-[34%] flex-none`}
                 />
-                <div className="flex-1 relative">
+                <div className="flex-1 min-w-0 relative">
                   <input
                     type={envVar.isSecret && !showSecrets[envVar.key] ? 'password' : 'text'}
                     // F03: a value this user may not read comes back empty, so
@@ -1119,7 +1119,7 @@ export const Settings: React.FC = () => {
                 </label>
                 <button
                   onClick={() => removeSystemEnvVar(index)}
-                  className="w-10 h-10 bg-surface-2 border border-border rounded-[9px] text-text-muted hover:text-danger flex items-center justify-center flex-none"
+                  className="w-11 h-11 sm:w-10 sm:h-10 bg-surface-2 border border-border rounded-[9px] text-text-muted hover:text-danger flex items-center justify-center flex-none"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1144,7 +1144,7 @@ export const Settings: React.FC = () => {
 
         {/* System status */}
         {loading ? (
-          <div className="bg-surface-1 border border-border rounded-card p-5">
+          <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
             <div className="font-semibold text-[15px] mb-4">System status</div>
             <div className="animate-pulse grid grid-cols-2 gap-4">
               {[1, 2, 3, 4].map((i) => (
@@ -1156,7 +1156,7 @@ export const Settings: React.FC = () => {
             </div>
           </div>
         ) : systemStatus ? (
-          <div className="bg-surface-1 border border-border rounded-card p-5">
+          <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5">
             <div className="font-semibold text-[15px] mb-4">System status</div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -1282,7 +1282,7 @@ export const Settings: React.FC = () => {
         {/* Security: host-wide signature summary (spec 013, #650) and the
             browser sessions page (spec 012, #662). */}
         <SignatureSummaryCard />
-        <div className="bg-surface-1 border border-border rounded-card p-5 flex items-center gap-4">
+        <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5 flex max-sm:flex-col max-sm:items-start items-center gap-3 sm:gap-4">
           <div className="flex-1">
             <div className="font-semibold text-[15px] mb-1">Browser sessions</div>
             <p className="m-0 text-[13px] text-text-muted">
@@ -1291,7 +1291,7 @@ export const Settings: React.FC = () => {
           </div>
           <Link
             to="/settings/sessions"
-            className="flex-none h-[34px] px-[13px] inline-flex items-center bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
+            className="flex-none h-11 sm:h-[34px] px-[13px] inline-flex items-center whitespace-nowrap bg-surface-2 text-text-strong border border-border rounded-lg text-[13px] font-semibold hover:border-primary transition-colors"
           >
             Manage sessions
           </Link>
@@ -1306,7 +1306,7 @@ export const Settings: React.FC = () => {
         <CatalogSourcesCard inputClass={inputClass} labelClass={labelClass} />
 
         {/* Identity management notice */}
-        <div className="bg-surface-1 border border-border rounded-card p-5 flex items-start gap-3">
+        <div className="bg-surface-1 border border-border rounded-card p-4 sm:p-5 flex items-start gap-3">
           <Info className="w-4 h-4 text-info flex-none mt-0.5" />
           <div className="text-[13px] text-text-muted">
             <span className="font-medium text-text-strong">Identity management.</span> Profile information is managed

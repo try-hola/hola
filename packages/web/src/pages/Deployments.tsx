@@ -46,6 +46,10 @@ const STATUS_FILTERS: { value: DeploymentStatus | 'all'; label: string }[] = [
 ];
 
 const GRID_COLS = 'grid grid-cols-[1.8fr_1fr_1.4fr_1.1fr_130px] gap-[14px] px-[18px]';
+// Below `lg` the five columns do not fit, so each row stacks: name and actions
+// on top, status / version / updated underneath. From `lg` up it is GRID_COLS.
+const ROW_LAYOUT =
+  'flex flex-wrap items-center gap-x-3 gap-y-2 px-4 lg:grid lg:grid-cols-[1.8fr_1fr_1.4fr_1.1fr_130px] lg:gap-[14px] lg:px-[18px]';
 
 export const Deployments: React.FC = () => {
   const navigate = useNavigate();
@@ -217,8 +221,8 @@ export const Deployments: React.FC = () => {
       />
 
       {/* Header */}
-      <div className="flex items-end gap-3.5 mb-[18px] flex-wrap">
-        <div>
+      <div className="flex items-end gap-2.5 sm:gap-3.5 mb-[18px] flex-wrap">
+        <div className="max-sm:w-full">
           <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">Deployments</h1>
           <p className="mt-1.5 text-text-muted text-sm">
             Status, logs, and lifecycle controls for all {totalDeployments} installed apps. To just open an app, head to{' '}
@@ -228,12 +232,12 @@ export const Deployments: React.FC = () => {
             .
           </p>
         </div>
-        <div className="flex-1" />
+        <div className="flex-1 max-sm:hidden" />
         <button
           onClick={handleCheckUpdates}
           disabled={checkState === 'checking'}
           title="Re-check the catalog for newer versions of your installed apps"
-          className="flex items-center justify-center gap-2 h-10 min-w-[186px] px-3.5 bg-surface-1 text-text-strong border border-border rounded-[10px] text-sm font-semibold hover:border-primary transition disabled:opacity-60 disabled:cursor-not-allowed"
+          className="flex items-center justify-center gap-2 h-11 sm:h-10 min-w-[186px] max-sm:min-w-0 max-sm:flex-1 px-3.5 whitespace-nowrap bg-surface-1 text-text-strong border border-border rounded-[10px] text-sm font-semibold hover:border-primary transition disabled:opacity-60 disabled:cursor-not-allowed"
         >
           {checkState === 'checking' ? (
             <RefreshCw className="w-[16px] h-[16px] animate-spin" />
@@ -258,7 +262,7 @@ export const Deployments: React.FC = () => {
         </button>
         <Link
           to="/catalog"
-          className="flex items-center gap-2 h-10 px-4 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition"
+          className="flex flex-none items-center gap-2 h-11 sm:h-10 px-4 whitespace-nowrap bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition"
         >
           <Plus className="w-[18px] h-[18px]" />
           <span>Install app</span>
@@ -267,7 +271,7 @@ export const Deployments: React.FC = () => {
 
       {/* Toolbar: search + segmented status filter */}
       <div className="flex items-center gap-3 mb-4 flex-wrap">
-        <div className="relative flex items-center">
+        <div className="relative flex items-center max-sm:w-full">
           <span className="absolute left-[11px] flex text-text-faint">
             <Search className="w-4 h-4" />
           </span>
@@ -279,11 +283,11 @@ export const Deployments: React.FC = () => {
               setSearchTerm(e.target.value);
               setPage(1); // Reset to first page when searching
             }}
-            className="h-[38px] w-60 bg-surface-1 border border-border rounded-[9px] text-text-strong pl-[34px] pr-3 text-[13.5px] outline-none focus:border-primary"
+            className="h-11 sm:h-[38px] w-full sm:w-60 bg-surface-1 border border-border rounded-[9px] text-text-strong pl-[34px] pr-3 text-[13.5px] outline-none focus:border-primary"
           />
         </div>
 
-        <div className="flex gap-[3px] p-[3px] bg-surface-1 border border-border rounded-[9px]">
+        <div className="flex gap-[3px] p-[3px] bg-surface-1 border border-border rounded-[9px] max-sm:w-full max-sm:overflow-x-auto">
           {STATUS_FILTERS.map((f) => {
             const active = statusFilter === f.value;
             return (
@@ -293,7 +297,7 @@ export const Deployments: React.FC = () => {
                   setStatusFilter(f.value);
                   setPage(1); // Reset to first page when filtering
                 }}
-                className={`h-[30px] px-[13px] flex items-center rounded-[7px] text-[13px] font-medium cursor-pointer ${
+                className={`h-[38px] sm:h-[30px] px-[13px] flex flex-none items-center whitespace-nowrap rounded-[7px] text-[13px] font-medium cursor-pointer ${
                   active ? 'bg-primary-weak text-primary' : 'text-text-muted hover:text-text-strong'
                 }`}
               >
@@ -359,7 +363,7 @@ export const Deployments: React.FC = () => {
         <div className="bg-surface-1 border border-border rounded-card overflow-hidden">
           {/* Header row */}
           <div
-            className={`${GRID_COLS} py-3 border-b border-border text-[11.5px] font-semibold text-text-faint uppercase tracking-[0.04em]`}
+            className={`${GRID_COLS} max-lg:hidden py-3 border-b border-border text-[11.5px] font-semibold text-text-faint uppercase tracking-[0.04em]`}
           >
             <div>App</div>
             <div>Status</div>
@@ -378,18 +382,18 @@ export const Deployments: React.FC = () => {
               <div
                 key={deployment.id}
                 onClick={() => navigate(`/deployments/${deployment.id}`)}
-                className={`${GRID_COLS} py-[13px] border-b border-border-soft items-center cursor-pointer hover:bg-surface-2`}
+                className={`${ROW_LAYOUT} py-[13px] border-b border-border-soft items-center cursor-pointer hover:bg-surface-2`}
               >
-                <div className="flex items-center gap-[11px] min-w-0">
+                <div className="flex items-center gap-[11px] min-w-0 max-lg:grow max-lg:basis-[calc(100%-160px)]">
                   <AppIcon name={displayName} emoji={displayIcon} size={34} />
                   <span className="font-semibold text-sm truncate">{displayName}</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-lg:order-1 max-lg:pl-[45px]">
                   <StatusBadge status={deployment.status} />
                   {/* #774: queued work waiting on SSO — a pause beside the status, not an error. */}
                   {deployment.waitingOn && <WaitingOnBadge waitingOn={deployment.waitingOn} />}
                 </div>
-                <div className="font-mono text-[12.5px] text-text-muted flex items-center gap-1.5 min-w-0">
+                <div className="font-mono text-[12.5px] text-text-muted flex items-center gap-1.5 min-w-0 max-lg:order-1">
                   {/* #428 / spec 005: channel pill — running build wins over the
                     followed channel when known (pillFor, data-model.md). */}
                   {(() => {
@@ -410,8 +414,10 @@ export const Deployments: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <div className="text-[12.5px] text-text-faint truncate">{deployment.lastUpdated}</div>
-                <div className="flex items-center gap-1 justify-end">
+                <div className="text-[12.5px] text-text-faint truncate max-lg:order-1 max-lg:basis-full max-lg:pl-[45px]">
+                  {deployment.lastUpdated}
+                </div>
+                <div className="flex items-center gap-1 justify-end max-lg:ml-auto">
                   {deployment.status === 'running' && deployment.url && (
                     <a
                       href={deployment.url}
@@ -419,7 +425,7 @@ export const Deployments: React.FC = () => {
                       rel="noopener noreferrer"
                       title="Open"
                       onClick={(e) => e.stopPropagation()}
-                      className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-primary hover:bg-primary-weak transition-colors"
+                      className="w-11 h-11 lg:w-[30px] lg:h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-primary hover:bg-primary-weak transition-colors"
                     >
                       <ExternalLink className="w-4 h-4" />
                     </a>
@@ -430,7 +436,7 @@ export const Deployments: React.FC = () => {
                       e.stopPropagation();
                       handleAction(deployment.id, 'restart');
                     }}
-                    className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-text-strong hover:bg-surface-3 transition-colors"
+                    className="w-11 h-11 lg:w-[30px] lg:h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-text-strong hover:bg-surface-3 transition-colors"
                   >
                     <RefreshCw className="w-4 h-4" />
                   </button>
@@ -441,7 +447,7 @@ export const Deployments: React.FC = () => {
                       setDeleteError(null);
                       setPendingDelete({ id: deployment.id, name: deployment.name });
                     }}
-                    className="w-[30px] h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-danger hover:bg-danger-weak transition-colors"
+                    className="w-11 h-11 lg:w-[30px] lg:h-[30px] flex items-center justify-center rounded-[7px] text-text-muted hover:text-danger hover:bg-danger-weak transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -469,7 +475,7 @@ export const Deployments: React.FC = () => {
                 onClick={() => setPage(page - 1)}
                 disabled={!hasPrevPage}
                 title="Previous page"
-                className="w-7 h-7 flex items-center justify-center border border-border rounded-[7px] text-text-faint hover:text-text-strong disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-11 h-11 sm:w-7 sm:h-7 flex items-center justify-center border border-border rounded-[7px] text-text-faint hover:text-text-strong disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -477,7 +483,7 @@ export const Deployments: React.FC = () => {
                 onClick={() => setPage(page + 1)}
                 disabled={!hasNextPage}
                 title="Next page"
-                className="w-7 h-7 flex items-center justify-center border border-border rounded-[7px] text-text-faint hover:text-text-strong disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-11 h-11 sm:w-7 sm:h-7 flex items-center justify-center border border-border rounded-[7px] text-text-faint hover:text-text-strong disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>

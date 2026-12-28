@@ -3,8 +3,9 @@
 #
 # No desktop, no VNC: drives Chromium (Playwright) from the container against the
 # dashboard URL over the network — loads the login page, signs in the way the
-# dashboard asks for, asserts the dashboard renders, and writes screenshots to
-# logs/web-check.
+# dashboard asks for, asserts the dashboard renders, checks every top-level page fits
+# an iPhone-sized viewport (no sideways scroll, content full width), and writes
+# screenshots to logs/web-check.
 #
 # Usage: bin/vm-web-check [--url URL] [--key KEY] [--vmid VMID] [--out DIR]
 #

@@ -32,7 +32,7 @@ function App() {
               path="/*"
               element={
                 <RequireAuth>
-                  <div className="min-h-screen bg-surface-0 text-text-strong">
+                  <div className="min-h-dvh bg-surface-0 text-text-strong">
                     <AppShell>
                       <Routes>
                         <Route path="/" element={<Navigate to="/apps" replace />} />

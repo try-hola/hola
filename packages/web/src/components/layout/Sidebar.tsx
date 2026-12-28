@@ -10,6 +10,7 @@ import {
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
+  X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SidebarVersion } from './SidebarVersion';
@@ -37,13 +38,34 @@ const navigationItems: NavigationItem[] = [
   { name: 'Settings', path: '/settings', icon: Settings },
 ];
 
+/** The element the top bar's menu button controls (`aria-controls`). */
+export const SIDEBAR_ID = 'app-sidebar';
+
 interface SidebarProps {
   isCollapsed: boolean;
   onToggleCollapse: () => void;
+  /**
+   * From `md` up the sidebar is docked (and can collapse to an icon rail);
+   * below it, it is an off-canvas drawer the top bar's menu button opens.
+   */
+  isDesktop?: boolean;
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
+  ref?: React.Ref<HTMLElement>;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  isCollapsed,
+  onToggleCollapse,
+  isDesktop = true,
+  mobileOpen = false,
+  onMobileClose,
+  ref,
+}) => {
   const location = useLocation();
+  // A closed drawer is off-screen: keep it out of the tab order and the
+  // accessibility tree too.
+  const hiddenDrawer = !isDesktop && !mobileOpen;
 
   const isActive = (path: string) => {
     if (path === '/apps') {
@@ -54,16 +76,36 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
 
   return (
     <aside
-      className={`${
-        isCollapsed ? 'w-[64px]' : 'w-[228px]'
-      } flex-none bg-surface-1 border-r border-border flex flex-col transition-[width] duration-200 overflow-hidden`}
+      ref={ref}
+      id={SIDEBAR_ID}
+      aria-label="Main navigation"
+      inert={hiddenDrawer}
+      // Tailwind v4's translate-x-* set the `translate` property, not `transform`.
+      // Visibility is transitioned only on the way out (it stays visible while the
+      // drawer slides away); on the way in it must flip at once, or the element is
+      // still `visibility: hidden` when the focus trap moves focus into it.
+      className={`${isCollapsed ? 'md:w-[64px]' : 'md:w-[228px]'} ${
+        mobileOpen
+          ? 'max-md:translate-x-0 max-md:shadow-dialog transition-[width,translate]'
+          : 'max-md:-translate-x-full max-md:invisible transition-[width,translate,visibility]'
+      } fixed inset-y-0 left-0 z-40 w-[280px] max-w-[85vw] md:static md:z-auto md:max-w-none flex-none bg-surface-1 border-r border-border flex flex-col duration-200 overflow-hidden`}
     >
       {/* Brand */}
-      <div className="h-[60px] flex-none flex items-center gap-3 px-[18px] border-b border-border-soft">
+      <div className="h-[calc(60px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-[60px] md:pt-0 flex-none flex items-center gap-3 px-[18px] border-b border-border-soft">
         <div className="w-[30px] h-[30px] flex-none rounded-lg bg-gradient-to-br from-primary to-violet flex items-center justify-center text-white font-bold text-[17px] shadow-[0_2px_10px_rgba(91,140,255,0.4)]">
           h
         </div>
         {!isCollapsed && <div className="font-semibold text-[17px] tracking-[-0.01em]">Hola</div>}
+        {!isDesktop && (
+          <button
+            type="button"
+            onClick={onMobileClose}
+            aria-label="Close navigation"
+            className="ml-auto -mr-[6px] w-11 h-11 flex-none flex items-center justify-center rounded-[9px] text-text-muted cursor-pointer hover:bg-surface-2 hover:text-text-strong transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
       </div>
 
       {/* Navigation */}
@@ -76,10 +118,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
               key={item.name}
               to={item.path}
               title={item.name}
-              className={`relative flex items-center gap-3 px-[11px] py-[9px] rounded-[9px] text-[13.5px] font-medium whitespace-nowrap transition-colors ${
-                active
-                  ? 'bg-primary-weak text-primary'
-                  : 'text-text-muted hover:bg-surface-2 hover:text-text-strong'
+              aria-current={active ? 'page' : undefined}
+              onClick={onMobileClose}
+              className={`relative flex items-center gap-3 px-[11px] py-[12px] md:py-[9px] rounded-[9px] text-[13.5px] font-medium whitespace-nowrap transition-colors ${
+                active ? 'bg-primary-weak text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-strong'
               }`}
             >
               <span className={`flex flex-none ${active ? 'text-primary' : ''}`}>
@@ -91,30 +133,31 @@ export const Sidebar: React.FC<SidebarProps> = ({ isCollapsed, onToggleCollapse 
                   {item.badge}
                 </span>
               )}
-              {item.badge && isCollapsed && (
-                <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-primary" />
-              )}
+              {item.badge && isCollapsed && <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-primary" />}
             </Link>
           );
         })}
       </nav>
 
       {/* Version + collapse */}
-      <div className="flex-none p-3 border-t border-border-soft flex flex-col gap-px">
+      <div className="flex-none p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t border-border-soft flex flex-col gap-px">
         <SidebarVersion isCollapsed={isCollapsed} />
-        <button
-          onClick={onToggleCollapse}
-          className="w-full flex items-center gap-3 px-[11px] py-[9px] rounded-[9px] cursor-pointer text-text-muted text-[13.5px] hover:bg-surface-2 hover:text-text-strong transition-colors"
-        >
-          <span className="flex flex-none">
-            {isCollapsed ? (
-              <PanelLeftOpen className="w-[18px] h-[18px]" />
-            ) : (
-              <PanelLeftClose className="w-[18px] h-[18px]" />
-            )}
-          </span>
-          {!isCollapsed && <span>Collapse</span>}
-        </button>
+        {/* Collapsing to an icon rail is a docked-sidebar affordance only. */}
+        {isDesktop && (
+          <button
+            onClick={onToggleCollapse}
+            className="w-full flex items-center gap-3 px-[11px] py-[9px] rounded-[9px] cursor-pointer text-text-muted text-[13.5px] hover:bg-surface-2 hover:text-text-strong transition-colors"
+          >
+            <span className="flex flex-none">
+              {isCollapsed ? (
+                <PanelLeftOpen className="w-[18px] h-[18px]" />
+              ) : (
+                <PanelLeftClose className="w-[18px] h-[18px]" />
+              )}
+            </span>
+            {!isCollapsed && <span>Collapse</span>}
+          </button>
+        )}
       </div>
     </aside>
   );

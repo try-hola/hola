@@ -11,7 +11,9 @@ function takeFlag(key: string): boolean {
     const had = window.sessionStorage.getItem(key) === '1';
     if (had) window.sessionStorage.removeItem(key);
     return had;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -64,7 +66,7 @@ export const Login: React.FC = () => {
   // hasn't yet decided whether to redirect or fall back to the manual button.
   if (status === 'loading' || autoRedirecting || (mode === 'oidc' && !decided.current)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-surface-0 text-text-strong px-4">
+      <div className="min-h-dvh flex items-center justify-center bg-surface-0 text-text-strong px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <div className="flex flex-col items-center gap-3 animate-fadein">
           <Loader2 className="w-6 h-6 text-primary animate-spin" />
           <p className="text-text-muted text-sm">Signing you in…</p>
@@ -95,7 +97,7 @@ export const Login: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-surface-0 text-text-strong px-4">
+    <div className="min-h-dvh flex items-center justify-center bg-surface-0 text-text-strong px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <div className="w-full max-w-[380px] animate-fadein">
         <div className="flex items-center gap-3 mb-7 justify-center">
           <div className="w-10 h-10 rounded-[11px] bg-primary/15 border border-primary/30 flex items-center justify-center">
@@ -113,12 +115,15 @@ export const Login: React.FC = () => {
           </p>
 
           {mode === 'oidc' && rejected && (
-            <div role="alert" className="mb-4 rounded-[10px] border border-warning/40 bg-warning/10 p-3 text-[13px] text-text-strong">
+            <div
+              role="alert"
+              className="mb-4 rounded-[10px] border border-warning/40 bg-warning/10 p-3 text-[13px] text-text-strong"
+            >
               <p className="font-semibold mb-1">The Hola server did not accept your sign-in.</p>
               <p className="text-text-muted">
-                Your identity provider signed you in, but the server could not verify the token —
-                usually because it cannot fetch the provider&apos;s keys (for example over a certificate it
-                does not trust). Run <code>hola doctor</code> on your machine to see why, then try again.
+                Your identity provider signed you in, but the server could not verify the token — usually because it
+                cannot fetch the provider&apos;s keys (for example over a certificate it does not trust). Run{' '}
+                <code>hola doctor</code> on your machine to see why, then try again.
               </p>
             </div>
           )}

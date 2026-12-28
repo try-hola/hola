@@ -66,10 +66,12 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   return (
     <div
       className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4"
-      onClick={() => { if (!busy) onCancel(); }}
+      onClick={() => {
+        if (!busy) onCancel();
+      }}
     >
       <div
-        className="bg-surface-0 rounded-xl border border-border w-full max-w-md overflow-hidden"
+        className="bg-surface-0 rounded-xl border border-border w-full max-w-md max-h-full overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -85,9 +87,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
               >
                 {icon}
               </div>
-              <div className="min-w-0">
-                {heading}
-              </div>
+              <div className="min-w-0">{heading}</div>
             </div>
           ) : (
             heading

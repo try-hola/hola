@@ -335,9 +335,17 @@ q_browser_login() {
   local d=${1:-fresh/web}
   if is_dry; then log "DRY_RUN: vm-web-check --url $DASHBOARD_URL --vmid $VMID"; return 0; fi
   mkdir -p "$LOG_DIR/$d"
+  local rc=0
   "$BIN_DIR/vm-web-check" --url "$DASHBOARD_URL" --key "$API_KEY" --vmid "$VMID" --out "$LOG_DIR/$d" \
-    > "$LOG_DIR/$d/vm-web-check.log" 2>&1 \
-    || { Q_REASON="vm-web-check could not sign in to the dashboard (logs/vm-qualify/$d/)"; return 1; }
+    > "$LOG_DIR/$d/vm-web-check.log" 2>&1 || rc=$?
+  (( rc == 0 )) && return 0
+  # Exit 3: the sign-in worked, but a dashboard page does not fit a phone viewport.
+  if (( rc == 3 )); then
+    Q_REASON="vm-web-check signed in, but a dashboard page does not fit a phone viewport (logs/vm-qualify/$d/)"
+  else
+    Q_REASON="vm-web-check could not sign in to the dashboard (logs/vm-qualify/$d/)"
+  fi
+  return 1
 }
 q_catalog_browse() {
   if is_dry; then return 0; fi
