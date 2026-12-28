@@ -55,6 +55,9 @@ case "$args" in
     # QS_UNINSTALL_404: the field failure of rc.21 — the DELETE went out, the record was already
     # gone when the server answered, and the CLI exited 1 with the server's message.
     if [[ -n "${QS_UNINSTALL_404:-}" ]]; then echo absent > "$QS_DIR/dstate"; echo "Uninstalling dep1…"; echo "Deployment not found: dep1" >&2; exit 1; fi
+    # QS_UNINSTALL_RESENT: the same resent DELETE with the hola#811 CLI, which confirms the
+    # deployment is gone with a second read and exits 0 saying it was already removed.
+    if [[ -n "${QS_UNINSTALL_RESENT:-}" ]]; then echo absent > "$QS_DIR/dstate"; echo "Uninstalling dep1…"; echo "Uninstalled dep1: already removed (the server had already completed it)."; exit 0; fi
     echo absent > "$QS_DIR/dstate" ;;
   *" uninstall "*) echo absent > "$QS_DIR/dstate" ;;
   *" deployments "*)
@@ -586,6 +589,14 @@ check "unboth: and the leftover containers" reason_has fresh uninstall "containe
 UNINSTALL_TIMEOUT=1 broken unleft fresh uninstall FAIL QS_UNINSTALL_LEFTOVER=1 --phase fresh
 check "unleft: a clean CLI exit with leftovers says so" reason_has fresh uninstall "after a successful uninstall: hola-dep1-app-1"
 check "unleft: logs kept" test -s "$QS_DIR/logs/fresh/uninstall-server.log"
+# hola#811: the fixed CLI exits 0 on a resent DELETE it confirmed; the case passes on that exit
+# only because the host is still checked, which the leftover variant proves.
+QS_UNINSTALL_RESENT=1 run_q unresent on --phase fresh
+check "unresent: uninstall passes" test "$(case_field fresh uninstall result)" = PASS
+check "unresent: the stub took the resent path" grep -q "already removed" "$QS_DIR/logs/fresh/uninstall.log"
+check "unresent: the note is logged" grep -q "already removed when its DELETE was answered 404" "$QS_DIR/err.txt"
+UNINSTALL_TIMEOUT=1 QS_UNINSTALL_LEFTOVER=1 broken unresentleft fresh uninstall FAIL QS_UNINSTALL_RESENT=1 --phase fresh
+check "unresentleft: a 0 exit does not hide leftovers" reason_has fresh uninstall "after a successful uninstall: hola-dep1-app-1"
 check "full: a clean uninstall keeps no failure logs" test ! -e "$T/run-full/logs/fresh/uninstall-server.log"
 
 # the reboot cases are real in the dry run too (listed, never executed)

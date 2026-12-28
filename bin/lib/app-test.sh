@@ -324,6 +324,10 @@ at_uninstall() {
     err "    $AT_UNINSTALL_ERROR"
     failed=1
   fi
+  # hola#811: a DELETE answered 404 that the CLI confirmed with a second read is a success
+  # (exit 0); the containers are still checked below exactly as for any other uninstall.
+  grep -q "already removed (the server had already completed it)" "$logdir/uninstall.log" 2>/dev/null &&
+    warn "    note: the CLI found $AT_DEPLOY_ID already removed when its DELETE was answered 404 (hola#811)"
   # `compose down` of a multi-container stack can lag the API response, so poll for
   # the containers to actually disappear rather than asserting immediately (avoids a
   # false "still present" on a slow teardown).

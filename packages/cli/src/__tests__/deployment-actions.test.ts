@@ -471,6 +471,141 @@ describe('deployment lifecycle actions', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  // --- hola#811: a resent DELETE answered 404 after the first copy removed it ---
+
+  // The GET before the DELETE finds the deployment; what the confirming GET
+  // after a 404 DELETE answers is the second value.
+  const byIdThen = (after: () => unknown) => {
+    let n = 0;
+    return vi.fn(async () => {
+      n += 1;
+      if (n === 1) return { id: 'dep1', name: 'Gitea' };
+      return after();
+    });
+  };
+  const deleteNotFound = () =>
+    vi.fn(async () => {
+      throw new HolaApiError('Deployment not found: dep1', 404, { code: 'NOT_FOUND' });
+    });
+  const getNotFound = () => {
+    throw new HolaApiError('Deployment not found: dep1', 404, { code: 'NOT_FOUND' });
+  };
+
+  it('uninstall: a DELETE 404 confirmed gone by a second GET is a success that says it was already removed', async () => {
+    const sdk = makeSdk({ deployments: { byId: byIdThen(getNotFound), delete: deleteNotFound() } });
+    const res = await runUninstall('dep1', { yes: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(sdk.deployments.delete).toHaveBeenCalledTimes(1);
+    expect(sdk.deployments.byId).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({ uninstalled: 'dep1', alreadyRemoved: true });
+    expect(process.exitCode).toBe(0);
+    expect(console.log).toHaveBeenCalledWith(
+      'Uninstalled Gitea: already removed (the server had already completed it).',
+    );
+    expect(stdout()).toContain('any warnings it carried are not shown');
+    expect(stdout()).not.toContain('Uninstalled Gitea.');
+    expect(stderr()).toEqual([]);
+  });
+
+  it('uninstall --json: a DELETE 404 confirmed gone prints one JSON result marked alreadyRemoved', async () => {
+    const sdk = makeSdk({ deployments: { byId: byIdThen(getNotFound), delete: deleteNotFound() } });
+    await runUninstall('dep1', { yes: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    const parsed = JSON.parse(stdout());
+    expect(parsed).toEqual({
+      uninstalled: 'dep1',
+      alreadyRemoved: true,
+      note: "The server's reply to the first uninstall request was not received, so any warnings it carried are not shown.",
+    });
+    expect(parsed.error).toBeUndefined();
+    expect(stderr()).toEqual([]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('uninstall: a DELETE 404 for a deployment the confirming GET still finds fails and says it still exists', async () => {
+    const sdk = makeSdk({
+      deployments: { byId: byIdThen(() => ({ id: 'dep1', name: 'Gitea' })), delete: deleteNotFound() },
+    });
+    const res = await runUninstall('dep1', { yes: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(res).toBeUndefined();
+    expect(sdk.deployments.byId).toHaveBeenCalledTimes(2);
+    expect(process.exitCode).toBe(1);
+    expect(stderr().join('\n')).toContain('the deployment still exists: it was not uninstalled');
+    expect(stdout()).not.toMatch(/Uninstalled/);
+  });
+
+  it('uninstall --json: a DELETE 404 for a deployment that still exists is one JSON error document', async () => {
+    const sdk = makeSdk({
+      deployments: { byId: byIdThen(() => ({ id: 'dep1', name: 'Gitea' })), delete: deleteNotFound() },
+    });
+    await runUninstall('dep1', { yes: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    const parsed = JSON.parse(stdout());
+    expect(parsed.error).toMatchObject({ code: 'UNINSTALL_NOT_CONFIRMED', details: { deploymentId: 'dep1' } });
+    expect(parsed.error.message).toContain('still exists');
+    expect(parsed.uninstalled).toBeUndefined();
+    expect(stderr()).toEqual([]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('uninstall: a DELETE 404 whose confirming GET fails otherwise is not reported as removed', async () => {
+    const sdk = makeSdk({
+      deployments: {
+        byId: byIdThen(() => {
+          throw new HolaApiError('Internal error', 500, { code: 'INTERNAL_ERROR' });
+        }),
+        delete: deleteNotFound(),
+      },
+    });
+    const res = await runUninstall('dep1', { yes: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+    expect(stderr().join('\n')).toContain('checking whether it is gone failed: Internal error');
+    expect(stdout()).not.toMatch(/Uninstalled/);
+  });
+
+  it('uninstall: a DELETE 500 is still a failure and is not double-checked', async () => {
+    const sdk = makeSdk({
+      deployments: {
+        delete: vi.fn(async () => {
+          throw new HolaApiError('Internal error', 500, { code: 'INTERNAL_ERROR' });
+        }),
+      },
+    });
+    const res = await runUninstall('dep1', { yes: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(res).toBeUndefined();
+    expect(sdk.deployments.byId).toHaveBeenCalledTimes(1);
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Internal error'));
+    expect(stdout()).not.toMatch(/Uninstalled/);
+  });
+
+  it('uninstall --json: a DELETE 500 is the server error as one JSON document, unchanged', async () => {
+    const sdk = makeSdk({
+      deployments: {
+        delete: vi.fn(async () => {
+          throw new HolaApiError('Internal error', 500, { code: 'INTERNAL_ERROR' });
+        }),
+      },
+    });
+    await runUninstall('dep1', { yes: true, json: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(JSON.parse(stdout()).error).toMatchObject({
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Internal error',
+    });
+    expect(stderr()).toEqual([]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('uninstall: a 404 from the GET before any DELETE is still "Deployment not found" and exits 1', async () => {
+    const sdk = makeSdk({ deployments: { byId: notFound() } });
+    const res = await runUninstall('nope', { yes: true }, { sdk: sdk as unknown as HolaSdk });
+    expect(res).toBeUndefined();
+    expect(sdk.deployments.delete).not.toHaveBeenCalled();
+    expect(sdk.deployments.byId).toHaveBeenCalledTimes(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Deployment not found: nope'));
+    expect(stdout()).not.toMatch(/already removed/);
+    expect(process.exitCode).toBe(1);
+  });
+
   // --- spec 016: explicit confirmation without a terminal (#616) -------------
 
   it('uninstall without a terminal and without --yes refuses, deletes nothing, exits 1', async () => {
