@@ -55,7 +55,10 @@ export const Topbar: React.FC<TopbarProps> = ({
   const label = user?.name || user?.email;
 
   return (
-    <header className="sticky top-0 md:static h-[calc(60px+env(safe-area-inset-top))] md:h-[60px] pt-[env(safe-area-inset-top)] md:pt-0 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] md:px-[22px] flex-none flex items-center gap-2 md:gap-4 border-b border-border bg-surface-0/80 backdrop-blur-md z-[5]">
+    // Sticky below `md`, where the page scrolls under it: z-[25] keeps in-page
+    // popovers (z-20) beneath it, and the drawer (z-40) and its backdrop (z-30)
+    // above it. Docked, it is static and <main> scrolls below it, as before.
+    <header className="sticky top-0 md:static h-[calc(60px+env(safe-area-inset-top))] md:h-[60px] pt-[env(safe-area-inset-top)] md:pt-0 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] md:px-[22px] flex-none flex items-center gap-2 md:gap-4 border-b border-border bg-surface-0/80 backdrop-blur-md z-[25] md:z-[5]">
       {/* Phones: menu button + logo mark open the off-canvas navigation */}
       <button
         ref={menuButtonRef}
