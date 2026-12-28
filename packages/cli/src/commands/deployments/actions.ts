@@ -1,4 +1,4 @@
-import { HolaSdk } from '@hola/sdk';
+import { HolaApiError, HolaSdk } from '@hola/sdk';
 import type {
   GetDeploymentResponse,
   PostDeploymentActionResponse,
@@ -6,7 +6,7 @@ import type {
   PromoteDeploymentResponse,
 } from '@hola/shared';
 
-import { watchJob, reportDeployError, printJsonError } from '../../lib/deploy-flow';
+import { watchJob, reportDeployError, printJsonError, DeployAbort } from '../../lib/deploy-flow';
 import { maybeNotifyUpdate } from '../../lib/update-notice';
 import type { Prompter } from '../../install/prompter';
 import { requireConfirmation, reportConfirmationError } from '../../lib/confirm';
@@ -241,6 +241,41 @@ export interface UninstallOptions {
   force?: boolean;
 }
 
+/** The server's own "not found" answer (HTTP 404), as opposed to any other failure. */
+function isNotFound(err: unknown): err is HolaApiError {
+  return err instanceof HolaApiError && err.status === 404;
+}
+
+const ALREADY_REMOVED_NOTE =
+  "The server's reply to the first uninstall request was not received, so any warnings it carried are not shown.";
+
+/**
+ * hola#811: the uninstall DELETE answered 404 for a deployment the CLI's own GET
+ * had just found. The HTTP client can resend a DELETE whose connection closed
+ * before the reply arrived, and the server's DELETE is not idempotent, so that
+ * 404 can be the answer to a second copy after the first one completed. Read the
+ * deployment again to tell the cases apart: still absent means it was removed,
+ * still present means the uninstall did not happen. Returns only when it is gone.
+ */
+async function confirmRemoved(sdk: HolaSdk, deploymentId: string, deleteError: HolaApiError): Promise<void> {
+  try {
+    await sdk.deployments.byId(deploymentId);
+  } catch (err) {
+    if (isNotFound(err)) return;
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new DeployAbort(
+      `The uninstall of ${deploymentId} was answered "${deleteError.message}", and checking whether it is gone failed: ${msg}. ` +
+        `Check it with 'hola show ${deploymentId}' once the API answers.`,
+      { code: 'UNINSTALL_NOT_CONFIRMED', details: { deploymentId } },
+    );
+  }
+  throw new DeployAbort(
+    `The uninstall of ${deploymentId} was answered "${deleteError.message}", but the deployment still exists: it was not uninstalled. ` +
+      `Check it with 'hola show ${deploymentId}'.`,
+    { code: 'UNINSTALL_NOT_CONFIRMED', details: { deploymentId } },
+  );
+}
+
 /**
  * Uninstall a deployment via DELETE /api/deployments/:id — stops its containers,
  * deprovisions auth, and removes its record, releases, and data. Destructive and
@@ -250,7 +285,7 @@ export async function runUninstall(
   deploymentId: string,
   opts: UninstallOptions,
   injected?: { sdk?: HolaSdk; prompter?: Prompter; isTTY?: boolean },
-): Promise<{ uninstalled: string } | undefined> {
+): Promise<{ uninstalled: string; alreadyRemoved?: true } | undefined> {
   const sdk = injected?.sdk ?? new HolaSdk();
   // Under --json stdout carries exactly one JSON document (the result or the error),
   // so progress prose is suppressed and errors are reported as JSON, like rollback.
@@ -281,19 +316,41 @@ export async function runUninstall(
     });
 
     out(opts.force ? `Force-uninstalling ${deploymentId}…` : `Uninstalling ${deploymentId}…`);
-    const result = await sdk.deployments.delete(deploymentId, { force: opts.force === true });
+    let result: Awaited<ReturnType<HolaSdk['deployments']['delete']>>;
+    let alreadyRemoved = false;
+    try {
+      result = await sdk.deployments.delete(deploymentId, { force: opts.force === true });
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+      await confirmRemoved(sdk, deploymentId, err);
+      alreadyRemoved = true;
+      result = undefined;
+    }
     // What is left for the operator to do by hand (spec 010: the private-ingress
     // device record to delete in the Tailscale admin console). Never dropped.
     const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
 
     if (opts.json) {
-      console.log(JSON.stringify({ uninstalled: deploymentId, ...(warnings.length ? { warnings } : {}) }, null, 2));
+      console.log(
+        JSON.stringify(
+          {
+            uninstalled: deploymentId,
+            ...(alreadyRemoved ? { alreadyRemoved: true, note: ALREADY_REMOVED_NOTE } : {}),
+            ...(warnings.length ? { warnings } : {}),
+          },
+          null,
+          2,
+        ),
+      );
+    } else if (alreadyRemoved) {
+      out(`Uninstalled ${name}: already removed (the server had already completed it).`);
+      out(`Note: ${ALREADY_REMOVED_NOTE}`);
     } else {
       out(`Uninstalled ${name}.`);
       for (const w of warnings) out(`Warning: ${w}`);
     }
     await maybeNotifyUpdate(sdk, opts);
-    return { uninstalled: deploymentId };
+    return { uninstalled: deploymentId, ...(alreadyRemoved ? { alreadyRemoved: true } : {}) };
   } catch (err) {
     if (reportConfirmationError(err, opts.json)) return undefined;
     return reportDeployError(err, { json: opts.json });
