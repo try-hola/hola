@@ -910,3 +910,69 @@ plan.md § Slice 06 (a platform change in `render.ts`), not decided here.
 | Upgrade from the published bundles on a real Hola | Needs the bundles and OPEN-2 |
 | Backup and restore of either app through Hola | Implementation (T743) on a host with the bundles |
 | Real MCP clients, arm64, a public host | Slice 07 |
+
+## Slice 07 reconciliation (MCP Gateway 07, 2026-12-27)
+
+Desk reconciliation for the slice 07 design, read from the repositories and issues; nothing below
+was measured in this pass. Anchors: hola `main` `28cc9c6`, try-hola/apps `main` `11514a8`.
+
+**Shipped since slice 06's design.**
+
+| Item | Where | State |
+|---|---|---|
+| Slices 02–06 | #736, #743, #764, #769 | merged; in `cli-v0.11.0-rc.19` (2026-12-20), `rc.20` (2026-12-22), `rc.21` (2026-12-24), all pre-releases |
+| Pilot bundles | apps#273, merged 2026-12-22, rollout approved by the owner | Omnigraph 0.2.0 and Hindsight 0.3.2 in `catalog.json` `gatedVersions`, `minHolaVersion` `0.11.0-rc.20`; stable versions 0.1.1 / 0.2.1 unchanged; qualification records at `community`, `local-docker`, platform rc.20 |
+| `MCP_MIN_HOLA_VERSION` | apps `bin/validate-manifest.mjs` | `0.11.0-rc.19` |
+| Route under enforced isolation | #779, fixed in #785 (`41f99ea`) | in rc.20 |
+| Credential file re-read, Host per target, `unused` state, `upgradeValue` after rollback | #768, #766, #767, #770 | closed |
+| Upstream auth response or redirect replaced by a neutral error | #744 (`031bd0f`) | closed |
+| Cleanup queue persisted | #747 item 1 (`4c30b80`, `config/mcp/oauth-cleanup.json`) | shipped; #747 open for item 2 |
+| Slice 05 follow-ups | #763 (`28eef05`) | shipped; issue open |
+| Interrupted rollback reconciles MCP after a settle | #794 (`de3579a`) | merged |
+| Docker-gated MCP suites in CI | `.github/workflows/integration.yml` step "root-only MCP suites" (`test:integration:root`: gateway, adapter, oauth, gateway-auth, operator, pilot, route-isolation; `mcp-channel-isolation` in `test:integration`) | runs on push and pull request; not a required check (#635) |
+
+**#750 item status.** 1 PRM over https: open (no https issuer in any suite). 2 full stack: partly
+(`mcp-route-isolation.it.ts` uses real Traefik with Hola's emitted route, but a stub ext_authz and a
+fake deployment source; `mcp-operator.it.ts` the real adapter without Traefik or Authentik); the
+compose-profile stack on a host is open. 3 real clients: open. 4 concurrency: owner decision. 5
+private sources behind a userland proxy: open. 6 handshake fan-out: documented
+(`docs/mcp-clients.md` § What a client may see). 7 Tailscale: documented as unsupported. 8 CI lane:
+done; dangling anonymous volumes: open. 9 `mcp-init` on real named volumes: proven inside suites,
+no dedicated committed proof (T822 checks).
+
+**#751 status.** Items 1 (separate adapter image), 2 (encryption at rest), 3 (`statSync` per request
+in `mcp-auth/watched.ts`, synchronous `usage.json` write in `mcp-auth/usage.ts`) and 5 (no rename
+primitive) open; item 4 documented ("about every two minutes"); the two plan-text gaps corrected
+(plan.md Storage row and D05-18).
+
+**#747 item 2.** `provisioner.ts` `deleteMcpAccessTokens` uses the admin bootstrap token; the
+provisioner also uses it for the LDAP outpost. Authorization does not depend on deletion.
+
+**Concurrency today.** `mcp/settings.ts`: `MCP_DEFAULT_RATE_LIMIT_PER_MINUTE = 600`,
+`MCP_DEFAULT_RESPONSE_IDLE_TIMEOUT_SECONDS = 120`; `render.ts` emits `localRateLimit` and
+`responseIdleTimeout`; status reports `concurrencyBound: 'none'` (`packages/shared/src/index.ts`).
+No `inFlightReq` middleware exists in the repository.
+
+**Harness.** `bin/vm-qualify` phases `fresh|update|recovery|catalog|all|full`, Proxmox only; no MCP
+case exists. `packages/release/src/decision/inputs.ts` reads every file in
+`docs/release/qualification/`, so an MCP-only report there would enter the core decision.
+
+**Pins.** Gateway: `packages/server/platform-images/agentgateway/Dockerfile`, v1.8.1 by digest.
+Authentik `ghcr.io/goauthentik/server:2025.10` and Traefik `traefik:v3.5.6` are pinned by tag in
+`packages/compose/docker-compose.yml` (the PoC compose pins them by digest); the run records what
+the host pulled.
+
+**Stale text found.** Launch claims HC-027 ("a draft with no implementation") and HC-026 (an app's
+own `/mcp` routed like any endpoint; fresh pilot installs close it); Hindsight's qualification record
+(empty slot "invalid"); the vendored pilot fixtures in
+`packages/server/src/__tests__/fixtures/mcp/pilot/` (Hindsight 0.3.0, floors `0.11.0`) behind the
+published bundles; data-model.md § Slice 06 (empty slot `invalid`, amended); plan.md § Gates statuses
+(reconciled note added). Core ledger task 01 carries an open blocker naming #661, removable by its
+closure or the owner's explicit deferral.
+
+**Settings → MCP reports.** #812 (point to app-level MCP settings) and #813 (a guided host-gate step;
+a one-step CLI) were filed from an early tester's rc.19 install, which shows testers enabling the
+unsupported feature.
+
+**Environment for this design pass.** Docker 29.9.3 answers here, so the Docker lane can run during
+implementation; no Proxmox, VM template, test CA, tailnet, public host, arm64 host or client account.

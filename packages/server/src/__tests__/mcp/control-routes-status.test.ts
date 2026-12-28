@@ -25,13 +25,19 @@ const gatewayStatus = (over: Partial<McpGatewayStatus> = {}): McpGatewayStatus =
   lastGood: '2026-12-19T10:00:00Z',
   barrier: { profiles: 0 },
   route: 'emitted',
-  limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 },
-  concurrencyBound: 'none',
+  limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
+  concurrencyBound: 'ingress',
   toolNames: 'not-observed',
   targets: [],
   ...over,
 });
-const target = (over: Partial<McpTargetStatus> = {}): McpTargetStatus => ({ targetId: 'abcdefghij', deploymentId: 'dep1', endpointId: 'notes', state: 'active', ...over });
+const target = (over: Partial<McpTargetStatus> = {}): McpTargetStatus => ({
+  targetId: 'abcdefghij',
+  deploymentId: 'dep1',
+  endpointId: 'notes',
+  state: 'active',
+  ...over,
+});
 
 describe('GET /api/mcp/status', () => {
   test('host gate off: not installed, no gateway, never healthy', async () => {
@@ -60,7 +66,9 @@ describe('GET /api/mcp/status', () => {
   test('unreadable switch: off, reported as unreadable', async () => {
     world = await controlWorld();
     const sw = new MockMcpProviderSwitch({ hostGate: true });
-    Object.defineProperty(sw, 'operatorAllows', { value: () => ({ allows: false, reason: 'operator-switch-unreadable' }) });
+    Object.defineProperty(sw, 'operatorAllows', {
+      value: () => ({ allows: false, reason: 'operator-switch-unreadable' }),
+    });
     Object.defineProperty(sw, 'operator', { value: () => ({ state: 'unreadable' }) });
     (world.rt as { providerSwitch: unknown }).providerSwitch = sw;
     world.mcp.setOperatorSource(() => sw);
@@ -72,13 +80,25 @@ describe('GET /api/mcp/status', () => {
 
   test('starting, healthy and each degraded reason are passed through as the gateway reports them', async () => {
     world = await controlWorld();
-    world.gateway.setStatus(gatewayStatus({ state: 'starting', appliedGeneration: 0, route: 'withheld', routeReason: 'not-evaluated' }));
+    world.gateway.setStatus(
+      gatewayStatus({ state: 'starting', appliedGeneration: 0, route: 'withheld', routeReason: 'not-evaluated' }),
+    );
     expect((await world.call('GET', '/api/mcp/status')).body.gateway.state).toBe('starting');
-    world.gateway.setStatus(gatewayStatus({ targets: [target(), target({ targetId: 'bcdefghijk', endpointId: 'b', state: 'pending' })] }));
+    world.gateway.setStatus(
+      gatewayStatus({ targets: [target(), target({ targetId: 'bcdefghijk', endpointId: 'b', state: 'pending' })] }),
+    );
     const healthy = (await world.call('GET', '/api/mcp/status')).body;
     expect(healthy.provider.state).toBe('healthy');
     expect(healthy.counts.targets).toEqual({ active: 1, pending: 1, degraded: 0, withdrawn: 0 });
-    for (const reason of ['gateway-absent', 'adapter-absent', 'validate-failed', 'apply-unconfirmed', 'stopped-fail-closed', 'gateway-stopped', 'access-store-unavailable'] as const) {
+    for (const reason of [
+      'gateway-absent',
+      'adapter-absent',
+      'validate-failed',
+      'apply-unconfirmed',
+      'stopped-fail-closed',
+      'gateway-stopped',
+      'access-store-unavailable',
+    ] as const) {
       world.gateway.setStatus(gatewayStatus({ state: 'degraded', reason }));
       const { body } = await world.call('GET', '/api/mcp/status');
       expect(body.provider).toEqual({ state: 'degraded', reason });
@@ -118,11 +138,21 @@ describe('GET /api/mcp/status', () => {
     world.rt.access.status = () => ({ state: 'ready' });
     world.rt.access.attachProvisioner(world.provisioner);
     const ready = (await world.call('GET', '/api/mcp/status')).body;
-    expect(ready.auth.oauth).toEqual({ state: 'ready', issuer: 'https://auth.example.test/application/o/hola-mcp/', clientId: 'hola-mcp-client' });
+    expect(ready.auth.oauth).toEqual({
+      state: 'ready',
+      issuer: 'https://auth.example.test/application/o/hola-mcp/',
+      clientId: 'hola-mcp-client',
+    });
   });
 
   test('settings problems name the setting and never its value', async () => {
-    world = await controlWorld({ env: { HOLA_AUTH_MODE: 'none', HOLA_MCP_RATE_LIMIT_PER_MINUTE: 'abc-secret-looking', HOLA_MCP_DOMAIN: 'mcp.example.test' } });
+    world = await controlWorld({
+      env: {
+        HOLA_AUTH_MODE: 'none',
+        HOLA_MCP_RATE_LIMIT_PER_MINUTE: 'abc-secret-looking',
+        HOLA_MCP_DOMAIN: 'mcp.example.test',
+      },
+    });
     const { text, body } = await world.call('GET', '/api/mcp/status');
     expect(body.settingsProblems).toEqual(['HOLA_MCP_RATE_LIMIT_PER_MINUTE']);
     expect(text).not.toContain('abc-secret-looking');
@@ -135,14 +165,23 @@ describe('GET /api/mcp/status', () => {
     const created = await world.rt.access.createToken({ name: 'laptop-token-name', profile: 'dev' });
     const { text, body } = await world.call('GET', '/api/mcp/status');
     expect(body.counts).toMatchObject({ profiles: 1, activeTokens: 1, bindings: 0 });
-    for (const forbidden of ['laptop-token-name', 'Developers', created.token, created.id, 'alice', 'sha256:']) expect(text).not.toContain(forbidden);
+    for (const forbidden of ['laptop-token-name', 'Developers', created.token, created.id, 'alice', 'sha256:'])
+      expect(text).not.toContain(forbidden);
     expect(text).not.toMatch(/"tools":\s*\[/);
   });
 
   test('readable by every signed-in principal: no capability row', () => {
-    const readonly = { id: 'u', type: 'user' as const, name: 'Viewer', roles: ['user'], capabilities: [...READONLY_CAPABILITIES] };
+    const readonly = {
+      id: 'u',
+      type: 'user' as const,
+      name: 'Viewer',
+      roles: ['user'],
+      capabilities: [...READONLY_CAPABILITIES],
+    };
     for (const path of ['/api/mcp/status', '/api/mcp/targets']) {
-      expect(authorizeRequest(readonly, getRequiredCapability(path, 'GET'), (p, c) => principalHasCapability(p, c))).toBe('allow');
+      expect(
+        authorizeRequest(readonly, getRequiredCapability(path, 'GET'), (p, c) => principalHasCapability(p, c)),
+      ).toBe('allow');
     }
   });
 });
@@ -150,18 +189,45 @@ describe('GET /api/mcp/status', () => {
 describe('GET /api/mcp/targets', () => {
   test('a degraded target next to a running app reads as both (O9)', async () => {
     world = await controlWorld();
-    world.gateway.setStatus(gatewayStatus({ state: 'degraded', reason: 'apply-unconfirmed', targets: [target({ state: 'degraded', reason: 'credential-unavailable' })] }));
+    world.gateway.setStatus(
+      gatewayStatus({
+        state: 'degraded',
+        reason: 'apply-unconfirmed',
+        targets: [target({ state: 'degraded', reason: 'credential-unavailable' })],
+      }),
+    );
     const deployments = getServices().deployments as unknown as { mcpEndpointRows?: () => Promise<unknown[]> };
     const original = deployments.mcpEndpointRows;
     deployments.mcpEndpointRows = async () => [
-      { deploymentId: 'dep1', deploymentName: 'Notes (work)', app: 'notes', appState: 'running', endpointId: 'notes', targetId: 'abcdefghij', participation: { endpointId: 'notes', state: 'degraded', detail: 'credential-unavailable' } },
-      { deploymentId: 'dep2', app: 'notes', appState: 'running', endpointId: 'notes', participation: { endpointId: 'notes', state: 'pending-consent' } },
+      {
+        deploymentId: 'dep1',
+        deploymentName: 'Notes (work)',
+        app: 'notes',
+        appState: 'running',
+        endpointId: 'notes',
+        targetId: 'abcdefghij',
+        participation: { endpointId: 'notes', state: 'degraded', detail: 'credential-unavailable' },
+      },
+      {
+        deploymentId: 'dep2',
+        app: 'notes',
+        appState: 'running',
+        endpointId: 'notes',
+        participation: { endpointId: 'notes', state: 'pending-consent' },
+      },
     ];
     try {
       const { status, body } = await world.call('GET', '/api/mcp/targets');
       expect(status).toBe(200);
       expect(body).toHaveLength(2);
-      expect(body[0]).toMatchObject({ deploymentId: 'dep1', deploymentName: 'Notes (work)', appState: 'running', targetId: 'abcdefghij', target: { state: 'degraded', reason: 'credential-unavailable' }, grantedProfiles: 0 });
+      expect(body[0]).toMatchObject({
+        deploymentId: 'dep1',
+        deploymentName: 'Notes (work)',
+        appState: 'running',
+        targetId: 'abcdefghij',
+        target: { state: 'degraded', reason: 'credential-unavailable' },
+        grantedProfiles: 0,
+      });
       expect(body[1]).toMatchObject({ deploymentId: 'dep2', participation: { state: 'pending-consent' } });
       expect(body[1].target).toBeUndefined();
       const counts = (await world.call('GET', '/api/mcp/status')).body.counts;
@@ -177,10 +243,28 @@ describe('GET /api/mcp/targets', () => {
     const access = world.rt.access;
     await access.createProfile({ id: 'dev', name: 'Dev' });
     // The Real access service validates a grant against the deployment's consents.
-    world.rt.bindDeployments({ getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: 'abcdefghij' }] }) } as never);
-    await access.setGrants('dev', [{ deploymentId: 'dep1', endpointId: 'notes', targetId: 'abcdefghij', tools: { kind: 'tools', names: ['search'] } }]);
+    world.rt.bindDeployments({
+      getDeployment: async () => ({ id: 'dep1', mcpConsents: [{ endpointId: 'notes', targetId: 'abcdefghij' }] }),
+    } as never);
+    await access.setGrants('dev', [
+      {
+        deploymentId: 'dep1',
+        endpointId: 'notes',
+        targetId: 'abcdefghij',
+        tools: { kind: 'tools', names: ['search'] },
+      },
+    ]);
     const deployments = getServices().deployments as unknown as { mcpEndpointRows?: () => Promise<unknown[]> };
-    deployments.mcpEndpointRows = async () => [{ deploymentId: 'dep1', app: 'notes', appState: 'running', endpointId: 'notes', targetId: 'abcdefghij', participation: { endpointId: 'notes', state: 'active' } }];
+    deployments.mcpEndpointRows = async () => [
+      {
+        deploymentId: 'dep1',
+        app: 'notes',
+        appState: 'running',
+        endpointId: 'notes',
+        targetId: 'abcdefghij',
+        participation: { endpointId: 'notes', state: 'active' },
+      },
+    ];
     try {
       const { body, text } = await world.call('GET', '/api/mcp/targets');
       expect(body[0].grantedProfiles).toBe(1);
@@ -212,8 +296,18 @@ describe('POST /api/mcp/reconcile', () => {
   });
 
   test('a read-only principal is refused (403 by capability)', () => {
-    const readonly = { id: 'u', type: 'user' as const, name: 'Viewer', roles: ['user'], capabilities: [...READONLY_CAPABILITIES] };
-    expect(authorizeRequest(readonly, getRequiredCapability('/api/mcp/reconcile', 'POST'), (p, c) => principalHasCapability(p, c))).toBe('missing-capability');
+    const readonly = {
+      id: 'u',
+      type: 'user' as const,
+      name: 'Viewer',
+      roles: ['user'],
+      capabilities: [...READONLY_CAPABILITIES],
+    };
+    expect(
+      authorizeRequest(readonly, getRequiredCapability('/api/mcp/reconcile', 'POST'), (p, c) =>
+        principalHasCapability(p, c),
+      ),
+    ).toBe('missing-capability');
   });
 });
 
@@ -257,7 +351,13 @@ describe('PUT /api/mcp/provider', () => {
 
   test('bodies that are not the shape are a validation error naming the field, never echoing it', async () => {
     world = await controlWorld();
-    for (const body of [{}, { enabled: 'yes-secret-value' }, { exposure: 'world-readable-secret' }, { enabled: true, surprise: 'x' }, 'not json at all']) {
+    for (const body of [
+      {},
+      { enabled: 'yes-secret-value' },
+      { exposure: 'world-readable-secret' },
+      { enabled: true, surprise: 'x' },
+      'not json at all',
+    ]) {
       const res = await world.call('PUT', '/api/mcp/provider', body);
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');

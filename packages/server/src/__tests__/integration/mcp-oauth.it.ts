@@ -31,6 +31,7 @@ import { handleMcpControlRoute } from '../../services/core/mcp/control-routes';
 import { RealMcpFileStore } from '../../services/core/mcp/files';
 import { MCP_ADAPTER_GROUP_GID, MCP_ADAPTER_UID, mcpPaths, type McpPaths } from '../../services/core/mcp/types';
 import { RealAuthentikProvisionerService } from '../../services/core/provisioner';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execAsync = promisify(exec);
@@ -449,11 +450,13 @@ describe.skipIf(!dockerOk || !isRoot)('MCP OAuth (real Authentik, real adapter)'
   }, 900_000);
 
   afterAll(async () => {
+    const volumes = await anonymousVolumesOf([ADAPTER, SERVER, WORKER, PG]);
     await sh(
-      `docker rm -f ${ADAPTER} ${SERVER} ${WORKER} ${PG} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} 2>/dev/null; docker rmi ${ADAPTER_IMAGE} 2>/dev/null`,
+      `docker rm -f -v ${ADAPTER} ${SERVER} ${WORKER} ${PG} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} 2>/dev/null; docker rmi ${ADAPTER_IMAGE} 2>/dev/null`,
       120_000,
     );
     if (work) await rm(work, { recursive: true, force: true });
+    await expectVolumesRemoved(volumes);
   }, 180_000);
 
   test('provisioned through the scoped token: a public provider with sub_mode user_uuid, per-provider issuer, 5-minute tokens, strict redirect, and policies bound', async () => {

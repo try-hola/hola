@@ -1,0 +1,5 @@
+services:
+  upstream:
+    image: hola-mcp-fixture:1.0.0
+    environment:
+      NAME: fixture-a

@@ -30,6 +30,7 @@ const ENV_KEYS = [
   'HOLA_MCP_PRIVATE_SOURCES',
   'HOLA_MCP_RATE_LIMIT_PER_MINUTE',
   'HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS',
+  'HOLA_MCP_MAX_IN_FLIGHT',
   'HOLA_MCP_GATEWAY_CONTAINER',
   'HOLA_MCP_AUTH_CONTAINER',
   'HOLA_MCP_GATEWAY_IMAGE',
@@ -65,7 +66,11 @@ describe('compose: server mounts and environment', () => {
 
   test('the server passes through the nine HOLA_MCP_* keys, defaulting the switch off', () => {
     const env = composeDoc().services.server!.environment as string[];
-    for (const key of ENV_KEYS) expect(env.some((e) => e.startsWith(`${key}=`)), `${key} is not passed through`).toBe(true);
+    for (const key of ENV_KEYS)
+      expect(
+        env.some((e) => e.startsWith(`${key}=`)),
+        `${key} is not passed through`,
+      ).toBe(true);
     expect(env).toContain('HOLA_MCP_ENABLED=${HOLA_MCP_ENABLED:-false}');
     // Everything else defaults to blank (unset): no behavior is configured by the foundation.
     for (const key of ENV_KEYS.filter((k) => k !== 'HOLA_MCP_ENABLED')) expect(env).toContain(`${key}=\${${key}:-}`);
@@ -89,7 +94,7 @@ describe('compose: mcp-init', () => {
     expect(mounted.sort()).toEqual(Object.values(MCP_VOLUMES).sort());
   });
 
-  test('no service other than the server, mcp-init and the slices\' own services mounts an MCP volume', () => {
+  test("no service other than the server, mcp-init and the slices' own services mounts an MCP volume", () => {
     // Each slice that builds a container lists the volumes that container may mount, and no others.
     // Slice 03's `mcp-gateway` is skipped below (compose-gateway.test.ts pins its volumes).
     // Slice 04: the auth adapter mounts its store read-only and its own usage volume (compose-adapter.test.ts).
@@ -121,7 +126,9 @@ describe('compose: mcp-init', () => {
     /** The script with `/mcp/` pointed at a scratch directory and `chown` recorded (a test cannot chown to 64990). */
     function run(): void {
       const script = mcpInitScript().replaceAll('/mcp/', `${root}/mcp/`);
-      execFileSync('sh', ['-c', `chown() { echo "chown $*" >> ${join(root, OWNER_LOG)}; }\n${script}`], { stdio: 'pipe' });
+      execFileSync('sh', ['-c', `chown() { echo "chown $*" >> ${join(root, OWNER_LOG)}; }\n${script}`], {
+        stdio: 'pipe',
+      });
     }
 
     beforeEach(() => {
@@ -148,22 +155,28 @@ describe('compose: mcp-init', () => {
       expect(o).toContain('chown 65532:65532 /mcp/sockets');
     });
 
-    test.skipIf(process.platform === 'win32')('writes the bootstrap as config.yaml 0644 when none exists, and no temp file remains', () => {
-      run();
-      const file = join(root, 'mcp', 'gateway', 'config.yaml');
-      expect(readFileSync(file, 'utf8')).toBe(mcpInitBootstrapText());
-      expect((statSync(file).mode & 0o7777).toString(8)).toBe('644');
-      expect(existsSync(join(root, 'mcp', 'gateway', '.bootstrap.tmp'))).toBe(false);
-    });
+    test.skipIf(process.platform === 'win32')(
+      'writes the bootstrap as config.yaml 0644 when none exists, and no temp file remains',
+      () => {
+        run();
+        const file = join(root, 'mcp', 'gateway', 'config.yaml');
+        expect(readFileSync(file, 'utf8')).toBe(mcpInitBootstrapText());
+        expect((statSync(file).mode & 0o7777).toString(8)).toBe('644');
+        expect(existsSync(join(root, 'mcp', 'gateway', '.bootstrap.tmp'))).toBe(false);
+      },
+    );
 
-    test.skipIf(process.platform === 'win32')('never replaces an existing config.yaml (Hola owns it after the first render)', () => {
-      run();
-      const file = join(root, 'mcp', 'gateway', 'config.yaml');
-      writeFileSync(file, '# rendered by Hola, generation 12\n');
-      chmodSync(file, 0o644);
-      run();
-      expect(readFileSync(file, 'utf8')).toBe('# rendered by Hola, generation 12\n');
-    });
+    test.skipIf(process.platform === 'win32')(
+      'never replaces an existing config.yaml (Hola owns it after the first render)',
+      () => {
+        run();
+        const file = join(root, 'mcp', 'gateway', 'config.yaml');
+        writeFileSync(file, '# rendered by Hola, generation 12\n');
+        chmodSync(file, 0o644);
+        run();
+        expect(readFileSync(file, 'utf8')).toBe('# rendered by Hola, generation 12\n');
+      },
+    );
 
     test.skipIf(process.platform === 'win32')('is idempotent: a second run changes nothing it already set', () => {
       run();
@@ -180,7 +193,12 @@ describe('compose: mcp-init', () => {
       gateways?: unknown;
       binds?: unknown;
       frontendPolicies: { networkAuthorization: { rules: unknown } };
-      routes: Array<{ name: string; matches: unknown; backends?: unknown; policies: { directResponse: { status: number } } }>;
+      routes: Array<{
+        name: string;
+        matches: unknown;
+        backends?: unknown;
+        policies: { directResponse: { status: number } };
+      }>;
     };
     const doc = () => parseYAML(mcpInitBootstrapText()) as Bootstrap;
 

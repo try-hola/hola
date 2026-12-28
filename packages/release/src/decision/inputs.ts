@@ -36,9 +36,12 @@ export function validateApproval(input: unknown): string[] {
     if (!isObj(a)) out.push('approval.json: approval: must be null or an object');
     else {
       if (a.decision !== 'GO') out.push('approval.json: approval.decision: must be GO');
-      if (typeof a.approvedBy !== 'string' || a.approvedBy.trim() === '') out.push('approval.json: approval.approvedBy: must be a non-empty string');
-      if (typeof a.approvedOn !== 'string' || !DATE_RE.test(a.approvedOn)) out.push('approval.json: approval.approvedOn: must be YYYY-MM-DD');
-      if (typeof a.inputFingerprint !== 'string' || !HEX64_RE.test(a.inputFingerprint)) out.push('approval.json: approval.inputFingerprint: must be 64 lowercase hex characters');
+      if (typeof a.approvedBy !== 'string' || a.approvedBy.trim() === '')
+        out.push('approval.json: approval.approvedBy: must be a non-empty string');
+      if (typeof a.approvedOn !== 'string' || !DATE_RE.test(a.approvedOn))
+        out.push('approval.json: approval.approvedOn: must be YYYY-MM-DD');
+      if (typeof a.inputFingerprint !== 'string' || !HEX64_RE.test(a.inputFingerprint))
+        out.push('approval.json: approval.inputFingerprint: must be 64 lowercase hex characters');
     }
   }
   return out;
@@ -70,9 +73,20 @@ export function normalizeLedger(ledger: Ledger): Ledger {
  * committed qualification reports (by content hash). The approval file is excluded, otherwise
  * approving would change what was approved (research R6).
  */
-export function inputFingerprint(inputs: Pick<DecisionInputs, 'ledger' | 'candidate' | 'preview' | 'qualification'>): string {
-  const qualification = [...inputs.qualification].map((q) => ({ file: q.file, sha256: q.sha256 })).sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
-  return sha256(canonicalJson({ ledger: normalizeLedger(inputs.ledger), candidate: inputs.candidate, preview: inputs.preview, qualification }));
+export function inputFingerprint(
+  inputs: Pick<DecisionInputs, 'ledger' | 'candidate' | 'preview' | 'qualification'>,
+): string {
+  const qualification = [...inputs.qualification]
+    .map((q) => ({ file: q.file, sha256: q.sha256 }))
+    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  return sha256(
+    canonicalJson({
+      ledger: normalizeLedger(inputs.ledger),
+      candidate: inputs.candidate,
+      preview: inputs.preview,
+      qualification,
+    }),
+  );
 }
 
 function readJson(path: string, label: string, problems: string[]): unknown {
@@ -94,18 +108,30 @@ export function loadInputs(dir = DEFAULT_DIR): LoadedInputs {
   const qualification: QualificationFile[] = [];
   const qdir = join(dir, 'qualification');
   if (existsSync(qdir)) {
-    for (const name of readdirSync(qdir).filter((n) => n.endsWith('.json')).sort()) {
+    for (const name of readdirSync(qdir)
+      .filter((n) => n.endsWith('.json'))
+      .sort()) {
       const bytes = readFileSync(join(qdir, name));
       try {
-        qualification.push({ file: `qualification/${name}`, sha256: sha256(bytes), report: JSON.parse(bytes.toString('utf8')) });
+        const report = JSON.parse(bytes.toString('utf8')) as { phases?: { name?: unknown }[] };
+        // Spec 002: MCP ships experimental and off; its evidence never enters the release records.
+        if (Array.isArray(report?.phases) && report.phases.some((p) => p?.name === 'mcp'))
+          problems.push(
+            `qualification/${name}: carries an mcp phase; MCP evidence is not release qualification evidence`,
+          );
+        qualification.push({ file: `qualification/${name}`, sha256: sha256(bytes), report });
       } catch (e) {
         problems.push(`qualification/${name}: unreadable: ${(e as Error).message}`);
       }
     }
   }
-  if (ledger) for (const v of errorsOf(validate(ledger))) problems.push(`ledger.json: ${v.path}: ${v.rule}: ${v.message}`);
-  if (candidate !== null) for (const v of validateCandidate(candidate)) problems.push(`candidate.json: ${v.path}: ${v.rule}: ${v.message}`);
-  if (preview !== null) for (const v of validatePreview(preview)) problems.push(`preview/outcomes.json: ${v.path}: ${v.rule}: ${v.message}`);
+  if (ledger)
+    for (const v of errorsOf(validate(ledger))) problems.push(`ledger.json: ${v.path}: ${v.rule}: ${v.message}`);
+  if (candidate !== null)
+    for (const v of validateCandidate(candidate)) problems.push(`candidate.json: ${v.path}: ${v.rule}: ${v.message}`);
+  if (preview !== null)
+    for (const v of validatePreview(preview))
+      problems.push(`preview/outcomes.json: ${v.path}: ${v.rule}: ${v.message}`);
   if (approval !== null) problems.push(...validateApproval(approval));
   return { inputs: { ledger, candidate, preview, qualification, approval } as DecisionInputs, problems };
 }

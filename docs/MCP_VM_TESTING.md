@@ -361,6 +361,27 @@ bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase full    # + recovery and ca
 
 ---
 
+### The `mcp` phase (experimental MCP gateway, spec 002)
+
+`bin/vm-qualify --candidate <tag> --phase mcp [--keep | --keep-on-fail]` runs the MCP gateway's
+real-host checks on one VM: the frozen images and bundles
+(`specs/002-mcp-aggregation/qualification/freeze.json`, whose tag must equal `--candidate`), two
+fixture apps served from a throwaway registry and catalog on the VM, the two pilot apps, client
+tokens and OAuth sign-in, revocation, isolation, lifecycle, dependency faults and limits. The case
+list is in `specs/002-mcp-aggregation/plan.md` § "The `mcp` phase case list".
+
+- It runs only when named: `all` and `full` do not include it. MCP is experimental and off by
+  default, so its report is not release evidence: it is written to `logs/vm-qualify-mcp/`, the
+  harness refuses a report path under `docs/release/qualification/`, and
+  `bun run --cwd packages/release decision check` flags a committed report that carries the phase.
+- It needs the test CA (`bin/vm-test-ca init`) and Playwright's Chromium on the harness host. Every
+  case is critical except `mcp-teardown`; a case the run cannot perform is a SKIP, so the verdict
+  is NOT QUALIFIED.
+- `--keep` leaves the VM running (teardown `kept`) for manual client checks; destroy it with
+  `bin/vm-destroy --vmid <id> --yes`.
+- Offline check: `bash bin/lib/mcp-qualify.selftest.sh` runs every case against a fake host, once
+  with each behaviour broken (the case must fail) and once healthy.
+
 ## Helper command reference
 
 | Command           | What it does                                              | Destructive |

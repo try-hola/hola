@@ -156,6 +156,7 @@ bin/vm-qualify --candidate cli-v0.11.0-rc.18              # fresh + update phase
 bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase update --also-from-prerelease
 bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase recovery   # opt-in replacement-host recovery
 bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase catalog --bundles vaultwarden,uptime-kuma
+bin/vm-qualify --candidate <frozen tag> --phase mcp   # MCP (experimental); not release evidence, see docs/MCP_VM_TESTING.md
 for t in $(find bin -name '*.selftest.sh'); do bash "$t" || echo "FAIL $t"; done
 ```
 

@@ -88,7 +88,9 @@ export const ProviderCard: React.FC<{
       }
     >
       <div className="flex flex-wrap items-center gap-3">
-        <Pill tone={badge.tone} testId="mcp-state">{badge.label}</Pill>
+        <Pill tone={badge.tone} testId="mcp-state">
+          {badge.label}
+        </Pill>
         {badge.detail && <span className="text-[12.5px] text-text-muted">{badge.detail}</span>}
         <span className="text-[12.5px] text-text-faint" data-testid="mcp-last-checked">
           Last checked <time dateTime={status.checkedAt}>{formatAt(status.checkedAt)}</time>
@@ -102,14 +104,19 @@ export const ProviderCard: React.FC<{
       )}
 
       {status.provider.reason && on && (
-        <p className="mt-2 mb-0 text-[13px] text-text-muted">Reason: <span className="font-mono">{status.provider.reason}</span></p>
+        <p className="mt-2 mb-0 text-[13px] text-text-muted">
+          Reason: <span className="font-mono">{status.provider.reason}</span>
+        </p>
       )}
       {!on && status.provider.reason && !hostOff && (
-        <p className="mt-2 mb-0 text-[13px] text-text-muted">Reason: <span className="font-mono">{status.provider.reason}</span></p>
+        <p className="mt-2 mb-0 text-[13px] text-text-muted">
+          Reason: <span className="font-mono">{status.provider.reason}</span>
+        </p>
       )}
       {hostOff && (
         <p className="mt-2 mb-0 text-[13px] text-text-muted">
-          MCP is not installed on this host. Set HOLA_MCP_ENABLED=true, add mcp to COMPOSE_PROFILES, then run hola update.
+          MCP is not installed on this host. Set HOLA_MCP_ENABLED=true, add mcp to COMPOSE_PROFILES, then run hola
+          update.
         </p>
       )}
       {status.hostGate.warning && <p className="mt-2 mb-0 text-[13px] text-warning">{status.hostGate.warning}</p>}
@@ -124,19 +131,34 @@ export const ProviderCard: React.FC<{
         <dd className="m-0 font-mono break-all">
           {status.endpoint.url ?? 'Not published'}
           {status.endpoint.route === 'withheld' && (
-            <span className="font-sans text-text-muted"> (route withheld{status.endpoint.routeReason ? `: ${status.endpoint.routeReason}` : ''})</span>
+            <span className="font-sans text-text-muted">
+              {' '}
+              (route withheld{status.endpoint.routeReason ? `: ${status.endpoint.routeReason}` : ''})
+            </span>
           )}
         </dd>
         {gen && (
           <>
             <dt className="text-text-faint">Generation</dt>
-            <dd className="m-0">applied {gen.appliedGeneration} of {gen.desiredGeneration}{gen.lastGood ? ` · last confirmed ${formatAt(gen.lastGood)}` : ''}</dd>
+            <dd className="m-0">
+              applied {gen.appliedGeneration} of {gen.desiredGeneration}
+              {gen.lastGood ? ` · last confirmed ${formatAt(gen.lastGood)}` : ''}
+            </dd>
+            <dt className="text-text-faint">Limits</dt>
+            <dd className="m-0">
+              {gen.limits.rateLimitPerMinute} requests a minute · {gen.limits.responseIdleTimeoutSeconds} s idle timeout
+              ·{' '}
+              {gen.concurrencyBound === 'ingress'
+                ? `${gen.limits.maxInFlightRequests} requests in flight`
+                : 'no in-flight cap'}
+            </dd>
           </>
         )}
         <dt className="text-text-faint">Targets</dt>
         <dd className="m-0">
-          {status.counts.targets.active} active, {status.counts.targets.pending} pending, {status.counts.targets.degraded} degraded,{' '}
-          {status.counts.targets.withdrawn} withdrawn · {status.counts.pendingConsent} waiting for consent
+          {status.counts.targets.active} active, {status.counts.targets.pending} pending,{' '}
+          {status.counts.targets.degraded} degraded, {status.counts.targets.withdrawn} withdrawn ·{' '}
+          {status.counts.pendingConsent} waiting for consent
         </dd>
         <dt className="text-text-faint">Tool names</dt>
         <dd className="m-0">
@@ -148,7 +170,11 @@ export const ProviderCard: React.FC<{
         <dt className="text-text-faint">Sign-in</dt>
         <dd className="m-0">
           {status.auth.holaTokens ? 'Hola tokens' : 'No Hola tokens'}
-          {status.auth.oauth.state === 'ready' ? ' · OAuth ready' : status.auth.oauth.state === 'unavailable' ? ' · OAuth unavailable' : ''}
+          {status.auth.oauth.state === 'ready'
+            ? ' · OAuth ready'
+            : status.auth.oauth.state === 'unavailable'
+              ? ' · OAuth unavailable'
+              : ''}
         </dd>
       </dl>
 
@@ -164,7 +190,10 @@ export const ProviderCard: React.FC<{
               onClick={() => (on ? setConfirm('off') : void send({ enabled: true }, false))}
               className={`relative h-6 w-11 rounded-full border transition-colors disabled:opacity-50 ${on ? 'bg-primary border-primary' : 'bg-surface-2 border-border'}`}
             >
-              <span className={`absolute top-0.5 h-4.5 w-4.5 rounded-full bg-white transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} style={{ height: 18, width: 18 }} />
+              <span
+                className={`absolute top-0.5 h-4.5 w-4.5 rounded-full bg-white transition-all ${on ? 'left-[22px]' : 'left-0.5'}`}
+                style={{ height: 18, width: 18 }}
+              />
             </button>
             <span className="text-[13px]">{on ? 'MCP is on' : 'MCP is off'}</span>
             <div className="flex-1" />
@@ -179,17 +208,37 @@ export const ProviderCard: React.FC<{
             <legend className="text-[13px] font-semibold mb-1.5">Exposure</legend>
             <div className="flex flex-col gap-1.5">
               <label className="flex items-start gap-2 text-[13px] cursor-pointer">
-                <input type="radio" name="mcp-exposure" checked={exposure === 'private'} onChange={() => chooseExposure('private')} disabled={busy} aria-describedby="mcp-exposure-private" className="mt-1" />
+                <input
+                  type="radio"
+                  name="mcp-exposure"
+                  checked={exposure === 'private'}
+                  onChange={() => chooseExposure('private')}
+                  disabled={busy}
+                  aria-describedby="mcp-exposure-private"
+                  className="mt-1"
+                />
                 <span>
                   Private
-                  <span id="mcp-exposure-private" className="block text-text-muted">Reachable from the host network and the tailnet only.</span>
+                  <span id="mcp-exposure-private" className="block text-text-muted">
+                    Reachable from the host network and the tailnet only.
+                  </span>
                 </span>
               </label>
               <label className="flex items-start gap-2 text-[13px] cursor-pointer">
-                <input type="radio" name="mcp-exposure" checked={exposure === 'public'} onChange={() => chooseExposure('public')} disabled={busy} aria-describedby="mcp-exposure-public" className="mt-1" />
+                <input
+                  type="radio"
+                  name="mcp-exposure"
+                  checked={exposure === 'public'}
+                  onChange={() => chooseExposure('public')}
+                  disabled={busy}
+                  aria-describedby="mcp-exposure-public"
+                  className="mt-1"
+                />
                 <span>
                   Public
-                  <span id="mcp-exposure-public" className="block text-text-muted">Reachable from the internet at the MCP domain. Needs Authentik sign-in.</span>
+                  <span id="mcp-exposure-public" className="block text-text-muted">
+                    Reachable from the internet at the MCP domain. Needs Authentik sign-in.
+                  </span>
                 </span>
               </label>
             </div>

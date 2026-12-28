@@ -92,6 +92,17 @@ findings, and whether they still hold, are in [september-findings.md](september-
    - *The handshake reaches every target a profile may see*, including targets whose tools a
      later rule denies ([mcp-clients.md](../mcp-clients.md#what-a-client-may-see-handshake-fan-out)).
    - *Tailscale exposure of the MCP route is not supported.* Tailscale ingress is experimental.
+   - *The network path is wider than the endpoint.* The gateway joins an app's network, so its
+     network identity can reach other services there; only its configuration confines it to the
+     consented endpoint ([#661](https://github.com/try-hola/hola/issues/661),
+     [#740](https://github.com/try-hola/hola/issues/740)). The checks of this from a real host have
+     not been run.
+   - *Token deletion uses an administrator credential.* Deleting a user's OAuth access and refresh
+     tokens (`/api/v3/oauth2/access_tokens/`, `…/refresh_tokens/`) uses
+     `HOLA_AUTHENTIK_BOOTSTRAP_TOKEN` ([#747](https://github.com/try-hola/hola/issues/747)).
+     Authorization does not depend on the deletion.
+   - *Concurrency is bounded per route, not per caller.* `HOLA_MCP_MAX_IN_FLIGHT` (default 64) caps
+     requests in progress, so one credential can use the whole allowance.
    - *An all-tools grant includes tools an app adds later.* It is an explicit, acknowledged choice
      with a risk notice, and a review lists the added tools.
 

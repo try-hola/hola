@@ -88,8 +88,9 @@ check "two phases recorded" 2 "$(jq '.phases | length' "$T/twophase.json")"
 
 # --- 9. report shape matches contracts/qualification-report.schema.json -------
 # (no schema-validator dependency: required keys and enums are checked with jq)
+SCHEMA="$HERE/../../specs/011-launch-baseline-qualification/contracts/qualification-report.schema.json"
 shape() {
-  jq -e '
+  jq -e --argjson names "$(jq -c '.properties.phases.items.properties.name.enum' "$SCHEMA")" '
     .schemaVersion == 1
     and (.candidate.ref | type == "string")
     and (.harness.sha | type == "string") and (.harness.dirty | type == "boolean")
@@ -100,7 +101,7 @@ shape() {
     and (.verdict | IN("QUALIFIED", "NOT QUALIFIED"))
     and (.phases | type == "array")
     and all(.phases[];
-          (.name | IN("fresh", "update"))
+          (.name as $n | $names | any(. == $n))
           and (.teardown.action | IN("destroyed", "snapshotted", "kept", "failed", "none"))
           and (.teardown.detail | type == "string")
           and all(.cases[];
@@ -110,6 +111,10 @@ shape() {
                 and (.seconds | type == "number")))' "$1" >/dev/null && echo valid || echo invalid
 }
 for r in allpass critfail critskip notreached twophase teardownfail; do check "schema shape $r" valid "$(shape "$T/$r.json")"; done
+# the `mcp` phase (spec 002) is a phase name the schema accepts
+new_run mcpshape
+qr_phase mcp ""; qr_case mcp-freeze-check 1 SKIP "dry run" 0; qr_teardown none ""; qr_finish >/dev/null
+check "schema shape mcp phase" valid "$(shape "$T/mcpshape.json")"
 check "from recorded" cli-v0.10.0 "$(jq -r '.from.ref' "$T/allpass.json")"
 
 # --- 10. reasons with quotes, backslashes and newlines stay valid JSON ----------

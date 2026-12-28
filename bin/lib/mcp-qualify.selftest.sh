@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Self-test for bin/lib/mcp-qualify.sh (the `mcp` phase of bin/vm-qualify, spec 002 slice 07).
+# Each case function runs against a fake host (mcp-qualify.fake-host.py): first with one
+# behaviour made wrong per perturbation, where the case must FAIL, then healthy, where it
+# must pass and leave the state the next case starts from. No VM, no network, no Docker.
+# Run: bash bin/lib/mcp-qualify.selftest.sh [-v]   (exit 0 = all checks pass)
+# Variables set here are read by the sourced harness.
+# shellcheck disable=SC2034
+
+set -euo pipefail
+HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+VERBOSE=0; [[ "${1:-}" != -v ]] || VERBOSE=1
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/path" "$T/bin" "$T/state" "$T/ca" "$T/leaf"
+PASS=0; FAIL=0
+ok() { PASS=$((PASS+1)); }
+bad() { FAIL=$((FAIL+1)); echo "FAIL: $*" >&2; }
+
+export MCP_ENV_FILE="$T/none.env" VM_TEST_CA_DIR="$T/ca" QS_FAKE="$HERE/mcp-qualify.fake-host.py"
+# shellcheck source=/dev/null
+source "$HERE/../vm-qualify"
+
+cat > "$T/path/bun" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *mcp-oauth.mjs*) exec python3 -I "$QS_FAKE" oauth ;;
+  "add --exact "*) [[ "${QS_BUG:-}" != sdk-install-fails ]] ;;
+  *) echo "selftest bun stub: $*" >&2; exit 1 ;;
+esac
+STUB
+printf '#!/usr/bin/env bash\ncase "$1" in issue) echo "%s" ;; spki) echo spki ;; esac\n' "$T/leaf" > "$T/bin/vm-test-ca"
+echo cert > "$T/leaf/cert.pem"; echo key > "$T/leaf/key.pem"; echo ca > "$T/ca/ca.pem"
+chmod +x "$T/path/bun" "$T/bin/vm-test-ca"
+export PATH="$T/path:$PATH"
+
+export MCP_FREEZE_FILE="$ROOT_DIR/specs/002-mcp-aggregation/qualification/freeze.json"
+CANDIDATE=$(jq -r .candidate.tag "$MCP_FREEZE_FILE")
+BIN_DIR="$T/bin"
+MCP_WAIT_SECS=1 MCP_REVOKE_BOUND_MS=1500
+
+# The primitives the cases use, pointed at the fake.
+fake() { python3 -I "$QS_FAKE" "$@"; }
+at_cli() { fake cli "$@"; }
+at_ssh() { fake ssh "$@"; }
+mq_client() { fake client "$@"; }
+q_ak_api() { fake ak "$@"; }
+curl() { fake curl "$@"; }
+at_install() {
+  local out; AT_DEPLOY_ID=""; AT_APP_URL=""; AT_SKIP_REASON=""
+  out=$(fake install "$1" "${AT_INSTALL_EXTRA[@]}") || return 1
+  AT_DEPLOY_ID=$(sed -n 1p <<<"$out"); AT_APP_URL=$(sed -n 2p <<<"$out")
+}
+sleep() { local n=${1%.*}; echo $(( $(cat "$QS_STATE.clock" 2>/dev/null || echo 0) + ${n:-0} )) > "$QS_STATE.clock"; }
+mq_until() { shift; local i; for i in 1 2 3; do "$@" && return 0; done; return 1; }
+q_retry() { shift; Q_REASON=""; "$@"; }
+tt_enabled() { [[ "${QS_BUG:-}" != no-ca ]]; }
+tt_node_tls_env() { echo QS_TLS=1; }
+tt_curl_tls() { :; }
+q_create() { [[ "${QS_BUG:-}" != create-fails ]] || { Q_REASON="vm-create failed"; return 1; }; VMID=4242; }
+q_wait_ssh() { IP=203.0.113.9; DOMAIN_BASE=apps.test; DASHBOARD_URL=https://apps.test; AUTH_URL=https://auth.apps.test; }
+q_fresh_bootstrap() { [[ "${QS_BUG:-}" != bootstrap-fails ]] || { Q_REASON="bootstrap failed"; return 1; }; }
+q_trust_traefik() { :; }
+q_verify_stack() { [[ "${QS_BUG:-}" != stack-down ]] || { Q_REASON="stack down"; return 1; }; }
+q_authentik_ready() { :; }
+q_update() { [[ "${QS_BUG:-}" != update-fails ]] || { Q_REASON="update failed"; return 1; }; }
+q_api_code() { echo 200; }
+at_http_code() { [[ "${QS_BUG:-}" == app-unreachable ]] && echo 000 || echo 200; }
+q_probe_blocked() { [[ "${QS_BUG:-}" != reach-open ]] || { Q_REASON="it can reach the adapter"; return 1; }; }
+
+export QS_STATE="$T/state/host.json" QS_API_KEY="selftest-dashboard-key-0123456789"
+LOG_DIR="$T/logs"; MQ_DIR="$LOG_DIR/mcp"; mkdir -p "$MQ_DIR"; MQ_SEC="$T/sec"; mkdir -p "$MQ_SEC"
+API_KEY=$QS_API_KEY; PROBE_IMAGE=alpine:3.20
+qr_init "$T/report.json" "$CANDIDATE" "" >/dev/null 2>&1 || true
+
+# The perturbations of each case: every one must turn that case red.
+declare -A BUGS=(
+  [mcp-freeze-check]="wrong-server-image create-fails bootstrap-fails"
+  [mcp-stack-up]="update-fails container-unhealthy wrong-gateway-image env-not-applied"
+  [mcp-switch-on]="enable-fails gateway-stuck"
+  [mcp-prm-https]="prm-wrong"
+  [mcp-unauth-401]="no-auth-open 401-leaks-tools no-www-authenticate"
+  [mcp-install-fixtures]="same-deployment-none"
+  [mcp-install-pilot]="wrong-digest"
+  [mcp-two-installs]="same-deployment"
+  [mcp-token-flow]="ungranted-listed sdk-fails sdk-install-fails"
+  [mcp-oauth-pkce]="signin-fails no-oauth"
+  [mcp-namespacing]="stop-keeps-tools-none"
+  [mcp-protocol-versions]="version-breaks"
+  [mcp-auth-negatives]="apikey-accepted id-token-accepted expired-accepted forged-headers-trusted ungranted-served denied-counted stats-unreadable"
+  [mcp-revocation-10s]="revoke-ignored grant-revoke-ignored profile-delete-ignored unbind-ignored tokens-remain"
+  [mcp-no-passthrough]="credential-forwarded ungranted-served denied-counted"
+  [mcp-redaction]="log-leaks bundle-leaks empty-surface"
+  [mcp-malicious-input]="bad-manifest-accepted redirect-passed foreign-host-routed origin-accepted"
+  [mcp-reach-negatives]="reach-open caller-served"
+  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied"
+  [mcp-consent-upgrade]="widened-stays rollback-fails"
+  [mcp-restore-nonresurrection]="restore-resurrects"
+  [mcp-lifecycle]="stop-keeps-tools start-loses-tools uninstall-keeps"
+  [mcp-reload-failure]="validator-accepts restart-loses-withdrawal grant-revoke-ignored"
+  [mcp-dependency-faults]="upstream-down-serves adapter-down-serves no-recovery"
+  [mcp-bounds]="no-bound no-idle-timeout retried no-cap huge-wedges no-rate-limit"
+  [mcp-ordinary-apps]="app-unreachable render-changes"
+  [mcp-private-exposure]="sources-ignored exposure-public"
+  [mcp-pilot-scope]="fresh-direct-open upgrade-closes-direct ungranted-served"
+  [mcp-teardown]="uninstall-keeps"
+)
+# Cases whose healthy run is itself the check (nothing to perturb is listed as `-none`).
+BUGS[mcp-install-fixtures]="no-ca"
+BUGS[mcp-namespacing]="ungranted-listed-none"
+BUGS[mcp-namespacing]="same-tool-twice"
+
+fn_of() { case "$1" in mcp-stack-up) echo mq_stack_up_case ;; *) local f=${1//-/_}; echo "mq_${f#mcp_}" ;; esac; }
+run_case() { # run_case <id> — the case's exit code; its reason on stdout
+  local rc=0; Q_REASON=""; Q_DETAIL=""
+  "$(fn_of "$1")" >"$T/case.out" 2>"$T/case.err" || rc=$?
+  printf '%s' "$Q_REASON"; return "$rc"
+}
+
+for id in "${MCP_CASES[@]}"; do
+  [[ -n "${BUGS[$id]:-}" ]] || bad "$id has no perturbation"
+  for bug in ${BUGS[$id]:-}; do
+    rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"; cp -a "$T/sec" "$T/snap.sec"
+    rc=0; reason=$( export QS_BUG=$bug; run_case "$id" ) || rc=$?
+    if (( rc != 0 )); then ok; (( VERBOSE == 0 )) || echo "  $id / $bug -> $rc $reason"; else bad "$id passed with $bug"; fi
+    rm -rf "$T/state" "$T/sec"; mv "$T/snap" "$T/state"; mv "$T/snap.sec" "$T/sec"
+  done
+  rc=0; export QS_BUG=""
+  # In this shell, not a subshell: later cases use the ids this one records.
+  Q_REASON=""; Q_DETAIL=""; "$(fn_of "$id")" >"$T/case.out" 2>"$T/case.err" || rc=$?
+  if (( rc == 0 )); then ok; (( VERBOSE == 0 )) || echo "PASS $id"; else
+    bad "$id healthy run: rc=$rc $Q_REASON"; (( VERBOSE == 0 )) || tail -5 "$T/case.err"
+  fi
+done
+
+echo "mcp-qualify selftest: $PASS passed, $FAIL failed"
+[[ "$FAIL" == 0 ]]

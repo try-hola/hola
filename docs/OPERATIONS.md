@@ -636,6 +636,7 @@ never echoed back.
 | `HOLA_MCP_PRIVATE_SOURCES` | loopback, RFC 1918 and the IPv6 local ranges | Comma-separated CIDR ranges allowed to reach a `private` route. |
 | `HOLA_MCP_RATE_LIMIT_PER_MINUTE` | `600` | Requests per minute per route, 1 to 6000. |
 | `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS` | `120` | How long a silent upstream response is held, 10 to 3600. |
+| `HOLA_MCP_MAX_IN_FLIGHT` | `64` | Requests in progress at once on the route, 1 to 1000. One over is refused with `429` by Traefik. |
 | `HOLA_MCP_GATEWAY_CONTAINER` | `hola-mcp-gateway` | The gateway container's name, for a stack that renames it. |
 | `HOLA_MCP_AUTH_CONTAINER` | `hola-mcp-auth` | The auth adapter container's name. |
 | `HOLA_MCP_GATEWAY_IMAGE` | the pinned gateway image | An override of the gateway image. Leave it blank unless you are testing a different build. |
@@ -643,6 +644,31 @@ never echoed back.
 The names `hola-mcp-gateway` and `hola-mcp-auth` are reserved: a compose that answers to either, in
 any case or with a trailing dot, is refused like any other platform name. Under
 `HOLA_APP_NETWORK_ISOLATION=legacy` MCP cannot be enabled.
+
+**Limits and behavior.** These are what an early tester should know before turning the switch on.
+
+- *Concurrency.* The cap counts requests in progress across the whole route, not per credential or
+  client, so one client can use all of it. With 200 concurrent slow calls at the default, 64 were served and 136
+  refused; the gateway used about 25 MiB (about 54 MiB with no cap). `hola mcp status` shows the value.
+  Each response is also held in memory while it is relayed.
+- *Result size.* In the measured run a 1 MB tool result was delivered, and results of 4 MB and
+  32 MB were answered with HTTP 500; the gateway kept serving.
+- *Upgrade, rollback and restore.* An upgrade or rollback that changes what an endpoint declares
+  withdraws it until it is consented again. A restore leaves MCP off, revokes every Hola token and
+  drops every OAuth binding.
+- *Deleting a user's OAuth tokens* (on unbind) calls Authentik's
+  `DELETE /api/v3/oauth2/access_tokens/{id}/` and `…/refresh_tokens/{id}/` with
+  `HOLA_AUTHENTIK_BOOTSTRAP_TOKEN`, an administrator credential, because Authentik lets only a
+  token's owner or a superuser delete it. Without that token the deletion is deferred; the user is
+  refused regardless. Narrowing this credential is tracked in
+  [#747](https://github.com/try-hola/hola/issues/747).
+- *Network reach.* The gateway joins an app's network to reach its endpoint, so its network identity
+  can reach other services on that network; its configuration confines it to the consented endpoint
+  ([#661](https://github.com/try-hola/hola/issues/661), [#740](https://github.com/try-hola/hola/issues/740)).
+- *Not available.* Group bindings ([#760](https://github.com/try-hola/hola/issues/760)), a per-tool-call
+  audit ([#762](https://github.com/try-hola/hola/issues/762)) and Tailscale exposure. The handshake
+  reaches every target a profile may see. The gateway has been run on amd64 only, and Omnigraph's
+  image is amd64-only. Hindsight has one MCP token for all its memory banks.
 
 **Volumes.** The runtime uses five named volumes, each mounted only by the containers that need
 it: `hola-mcp-gateway`, `hola-mcp-secrets`, `hola-mcp-adapter`, `hola-mcp-usage` and

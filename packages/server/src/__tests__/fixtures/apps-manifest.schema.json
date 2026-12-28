@@ -276,7 +276,7 @@
                     "string",
                     "array"
                   ],
-                  "description": "How the claim value is emitted (try-hola/hola#704): \"string\" (the default when omitted) emits adminValue/memberValue as a plain string; \"array\" emits a one-element list ([\"admin\"] or [\"user\"]) for an app that reads roles from a groups-style list claim. Hola drops the whole roleClaim -- no mapping is created -- for any other value, so the schema rejects it. \"array\" is required-class (an older host ignores shape and emits a string): bin/validate-manifest.mjs requires a minHolaVersion at or above the first Hola release that honours it, and refuses it while no release does."
+                  "description": "How the claim value is emitted (try-hola/hola#704): \"string\" (the default when omitted) emits adminValue/memberValue as a plain string; \"array\" emits a one-element list ([\"admin\"] or [\"user\"]) for an app that reads roles from a groups-style list claim. Hola drops the whole roleClaim -- no mapping is created -- for any other value, so the schema rejects it. \"array\" is required-class (an older host ignores shape and emits a string): bin/validate-manifest.mjs requires a minHolaVersion at or above the first Hola release that honours it (0.11.0-rc.21)."
                 }
               }
             }
@@ -814,7 +814,7 @@
             "base64-standard",
             "fernet"
           ],
-          "description": "hex: lowercase hex. base64: urlsafe base64 without padding (base64url). base64-standard: standard base64 (+, /) with = padding, e.g. the part after base64: in a Laravel APP_KEY; needs a minHolaVersion at or above the first Hola release that mints it (bin/validate-manifest.mjs enforces this). fernet: a Fernet key (always 32 bytes)."
+          "description": "hex: lowercase hex. base64: urlsafe base64 without padding (base64url). base64-standard: standard base64 (+, /) with = padding, e.g. the part after base64: in a Laravel APP_KEY; needs a minHolaVersion at or above the first Hola release that mints it, 0.11.0-rc.19 (bin/validate-manifest.mjs enforces this). fernet: a Fernet key (always 32 bytes)."
         },
         "length": {
           "type": "integer",

@@ -8,7 +8,8 @@ PoC report and decisions in [research.md](./research.md); PROPOSED contracts in
 
 **Note**: This is a multi-slice plan, not a single-PR plan. MCP Gateway 01 (this change) is
 research and specification only. Slices 02–07 each plan their own tasks against this file and
-the spec, in this directory; none creates a competing spec. Nothing here is implemented.
+the spec, in this directory; none creates a competing spec. ~~Nothing here is implemented.~~
+*(2026-12-27: slices 02–06 are implemented and merged; slice 07 qualifies them.)*
 
 ## Summary
 
@@ -250,6 +251,11 @@ both pass (owner brief, MCP-04 row).
   private exposure; docs/claims flip only on a shipped verdict.
 - **Exit gates**: M09, M10; SC-001, SC-008, SC-011, SC-012 on a real host; FR-042 *(added
   2026-12-17, traceability fix)*.
+- *(2026-12-27, design pass.)* Detailed design: [§ Slice 07 detailed design](#slice-07-detailed-design-mcp-gateway-07);
+  tasks: [tasks-slice07.md](./tasks-slice07.md); acceptance R1–R28. Real-host rows run through a new
+  `bin/vm-qualify --phase mcp` on the owner's test bench; real clients, public exposure and arm64 are
+  owner-gated. Four owner decisions are OPEN: Pending 8 (concurrency bound), 13 (#747), 14 (#661/#740)
+  and 15 (the release decision).
 
 ## Interfaces slices 03 and 04 must agree before either merges
 
@@ -347,18 +353,30 @@ first.)*
 
 ## Gates M01–M10
 
-| Gate (owner brief) | Spec requirements | Owning slice | Status 2026-12-16 |
+| Gate (owner brief) | Spec requirements | Owning slice | Status (2026-12-16; a dated cell is current) |
 |---|---|---|---|
 | M01 Pinned gateway + Authentik qualify the agreed client/protocol matrix; spec 002 revised | PoC gates 1–11; Clarifications | 01 | Partially met: infrastructure qualified (amd64, TS SDKs); real clients and arm64 NOT RUN (research.md §3.4) |
-| M02 `mcp@1`, plural schema, upgrade compatibility, opt-in consent, no widening | FR-001–004, FR-048, SC-016 | 02 | Not started |
-| M03 Real Docker: gateway reaches only declared endpoints; apps isolated from each other and from gateway admin; no host ports or shared network; app unaffected with gateway off; *(2026-12-17)* name-resolution hardening, spoofed `hostname:` refused and 100% of calls reach the genuine upstream | FR-044–046, FR-059–061, FR-032, SC-008, SC-012, SC-018 | 02 + 03 | PoC evidence only (ISO-1..6, ADMIN-2); not on Hola's reconciler. *(2026-12-17: plus combined PoC CIDR-NETAUTHZ, SOCKETS, HOST-* — two app networks, same service name; still not on Hola's reconciler)* |
-| M04 One stable endpoint, two native apps, namespaced tools, duplicates and multiple installs safe | FR-010–011, FR-055, SC-001, SC-002 | 03 + 06 | PoC (AGG-1) with fixtures only. *(2026-12-20: both pilot apps measured through one hand-configured v1.8.1 gateway, GW-E2E; Omnigraph needs OPEN-1)* |
-| M05 OAuth real client PKCE + resource binding, named scoped token, revocation/expiry ≤ 10 s, deny guessed tool before upstream, no leaks | FR-020–027, FR-049, FR-050, FR-056, FR-057, SC-004, SC-009, SC-010, SC-013 | 04 | Harness PASS (E2E1/2, RV3/4, AUTHZ-1, GW6); real client NOT RUN. *(2026-12-17: plus combined PoC TOK-*, JWT-OK, OUT-* — `Bearer hola_mcp_…`, Authentik outage)* |
-| M06 Least-privilege upstream identities or disclosed exceptions; bank/graph isolation; rotation; no passthrough; redacted audit | FR-027–031, FR-038, FR-053 | 04 + 06 | PoC (UPAUTH-1/2b, SECRET-1); pilot identities open (pending 4). *(2026-12-20: pilot identities decided and measured — dedicated Omnigraph actor confined by graph policy; Hindsight MCP-only token reaches every bank, disclosed; § Slice 06)* |
-| M07 Lifecycle incl. reload failure and stale clients; removal fail closed; healthy targets continue | FR-012–019, FR-047, FR-052, SC-003, SC-006, SC-007, SC-015, SC-017 | 03 | PoC (RELOAD-1/2, SESS-*, ERA-*, FAIL-1) |
-| M08 UI/CLI/SDK/API parity, safe defaults, catalog support/status, diagnostics, backup/restore/revocation semantics | FR-034–036, FR-058 | 05 | Not started. *(2026-12-18: designed, [§ Slice 05](#slice-05-detailed-design-mcp-gateway-05), rows O1–O13)* |
-| M09 VM qualification incl. client interoperability, malicious input/SSRF/headers/Origin, resource bounds, failure injection, exposure modes | FR-042, SC-011 | 07 | Not started |
-| M10 Docs, security model, launch claims accurate; owner decision; no publication until authorized | FR-043, docs claims | 05 + 07 | ADR amendments proposed in this change; claims unchanged ("not shipped"). *(2026-12-18: slice 05 half designed, docs set and O14; the verdict stays 07)* |
+| M02 `mcp@1`, plural schema, upgrade compatibility, opt-in consent, no widening | FR-001–004, FR-048, SC-016 | 02 | Met hermetically (slice 02); real host NOT RUN (slice 07 R17). *(2026-12-27)* |
+| M03 Real Docker: gateway reaches only declared endpoints; apps isolated from each other and from gateway admin; no host ports or shared network; app unaffected with gateway off; *(2026-12-17)* name-resolution hardening, spoofed `hostname:` refused and 100% of calls reach the genuine upstream | FR-044–046, FR-059–061, FR-032, SC-008, SC-012, SC-018 | 02 + 03 | Met in Docker on Hola's reconciler (slice 07); real host NOT RUN (R16, R21). *(2026-12-27)* |
+| M04 One stable endpoint, two native apps, namespaced tools, duplicates and multiple installs safe | FR-010–011, FR-055, SC-001, SC-002 | 03 + 06 | Met in Docker with fixtures and both pilot apps; real host NOT RUN (R6, R7). *(2026-12-27)* |
+| M05 OAuth real client PKCE + resource binding, named scoped token, revocation/expiry ≤ 10 s, deny guessed tool before upstream, no leaks | FR-020–027, FR-049, FR-050, FR-056, FR-057, SC-004, SC-009, SC-010, SC-013 | 04 | Met with the harness and real Authentik in Docker; real client NOT RUN (R8, R9). *(2026-12-27)* |
+| M06 Least-privilege upstream identities or disclosed exceptions; bank/graph isolation; rotation; no passthrough; redacted audit | FR-027–031, FR-038, FR-053 | 04 + 06 | Met in Docker; real host NOT RUN (R23); tool-call audit not built (#762). *(2026-12-27)* |
+| M07 Lifecycle incl. reload failure and stale clients; removal fail closed; healthy targets continue | FR-012–019, FR-047, FR-052, SC-003, SC-006, SC-007, SC-015, SC-017 | 03 | Met in Docker; real host NOT RUN (R18, R19). *(2026-12-27)* |
+| M08 UI/CLI/SDK/API parity, safe defaults, catalog support/status, diagnostics, backup/restore/revocation semantics | FR-034–036, FR-058 | 05 | Met (slice 05, #764). *(2026-12-27)* |
+| M09 VM qualification incl. client interoperability, malicious input/SSRF/headers/Origin, resource bounds, failure injection, exposure modes | FR-042, SC-011 | 07 | Not met: the `mcp` harness phase is built and selftested, not run. *(2026-12-27)* |
+| M10 Docs, security model, launch claims accurate; owner decision; no publication until authorized | FR-043, docs claims | 05 + 07 | Docs and claims accurate, owner decisions recorded (slice 07); nothing published. *(2026-12-27)* |
+
+*Reconciled 2026-12-27 (slice 07 design; the Status column above is the 2026-12-16 snapshot and its
+dated notes):* **M02** shipped in slice 02 (#736); hermetic coverage in tasks.md. **M03** Docker
+evidence on a real daemon (slices 02/03, #739 comment; #779 route under enforced isolation, #785);
+real host and the isolation round trip NOT RUN (R16). **M04** both pilot apps and two instances of each
+behind one real gateway in Docker (slice 06 P5/P6); real host NOT RUN (R7). **M05** harness and Docker
+PASS with real Authentik (slices 04/05, `mcp-oauth.it.ts`); real clients NOT RUN (R9). **M06** pilot
+identities decided and measured in Docker (slice 06 P3, P4, P12); real host NOT RUN (R23). **M07**
+Docker suites (slice 03, #745, #759, #794); real host NOT RUN (R18). **M08** shipped in slice 05 (#764)
+and #763; the Authentik half O12 passed on the Docker lane. **M09** not started (slice 07). **M10**
+docs set shipped as "not shipped"; launch claims HC-026 and HC-027 are stale (corrected by T870); the
+verdict is Pending 15.
 
 ## Planning-handoff checklist (spec § Planning Handoff Notes)
 
@@ -1896,3 +1914,238 @@ Both are decided (above); no task is blocked on them.
 | P15 | apps READMEs and `qualification/*.json` | pass (validators); tested versions and NOT RUN rows recorded |
 | P16 | apps and hola branches are local; nothing pushed, tagged or published | pass (by construction) |
 | P17 | hola gate and release checks (see quickstart § Slice 06 run) | see quickstart |
+
+## Slice 07 detailed design (MCP Gateway 07)
+
+**Branch**: `002-mcp-slice07` (design and implementation, hola); apps changes, if any, on a branch of
+the same name | **Date**: 2026-12-27 | **Gates**: M09, M10 (verdict half), and the real-host halves of
+M01, M03–M08; SC-001, SC-008, SC-009, SC-011, SC-012, SC-013, SC-014, SC-018 on a real host; FR-042,
+FR-043 | **Tasks**: [tasks-slice07.md](./tasks-slice07.md) (T800–) | **Artifacts**:
+[research.md § Slice 07 reconciliation](./research.md#slice-07-reconciliation-mcp-gateway-07-2026-12-27),
+[data-model.md § Slice 07](./data-model.md#slice-07), [quickstart.md § Slice 07](./quickstart.md#slice-07),
+the qualification record `qualification/mcp-qualification.md` (written by T880). Anchors verified at
+hola `28cc9c6`, try-hola/apps `11514a8`.
+
+Spec answers taken: Clarifications, Session 2026-12-27 (slice 07), Q1–Q18. **OPEN for the owner**:
+Pending 8 (concurrency bound), 13 (#747 token-deletion privilege), 14 (#661/#740 network path), 15
+(the release decision), and 16 only if R22's measurement raises it. Inputs: the MCP Gateway 07 brief;
+hola#750 items 1–9, #739, #763, #751, #738, #747, #661, #740, #762, #760, #761, and #812/#813
+(Settings → MCP guidance, referenced, not duplicated).
+
+### Scope
+
+**In**: freezing one candidate and its pins; the full hermetic suite, manifest agreement across both
+repositories and the Real/Mock contract suites at the candidate; every Docker-gated MCP suite on a
+real daemon; a new opt-in `mcp` phase of `bin/vm-qualify` (built and self-tested here, run on the
+owner's test bench); the real-host rows below; owner-gated real-client and public-exposure rows;
+the measurements three owner decisions need (concurrency, network path, private sources); the
+docs set and supported-client/exposure matrix; launch-claim accuracy (HC-026, HC-027, HC-097); the
+#812 note; the qualification record and traceability; staged, unpublished release material; issue
+evidence drafts. **Conditional** (on an owner decision): the ingress in-flight cap (Pending 8 (B)),
+the #747 alternatives (Pending 13 (b)/(c)), the #813 enablement panel and the docs/claims flip
+(Pending 15 (A)).
+
+**Out**: per-tool-call audit (#762), group bindings (#760), the catalog-index field (#761), a
+separate adapter image, encryption at rest and a rename primitive (#751 items 1, 2, 5), Tailscale
+exposure of the MCP route, `hola mcp install` (#813's CLI half), a per-target handshake gate (#750
+item 6), narrowing the channel (#740, unless Pending 14 (b)), any change to the 45-task core gate or
+the release date, and publishing, tagging, announcing or contacting anyone.
+
+### Technical context (slice 07 deltas)
+
+| Item | Value |
+|---|---|
+| Candidate | the `cli-v*` tag the owner names at freeze (latest today: `cli-v0.11.0-rc.21`); server/web digests from that release |
+| Gateway | agentgateway v1.8.1, `sha256:d6298255…b695` (pin file `packages/server/platform-images/agentgateway/Dockerfile`), unchanged |
+| Authentik / Traefik | `ghcr.io/goauthentik/server:2025.10`, `traefik:v3.5.6` (tags in `packages/compose/docker-compose.yml`); the pulled digests are recorded at run time |
+| Pilot bundles | `ghcr.io/try-hola/omnigraph:0.2.0`, `ghcr.io/try-hola/hindsight:0.3.2` (published, gated at `0.11.0-rc.20`); digests resolved at freeze |
+| Harness | `bin/vm-qualify` (spec 011) gains `--phase mcp`; report schema `specs/011-launch-baseline-qualification/contracts/qualification-report.schema.json` phase enum gains `mcp` |
+| Tooling | Bun 1.4.5 (pinned), `bun test`; Docker 29.9.3 in the design environment (Docker-gated suites run here); no Proxmox, no tailnet, no public host, no client accounts here |
+| New dependencies | none (the conditional Pending 8 (B) uses Traefik's built-in `inFlightReq`) |
+| Storage | none new in the product; the qualification record and raw reports under `specs/002-mcp-aggregation/qualification/` |
+
+### Constitution Check (slice 07, before and after design)
+
+| Principle | Before | After design | Notes |
+|---|---|---|---|
+| I. Traefik default ingress | Pass | Pass | No new route or port; Pending 8 (B) adds a middleware to the existing MCP route only |
+| II. Remote catalog SSOT | Pass | Pass | Fixture bundles for the VM come from a throwaway custom catalog source; the official catalog is not changed |
+| III. Async lifecycle | Pass | Pass | No new lifecycle step; qualification drives the existing jobs |
+| IV. Real/Mock | Pass | Pass | The Real/Mock contract suites are a qualification row (R3); no runtime mock enters a real-host row |
+| V. Generic primitives | Pass | Pass | Every conditional change is generic (route middleware, status field, docs); no per-app branch |
+| VI. Auth default-on | Pass | Pass | Auth stays mandatory in every exposure; private is not "no auth" |
+| VII. Quality gates | Pass | Pass | Core gate untouched; MCP evidence lives outside `docs/release/qualification/` so it cannot change the core verdict |
+
+### Decisions
+
+- **D07-1 Evidence location (Q1).** `specs/002-mcp-aggregation/qualification/` holds
+  `mcp-qualification.md` (the record) and `runs/<YYYY-MM-DD>-<candidate>-mcp-<verdict>.json` (raw
+  `vm-qualify` reports) plus `runs/<date>-docker-<commit>.md` (Docker lane summaries). Never
+  `docs/release/qualification/`: `packages/release/src/decision/inputs.ts` reads every file there.
+  T832 makes the harness refuse to write an `mcp`-phase report into that directory and makes
+  `decision check` report a problem for one found there (defense in depth; nothing else in the
+  decision engine changes). · Rejected: a ledger task for MCP (changes the 45-task gate, which the brief forbids).
+- **D07-2 Harness phase (Q2).** `bin/vm-qualify --phase mcp`: excluded from `all` and `full`; one VM;
+  Authentik mode; enforced isolation; the test CA; `HOLA_MCP_ENABLED=true` with `mcp` in
+  `COMPOSE_PROFILES`; a throwaway TLS `registry:2` on the VM for the two fixture bundles (Q18);
+  then the case list in [§ The `mcp` phase](#the-mcp-phase-case-list). Output
+  `logs/vm-qualify-mcp/report.json`; the same scrubbing; exit 0/1/3 as today. `--keep` leaves the VM
+  running for the owner-gated client rows (teardown recorded as `kept`; the owner destroys it with
+  `bin/vm-destroy`). A row needing what the
+  run lacks is a critical SKIP with the reason, so the verdict cannot be QUALIFIED without it.
+- **D07-3 Freeze (Q3).** T801 writes `qualification/freeze.json` (data-model.md § Slice 07), T802 checks its
+  shape, and T840 re-resolves every digest just before the bench run; any difference stops the run.
+- **D07-4 Two lanes for the same assertions.** Every security row that can run on a local daemon
+  runs first in Docker here (fast, repeatable) and again on the VM (real host, real Traefik, real
+  Authentik with trusted TLS). A row passes only on the lane its requirement names; a Docker PASS is
+  never reported as real-host evidence.
+- **D07-5 Real clients (Q4).** One matrix, one row per client × auth form × exposure, each with the
+  client version and the observed callback; harness clients are labelled harness. The record keeps
+  NOT RUN rows with their blocker; no claim names a client without a PASS row.
+- **D07-6 Measurements for owner decisions.** R20 measures what Pending 8 (A) allows (open slow
+  calls under the rate limit, gateway and adapter memory, upstream saturation; #751 item 3 adapter
+  latency); R16 is Pending 14's evidence; R22 is Pending 16's trigger. Each result is written into
+  the record before the owner is asked, so the decision is made on numbers.
+- **D07-7 No duplicate side effects.** The gateway must not retry a `tools/call`; the fixture
+  upstream counts invocations per request id, and R20 asserts exactly one under client timeout,
+  client abort, upstream slowness and a gateway reload mid-call.
+- **D07-8 Claims accuracy now, flip later.** HC-027's "no implementation" and HC-026's direct-route
+  sentence are corrected unconditionally (they are wrong today). The supported-feature flip of
+  HC-027/HC-097 and the docs headings happens only under Pending 15 (A), in T886.
+- **D07-9 Settings → MCP.** #812's note is unconditional (T871). #813's panel is T887, conditional on
+  Pending 15 (A); the CLI half stays on #813.
+
+### The `mcp` phase case list
+
+Critical unless marked (n). Cases a given run cannot perform are critical SKIPs.
+
+| Case | Row | What it asserts |
+|---|---|---|
+| `mcp-freeze-check` | R1 | Pulled images and bundle digests equal `freeze.json` |
+| `mcp-stack-up` | R6 | `hola update` with profile `mcp`: gateway and adapter containers healthy, from the candidate's compose bundle and server image |
+| `mcp-switch-on` | R6 | `hola mcp enable`; status `enabled`, generation applied |
+| `mcp-prm-https` | R5 | `/.well-known/oauth-protected-resource` over https names the public resource and the https Authentik issuer (#750 item 1) |
+| `mcp-unauth-401` | R11 | No credential → 401 with `WWW-Authenticate`; body carries no tool or schema names |
+| `mcp-install-fixtures` | R7 | Fixture A (no auth, colliding tool names) and fixture B (bearer) installed from the throwaway source, consented |
+| `mcp-install-pilot` | R7, R23 | Omnigraph 0.2.0 and Hindsight 0.3.2 installed from the official catalog at the frozen digests, consented (bank1, bank2) |
+| `mcp-two-installs` | R7 | A second install of fixture A: distinct prefixes |
+| `mcp-token-flow` | R8 | `hola mcp profile create`, `grant`, `token create`; SDK v1 and v2 list and call with `X-API-Key` and `Bearer hola_mcp_…` |
+| `mcp-oauth-pkce` | R8 | Harness OAuth (pre-registered client, S256, exact callback) against the real Authentik behind trusted TLS; list and call |
+| `mcp-namespacing` | R7 | One endpoint lists all four apps' tools with distinct prefixes; one call per app; no collision |
+| `mcp-protocol-versions` | R10 | Answer for each of the four `MCP-Protocol-Version` values recorded; a connected client survives a target-set change |
+| `mcp-auth-negatives` | R11 | Wrong audience (dashboard token), ID token, expired, forged `x-hola-*`/ext_authz/forwarded headers, guessed tool: refused; upstream counters unchanged |
+| `mcp-revocation-10s` | R12 | Token revoke, grant revoke, unbind, profile delete: next call on an open connection with a cached list refused within 10 s; Authentik token deletion observed |
+| `mcp-no-passthrough` | R13 | Upstreams record no client credential; the denied target receives zero requests |
+| `mcp-redaction` | R14 | Known secret values absent from server/gateway/adapter/Traefik logs, rendered config, `hola doctor` output, support bundle, an export and a backup archive |
+| `mcp-malicious-input` | R15 | Bad `mcp` blocks (traversal, encoded traversal, scheme, query, host) refused at finalize; upstream redirect replaced; foreign Host and browser Origin refused; DNS-rebinding Host gets no route; CEL metacharacters in names refused or inert |
+| `mcp-reach-negatives` | R16 | From an app's network namespace: gateway admin, adapter, other apps, control plane unreachable by name and address; non-Traefik caller on the app network refused with a valid credential |
+| `mcp-isolation-roundtrip` | R16 | `enforce` → `legacy` (enable refused, attachments gone) → `enforce` (restored), negatives re-run (#739) |
+| `mcp-consent-upgrade` | R17 | An upgrade that widens an endpoint needs re-consent; rollback withdraws; nothing widens silently |
+| `mcp-restore-nonresurrection` | R17 | Backup, revoke a token, restore: MCP off, revoked token still refused, bindings quarantined |
+| `mcp-lifecycle` | R18 | Stop, start, upgrade, rollback, delete of a target app: tools appear/disappear within 10 s; healthy targets keep answering; stale client fails closed |
+| `mcp-reload-failure` | R18 | Injected invalid generation refused by `--validate-only`; a withdrawal it carried stays enforced; Hola restart mid-apply reconstructs |
+| `mcp-dependency-faults` | R19 | Upstream down, gateway down, adapter down, Authentik down: fail closed as specified; ordinary apps unaffected |
+| `mcp-bounds` | R20 | Idle timeout, rate limit, response size, client cancel; exactly one upstream invocation per call; concurrency measurement recorded (n: measurement, not a pass/fail) |
+| `mcp-ordinary-apps` | R21 | A non-MCP app installs, reaches, stops and starts with the gateway on, off and stopped; its compose render is unchanged |
+| `mcp-private-exposure` | R22 | Private: a private-source client reaches `/mcp`; a public-source client does not; the source address Traefik and the gateway see is recorded (#750 item 5) |
+| `mcp-pilot-scope` | R23 | Omnigraph actor confinement and Hindsight bank scope through the real route; fresh install direct `/mcp` closed, upgraded install direct kept (slice 06 P9–P11, P13) |
+| `mcp-teardown` (n) | — | Targets withdrawn before containers stop; VM destroyed |
+
+### Where each row runs
+
+| Lane | Rows | Who runs it |
+|---|---|---|
+| Here (hermetic + Docker, this environment) | R1 (freeze file), R2, R3, R4, R25–R28; the hermetic or Docker halves of R10, R11, R13–R15, R18–R20; the harness build and selftest | implementing session |
+| Test bench (`bin/vm-qualify --phase mcp`) | R5–R8, R10–R23 real-host halves | the owner, or a session on the owner's bench with `.devcontainer/mcp.env` |
+| Owner-gated | R9 (real clients and accounts), R22 public half (public HTTPS), R24 (arm64 host), Tailscale (not supported, recorded NOT RUN) | the owner |
+
+### Owner decisions (OPEN) and how tasks plug in
+
+| Pending | Always runs | Plugs in when decided |
+|---|---|---|
+| 8 concurrency | T858 measurement | (A) T860 docs limit; (B) T859 ingress cap, T860 docs; (C) T860 records the release block |
+| 13 #747 | T861 record of today's behavior | (a) T862 docs; (b)/(c) T863 |
+| 14 network path | R16 cases (T842, T843) | (a) T864 docs + #661 closure draft; (b) T865 stops and records the slice move; (c) feeds 15 |
+| 15 release | everything not conditional | (A) T886, T887, T888 (A); (B) T888 (B); (C) T888 (C) |
+| 16 private sources | T847 measurement | raised to the owner only if positive |
+
+### Test strategy
+
+- **Hermetic** (`bun run test`, lint, typecheck, format): the full suite at the candidate commit;
+  new tests for the harness (phase selection, refusal to write into `docs/release/qualification/`,
+  schema), for the vendored pilot fixture re-sync, and for any conditional code change.
+- **Cross-repository**: `manifest-agreement.test.ts` against apps `main`; apps validators and
+  selftests at `11514a8` or later.
+- **Docker lane** (here): `bun run test:integration` and `sudo -E bun run test:integration:root`
+  at the candidate commit; new Docker-gated rows only where a VM row has no Docker equivalent yet
+  (protocol versions, duplicate side effects, bounds). Dangling anonymous volumes from images
+  declaring `VOLUME` are removed in teardown (#750 item 8 remainder).
+- **Bench**: `bin/vm-qualify --phase mcp` on the frozen candidate; `--dry-run` and
+  `bin/vm-qualify.selftest.sh` here.
+- **Owner**: the client matrix and public exposure, from quickstart.md § Slice 07 step 6.
+
+### Merge gates (slice 07)
+
+1. Every R-row PASS with output recorded in the qualification record, or NOT RUN with its blocker;
+   none claimed from a mock, a stand-in or a different lane.
+2. `bun run lint`, `typecheck`, `test`, `format:check`; `docs check`, `launch claims check`,
+   `ledger check`, `decision check` exit 0; the decision report's core verdict unchanged by this
+   branch (same unmet conditions, same fingerprint inputs apart from the docs this branch edits).
+3. Pending 8, 13, 14 and 15 answered by the owner and recorded in spec.md; the conditional tasks for
+   the chosen options done, the others marked not applicable. If the answers are not yet in, the
+   decision-independent work (harness, tests, claims accuracy, the #812 note, the record so far) may
+   go to review as its own pull request, with the conditional tasks left open.
+4. No issue closed, no tag, release, publish or announcement; issue comments only if the
+   coordinating session says so.
+
+## Slice 07 acceptance (R1–R28)
+
+| Row | Proves | Requirement | Lane |
+|---|---|---|---|
+| R1 | Candidate frozen: hola tag, server/web digests, gateway, Authentik, Traefik, pilot and fixture bundle digests, client versions; re-checked before the run | M01, M10 | here + bench |
+| R2 | Hermetic suite, lint, typecheck, build green at the candidate commit; manifest agreement against apps `main`; apps validators green; vendored pilot fixtures equal the published bundles | SC-011; FR-001–004 | here |
+| R3 | Real/Mock contract suites for the MCP services pass for both implementations | Fixed decision 12 | here |
+| R4 | Every Docker-gated MCP suite passes at the candidate (`mcp-gateway`, `mcp-adapter`, `mcp-oauth`, `mcp-gateway-auth`, `mcp-operator`, `mcp-pilot`, `mcp-route-isolation`, `mcp-channel-isolation`) with real Authentik; no leftover volumes | M03, M05, M07 (Docker halves); SC-012–SC-018 | here |
+| R5 | Protected-resource metadata over https end to end (#750 item 1) | FR-056; PoC gate 7 | bench |
+| R6 | The full stack on a real host: compose profile `mcp`, real `DeploymentService`, real Traefik route, adapter from the server image (#750 item 2) | M04; SC-001 | bench |
+| R7 | Two fixtures and two pilot apps through one endpoint: namespaced tools, collisions, two installs, two banks | M04; SC-001, SC-002; FR-010–011, FR-055 | bench |
+| R8 | OAuth PKCE with the harness client against real Authentik and trusted TLS; token flow through CLI and SDK in both header forms | M05; SC-009 (harness), SC-010 | bench |
+| R9 | Real clients: Claude Code (OAuth and token, private); Claude Desktop/claude.ai, Claude API connector, ChatGPT (public); Cursor, VS Code | M05, M09; SC-009 | owner |
+| R10 | Protocol versions old and new answered as measured; a connected client survives a target-set change | FR-047; SC-017 | here + bench |
+| R11 | No unauthenticated tool or schema disclosure; wrong audience, ID token, expired, forged headers, guessed tool refused before upstream contact | M05; SC-004, SC-014; FR-020–026, FR-050 | here + bench |
+| R12 | Revocation of token, grant, binding and profile within 10 s on an open connection with a cached list; Authentik token deletion | M05; SC-013; FR-057 | bench |
+| R13 | No upstream traffic to a denied target; no client credential reaches an upstream | M06; SC-005; FR-027, FR-053 | here + bench |
+| R14 | Logs, rendered config, doctor output, support bundle, exports and backups free of secrets | M06; FR-029, FR-031, FR-038 | here + bench |
+| R15 | Malformed manifest, SSRF, redirect, path, Host, Origin, DNS rebinding and CEL injection refused or inert | M09; FR-002–004, FR-027 | here + bench |
+| R16 | Target network and admin denial on a real host; `enforce` → `legacy` → `enforce` round trip (#739) | M03; SC-012, SC-016, SC-018; FR-044–046, FR-059–061 | bench |
+| R17 | Re-consent on widening; rollback withdraws; restore leaves MCP off and does not resurrect revoked credentials | M02, M08; FR-014, FR-048 | bench |
+| R18 | Lifecycle including reload failure and interrupted operations; removal fails closed; healthy targets continue | M07; SC-003, SC-006, SC-007, SC-015; FR-012–019, FR-052 | here + bench |
+| R19 | Unhealthy upstream, gateway, adapter and Authentik: fail closed as specified; apps unaffected | M07; SC-014; FR-032, FR-037 | here + bench |
+| R20 | Timeouts, rate limit, response size, cancel; no duplicate side effect on retry; concurrency and adapter cost measured (Pending 8, #751 item 3) | M09; Pending 8 | here + bench |
+| R21 | Ordinary apps unaffected by the gateway on, off or broken | M03; SC-008; FR-044 | bench |
+| R22 | Private exposure as specified; public exposure only in an authorized environment; source address behind the proxy measured (#750 item 5); Tailscale NOT RUN and unsupported | M09 | bench + owner |
+| R23 | Pilot scoped credentials, graph and bank isolation, direct endpoint behavior on a real host (slice 06 P9–P11, P13) | M06; FR-009, FR-027 | bench |
+| R24 | Gateway runtime on arm64 (Omnigraph amd64 only, recorded) | M01; PoC gate 1 | owner |
+| R25 | Docs: install, enable/disable, profiles, credentials (issue, revoke, rotate), supported clients and protocol versions, upgrade/rollback/restore, security limits; the client and exposure matrix; HC-026/HC-027 accurate; #812 note | M10; FR-043 | here |
+| R26 | M01–M10 and FR-001–FR-061 / SC-001–SC-018 traced to evidence or NOT RUN | M10 | here |
+| R27 | Owner decisions 8, 13, 14, 15 recorded; conditional tasks resolved; release material staged privately, conditional | M10 | here |
+| R28 | Issue evidence drafts (#145, #661, #739, #747, #750, #751, #763); nothing closed or published | M10 | here |
+
+### Slice 07 R-row → test map (2026-12-27)
+
+Results and blockers are in [qualification/mcp-qualification.md](./qualification/mcp-qualification.md). Bench
+rows map to the cases of `bin/vm-qualify --phase mcp` (`bin/lib/mcp-qualify.sh`), which are selftested
+against a fake host and have not run on a real one.
+
+| Row | Here | Bench case or owner step |
+|---|---|---|
+| R1 | `mcp/qualification-freeze.test.ts` | `mcp-freeze-check` |
+| R2, R3 | full gates; `catalog/manifest-agreement.test.ts`, `catalog/pilot-bundles.test.ts`, `mcp/service-contracts.test.ts`, `contract/real-services-contract.test.ts` | - |
+| R4 | every `mcp-*.it.ts` | - |
+| R5–R8 | `mcp-gateway-bounds.it.ts` (R5, stand-in issuer) | `mcp-prm-https`, `mcp-stack-up`, `mcp-switch-on`, `mcp-install-*`, `mcp-two-installs`, `mcp-namespacing`, `mcp-token-flow`, `mcp-oauth-pkce` |
+| R9 | - | quickstart § Slice 07 step 6 |
+| R10–R15 | `mcp-gateway-bounds.it.ts`, `mcp-adapter.it.ts`, `mcp-oauth.it.ts`, `auth/mcp-secret-sweep.test.ts`, `mcp-auth/decide.test.ts`, `shared/mcp-endpoints.test.ts` | `mcp-protocol-versions`, `mcp-unauth-401`, `mcp-auth-negatives`, `mcp-revocation-10s`, `mcp-no-passthrough`, `mcp-redaction`, `mcp-malicious-input` |
+| R16–R21 | `mcp-channel-isolation.it.ts`, `mcp-gateway.it.ts`, `mcp-gateway-bounds.it.ts`, `mcp-route-isolation.it.ts` | `mcp-reach-negatives`, `mcp-isolation-roundtrip`, `mcp-consent-upgrade`, `mcp-restore-nonresurrection`, `mcp-lifecycle`, `mcp-reload-failure`, `mcp-dependency-faults`, `mcp-bounds`, `mcp-ordinary-apps` |
+| R22, R23 | `mcp-pilot.it.ts` (R23) | `mcp-private-exposure`, `mcp-pilot-scope`; public half is owner step 6 |
+| R24 | - | owner, arm64 host |
+| R25–R28 | docs and claims checks, `McpSettings.test.tsx`, the record | - |

@@ -16,7 +16,11 @@ describe('apply: validate', () => {
   test('a candidate that fails validation leaves config.yaml untouched, reports validate-failed with the sanitized last line, and keeps the bars', async () => {
     const gw = w.build();
     await gw.beginBoot();
-    w.docker.ephemeralResult = { exitCode: 1, lastLine: 'error: bad config at 172.30.0.10\u0007 token hola_mcp_aaaaaaaaaaaa_' + 'x'.repeat(43) + ' ' + 'y'.repeat(900) };
+    w.docker.ephemeralResult = {
+      exitCode: 1,
+      lastLine:
+        'error: bad config at 172.30.0.10\u0007 token hola_mcp_aaaaaaaaaaaa_' + 'x'.repeat(43) + ' ' + 'y'.repeat(900),
+    };
     await gw.start();
     await gw.whenSettled();
     expect(w.config).toBeUndefined();
@@ -35,7 +39,13 @@ describe('apply: validate', () => {
   test('a narrowing candidate that fails validation still bars the narrowed profile: the wider live configuration never keeps serving it', async () => {
     w.targets = [target(T1), target(T2)];
     w.profiles = [
-      { id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] },
+      {
+        id: 'p1',
+        grants: [
+          { targetId: T1, tools: { kind: 'all' } },
+          { targetId: T2, tools: { kind: 'all' } },
+        ],
+      },
       { id: 'p2', grants: [{ targetId: T1, tools: { kind: 'all' } }] },
     ];
     const gw = w.build();
@@ -66,7 +76,15 @@ describe('apply: validate', () => {
 
   test('a narrowing candidate that fails validation, with a barrier that cannot be written, stops the gateway', async () => {
     w.targets = [target(T1), target(T2)];
-    w.profiles = [{ id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] }];
+    w.profiles = [
+      {
+        id: 'p1',
+        grants: [
+          { targetId: T1, tools: { kind: 'all' } },
+          { targetId: T2, tools: { kind: 'all' } },
+        ],
+      },
+    ];
     const gw = w.build();
     await gw.beginBoot();
     await gw.start();
@@ -91,7 +109,15 @@ describe('apply: validate', () => {
     await gw.start();
     w.log.length = 0;
     w.targets = [target(T1), target(T2)];
-    w.profiles = [{ id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] }];
+    w.profiles = [
+      {
+        id: 'p1',
+        grants: [
+          { targetId: T1, tools: { kind: 'all' } },
+          { targetId: T2, tools: { kind: 'all' } },
+        ],
+      },
+    ];
     w.docker.ephemeralResult = { exitCode: 1, lastLine: 'error: rejected' };
     gw.requestApply('access');
     await gw.whenSettled();
@@ -118,7 +144,12 @@ describe('apply: validate', () => {
 
 describe('re-enable in the same process (slice 05)', () => {
   test('a generation spent by a candidate that never validated is not handed out again, so the disable bars lower on the confirmed apply', async () => {
-    await w.store.setAccess({ tokens: [], subjects: [], profiles: ['p1'], source: { epoch: 'e'.repeat(32), revision: 1 } });
+    await w.store.setAccess({
+      tokens: [],
+      subjects: [],
+      profiles: ['p1'],
+      source: { epoch: 'e'.repeat(32), revision: 1 },
+    });
     const gw = w.build();
     await gw.beginBoot();
     await gw.start();
@@ -150,7 +181,16 @@ describe('apply: barrier', () => {
     const gw = w.build();
     await gw.beginBoot();
     await gw.start();
-    expect(w.log).toEqual(['barAll(1)', 'candidate', 'validate', 'raiseBarrier(["p1"],1)', 'rename', 'lowerBarrier(1)', 'retain', 'state']);
+    expect(w.log).toEqual([
+      'barAll(1)',
+      'candidate',
+      'validate',
+      'raiseBarrier(["p1"],1)',
+      'rename',
+      'lowerBarrier(1)',
+      'retain',
+      'state',
+    ]);
   });
 
   test('a widening apply (a target added) raises no barrier', async () => {
@@ -159,7 +199,15 @@ describe('apply: barrier', () => {
     await gw.start();
     w.log.length = 0;
     w.targets = [target(T1), target(T2)];
-    w.profiles = [{ id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] }];
+    w.profiles = [
+      {
+        id: 'p1',
+        grants: [
+          { targetId: T1, tools: { kind: 'all' } },
+          { targetId: T2, tools: { kind: 'all' } },
+        ],
+      },
+    ];
     gw.requestApply('access');
     await gw.whenSettled();
     expect(w.log.some((e) => e.startsWith('raiseBarrier'))).toBe(false);
@@ -169,7 +217,13 @@ describe('apply: barrier', () => {
   test('a narrowing apply (a target removed) raises the barrier for the affected profile BEFORE the rename', async () => {
     w.targets = [target(T1), target(T2)];
     w.profiles = [
-      { id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] },
+      {
+        id: 'p1',
+        grants: [
+          { targetId: T1, tools: { kind: 'all' } },
+          { targetId: T2, tools: { kind: 'all' } },
+        ],
+      },
       { id: 'p2', grants: [{ targetId: T1, tools: { kind: 'all' } }] },
     ];
     const gw = w.build();
@@ -179,7 +233,15 @@ describe('apply: barrier', () => {
     w.targets = [target(T1)];
     gw.requestApply('attachment');
     await gw.whenSettled();
-    expect(w.log).toEqual(['candidate', 'validate', 'raiseBarrier(["p1"],2)', 'rename', 'lowerBarrier(2)', 'retain', 'state']);
+    expect(w.log).toEqual([
+      'candidate',
+      'validate',
+      'raiseBarrier(["p1"],2)',
+      'rename',
+      'lowerBarrier(2)',
+      'retain',
+      'state',
+    ]);
   });
 });
 
@@ -198,7 +260,15 @@ describe('apply: confirmation', () => {
 
   test('a reload error is not a confirmation, even with the marker present', async () => {
     w.reload = { synchronized: false, lastError: 'invalid config' };
-    const gw = w.build({ timings: { confirmPollMs: 100, confirmBoundMs: 300, retryInitialMs: 1000, retryMaxMs: 60_000, withdrawBoundMs: 60 } });
+    const gw = w.build({
+      timings: {
+        confirmPollMs: 100,
+        confirmBoundMs: 300,
+        retryInitialMs: 1000,
+        retryMaxMs: 60_000,
+        withdrawBoundMs: 60,
+      },
+    });
     w.onSleep = (_d, n) => {
       if (n > 6) gw.stop();
     };
@@ -298,7 +368,16 @@ describe('apply: no change, coalescing, boot', () => {
     await w.build().beginBoot();
     expect(w.log).toEqual(['barAll(1)']);
     w.log.length = 0;
-    w.files.files.set('/data/config/mcp/gateway-state.json', { content: JSON.stringify({ version: 1, desiredGeneration: 4, appliedGeneration: 3, appliedHash: `sha256:${'0'.repeat(64)}` }), gid: undefined, mode: 0o600 });
+    w.files.files.set('/data/config/mcp/gateway-state.json', {
+      content: JSON.stringify({
+        version: 1,
+        desiredGeneration: 4,
+        appliedGeneration: 3,
+        appliedHash: `sha256:${'0'.repeat(64)}`,
+      }),
+      gid: undefined,
+      mode: 0o600,
+    });
     await w.build().beginBoot();
     expect(w.log).toEqual(['barAll(5)']);
   });
@@ -336,7 +415,9 @@ describe('apply: no change, coalescing, boot', () => {
 
   test('legacy isolation: nothing is written and the status is disabled with reason legacy-isolation', async () => {
     const gw = w.build();
-    (w.gateway as unknown as { rt: { deployments(): { networkIsolationMode(): string } } }).rt.deployments().networkIsolationMode = () => 'legacy';
+    (
+      w.gateway as unknown as { rt: { deployments(): { networkIsolationMode(): string } } }
+    ).rt.deployments().networkIsolationMode = () => 'legacy';
     await gw.beginBoot();
     await gw.start();
     expect(w.config).toBeUndefined();
@@ -347,7 +428,15 @@ describe('apply: no change, coalescing, boot', () => {
 describe('apply: fail closed', () => {
   test('a barrier that could not be written and no confirmation within the bound stops the gateway; a later validated candidate starts it again', async () => {
     w.targets = [target(T1), target(T2)];
-    w.profiles = [{ id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] }];
+    w.profiles = [
+      {
+        id: 'p1',
+        grants: [
+          { targetId: T1, tools: { kind: 'all' } },
+          { targetId: T2, tools: { kind: 'all' } },
+        ],
+      },
+    ];
     const gw = w.build();
     await gw.beginBoot();
     await gw.start();
@@ -403,7 +492,15 @@ describe('apply: fail closed', () => {
 describe('withdrawDeployment / include', () => {
   test('excludes the deployment, applies, and resolves once the withdrawal is confirmed', async () => {
     w.targets = [target(T1), target(T2)];
-    w.profiles = [{ id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] }];
+    w.profiles = [
+      {
+        id: 'p1',
+        grants: [
+          { targetId: T1, tools: { kind: 'all' } },
+          { targetId: T2, tools: { kind: 'all' } },
+        ],
+      },
+    ];
     const gw = w.build();
     await gw.beginBoot();
     await gw.start();
@@ -412,7 +509,10 @@ describe('withdrawDeployment / include', () => {
     expect(w.config!.content).not.toContain(T2);
     expect(w.log).toContain('rename');
     expect(w.log.indexOf('raiseBarrier(["p1"],2)')).toBeLessThan(w.log.indexOf('rename'));
-    expect(gw.status().targets.find((t) => t.targetId === T2)).toMatchObject({ state: 'withdrawn', reason: 'excluded' });
+    expect(gw.status().targets.find((t) => t.targetId === T2)).toMatchObject({
+      state: 'withdrawn',
+      reason: 'excluded',
+    });
     gw.include(`dep-${T2}`);
     await gw.whenSettled();
     expect(w.config!.content).toContain(T2);
@@ -444,7 +544,15 @@ describe('withdrawDeployment / include', () => {
 describe('status', () => {
   test('before start it is starting with the persisted generation; unrendered targets keep their reason', async () => {
     const gw = w.build();
-    expect(gw.status()).toMatchObject({ state: 'starting', desiredGeneration: 0, appliedGeneration: 0, concurrencyBound: 'none', toolNames: 'not-observed', route: 'withheld', limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 } });
+    expect(gw.status()).toMatchObject({
+      state: 'starting',
+      desiredGeneration: 0,
+      appliedGeneration: 0,
+      concurrencyBound: 'ingress',
+      toolNames: 'not-observed',
+      route: 'withheld',
+      limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
+    });
   });
 
   test('an unconfirmed apply marks the targets it was adding apply-unconfirmed', async () => {
@@ -453,7 +561,15 @@ describe('status', () => {
     await gw.start();
     w.confirm = false;
     w.targets = [target(T1), target(T2)];
-    w.profiles = [{ id: 'p1', grants: [{ targetId: T1, tools: { kind: 'all' } }, { targetId: T2, tools: { kind: 'all' } }] }];
+    w.profiles = [
+      {
+        id: 'p1',
+        grants: [
+          { targetId: T1, tools: { kind: 'all' } },
+          { targetId: T2, tools: { kind: 'all' } },
+        ],
+      },
+    ];
     w.onSleep = () => gw.stop();
     gw.requestApply('attachment');
     await gw.whenSettled();
@@ -484,7 +600,11 @@ describe('status', () => {
 });
 
 describe('apply: protected-resource metadata', () => {
-  const prm = { resource: 'https://mcp.example.test/mcp', authorizationServers: ['https://auth.example.test/application/o/hola-mcp/'], scopesSupported: ['hola:mcp'] as ['hola:mcp'] };
+  const prm = {
+    resource: 'https://mcp.example.test/mcp',
+    authorizationServers: ['https://auth.example.test/application/o/hola-mcp/'],
+    scopesSupported: ['hola:mcp'] as ['hola:mcp'],
+  };
   const applied = async (options: Parameters<World['build']>[0]): Promise<string> => {
     const gw = w.build(options);
     await gw.beginBoot();

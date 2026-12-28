@@ -21,11 +21,22 @@ describe('hola mcp status', () => {
     await runMcp(['status'], {}, c.injected(w));
     expect(w.names()).toEqual(['status']);
     const text = c.stdout();
-    for (const needle of ['on', 'private', 'healthy', 'https://mcp.example.test/mcp', '4', 'complete']) expect(text).toContain(needle);
+    for (const needle of ['on', 'private', 'healthy', 'https://mcp.example.test/mcp', '4', 'complete'])
+      expect(text).toContain(needle);
     expect(text).toMatch(/host gate/i);
     expect(text).toMatch(/operator switch/i);
     expect(text).toMatch(/checked/i);
     expect(process.exitCode).toBe(0);
+  });
+
+  it('states the limits, including the in-flight cap at the ingress', async () => {
+    const w = makeWorld();
+    const c = capture();
+    await runMcp(['status'], {}, c.injected(w));
+    const g = STATUS.gateway!;
+    expect(c.stdout()).toContain(
+      `${g.limits.rateLimitPerMinute} requests a minute, ${g.limits.responseIdleTimeoutSeconds} s idle timeout, ${g.limits.maxInFlightRequests} in flight at the ingress`,
+    );
   });
 
   it('--json prints exactly one document on stdout and nothing else', async () => {
@@ -39,7 +50,13 @@ describe('hola mcp status', () => {
 
   it('a degraded gateway is still exit 0 (a read)', async () => {
     const w = makeWorld({
-      mcp: { ...makeWorld().raw.mcp, status: vi.fn(async () => ({ ...STATUS, gateway: { ...STATUS.gateway!, state: 'degraded', lastError: 'apply failed' } })) },
+      mcp: {
+        ...makeWorld().raw.mcp,
+        status: vi.fn(async () => ({
+          ...STATUS,
+          gateway: { ...STATUS.gateway!, state: 'degraded', lastError: 'apply failed' },
+        })),
+      },
     });
     const c = capture();
     await runMcp(['status'], {}, c.injected(w));
@@ -49,7 +66,15 @@ describe('hola mcp status', () => {
 
   it('names settings problems without values and does not claim health it was not told', async () => {
     const w = makeWorld({
-      mcp: { ...makeWorld().raw.mcp, status: vi.fn(async () => ({ ...STATUS, gateway: undefined, effective: 'off', settingsProblems: ['HOLA_MCP_RATE_LIMIT_PER_MINUTE'] })) },
+      mcp: {
+        ...makeWorld().raw.mcp,
+        status: vi.fn(async () => ({
+          ...STATUS,
+          gateway: undefined,
+          effective: 'off',
+          settingsProblems: ['HOLA_MCP_RATE_LIMIT_PER_MINUTE'],
+        })),
+      },
     });
     const c = capture();
     await runMcp(['status'], {}, c.injected(w));
@@ -79,7 +104,14 @@ describe('hola mcp enable', () => {
 
   it('MCP_NOT_INSTALLED prints the host step on stderr, nothing on stdout, exit 1', async () => {
     const action = 'Set HOLA_MCP_ENABLED=true, add `mcp` to COMPOSE_PROFILES, run `hola update`';
-    const w = makeWorld({ mcp: { ...makeWorld().raw.mcp, setProvider: vi.fn(async () => { throw apiError(409, 'MCP_NOT_INSTALLED', 'not installed', { action }); }) } });
+    const w = makeWorld({
+      mcp: {
+        ...makeWorld().raw.mcp,
+        setProvider: vi.fn(async () => {
+          throw apiError(409, 'MCP_NOT_INSTALLED', 'not installed', { action });
+        }),
+      },
+    });
     const c = capture();
     await runMcp(['enable'], {}, c.injected(w));
     expect(c.out).toEqual([]);
@@ -90,11 +122,23 @@ describe('hola mcp enable', () => {
 
   it('MCP_NOT_INSTALLED under --json is one error document on stdout with the action', async () => {
     const action = 'Set HOLA_MCP_ENABLED=true';
-    const w = makeWorld({ mcp: { ...makeWorld().raw.mcp, setProvider: vi.fn(async () => { throw apiError(409, 'MCP_NOT_INSTALLED', 'not installed', { action, requestId: 'req-7' }); }) } });
+    const w = makeWorld({
+      mcp: {
+        ...makeWorld().raw.mcp,
+        setProvider: vi.fn(async () => {
+          throw apiError(409, 'MCP_NOT_INSTALLED', 'not installed', { action, requestId: 'req-7' });
+        }),
+      },
+    });
     const c = capture();
     await runMcp(['enable'], { json: true }, c.injected(w));
     expect(c.out).toHaveLength(1);
-    expect(JSON.parse(c.out[0]!).error).toMatchObject({ code: 'MCP_NOT_INSTALLED', status: 409, action, requestId: 'req-7' });
+    expect(JSON.parse(c.out[0]!).error).toMatchObject({
+      code: 'MCP_NOT_INSTALLED',
+      status: 409,
+      action,
+      requestId: 'req-7',
+    });
     expect(process.exitCode).toBe(1);
   });
 });
@@ -185,7 +229,14 @@ describe('hola mcp exposure', () => {
   });
 
   it('a server refusal keeps its code and action', async () => {
-    const w = makeWorld({ mcp: { ...makeWorld().raw.mcp, setProvider: vi.fn(async () => { throw apiError(409, 'MCP_PUBLIC_REFUSED', 'no', { action: 'Public exposure needs Authentik' }); }) } });
+    const w = makeWorld({
+      mcp: {
+        ...makeWorld().raw.mcp,
+        setProvider: vi.fn(async () => {
+          throw apiError(409, 'MCP_PUBLIC_REFUSED', 'no', { action: 'Public exposure needs Authentik' });
+        }),
+      },
+    });
     const c = capture();
     await runMcp(['exposure', 'public'], { acceptPublicExposure: true }, c.injected(w));
     expect(c.stderr()).toContain('MCP_PUBLIC_REFUSED');
@@ -213,7 +264,14 @@ describe('hola mcp reconcile', () => {
   });
 
   it('MCP_DISABLED is exit 1 with the server action', async () => {
-    const w = makeWorld({ mcp: { ...makeWorld().raw.mcp, reconcile: vi.fn(async () => { throw apiError(409, 'MCP_DISABLED', 'off', { action: 'Enable MCP first' }); }) } });
+    const w = makeWorld({
+      mcp: {
+        ...makeWorld().raw.mcp,
+        reconcile: vi.fn(async () => {
+          throw apiError(409, 'MCP_DISABLED', 'off', { action: 'Enable MCP first' });
+        }),
+      },
+    });
     const c = capture();
     await runMcp(['reconcile'], {}, c.injected(w));
     expect(c.stderr()).toContain('Enable MCP first');

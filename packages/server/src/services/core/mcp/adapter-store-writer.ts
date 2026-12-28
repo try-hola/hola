@@ -43,7 +43,10 @@ class StoreState {
   barAllGeneration: number | undefined;
 
   /** The state a mutation would produce; nothing is committed until the write lands. */
-  draft(mutate: (store: McpAdapterStoreV1, state: { barAllGeneration: number | undefined }) => void): { store: McpAdapterStoreV1; barAllGeneration: number | undefined } {
+  draft(mutate: (store: McpAdapterStoreV1, state: { barAllGeneration: number | undefined }) => void): {
+    store: McpAdapterStoreV1;
+    barAllGeneration: number | undefined;
+  } {
     const store = copy(this.store);
     const state = { barAllGeneration: this.barAllGeneration };
     mutate(store, state);
@@ -96,7 +99,9 @@ export class RealMcpAdapterStoreWriter implements McpAdapterStoreWriter {
     try {
       text = await this.files.read(this.paths.adapterStore);
     } catch (error) {
-      this.logger.warn('adapter store unreadable at start-up', { reason: error instanceof Error ? error.message : 'read failed' });
+      this.logger.warn('adapter store unreadable at start-up', {
+        reason: error instanceof Error ? error.message : 'read failed',
+      });
       return undefined;
     }
     if (text === undefined) return undefined;
@@ -104,7 +109,9 @@ export class RealMcpAdapterStoreWriter implements McpAdapterStoreWriter {
     try {
       loaded = parseAdapterStore(text);
     } catch (error) {
-      this.logger.warn('adapter store unparseable at start-up', { reason: error instanceof Error ? error.message : 'parse failed' });
+      this.logger.warn('adapter store unparseable at start-up', {
+        reason: error instanceof Error ? error.message : 'parse failed',
+      });
       return undefined;
     }
     // Seed everything, so the first write after a restart keeps tokens and bars
@@ -213,6 +220,8 @@ export class MockMcpAdapterStoreWriter implements McpAdapterStoreWriter {
       this.failNext = undefined;
       throw error;
     }
-    this.state.commit(this.state.draft(mutate));
+    const draft = this.state.draft(mutate);
+    serializeAdapterStore(draft.store); // refuses what the real writer would refuse to write
+    this.state.commit(draft);
   }
 }

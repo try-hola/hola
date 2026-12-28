@@ -55,7 +55,7 @@ async function render(hsts: string | undefined, uploadLane = false) {
     held: true,
   });
   await routing.emitCoreRoutes(coreRoutesFromEnv(CORE_ENV));
-  await routing.emitMcpRoute({ host: 'mcp.example.com', url: 'http://172.18.0.5:3000' });
+  await routing.emitMcpRoute({ host: 'mcp.example.com', url: 'http://172.18.0.5:3000', maxInFlight: 64 });
   return {
     dynamic: parseYAML(await storage.readFileAsString(DYNAMIC)),
     core: parseYAML(await storage.readFileAsString(CORE)),
@@ -120,8 +120,18 @@ describe('HSTS (hola#708)', () => {
   test('a held host gets no router at all, and the MCP route gets no HSTS', async () => {
     const { dynamic, mcp } = await render(undefined);
     expect(Object.keys(dynamic.http.routers).some((n) => n.startsWith('held-a'))).toBe(false);
-    expect(mcp.http.routers['hola-mcp'].middlewares).toBeUndefined();
-    expect(mcp.http.middlewares).toBeUndefined();
+    // Its only middlewares here are the in-flight cap's, exactly: no HSTS and no response header of any
+    // kind. The one request header they touch is the cap's own bucket value, set and removed again.
+    const chain = ['hola-mcp-inflight-bucket', 'hola-mcp-inflight', 'hola-mcp-inflight-unbucket'];
+    expect(mcp.http.routers['hola-mcp'].middlewares).toEqual(chain);
+    expect(mcp.http.middlewares).toEqual({
+      'hola-mcp-inflight-bucket': { headers: { customRequestHeaders: { 'X-Hola-Mcp-Inflight': 'route' } } },
+      'hola-mcp-inflight': {
+        inFlightReq: { amount: 64, sourceCriterion: { requestHeaderName: 'X-Hola-Mcp-Inflight' } },
+      },
+      'hola-mcp-inflight-unbucket': { headers: { customRequestHeaders: { 'X-Hola-Mcp-Inflight': '' } } },
+    });
+    expect(JSON.stringify(mcp)).not.toMatch(/hsts|stsSeconds|customResponseHeaders/i);
   });
 
   test('HOLA_HSTS=include-subdomains: the operator who owns the whole domain opts in; still no preload', async () => {

@@ -1,0 +1,53 @@
+{
+  "name": "fixture-b",
+  "version": "1.0.0",
+  "title": "Fixture-B",
+  "description": "A test fixture MCP upstream for release qualification. Not for use.",
+  "category": "developer-tools",
+  "tags": [
+    "mcp",
+    "test"
+  ],
+  "ingress": {
+    "service": "upstream",
+    "port": 8080
+  },
+  "defaults": {
+    "ports": [
+      {
+        "container": 8080,
+        "protocol": "tcp"
+      }
+    ]
+  },
+  "defaultEnv": [
+    {
+      "key": "FIXTURE_TOKEN",
+      "value": "",
+      "isSecret": true,
+      "label": "Token",
+      "description": "The bearer token this upstream requires.",
+      "required": true,
+      "generate": {
+        "kind": "hex",
+        "length": 24
+      }
+    }
+  ],
+  "accepts": [
+    "mcp@1"
+  ],
+  "mcp": [
+    {
+      "id": "default",
+      "transport": "streamable-http",
+      "service": "upstream",
+      "port": 8080,
+      "path": "/mcp",
+      "auth": {
+        "mode": "bearer",
+        "secretEnv": "FIXTURE_TOKEN"
+      }
+    }
+  ]
+}

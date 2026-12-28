@@ -24,11 +24,11 @@ import {
 import { coerceManifestPlatformFields } from '../../services/core/manifest-platform-fields';
 
 /**
- * try-hola/apps commit the fixture was copied from: the merge of try-hola/apps#324 on `main`
+ * try-hola/apps commit the fixture was copied from: `main` at the pilot bundles' publication
  * (`backupExclude`, hola#705, and `auth.oidc.roleClaim.shape`, hola#704, on top of the `mcp`,
  * `profiles` and `upgradeValue` schema).
  */
-const APPS_FIXTURE_REF = '633eb88c16c55f215ece3681fce5718f959d1ad7';
+const APPS_FIXTURE_REF = '11514a8a8edbefc496345308fd3e902c0238206b';
 const FIXTURE_PATH = join(import.meta.dir, '../fixtures/apps-manifest.schema.json');
 const FIXTURE_TEXT = readFileSync(FIXTURE_PATH, 'utf8');
 

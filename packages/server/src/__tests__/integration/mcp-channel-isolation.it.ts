@@ -34,6 +34,7 @@ import { join } from 'path';
 
 import { RealDockerService } from '../../services/core/docker';
 import { resolvesFrom } from '../helpers/network-probes';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { defaultNetworkName, isolateProjectNetworks } from '../../services/core/compose-network';
 import { readMcpEndpointAddress } from '../../services/core/mcp-identity';
 import {
@@ -85,7 +86,8 @@ interface App {
 /** An app whose `api` service is a whoami (answers its own hostname) and carries Hola's deployment label. */
 function app(letter: string, api: 'whoami' | 'exits' | 'impostor' = 'whoami'): App {
   const id = `${RUN}-${letter}`;
-  const image = api === 'whoami' ? `image: ${WHOAMI}\n    command: ["--port", "3000"]` : `image: ${IMG}\n    command: ["true"]`;
+  const image =
+    api === 'whoami' ? `image: ${WHOAMI}\n    command: ["--port", "3000"]` : `image: ${IMG}\n    command: ["true"]`;
   const alias = api === 'impostor' ? `    networks:\n      default:\n        aliases: ["${CONTAINERS.mcp}"]\n` : '';
   const yaml = `services:\n  api:\n    ${image}\n    labels:\n      sh.hola.deployment: ${id}\n${alias}`;
   const isolated = isolateProjectNetworks(yaml, id);
@@ -110,23 +112,36 @@ describe.skipIf(!dockerOk)('the MCP channel against real Docker (spec 002, slice
     projectName: a.project,
     network: a.network,
     attachments: desiredAttachments(
-      { network: a.network, traefikRoute: false, contractChannel: false, ssoEnabled: false, identityPublicUrlSet: false, ...(mcp ? { mcpServices: ['api'] } : {}) },
+      {
+        network: a.network,
+        traefikRoute: false,
+        contractChannel: false,
+        ssoEnabled: false,
+        identityPublicUrlSet: false,
+        ...(mcp ? { mcpServices: ['api'] } : {}),
+      },
       CONTAINERS,
     ),
   });
   const ctr = (a: App) => `${a.project}-api-1`;
   const gatewayNets = async () => {
-    const r = await sh(`docker inspect ${CONTAINERS.mcp} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`);
+    const r = await sh(
+      `docker inspect ${CONTAINERS.mcp} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`,
+    );
     return r.stdout.trim().split(/\s+/).filter(Boolean).sort();
   };
   const ipOn = async (container: string, net: string) => {
-    const ip = (await sh(`docker inspect ${container} --format '{{(index .NetworkSettings.Networks "${net}").IPAddress}}'`)).stdout.trim();
+    const ip = (
+      await sh(`docker inspect ${container} --format '{{(index .NetworkSettings.Networks "${net}").IPAddress}}'`)
+    ).stdout.trim();
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) throw new Error(`${container} has no IPv4 address on ${net}: '${ip}'`);
     return ip;
   };
   /** Run a shell line inside `container`'s network namespace; ok = exit 0. */
-  const fromNs = async (container: string, line: string) => (await sh(`docker run --rm --init --network container:${container} ${IMG} sh -c '${line}'`));
-  const connects = async (container: string, ip: string, port: number) => (await fromNs(container, `timeout 3 nc -z -w 2 ${ip} ${port}`)).ok;
+  const fromNs = async (container: string, line: string) =>
+    await sh(`docker run --rm --init --network container:${container} ${IMG} sh -c '${line}'`);
+  const connects = async (container: string, ip: string, port: number) =>
+    (await fromNs(container, `timeout 3 nc -z -w 2 ${ip} ${port}`)).ok;
   const pings = async (container: string, ip: string) => (await fromNs(container, `ping -c1 -W2 ${ip}`)).ok;
   /** The body a GET returns, fetched from the gateway stand-in (which holds wget). */
   const fromGateway = async (url: string) => {
@@ -140,14 +155,17 @@ describe.skipIf(!dockerOk)('the MCP channel against real Docker (spec 002, slice
     created.add(a.id);
     return docker.composeUp(appDir, a.project, undefined, undefined, { timeoutMs: 120_000 });
   };
-  const address = (a: App) => readMcpEndpointAddress(docker, { network: a.network, project: a.project, deploymentId: a.id, service: 'api' });
+  const address = (a: App) =>
+    readMcpEndpointAddress(docker, { network: a.network, project: a.project, deploymentId: a.id, service: 'api' });
 
   beforeAll(async () => {
     expect((await sh(`docker network create ${SHARED}`)).ok).toBe(true);
     // The stand-in gateway: its admin listener is bound to its address on the stand-in `hola` network only.
     expect((await sh(`docker run -d --name ${CONTAINERS.mcp} --network ${SHARED} ${IMG} sleep 900`)).ok).toBe(true);
     const sharedIp = await ipOn(CONTAINERS.mcp, SHARED);
-    expect((await sh(`docker exec -d ${CONTAINERS.mcp} nc -ll -s ${sharedIp} -p ${ADMIN_PORT} -e /bin/true`)).ok).toBe(true);
+    expect((await sh(`docker exec -d ${CONTAINERS.mcp} nc -ll -s ${sharedIp} -p ${ADMIN_PORT} -e /bin/true`)).ok).toBe(
+      true,
+    );
     dir = await mkdtemp(join(tmpdir(), 'hola-mcp-it-'));
     for (const a of [A, B, C, E, G]) {
       const res = await up(a);
@@ -158,20 +176,30 @@ describe.skipIf(!dockerOk)('the MCP channel against real Docker (spec 002, slice
   }, 300_000);
 
   afterAll(async () => {
+    const volumes = await anonymousVolumesOf([CONTAINERS.mcp!, ...apps.map((a) => ctr(a))]);
     if (dir) {
       await reconciler.detachAll(apps.map((a) => a.network)).catch(() => undefined);
-      for (const a of apps) if (created.has(a.id)) await sh(`docker compose -p ${a.project} -f ${join(dir, a.id, 'docker-compose.yml')} down -t 1 -v --remove-orphans`);
+      for (const a of apps)
+        if (created.has(a.id))
+          await sh(
+            `docker compose -p ${a.project} -f ${join(dir, a.id, 'docker-compose.yml')} down -t 1 -v --remove-orphans`,
+          );
     }
-    await sh(`docker rm -f ${CONTAINERS.mcp}`);
+    await sh(`docker rm -f -v ${CONTAINERS.mcp}`);
     for (const a of apps) await sh(`docker network rm ${a.network}`);
     await sh(`docker network rm ${SHARED}`);
     if (dir) await rm(dir, { recursive: true, force: true });
+    await expectVolumesRemoved(volumes);
   }, 180_000);
 
   test('no app publishes a host port, and no app shares a network with another', async () => {
     for (const a of [A, B, C]) {
       expect((await sh(`docker port ${ctr(a)}`)).stdout.trim()).toBe('');
-      const nets = (await sh(`docker inspect ${ctr(a)} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`)).stdout.trim().split(/\s+/);
+      const nets = (
+        await sh(`docker inspect ${ctr(a)} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`)
+      ).stdout
+        .trim()
+        .split(/\s+/);
       expect(nets).toEqual([a.network]);
     }
     expect(new Set([A, B, C].map((a) => a.network)).size).toBe(3);
@@ -183,7 +211,18 @@ describe.skipIf(!dockerOk)('the MCP channel against real Docker (spec 002, slice
   });
 
   test('(e) an app that did not enable MCP gets no gateway attachment and no mcp row', async () => {
-    expect(desiredAttachments({ network: C.network, traefikRoute: false, contractChannel: false, ssoEnabled: false, identityPublicUrlSet: false }, CONTAINERS)).toEqual([]);
+    expect(
+      desiredAttachments(
+        {
+          network: C.network,
+          traefikRoute: false,
+          contractChannel: false,
+          ssoEnabled: false,
+          identityPublicUrlSet: false,
+        },
+        CONTAINERS,
+      ),
+    ).toEqual([]);
     expect(await gatewayNets()).not.toContain(C.network);
   });
 
@@ -203,18 +242,22 @@ describe.skipIf(!dockerOk)('the MCP channel against real Docker (spec 002, slice
     expect(await address(E)).toEqual({ ok: false, reason: 'not-running' });
   });
 
-  test('(a) an enabled app cannot resolve or reach the other app, by name, by IP, or via the gateway\'s other address', async () => {
+  test("(a) an enabled app cannot resolve or reach the other app, by name, by IP, or via the gateway's other address", async () => {
     const from = ctr(A);
     const names = [B.id, `${B.project}-api-1`, C.id, CONTAINERS.server];
     expect(await Promise.all(names.map((n) => resolvesFrom(from, n)))).toEqual(names.map(() => false));
     const bIp = await ipOn(ctr(B), B.network);
     const gatewayOnB = await ipOn(CONTAINERS.mcp, B.network);
     const gatewayOnShared = await ipOn(CONTAINERS.mcp, SHARED);
-    expect(await Promise.all([bIp, gatewayOnB, gatewayOnShared].map((ip) => pings(from, ip)))).toEqual([false, false, false]);
+    expect(await Promise.all([bIp, gatewayOnB, gatewayOnShared].map((ip) => pings(from, ip)))).toEqual([
+      false,
+      false,
+      false,
+    ]);
     expect(await Promise.all([bIp, gatewayOnB].map((ip) => connects(from, ip, 3000)))).toEqual([false, false]);
   }, 90_000);
 
-  test('(b) an enabled app cannot connect to the gateway\'s admin listener on any address', async () => {
+  test("(b) an enabled app cannot connect to the gateway's admin listener on any address", async () => {
     const from = ctr(A);
     // Control: the listener answers where it is bound.
     expect(await connects(CONTAINERS.mcp, await ipOn(CONTAINERS.mcp, SHARED), ADMIN_PORT)).toBe(true);
@@ -223,7 +266,7 @@ describe.skipIf(!dockerOk)('the MCP channel against real Docker (spec 002, slice
     }
   }, 90_000);
 
-  test('an app that answers to the gateway\'s name is refused, and a gateway already on it is detached', async () => {
+  test("an app that answers to the gateway's name is refused, and a gateway already on it is detached", async () => {
     await sh(`docker network connect ${G.network} ${CONTAINERS.mcp}`);
     expect(await gatewayNets()).toContain(G.network);
     const r = await reconciler.reconcileDeployment(target(G, true));
