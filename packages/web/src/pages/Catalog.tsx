@@ -391,7 +391,10 @@ export const Catalog: React.FC = () => {
                 <div
                   key={`${app.source}/${app.id}`}
                   onClick={() => navigate(primaryGoTo)}
-                  className="relative bg-surface-1 border border-border rounded-card p-[18px] flex flex-col cursor-pointer transition hover:border-primary hover:-translate-y-[2px]"
+                  // Positioned only on phones, where the quality popover spans the
+                  // card. From sm up a positioned card would paint the cards after it
+                  // over the popover of a hovered (translated) card.
+                  className="max-sm:relative bg-surface-1 border border-border rounded-card p-[18px] flex flex-col cursor-pointer transition hover:border-primary hover:-translate-y-[2px]"
                 >
                   <div className="flex items-start gap-[13px] mb-[13px]">
                     <AppIcon name={app.name} emoji={app.icon} size={44} />
