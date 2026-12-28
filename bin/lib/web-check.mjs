@@ -24,6 +24,8 @@
 // After the desktop (1280x800) assertions it reopens the same signed-in session at
 // iPhone 14 size and fails if any routed page scrolls sideways
 // (document.documentElement.scrollWidth wider than the phone's 390 px viewport).
+// Exit codes: 0 pass, 1 sign-in/render failed, 3 signed in but a page does not fit
+// the phone viewport.
 //   WEB_CHECK_SPKI  base64 SHA-256 SPKI of the test CA's leaf (bin/vm-test-ca spki). When
 //                   set (trusted-TLS mode, spec 009) Chromium accepts that key via
 //                   --ignore-certificate-errors-spki-list and certificate errors are NOT
@@ -61,6 +63,8 @@ const browser = SPKI
 const ctx = await browser.newContext({ ignoreHTTPSErrors: !SPKI, viewport: { width: 1280, height: 800 } });
 const page = await ctx.newPage();
 let ok = true;
+// The phone layout check (below) is tracked apart from sign-in/render: see the exit codes.
+let layoutOk = true;
 
 const DASH_HOST = new URL(BASE).host;
 const host = () => {
@@ -264,7 +268,15 @@ try {
   }
   log(`final URL: ${page.url()}`);
 
-  if (ok && !(await phoneLayoutCheck())) ok = false;
+  if (ok) {
+    try {
+      if (!(await phoneLayoutCheck())) layoutOk = false;
+    } catch (e) {
+      // e.g. a phone page never showed <main>: still a layout-check failure, not a sign-in one.
+      layoutOk = false;
+      log(`FAIL: phone layout check: ${e.message}`);
+    }
+  }
 } catch (err) {
   ok = false;
   log(`FAIL: ${err.message}`);
@@ -273,5 +285,16 @@ try {
   await browser.close();
 }
 
-log(ok ? 'PASS — web front-door OK' : 'FAIL — see screenshots above');
-process.exit(ok ? 0 : 1);
+// Exit 1: sign-in or the desktop render failed. Exit 3: signed in and rendered, but a
+// page does not fit the phone viewport — a different failure, so callers (vm-qualify's
+// login cases) can say which one it was instead of reporting a failed sign-in.
+if (!ok) {
+  log('FAIL — see screenshots above');
+  process.exit(1);
+}
+if (!layoutOk) {
+  log('FAIL — signed in, but the phone layout check failed (see 3-phone-* screenshots)');
+  process.exit(3);
+}
+log('PASS — web front-door OK');
+process.exit(0);
