@@ -7,34 +7,50 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.11.0-rc.22 (`cli-v0.11.0-rc.22`), 2026-12-28
+
 ### Added
 
-- **A cap on MCP requests in progress** (experimental, off by default): `HOLA_MCP_MAX_IN_FLIGHT`
-  (default 64, 1 to 1000) is enforced by Traefik on the MCP route, over it answers `429`, and
-  `hola mcp status` and Settings → MCP show it.
+- **A cap on MCP requests in progress** (#815): MCP aggregation stays experimental, off by
+  default and not shipped. `HOLA_MCP_MAX_IN_FLIGHT` (default 64, 1 to 1000) limits the requests
+  held open at once on the MCP route, across all clients. Traefik enforces it and answers `429`
+  to one over; a value outside the range withholds the route. The gateway status now reports
+  `concurrencyBound: "ingress"` (it was `"none"`) and `limits.maxInFlightRequests`, and
+  `hola mcp status` and Settings → MCP show the cap.
 - **`bin/vm-qualify --phase mcp`**: the maintainers' real-host checks of the MCP gateway (not shipped). It runs
-  only when named and its report is not release evidence.
+  only when named and its report is not release evidence (#815).
 - Settings → MCP says that some apps turn MCP on with their own setting, on the app's
-  Configuration tab ([#812](https://github.com/try-hola/hola/issues/812)).
+  Configuration tab (#815, [#812](https://github.com/try-hola/hola/issues/812)).
 
 ### Changed
 
-- **MCP wording**: the README, extending guide and launch claims HC-026 and HC-027 now say the
+- **MCP wording** (#815): the README, extending guide and launch claims HC-026 and HC-027 now say the
   platform MCP endpoint is implemented but experimental, off by default and not shipped as supported, and that a fresh
   install of Omnigraph 0.2.0 or Hindsight 0.3.2 closes the app's own `/mcp` by default.
-- **Security reporting commitment** ([SECURITY.md](SECURITY.md#what-to-expect)): the
+- **Security reporting commitment** (#808, [SECURITY.md](SECURITY.md#what-to-expect)): the
   maintainer acknowledges every report within 7 days; once a report is confirmed, we share a
   plan for the fix, with no promised fix date; disclosure follows a 90-day coordinated window.
   This replaces "within 5 business days". Private vulnerability reporting is now enabled on
   both repositories, so the "Security contact request" fallback is gone, and the release
   policy, community pages, threat model, launch claim HC-044 and governance record agree.
-- **Community channel on hold** ([docs/community/discussions.md](docs/community/discussions.md)):
+- **Community channel on hold** (#809, [docs/community/discussions.md](docs/community/discussions.md)):
   the GitHub Discussions categories are not being created for now, and a channel such as
   Discord may come later. The community pages, SUPPORT.md and CONTRIBUTING.md say so and send
   feature and app requests to issues; the discussion forms stay committed. The readiness
   ledger records task 44 as deferred with the owner's approval, and closes the
   private-reporting blockers on tasks 35, 37 and 44 now that the setting reads enabled on
   both repositories.
+
+### Fixed
+
+- `hola uninstall` no longer reports "Deployment not found" after a successful uninstall (#821,
+  [#811](https://github.com/try-hola/hola/issues/811)). The CLI's runtime can resend the request
+  when the connection drops, and the resent one finds nothing left to remove. The CLI now
+  confirms the deployment is gone and reports it as already removed (`alreadyRemoved` with
+  `--json`); warnings from the lost first reply are not shown. If it cannot confirm that, it
+  fails with `UNINSTALL_NOT_CONFIRMED`.
 
 ## 0.11.0-rc.21 (`cli-v0.11.0-rc.21`), 2026-12-24
 
