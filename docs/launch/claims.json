@@ -372,7 +372,7 @@
     },
     {
       "id": "HC-026",
-      "statement": "Some catalog apps serve their own MCP endpoint (for example Hindsight and Omnigraph), which Hola routes like any other app endpoint.",
+      "statement": "Some catalog apps serve their own MCP endpoint (for example Hindsight and Omnigraph), which Hola routes like any other app endpoint, except that a fresh install of Omnigraph 0.2.0 or Hindsight 0.3.2 closes it by default.",
       "kind": "capability",
       "sources": [
         {
@@ -384,7 +384,7 @@
     },
     {
       "id": "HC-027",
-      "statement": "Hola does not ship a platform-wide MCP endpoint that aggregates apps' tools; that design (spec 002) is a draft with no implementation.",
+      "statement": "Hola's platform-wide MCP endpoint, which aggregates apps' tools (spec 002), is experimental and off by default; it is not shipped as a supported feature.",
       "kind": "limit",
       "sources": [
         {

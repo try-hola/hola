@@ -126,6 +126,50 @@ function validName(name: unknown, what: string): string {
   return name;
 }
 
+function requireUsableProfileId(id: unknown): void {
+  if (typeof id === 'string' && isUsableProfileId(id)) return;
+  const reserved = id === 'none' || String(id).startsWith('hola-');
+  throw new McpAccessError(
+    reserved ? 'MCP_PROFILE_RESERVED' : 'VALIDATION_ERROR',
+    reserved
+      ? 'That profile id is reserved.'
+      : 'The profile id must start with a letter and use lowercase letters, digits and hyphens (at most 32 characters).',
+    400,
+  );
+}
+
+function requireUuid(userUuid: string): void {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userUuid))
+    throw new McpAccessError('VALIDATION_ERROR', 'userUuid must be a UUID.', 400);
+}
+
+function requireTokenDays(days: number): void {
+  if (!Number.isInteger(days) || days < 1 || days > MCP_TOKEN_MAX_DAYS)
+    throw new McpAccessError(
+      'VALIDATION_ERROR',
+      `expiresInDays must be a whole number from 1 to ${MCP_TOKEN_MAX_DAYS}.`,
+      400,
+    );
+}
+
+function requireAllToolsAcknowledged(scope: { acknowledgedAt?: unknown }): void {
+  if (typeof scope.acknowledgedAt !== 'string' || Number.isNaN(Date.parse(scope.acknowledgedAt)))
+    throw new McpAccessError('MCP_ALL_TOOLS_UNACKNOWLEDGED', 'Granting all tools requires an acknowledgement.', 400);
+}
+
+/** The names of a `tools` scope, or a refusal (also for any other scope kind). */
+function requireToolNames(scope: McpToolScope | undefined): string[] {
+  if (scope?.kind !== 'tools')
+    throw new McpAccessError('VALIDATION_ERROR', 'A grant needs a tool scope of kind "all" or "tools".', 400);
+  const names = scope.names ?? [];
+  for (const n of names)
+    if (typeof n !== 'string' || !MCP_TOOL_NAME.test(n))
+      throw new McpAccessError('VALIDATION_ERROR', 'A tool name in grants[].tools.names is not valid.', 400);
+  if (new Set(names).size !== names.length)
+    throw new McpAccessError('VALIDATION_ERROR', 'Tool names must be unique.', 400);
+  return [...names];
+}
+
 const stateOf = (t: McpTokenRecord, now: Date): McpTokenMetadata['state'] =>
   t.revokedAt !== undefined ? 'revoked' : Date.parse(t.expiresAt) <= now.getTime() ? 'expired' : 'active';
 
@@ -430,16 +474,7 @@ export class RealMcpAccessService implements McpAccessControl {
   createProfile(input: { id: string; name: string }, by?: string): Promise<McpProfile> {
     return this.exclusive(async () => {
       const name = validName(input.name, 'name');
-      if (typeof input.id !== 'string' || !isUsableProfileId(input.id)) {
-        const reserved = input.id === 'none' || String(input.id).startsWith('hola-');
-        throw new McpAccessError(
-          reserved ? 'MCP_PROFILE_RESERVED' : 'VALIDATION_ERROR',
-          reserved
-            ? 'That profile id is reserved.'
-            : 'The profile id must start with a letter and use lowercase letters, digits and hyphens (at most 32 characters).',
-          400,
-        );
-      }
+      requireUsableProfileId(input.id);
       const at = iso(this.now());
       await this.mutateAndPublish((d) => {
         if (d.profiles.some((p) => p.id === input.id))
@@ -528,29 +563,14 @@ export class RealMcpAccessService implements McpAccessControl {
         },
       );
     if (g.tools?.kind === 'all') {
-      if (typeof g.tools.acknowledgedAt !== 'string' || Number.isNaN(Date.parse(g.tools.acknowledgedAt))) {
-        throw new McpAccessError(
-          'MCP_ALL_TOOLS_UNACKNOWLEDGED',
-          'Granting all tools requires an acknowledgement.',
-          400,
-        );
-      }
+      requireAllToolsAcknowledged(g.tools);
       return {
         kind: 'all',
         acknowledgedAt: g.tools.acknowledgedAt,
         ...(g.tools.acknowledgedBy ? { acknowledgedBy: g.tools.acknowledgedBy } : {}),
       };
     }
-    if (g.tools?.kind === 'tools') {
-      const names = g.tools.names ?? [];
-      for (const n of names)
-        if (typeof n !== 'string' || !MCP_TOOL_NAME.test(n))
-          throw new McpAccessError('VALIDATION_ERROR', 'A tool name in grants[].tools.names is not valid.', 400);
-      if (new Set(names).size !== names.length)
-        throw new McpAccessError('VALIDATION_ERROR', 'Tool names must be unique.', 400);
-      return { kind: 'tools', names: [...names] };
-    }
-    throw new McpAccessError('VALIDATION_ERROR', 'A grant needs a tool scope of kind "all" or "tools".', 400);
+    return { kind: 'tools', names: requireToolNames(g.tools) };
   }
 
   deleteProfile(id: string, by?: string): Promise<void> {
@@ -596,8 +616,7 @@ export class RealMcpAccessService implements McpAccessControl {
   bind(userUuid: string, profile: string, by?: string): Promise<McpSubjectBinding> {
     return this.exclusive(async () => {
       const provisioner = this.requireOAuth();
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userUuid))
-        throw new McpAccessError('VALIDATION_ERROR', 'userUuid must be a UUID.', 400);
+      requireUuid(userUuid);
       const uuid = userUuid.toLowerCase();
       this.requireProfile(this.store.current(), profile);
       // Group membership first: a failure leaves no binding that would deny a user nobody can sign in as.
@@ -703,12 +722,7 @@ export class RealMcpAccessService implements McpAccessControl {
     return this.exclusive(async () => {
       const name = validName(input.name, 'name');
       const days = input.expiresInDays ?? MCP_TOKEN_DEFAULT_DAYS;
-      if (!Number.isInteger(days) || days < 1 || days > MCP_TOKEN_MAX_DAYS)
-        throw new McpAccessError(
-          'VALIDATION_ERROR',
-          `expiresInDays must be a whole number from 1 to ${MCP_TOKEN_MAX_DAYS}.`,
-          400,
-        );
+      requireTokenDays(days);
       this.requireProfile(this.store.current(), input.profile);
       const m = this.mint();
       const now = this.now();
@@ -979,8 +993,8 @@ export class MockMcpAccessService implements McpAccessControl {
     return [...this.profiles.values()];
   }
   async createProfile(input: { id: string; name: string }): Promise<McpProfile> {
-    if (!isUsableProfileId(input.id))
-      throw new McpAccessError('MCP_PROFILE_RESERVED', 'That profile id is not usable.', 400);
+    validName(input.name, 'name');
+    requireUsableProfileId(input.id);
     if (this.profiles.has(input.id)) throw new McpAccessError('MCP_PROFILE_EXISTS', 'exists', 409);
     const p: McpProfile = { id: input.id, name: input.name, grants: [], tokenCount: 0, bindingCount: 0 };
     this.profiles.set(p.id, p);
@@ -992,12 +1006,22 @@ export class MockMcpAccessService implements McpAccessControl {
     return p;
   }
   async renameProfile(id: string, name: string): Promise<McpProfile> {
+    validName(name, 'name');
     const p = this.profile(id);
     p.name = name;
     return p;
   }
   async setGrants(id: string, grants: McpProfileGrant[]): Promise<McpProfile> {
     const p = this.profile(id);
+    const seen = new Set<string>();
+    for (const g of grants) {
+      const key = `${g.deploymentId}/${g.endpointId}`;
+      if (seen.has(key)) throw new McpAccessError('VALIDATION_ERROR', `Duplicate grant for ${key}.`, 400);
+      seen.add(key);
+      // Consent is the deployment service's knowledge, which this Mock does not have.
+      if (g.tools?.kind === 'all') requireAllToolsAcknowledged(g.tools);
+      else requireToolNames(g.tools);
+    }
     p.grants = grants.map((g) => ({ ...g, state: 'current' as const }));
     return p;
   }
@@ -1011,6 +1035,7 @@ export class MockMcpAccessService implements McpAccessControl {
   }
   async bind(userUuid: string, profile: string): Promise<McpSubjectBinding> {
     if (!this.provisioner) throw new McpAccessError('MCP_OAUTH_UNAVAILABLE', 'OAuth is not available.', 409);
+    requireUuid(userUuid);
     this.profile(profile);
     const b: McpSubjectBinding = { userUuid: userUuid.toLowerCase(), profile, boundAt: new Date().toISOString() };
     this.bindings.set(b.userUuid, b);
@@ -1024,9 +1049,11 @@ export class MockMcpAccessService implements McpAccessControl {
     return [...this.bindings.values()];
   }
   async createToken(input: { name: string; profile: string; expiresInDays?: number }): Promise<McpTokenCreated> {
+    validName(input.name, 'name');
+    const days = input.expiresInDays ?? MCP_TOKEN_DEFAULT_DAYS;
+    requireTokenDays(days);
     this.profile(input.profile);
     const id = newTokenId();
-    const days = input.expiresInDays ?? MCP_TOKEN_DEFAULT_DAYS;
     const t: McpTokenMetadata = {
       id,
       name: input.name,
@@ -1041,6 +1068,7 @@ export class MockMcpAccessService implements McpAccessControl {
   async rotateToken(id: string): Promise<McpTokenCreated> {
     const old = this.tokens.get(id);
     if (!old) throw new McpAccessError('MCP_TOKEN_NOT_FOUND', 'missing', 404);
+    if (old.state === 'revoked') throw new McpAccessError('MCP_TOKEN_REVOKED', 'That token is already revoked.', 409);
     old.state = 'revoked';
     old.revokedReason = 'rotated';
     return this.createToken({ name: old.name, profile: old.profile });

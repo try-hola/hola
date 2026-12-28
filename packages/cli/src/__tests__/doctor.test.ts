@@ -31,14 +31,28 @@ function serverReport(over: Partial<DiagnosticsReport> = {}): DiagnosticsReport 
   };
 }
 
-function sdkWith(opts: { status?: () => Promise<unknown>; diagnostics?: () => Promise<unknown>; jobs?: unknown[]; mcpStatus?: () => Promise<unknown> } = {}) {
+function sdkWith(
+  opts: {
+    status?: () => Promise<unknown>;
+    diagnostics?: () => Promise<unknown>;
+    jobs?: unknown[];
+    mcpStatus?: () => Promise<unknown>;
+  } = {},
+) {
   return {
     system: {
       status: vi.fn(opts.status ?? (async () => ({}))),
       diagnostics: vi.fn(opts.diagnostics ?? (async () => serverReport())),
     },
     jobs: { list: vi.fn(async () => ({ items: opts.jobs ?? [], page: 1, limit: 20, total: 0 })) },
-    mcp: { status: vi.fn(opts.mcpStatus ?? (async () => { throw new Error('mcp status not planted'); })) },
+    mcp: {
+      status: vi.fn(
+        opts.mcpStatus ??
+          (async () => {
+            throw new Error('mcp status not planted');
+          }),
+      ),
+    },
   } as unknown as HolaSdk;
 }
 
@@ -49,8 +63,15 @@ const noPrompter: Prompter = { prompt: vi.fn(async () => 'false') } as unknown a
 describe('hola doctor', () => {
   let out: string[];
   let err: string[];
-  beforeEach(() => { process.exitCode = 0; out = []; err = []; });
-  afterEach(() => { vi.restoreAllMocks(); process.exitCode = 0; });
+  beforeEach(() => {
+    process.exitCode = 0;
+    out = [];
+    err = [];
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = 0;
+  });
   const io = () => ({ out: (l: string) => out.push(l), err: (l: string) => err.push(l) });
 
   it('merges client and server checks; exit 0 when nothing fails', async () => {
@@ -63,7 +84,9 @@ describe('hola doctor', () => {
 
   it('broken DNS: fails with an A-record action and skips the API call', async () => {
     const sdk = sdkWith();
-    const lookup = async () => { throw Object.assign(new Error('getaddrinfo ENOTFOUND apps.example.test'), { code: 'ENOTFOUND' }); };
+    const lookup = async () => {
+      throw Object.assign(new Error('getaddrinfo ENOTFOUND apps.example.test'), { code: 'ENOTFOUND' });
+    };
     const r = await runDoctor({}, { sdk, env: ENV, lookup, ...io() });
     const dns = r!.checks.find((c) => c.id === 'cli-dns')!;
     expect(dns.status).toBe('fail');
@@ -73,7 +96,13 @@ describe('hola doctor', () => {
   });
 
   it('broken TLS: an untrusted certificate fails with the LAN guide', async () => {
-    const sdk = sdkWith({ status: async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'DEPTH_ZERO_SELF_SIGNED_CERT', message: 'self-signed certificate' } }); } });
+    const sdk = sdkWith({
+      status: async () => {
+        throw Object.assign(new TypeError('fetch failed'), {
+          cause: { code: 'DEPTH_ZERO_SELF_SIGNED_CERT', message: 'self-signed certificate' },
+        });
+      },
+    });
     const r = await runDoctor({}, { sdk, env: ENV, lookup: okLookup, ...io() });
     const api = r!.checks.find((c) => c.id === 'cli-api')!;
     expect(api.status).toBe('fail');
@@ -83,14 +112,37 @@ describe('hola doctor', () => {
   });
 
   it('server failures (disk, auth, catalog) come through with their actions', async () => {
-    const sdk = sdkWith({ diagnostics: async () => serverReport({
-      overall: 'fail',
-      checks: [
-        { id: 'disk', area: 'disk', status: 'fail', summary: 'Disk is nearly full', evidence: '3.0 GiB free', action: 'Free space now' },
-        { id: 'auth-oidc-discovery', area: 'auth', status: 'fail', summary: "Server cannot fetch the identity provider's keys", action: 'NODE_EXTRA_CA_CERTS' },
-        { id: 'catalog-hola', area: 'catalog', status: 'fail', summary: 'Catalog source Hola could not be refreshed', evidence: 'HTTP 503', action: 'hola refresh' },
-      ],
-    }) });
+    const sdk = sdkWith({
+      diagnostics: async () =>
+        serverReport({
+          overall: 'fail',
+          checks: [
+            {
+              id: 'disk',
+              area: 'disk',
+              status: 'fail',
+              summary: 'Disk is nearly full',
+              evidence: '3.0 GiB free',
+              action: 'Free space now',
+            },
+            {
+              id: 'auth-oidc-discovery',
+              area: 'auth',
+              status: 'fail',
+              summary: "Server cannot fetch the identity provider's keys",
+              action: 'NODE_EXTRA_CA_CERTS',
+            },
+            {
+              id: 'catalog-hola',
+              area: 'catalog',
+              status: 'fail',
+              summary: 'Catalog source Hola could not be refreshed',
+              evidence: 'HTTP 503',
+              action: 'hola refresh',
+            },
+          ],
+        }),
+    });
     const r = await runDoctor({}, { sdk, env: ENV, lookup: okLookup, ...io() });
     expect(r!.overall).toBe('fail');
     const text = out.join('\n');
@@ -101,16 +153,23 @@ describe('hola doctor', () => {
   });
 
   it('a rejected token is an auth failure with the credentials command', async () => {
-    const sdk = sdkWith({ diagnostics: async () => { throw new HolaApiError('Unauthorized', 401); } });
+    const sdk = sdkWith({
+      diagnostics: async () => {
+        throw new HolaApiError('Unauthorized', 401);
+      },
+    });
     const r = await runDoctor({}, { sdk, env: ENV, lookup: okLookup, ...io() });
     expect(r!.checks.find((c) => c.id === 'cli-auth')?.action).toContain('hola credentials --host');
     expect(serverReportFailure(new HolaApiError('Forbidden', 403)).summary).toContain('not an administrator token');
   });
 
   it('never prints the token or any secret the server echoed', async () => {
-    const sdk = sdkWith({ diagnostics: async () => serverReport({
-      checks: [{ id: 'jobs-failed', area: 'health', status: 'warn', summary: 'failed', evidence: FIXTURE_TEXT }],
-    }) });
+    const sdk = sdkWith({
+      diagnostics: async () =>
+        serverReport({
+          checks: [{ id: 'jobs-failed', area: 'health', status: 'warn', summary: 'failed', evidence: FIXTURE_TEXT }],
+        }),
+    });
     await runDoctor({ json: true }, { sdk, env: ENV, lookup: okLookup, ...io() });
     const text = out.join('\n');
     // Without the host's config only the token in use is a KNOWN value; every
@@ -123,19 +182,37 @@ describe('hola doctor', () => {
 
   describe('--host', () => {
     const probeOut = [
-      'docker=ok', 'curl=ok', 'tar=ok', 'compose=ok', 'dockerperm=ok', 'install=present',
-      `mem_kb=${8 * 1024 * 1024}`, `disk_kb=${3 * 1024 * 1024}`, 'arch=x86_64', 'os=ubuntu-24.04', 'port80=busy', 'port443=busy', 'ip=203.0.113.10',
-      'svc server running', 'svc traefik running', 'svc authentik-server exited', 'svc traefik-init exited',
+      'docker=ok',
+      'curl=ok',
+      'tar=ok',
+      'compose=ok',
+      'dockerperm=ok',
+      'install=present',
+      `mem_kb=${8 * 1024 * 1024}`,
+      `disk_kb=${3 * 1024 * 1024}`,
+      'arch=x86_64',
+      'os=ubuntu-24.04',
+      'port80=busy',
+      'port443=busy',
+      'ip=203.0.113.10',
+      'svc server running',
+      'svc traefik running',
+      'svc authentik-server exited',
+      'svc traefik-init exited',
     ].join('\n');
-    const runner = (env = 'HOLA_AUTH_MODE=authentik\nHOLA_API_KEY=' + PLANTED.apiKey + '\n'): Runner => ({
-      ssh: vi.fn(async (_h: string, cmd: string) => (cmd.startsWith('cat ')
-        ? { code: 0, stdout: env, stderr: '' }
-        : { code: 0, stdout: probeOut, stderr: '' })),
-      local: vi.fn(),
-    }) as unknown as Runner;
+    const runner = (env = 'HOLA_AUTH_MODE=authentik\nHOLA_API_KEY=' + PLANTED.apiKey + '\n'): Runner =>
+      ({
+        ssh: vi.fn(async (_h: string, cmd: string) =>
+          cmd.startsWith('cat ') ? { code: 0, stdout: env, stderr: '' } : { code: 0, stdout: probeOut, stderr: '' },
+        ),
+        local: vi.fn(),
+      }) as unknown as Runner;
 
     it('reports host disk and stopped containers with actions', async () => {
-      const r = await runDoctor({ host: 'admin@h' }, { sdk: sdkWith(), env: ENV, lookup: okLookup, runner: runner(), ...io() });
+      const r = await runDoctor(
+        { host: 'admin@h' },
+        { sdk: sdkWith(), env: ENV, lookup: okLookup, runner: runner(), ...io() },
+      );
       const disk = r!.checks.find((c) => c.id === 'host-disk-space')!;
       expect(disk.status).toBe('fail');
       expect(disk.action).toBeTruthy();
@@ -148,17 +225,47 @@ describe('hola doctor', () => {
 
     it('never prints a host secret the server echoed, whatever its key is called', async () => {
       const pgPass = 'pg-pass-value-0f9e8d7c';
-      const sdk = sdkWith({ diagnostics: async () => serverReport({
-        checks: [{ id: 'auth-provider', area: 'auth', status: 'fail', summary: 'Authentik is not healthy', evidence: `db auth failed for ${pgPass}` }],
-      }) });
-      await runDoctor({ host: 'admin@h', json: true }, { sdk, env: ENV, lookup: okLookup, runner: runner(`HOLA_AUTH_MODE=authentik\nAUTHENTIK_PG_PASS=${pgPass}\n`), ...io() });
+      const sdk = sdkWith({
+        diagnostics: async () =>
+          serverReport({
+            checks: [
+              {
+                id: 'auth-provider',
+                area: 'auth',
+                status: 'fail',
+                summary: 'Authentik is not healthy',
+                evidence: `db auth failed for ${pgPass}`,
+              },
+            ],
+          }),
+      });
+      await runDoctor(
+        { host: 'admin@h', json: true },
+        {
+          sdk,
+          env: ENV,
+          lookup: okLookup,
+          runner: runner(`HOLA_AUTH_MODE=authentik\nAUTHENTIK_PG_PASS=${pgPass}\n`),
+          ...io(),
+        },
+      );
       expect(out.join('\n')).not.toContain(pgPass);
       expect(out.join('\n')).toContain('[REDACTED:value]');
     });
 
     it('unreachable SSH is one failing check', async () => {
-      const dead = { ssh: vi.fn(async () => ({ code: 255, stdout: '', stderr: 'ssh: connect to host h port 22: Connection refused' })), local: vi.fn() } as unknown as Runner;
-      const r = await runDoctor({ host: 'admin@h' }, { sdk: sdkWith(), env: ENV, lookup: okLookup, runner: dead, ...io() });
+      const dead = {
+        ssh: vi.fn(async () => ({
+          code: 255,
+          stdout: '',
+          stderr: 'ssh: connect to host h port 22: Connection refused',
+        })),
+        local: vi.fn(),
+      } as unknown as Runner;
+      const r = await runDoctor(
+        { host: 'admin@h' },
+        { sdk: sdkWith(), env: ENV, lookup: okLookup, runner: dead, ...io() },
+      );
       expect(r!.checks.find((c) => c.id === 'host-ssh')?.status).toBe('fail');
     });
 
@@ -172,18 +279,37 @@ describe('hola doctor', () => {
 
   describe('--export', () => {
     let dir: string;
-    beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'hola-doctor-')); });
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'hola-doctor-'));
+    });
 
     it('shows the bundle, asks, then writes it 0600 with no secret in it', async () => {
       const file = join(dir, 'bundle.json');
-      const sdk = sdkWith({ jobs: [{ id: 'job-1', type: 'install', status: 'failed', startedAt: 't', error: FIXTURE_TEXT }] });
+      const sdk = sdkWith({
+        jobs: [{ id: 'job-1', type: 'install', status: 'failed', startedAt: 't', error: FIXTURE_TEXT }],
+      });
       const run: Runner = {
-        ssh: vi.fn(async (_h: string, cmd: string) => (cmd.startsWith('cat ')
-          ? { code: 0, stdout: Object.entries(FIXTURE_CONFIG).map(([k, v]) => `${k}=${v}`).join('\n'), stderr: '' }
-          : { code: 0, stdout: 'docker=ok\ncompose=ok\ndockerperm=ok\ncurl=ok\ntar=ok\ninstall=present\nsvc server running', stderr: '' })),
+        ssh: vi.fn(async (_h: string, cmd: string) =>
+          cmd.startsWith('cat ')
+            ? {
+                code: 0,
+                stdout: Object.entries(FIXTURE_CONFIG)
+                  .map(([k, v]) => `${k}=${v}`)
+                  .join('\n'),
+                stderr: '',
+              }
+            : {
+                code: 0,
+                stdout: 'docker=ok\ncompose=ok\ndockerperm=ok\ncurl=ok\ntar=ok\ninstall=present\nsvc server running',
+                stderr: '',
+              },
+        ),
         local: vi.fn(),
       } as unknown as Runner;
-      await runDoctor({ export: file, host: 'admin@h' }, { sdk, env: ENV, lookup: okLookup, runner: run, prompter: yesPrompter, isTTY: true, ...io() });
+      await runDoctor(
+        { export: file, host: 'admin@h' },
+        { sdk, env: ENV, lookup: okLookup, runner: run, prompter: yesPrompter, isTTY: true, ...io() },
+      );
       expect(err.join('\n')).toContain('review before sharing');
       expect(yesPrompter.prompt).toHaveBeenCalled();
       const written = readFileSync(file, 'utf8');
@@ -208,7 +334,10 @@ describe('hola doctor', () => {
 
     it('a declined review writes nothing and exits 1', async () => {
       const file = join(dir, 'b.json');
-      await runDoctor({ export: file }, { sdk: sdkWith(), env: ENV, lookup: okLookup, prompter: noPrompter, isTTY: true, ...io() });
+      await runDoctor(
+        { export: file },
+        { sdk: sdkWith(), env: ENV, lookup: okLookup, prompter: noPrompter, isTTY: true, ...io() },
+      );
       expect(existsSync(file)).toBe(false);
       expect(err.join('\n')).toContain('Aborted.');
       expect(process.exitCode).toBe(1);
@@ -219,14 +348,20 @@ describe('hola doctor', () => {
       writeFileSync(target, 'not yours');
       const link = join(dir, 'link.json');
       symlinkSync(target, link);
-      await runDoctor({ export: link, yes: true, force: true }, { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() });
+      await runDoctor(
+        { export: link, yes: true, force: true },
+        { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() },
+      );
       expect(readFileSync(target, 'utf8')).toBe('not yours');
       expect(lstatSync(link).isSymbolicLink()).toBe(false);
       expect(statSync(link).mode & 0o777).toBe(0o600);
 
       const loose = join(dir, 'loose.json');
       writeFileSync(loose, 'old', { mode: 0o644 });
-      await runDoctor({ export: loose, yes: true, force: true }, { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() });
+      await runDoctor(
+        { export: loose, yes: true, force: true },
+        { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() },
+      );
       expect(statSync(loose).mode & 0o777).toBe(0o600);
       expect(JSON.parse(readFileSync(loose, 'utf8')).kind).toBe('hola-support-bundle');
     });
@@ -237,7 +372,10 @@ describe('hola doctor', () => {
       await runDoctor({ export: file, yes: true }, { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() });
       expect(readFileSync(file, 'utf8')).toBe('keep me');
       expect(err.join('\n')).toContain('pass --force');
-      await runDoctor({ export: file, yes: true, force: true }, { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() });
+      await runDoctor(
+        { export: file, yes: true, force: true },
+        { sdk: sdkWith(), env: ENV, lookup: okLookup, ...io() },
+      );
       expect(JSON.parse(readFileSync(file, 'utf8')).kind).toBe('hola-support-bundle');
     });
   });
@@ -255,7 +393,13 @@ describe('doctor client checks', () => {
   });
 
   it('dns: IPs and localhost need no lookup', async () => {
-    expect((await dnsCheck({ HOLA_API_URL: 'http://192.168.1.20:3001' }, async () => { throw new Error('x'); }))?.status).toBe('pass');
+    expect(
+      (
+        await dnsCheck({ HOLA_API_URL: 'http://192.168.1.20:3001' }, async () => {
+          throw new Error('x');
+        })
+      )?.status,
+    ).toBe('pass');
     expect((await dnsCheck({ HOLA_API_URL: 'not a url' }, okLookup))?.status).toBe('fail');
   });
 
@@ -269,8 +413,10 @@ describe('doctor client checks', () => {
 
   it('buildSupportBundle redacts the fixture config and text', () => {
     const b = buildSupportBundle({
-      cliVersion: '1', doctor: serverReport({ checks: [{ id: 'x', area: 'health', status: 'warn', summary: FIXTURE_TEXT }] }),
-      config: FIXTURE_CONFIG, failedJobs: [{ id: 'j', type: 'install', error: FIXTURE_TEXT, at: 't' }],
+      cliVersion: '1',
+      doctor: serverReport({ checks: [{ id: 'x', area: 'health', status: 'warn', summary: FIXTURE_TEXT }] }),
+      config: FIXTURE_CONFIG,
+      failedJobs: [{ id: 'j', type: 'install', error: FIXTURE_TEXT, at: 't' }],
     });
     const text = JSON.stringify(b);
     for (const v of Object.values(PLANTED)) expect(text).not.toContain(v);
@@ -283,30 +429,64 @@ describe('doctor client checks', () => {
     const TOOL = 'planted_secret_tool_name';
     const USER = 'planted.username';
     const HASH = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
-    const mcpStatus = (): McpStatusResponse => ({
-      hostGate: { enabled: true },
-      operatorSwitch: { state: 'on', reason: 'operator', changedAt: '2026-12-19T00:00:00Z', changedBy: USER },
-      effective: 'on',
-      provider: { state: 'degraded', reason: 'apply-unconfirmed' },
-      exposure: { mode: 'private', source: 'default' },
-      endpoint: { url: `https://mcp.example.test/mcp?t=${TOKEN}`, route: 'withheld', routeReason: 'provider-degraded' },
-      settingsProblems: ['HOLA_MCP_RATE_LIMIT'],
-      auth: { holaTokens: true, oauth: { state: 'ready', issuer: 'https://id.example.test', clientId: HASH } },
-      gateway: {
-        state: 'degraded', reason: 'apply-unconfirmed', desiredGeneration: 4, appliedGeneration: 3, lastError: `failed with ${TOKEN}`,
-        barrier: { profiles: 0 }, route: 'withheld', limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 300 }, concurrencyBound: 'none', toolNames: 'partial',
-        targets: [{ targetId: 'abcdefghij', deploymentId: 'dep-1', endpointId: TOOL, state: 'degraded', reason: 'not-running' }],
-      },
-      counts: { targets: { active: 1, pending: 0, degraded: 1, withdrawn: 0 }, pendingConsent: 0, profiles: 2, activeTokens: 3, bindings: 1 },
-      tools: { observed: 'partial', longNames: 1, reviewsPending: 0 },
-      checkedAt: '2026-12-19T00:00:00Z',
-    }) as McpStatusResponse;
+    const mcpStatus = (): McpStatusResponse =>
+      ({
+        hostGate: { enabled: true },
+        operatorSwitch: { state: 'on', reason: 'operator', changedAt: '2026-12-19T00:00:00Z', changedBy: USER },
+        effective: 'on',
+        provider: { state: 'degraded', reason: 'apply-unconfirmed' },
+        exposure: { mode: 'private', source: 'default' },
+        endpoint: {
+          url: `https://mcp.example.test/mcp?t=${TOKEN}`,
+          route: 'withheld',
+          routeReason: 'provider-degraded',
+        },
+        settingsProblems: ['HOLA_MCP_RATE_LIMIT'],
+        auth: { holaTokens: true, oauth: { state: 'ready', issuer: 'https://id.example.test', clientId: HASH } },
+        gateway: {
+          state: 'degraded',
+          reason: 'apply-unconfirmed',
+          desiredGeneration: 4,
+          appliedGeneration: 3,
+          lastError: `failed with ${TOKEN}`,
+          barrier: { profiles: 0 },
+          route: 'withheld',
+          limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 300, maxInFlightRequests: 64 },
+          concurrencyBound: 'ingress',
+          toolNames: 'partial',
+          targets: [
+            {
+              targetId: 'abcdefghij',
+              deploymentId: 'dep-1',
+              endpointId: TOOL,
+              state: 'degraded',
+              reason: 'not-running',
+            },
+          ],
+        },
+        counts: {
+          targets: { active: 1, pending: 0, degraded: 1, withdrawn: 0 },
+          pendingConsent: 0,
+          profiles: 2,
+          activeTokens: 3,
+          bindings: 1,
+        },
+        tools: { observed: 'partial', longNames: 1, reviewsPending: 0 },
+        checkedAt: '2026-12-19T00:00:00Z',
+      }) as McpStatusResponse;
 
     const io = () => ({ out: () => {}, err: () => {} });
-    afterEach(() => { process.exitCode = 0; });
+    afterEach(() => {
+      process.exitCode = 0;
+    });
 
     it('adds states, counts and reasons, and none of the planted values', () => {
-      const b = buildSupportBundle({ cliVersion: '1', doctor: serverReport(), mcp: mcpStatus(), knownSecrets: [TOKEN] });
+      const b = buildSupportBundle({
+        cliVersion: '1',
+        doctor: serverReport(),
+        mcp: mcpStatus(),
+        knownSecrets: [TOKEN],
+      });
       expect(b.schemaVersion).toBe(1);
       expect(b.mcp).toMatchObject({
         effective: 'on',

@@ -27,13 +27,13 @@ import { coerceManifestMcp, resolveMcpEndpoints } from '../../services/core/mani
 import { assertPlatformCompat, setRunningHolaVersionForTests } from '../../services/core/platform-compat';
 import { mergeUpgradeAppEnv } from '../../services/core/upgrade-env';
 
-/** try-hola/apps commit the vendored bundles were copied from (branch `002-mcp-slice06`). */
-const PILOT_FIXTURE_REF = '5cc197a596cc56ae89ee0c0360a5fb2e876720f3';
+/** try-hola/apps commit the vendored bundles were copied from (`main`, the published bundles). */
+const PILOT_FIXTURE_REF = '11514a8a8edbefc496345308fd3e902c0238206b';
 const PILOT_FIXTURE_SHA256: Record<string, string> = {
-  'omnigraph/manifest.json': 'c754b8631ad83984919a34001bbb6513865c1b02cb5282bc06902ee9cd8bac15',
-  'omnigraph/compose.yaml': '1865a7442d6bc02ca70d6340c711d5b8a050dd3c44df9e83ec8cbab7139ac6e2',
-  'hindsight/manifest.json': 'c3ee42d76f6a12780d5520a906eed498d6f19656b16ac6576a4a3a6222abeba4',
-  'hindsight/compose.yaml': '46cb1fbe6e480fbd2a43cc48a281249ea3f58f79ad7d99fe0c12cce4408de607',
+  'omnigraph/manifest.json': '2676c92a4f50e7a84e1b8eb136ad5336b5e2061469b259cb899920fab878ecfa',
+  'omnigraph/compose.yaml': '1330699c8aa572661c7721e0f40cfc3aa088d5b7fa650572fb439a7debc5332f',
+  'hindsight/manifest.json': '1e2031d26a887be18c48816e5dfed9e89cdbe4ce7ad9934bb65d2f93dbe964fa',
+  'hindsight/compose.yaml': '6116683fad761c860496c032e49bac7e273395a72e87572ed422ead569a9302a',
 };
 
 const DIR = join(import.meta.dir, '../fixtures/mcp/pilot');

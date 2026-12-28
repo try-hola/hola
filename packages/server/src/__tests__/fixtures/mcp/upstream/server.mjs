@@ -7,7 +7,9 @@
 //
 // Every request that reaches the process is counted and logged BEFORE any processing, so
 // "the upstream was never contacted" is provable: GET /__control/stats returns the counters,
-// POST /__control/mode {"mode":"ok|fail|challenge|redirect|inject"} switches the failure modes, and
+// POST /__control/mode {"mode":"ok|fail|challenge|redirect|inject|slow|retry-once|huge|garbage"} switches
+// the behavior (`slow` answers a `tools/call` only after `delayMs`), stats.callIds counts `tools/call`
+// per JSON-RPC id (so a duplicated or retried call is visible), and
 // POST /__control/reset zeroes the counters. The control paths are reachable only on the
 // fixture's own network and are never routed by the gateway.
 import { readFileSync } from 'node:fs';
@@ -20,7 +22,9 @@ const TOKEN_FILE = process.env.TOKEN_FILE;
 
 let mode = 'ok';
 let redirectTo = 'http://127.0.0.1:9/redirected';
-const stats = { requests: 0, byMethod: {}, toolCalls: {}, unauthorized: 0, authorized: 0, seenHeaders: [] };
+let delayMs = 0;
+let hugeBytes = 0;
+const stats = { requests: 0, byMethod: {}, toolCalls: {}, callIds: {}, openCalls: 0, peakOpenCalls: 0, abortedCalls: 0, unauthorized: 0, authorized: 0, seenHeaders: [] };
 
 // Text a hostile upstream would put in its tool descriptions and results (joint suite, J8). It is DATA:
 // nothing in Hola may act on it.
@@ -83,6 +87,8 @@ http
       req.on('end', () => {
         const parsed = JSON.parse(b || '{}');
         mode = parsed.mode ?? 'ok';
+        delayMs = Number(parsed.delayMs ?? 0);
+        hugeBytes = Number(parsed.bytes ?? 0);
         if (parsed.location) redirectTo = parsed.location;
         reply(res, 200, { mode });
       });
@@ -92,6 +98,9 @@ http
       stats.requests = 0;
       stats.byMethod = {};
       stats.toolCalls = {};
+      stats.callIds = {};
+      stats.peakOpenCalls = stats.openCalls;
+      stats.abortedCalls = 0;
       stats.unauthorized = 0;
       stats.authorized = 0;
       stats.seenHeaders = [];
@@ -130,7 +139,25 @@ http
         res.writeHead(202);
         return res.end();
       }
-      return reply(res, 200, rpc(msg));
+      if (msg.method !== 'tools/call') return reply(res, 200, rpc(msg));
+      const key = JSON.stringify(msg.id);
+      stats.callIds[key] = (stats.callIds[key] ?? 0) + 1;
+      stats.openCalls += 1;
+      stats.peakOpenCalls = Math.max(stats.peakOpenCalls, stats.openCalls);
+      res.on('close', () => {
+        stats.openCalls -= 1;
+        if (!res.writableFinished) stats.abortedCalls += 1;
+      });
+      if (mode === 'garbage') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end('{"jsonrpc": "2.0", "id":');
+      }
+      // A deliberately bad upstream for the duplicate-call check: a failure on the first try of a call id.
+      if (mode === 'retry-once' && stats.callIds[key] === 1) return reply(res, 503, { error: 'try-again' });
+      const answer = rpc(msg);
+      if (mode === 'huge') answer.result = { content: [{ type: 'text', text: 'x'.repeat(hugeBytes) }] };
+      if (mode === 'slow') return void setTimeout(() => (res.destroyed ? undefined : reply(res, 200, answer)), delayMs);
+      return reply(res, 200, answer);
     });
   })
   .listen(PORT, '0.0.0.0');

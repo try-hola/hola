@@ -42,6 +42,7 @@ import type { McpAccessControl, McpRuntime } from '../../services/core/mcp/types
 import { DEFAULT_AGENTGATEWAY_IMAGE } from '../../services/core/platform-images';
 import { mcpRouteDecision, RealRoutingService } from '../../services/core/routing';
 import { RealStorageService } from '../../services/core/storage';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execFileAsync = promisify(execFile);
@@ -136,8 +137,12 @@ interface Wire {
 }
 
 /** `tools/list` from the host, through Traefik's published TLS port. */
-function viaTraefik(key?: string): Promise<Wire> {
-  const body = JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method: 'tools/list' });
+function viaTraefik(
+  key?: string,
+  rpc: object = { jsonrpc: '2.0', id: rpcId++, method: 'tools/list' },
+  hostHeader: string = DOMAIN,
+): Promise<Wire> {
+  const body = JSON.stringify(rpc);
   return new Promise((resolve) => {
     const req = https.request(
       {
@@ -148,7 +153,7 @@ function viaTraefik(key?: string): Promise<Wire> {
         servername: DOMAIN,
         rejectUnauthorized: false,
         headers: {
-          host: DOMAIN,
+          host: hostHeader,
           'content-type': 'application/json',
           accept: 'application/json, text/event-stream',
           'mcp-protocol-version': '2025-06-18',
@@ -167,6 +172,42 @@ function viaTraefik(key?: string): Promise<Wire> {
     req.write(body);
     req.end();
   });
+}
+
+/** One `tools/call` through Traefik; `id` is the JSON-RPC id the upstream counts. */
+function callViaTraefik(id: number, hostHeader: string = DOMAIN): Promise<Wire> {
+  return viaTraefik(
+    'key-alpha',
+    {
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name: `${T1}_search`, arguments: {} },
+    },
+    hostHeader,
+  );
+}
+
+interface UpstreamStats {
+  openCalls: number;
+  callIds: Record<string, number>;
+}
+
+async function upstreamControl<T>(path: string, body?: unknown): Promise<T> {
+  const ip = await ipOf(UP, APP);
+  const res = await fetch(
+    `http://${ip}:8080${path}`,
+    body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body) },
+  );
+  return (await res.json()) as T;
+}
+
+/** The in-flight amount Traefik is running with now (from its API), or undefined. */
+async function liveInFlightAmount(): Promise<number | undefined> {
+  const ip = await ipOf(TRAEFIK, HOLA);
+  const res = await fetch(`http://${ip}:8080/api/http/middlewares/hola-mcp-inflight@file`);
+  if (!res.ok) return undefined;
+  return ((await res.json()) as { inFlightReq?: { amount?: number } }).inFlightReq?.amount;
 }
 
 /** A `tools/list` with a VALID stub key from a fresh container on `network` (an app container, not Traefik). */
@@ -224,7 +265,8 @@ const routeFile = () => readFile(join(dataDir, 'runtime', 'traefik', 'mcp.yml'),
 /** Traefik's file provider reloads asynchronously: the first route is served once Traefik's own 404 stops answering. */
 async function firstRouteServed(url: string): Promise<void> {
   expect(await routeFile()).toContain(url);
-  if (!(await waitFor(async () => (await viaTraefik()).status !== 404, 30_000)))
+  // Status 0 is a transport error (Traefik not listening yet), not a served route.
+  if (!(await waitFor(async () => ![0, 404].includes((await viaTraefik()).status), 30_000)))
     throw new Error('Traefik never served the MCP route');
 }
 
@@ -406,6 +448,8 @@ describe.skipIf(!dockerOk || !isRoot)(
           '--providers.file.directory=/dyn',
           '--providers.file.watch=true',
           '--entrypoints.websecure.address=:443',
+          // Read by the test only (from the host, over the bridge), to know when a route change is live.
+          '--api.insecure=true',
           '--log.level=INFO',
         ],
         'traefik',
@@ -423,7 +467,7 @@ describe.skipIf(!dockerOk || !isRoot)(
         container: GW,
         network: HOLA,
         adapter: { container: AUTH, service: 'mcp-auth' },
-        limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+        limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
       });
       rt.gateway = gateway;
       await gateway.beginBoot();
@@ -437,9 +481,11 @@ describe.skipIf(!dockerOk || !isRoot)(
       await gateway?.stop().catch(() => undefined);
       const own = await docker(['ps', '-aq', '--filter', `label=${RUN}=1`]);
       const ids = own.stdout.split('\n').filter(Boolean);
+      const volumes = await anonymousVolumesOf(ids);
       if (ids.length) await docker(['rm', '-f', '-v', ...ids], 120_000);
       for (const n of [APP, HOLA]) await docker(['network', 'rm', n]);
       for (const v of Object.values(VOL)) await docker(['volume', 'rm', '-f', v]);
+      await expectVolumesRemoved(volumes);
       if (dataDir) await rm(dataDir, { recursive: true, force: true });
     }, 180_000);
 
@@ -479,6 +525,50 @@ describe.skipIf(!dockerOk || !isRoot)(
       const anonymous = await viaTraefik();
       expect(anonymous.status).toBe(401);
     }, 90_000);
+
+    test('the in-flight cap refuses request N+1 at the ingress while N are open, and frees slots as they end (Pending 8 (B))', async () => {
+      const CAP = 3;
+      const address = await readGatewayUrl(realDocker, GW, HOLA);
+      if (!address.ok) throw new Error('no gateway address');
+      const decision = mcpRouteDecision(
+        { ...ENV, HOLA_MCP_MAX_IN_FLIGHT: String(CAP) },
+        { providerEnabled: true, gatewayContainer: true, adapterContainer: true, gatewayUrl: address.url },
+      );
+      if (decision.state !== 'emitted') throw new Error(`the MCP route was withheld: ${decision.reason}`);
+      await routing.emitMcpRoute(decision.route);
+      expect(await waitFor(async () => (await liveInFlightAmount()) === CAP, 30_000)).toBe(true);
+
+      await upstreamControl('/__control/reset', {});
+      await upstreamControl('/__control/mode', { mode: 'slow', delayMs: 8000 });
+      try {
+        const open = Array.from({ length: CAP }, (_, i) => callViaTraefik(9000 + i));
+        // Only once all N are being served by the upstream is N+1 a test of the cap.
+        expect(
+          await waitFor(
+            async () => (await upstreamControl<UpstreamStats>('/__control/stats')).openCalls === CAP,
+            6_000,
+            100,
+          ),
+        ).toBe(true);
+        const before = await authzDecisions();
+        const refused = await callViaTraefik(9100);
+        expect(refused.status).toBe(429);
+        // The same route under another spelling of its Host header (the router matches both) is the same
+        // bucket, not a fresh one.
+        expect((await callViaTraefik(9101, DOMAIN.toUpperCase())).status).toBe(429);
+        expect((await callViaTraefik(9102, `${DOMAIN}:443`)).status).toBe(429);
+        // Refused at the ingress: neither the adapter nor the upstream saw it.
+        expect(await authzDecisions()).toBe(before);
+        const seen = (await upstreamControl<UpstreamStats>('/__control/stats')).callIds;
+        for (const id of ['9100', '9101', '9102']) expect(seen).not.toHaveProperty(id);
+        for (const answer of await Promise.all(open)) expect(answer.status).toBe(200);
+      } finally {
+        await upstreamControl('/__control/mode', { mode: 'ok' });
+      }
+      // The slots are free again.
+      expect((await callViaTraefik(9200)).status).toBe(200);
+      await reconcileRoute();
+    }, 120_000);
 
     test('a container on the app network that is not Traefik is still refused, even with a valid credential', async () => {
       const before = await authzDecisions();

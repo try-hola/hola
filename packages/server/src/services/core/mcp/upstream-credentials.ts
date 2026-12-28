@@ -6,7 +6,13 @@
  * The value is never returned, logged or stored anywhere else by this module.
  */
 
-import { MCP_GATEWAY_GROUP_GID, type McpCredentialVerdict, type McpFileStore, type McpPaths, type McpUpstreamCredentialWriter } from './types';
+import {
+  MCP_GATEWAY_GROUP_GID,
+  type McpCredentialVerdict,
+  type McpFileStore,
+  type McpPaths,
+  type McpUpstreamCredentialWriter,
+} from './types';
 
 const TARGET_ID = /^[a-z2-7]{10,12}$/;
 const TOKEN_FILE = /^([a-z2-7]{10,12})\.token$/;
@@ -41,6 +47,7 @@ export class RealMcpUpstreamCredentials implements McpUpstreamCredentialWriter {
 export class MockMcpUpstreamCredentials implements McpUpstreamCredentialWriter {
   readonly prepared = new Map<string, boolean>();
   async prepare(targetId: string, value: string | undefined): Promise<McpCredentialVerdict> {
+    if (!TARGET_ID.test(targetId)) throw new Error('invalid target id');
     const ok = value !== undefined && value.length > 0;
     this.prepared.set(targetId, ok);
     return ok ? { ok: true } : { ok: false, reason: 'credential-unavailable' };

@@ -64,6 +64,7 @@ describe('Settings → MCP: read-only principal', () => {
 
     expect(await screen.findByText('Healthy', undefined, WAIT)).toBeInTheDocument();
     expect(screen.getByTestId('mcp-last-checked')).toHaveTextContent('Last checked');
+    expect(screen.getByText('600 requests a minute · 60 s idle timeout · 64 requests in flight')).toBeInTheDocument();
 
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('radio', { name: /public/i })).toBeNull();
@@ -76,6 +77,20 @@ describe('Settings → MCP: read-only principal', () => {
     // The targets table is status-grade and stays.
     expect(screen.getByRole('heading', { name: /targets/i })).toBeInTheDocument();
     for (const n of adminCallNames) expect(fake.callsOf(n)).toHaveLength(0);
+  });
+});
+
+describe('Settings → MCP: apps that switch MCP on themselves (#812)', () => {
+  it('says where the setting is and links to the installed apps, next to Targets', async () => {
+    fake.db.principal = READ_ONLY;
+    renderPage();
+
+    const note = await screen.findByTestId('mcp-app-setting-note', undefined, WAIT);
+    expect(note).toHaveTextContent(
+      'Some apps turn MCP on with their own setting, found on the app’s Configuration tab.',
+    );
+    expect(within(note).getByRole('link', { name: 'Installed apps' })).toHaveAttribute('href', '/apps');
+    expect(screen.getByRole('heading', { name: /targets/i })).toBeInTheDocument();
   });
 });
 

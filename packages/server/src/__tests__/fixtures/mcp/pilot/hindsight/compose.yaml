@@ -27,10 +27,19 @@
 #     the app's own public /mcp is closed; `direct` keeps it open for existing clients.
 services:
   hindsight:
-    image: docker.io/nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+    # alpine-slim: the same nginx build without the optional dynamic modules (this config
+    # loads none) and the extra libraries the full alpine variant installs with them.
+    # brotli-libs, which carried CVE-2026-111497, is one of those.
+    image: docker.io/nginxinc/nginx-unprivileged:1.31-alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7
     configs:
       - source: hindsight-nginx
         target: /etc/nginx/conf.d/default.conf
+    environment:
+      # Not read by nginx. Compose recreates a service only when the service's own definition
+      # changes, never when the content of an inline config does, so without this mirror a switch
+      # to `gateway-only` redeployed the API but left nginx running the old config, with /mcp still
+      # open. With it, changing the setting changes this service and Compose recreates it.
+      MCP_DIRECT_ROUTE_MIRROR: "${HINDSIGHT_MCP_DIRECT_ROUTE}"
     expose:
       - "8080"
     # Not read_only: Compose writes an inline (`content:`) config into the container's

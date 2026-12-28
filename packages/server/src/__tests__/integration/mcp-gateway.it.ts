@@ -36,6 +36,7 @@ import { RealMcpGatewayService } from '../../services/core/mcp/gateway';
 import { renderBootstrapConfig } from '../../services/core/mcp/render';
 import { createMcpRuntime } from '../../services/core/mcp/runtime';
 import type { McpAccessControl, McpRenderProfile, McpRenderTarget, McpRuntime } from '../../services/core/mcp/types';
+import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execFileAsync = promisify(execFile);
@@ -367,7 +368,7 @@ function buildGateway(): RealMcpGatewayService {
     container: GW,
     network: HOLA,
     adapter: { container: AUTH, service: 'mcp-auth' },
-    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+    limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
   });
 }
 
@@ -424,7 +425,7 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
       container: GW,
       network: HOLA,
       adapter: { container: AUTH, service: 'mcp-auth' },
-      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
     });
     rt.gateway = gateway;
     world.profiles = profilesAlphaBeta();
@@ -434,10 +435,12 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     await gateway?.stop();
     const own = await docker(['ps', '-aq', '--filter', `label=${RUN}=1`]);
     const ids = own.stdout.split('\n').filter(Boolean);
-    if (ids.length) await docker(['rm', '-f', ...ids]);
+    const volumes = await anonymousVolumesOf(ids);
+    if (ids.length) await docker(['rm', '-f', '-v', ...ids]);
     for (const n of [APP1, APP2, HOLA]) await docker(['network', 'rm', n]);
     for (const v of Object.values(VOL)) await docker(['volume', 'rm', '-f', v]);
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
+    await expectVolumesRemoved(volumes);
   }, 120_000);
 
   test('the bootstrap configuration validates on the pinned image (BOOTSTRAP-VALIDATE)', async () => {
@@ -510,7 +513,7 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
       container: GW,
       network: HOLA,
       adapter: { container: AUTH, service: 'mcp-auth' },
-      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120 },
+      limits: { rateLimitPerMinute: 6000, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
     });
     rt.gateway = fresh;
     gateway = fresh;

@@ -47,6 +47,17 @@ services:
         fi
         unset PILOT_MCP_DIRECT_ROUTE PILOT_PUBLIC_HOST
         export OMNIGRAPH_MCP_ALLOWED_HOSTS="$$hosts"
+        # Only a running server holds a `serve` lock, and this container is about to become the
+        # only server for this root: Compose stops the previous container before it starts this
+        # one. So a `serve` lock found here is stale. It was copied from a live source (by a
+        # restore-on-install or a pre-upgrade snapshot), or a killed server left it behind. Left
+        # in place, the server refuses to start (state_lock_held) and restarts forever. A lock
+        # held for any other operation is left alone for the operator.
+        lock="$${OMNIGRAPH_CLUSTER:-/var/lib/omnigraph/cluster}/__cluster/lock.json"
+        if [ -f "$$lock" ] && grep -Eq '"operation"[[:space:]]*:[[:space:]]*"serve"' "$$lock"; then
+          echo "[hola] removing a stale serve lock: $$(tr -d ' \n' < "$$lock")" >&2
+          rm -f "$$lock"
+        fi
         exec /usr/local/bin/omnigraph-entrypoint
     environment:
       # The image's entrypoint turns these into `--cluster … --bind …`.

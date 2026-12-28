@@ -121,15 +121,16 @@ directory that an app declares as pushable
 ## MCP: what exists and what does not
 
 - **What exists:** some catalog apps run their own MCP server. Hola routes it like any other
-  app endpoint. Two examples are Hindsight (`/mcp/<bank>/` on the app's address) and
-  Omnigraph. See their manifests in the catalog repository, and the worked example in
+  app endpoint, except that a fresh install of Omnigraph 0.2.0 or Hindsight 0.3.2 closes it by
+  default (their MCP access setting reopens it; an upgraded install keeps it open). Two examples
+  are Hindsight (`/mcp/<bank>/` on the app's address) and Omnigraph. See their manifests in the catalog repository, and the worked example in
   [TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md#worked-example-an-agent-calling-omnigraphs-mcp-endpoint)
   (Tailscale is **experimental**). This is a *direct app endpoint*: it is the app's own address,
   path and credential, and Hola does not narrow it.
-- **What does not exist:** a platform-level MCP endpoint that aggregates every app's tools.
-  That is spec 002, a **draft with no implementation** in any release. Hola does not ship it.
-  The code and operator surfaces for it are in the repository behind a switch that is off by
-  default ([mcp-clients.md](mcp-clients.md)).
+- **What is experimental:** a platform-level MCP endpoint that aggregates apps' tools (spec 002).
+  Its code and operator surfaces are in the server behind switches that are off by default
+  ([mcp-clients.md](mcp-clients.md)). It has not passed release qualification and is not shipped
+  as a supported feature.
 - **Declaring an endpoint for the platform endpoint (`mcp@1`, not shipped).** A bundle that wants
   to take part in the unshipped platform endpoint lists `"mcp@1"` in `accepts` and adds an `mcp`
   array (1 to 8 entries) to its manifest, with a `minHolaVersion` floor. Declaring exposes
@@ -146,8 +147,8 @@ directory that an app declares as pushable
     `defaultEnv` entry with `isSecret: true` and a non-empty value. For `bearer`, every call
     through any granted profile uses that credential, and Hola cannot narrow what it can do, so
     give it the least privilege the app can.
-  An entry with any other key is dropped. This is not shipped; the full shape is
-  `specs/002-mcp-aggregation/contracts/mcp-manifest-block.md`. The apps catalog schema does not
-  accept the block yet.
+  An entry with any other key is dropped. This is experimental and not shipped as a supported
+  feature; the full shape is `specs/002-mcp-aggregation/contracts/mcp-manifest-block.md`, and the
+  apps catalog schema accepts the block.
 - `docs/MCP_VM_TESTING.md` is about the maintainers' own test tooling (an MCP server for
   driving Proxmox VMs). It is not a Hola feature.

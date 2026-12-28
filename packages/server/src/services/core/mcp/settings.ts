@@ -7,11 +7,27 @@
 
 export const MCP_DEFAULT_RATE_LIMIT_PER_MINUTE = 600;
 export const MCP_DEFAULT_RESPONSE_IDLE_TIMEOUT_SECONDS = 120;
+/** Requests the ingress holds open on the MCP route at once, across all clients; the next one gets 429. */
+export const MCP_DEFAULT_MAX_IN_FLIGHT = 64;
 
 /** Loopback, RFC 1918 and unique-local/link-local IPv6: where a "private" MCP route accepts connections from. */
-export const DEFAULT_MCP_PRIVATE_SOURCES = ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '::1/128', 'fc00::/7', 'fe80::/10'] as const;
+export const DEFAULT_MCP_PRIVATE_SOURCES = [
+  '127.0.0.0/8',
+  '10.0.0.0/8',
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  '::1/128',
+  'fc00::/7',
+  'fe80::/10',
+] as const;
 
-export type McpSettingReason = 'rate-limit-invalid' | 'idle-timeout-invalid' | 'exposure-unsupported' | 'sources-invalid' | 'domain-invalid';
+export type McpSettingReason =
+  | 'rate-limit-invalid'
+  | 'idle-timeout-invalid'
+  | 'exposure-unsupported'
+  | 'sources-invalid'
+  | 'domain-invalid'
+  | 'max-in-flight-invalid';
 
 export interface McpSettingProblem {
   setting: string;
@@ -26,6 +42,7 @@ export interface McpSettings {
   privateSources: string[];
   rateLimitPerMinute: number;
   responseIdleTimeoutSeconds: number;
+  maxInFlightRequests: number;
   problems: McpSettingProblem[];
 }
 
@@ -73,12 +90,17 @@ export function resolveMcpSettings(env: NodeJS.ProcessEnv = process.env): McpSet
   const rate = boundedInt(env.HOLA_MCP_RATE_LIMIT_PER_MINUTE, { min: 1, max: 6000 });
   if (rate === 'invalid') problems.push({ setting: 'HOLA_MCP_RATE_LIMIT_PER_MINUTE', reason: 'rate-limit-invalid' });
   const idle = boundedInt(env.HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS, { min: 10, max: 3600 });
-  if (idle === 'invalid') problems.push({ setting: 'HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS', reason: 'idle-timeout-invalid' });
+  if (idle === 'invalid')
+    problems.push({ setting: 'HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS', reason: 'idle-timeout-invalid' });
+
+  const inFlight = boundedInt(env.HOLA_MCP_MAX_IN_FLIGHT, { min: 1, max: 1000 });
+  if (inFlight === 'invalid') problems.push({ setting: 'HOLA_MCP_MAX_IN_FLIGHT', reason: 'max-in-flight-invalid' });
 
   const exposureRaw = clean(env.HOLA_MCP_EXPOSURE);
   let exposure: 'private' | 'public' = 'private';
   if (exposureRaw === 'public') exposure = 'public';
-  else if (exposureRaw !== undefined && exposureRaw !== 'private') problems.push({ setting: 'HOLA_MCP_EXPOSURE', reason: 'exposure-unsupported' });
+  else if (exposureRaw !== undefined && exposureRaw !== 'private')
+    problems.push({ setting: 'HOLA_MCP_EXPOSURE', reason: 'exposure-unsupported' });
 
   let privateSources: string[] = [...DEFAULT_MCP_PRIVATE_SOURCES];
   const sourcesRaw = clean(env.HOLA_MCP_PRIVATE_SOURCES);
@@ -101,6 +123,7 @@ export function resolveMcpSettings(env: NodeJS.ProcessEnv = process.env): McpSet
     privateSources,
     rateLimitPerMinute: typeof rate === 'number' ? rate : MCP_DEFAULT_RATE_LIMIT_PER_MINUTE,
     responseIdleTimeoutSeconds: typeof idle === 'number' ? idle : MCP_DEFAULT_RESPONSE_IDLE_TIMEOUT_SECONDS,
+    maxInFlightRequests: typeof inFlight === 'number' ? inFlight : MCP_DEFAULT_MAX_IN_FLIGHT,
     problems,
   };
 }

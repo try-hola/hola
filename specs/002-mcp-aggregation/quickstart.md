@@ -323,3 +323,64 @@ gate; retention with a real LLM provider.
 
 Hindsight ran with `LLM_PROVIDER=none` and a test-only `HF_HUB_OFFLINE=1` override (the models ship in the image).
 
+
+## Slice 07
+
+*(Added 2026-12-27, design; nothing below has run as a slice 07 check yet.)* The qualification run,
+in the order tasks-slice07.md runs it. Every step that cannot run is recorded NOT RUN with its
+blocker in `qualification/mcp-qualification.md`; nothing is passed from a mock or another lane.
+
+1. **Freeze** (here, T801–T802): name the candidate tag, then resolve digests, for example
+   `docker buildx imagetools inspect ghcr.io/goauthentik/server:2025.10` and the same for
+   `traefik:v3.5.6`, `ghcr.io/try-hola/omnigraph:0.2.0`, `ghcr.io/try-hola/hindsight:0.3.2` and the
+   release's server and web images; write `qualification/freeze.json`.
+2. **Hermetic and cross-repository** (here, T810–T815): `bun install --frozen-lockfile`,
+   `bun run lint && bun run typecheck && bun run test && bun run build`,
+   `FORMAT_BASE=$(git merge-base HEAD origin/main) bun run format:check`; in the apps worktree
+   `npm ci && npm run format:check && node bin/validate-catalog.mjs && node bin/validate-qualification.mjs && node --test bin/*.test.mjs`
+   and every `bash bin/*.selftest.sh`.
+3. **Docker lane** (here, T820–T827, needs a daemon and root for the MCP suites):
+   `bun run test:integration` then `sudo -E env "PATH=$PATH" bun run test:integration:root`.
+4. **Harness** (here, T830–T839): `bash bin/vm-qualify.selftest.sh`,
+   `bash bin/lib/qualify-report.selftest.sh`,
+   `bin/vm-qualify --candidate <tag> --phase mcp --dry-run`.
+5. **Real host** (owner's test bench, T840–T848). Prerequisites, as for any `bin/vm-qualify` run
+   ([docs/release/README.md](../../docs/release/README.md)): `.devcontainer/mcp.env` with
+   `PROXMOX_API_URL`, `PROXMOX_NODE`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET` and
+   `VM_TEMPLATE_ID`; the test CA (`bin/vm-test-ca status` prints `trusted`; else `bin/vm-test-ca init`);
+   the probe image pullable from the VM; on the machine running the harness, `bun install` and
+   `bunx playwright install --with-deps chromium` (the OAuth case signs in with a headless browser).
+   The frozen candidate must carry the in-flight cap (`freeze.json`'s tag predating it fails
+   `mcp-bounds`): re-freeze on such a candidate first. Then, from a checkout of this branch:
+
+   ```bash
+   bin/mcp-setup --check
+   bin/vm-test-ca status
+   bin/vm-qualify --candidate <frozen tag> --phase mcp --dry-run
+   bin/vm-qualify --candidate <frozen tag> --phase mcp --keep-on-fail
+   # exit 0 QUALIFIED, 1 NOT QUALIFIED, 3 blocked (blockedReason in the report)
+   jq '.verdict, [.phases[].cases[] | select(.result != "PASS") | {id, result, reason}]' \
+     logs/vm-qualify-mcp/report.json
+   ```
+
+   `bin/vm-qualify --phase mcp` runs only when named (`all` and `full` leave it out). Its cases
+   are those of plan.md § "The `mcp` phase case list"; logs go to `logs/vm-qualify-mcp/`. It can be
+   added to `--keep` instead of `--keep-on-fail` to leave the VM up for step 6.
+
+   Commit the scrubbed report as `specs/002-mcp-aggregation/qualification/runs/<YYYY-MM-DD>-<tag>-mcp-<verdict>.json`
+   (T841), never under `docs/release/qualification/`.
+6. **Owner-gated** (T850–T857). With a VM left running by `bin/vm-qualify --candidate <frozen tag> --phase mcp --keep`
+   (private exposure, test CA; destroy it afterwards with `bin/vm-destroy`): export
+   `NODE_EXTRA_CA_CERTS` to the CA bundle `bin/vm-test-ca issue --ip <vm ip>` prints, then
+   `claude mcp add --transport http hola https://<mcp-domain>/mcp --client-id <client id> --callback-port 33418`
+   (OAuth) and
+   `claude mcp add --transport http hola-token https://<mcp-domain>/mcp --header "X-API-Key: <token>"`
+   (fallback; the token from `hola mcp token create <name> --profile <id> --token-file <file>`).
+   Record `claude --version` and the callback host used. Hosted clients (Claude Desktop/claude.ai,
+   Claude API connector, ChatGPT) need public HTTPS for both MCP and Authentik in an isolated,
+   authorized environment (`hola mcp exposure public --accept-public-exposure`, reverted after) and
+   real accounts; Cursor and VS Code need the owner's machine. arm64: `specs/002-mcp-aggregation/poc/gateway/run.sh`
+   on an arm64 host. Tailscale: not supported; recorded NOT RUN.
+7. **Docs and record** (here, T870–T890): `bun run --cwd packages/release docs check`,
+   `launch claims check`, `ledger check`, `decision check`,
+   `launch drafts ../../specs/002-mcp-aggregation/qualification/staged`.

@@ -303,7 +303,19 @@ run_q() {
     fi
     # QS_STALE: a previous run left a QUALIFIED report at the same path.
     if [[ -n "${QS_STALE:-}" ]]; then echo '{"verdict":"QUALIFIED","phases":[{"cases":[{"critical":true,"result":"PASS"}]}]}' > "$QREPORT"; fi
+    # QS_MQSTUB: every `mcp` case passes without a host; QS_MQSKIP names one that cannot be performed.
+    if [[ -n "${QS_MQSTUB:-}" ]]; then
+      for c in "${MCP_CASES[@]}"; do
+        case "$c" in mcp-stack-up) f=mq_stack_up_case ;; *) f=${c//-/_}; f=mq_${f#mcp_} ;; esac
+        if [[ "$c" == "${QS_MQSKIP:-}" ]]; then eval "$f() { Q_REASON='cannot be performed here'; return 77; }"; else eval "$f() { q_create; }"; fi
+      done
+    fi
     set +e
+    # QS_ROOT: a throwaway checkout root and no --report, to see where a run writes by default.
+    if [[ -n "${QS_ROOT:-}" ]]; then
+      ROOT_DIR=$QS_ROOT; unset QUALIFY_LOG_DIR
+      qualify_main --candidate cli-v0.11.0-rc.18 "$@"; exit
+    fi
     qualify_main --candidate cli-v0.11.0-rc.18 --report "$QREPORT" "$@"
   ) > "$OUT" 2> "$QS_DIR/err.txt" || rc=$?
 }
@@ -669,7 +681,44 @@ run_q verbad on --phase catalog --bundles vaultwarden@9.9.9
 check "catalog: version mismatch FAILs" test "$(case_field catalog bundle-install:vaultwarden result)" = FAIL
 rmdir "$CATALOG_OUT"
 
-# 11. the existing suites are untouched
+# 11. the `mcp` phase (spec 002, slice 07): only when named, its own report, --keep
+MCP_IDS=$(MCP_ENV_FILE="$T/none.env" bash -c 'set +e; source "$1/vm-qualify" 2>/dev/null; printf "%s " "${MCP_CASES[@]}"' _ "$HERE")
+PLAN_IDS=$(awk '/^### The `mcp` phase case list/{f=1;next} /^###/{f=0} f' "$HERE/../specs/002-mcp-aggregation/plan.md" | sed -n 's/^| `\(mcp-[a-z0-9-]*\)`.*/\1/p' | paste -sd' ' -)
+check "mcp: the harness's cases are exactly the plan's" test "${MCP_IDS% }" = "$PLAN_IDS"
+run_q mcpdry on --phase mcp --dry-run
+check "mcp: dry run is accepted" test "$rc" = 1
+check "mcp: dry run lists exactly the case ids" test "$(jq -r '[.phases[].cases[].id] | join(" ")' "$QREPORT")" = "$PLAN_IDS"
+check "mcp: only the mcp phase" test "$(jq -r '[.phases[].name] | join(",")' "$QREPORT")" = mcp
+for ph in all full; do
+  run_q "mcpnot$ph" on --phase "$ph" --dry-run
+  check "mcp: not in --phase $ph" test "$(jq '[.phases[] | select(.name == "mcp")] | length' "$QREPORT")" = 0
+done
+QS_PROXMOX_URL="" run_q mcpblocked on --phase mcp
+check "mcp: missing PROXMOX_* exits 3" test "$rc" = 3
+check "mcp: blockedReason names it" bash -c "jq -r .blockedReason '$QREPORT' | grep -q PROXMOX_API_URL"
+QS_MQSTUB=1 run_q mcpok on --phase mcp
+check "mcp: every case passing is QUALIFIED" test "$rc/$(verdict)" = 0/QUALIFIED
+check "mcp: teardown case is not critical" test "$(case_field mcp mcp-teardown critical)" = false
+QS_MQSTUB=1 QS_MQSKIP=mcp-prm-https run_q mcpskip on --phase mcp
+check "mcp: an unperformable case is a critical SKIP" test "$(case_field mcp mcp-prm-https result)/$(case_field mcp mcp-prm-https critical)" = SKIP/true
+check "mcp: and the verdict is NOT QUALIFIED" test "$rc/$(verdict)" = "1/NOT QUALIFIED"
+QS_MQSTUB=1 run_q mcpkeep on --phase mcp --keep
+check "keep: teardown recorded kept" test "$(jq -r '.phases[0].teardown.action' "$QREPORT")" = kept
+check "keep: no VM destroyed" test ! -e "$QS_DIR/destroyed"
+check "keep: says how to destroy it" bash -c "jq -r '.phases[0].teardown.detail' '$QREPORT' | grep -q 'bin/vm-destroy --vmid 4242'"
+rm -rf "$T/repo" && mkdir -p "$T/repo/docs/release/qualification"
+QS_MQSTUB=1 run_q mcprecord on --phase mcp --report "$T/repo/docs/release/qualification/mcp.json"
+check "mcp: refuses a report under docs/release/qualification/" test "$rc" = 2
+check "mcp: and writes nothing there" test ! -e "$T/repo/docs/release/qualification/mcp.json"
+check "mcp: refused before any VM" test ! -e "$QS_DIR/created"
+# the default report directory is its own, never the release gate's
+mkdir -p "$T/root"
+QS_ROOT="$T/root" run_q mcpdefault on --phase mcp --dry-run
+check "mcp: default report is logs/vm-qualify-mcp/" test -f "$T/root/logs/vm-qualify-mcp/report.json"
+check "mcp: never the release gate's log directory" test ! -e "$T/root/logs/vm-qualify"
+if bash "$HERE/lib/mcp-qualify.selftest.sh" >/dev/null 2>&1; then ok; else bad "mcp-qualify.selftest.sh"; fi
+
+# 12. the existing suites are untouched
 if bash "$HERE/lib/untrusted-golden.selftest.sh" >/dev/null 2>&1; then ok; else bad "untrusted-golden.selftest.sh"; fi
 
 echo "vm-qualify selftest: $PASS passed, $FAIL failed"

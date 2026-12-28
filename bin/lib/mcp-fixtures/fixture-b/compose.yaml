@@ -1,0 +1,8 @@
+services:
+  upstream:
+    image: hola-mcp-fixture:1.0.0
+    environment:
+      NAME: fixture-b
+      TOKEN_FILE: /tmp/token
+      FIXTURE_TOKEN: ${FIXTURE_TOKEN}
+    command: ["sh", "-c", "umask 077; printf %s \"$$FIXTURE_TOKEN\" > /tmp/token && exec node /app/server.mjs"]

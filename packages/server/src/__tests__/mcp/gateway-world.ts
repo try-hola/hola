@@ -18,8 +18,21 @@ export const T1 = 'aaaaaaaaaa';
 export const T2 = 'bbbbbbbbbb';
 export const GATEWAY = 'hola-mcp-gateway';
 
-export const target = (targetId: string, ip = '172.30.0.10'): McpRenderTarget => ({ targetId, ip, port: 3000, path: '/mcp/', auth: 'none', deploymentId: `dep-${targetId}`, endpointId: 'notes' });
-export const status = (targetId: string, state: McpTargetStatus['state'] = 'active'): McpTargetStatus => ({ targetId, deploymentId: `dep-${targetId}`, endpointId: 'notes', state });
+export const target = (targetId: string, ip = '172.30.0.10'): McpRenderTarget => ({
+  targetId,
+  ip,
+  port: 3000,
+  path: '/mcp/',
+  auth: 'none',
+  deploymentId: `dep-${targetId}`,
+  endpointId: 'notes',
+});
+export const status = (targetId: string, state: McpTargetStatus['state'] = 'active'): McpTargetStatus => ({
+  targetId,
+  deploymentId: `dep-${targetId}`,
+  endpointId: 'notes',
+  state,
+});
 
 /** Records the order of the steps that matter, across every collaborator. */
 export class World {
@@ -52,7 +65,9 @@ export class World {
         await super.writePrivateFile(path, bytes);
         if (path.endsWith('gateway-state.json')) {
           note('state');
-          stateWrites.push(JSON.parse(typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes)) as Record<string, unknown>);
+          stateWrites.push(
+            JSON.parse(typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes)) as Record<string, unknown>,
+          );
         }
       }
     })();
@@ -73,7 +88,15 @@ export class World {
     }
     this.docker.networkSubnetList.set('hola', ['172.20.0.0/16']);
     this.docker.existingNetworks.set('hola', [
-      { id: 'a', name: 'hola-mcp-auth', project: 'hola', service: 'mcp-auth', state: 'running', ipv4Address: '172.20.0.9', deploymentLabel: undefined },
+      {
+        id: 'a',
+        name: 'hola-mcp-auth',
+        project: 'hola',
+        service: 'mcp-auth',
+        state: 'running',
+        ipv4Address: '172.20.0.9',
+        deploymentLabel: undefined,
+      },
     ] as never);
     this.docker.onEphemeral = () => {
       this.log.push('validate');
@@ -95,7 +118,11 @@ export class World {
     rt.bindDeployments({
       mcpDesiredTargets: async (o?: McpDesiredOptions): Promise<McpDesiredTargets> => ({
         targets: this.targets.filter((t) => !o?.excluded?.has(t.deploymentId)),
-        statuses: this.targets.map((t) => (o?.excluded?.has(t.deploymentId) ? { ...status(t.targetId, 'withdrawn'), reason: 'excluded' as const } : status(t.targetId))),
+        statuses: this.targets.map((t) =>
+          o?.excluded?.has(t.deploymentId)
+            ? { ...status(t.targetId, 'withdrawn'), reason: 'excluded' as const }
+            : status(t.targetId),
+        ),
         deploymentIds: this.targets.map((t) => t.deploymentId),
       }),
       networkIsolationMode: () => 'enforce',
@@ -113,8 +140,14 @@ export class World {
       container: GATEWAY,
       network: 'hola',
       adapter: { container: 'hola-mcp-auth', service: 'mcp-auth' },
-      limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 },
-      timings: { confirmPollMs: 100, confirmBoundMs: 500, retryInitialMs: 1000, retryMaxMs: 60_000, withdrawBoundMs: 60 },
+      limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
+      timings: {
+        confirmPollMs: 100,
+        confirmBoundMs: 500,
+        retryInitialMs: 1000,
+        retryMaxMs: 60_000,
+        withdrawBoundMs: 60,
+      },
       sleep: async (ms) => {
         this.delays.push(ms);
         this.onSleep?.(ms, this.delays.length);
@@ -135,4 +168,3 @@ export class World {
     return this.delays.filter((d) => d !== 100);
   }
 }
-

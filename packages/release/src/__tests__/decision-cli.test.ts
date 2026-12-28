@@ -3,7 +3,16 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { BLOCK_BEGIN, BLOCK_END, DRAFT_BANNER, bodyDisagreements, hasBlock, hasDraftBanner, renderCandidateBlock, replaceBlock } from '../decision/block';
+import {
+  BLOCK_BEGIN,
+  BLOCK_END,
+  DRAFT_BANNER,
+  bodyDisagreements,
+  hasBlock,
+  hasDraftBanner,
+  renderCandidateBlock,
+  replaceBlock,
+} from '../decision/block';
 import { PUBLIC_BETA_DOCS, RENDER_COMMAND, main, renderAll } from '../decision/cli';
 import { decide } from '../decision/decide';
 import { loadInputs } from '../decision/inputs';
@@ -18,15 +27,21 @@ function run(argv: string[]): { code: number; out: string; err: string } {
   const error = spyOn(console, 'error').mockImplementation(() => {});
   try {
     const code = main(argv);
-    return { code, out: log.mock.calls.map((c) => c.join(' ')).join('\n'), err: error.mock.calls.map((c) => c.join(' ')).join('\n') };
+    return {
+      code,
+      out: log.mock.calls.map((c) => c.join(' ')).join('\n'),
+      err: error.mock.calls.map((c) => c.join(' ')).join('\n'),
+    };
   } finally {
     log.mockRestore();
     error.mockRestore();
   }
 }
 
-const docTemplate = (title: string): string => `# ${title}\n\n> **${DRAFT_BANNER}**\n\nText.\n\n${BLOCK_BEGIN}\n${BLOCK_END}\n\nMore text.\n`;
-const templates = (): Record<string, string> => Object.fromEntries(PUBLIC_BETA_DOCS.map((rel) => [rel, docTemplate(rel)]));
+const docTemplate = (title: string): string =>
+  `# ${title}\n\n> **${DRAFT_BANNER}**\n\nText.\n\n${BLOCK_BEGIN}\n${BLOCK_END}\n\nMore text.\n`;
+const templates = (): Record<string, string> =>
+  Object.fromEntries(PUBLIC_BETA_DOCS.map((rel) => [rel, docTemplate(rel)]));
 
 /** A scratch release directory: GO fixture inputs plus draft public-beta documents. */
 function scratch(inputs = goInputs()): string {
@@ -75,9 +90,11 @@ describe('bodyDisagreements', () => {
   const rec = frozenCandidate();
   const doc = (body: string): string => `${docTemplate('x')}\n${body}\n`;
   test('text with no candidate values is fine, block contents are ignored', () => {
-    expect(bodyDisagreements(replaceBlock(doc('Nothing special, see 3 steps.'), renderCandidateBlock(rec)), rec)).toEqual([]);
+    expect(
+      bodyDisagreements(replaceBlock(doc('Nothing special, see 3 steps.'), renderCandidateBlock(rec)), rec),
+    ).toEqual([]);
   });
-  test('the record\'s own tag and version are allowed outside the block', () => {
+  test("the record's own tag and version are allowed outside the block", () => {
     expect(bodyDisagreements(doc('Install cli-v0.11.0, which is version 0.11.0.'), rec)).toEqual([]);
   });
   test('another version, tag or digest is flagged', () => {
@@ -113,14 +130,22 @@ describe('decision render and check on a directory', () => {
     run(['render', '--dir', dir]);
     const first = ['go-no-go.json', 'GO_NO_GO.md', ...PUBLIC_BETA_DOCS].map((f) => readFileSync(join(dir, f), 'utf8'));
     run(['render', '--dir', dir]);
-    expect(['go-no-go.json', 'GO_NO_GO.md', ...PUBLIC_BETA_DOCS].map((f) => readFileSync(join(dir, f), 'utf8'))).toEqual(first);
+    expect(
+      ['go-no-go.json', 'GO_NO_GO.md', ...PUBLIC_BETA_DOCS].map((f) => readFileSync(join(dir, f), 'utf8')),
+    ).toEqual(first);
   });
 
   test('check lists each stale output with the regeneration command, and --json reports them', () => {
     const dir = scratch();
     run(['render', '--dir', dir]);
     writeFileSync(join(dir, 'GO_NO_GO.md'), readFileSync(join(dir, 'GO_NO_GO.md'), 'utf8') + 'x');
-    writeFileSync(join(dir, 'public-beta/RELEASE_ORDER.md'), readFileSync(join(dir, 'public-beta/RELEASE_ORDER.md'), 'utf8').replace(frozenCandidate().fingerprint, 'f'.repeat(64)));
+    writeFileSync(
+      join(dir, 'public-beta/RELEASE_ORDER.md'),
+      readFileSync(join(dir, 'public-beta/RELEASE_ORDER.md'), 'utf8').replace(
+        frozenCandidate().fingerprint,
+        'f'.repeat(64),
+      ),
+    );
     const res = run(['check', '--dir', dir]);
     expect(res.code).toBe(1);
     expect(res.err).toContain('GO_NO_GO.md: stale');
@@ -134,7 +159,9 @@ describe('decision render and check on a directory', () => {
   test('changing the candidate record changes the generated block, so check names the documents', () => {
     const dir = scratch();
     run(['render', '--dir', dir]);
-    const candidate = JSON.parse(readFileSync(join(dir, 'candidate.json'), 'utf8')) as { verification: { checkedOn: string } };
+    const candidate = JSON.parse(readFileSync(join(dir, 'candidate.json'), 'utf8')) as {
+      verification: { checkedOn: string };
+    };
     candidate.verification.checkedOn = '2026-12-30';
     writeFileSync(join(dir, 'candidate.json'), JSON.stringify(candidate, null, 2) + '\n');
     const res = run(['check', '--dir', dir]);
@@ -202,8 +229,21 @@ describe('decision render and check on a directory', () => {
     const dir = scratch(inputs);
     const before = decide(loadInputs(dir).inputs).inputFingerprint;
     const q = inputs.qualification[0]!;
-    writeFileSync(join(dir, q.file), JSON.stringify({ ...(q.report as object), harness: { sha: '0'.repeat(40), dirty: true } }, null, 2) + '\n');
+    writeFileSync(
+      join(dir, q.file),
+      JSON.stringify({ ...(q.report as object), harness: { sha: '0'.repeat(40), dirty: true } }, null, 2) + '\n',
+    );
     expect(decide(loadInputs(dir).inputs).inputFingerprint).not.toBe(before);
+  });
+
+  test('a committed report carrying an mcp phase is a problem: MCP evidence is not release evidence', () => {
+    const dir = scratch();
+    mkdirSync(join(dir, 'qualification'), { recursive: true });
+    const report = { verdict: 'QUALIFIED', phases: [{ name: 'fresh' }, { name: 'mcp' }] };
+    writeFileSync(join(dir, 'qualification', 'mcp.json'), JSON.stringify(report));
+    const { code, err } = run(['check', '--dir', dir]);
+    expect(code).not.toBe(0);
+    expect(err).toContain('qualification/mcp.json: carries an mcp phase');
   });
 
   test('renderAll reports an unreadable input rather than throwing', () => {
@@ -229,9 +269,26 @@ describe('committed docs/release outputs', () => {
   });
 
   test('the committed decision is NO-GO and lists all 12 gates; GO is never asserted for committed data', () => {
-    const report = JSON.parse(committed('go-no-go.json')) as { decision: string; gates: { id: string }[]; reasons: unknown[] };
+    const report = JSON.parse(committed('go-no-go.json')) as {
+      decision: string;
+      gates: { id: string }[];
+      reasons: unknown[];
+    };
     expect(report.decision).toBe('NO-GO');
-    expect(report.gates.map((g) => g.id)).toEqual(['G01', 'G02', 'G03', 'G04', 'G05', 'G06', 'G07', 'G08', 'G09', 'G10', 'G11', 'G12']);
+    expect(report.gates.map((g) => g.id)).toEqual([
+      'G01',
+      'G02',
+      'G03',
+      'G04',
+      'G05',
+      'G06',
+      'G07',
+      'G08',
+      'G09',
+      'G10',
+      'G11',
+      'G12',
+    ]);
     expect(report.reasons.length).toBeGreaterThan(0);
     expect(committed('GO_NO_GO.md')).toContain('## Decision: NO-GO');
   });
@@ -239,8 +296,18 @@ describe('committed docs/release outputs', () => {
   for (const file of ['go-no-go.json', 'GO_NO_GO.md', ...PUBLIC_BETA_DOCS]) {
     test(`a one-character edit to ${file} makes check return 1`, () => {
       const dir = mkdtempSync(join(tmpdir(), 'decision-committed-'));
-      for (const rel of ['ledger.json', 'candidate.json', 'approval.json', 'go-no-go.json', 'GO_NO_GO.md', 'preview', 'public-beta']) cpSync(join(release, rel), join(dir, rel), { recursive: true });
-      if (existsSync(join(release, 'qualification'))) cpSync(join(release, 'qualification'), join(dir, 'qualification'), { recursive: true });
+      for (const rel of [
+        'ledger.json',
+        'candidate.json',
+        'approval.json',
+        'go-no-go.json',
+        'GO_NO_GO.md',
+        'preview',
+        'public-beta',
+      ])
+        cpSync(join(release, rel), join(dir, rel), { recursive: true });
+      if (existsSync(join(release, 'qualification')))
+        cpSync(join(release, 'qualification'), join(dir, 'qualification'), { recursive: true });
       expect(run(['check', '--dir', dir]).code).toBe(0);
       const text = readFileSync(join(dir, file), 'utf8');
       // The public-beta pages are authored text around one generated block, so the edit goes inside the block.
@@ -252,7 +319,10 @@ describe('committed docs/release outputs', () => {
   }
 
   test('every NO-GO reason on committed data is an unmet condition, never an approval of a different thing', () => {
-    const report = JSON.parse(committed('go-no-go.json')) as { reasons: { rule: string }[]; approval: { state: string } };
+    const report = JSON.parse(committed('go-no-go.json')) as {
+      reasons: { rule: string }[];
+      approval: { state: string };
+    };
     expect(report.approval.state).toBe('absent');
     expect(report.reasons.some((r) => r.rule === 'approval-absent')).toBe(true);
   });

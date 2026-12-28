@@ -44,14 +44,18 @@ export const McpSettings: React.FC = () => {
 
   return (
     <div className="animate-fadein max-w-[980px]">
-      <Link to="/settings" className="inline-flex items-center gap-1 text-[13px] text-text-muted hover:text-text-strong mb-3">
+      <Link
+        to="/settings"
+        className="inline-flex items-center gap-1 text-[13px] text-text-muted hover:text-text-strong mb-3"
+      >
         <ChevronLeft className="w-4 h-4" />
         Settings
       </Link>
       <div className="mb-[22px]">
         <h1 className="m-0 text-2xl font-semibold tracking-[-0.02em]">MCP</h1>
         <p className="mt-1.5 text-text-muted text-sm">
-          Let MCP clients reach the tools of the apps you choose, through one endpoint, with the access you grant to each connection profile.
+          Let MCP clients reach the tools of the apps you choose, through one endpoint, with the access you grant to
+          each connection profile.
         </p>
       </div>
 
@@ -67,12 +71,27 @@ export const McpSettings: React.FC = () => {
             reconcile={actions.reconcile}
           />
         ) : (
-          <div role={error ? 'alert' : undefined} className="bg-surface-1 border border-border rounded-card p-5 text-[13px] text-text-muted">
-            {error ? `The MCP status could not be read: ${error}. Nothing is assumed healthy.` : loading ? 'Loading the MCP status…' : 'No MCP status.'}
+          <div
+            role={error ? 'alert' : undefined}
+            className="bg-surface-1 border border-border rounded-card p-5 text-[13px] text-text-muted"
+          >
+            {error
+              ? `The MCP status could not be read: ${error}. Nothing is assumed healthy.`
+              : loading
+                ? 'Loading the MCP status…'
+                : 'No MCP status.'}
           </div>
         )}
 
-        <TargetsTable rows={targets.data} loading={targets.loading} error={targets.error} />
+        <div>
+          <p data-testid="mcp-app-setting-note" className="mt-0 mb-2 text-[13px] text-text-muted">
+            Some apps turn MCP on with their own setting, found on the app’s Configuration tab.{' '}
+            <Link to="/apps" className="text-text-strong underline">
+              Installed apps
+            </Link>
+          </p>
+          <TargetsTable rows={targets.data} loading={targets.loading} error={targets.error} />
+        </div>
 
         {grants && (
           <>
@@ -84,8 +103,17 @@ export const McpSettings: React.FC = () => {
               observations={observations.data}
               actions={actions}
             />
-            <TokensPanel tokens={tokens.data} profiles={profiles.data} loading={tokens.loading} error={tokens.error} actions={actions} />
-            <ToolListingForm listTools={actions.listTools} disabledReason={off ? 'Enable MCP first; a listing goes through the gateway.' : undefined} />
+            <TokensPanel
+              tokens={tokens.data}
+              profiles={profiles.data}
+              loading={tokens.loading}
+              error={tokens.error}
+              actions={actions}
+            />
+            <ToolListingForm
+              listTools={actions.listTools}
+              disabledReason={off ? 'Enable MCP first; a listing goes through the gateway.' : undefined}
+            />
           </>
         )}
 
@@ -103,7 +131,12 @@ export const McpSettings: React.FC = () => {
         {grants && (
           <>
             <AuditTabs />
-            <ClientSetup data={clientSetup.data} loading={clientSetup.loading} error={clientSetup.errorValue} off={off} />
+            <ClientSetup
+              data={clientSetup.data}
+              loading={clientSetup.loading}
+              error={clientSetup.errorValue}
+              off={off}
+            />
           </>
         )}
       </div>

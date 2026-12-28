@@ -17,8 +17,8 @@ const status = (over: Partial<McpGatewayStatus> = {}): McpGatewayStatus => ({
   appliedGeneration: 1,
   barrier: { profiles: 0 },
   route: 'emitted',
-  limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120 },
-  concurrencyBound: 'none',
+  limits: { rateLimitPerMinute: 600, responseIdleTimeoutSeconds: 120, maxInFlightRequests: 64 },
+  concurrencyBound: 'ingress',
   toolNames: 'not-observed',
   targets: [],
   ...over,
@@ -39,10 +39,24 @@ function world() {
 describe('mcp_update', () => {
   test('a change of gateway state publishes exactly the contract fields; an identical notification does not', () => {
     const w = world();
-    w.gateway.setStatus(status({ state: 'degraded', reason: 'validate-failed', desiredGeneration: 3, appliedGeneration: 2 }));
+    w.gateway.setStatus(
+      status({ state: 'degraded', reason: 'validate-failed', desiredGeneration: 3, appliedGeneration: 2 }),
+    );
     w.rt.notifyChange();
     w.rt.notifyChange();
-    expect(w.seen).toEqual([{ type: 'mcp_update', data: { effective: 'on', gatewayState: 'degraded', reason: 'validate-failed', desiredGeneration: 3, appliedGeneration: 2, at: '2026-12-19T10:00:00.000Z' } }]);
+    expect(w.seen).toEqual([
+      {
+        type: 'mcp_update',
+        data: {
+          effective: 'on',
+          gatewayState: 'degraded',
+          reason: 'validate-failed',
+          desiredGeneration: 3,
+          appliedGeneration: 2,
+          at: '2026-12-19T10:00:00.000Z',
+        },
+      },
+    ]);
   });
 
   test('a change of desired generation alone is not an event; a change of applied generation is', () => {
@@ -73,10 +87,18 @@ describe('mcp_update', () => {
 
   test('the event carries no target, profile, token or address', () => {
     const w = world();
-    w.gateway.setStatus(status({ state: 'degraded', reason: 'apply-unconfirmed', lastError: 'upstream 172.30.0.10 hola_mcp_x', targets: [{ targetId: 'abcdefghij', deploymentId: 'd', endpointId: 'e', state: 'active' }] }));
+    w.gateway.setStatus(
+      status({
+        state: 'degraded',
+        reason: 'apply-unconfirmed',
+        lastError: 'upstream 172.30.0.10 hola_mcp_x',
+        targets: [{ targetId: 'abcdefghij', deploymentId: 'd', endpointId: 'e', state: 'active' }],
+      }),
+    );
     w.rt.notifyChange();
     const blob = JSON.stringify(w.seen);
-    for (const forbidden of ['abcdefghij', '172.30.0.10', 'hola_mcp_', 'lastError', 'targets']) expect(blob).not.toContain(forbidden);
+    for (const forbidden of ['abcdefghij', '172.30.0.10', 'hola_mcp_', 'lastError', 'targets'])
+      expect(blob).not.toContain(forbidden);
   });
 });
 
