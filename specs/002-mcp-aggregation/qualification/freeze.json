@@ -1,12 +1,12 @@
 {
-  "frozenAt": "2026-12-28",
+  "frozenAt": "2026-12-29",
   "candidate": {
-    "tag": "cli-v0.11.0-rc.22",
-    "commit": "c6a230f910044b1bf01c143c122ebc23589c683f"
+    "tag": "cli-v0.11.0-rc.23",
+    "commit": "a1cb3fe6c4eb6960b4512f0803b6bb1b77a152ae"
   },
   "platformImages": {
-    "server": "ghcr.io/try-hola/server:0.11.0-rc.22@sha256:89f11cc26c8895661054672592c40e5e291a1da7e03b21a8ae502d702e9ddfc6",
-    "web": "ghcr.io/try-hola/web:0.11.0-rc.22@sha256:4011628b0e49a0ac1ed590b353ef480668f52e4a333ed6ba0b1b53822a337a46",
+    "server": "ghcr.io/try-hola/server:0.11.0-rc.23@sha256:b9c92166275d4a7e9e0c6849f76278f26f0b8566597cb7894ac977c6577c3e75",
+    "web": "ghcr.io/try-hola/web:0.11.0-rc.23@sha256:c75877dbdb4e7e6860657685e54d5cee77fe608d26e3286adc7e68db4b3a06c6",
     "agentgateway": "ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695",
     "authentik": "ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2",
     "authentikWorker": "ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2",
