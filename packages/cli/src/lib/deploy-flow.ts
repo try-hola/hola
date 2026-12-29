@@ -83,7 +83,15 @@ export async function finalizeAndDeploy(
   // for callers (e.g. CI) that want a spotless preflight.
   const hardFail = (preflight.checks ?? []).some((c) => c.status === 'fail');
   if (opts.strict ? preflight.ok === false : hardFail) {
-    throw new DeployAbort('Preflight failed.');
+    // The reasons ride the abort itself: `--json` silences `out`, so the check lines
+    // above never reach a JSON caller, and the one error document must say why.
+    const blocking = (preflight.checks ?? []).filter(
+      (c) => c.status !== 'pass' && (opts.strict || c.status === 'fail'),
+    );
+    throw new DeployAbort(preflightFailureMessage(blocking), {
+      code: 'PREFLIGHT_FAILED',
+      details: { checks: blocking },
+    });
   }
 
   out('Finalizing…');
@@ -117,6 +125,12 @@ export async function finalizeAndDeploy(
   }
 
   return { deploymentId: dep.deploymentId, releaseId: dep.releaseId, jobId: dep.jobId, status, channel: dep.channel };
+}
+
+/** `Preflight failed: <check>: <detail>; …` for the checks that blocked the install. */
+function preflightFailureMessage(checks: Array<{ name: string; status: string; detail?: string }>): string {
+  if (checks.length === 0) return 'Preflight failed.';
+  return `Preflight failed: ${checks.map((c) => `${c.name}${c.detail ? `: ${c.detail}` : ` (${c.status})`}`).join('; ')}`;
 }
 
 /**

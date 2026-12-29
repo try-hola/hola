@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 
@@ -39,6 +40,11 @@ def load():
             # (the server caches it for 24 h); "published" is the catalog.json the VM serves now,
             # "pushed" the bundles in the throwaway registry.
             "sources": {"hola": {"apps": BUILTIN}}, "published": {}, "pushed": [],
+            # The manifest each pushed bundle carries ("app:version" -> manifest), staged on the VM
+            # before the push. The single-instance guard reads multiInstance from it.
+            "staged": {}, "manifests": {},
+            # Set by a restore that deletes /data under a running Traefik (see ssh()).
+            "traefik_stale": False,
         }
 
 
@@ -175,6 +181,10 @@ def visible(s, profile):
 
 def rpc(s, key, params, headers, host, version, method, url_key):
     """(status, body-dict or None, www-authenticate)"""
+    if s.get("traefik_stale"):
+        # Traefik lost its file-provider watch: the route it still holds names the gateway's old
+        # address, and nothing it was given after the restore is loaded.
+        return 502, None, None
     if host and BUG != "foreign-host-routed":
         return 404, None, None
     if headers.get("origin") and BUG != "origin-accepted":
@@ -278,9 +288,22 @@ def install(args):
     if refused:
         save(s)
         fail(refused)
+    sets = dict(a.split("=", 1) for i, a in enumerate(args) if i and args[i - 1] == "--set")
+    # The single-instance guard (deployment.ts assertInstanceAllowed, run by preflight): a second copy
+    # of an app needs its manifest's multiInstance or --allow-multiple. `hola install --json` names
+    # the failed check since the CLI fix; before it, the answer was only "Preflight failed.".
+    manifest = s["manifests"].get(f"{app}:{ver}", {}) if source != "hola" else {}
+    copy = next((d for d in s["deps"].values() if d["app"] == app), None)
+    if copy and manifest.get("multiInstance") is not True and "--allow-multiple" not in args:
+        save(s)
+        fail(f"Preflight failed: instance: '{app}' is already installed as '{copy['name']}' and follows "
+             "'stable'. This app is single-instance.")
+    # Hindsight's default LLM provider (anthropic) exits at start without a key; the job fails.
+    if app == "hindsight" and not sets.get("LLM_API_KEY") and sets.get("LLM_PROVIDER", "anthropic") == "anthropic":
+        save(s)
+        fail("Failed: the install job failed: hindsight-api exited (1): LLM API key is required")
     s["n"] += 1
     dep = f"{name}-{s['n']}" if name != "fixture-a2" or BUG != "same-deployment" else next(iter(s["deps"]))
-    sets = dict(a.split("=", 1) for i, a in enumerate(args) if i and args[i - 1] == "--set")
     consentable = [] if app == "fixture-bad" and BUG != "bad-manifest-accepted" else ENDPOINTS[app]
     if app == "fixture-bad" and BUG == "bad-manifest-accepted":
         consentable = ["default"]
@@ -291,7 +314,7 @@ def install(args):
     if BUG == "wrong-digest" and app in ("omnigraph", "hindsight"):
         bank["digest"] = "sha256:" + "0" * 64
     pre_pilot = (app, ver) in (("omnigraph", "0.1.1"), ("hindsight", "0.2.1"))
-    s["deps"][dep] = {"app": app, "version": ver, "declared": consentable if not pre_pilot else [],
+    s["deps"][dep] = {"app": app, "name": name, "version": ver, "declared": consentable if not pre_pilot else [],
                       "consented": [], "state": "running", "digest": bank["digest"], "sets": sets,
                       "direct": "open" if pre_pilot else "closed", "source": source}
     save(s)
@@ -542,6 +565,111 @@ def unprivileged_write(script, root=False, sudo_var=False):
     return None
 
 
+def vm_dir():
+    return STATE + ".vm"
+
+
+def restore(s, cmd):
+    """The hola-data restore: tokens and bindings come back from the archive, and the server then
+    revokes and quarantines them (MCP off, reason restore). Traefik mounts hola-data and watches
+    /data/runtime/traefik: a delete under a running Traefik ends the watch, so it keeps serving what
+    it had and loads nothing new until it is restarted (the third real-host run)."""
+    s["tokens"], s["bindings"] = s["backup"]["tokens"], s["backup"]["bindings"]
+    if BUG != "restore-resurrects":
+        for t in s["tokens"].values():
+            t["revoked"] = True
+        s["bindings"] = []
+        s["switch"], s["reason"] = "off", "restore"
+    whole = "scripts/down.sh" in cmd and "scripts/up.sh" in cmd
+    cycled = re.search(r"docker stop [^;&|]*\btraefik\b", cmd) and re.search(r"docker start [^;&|]*\btraefik\b", cmd)
+    s["traefik_stale"] = not (whole or cycled) or BUG == "restore-traefik-stale"
+
+
+def caller_probe(s, cmd):
+    """Run the harness's own caller script with a stub wget answering as the gateway's front rule
+    does: networkAuthorization closes the connection (a reset). The variants answer otherwise."""
+    words = shlex.split(cmd)
+    i = words.index("-c")
+    mode = {"caller-served": "200", "caller-401": "401", "caller-timeout": "timeout", "caller-403": "403",
+            "caller-refused": "refused", "caller-reaches-upstream": "reset-after-upstream"}.get(BUG, "reset")
+    if mode in ("200", "reset-after-upstream"):
+        dep = dep_in(cmd, s)
+        s["calls"][dep] = s["calls"].get(dep, 0) + 1
+    stub = os.path.join(vm_dir(), "wget-stub")
+    os.makedirs(stub, exist_ok=True)
+    open(os.path.join(stub, "wget"), "w").write(WGET_STUB)
+    os.chmod(os.path.join(stub, "wget"), 0o755)
+    env = dict(os.environ, PATH=stub + ":" + os.environ["PATH"], QS_WGET=mode)
+    r = subprocess.run(["sh", "-c", words[i + 1], *words[i + 2:]], stdin=sys.stdin, capture_output=True, text=True, env=env)
+    sys.stdout.write(r.stdout)
+
+
+WGET_STUB = r"""#!/bin/sh
+case "$QS_WGET" in
+  200) printf '  HTTP/1.1 200 OK\n  content-type: application/json\n' >&2; exit 0 ;;
+  401|403) printf '  HTTP/1.1 %s Denied\nwget: server returned error: HTTP/1.1 %s Denied\n' "$QS_WGET" "$QS_WGET" >&2; exit 1 ;;
+  timeout) echo 'wget: download timed out' >&2; exit 1 ;;
+  refused) echo 'wget: can'"'"'t connect to remote host (172.30.0.9): Connection refused' >&2; exit 1 ;;
+  *) echo 'wget: error getting response: Connection reset by peer' >&2; exit 1 ;;
+esac
+"""
+
+DOCKER_STUB = r"""#!/bin/sh
+case "$1" in
+  logs) cat "$QS_MODEL/logs/$2.log" ;;
+  exec) cat "$QS_MODEL/rendered" ;;
+  run) for a; do case "$a" in *:/out) o=${a%:/out} ;; esac; done; tar czf "$o/backup.tgz" -C "$QS_MODEL/data" . ;;
+  *) echo "stub docker: $*" >&2; exit 1 ;;
+esac
+"""
+
+
+def sweep(s, cmd):
+    """Run the harness's own sweep script over a model of the VM: container logs, the rendered
+    gateway config and hola-data. Hola keeps fixture-b's FIXTURE_TOKEN where it keeps every app's
+    configuration (release manifest, runtime .env, the draft); nothing else holds a secret unless a
+    variant puts one there."""
+    vm = vm_dir()
+    model = os.path.join(vm, "model")
+    subprocess.run(["rm", "-rf", model, os.path.join(vm, "sweep")], check=True)
+    deps = {d["app"]: k for k, d in s["deps"].items()}
+    b, a = deps["fixture-b"], deps["fixture-a"]
+    app_token = s["deps"][b]["sets"]["FIXTURE_TOKEN"]
+    bearer = next(iter(s["tokens"]))
+    files = {
+        "logs/hola-server.log": "server: listening\n" + (app_token + "\n" if BUG == "app-token-logged" else ""),
+        "logs/hola-mcp-gateway.log": "gateway: generation applied\n",
+        "logs/hola-mcp-auth.log": "adapter: decision allow token=id1\n",
+        "logs/traefik.log": "traefik: started\n" + (bearer + "\n" if BUG == "log-leaks" else ""),
+        "rendered": "" if BUG == "empty-surface" else "routes: []\n",
+        f"data/deployments/{b}/releases/r1/manifest.json":
+            json.dumps({"appEnv": [{"key": "FIXTURE_TOKEN", "value": app_token}],
+                        "note": bearer if BUG == "bearer-in-store" else ""}),
+        f"data/deployments/{b}/releases/r1/metadata.json": json.dumps({"id": "r1"}),
+        f"data/deployments/{b}/runtime/.env": f"FIXTURE_TOKEN={app_token}\n",
+        f"data/deployments/{b}/metadata.json": json.dumps({"id": b}),
+        f"data/deployments/{a}/runtime/.env": f"FIXTURE_TOKEN={app_token}\n" if BUG == "app-token-in-foreign-store" else "",
+        "data/drafts/d1/draft.json": json.dumps({"appEnv": [{"key": "FIXTURE_TOKEN", "value": app_token}]}),
+        "data/drafts/d1/finalized/manifest.json": json.dumps({"appEnv": [{"key": "FIXTURE_TOKEN", "value": app_token}]}),
+        "data/logs/hola.log": "info: deployed\n" + (app_token + "\n" if BUG == "app-token-in-backup-log" else ""),
+        "data/runtime/mcp/gateway/hola.yaml": "routes: []\n",
+        "data/runtime/traefik/core.yml": "http: {}\n",
+    }
+    for rel, text in files.items():
+        path = os.path.join(model, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").write(text)
+    stub = os.path.join(vm, "docker-stub")
+    os.makedirs(stub, exist_ok=True)
+    open(os.path.join(stub, "docker"), "w").write(DOCKER_STUB)
+    os.chmod(os.path.join(stub, "docker"), 0o755)
+    env = dict(os.environ, PATH=stub + ":" + os.environ["PATH"], QS_MODEL=model)
+    r = subprocess.run(["bash", "-c", cmd.replace("/tmp/mcpq", vm)], capture_output=True, text=True, env=env)
+    if r.returncode:
+        fail(f"fake ssh: the sweep failed: {r.stderr[-400:]}")
+    sys.stdout.write(r.stdout)
+
+
 PLATFORM = {"hola-server": "server", "hola-web": "web", "traefik": "traefik", "authentik-server": "authentik",
             "authentik-worker": "authentikWorker", "hola-mcp-gateway": "agentgateway", "hola-mcp-auth": "server"}
 
@@ -571,6 +699,10 @@ def ssh(cmd):
         out("authentik")
     elif "AUTHENTIK_BOOTSTRAP_PASSWORD" in cmd:
         out("AUTHENTIK_BOOTSTRAP_PASSWORD=selftest-akadmin-password")
+    elif "find /data -mindepth 1 -delete" in cmd:
+        restore(s, cmd)
+    elif "tar czf /b/hola-data.tgz" in cmd:
+        s["backup"] = {"tokens": json.loads(json.dumps(s["tokens"])), "bindings": list(s["bindings"])}
     elif "scripts/up.sh" in cmd:
         if BUG == "up-fails":
             fail()
@@ -605,20 +737,12 @@ def ssh(cmd):
         out("cr.agentgateway.dev/agentgateway:v1.8.1")
     elif "com.docker.compose.config-hash" in cmd:
         out("hash-changed" if BUG == "render-changes" and s["switch"] == "off" else "hash-1")
-    elif "docker stop hola-server hola-mcp-gateway hola-mcp-auth" in cmd:
-        if "tar czf" in cmd:
-            s["backup"] = {"tokens": json.loads(json.dumps(s["tokens"])), "bindings": list(s["bindings"])}
-        else:
-            s["tokens"], s["bindings"] = s["backup"]["tokens"], s["backup"]["bindings"]
-            if BUG != "restore-resurrects":
-                for t in s["tokens"].values():
-                    t["revoked"] = True
-                s["bindings"] = []
-                s["switch"], s["reason"] = "off", "restore"
     elif re.search(r"docker (stop|start|restart) ", cmd):
         verb, what = re.search(r"docker (stop|start|restart) (.+?) >/dev/null", cmd).groups()
         key = {"hola-mcp-gateway": "gateway", "hola-mcp-auth": "adapter", "authentik-server": "authentik",
-               "hola-server": "server"}.get(what) or dep_in(what, s)
+               "hola-server": "server", "traefik": "traefik"}.get(what) or dep_in(what, s)
+        if key == "traefik" and verb in ("start", "restart"):
+            s["traefik_stale"] = False   # a fresh Traefik watches the directory again
         if verb == "stop" and key not in s["down"]:
             s["down"].append(key)
         elif verb == "start" and BUG != "no-recovery":
@@ -630,12 +754,12 @@ def ssh(cmd):
     elif "IPAddress" in cmd:
         out("172.30.0.7 ")
     elif "--network container:" in cmd and "read -r K" in cmd:
-        sys.stdin.read()
-        out("CODE 200" if BUG == "caller-served" else "CODE 403")
-    elif "cat > /tmp/mcpq/values" in cmd:
-        sys.stdin.read()
+        caller_probe(s, cmd)
+    elif re.search(r"cat > /tmp/mcpq/(values|app-values)$", cmd):
+        os.makedirs(vm_dir(), exist_ok=True)
+        open(os.path.join(vm_dir(), cmd.rsplit("/", 1)[1]), "w").write(sys.stdin.read())
     elif "grep -rlFf values sweep" in cmd:
-        out("sweep/traefik.log" if BUG == "log-leaks" else ("MISSING-SURFACE" if BUG == "empty-surface" else ""))
+        sweep(s, cmd)
     elif "docker stats" in cmd:
         out("20MiB / 2GiB\n12MiB / 2GiB")
     elif "docker logs --since" in cmd:
@@ -652,7 +776,12 @@ def ssh(cmd):
         index = json.loads(sys.stdin.read())
         s["published"] = {a["id"]: {v["version"]: v["refs"]["oci"] for v in a["versions"]} for a in index["apps"]}
     elif " oras push " in cmd:
-        s["pushed"].append(re.search(r" oras push [^/ ]+/(\S+) ", cmd).group(1))
+        ref = re.search(r" oras push [^/ ]+/(\S+) ", cmd).group(1)
+        s["pushed"].append(ref)
+        s["manifests"][ref] = s["staged"].get(ref, {})
+    elif re.search(r"cat > /tmp/mcpq/bundles/\S+-\d+\.\d+\.\d+/manifest\.json$", cmd):
+        app, ver = re.search(r"/tmp/mcpq/bundles/(\S+)-(\d+\.\d+\.\d+)/manifest\.json$", cmd).groups()
+        s["staged"][f"{app}:{ver}"] = json.loads(sys.stdin.read())
     elif cmd.startswith("cat > ") or " cat > " in cmd or "&& cat >" in cmd:
         sys.stdin.read()
     elif any(k in cmd for k in ("rm -rf /tmp/mcpq", "docker build", "docker run -d", "docker tag", "docker rm -f",
@@ -677,6 +806,9 @@ def ak(args):
 def curl(args):
     s = load()
     url = next(a for a in reversed(args) if a.startswith("https://"))
+    if s.get("traefik_stale"):
+        sys.stdout.write("404")
+        return
     if "oauth-protected-resource" in url:
         if s["prm_stale"] > 0 or BUG == "prm-stays-stale":
             s["prm_stale"] = max(0, s["prm_stale"] - 1)
@@ -700,6 +832,17 @@ def curl(args):
     sys.stdout.write("200")
 
 
+def http(args):
+    """at_http_code: an app's URL through Traefik."""
+    s = load()
+    if BUG == "app-unreachable":
+        out("000")
+    elif s.get("traefik_stale"):
+        out("404")
+    else:
+        out("200")
+
+
 def oauth():
     def jwt(typ):
         body = {"typ": typ, "exp": int(now()) + 600,
@@ -719,4 +862,4 @@ if __name__ == "__main__":
     elif cmd == "oauth":
         oauth()
     else:
-        {"cli": cli, "client": client, "install": install, "ak": ak, "curl": curl}[cmd](rest)
+        {"cli": cli, "client": client, "install": install, "ak": ak, "curl": curl, "http": http}[cmd](rest)

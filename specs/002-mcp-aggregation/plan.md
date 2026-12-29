@@ -2038,10 +2038,10 @@ Critical unless marked (n). Cases a given run cannot perform are critical SKIPs.
 | `mcp-no-passthrough` | R13 | Upstreams record no client credential; the denied target receives zero requests |
 | `mcp-redaction` | R14 | Known secret values absent from server/gateway/adapter/Traefik logs, rendered config, `hola doctor` output, support bundle, an export and a backup archive |
 | `mcp-malicious-input` | R15 | Bad `mcp` blocks (traversal, encoded traversal, scheme, query, host) refused at finalize; upstream redirect replaced; foreign Host and browser Origin refused; DNS-rebinding Host gets no route; CEL metacharacters in names refused or inert |
-| `mcp-reach-negatives` | R16 | From an app's network namespace: gateway admin, adapter, other apps, control plane unreachable by name and address; non-Traefik caller on the app network refused with a valid credential |
+| `mcp-reach-negatives` | R16 | From an app's network namespace: gateway admin, adapter, other apps, control plane unreachable by name and address; non-Traefik caller on the app network refused with a valid credential: the front rule closes the connection (CIDR-NETAUTHZ; a 403 is also accepted), and the call never reaches the upstream |
 | `mcp-isolation-roundtrip` | R16 | `enforce` → `legacy` (enable refused, attachments gone) → `enforce` (restored), negatives re-run (#739) |
 | `mcp-consent-upgrade` | R17 | An upgrade that widens an endpoint needs re-consent; rollback withdraws; nothing widens silently |
-| `mcp-restore-nonresurrection` | R17 | Backup, revoke a token, restore: MCP off, revoked token still refused, bindings quarantined |
+| `mcp-restore-nonresurrection` | R17 | Backup, revoke a token, restore by the documented procedure (stack down, volume replaced, stack up): MCP off, revoked token still refused, bindings quarantined |
 | `mcp-lifecycle` | R18 | Stop, start, upgrade, rollback, delete of a target app: tools appear/disappear within 10 s; healthy targets keep answering; stale client fails closed |
 | `mcp-reload-failure` | R18 | Injected invalid generation refused by `--validate-only`; a withdrawal it carried stays enforced; Hola restart mid-apply reconstructs |
 | `mcp-dependency-faults` | R19 | Upstream down, gateway down, adapter down, Authentik down: fail closed as specified; ordinary apps unaffected |

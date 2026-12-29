@@ -10,6 +10,7 @@ import { validateComposeDocument } from '@hola/shared/compose-validate';
 
 import { coerceManifestEnvVar } from '../../services/core/catalog';
 import { coerceManifestMcp, resolveMcpEndpoints } from '../../services/core/manifest-mcp';
+import { coerceManifestPlatformFields } from '../../services/core/manifest-platform-fields';
 
 const DIR = join(import.meta.dir, '../../../../../bin/lib/mcp-fixtures');
 const logger = {
@@ -23,9 +24,9 @@ const freeze = JSON.parse(
 ) as { bundles: { app: string; upstreamImages: string[] }[] };
 
 describe.each([
-  ['fixture-a', 'none'],
-  ['fixture-b', 'bearer'],
-])('the %s bundle', (app, auth) => {
+  ['fixture-a', 'none', true as const],
+  ['fixture-b', 'bearer', undefined],
+])('the %s bundle', (app, auth, multiInstance) => {
   const compose = readFileSync(join(DIR, app, 'compose.yaml'), 'utf8');
   const manifest = JSON.parse(readFileSync(join(DIR, app, 'manifest.json'), 'utf8'));
 
@@ -41,6 +42,12 @@ describe.each([
       e.isSecret ? { ...e, value: 'x'.repeat(32) } : e,
     );
     expect(resolveMcpEndpoints(endpoints, compose, filled)).toEqual({ default: { status: 'ok', path: '/mcp' } });
+  });
+
+  // mcp-two-installs installs fixture A twice: the single-instance guard must let the second through
+  // as an app that supports multiples, not as an operator override of the guard.
+  test('declares whether it can be installed more than once', () => {
+    expect(coerceManifestPlatformFields(manifest).multiInstance).toBe(multiInstance);
   });
 
   test('the image is built on the base that freeze.json pins', () => {
