@@ -8,6 +8,8 @@
  * the table is exercised row by row without a network.
  *
  * Rules that are easy to lose:
+ *  - a request that carries an `Origin` header is refused 403 before any
+ *    credential is looked at (row 0): the MCP route serves no browser origin;
  *  - the principal and profile are NEVER taken from a request header;
  *  - a profile id absent from the store's `profiles` resolves to `none`, which
  *    no gateway rule grants, and `none` is never barred;
@@ -29,12 +31,14 @@ export interface DecideInput {
   authorization?: string;
   /** The `x-api-key` request header, verbatim, when present. */
   apiKey?: string;
+  /** The `origin` request header, verbatim, when present (an empty value is present). */
+  origin?: string;
 }
 
-export type DecisionError = 'invalid_token' | 'invalid_request' | 'temporarily_unavailable';
+export type DecisionError = 'invalid_token' | 'invalid_request' | 'temporarily_unavailable' | 'forbidden';
 
 export interface Decision {
-  status: 200 | 401 | 503;
+  status: 200 | 401 | 403 | 503;
   /** The reason code (absent on a success). Never carries token material. */
   reason?: string;
   /** The OAuth `error`; absent for a request with no credential at all. */
@@ -72,11 +76,21 @@ function challengeFor(config: Watched<McpAdapterConfigV1>, error?: DecisionError
   return params.length ? `Bearer ${params.join(', ')}` : 'Bearer';
 }
 
-function deny(config: Watched<McpAdapterConfigV1>, reason: string, error: DecisionError | undefined, extra: Partial<Decision> = {}): Decision {
+function deny(
+  config: Watched<McpAdapterConfigV1>,
+  reason: string,
+  error: DecisionError | undefined,
+  extra: Partial<Decision> = {},
+): Decision {
   return { status: 401, reason, ...(error ? { error } : {}), challenge: challengeFor(config, error), ...extra };
 }
 
-const unavailable = (reason: string, extra: Partial<Decision> = {}): Decision => ({ status: 503, reason, error: 'temporarily_unavailable', ...extra });
+const unavailable = (reason: string, extra: Partial<Decision> = {}): Decision => ({
+  status: 503,
+  reason,
+  error: 'temporarily_unavailable',
+  ...extra,
+});
 
 /** The profile a verified principal gets: its own when the store knows it, else `none`. */
 function resolveProfile(view: StoreView, wanted: string | undefined): string {
@@ -105,7 +119,8 @@ function holaToken(deps: DecideDeps, token: string, via: 'x-api-key' | 'bearer')
   const matches = want.length === got.length && timingSafeEqual(want, got) && record !== undefined;
   if (!matches || !record) return deny(config, 'token-unknown', 'invalid_token', { via, tokenId: id });
   if (record.revoked) return deny(config, 'token-revoked', 'invalid_token', { via, tokenId: id });
-  if (!(Date.parse(record.expiresAt) > deps.now().getTime())) return deny(config, 'token-expired', 'invalid_token', { via, tokenId: id });
+  if (!(Date.parse(record.expiresAt) > deps.now().getTime()))
+    return deny(config, 'token-expired', 'invalid_token', { via, tokenId: id });
   const profile = resolveProfile(view, record.profile);
   if (barred(view, profile)) return unavailable('withdrawal-pending', { via, tokenId: id, profile });
   return { status: 200, profile, principal: `token:${id}`, tokenId: id, via };
@@ -122,7 +137,8 @@ async function oauthToken(deps: DecideDeps, token: string): Promise<Decision> {
   const verified = await deps.verifyJwt(token, oauth);
   if (!verified.ok) {
     if (verified.verdict === 'unavailable') return unavailable('jwks-unavailable', { via: 'jwt' });
-    if (verified.verdict === 'not-access-token') return deny(config, 'not-an-access-token-or-missing-scope', 'invalid_token', { via: 'jwt' });
+    if (verified.verdict === 'not-access-token')
+      return deny(config, 'not-an-access-token-or-missing-scope', 'invalid_token', { via: 'jwt' });
     return deny(config, `jwt-invalid:${verified.code}`, 'invalid_token', { via: 'jwt' });
   }
 
@@ -140,9 +156,14 @@ async function oauthToken(deps: DecideDeps, token: string): Promise<Decision> {
 /** Evaluate the decision table in order; the first matching row decides. */
 export async function decide(input: DecideInput, deps: DecideDeps): Promise<Decision> {
   try {
-    const { authorization, apiKey } = input;
+    const { authorization, apiKey, origin } = input;
+    // 0: the MCP Streamable HTTP transport requires a server to validate `Origin`, and no browser origin is
+    // allowed on this route (plan R15). Decided from the header alone, before any credential, store or
+    // Authentik read, so the answer is the same whatever the credential and nothing is recorded as used.
+    if (origin !== undefined) return { status: 403, reason: 'origin-refused', error: 'forbidden' };
     // 1
-    if (authorization !== undefined && apiKey !== undefined) return deny(deps.config(), 'ambiguous-credentials', 'invalid_request');
+    if (authorization !== undefined && apiKey !== undefined)
+      return deny(deps.config(), 'ambiguous-credentials', 'invalid_request');
     // 2-6a
     if (apiKey !== undefined) return holaToken(deps, apiKey, 'x-api-key');
     // 7
@@ -151,7 +172,9 @@ export async function decide(input: DecideInput, deps: DecideDeps): Promise<Deci
     const bearer = BEARER.exec(authorization);
     if (!bearer) {
       // A `hola_mcp_` value that is not token68 is a malformed Hola token (row 2), not a malformed scheme.
-      return /^Bearer +hola_mcp_/i.test(authorization) ? deny(deps.config(), 'token-malformed', 'invalid_token', { via: 'bearer' }) : deny(deps.config(), 'malformed', 'invalid_token');
+      return /^Bearer +hola_mcp_/i.test(authorization)
+        ? deny(deps.config(), 'token-malformed', 'invalid_token', { via: 'bearer' })
+        : deny(deps.config(), 'malformed', 'invalid_token');
     }
     const token = bearer[1]!;
     if (token.startsWith(HOLA_PREFIX)) return holaToken(deps, token, 'bearer');

@@ -70,6 +70,11 @@ client that cannot set an `Authorization` header.
 Replace `<HOLA_MCP_TOKEN>` with the token you created; Hola never writes a token, or any
 configuration, into an external client.
 
+The endpoint serves no browser origin: a request that carries an `Origin` header is refused with
+`403` before its credential is read, whatever that credential is. Command-line tools, SDKs and
+desktop clients send no `Origin` and are not affected. A web page cannot call the endpoint, even
+with a valid token.
+
 ### OAuth
 
 Under `HOLA_AUTH_MODE=authentik`, once the MCP OAuth resource is provisioned, a client may use

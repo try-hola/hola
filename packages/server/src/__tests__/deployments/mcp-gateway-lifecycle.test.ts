@@ -10,6 +10,7 @@ import { parse as parseYAML } from 'yaml';
 import { MockMcpGatewayService } from '../../services/core/mcp/gateway';
 import { createMockMcpRuntime } from '../../services/core/mcp/runtime';
 import type { McpRuntime } from '../../services/core/mcp/types';
+import { projectNetworkName } from '../../services/core/compose-network';
 import { MCP_GATEWAY_HOLA_IP, makeMcpSystem, waitForJob, type McpSystem } from './mcp-fixture';
 
 let sys: McpSystem;
@@ -214,6 +215,116 @@ describe('after the attachment', () => {
     sys.serviceRunning(deploymentId);
     const { jobId } = await sys.deployments.executeAction(deploymentId, { action: 'stop' });
     expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+  });
+});
+
+describe('when a lifecycle job finishes', () => {
+  const GATEWAY = 'hola-mcp-gateway';
+  type Background = { reconcilePlatformAttachments(deploymentId: string): Promise<void> };
+  const network = (id: string) => projectNetworkName(id, 'default');
+  const attached = (id: string) => sys.docker.containerAttachments.get(GATEWAY)?.has(network(id)) ?? false;
+
+  /**
+   * The step after the job's own attachment pass cycles the app's containers (#457's explicit restart),
+   * and a background pass (periodic, grant change) lands while they are down: it finds no running MCP
+   * service and takes the gateway off the app's network. The container comes back at a new address.
+   */
+  function cycleDuringRestart(id: string, gateway: { calls: string[] }, service = 'api') {
+    const marks = { afterCycle: -1 };
+    const restart = sys.docker.composeRestart.bind(sys.docker);
+    sys.docker.composeRestart = async (...args) => {
+      const held = sys.docker.existingNetworks.get(network(id)) ?? [];
+      sys.docker.existingNetworks.set(
+        network(id),
+        held.filter((c) => c.service !== service),
+      );
+      await (sys.deployments as unknown as Background).reconcilePlatformAttachments(id);
+      sys.serviceRunning(id, service, { ipv4Address: '172.30.0.11' });
+      const r = await restart(...args);
+      marks.afterCycle = gateway.calls.length;
+      return r;
+    };
+    return marks;
+  }
+
+  test('a restart that cycled the MCP service mid-job ends with the gateway attached again and an apply requested', async () => {
+    const { gateway, id } = await setup();
+    expect(attached(id)).toBe(true);
+    const marks = cycleDuringRestart(id, gateway);
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'restart' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    await sys.deployments.settleMcpReconciles();
+    // The cycle really happened mid-job and really took the gateway off (the scenario is not vacuous).
+    expect(marks.afterCycle).toBeGreaterThanOrEqual(0);
+    expect(sys.docker.networkAttachCalls).toContainEqual({
+      op: 'disconnect',
+      network: network(id),
+      container: GATEWAY,
+    });
+    expect(attached(id)).toBe(true);
+    expect(gateway.calls.slice(marks.afterCycle)).toContain('requestApply:attachment');
+    // The pass after the job reads the address the container came back with.
+    const desired = await sys.deployments.mcpDesiredTargets();
+    expect(desired.targets.map((t) => t.ip)).toEqual(['172.30.0.11']);
+  });
+
+  test("a start of a stopped app whose container cycles after the job's own pass also ends attached and applied", async () => {
+    const { gateway, id } = await setup();
+    const stop = await sys.deployments.executeAction(id, { action: 'stop' });
+    await waitForJob(sys.jobs, stop.jobId);
+    sys.serviceRunning(id);
+    // The step after the start's own attachment pass (auth wiring and the private-ingress hook can recreate a
+    // container there); the same background pass lands while the MCP service is down.
+    const steps = sys.deployments as unknown as { tsSyncRoute(d: unknown): Promise<void> };
+    const sync = steps.tsSyncRoute.bind(sys.deployments);
+    let afterCycle = -1;
+    steps.tsSyncRoute = async (d) => {
+      const held = sys.docker.existingNetworks.get(network(id)) ?? [];
+      sys.docker.existingNetworks.set(
+        network(id),
+        held.filter((c) => c.service !== 'api'),
+      );
+      await (sys.deployments as unknown as Background).reconcilePlatformAttachments(id);
+      expect(attached(id)).toBe(false);
+      sys.serviceRunning(id, 'api', { ipv4Address: '172.30.0.12' });
+      afterCycle = gateway.calls.length;
+      return sync(d);
+    };
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'start' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    await sys.deployments.settleMcpReconciles();
+    expect(afterCycle).toBeGreaterThanOrEqual(0);
+    expect(attached(id)).toBe(true);
+    expect(gateway.calls.slice(afterCycle)).toContain('requestApply:attachment');
+    expect((await sys.deployments.mcpDesiredTargets()).targets.map((t) => t.ip)).toEqual(['172.30.0.12']);
+  });
+
+  test('an app without MCP targets gets no extra pass when its restart finishes', async () => {
+    const { gateway } = await setup();
+    const { deploymentId: plain } = await sys.install('plain-app');
+    sys.serviceRunning(plain, 'web');
+    await sys.deployments.settleMcpReconciles();
+    const marks = cycleDuringRestart(plain, gateway, 'web');
+    gateway.calls.length = 0;
+    const { jobId } = await sys.deployments.executeAction(plain, { action: 'restart' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    await sys.deployments.settleMcpReconciles();
+    expect(marks.afterCycle).toBeGreaterThanOrEqual(0);
+    expect(gateway.calls.slice(marks.afterCycle)).not.toContain('requestApply:attachment');
+  });
+
+  test('an MCP app whose consent was revoked gets no extra pass either', async () => {
+    const { gateway, id } = await setup();
+    await sys.deployments.revokeGrant(id, 'mcp:notes');
+    await sys.deployments.settleMcpReconciles();
+    const marks = cycleDuringRestart(id, gateway);
+    gateway.calls.length = 0;
+    const { jobId } = await sys.deployments.executeAction(id, { action: 'restart' });
+    expect((await waitForJob(sys.jobs, jobId))?.status).toBe('completed');
+    await sys.deployments.settleMcpReconciles();
+    expect(marks.afterCycle).toBeGreaterThanOrEqual(0);
+    expect(gateway.calls.slice(marks.afterCycle)).not.toContain('requestApply:attachment');
+    expect(attached(id)).toBe(false);
   });
 });
 

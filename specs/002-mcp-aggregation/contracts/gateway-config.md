@@ -78,7 +78,9 @@ These refine the validated template below; each is a gate in tasks-slice03.md.
 2. **Generation marker.** The `/mcp` route is named `hola-mcp-g<generation>`; confirmation looks
    for that string in `/config_dump` (the PoC's marker method, `poc/combined/scripts/checks.mjs:150-158`).
 3. **Adapter address.** `extAuthz.host` is `<adapter.ip>:9001`. `includeRequestHeaders` is exactly
-   `[authorization, x-api-key]` (`mcp-session-id` is dropped: stateless, STATELESS).
+   `[authorization, x-api-key, origin]` (`mcp-session-id` is dropped: stateless, STATELESS).
+   *(2026-12-29, plan R15: `origin` added, so the adapter can refuse a browser origin with 403;
+   [auth-adapter-extauthz.md](./auth-adapter-extauthz.md) row 0.)*
 4. **Target scoping.** Every rendered target carries
    `condition: 'extauthz.profile in ["<p1>", "<p2>"]'` listing the profiles that hold a current grant
    on it (possibly `[]`). COND-1 proved target exclusion before contact with `apiKey.profile`; with
@@ -153,7 +155,7 @@ binds:                                                # v1.8.1: "Deprecated; use
               metadata:
                 profile: 'json(response.body).profile'
                 principal: 'json(response.body).principal'
-          includeRequestHeaders: [authorization, x-api-key]
+          includeRequestHeaders: [authorization, x-api-key, origin]
           failureMode: { denyWithStatus: 503 }   # adapter unreachable or starting => 503
         mcpAuthorization:
           rules: ${PROFILE_RULES}        # generated, default-deny; CEL on extauthz.profile and the

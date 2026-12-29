@@ -33,7 +33,7 @@ routes:
           metadata:
             profile: 'json(response.body).profile'
             principal: 'json(response.body).principal'
-      includeRequestHeaders: [authorization, x-api-key]
+      includeRequestHeaders: [authorization, x-api-key, origin]
       failureMode: { denyWithStatus: 503 }
     authorization:
       rules:

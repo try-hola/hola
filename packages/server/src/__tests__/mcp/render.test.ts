@@ -189,11 +189,11 @@ describe('structure', () => {
     expect(admits('172.21.0.7')).toBe(false); // an app container on that network
   });
 
-  test('rule 3: extAuthz by the adapter address, 503 on failure, only authorization and x-api-key forwarded', () => {
+  test('rule 3: extAuthz by the adapter address, 503 on failure, only authorization, x-api-key and origin forwarded', () => {
     const e = mcpRoute(doc(renderGatewayConfig(input()))).policies.extAuthz;
     expect(e.host).toBe('172.18.0.9:9001');
     expect(e.failureMode).toEqual({ denyWithStatus: 503 });
-    expect(e.includeRequestHeaders).toEqual(['authorization', 'x-api-key']);
+    expect(e.includeRequestHeaders).toEqual(['authorization', 'x-api-key', 'origin']);
     expect(e.protocol.http.metadata).toEqual({
       profile: 'json(response.body).profile',
       principal: 'json(response.body).principal',

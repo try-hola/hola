@@ -4996,6 +4996,25 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     while (this.mcpReconciles.size > 0) await Promise.all([...this.mcpReconciles.values()]);
   }
 
+  /**
+   * One more attachment pass when a lifecycle job that leaves the app running is done with its containers,
+   * for an app with MCP targets only. The job's own pass runs right after `compose up`, and the steps after
+   * it (the explicit restart of services `up -d` left alone, auth wiring, the private-ingress hook) can cycle
+   * a container: a background pass that lands while one is down finds no running MCP service and takes the
+   * gateway off the app's network, and the container may come back at another address. The gateway reaches
+   * a target by that address (FR-059), so without this pass it is not served again until the next periodic
+   * pass, or at all when that pass is turned off. The pass re-attaches, re-reads the address and requests
+   * a gateway apply; an apply with unchanged content is a no-op. Never throws.
+   */
+  private async reconcileMcpAfterJob(
+    deployment: EnhancedDeploymentDetail,
+    jobLog: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    const consents = await this.admittedMcpConsents(deployment).catch(() => []);
+    if (consents.length === 0) return;
+    await this.reconcilePlatformAttachments(deployment.id, jobLog);
+  }
+
   /** The last attachment pass per deployment; the next one waits for it (see `reconcilePlatformAttachments`). */
   private readonly attachmentPasses = new Map<string, Promise<void>>();
 
@@ -12226,6 +12245,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       // `compose up` succeeded: the identity record may now name this release
       // as the running one, and the env record its env (hola#658).
       if (nextStatus === 'running') await this.confirmInstanceMarkers(deployment);
+      if (nextStatus === 'running') await this.reconcileMcpAfterJob(deployment, logBoth);
 
       // App-set / status changed → refresh the registry feed for consumers.
       await this.reconcileAppRegistry();
