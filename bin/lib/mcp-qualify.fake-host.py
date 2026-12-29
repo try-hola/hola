@@ -6,6 +6,7 @@ $QS_BUG makes one behaviour wrong, so the selftest can prove the case that asser
 TEST-HARNESS ONLY. Usage: fake-host.py <cli|ssh|client|install|ak|curl|oauth> args...
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -45,6 +46,11 @@ def load():
             "staged": {}, "manifests": {},
             # Set by a restore that deletes /data under a running Traefik (see ssh()).
             "traefik_stale": False,
+            # Reads of the API that come before the server answers again after a restart.
+            "api_cold": 0,
+            # Container start counts (for .State.StartedAt), and a started app's target that the
+            # gateway has not reconnected yet: its remaining reads, by deployment.
+            "starts": {}, "warming": {}, "self_restart": [],
         }
 
 
@@ -137,6 +143,8 @@ def active_targets(s):
     for dep, d in s["deps"].items():
         if d["state"] != "running" and BUG != "stop-keeps-tools":
             continue
+        if s["warming"].get(dep, 0) > 0:
+            continue
         for ep in d["consented"]:
             yield dep, ep
 
@@ -193,6 +201,8 @@ def rpc(s, key, params, headers, host, version, method, url_key):
     if forged and BUG == "forged-headers-trusted":
         key = next(iter(s["tokens"]), None)
     who = principal(s, key)
+    self_restart(s)
+    warm(s)
     if "gateway" in s["down"] or "adapter" in s["down"] and BUG != "adapter-down-serves":
         return 502, None, None
     if not who:
@@ -325,6 +335,13 @@ def install(args):
 def cli(args):
     s = load()
     a = [x for x in args if x != "--json"]
+    if s.get("api_cold", 0) > 0:
+        # The server is starting: the CLI reaches no API, and `mcp status` names no provider.
+        s["api_cold"] = 10 ** 6 if BUG == "api-never-ready" else s["api_cold"] - 1
+        save(s)
+        if a[:2] == ["mcp", "status"]:
+            out({"error": {"code": "API_UNREACHABLE", "message": "could not reach the Hola API"}})
+        fail("Failed [API_UNREACHABLE]: could not reach the Hola API")
     if a[:2] == ["mcp", "status"]:
         if "apply_after" in s:
             if s["apply_after"] > 0:
@@ -367,12 +384,17 @@ def cli(args):
         confirmed(a, "disable MCP aggregation")
         s["switch"] = "off"
     elif a[:3] == ["mcp", "target", "list"]:
+        self_restart(s)
+        warm(s)
         rows = []
         for dep, d in s["deps"].items():
             for ep in d["declared"]:
                 on = ep in d["consented"] and (d["state"] == "running")
+                state = "active" if on else "pending-consent"
+                if on and (dep in s["down"] or s["warming"].get(dep, 0) > 0):
+                    state = "pending"   # the app's container is not (yet) serving the gateway
                 rows.append({"deploymentId": dep, "endpointId": ep, "targetId": tid(dep, ep),
-                             "target": {"state": "active" if on else "pending-consent"}})
+                             "target": {"state": state}})
         out(rows)
     elif a[:3] == ["mcp", "target", "enable"]:
         d = dep_of(s, a[3])
@@ -674,15 +696,58 @@ PLATFORM = {"hola-server": "server", "hola-web": "web", "traefik": "traefik", "a
             "authentik-worker": "authentikWorker", "hola-mcp-gateway": "agentgateway", "hola-mcp-auth": "server"}
 
 
+def cid(dep):
+    """The id of an app's container."""
+    return "c" + hashlib.sha1(dep.encode()).hexdigest()[:12]
+
+
+def runs(s, dep):
+    """Whether the app's container is running: what `docker ps -q` lists."""
+    return dep in s["deps"] and s["deps"][dep]["state"] == "running" and dep not in s["down"]
+
+
 def dep_in(cmd, s):
     for dep in sorted(s["deps"], key=len, reverse=True):
-        if f"name=hola-{dep} " in cmd:
+        if f"name=hola-{dep} " in cmd or re.search(rf"\b{cid(dep)}\b", cmd):
             return dep
     return None
 
 
+def docker_ps(s, cmd):
+    """The VM's shell evaluates `$(docker ps -q --filter name=hola-<dep> | head -1)`: the running
+    container's id, or nothing once it is stopped."""
+    def one(m):
+        dep = m.group(1)
+        return cid(dep) if runs(s, dep) else ""
+    return re.sub(r"\$\(docker ps -q --filter name=hola-([A-Za-z0-9-]+) \| head -1\)", one, cmd)
+
+
+def started(s, key):
+    """A container starts: a new start time; an app's target is pending for a few reads while the
+    gateway reconnects to it (the rc.23 bench: 36-46 s)."""
+    s["starts"][key] = s["starts"].get(key, 0) + 1
+    if key in s["deps"]:
+        s["warming"][key] = 10 ** 6 if BUG == "target-never-active" else 2
+
+
+def warm(s):
+    """One read of the targets: a reconnecting target is one read closer to active."""
+    for k in list(s["warming"]):
+        s["warming"][k] = max(0, s["warming"][k] - 1)
+
+
+def self_restart(s):
+    """Hola's own recovery starts a stopped app again before the next read (the variants)."""
+    for key in list(s["self_restart"]):
+        s["self_restart"].remove(key)
+        if key in s["down"]:
+            s["down"].remove(key)
+            started(s, key)
+
+
 def ssh(cmd):
     s = load()
+    cmd = docker_ps(s, cmd)
     denied = unprivileged_write(cmd)
     if denied:
         fail(denied)
@@ -701,11 +766,25 @@ def ssh(cmd):
         out("AUTHENTIK_BOOTSTRAP_PASSWORD=selftest-akadmin-password")
     elif "find /data -mindepth 1 -delete" in cmd:
         restore(s, cmd)
+        s["api_cold"] = 1
     elif "tar czf /b/hola-data.tgz" in cmd:
         s["backup"] = {"tokens": json.loads(json.dumps(s["tokens"])), "bindings": list(s["bindings"])}
+        s["api_cold"] = 1   # hola-server was stopped and started around the archive
     elif "scripts/up.sh" in cmd:
         if BUG == "up-fails":
             fail()
+        # The stack is recreated: the first read of the API comes before the server answers.
+        s["api_cold"] = 1
+    elif re.fullmatch(r"docker ps -q --filter name=hola-[A-Za-z0-9-]+ \| head -1", cmd):
+        dep = re.search(r"name=hola-([A-Za-z0-9-]+) ", cmd).group(1)
+        out(cid(dep) if runs(s, dep) else "")
+    elif "{{.State.Running}} {{.State.StartedAt}}" in cmd:
+        what = cmd.rsplit(" ", 1)[1]
+        key = {"hola-mcp-gateway": "gateway", "hola-mcp-auth": "adapter"}.get(what) or dep_in(what, s)
+        if key is None:
+            fail(f"Error: No such object: {what}")
+        self_restart(s)
+        out(f"{'false' if key in s['down'] else 'true'} 2026-12-29T00:00:{s['starts'].get(key, 0):02d}Z")
     elif "docker image inspect --format '{{json .RepoDigests}}'" in cmd:
         ctr = re.search(r"'\{\{\.Image\}\}' ([a-z-]+)\)", cmd).group(1)
         ref = FREEZE["platformImages"][PLATFORM[ctr]]
@@ -738,14 +817,28 @@ def ssh(cmd):
     elif "com.docker.compose.config-hash" in cmd:
         out("hash-changed" if BUG == "render-changes" and s["switch"] == "off" else "hash-1")
     elif re.search(r"docker (stop|start|restart) ", cmd):
-        verb, what = re.search(r"docker (stop|start|restart) (.+?) >/dev/null", cmd).groups()
+        m = re.search(r"docker (stop|start|restart) (\S+) >/dev/null", cmd)
+        if not m:
+            fail(f'"docker {re.search(r"docker (stop|start|restart)", cmd).group(1)}" requires at least 1 argument.')
+        verb, what = m.groups()
         key = {"hola-mcp-gateway": "gateway", "hola-mcp-auth": "adapter", "authentik-server": "authentik",
                "hola-server": "server", "traefik": "traefik"}.get(what) or dep_in(what, s)
+        if key is None:
+            fail(f"Error response from daemon: No such container: {what}")
         if key == "traefik" and verb in ("start", "restart"):
             s["traefik_stale"] = False   # a fresh Traefik watches the directory again
+        if key == "server":
+            s["api_cold"] = 1
         if verb == "stop" and key not in s["down"]:
             s["down"].append(key)
+            # Hola starts a stopped app again by itself: once, or after every stop.
+            if key in s["deps"] and (BUG == "upstream-restarts-always" or
+                                     (BUG == "upstream-self-restart" and not s.get("self_restarted"))):
+                s["self_restart"].append(key)
+                s["self_restarted"] = True
         elif verb == "start" and BUG != "no-recovery":
+            if key in s["down"]:
+                started(s, key)
             s["down"] = [d for d in s["down"] if d != key]
         elif verb == "restart" and BUG == "restart-loses-withdrawal":
             s["profiles"].setdefault("rf", {})[next(f"{d}/default" for d in s["deps"] if "fixture-a" in d)] = ["search"]

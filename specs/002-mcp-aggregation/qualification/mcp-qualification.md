@@ -14,6 +14,14 @@ faults, fixed separately: the browser `Origin` check and the apply after a resta
 harness faults or a harness assertion that did not match the design, all fixed. A rerun is needed
 once a candidate carries the product fixes. The real-client rows are still **NOT RUN**.
 
+**2026-12-29, rc.23**: the fourth real-host run (candidate rc.23, harness `0c7bac5`) is **NOT
+QUALIFIED**: 26 passed, 3 failed ([runs/real-host-rc23-0c7bac5.md](./runs/real-host-rc23-0c7bac5.md)).
+Two failures are harness faults, fixed (`mcp-isolation-roundtrip` read the API before it answered;
+`mcp-dependency-faults` could not start the upstream it had stopped). The third, `mcp-bounds`, waits
+on an owner decision: over the rate limit the gateway answers HTTP 200 with a JSON-RPC error or an
+`isError` result, where the case and the contract expect HTTP 429. A rerun is needed after that
+decision.
+
 ## Header
 
 - hola branch `002-mcp-slice07`, on `main` at `28cc9c6` or later (slices 02–06 merged).

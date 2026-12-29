@@ -72,9 +72,18 @@ mq_vm_env() {
   at_ssh "sed -i '/^$1=/d' /opt/hola/.env && printf '%s\n' '$1=$2' >> /opt/hola/.env" || mq_fail "could not set $1 on the VM"
 }
 mq_stack_up() { at_ssh 'cd /opt/hola && ./scripts/up.sh' > "$MQ_DIR/up.log" 2>&1 || mq_fail "scripts/up.sh failed (logs/vm-qualify-mcp/mcp/up.log)"; }
-# Change a setting and bring the stack to it, then wait for the API and the gateway.
+# The API answers: every `mcp status` from a running server names a provider state (denied,
+# available, enabled, healthy or degraded; mcp-aggregation.ts computeProviderState). q_verify_stack
+# checks the containers and the dashboard URL, not the API, and the first read after a restart can
+# come before the server answers (the rc.23 real-host run: no provider on the first read after
+# up.sh, denied on the next eight). Every restart of the server waits for this before it reads.
+mq_api_answers() { mq_status_is '.provider.state | type == "string" and length > 0'; }
+mq_api_ready() {
+  mq_until "$MCP_WAIT_SECS" mq_api_answers || mq_fail "the API did not answer hola mcp status with a provider state within ${MCP_WAIT_SECS}s of the restart"
+}
+# Change a setting and bring the stack to it, then wait for the stack and the API.
 mq_apply_env() {
-  mq_vm_env "$1" "$2" && mq_stack_up && q_retry 300 q_verify_stack
+  mq_vm_env "$1" "$2" && mq_stack_up && q_retry 300 q_verify_stack && mq_api_ready
 }
 MQ_HEALTHY='.gateway.state == "healthy" and .gateway.appliedGeneration == .gateway.desiredGeneration'
 mq_gateway_healthy() { mq_status_is "$MQ_HEALTHY"; }
@@ -99,7 +108,11 @@ mq_listed() {
 }
 mq_call_served() { mq_served "$(mq_call "$1" "${MQ_TID_A}_search")"; }
 
+# A command substitution the VM evaluates, so it names the app's container only while it runs:
+# `docker ps -q` lists running containers alone. A command that stops the container and later
+# starts it must resolve the id once, before the stop (mq_app_cid).
 mq_app_container() { printf '$(docker ps -q --filter name=hola-%s | head -1)' "$1"; }
+mq_app_cid() { at_ssh "docker ps -q --filter name=hola-$1 | head -1" | tr -d '\r\n '; }
 # Counters and modes of a fixture upstream, read inside its container (never through the gateway).
 mq_fixture_stats() { at_ssh "docker exec $(mq_app_container "$1") node -e \"fetch('http://127.0.0.1:8080/__control/stats').then(r=>r.text()).then(t=>process.stdout.write(t))\""; }
 mq_fixture_control() { # mq_fixture_control <dep> <path> <json>
@@ -155,6 +168,7 @@ mq_stack_up_case() {
   mq_vm_env COMPOSE_PROFILES "$profiles" && mq_vm_env HOLA_MCP_ENABLED true && mq_vm_env HOLA_MCP_DOMAIN "mcp.$DOMAIN_BASE" || return 1
   UPD_DIR=mcp q_update || return 1
   q_retry 300 q_verify_stack || return 1
+  mq_api_ready || return 1
   Q_BAD=""
   local c
   for c in hola-mcp-gateway hola-mcp-auth; do
@@ -686,6 +700,8 @@ mq_data_volume() {
       || { mq_fail "could not restore the hola-data volume (logs/vm-qualify-mcp/mcp/restore.log)"; return 1; }
   fi
   q_retry 300 q_verify_stack || return 1
+  # The server was restarted either way, and the next step is a CLI call.
+  mq_api_ready || return 1
   [[ "$1" == tar ]] && return 0
   # The whole stack was recreated: wait for what the later cases use, as mcp-stack-up does.
   local c
@@ -760,6 +776,7 @@ mq_reload_failure() {
   at_cli mcp profile revoke rf "$MQ_A/default" --yes >/dev/null 2>&1 || bad+="withdrawal failed; "
   at_ssh 'docker restart hola-server >/dev/null' || bad+="restart failed; "
   q_retry 300 q_verify_stack || bad+="the server did not come back; "
+  mq_api_ready || bad+="$Q_REASON; "
   mq_until 180 mq_gateway_healthy || bad+="the gateway did not reconstruct after the restart; "
   mq_revoked "$file" || bad+="the withdrawal did not survive the restart; "
   mq_until 120 mq_call_ok || bad+="granted calls are not served after the restart; "
@@ -767,19 +784,49 @@ mq_reload_failure() {
   Q_REASON="invalid file refused by --validate-only (the server cannot be made to render one here; that path is the Docker lane's); a withdrawal survived a restart mid-apply"
 }
 mq_app_up() { [[ "$(at_http_code "$1")" =~ $AT_HEALTHY_HTTP ]]; }
-mq_fault() { # mq_fault <container> — stopped: calls fail closed; started: they return
-  at_ssh "docker stop $1 >/dev/null" || return 1
-  local c ok=0; c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
-  mq_served "$c" && ok=1
-  [[ "$(q_api_code GET /api/system/status)" == 200 ]] || ok=1   # the rest of the platform is unaffected
-  at_ssh "docker start $1 >/dev/null" || return 1
-  (( ok == 0 )) && mq_until 180 mq_call_ok
+# The container's running flag and start time. Hola's own recovery may start a stopped app again
+# (the rc.23 real-host runs: once after about 20 s, once not within 50 s); a container started
+# between two reads shows a different start time, so the two reads bracket a window it was
+# stopped throughout.
+mq_ctr_run() { at_ssh "docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' $1" | tr -d '\r'; }
+: "${MCP_RECOVER_SECS:=120}"   # a restarted app's target was pending for 36-46 s on the bench
+# mq_fault <container> — stopped: calls fail closed; started: the target is active and calls return.
+# <container> is a name or an id resolved before the call: it is stopped and started by that same
+# value. The down check counts only a call made while the container was stopped before and after
+# it; when the container comes back in between, it is stopped again, at most three times. Sets
+# MQ_FAULT_WHY on failure.
+MQ_FAULT_WHY=""
+mq_fault() {
+  local ctr=$1 c before after _try clean=0
+  MQ_FAULT_WHY=""
+  [[ -n "$ctr" ]] || { MQ_FAULT_WHY="no container to stop"; return 1; }
+  for _try in 1 2 3; do
+    at_ssh "docker stop $ctr >/dev/null" || { MQ_FAULT_WHY="could not stop it"; return 1; }
+    before=$(mq_ctr_run "$ctr")
+    [[ "$before" == "false "* ]] || continue
+    c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
+    after=$(mq_ctr_run "$ctr")
+    [[ "$after" == "$before" ]] || continue
+    clean=1
+    if mq_served "$c"; then MQ_FAULT_WHY="a call was served while it was stopped"; fi
+    # The rest of the platform is unaffected.
+    [[ "$(q_api_code GET /api/system/status)" == 200 ]] || MQ_FAULT_WHY+="${MQ_FAULT_WHY:+, }the platform API did not answer while it was stopped"
+    break
+  done
+  (( clean )) || MQ_FAULT_WHY="it did not stay stopped for one call in three tries"
+  at_ssh "docker start $ctr >/dev/null" || MQ_FAULT_WHY+="${MQ_FAULT_WHY:+, }could not start it"
+  [[ -z "$MQ_FAULT_WHY" ]] || return 1
+  mq_until "$MCP_RECOVER_SECS" mq_target_is "$MQ_A" default active \
+    || { MQ_FAULT_WHY="fixture-a's target was not active within ${MCP_RECOVER_SECS}s of the start"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_call_ok || { MQ_FAULT_WHY="calls were not served again"; return 1; }
 }
 mq_dependency_faults() {
-  local bad="" c
-  mq_fault "$(mq_app_container "$MQ_A")" || bad+="upstream down; "
-  mq_fault hola-mcp-gateway || bad+="gateway down; "
-  mq_fault hola-mcp-auth || bad+="adapter down; "
+  local bad="" c cid
+  # Resolved while it runs: `docker ps -q` would name nothing once it is stopped.
+  cid=$(mq_app_cid "$MQ_A")
+  mq_fault "$cid" || bad+="upstream down ($MQ_FAULT_WHY); "
+  mq_fault hola-mcp-gateway || bad+="gateway down ($MQ_FAULT_WHY); "
+  mq_fault hola-mcp-auth || bad+="adapter down ($MQ_FAULT_WHY); "
   # Authentik down: a Hola token keeps working (it is verified from the store), and nothing opens up.
   at_ssh 'docker stop authentik-server >/dev/null' || bad+="could not stop authentik; "
   c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search"); mq_served "$c" || bad+="a Hola token stopped working with Authentik down; "
