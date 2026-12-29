@@ -428,7 +428,8 @@ export function renderGatewayConfig(input: McpRenderInput): string {
     '          metadata:',
     "            profile: 'json(response.body).profile'",
     "            principal: 'json(response.body).principal'",
-    '      includeRequestHeaders: [authorization, x-api-key]',
+    // `origin` too: the adapter refuses any request that carries one (plan R15), before a credential is read.
+    '      includeRequestHeaders: [authorization, x-api-key, origin]',
     '      failureMode: { denyWithStatus: 503 }',
     // Before any MCP processing, and so before any upstream contact: only a profile that holds a grant on
     // some rendered target gets through (none → nothing does).

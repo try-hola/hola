@@ -29,6 +29,70 @@ const t = fakeToken();
 const challenge = (error?: string): string =>
   `Bearer resource_metadata="${RESOURCE_METADATA}"${error ? `, error="${error}"` : ''}`;
 
+describe('decide: the Origin rule (row 0, plan R15)', () => {
+  const credentials: Array<[string, { authorization?: string; apiKey?: string }]> = [
+    ['no credential', {}],
+    ['a valid Hola token in x-api-key', { apiKey: t.token }],
+    ['a valid Hola token as Bearer', { authorization: `Bearer ${t.token}` }],
+    ['an unknown Hola token', { apiKey: fakeToken('c', 'T').token }],
+    ['a malformed x-api-key', { apiKey: 'plainly-wrong' }],
+    ['a Bearer JWT', { authorization: `Bearer ${FAKE_JWT}` }],
+    ['both credential headers', { authorization: 'Bearer x', apiKey: 'y' }],
+  ];
+
+  test.each(credentials)('no Origin header: %s is decided by the credential rows as before', async (_name, input) => {
+    const without = await decide(input, fakeDeps());
+    expect(without.status).not.toBe(403);
+    expect(without.reason).not.toBe('origin-refused');
+  });
+
+  test('no Origin header: a valid Hola token is still served (CLI and SDK clients send none)', async () => {
+    expect(await decide({ apiKey: t.token }, fakeDeps())).toMatchObject({ status: 200, profile: 'dev' });
+  });
+
+  test.each([
+    ['a foreign https origin', 'https://other.example.test'],
+    ['an http origin', 'http://localhost:5173'],
+    ['the opaque origin', 'null'],
+    ['the opaque origin in upper case', 'NULL'],
+    ['an origin with a trailing slash', 'https://other.example.test/'],
+    ['an origin with a port', 'https://other.example.test:8443'],
+    ['an origin in mixed case', 'HTTPS://Other.Example.Test'],
+    ['an empty value', ''],
+    ['whitespace only', '  '],
+    ['two origins joined', 'https://a.example.test, https://b.example.test'],
+  ])('%s → 403 forbidden origin-refused, with no challenge', async (_name, origin) => {
+    const d = await decide({ apiKey: t.token, origin }, fakeDeps());
+    expect(d).toEqual({ status: 403, reason: 'origin-refused', error: 'forbidden' });
+  });
+
+  test.each(credentials)(
+    'with an Origin, %s gets the same 403 (the answer says nothing about the credential)',
+    async (_name, input) => {
+      const d = await decide({ ...input, origin: 'https://other.example.test' }, fakeDeps());
+      expect(d).toEqual({ status: 403, reason: 'origin-refused', error: 'forbidden' });
+    },
+  );
+
+  test('the Origin rule reads nothing: no store, no config, no JWT check, no introspection', async () => {
+    const deps = fakeDeps();
+    let reads = 0;
+    deps.store = () => {
+      reads += 1;
+      throw new Error('the store must not be read');
+    };
+    deps.config = () => {
+      reads += 1;
+      throw new Error('the config must not be read');
+    };
+    const d = await decide({ authorization: `Bearer ${FAKE_JWT}`, origin: 'https://other.example.test' }, deps);
+    expect(d.status).toBe(403);
+    expect(reads).toBe(0);
+    expect(deps.calls.jwt).toEqual([]);
+    expect(deps.calls.introspect).toEqual([]);
+  });
+});
+
 describe('decide: credentials and the Hola-token path (rows 1-6a)', () => {
   test('row 1: both headers → 401 invalid_request ambiguous-credentials', async () => {
     const d = await decide({ authorization: `Bearer ${t.token}`, apiKey: t.token }, fakeDeps());
@@ -357,6 +421,47 @@ const FORGED: Record<string, string> = {
   'x-real-ip': '127.0.0.1',
   forwarded: 'for=127.0.0.1;host=mcp.example.test',
 };
+
+describe('the Origin rule over HTTP (adapter process)', () => {
+  const check = (port: number, headers: Record<string, string>) =>
+    new Promise<{ status: number; body: string; headers: Record<string, unknown> }>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path: '/check', method: 'POST', headers }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+  test('absent → decided by the credential; present → 403 with a fixed body, no challenge, no token named', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-origin-'));
+    const lines: string[] = [];
+    await writeFile(join(dir, 'store.json'), serializeAdapterStore(storeDoc()));
+    await writeFile(join(dir, 'config.json'), serializeAdapterConfig(configDoc()));
+    await writeFile(join(dir, 'introspection.secret'), 'synthetic');
+    const adapter = await startAdapter({ dir, usageDir: dir, port: 0, host: '127.0.0.1', out: (l) => lines.push(l) });
+    try {
+      expect((await check(adapter.port, { 'x-api-key': t.token })).status).toBe(200);
+      for (const origin of ['https://other.example.test', 'null', 'https://other.example.test/']) {
+        const refused = await check(adapter.port, { 'x-api-key': t.token, Origin: origin });
+        expect(refused.status).toBe(403);
+        expect(JSON.parse(refused.body)).toEqual({ error: 'forbidden', error_description: 'origin-refused' });
+        expect(refused.headers['www-authenticate']).toBeUndefined();
+        expect(refused.headers['cache-control']).toBe('no-store');
+      }
+      const refusals = lines.filter((l) => l.includes('origin-refused'));
+      expect(refusals.length).toBe(3);
+      // A refusal is decided before the token is read, so it names no token and records no use of one.
+      for (const line of refusals) expect(line).not.toContain(t.id);
+      // The log names the reason, never the origin that was sent.
+      expect(lines.join('\n')).not.toContain('other.example.test');
+    } finally {
+      await adapter.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('forged client headers are inert (R11)', () => {
   const check = (port: number, headers: Record<string, string>) =>

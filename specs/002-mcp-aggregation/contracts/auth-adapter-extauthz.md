@@ -66,9 +66,18 @@ adapter reads only these request headers, which are the gateway's `includeReques
 |---|---|
 | `authorization` | `Bearer <token>`: OAuth access token or Hola MCP token |
 | `x-api-key` | Hola MCP token, header form |
+| `origin` | *(Added 2026-12-29, plan R15.)* Its presence alone is decided (row 0); the value is not parsed, compared or logged |
 | ~~`mcp-session-id`~~ | *(AGREED 2026-12-17: not forwarded; the gateway is stateless.)* logged as present/absent only; not an authorization input. *(2026-12-17: the combined PoC forwarded only `authorization` and `x-api-key`; with `statefulMode: stateless` the client never holds a session id (STATELESS), so this header may be dropped from `includeRequestHeaders`.)* |
 
 The body is ignored. Nothing else from the client request is forwarded to the adapter.
+
+*(Added 2026-12-29, plan R15.)* The MCP Streamable HTTP transport requires a server to validate
+the `Origin` header of every request, as a defence against DNS rebinding. The MCP route allows no
+origin at all: the dashboard does not call `/mcp`, and the clients Hola supports (command-line
+tools, SDKs, desktop and cloud connectors) send none. So the rule is presence, not a list: absent →
+the credential rows decide; present with any value (`null`, an empty value, a trailing slash, any
+letter case, two origins joined) → row 0. The gateway forwards the header to the adapter for this rule only;
+since a request that carries it is refused, it never reaches an upstream.
 
 ## Decision table
 
@@ -76,6 +85,7 @@ Evaluated in order; the first matching row decides.
 
 | # | Input | Result | Reason code |
 |---|---|---|---|
+| 0 | *(Added 2026-12-29, plan R15)* an `origin` header, whatever the credential | 403 `forbidden`, no challenge | `origin-refused` |
 | 1 | both `authorization` and `x-api-key` | 401 `invalid_request` | `ambiguous-credentials` |
 | 2 | `x-api-key` present, or `Bearer` value starting `hola_mcp_`, not of the form `hola_mcp_<id>_<secret>` | 401 `invalid_token` | `token-malformed` |
 | 3 | `x-api-key` or `Bearer hola_mcp_…`: no record for `<id>`, or verifier mismatch | 401 `invalid_token` | `token-unknown` |
@@ -97,6 +107,9 @@ Evaluated in order; the first matching row decides.
 | — | *(AGREED)* `config.json` missing or invalid (OAuth path only) | 503 `temporarily_unavailable` | `adapter-config-unavailable` |
 | — | any internal error | 503 `temporarily_unavailable` | `adapter-error` |
 
+- Row 0 is decided from the header alone, before any credential, store, configuration, JWKS or
+  introspection read: the answer is the same whatever the credential, so it reveals nothing about
+  it, and a refused request records no use of a token and never reaches an upstream.
 - Rows 2–6 are the Hola-token path. The prefix `hola_mcp_` is what routes a Bearer value there; a
   Bearer value with that prefix is never tried as a JWT. Rows 2–6 never call Authentik, so Hola
   tokens keep working while Authentik is down (owner test, NOT RUN in the PoC). *(2026-12-17: RUN
@@ -137,6 +150,14 @@ Common headers: `content-type: application/json`, `cache-control: no-store`.
 - The gateway route maps these to `extauthz.profile` and `extauthz.principal` with
   `json(response.body).profile|principal` and authorizes with
   `mcpAuthorization` rules on `extauthz.profile` (default deny; a profile with no rule sees nothing).
+
+**403** *(Added 2026-12-29, row 0)*
+
+```json
+{ "error": "forbidden", "error_description": "origin-refused" }
+```
+
+No `WWW-Authenticate`: a credential would not change the answer.
 
 **401**
 

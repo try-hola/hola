@@ -1,6 +1,7 @@
 /**
  * The Hola MCP auth adapter's process (plan D04-1): the gateway's ext_authz
- * target. `POST /check` decides one request from the two credential headers;
+ * target. `POST /check` decides one request from the two credential headers
+ * and the `origin` header;
  * `GET /healthz` answers 200 with no body. All I/O of the adapter is here.
  *
  * Files it reads (read-only mount, re-read on change): `store.json`,
@@ -86,7 +87,10 @@ export function startAdapter(options: AdapterOptions): Promise<RunningAdapter> {
       const v = req.headers[name];
       return Array.isArray(v) ? v.join(', ') : v;
     };
-    const decision = await decide({ authorization: header('authorization'), apiKey: header('x-api-key') }, deps);
+    const decision = await decide(
+      { authorization: header('authorization'), apiKey: header('x-api-key'), origin: header('origin') },
+      deps,
+    );
     if (decision.status === 200 && decision.tokenId) usage.record(decision.tokenId);
     const store = readStore();
     out(

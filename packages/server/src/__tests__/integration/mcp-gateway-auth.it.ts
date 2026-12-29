@@ -994,6 +994,29 @@ describe.skipIf(!dockerOk || !isRoot)(
       expect(await totalRequests()).toEqual([0, 0]);
     }, 60_000);
 
+    test('R15 Origin: a request that carries an Origin is refused 403 by the adapter before any upstream contact; without one the same credential is served', async () => {
+      await resetStats();
+      for (const origin of ['https://other.example.test', 'null', 'https://other.example.test/']) {
+        for (const via of [{ bearer: both.token }, { apiKey: both.token }] as Auth[]) {
+          const list = await rpc(via, 'tools/list', undefined, { headers: { origin } });
+          expect(list.status, `tools/list with Origin ${origin}: ${list.text.slice(0, 120)}`).toBe(403);
+          expect(JSON.parse(list.text)).toEqual({ error: 'forbidden', error_description: 'origin-refused' });
+          expect(list.headers['www-authenticate']).toBeUndefined();
+          const call = await rpc(via, 'tools/call', { name: `${T1}_search`, arguments: {} }, { headers: { origin } });
+          expect(call.status).toBe(403);
+        }
+      }
+      // No credential and an Origin: the same 403, so the answer says nothing about the credential.
+      expect(
+        (await rpc({}, 'tools/list', undefined, { headers: { origin: 'https://other.example.test' } })).status,
+      ).toBe(403);
+      expect(await totalRequests()).toEqual([0, 0]);
+      // No Origin (a CLI or SDK client): served as before.
+      expect(
+        served(await rpc({ bearer: both.token }, 'tools/call', { name: `${T1}_search`, arguments: {} }), 'one'),
+      ).toBe(true);
+    }, 60_000);
+
     // ============ J5 ==============================================================================
 
     test("J5 (T305): the client's Authorization, X-API-Key and identity headers never reach an upstream; each upstream secret reaches only its own target", async () => {
