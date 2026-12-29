@@ -3,12 +3,16 @@
 **State on 2026-12-27**: the here lanes (hermetic and Docker) pass. The real-host lane and the
 real-client rows are **NOT RUN**. MCP stays experimental and off by default (Pending 15, option B).
 
-**2026-12-29**: the real-host lane ran twice, on rc.22, and is **NOT QUALIFIED** both times, on
-harness faults only. The first run (harness `cf7656c`) stopped after 6 of 29 cases on two faults
-([runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md)); the rerun (harness `f2d35db`)
+**2026-12-29**: the real-host lane ran three times, on rc.22, and is **NOT QUALIFIED** each time.
+The first run (harness `cf7656c`) stopped after 6 of 29 cases on two harness faults
+([runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md)); the second (harness `f2d35db`)
 stopped at `mcp-install-fixtures`, which installed the fixtures without naming their catalog source
-([runs/real-host-rc22-f2d35db.md](./runs/real-host-rc22-f2d35db.md)). A rerun is needed. The
-real-client rows are still **NOT RUN**.
+([runs/real-host-rc22-f2d35db.md](./runs/real-host-rc22-f2d35db.md)). The third (harness `71570a2`)
+reached every case: 13 passed, 16 failed
+([runs/real-host-rc22-71570a2.md](./runs/real-host-rc22-71570a2.md)). Two failures are product
+faults, fixed separately: the browser `Origin` check and the apply after a restart. Fourteen are
+harness faults or a harness assertion that did not match the design, all fixed. A rerun is needed
+once a candidate carries the product fixes. The real-client rows are still **NOT RUN**.
 
 ## Header
 
@@ -29,7 +33,7 @@ real-client rows are still **NOT RUN**.
 | Manifest agreement | `catalog/manifest-agreement.test.ts` | apps schema | agrees at `11514a8` |
 | Docker | [runs/2026-12-27-docker-d3e0255.md](./runs/2026-12-27-docker-d3e0255.md) | Docker 29.9.3 amd64 | 0 failures; supply-chain 4 skipped (NOT RUN) |
 | Harness, offline | `bin/lib/mcp-qualify.selftest.sh`, `bin/vm-qualify.selftest.sh` | fake host stubs | pass; each case can fail |
-| Real host | `bin/vm-qualify --phase mcp` ([quickstart](../quickstart.md#slice-07) step 5) | test bench | rc.22, harness `cf7656c`: **NOT QUALIFIED** on two harness faults (4 passed, 2 failed, 23 not reached). [runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md). Rerun, harness `f2d35db`: **NOT QUALIFIED** on a harness fault (5 passed, 1 failed, 23 not reached); rerun needed. [runs/real-host-rc22-f2d35db.md](./runs/real-host-rc22-f2d35db.md) |
+| Real host | `bin/vm-qualify --phase mcp` ([quickstart](../quickstart.md#slice-07) step 5) | test bench | rc.22, harness `cf7656c`: **NOT QUALIFIED** on two harness faults (4 passed, 2 failed, 23 not reached). [runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md). Rerun, harness `f2d35db`: **NOT QUALIFIED** on a harness fault (5 passed, 1 failed, 23 not reached). [runs/real-host-rc22-f2d35db.md](./runs/real-host-rc22-f2d35db.md). Third run, harness `71570a2`: **NOT QUALIFIED** (13 passed, 16 failed: 2 product faults, 14 harness faults or assertions); rerun needed. [runs/real-host-rc22-71570a2.md](./runs/real-host-rc22-71570a2.md) |
 | Real clients, public, arm64 | quickstart step 6 | owner's accounts and hardware | **NOT RUN** |
 
 ## Acceptance rows R1–R28

@@ -8,6 +8,7 @@
     "mcp",
     "test"
   ],
+  "multiInstance": true,
   "ingress": {
     "service": "upstream",
     "port": 8080

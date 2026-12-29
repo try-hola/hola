@@ -64,7 +64,7 @@ q_verify_stack() { [[ "${QS_BUG:-}" != stack-down ]] || { Q_REASON="stack down";
 q_authentik_ready() { :; }
 q_update() { [[ "${QS_BUG:-}" != update-fails ]] || { Q_REASON="update failed"; return 1; }; }
 q_api_code() { echo 200; }
-at_http_code() { [[ "${QS_BUG:-}" == app-unreachable ]] && echo 000 || echo 200; }
+at_http_code() { fake http "$1"; }
 q_probe_blocked() { [[ "${QS_BUG:-}" != reach-open ]] || { Q_REASON="it can reach the adapter"; return 1; }; }
 
 export QS_STATE="$T/state/host.json" QS_API_KEY="selftest-dashboard-key-0123456789"
@@ -109,8 +109,28 @@ if fake install omnigraph@0.2.0 --name probe-og --source nosuch >/dev/null 2>&1;
   bad "the fake host installed from a source that was never added"; else ok; fi
 if fake install omnigraph@0.2.0 --name probe-og >/dev/null 2>&1; then ok; else
   bad "the fake host refused a built-in app from the built-in catalog"; fi
+# The single-instance guard: a second copy of an app whose bundle does not declare multiInstance is
+# refused at preflight unless --allow-multiple; one whose pushed manifest declares it is admitted.
+if fake install fixture-a@1.0.0 --name probe-c --source probe >/dev/null 2>"$T/probe.err"; then
+  bad "the fake host installed a second copy of a single-instance app"
+elif grep -q 'single-instance' "$T/probe.err"; then ok; else bad "the fake host's refusal does not name the guard: $(cat "$T/probe.err")"; fi
+fake ssh "mkdir -p /tmp/mcpq/bundles/fixture-a-1.0.1 && cat > /tmp/mcpq/bundles/fixture-a-1.0.1/manifest.json" <<<'{"multiInstance":true}'
+fake ssh "docker exec hola-server rm -rf /tmp/push && docker exec -w /tmp/push hola-server oras push registry.apps.test:5443/fixture-a:1.0.1 manifest.json compose.yaml" >/dev/null
+fake ssh "cat > /tmp/mcpq/catalog/catalog.json" <<<'{"apps":[{"id":"fixture-a","versions":[{"version":"1.0.0","refs":{"oci":"registry.apps.test:5443/fixture-a:1.0.0"}},{"version":"1.0.1","refs":{"oci":"registry.apps.test:5443/fixture-a:1.0.1"}}]}]}'
+fake cli refresh >/dev/null
+if fake install fixture-a@1.0.1 --name probe-d --source probe >/dev/null 2>&1; then ok; else
+  bad "the fake host refused a second copy of an app whose manifest declares multiInstance"; fi
+if fake install omnigraph@0.2.0 --name probe-og2 >/dev/null 2>&1; then
+  bad "the fake host installed a second copy of a built-in single-instance app"; else ok; fi
+if fake install omnigraph@0.2.0 --name probe-og2 --allow-multiple >/dev/null 2>&1; then ok; else
+  bad "the fake host refused --allow-multiple"; fi
+# Hindsight's default LLM provider needs a key, as the real app does at start.
+if fake install hindsight@0.3.2 --name probe-hs >/dev/null 2>&1; then
+  bad "the fake host started Hindsight with no LLM key"; else ok; fi
+if fake install hindsight@0.3.2 --name probe-hs --set LLM_API_KEY=placeholder >/dev/null 2>&1; then ok; else
+  bad "the fake host refused Hindsight with an LLM key"; fi
 # A destructive command without a terminal refuses unless --yes, as the CLI's lib/confirm.ts does.
-probe=$(fake install fixture-a@1.0.0 --name probe-c --source probe | sed -n 1p)
+probe=$(fake install fixture-a@1.0.0 --name probe-c --source probe --allow-multiple | sed -n 1p)
 fake cli mcp target enable "$probe" --all-declared >/dev/null
 if fake cli mcp target disable "$probe" >/dev/null 2>&1; then
   bad "the fake host withdrew a target without --yes"; else ok; fi
@@ -136,12 +156,12 @@ declare -A BUGS=(
   [mcp-auth-negatives]="apikey-accepted id-token-accepted expired-accepted forged-headers-trusted ungranted-served denied-counted stats-unreadable"
   [mcp-revocation-10s]="revoke-ignored grant-revoke-ignored profile-delete-ignored unbind-ignored tokens-remain"
   [mcp-no-passthrough]="credential-forwarded ungranted-served denied-counted"
-  [mcp-redaction]="log-leaks bundle-leaks empty-surface"
+  [mcp-redaction]="log-leaks bundle-leaks empty-surface app-token-logged app-token-in-backup-log app-token-in-foreign-store bearer-in-store"
   [mcp-malicious-input]="bad-manifest-accepted redirect-passed foreign-host-routed origin-accepted"
-  [mcp-reach-negatives]="reach-open caller-served"
+  [mcp-reach-negatives]="reach-open caller-served caller-401 caller-timeout caller-reaches-upstream"
   [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied"
   [mcp-consent-upgrade]="widened-stays rollback-fails"
-  [mcp-restore-nonresurrection]="restore-resurrects"
+  [mcp-restore-nonresurrection]="restore-resurrects restore-traefik-stale"
   [mcp-lifecycle]="stop-keeps-tools start-loses-tools uninstall-keeps"
   [mcp-reload-failure]="validator-accepts restart-loses-withdrawal grant-revoke-ignored"
   [mcp-dependency-faults]="upstream-down-serves adapter-down-serves no-recovery"
@@ -160,6 +180,8 @@ BUGS[mcp-namespacing]="same-tool-twice grant-unapplied"
 declare -A ACCEPTS=(
   # A candidate from before #820 (the frozen cli-v0.11.0-rc.22) records no switch on enable.
   [mcp-switch-on]="pre-820-candidate"
+  # The front rule may refuse with a 403 or a refused connection as well as the designed reset.
+  [mcp-reach-negatives]="caller-403 caller-refused"
 )
 
 fn_of() { case "$1" in mcp-stack-up) echo mq_stack_up_case ;; *) local f=${1//-/_}; echo "mq_${f#mcp_}" ;; esac; }

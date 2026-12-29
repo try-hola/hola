@@ -284,6 +284,13 @@ mq_install_fixtures() {
   mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_B" default active || { mq_fail "fixture-b's target is not active"; return 1; }
   MQ_TID_A=$(mq_tid "$MQ_A" default); MQ_TID_B=$(mq_tid "$MQ_B" default)
 }
+# Hindsight's default LLM provider (anthropic) exits at start without a key: "LLM API key is
+# required". The bundle declares LLM_API_KEY isSecret, required false, so the install does not ask.
+# No case needs a working LLM: mcp-namespacing needs only an HTTP 200 from one bank1 tool, and
+# mcp-pilot-scope lists tools, has a bank2 call refused by the gateway and opens the direct route
+# with `initialize`; none of these extracts, consolidates or reflects. A placeholder that is not a
+# key lets the app start; it is not registered as a secret because it is not one.
+MQ_LLM_PLACEHOLDER=hola-qualify-placeholder-not-an-llm-key
 mq_install_pilot() {
   local app ver want have details='{}'
   for app in omnigraph hindsight; do
@@ -292,7 +299,8 @@ mq_install_pilot() {
     # The REST key is chosen here so mcp-pilot-scope can prove the app's own /mcp refuses it.
     (umask 077; q_rand 24 > "$MQ_SEC/$app.fresh.rest"); qr_add_secret "REST_KEY_$app" "$(cat "$MQ_SEC/$app.fresh.rest")"
     if [[ "$app" == hindsight ]]; then
-      mq_install "$app@$ver" "$app" --set HINDSIGHT_MCP_BANK_1=bank1 --set HINDSIGHT_MCP_BANK_2=bank2 --set "HINDSIGHT_API_KEY=$(cat "$MQ_SEC/$app.fresh.rest")" || return 1; MQ_HS=$AT_DEPLOY_ID
+      mq_install "$app@$ver" "$app" --set HINDSIGHT_MCP_BANK_1=bank1 --set HINDSIGHT_MCP_BANK_2=bank2 --set "HINDSIGHT_API_KEY=$(cat "$MQ_SEC/$app.fresh.rest")" \
+        --set "LLM_API_KEY=$MQ_LLM_PLACEHOLDER" || return 1; MQ_HS=$AT_DEPLOY_ID
     else mq_install "$app@$ver" "$app" --set "OMNIGRAPH_TOKEN=$(cat "$MQ_SEC/$app.fresh.rest")" || return 1; MQ_OG=$AT_DEPLOY_ID; fi
     have=$(at_cli show "$AT_DEPLOY_ID" --json 2>/dev/null | jq -r '.signature.digest // empty')
     details=$(jq -c --arg a "$app" --arg d "$have" '. + {($a): $d}' <<<"$details")
@@ -306,6 +314,8 @@ mq_install_pilot() {
     mq_until 300 mq_target_is $t active || { mq_fail "target $t is not active"; return 1; }
   done
 }
+# fixture-a's manifest declares multiInstance, so the single-instance guard admits the second copy
+# as an app built to run twice; no operator override (--allow-multiple) is involved.
 mq_two_installs() {
   mq_install_fixture fixture-a@1.0.0 fixture-a2 || return 1; MQ_A2=$AT_DEPLOY_ID
   [[ "$MQ_A2" != "$MQ_A" ]] || { mq_fail "the second install reused the first deployment"; return 1; }
@@ -521,27 +531,43 @@ mq_no_passthrough() {
   # Listing fans out to every target (a stated limit); those requests carry only the upstream's own token.
   Q_DETAIL=$(jq -c '{deniedRequests: .requests, deniedToolCalls: ([.toolCalls[]] | add // 0)}' <<<"$b")
 }
+# R14: known secret values are absent from the server, gateway, adapter and Traefik logs, the
+# rendered gateway config, a backup archive of hola-data, status, `hola doctor` output and the
+# support bundle. Two lists: Hola's own credentials (the MCP tokens, the OAuth access and ID tokens,
+# the dashboard API key) are searched on every surface, and fixture-b's FIXTURE_TOKEN is searched on
+# every surface but one: the store where Hola keeps an app's own configuration, which holds the value
+# the operator set by design (FR-031, owner-only files). That store is, inside the archive, exactly
+# fixture-b's release manifests and runtime .env (deployment.ts) and the install drafts and their
+# finalized manifests (draft.ts). Anywhere else, the server's own log files under /data/logs
+# included, the app's value is a leak.
 mq_redaction() {
-  local values="$MQ_SEC/values" f
+  local values="$MQ_SEC/values" app_values="$MQ_SEC/app-values" f
   { for f in "$MQ_SEC"/*.token "$MQ_SEC"/*.idtoken; do [[ -s "$f" ]] && { cat "$f"; echo; }; done
-    echo "$MQ_FIXTURE_TOKEN"; echo "$API_KEY"; } | awk 'length($0) >= 16' > "$values"
-  [[ -s "$values" ]] || { mq_fail "no secret values to look for"; return 1; }
+    echo "$API_KEY"; } | awk 'length($0) >= 16' > "$values"
+  printf '%s\n' "$MQ_FIXTURE_TOKEN" | awk 'length($0) >= 16' > "$app_values"
+  [[ -s "$values" && -s "$app_values" ]] || { mq_fail "no secret values to look for"; return 1; }
+  [[ "$MQ_B" =~ ^[A-Za-z0-9_-]+$ ]] || { mq_fail "fixture-b has no usable deployment id"; return 1; }
   # The VM greps; only surface names come back. The values travel on stdin, never on a command line.
-  at_ssh "umask 077; cat > /tmp/mcpq/values" < "$values" || { mq_fail "could not copy the sweep list"; return 1; }
+  at_ssh "umask 077; cat > /tmp/mcpq/values" < "$values" && at_ssh "umask 077; cat > /tmp/mcpq/app-values" < "$app_values" \
+    || { mq_fail "could not copy the sweep list"; return 1; }
+  local store="deployments/$MQ_B/releases/[^/]+/manifest\.json|deployments/$MQ_B/runtime/\.env|drafts/[^/]+/draft\.json|drafts/[^/]+/finalized/manifest\.json"
   local found
   found=$(at_ssh 'cd /tmp/mcpq && rm -rf sweep && mkdir sweep
     for c in hola-server hola-mcp-gateway hola-mcp-auth traefik; do docker logs $c > sweep/$c.log 2>&1; done
     docker exec hola-server sh -c "cat /data/runtime/mcp/gateway/*.yaml" > sweep/rendered-config 2>/dev/null
     docker run --rm -v hola_hola-data:/data:ro -v $PWD/sweep:/out alpine:3.20 tar czf /out/backup.tgz -C /data . && mkdir sweep/backup && tar xzf sweep/backup.tgz -C sweep/backup && rm sweep/backup.tgz
-    test -s sweep/hola-server.log && test -s sweep/rendered-config || echo MISSING-SURFACE
-    grep -rlFf values sweep || true; rm -f values') || { mq_fail "the sweep could not run on the VM"; return 1; }
+    test -s sweep/hola-server.log && test -s sweep/rendered-config && test -d sweep/backup/deployments || echo MISSING-SURFACE
+    grep -rlFf values sweep || true
+    find sweep -regextype posix-extended -type f ! -regex '"'sweep/backup/($store)'"' -print0 | xargs -0 -r grep -lFf app-values || true
+    rm -f values app-values') || { mq_fail "the sweep could not run on the VM"; return 1; }
   [[ "$found" != *MISSING-SURFACE* ]] || { mq_fail "a surface to sweep is empty"; return 1; }
   at_cli mcp status --json > "$MQ_DIR/sweep-status.json" 2>&1
   # .log, not .txt: kept logs are scrubbed by extension, and this one matters most when it leaks.
   at_cli doctor --export "$MQ_DIR/support-bundle.json" --yes --force > "$MQ_DIR/sweep-doctor.log" 2>&1
   [[ -s "$MQ_DIR/support-bundle.json" ]] || { mq_fail "hola doctor --export wrote nothing"; return 1; }
-  local local_found; local_found=$(grep -lFf "$values" "$MQ_DIR/sweep-status.json" "$MQ_DIR/support-bundle.json" "$MQ_DIR/sweep-doctor.log" 2>/dev/null || true)
-  [[ -z "$found$local_found" ]] || { mq_fail "a secret value appears in: $(printf '%s %s' "$found" "$local_found" | xargs -n1 basename 2>/dev/null | paste -sd' ' -)"; return 1; }
+  local local_found; local_found=$(grep -lF -f "$values" -f "$app_values" "$MQ_DIR/sweep-status.json" "$MQ_DIR/support-bundle.json" "$MQ_DIR/sweep-doctor.log" 2>/dev/null || true)
+  [[ -z "$found$local_found" ]] || {
+    mq_fail "a secret value appears in: $( { sed -n 's#^sweep/##p' <<<"$found"; xargs -r -n1 basename <<<"$local_found"; } | sort -u | paste -sd' ' -)"; return 1; }
 }
 mq_malicious_input() {
   local base="$MQ_LIB_DIR/mcp-fixtures/fixture-a" bad="" i=0 filter refs=()
@@ -579,16 +605,39 @@ mq_ctr_ip() { at_ssh "docker inspect --format '{{range .NetworkSettings.Networks
 mq_gw_ip_for() {
   at_ssh "n=\$(docker inspect --format '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}' $(mq_app_container "$1") | awk '{print \$1}'); docker inspect --format \"{{(index .NetworkSettings.Networks \\\"\$n\\\").IPAddress}}\" hola-mcp-gateway" | tr -d '\r\n '
 }
+# The caller probe, run in an app's network namespace with a valid credential on stdin: one
+# tools/call of a granted tool to the gateway's data-plane address. It prints `CODE <status>` when an
+# HTTP answer came back, else `ERR <wget's last line>`. Single quotes are not allowed in it: it is
+# passed to the probe container inside them.
+# shellcheck disable=SC2016  # expanded by the probe container's sh
+MQ_CALLER_SCRIPT='read -r K; o=$(wget -S -q -T 8 -O /dev/null --header "x-api-key: $K" --header "content-type: application/json" --header "accept: application/json, text/event-stream" --post-data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":{}}}" "$1" 2>&1); c=$(printf "%s\n" "$o" | sed -n "s/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p" | head -1); if [ -n "$c" ]; then echo "CODE $c"; else echo "ERR $(printf "%s\n" "$o" | tail -1)"; fi'
 mq_reach_negatives() {
   local ctr gw b_ip
   ctr=$(mq_app_container "$MQ_A")
   gw=$(mq_gw_ip_for "$MQ_A"); [[ -n "$gw" ]] || { mq_fail "the gateway has no address on the app network"; return 1; }
   b_ip=$(mq_ctr_ip "$(mq_app_container "$MQ_B")" | awk '{print $1}')
   q_probe_blocked "$ctr" hola-mcp-auth:9001 hola-server:3001 hola-mcp-gateway:15000 "$gw:15000" "$b_ip:8080" || return 1
-  local out
-  out=$(at_ssh "docker run --rm -i --network container:$ctr $PROBE_IMAGE sh -c 'read -r K; wget -S -q -T 8 -O /dev/null --header \"x-api-key: \$K\" --header \"content-type: application/json\" --header \"accept: application/json, text/event-stream\" --post-data \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":1,\\\"method\\\":\\\"tools/list\\\"}\" http://$gw:3000/mcp 2>&1 | sed -n \"s/^ *HTTP\\/[0-9.]* \\([0-9][0-9][0-9]\\).*/CODE \\1/p\" | head -1'" < <(cat "$MQ_SEC/qualify.token"; echo)) \
+  # The front rule is the gateway's frontendPolicies.networkAuthorization (render.ts): it is
+  # evaluated per connection, before any route policy, so the adapter is never called and the
+  # designed refusal is a closed connection, not an HTTP status (spec.md "Network and Isolation",
+  # amended 2026-12-17, CIDR-NETAUTHZ; contracts/attachment-row.md item 8). A 403 is accepted as a
+  # refusal as well. Any other answer fails, and so does a call that reached the upstream.
+  [[ "$MQ_TID_A" =~ ^[A-Za-z0-9_-]+$ ]] || { mq_fail "fixture-a has no usable target id"; return 1; }
+  local out before after
+  before=$(mq_tool_calls "$MQ_A")
+  [[ "$before" =~ ^[0-9]+$ ]] || { mq_fail "could not read fixture-a's call counter"; return 1; }
+  out=$(at_ssh "docker run --rm -i --network container:$ctr $PROBE_IMAGE sh -c '$MQ_CALLER_SCRIPT' sh http://$gw:3000/mcp ${MQ_TID_A}_search" < <(cat "$MQ_SEC/qualify.token"; echo)) \
     || { mq_fail "the caller probe did not run"; return 1; }
-  [[ "$out" == "CODE 403" ]] || { mq_fail "a caller on the app network with a valid credential got '${out:-no answer}', want 403"; return 1; }
+  out=$(tr -d '\r' <<<"$out" | tail -1)
+  after=$(mq_tool_calls "$MQ_A")
+  [[ "$after" == "$before" ]] || { mq_fail "a caller on the app network with a valid credential reached the upstream ('${out:-no answer}')"; return 1; }
+  case "$out" in
+    "CODE 403") Q_DETAIL=$(jq -nc '{caller: "HTTP 403"}') ;;
+    "ERR "*) grep -qiE 'connection reset|connection refused|error getting response' <<<"$out" \
+      || { mq_fail "a caller on the app network got '${out#ERR }', want the connection refused or reset (or 403)"; return 1; }
+      Q_DETAIL=$(jq -nc --arg e "${out#ERR }" '{caller: $e}') ;;
+    *) mq_fail "a caller on the app network with a valid credential got '${out:-no answer}', want the connection refused or reset (or 403)"; return 1 ;;
+  esac
 }
 mq_isolation_roundtrip() {
   mq_apply_env HOLA_APP_NETWORK_ISOLATION legacy || return 1
@@ -620,12 +669,30 @@ mq_consent_upgrade() {
   MQ_TID_A=$(mq_tid "$MQ_A" default)
   mq_grant qualify "$MQ_A/default" search,echo || { mq_fail "could not re-grant"; return 1; }
 }
-mq_data_volume() { # mq_data_volume <tar|restore>
-  local cmd='tar czf /b/hola-data.tgz -C /data .'
-  [[ "$1" == tar ]] || cmd='find /data -mindepth 1 -delete && tar xzf /b/hola-data.tgz -C /data'
-  at_ssh "docker stop hola-server hola-mcp-gateway hola-mcp-auth >/dev/null && docker run --rm -v hola_hola-data:/data -v /tmp/mcpq:/b alpine:3.20 sh -c '$cmd' && docker start hola-mcp-auth hola-server hola-mcp-gateway >/dev/null" \
-    || { mq_fail "could not $1 the hola-data volume"; return 1; }
-  q_retry 300 q_verify_stack
+# mq_data_volume <tar|restore>. The archive is taken with the control plane stopped. The restore
+# follows the documented platform restore (packages/compose/README.md § Backup & restore,
+# docs/DISASTER_RECOVERY.md § 5): the whole stack down, the volume replaced, the stack up. Traefik
+# mounts hola-data read-only and its file provider watches /data/runtime/traefik: deleting that
+# directory under a running Traefik ends the watch for good, so it keeps the routes it had and never
+# loads another (the third real-host run: an app installed after the restore answered 404 until
+# Traefik alone was restarted). mkdir -p is what traefik-init does on every start.
+mq_data_volume() {
+  local log="$MQ_DIR/restore.log"
+  if [[ "$1" == tar ]]; then
+    at_ssh "docker stop hola-server hola-mcp-gateway hola-mcp-auth >/dev/null && docker run --rm -v hola_hola-data:/data -v /tmp/mcpq:/b alpine:3.20 sh -c 'tar czf /b/hola-data.tgz -C /data .' && docker start hola-mcp-auth hola-server hola-mcp-gateway >/dev/null" \
+      || { mq_fail "could not tar the hola-data volume"; return 1; }
+  else
+    at_ssh "cd /opt/hola && ./scripts/down.sh && docker run --rm -v hola_hola-data:/data -v /tmp/mcpq:/b alpine:3.20 sh -c 'find /data -mindepth 1 -delete && tar xzf /b/hola-data.tgz -C /data && mkdir -p /data/runtime/traefik' && ./scripts/up.sh" > "$log" 2>&1 \
+      || { mq_fail "could not restore the hola-data volume (logs/vm-qualify-mcp/mcp/restore.log)"; return 1; }
+  fi
+  q_retry 300 q_verify_stack || return 1
+  [[ "$1" == tar ]] && return 0
+  # The whole stack was recreated: wait for what the later cases use, as mcp-stack-up does.
+  local c
+  for c in traefik hola-mcp-gateway hola-mcp-auth; do
+    mq_until "$MCP_WAIT_SECS" mq_running "$c" || { mq_fail "$c is not running and healthy after the restore"; return 1; }
+  done
+  q_authentik_ready || return 1
 }
 mq_restore_nonresurrection() {
   mq_fresh_profile rs || { mq_fail "setup failed"; return 1; }
@@ -808,14 +875,18 @@ mq_direct_code() {
     "${url%/}$2" 2>/dev/null || echo 000
 }
 : "${MCP_PILOT_PREVIOUS:=omnigraph=0.1.1 hindsight=0.2.1}"   # the last published bundles without MCP
-# mq_pilot_upgraded <app> <rest-key-env> <path> — an install from before the pilot, upgraded to the
-# frozen bundle, keeps its direct endpoint for existing clients (slice 06 P11).
+# mq_pilot_upgraded <app> <rest-key-env> <path> [--set…] — an install from before the pilot, upgraded
+# to the frozen bundle, keeps its direct endpoint for existing clients (slice 06 P11). The fresh
+# install from mcp-install-pilot is still there and neither pilot app declares multiInstance, so
+# this second copy needs the operator override, as an operator keeping an old install beside a new
+# one would.
 mq_pilot_upgraded() {
   local app=$1 var=$2 path=$3 prev ver keyfile="$MQ_SEC/$1.rest" code name="$1-old" dep
+  shift 3
   prev=$(tr ' ' '\n' <<<"$MCP_PILOT_PREVIOUS" | sed -n "s/^$app=//p")
   ver=$(jq -r --arg a "$app" '.bundles[] | select(.app == $a) | .version' "$MCP_FREEZE_FILE")
   (umask 077; q_rand 24 > "$keyfile"); qr_add_secret "REST_KEY_$app" "$(cat "$keyfile")"
-  mq_install "$app@$prev" "$name" --set "$var=$(cat "$keyfile")" || return 1
+  mq_install "$app@$prev" "$name" --allow-multiple --set "$var=$(cat "$keyfile")" "$@" || return 1
   dep=$AT_DEPLOY_ID
   at_cli upgrade "$dep" --app-version "$ver" > "$MQ_DIR/upgrade-$app.log" 2>&1 || { mq_fail "upgrade of $app $prev to $ver failed"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_direct_is "$dep" "$path" "$keyfile" 200 || { code=$(mq_direct_code "$dep" "$path" "$keyfile"); mq_fail "an upgraded $app install lost its direct endpoint (HTTP $code)"; return 1; }
@@ -858,7 +929,7 @@ mq_pilot_scope() {
   if mq_tools "$a" | grep "^${og}_" | grep -qiE 'admin|policy|token|delete_graph'; then bad+="the Omnigraph target offers an administrative tool; "; fi
   Q_DETAIL=$(jq -nc --argjson n "$(mq_tools "$a" | grep -c "^${og}_" || true)" '{omnigraphTools: $n}')
   mq_pilot_upgraded omnigraph OMNIGRAPH_TOKEN /mcp || bad+="$Q_REASON; "
-  mq_pilot_upgraded hindsight HINDSIGHT_API_KEY /mcp/bank1/ || bad+="$Q_REASON; "
+  mq_pilot_upgraded hindsight HINDSIGHT_API_KEY /mcp/bank1/ --set "LLM_API_KEY=$MQ_LLM_PLACEHOLDER" || bad+="$Q_REASON; "
   [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
 }
 mq_teardown() {
