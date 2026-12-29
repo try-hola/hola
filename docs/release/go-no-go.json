@@ -69,10 +69,24 @@
       "evidence": [
         {
           "counts": false,
+          "date": "2026-12-28",
+          "ref": "c6a230f",
+          "result": "pass",
+          "summary": "First real-host qualification. cli-v0.11.0-rc.22 (c6a230f) QUALIFIED on real hosts: 41 of 41 cases PASS, 40 critical and 1 non-critical (provider-remove), across the fresh phase (30 cases) and the update phase from cli-v0.10.0 (11 cases), 2026-12-28 23:24:07 to 23:50:18 UTC. Both VMs were destroyed. Release run 52358093283 (CLI Release, cli-v0.11.0-rc.22) succeeded; the bench verified the signed SHA256SUMS, the image signatures and attestations, and the multi-arch server (sha256:89f11cc26c8895661054672592c40e5e291a1da7e03b21a8ae502d702e9ddfc6) and web (sha256:4011628b0e49a0ac1ed590b353ef480668f52e4a333ed6ba0b1b53822a337a46) image digests. Not covered: the opt-in recovery and catalog phases, and the MCP phase (separate, not release evidence). The item carries no candidate fingerprint: docs/release/candidate.json names no version or tag and pins 3fddb4e, so the decision does not count this run for the candidate-bound gate. An earlier real-host run, of cli-v0.11.0-rc.21 on 2026-12-26, was NOT QUALIFIED (uninstall answered 404, hola#811, fixed by hola#821); its report is not committed."
+        },
+        {
+          "counts": false,
           "date": "2026-12-15",
           "ref": "3fddb4e",
           "result": "blocked",
           "summary": "Not verified. NOT RUN: no real-host qualification report; bin/vm-qualify exits 3 (blocked): PROXMOX_API_URL, PROXMOX_NODE, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET and VM_TEMPLATE_ID are missing. No Docker daemon socket, Docker Hub returns 429 and GHCR blob downloads are blocked by the proxy here. No report is committed."
+        },
+        {
+          "counts": false,
+          "date": "2026-12-29",
+          "ref": "c6a230f",
+          "result": "pass",
+          "summary": "integration.yml run 52349426200 on main at c6a230f (the cli-v0.11.0-rc.22 commit), 2026-12-28: success. `bun run test:integration` has run green with a Docker daemon. It is still not a required check (hola#635, open)."
         },
         {
           "counts": false,
@@ -97,16 +111,8 @@
           "what": "`integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action)."
         },
         {
-          "removableBy": "Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.",
-          "what": "No Proxmox endpoint or self-hosted runner: no real `bin/vm-qualify` run exists, so there is no real-host bootstrap, update or recovery evidence."
-        },
-        {
-          "removableBy": "The first CI run of integration.yml on the PR for this branch (green, with a Docker daemon).",
-          "what": "No Docker daemon in the authoring environment: `bun run test:integration` was not run here. Integration remains unverified until CI runs it."
-        },
-        {
-          "removableBy": "hola#634 resolved.",
-          "what": "The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634)."
+          "removableBy": "Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).",
+          "what": "No real-host replacement-host recovery evidence: the opt-in `recovery` phase of bin/vm-qualify has not run (the 2026-12-28 run used --phase all, which is fresh and update only; G06, task 11, hola#646)."
         }
       ],
       "openTasks": [
@@ -484,7 +490,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "72ad6f902ff58b128625125be34b80d0e40554cc7f20f23d025b40457099ed45",
+  "inputFingerprint": "af1a9246d12f88a58a59ce3d29f2c08a7aa186933741313e9980b49771bbe43e",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -649,9 +655,6 @@
       "anchor": "hola#691"
     },
     {
-      "action": "Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed."
-    },
-    {
       "action": "Owner provides the infrastructure; the findings are re-run on the candidate.",
       "anchor": "hola#691"
     },
@@ -670,6 +673,10 @@
     },
     {
       "action": "Owner reviews the private drafts."
+    },
+    {
+      "action": "Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).",
+      "anchor": "hola#646"
     },
     {
       "action": "Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552).",
@@ -721,7 +728,14 @@
     "participants": 0
   },
   "qualification": {
-    "reports": []
+    "reports": [
+      {
+        "counted": false,
+        "file": "qualification/2026-12-28-cli-v0.11.0-rc.22-QUALIFIED.json",
+        "verdict": "QUALIFIED",
+        "why": "no candidate tag has been chosen"
+      }
+    ]
   },
   "reasons": [
     {
@@ -733,7 +747,7 @@
       "rule": "candidate-not-frozen"
     },
     {
-      "message": "no real-host qualification report is committed",
+      "message": "no committed report is a QUALIFIED real-host run of this candidate tag and commit",
       "rule": "no-qualified-report"
     },
     {
@@ -752,7 +766,7 @@
     },
     {
       "gate": "G02",
-      "message": "G02 is In progress with 6 open blocker(s)",
+      "message": "G02 is In progress with 4 open blocker(s)",
       "rule": "gate-not-verified"
     },
     {
@@ -1351,9 +1365,9 @@
         "hola#634",
         "hola#635"
       ],
-      "evidence": 6,
+      "evidence": 8,
       "id": "13",
-      "openBlockers": 5,
+      "openBlockers": 3,
       "priority": "P0",
       "risk": {
         "class": "security",
@@ -1387,9 +1401,9 @@
     },
     {
       "anchors": [],
-      "evidence": 3,
+      "evidence": 4,
       "id": "15",
-      "openBlockers": 4,
+      "openBlockers": 3,
       "priority": "P0",
       "risk": null,
       "status": "In progress"

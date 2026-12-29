@@ -1,0 +1,69 @@
+{
+ "schemaVersion": 1,
+ "candidate": {"ref":"cli-v0.11.0-rc.22","sha":"c6a230f910044b1bf01c143c122ebc23589c683f"},
+ "harness": {"sha":"c6a230f910044b1bf01c143c122ebc23589c683f","dirty":false},
+ "host": {"templateId":"<vm-id>"},
+ "authMode": "authentik",
+ "trustedTls": true,
+ "startedAt": "2026-12-28T23:24:07Z",
+ "finishedAt": "2026-12-28T23:50:18Z",
+ "from": {"ref":"cli-v0.10.0"},
+ "verdict": "QUALIFIED",
+ "phases": [
+  {
+   "name": "fresh",
+   "vmid": "<vm-id>",
+   "teardown": {"action":"destroyed","detail":"VM <vm-id> destroyed"},
+   "cases": [
+    {"id":"create","critical":true,"result":"PASS","reason":"ok","seconds":2},
+    {"id":"ssh","critical":true,"result":"PASS","reason":"ok","seconds":185},
+    {"id":"bootstrap","critical":true,"result":"PASS","reason":"ok","seconds":266},
+    {"id":"stack-health","critical":true,"result":"PASS","reason":"ok","seconds":0},
+    {"id":"authentik-ready","critical":true,"result":"PASS","reason":"ok","seconds":10},
+    {"id":"trusted-tls","critical":true,"result":"PASS","reason":"auth host verifies against the test CA","seconds":0},
+    {"id":"browser-login","critical":true,"result":"PASS","reason":"ok","seconds":36},
+    {"id":"catalog-browse","critical":true,"result":"PASS","reason":"ok","seconds":0},
+    {"id":"install","critical":true,"result":"PASS","reason":"ok","seconds":53},
+    {"id":"reach","critical":true,"result":"PASS","reason":"ok","seconds":2},
+    {"id":"api-unauthenticated","critical":true,"result":"PASS","reason":"unauthenticated and wrongly-credentialed calls refused with 401; the admin key and the public status route are served","seconds":1},
+    {"id":"api-cross-origin","critical":true,"result":"PASS","reason":"a cookie-authenticated mutation is refused (403) without the dashboard's Origin and reaches the handler with it","seconds":0},
+    {"id":"grant-consent-required","critical":true,"result":"PASS","reason":"backrest refused without consent (no deployment created)","seconds":43},
+    {"id":"grant-applied","critical":true,"result":"PASS","reason":"consented install recorded backup@1 restore@1 and injected the contract token into its main service (backrest)","seconds":16},
+    {"id":"isolation-platform","critical":true,"result":"PASS","reason":"from the app's (vaultwarden) and the provider's (backrest) main services, the API, dashboard, identity provider and its database are unreachable by name and by address","seconds":99},
+    {"id":"isolation-peer","critical":true,"result":"PASS","reason":"no container of either app is on the hola network, and neither main service (vaultwarden, backrest) reaches the other's address","seconds":16},
+    {"id":"api-underprivileged","critical":true,"result":"PASS","reason":"the provider's contract token is refused (403) everywhere outside its contract and accepted on its own route","seconds":0},
+    {"id":"provider-gateway-scope","critical":true,"result":"PASS","reason":"the gateway forwards /api/contracts/ (the server answers 401 without a credential) and answers 404 for every other API path","seconds":2},
+    {"id":"provider-remove","critical":false,"result":"PASS","reason":"ok","seconds":62},
+    {"id":"stop","critical":true,"result":"PASS","reason":"ok","seconds":12},
+    {"id":"start","critical":true,"result":"PASS","reason":"ok","seconds":4},
+    {"id":"restart","critical":true,"result":"PASS","reason":"ok","seconds":4},
+    {"id":"stack-restart","critical":true,"result":"PASS","reason":"ok","seconds":25},
+    {"id":"post-stack-restart-reach","critical":true,"result":"PASS","reason":"ok","seconds":1},
+    {"id":"host-reboot","critical":true,"result":"PASS","reason":"VM rebooted (boot id changed) and came back on <vm-ip>","seconds":62},
+    {"id":"post-reboot-stack","critical":true,"result":"PASS","reason":"ok","seconds":12},
+    {"id":"post-reboot-reach","critical":true,"result":"PASS","reason":"ok","seconds":0},
+    {"id":"post-reboot-data","critical":true,"result":"PASS","reason":"ok","seconds":1},
+    {"id":"post-reboot-login","critical":true,"result":"PASS","reason":"ok","seconds":30},
+    {"id":"uninstall","critical":true,"result":"PASS","reason":"ok","seconds":62}
+   ]
+  },
+  {
+   "name": "update",
+   "vmid": "<vm-id>",
+   "teardown": {"action":"destroyed","detail":"VM <vm-id> destroyed"},
+   "cases": [
+    {"id":"from-bootstrap","critical":true,"result":"PASS","reason":"ok","seconds":478},
+    {"id":"trusted-tls","critical":true,"result":"PASS","reason":"auth host verifies against the test CA","seconds":0},
+    {"id":"from-install","critical":true,"result":"PASS","reason":"ok","seconds":8},
+    {"id":"seed-sentinels","critical":true,"result":"PASS","reason":"ok","seconds":4},
+    {"id":"update","critical":true,"result":"PASS","reason":"ok","seconds":42},
+    {"id":"post-update-health","critical":true,"result":"PASS","reason":"ok","seconds":20},
+    {"id":"post-update-reach","critical":true,"result":"PASS","reason":"ok","seconds":0},
+    {"id":"data-preserved","critical":true,"result":"PASS","reason":"ok","seconds":1},
+    {"id":"env-preserved","critical":true,"result":"PASS","reason":"every pre-existing key kept (blank fills allowed only for ensure_secret keys in packages/compose/scripts/install.sh at cli-v0.11.0-rc.22)","seconds":0},
+    {"id":"acme-preserved","critical":true,"result":"PASS","reason":"ok","seconds":1},
+    {"id":"deployment-preserved","critical":true,"result":"PASS","reason":"ok","seconds":0}
+   ]
+  }
+ ]
+}
