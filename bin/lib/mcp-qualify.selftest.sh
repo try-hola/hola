@@ -86,6 +86,39 @@ if QS_BUG=sudo-denied q_ssh_root "sh -c 'mkdir -p /etc/docker/certs.d/probe:1'" 
   bad "the fake host's sudo-denied still let q_ssh_root write"; else ok; fi
 rm -f "$QS_STATE"
 
+# The fake host models the server's catalog lookup: an install finds an app only in the one source
+# it names, the built-in `hola` when it names none. Checked here so a fixture install that leaves
+# out --source fails as it does on a real host (the rc.22 run's APP_NOT_FOUND), and so does a
+# blanket --source on an app that only the built-in catalog lists.
+fake ssh "docker exec hola-server rm -rf /tmp/push && docker exec -w /tmp/push hola-server oras push registry.apps.test:5443/fixture-a:1.0.0 manifest.json compose.yaml" >/dev/null
+fake ssh "cat > /tmp/mcpq/catalog/catalog.json" <<<'{"apps":[{"id":"fixture-a","versions":[{"version":"1.0.0","refs":{"oci":"registry.apps.test:5443/fixture-a:1.0.0"}}]}]}'
+fake cli source add probe --url https://registry.apps.test:5444/catalog.json --allow-registry 'registry.apps.test:5443/*' >/dev/null
+fake cli source add unallowed --url https://registry.apps.test:5444/catalog.json >/dev/null
+if fake install fixture-a@1.0.0 --name probe-a >/dev/null 2>"$T/probe.err"; then
+  bad "the fake host installed an app from the built-in catalog that only a custom source lists"
+elif grep -q APP_NOT_FOUND "$T/probe.err"; then ok; else bad "the fake host's refusal is not APP_NOT_FOUND: $(cat "$T/probe.err")"; fi
+if fake install fixture-a@1.0.0 --name probe-a --source probe >/dev/null 2>&1; then ok; else
+  bad "the fake host refused an install from the custom source that lists the app"; fi
+if fake install fixture-a@1.0.0 --name probe-b --source unallowed >/dev/null 2>&1; then
+  bad "the fake host pulled a bundle from a registry its source did not allow"; else ok; fi
+if fake install fixture-a@1.0.1 --name probe-b --source probe >/dev/null 2>&1; then
+  bad "the fake host installed a version the source does not list"; else ok; fi
+if fake install omnigraph@0.2.0 --name probe-og --source probe >/dev/null 2>&1; then
+  bad "the fake host installed a built-in app from a custom source that does not list it"; else ok; fi
+if fake install omnigraph@0.2.0 --name probe-og --source nosuch >/dev/null 2>&1; then
+  bad "the fake host installed from a source that was never added"; else ok; fi
+if fake install omnigraph@0.2.0 --name probe-og >/dev/null 2>&1; then ok; else
+  bad "the fake host refused a built-in app from the built-in catalog"; fi
+# A destructive command without a terminal refuses unless --yes, as the CLI's lib/confirm.ts does.
+probe=$(fake install fixture-a@1.0.0 --name probe-c --source probe | sed -n 1p)
+fake cli mcp target enable "$probe" --all-declared >/dev/null
+if fake cli mcp target disable "$probe" >/dev/null 2>&1; then
+  bad "the fake host withdrew a target without --yes"; else ok; fi
+if fake cli uninstall "$probe" >/dev/null 2>&1; then bad "the fake host uninstalled without --yes"; else ok; fi
+if fake cli mcp target enable "$probe" --all-declared >/dev/null 2>&1; then
+  bad "the fake host consented again with nothing waiting for consent"; else ok; fi
+rm -f "$QS_STATE"
+
 # The perturbations of each case: every one must turn that case red.
 declare -A BUGS=(
   [mcp-freeze-check]="wrong-server-image create-fails bootstrap-fails"

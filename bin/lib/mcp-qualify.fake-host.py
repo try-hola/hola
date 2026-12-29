@@ -34,6 +34,11 @@ def load():
             "deps": {}, "profiles": {}, "tokens": {}, "bindings": [], "switch": "off", "reason": "operator",
             "env": {}, "calls": {}, "unauthorized": {}, "modes": {}, "down": [], "n": 0, "backup": None,
             "catalog": [], "rate": 0, "gen": 3, "applied_env": {}, "lag": {}, "prm_stale": 0, "daemon_trusts": [],
+            # Catalog sources as the server holds them: the built-in `hola` and any `source add`ed.
+            # A custom source's index is read on first use and again on `refresh`, never in between
+            # (the server caches it for 24 h); "published" is the catalog.json the VM serves now,
+            # "pushed" the bundles in the throwaway registry.
+            "sources": {"hola": {"apps": BUILTIN}}, "published": {}, "pushed": [],
         }
 
 
@@ -58,6 +63,55 @@ ENDPOINTS = {"fixture-a": ["default"], "fixture-b": ["default"], "omnigraph": ["
              "hindsight": ["bank1", "bank2"], "uptime-kuma": [], "fixture-bad": []}
 TOOLS = {"fixture-a": ["search", "echo", "admin_secret"], "fixture-b": ["search", "echo", "admin_secret"],
          "omnigraph": ["query", "list_graphs"], "hindsight": ["list_memories", "retain"]}
+
+
+# The built-in catalog's apps the phase installs from it; any version (None) is listed.
+BUILTIN = {"omnigraph": None, "hindsight": None, "uptime-kuma": None}
+RESERVED_SOURCES = {"hola"}
+
+
+def catalog_of(s, source):
+    """A source's index as the server reads it ({app: {version: oci ref} or None}), or None."""
+    src = s["sources"].get(source)
+    if src is None:
+        return None
+    if src["apps"] is None:
+        src["apps"] = json.loads(json.dumps(s["published"]))
+    return src["apps"]
+
+
+def locate(s, source, app, ver):
+    """What the server's locateApp and version lookup refuse, or None: an app is looked up in the
+    one source named (`hola` when none is), and a custom source's bundle must exist to be pulled."""
+    apps = catalog_of(s, source)
+    if apps is None or app not in apps:
+        return f"Failed [APP_NOT_FOUND]: HTTP 404: app {app} is not in catalog source {source}"
+    versions = apps[app]
+    if versions is None:
+        return None
+    if ver not in versions:
+        return f"Failed [VERSION_NOT_FOUND]: HTTP 404: {app} has no version {ver or '(none)'} in {source}"
+    ref = versions[ver]
+    # A custom source's bundle must be in a registry its `source add` allowed (bundles.ts
+    # matchesAllowlist); the fixture registry is in no default allowlist.
+    allowed = s["sources"][source].get("allow", [])
+    if not any(re.match("^" + re.escape(p).replace(r"\*", ".*") + "(?:$|[:/])", ref) for p in allowed):
+        return f"Failed [REF_NOT_ALLOWED]: {ref} is not in a registry catalog source {source} allows"
+    if ref.rsplit("/", 1)[-1] not in s["pushed"]:
+        return f"Failed: could not pull {ref}: manifest unknown"
+    return None
+
+
+def confirmed(a, what):
+    """A destructive command without a terminal refuses unless --yes (lib/confirm.ts)."""
+    if "--yes" not in a and "-y" not in a:
+        fail(f"Failed [CONFIRMATION_REQUIRED]: refusing to {what} non-interactively; pass --yes")
+
+
+def dep_of(s, dep):
+    if dep not in s["deps"]:
+        fail(f"Failed [NOT_FOUND]: HTTP 404: no deployment {dep}")
+    return s["deps"][dep]
 
 
 def tid(dep, ep):
@@ -219,6 +273,11 @@ def install(args):
     s = load()
     ref, name = args[0], opt(args, "--name", args[0].split("@")[0])
     app, _, ver = ref.partition("@")
+    source = opt(args, "--source", "hola")
+    refused = locate(s, source, app, ver)
+    if refused:
+        save(s)
+        fail(refused)
     s["n"] += 1
     dep = f"{name}-{s['n']}" if name != "fixture-a2" or BUG != "same-deployment" else next(iter(s["deps"]))
     sets = dict(a.split("=", 1) for i, a in enumerate(args) if i and args[i - 1] == "--set")
@@ -234,7 +293,7 @@ def install(args):
     pre_pilot = (app, ver) in (("omnigraph", "0.1.1"), ("hindsight", "0.2.1"))
     s["deps"][dep] = {"app": app, "version": ver, "declared": consentable if not pre_pilot else [],
                       "consented": [], "state": "running", "digest": bank["digest"], "sets": sets,
-                      "direct": "open" if pre_pilot else "closed"}
+                      "direct": "open" if pre_pilot else "closed", "source": source}
     save(s)
     print(dep)
     print(f"https://{name}.apps.test")
@@ -282,6 +341,7 @@ def cli(args):
         # from the generation after that: the first reads still answer from the one before.
         s["prm_stale"] = 2
     elif a[:2] == ["mcp", "disable"]:
+        confirmed(a, "disable MCP aggregation")
         s["switch"] = "off"
     elif a[:3] == ["mcp", "target", "list"]:
         rows = []
@@ -292,45 +352,97 @@ def cli(args):
                              "target": {"state": "active" if on else "pending-consent"}})
         out(rows)
     elif a[:3] == ["mcp", "target", "enable"]:
-        d = s["deps"][a[3]]
-        d["consented"] = list(d["declared"])
+        d = dep_of(s, a[3])
+        named = [x for x in a[4:] if not x.startswith("-")]
+        if ("--all-declared" in a) == bool(named):
+            fail("Usage: hola mcp target enable <deploymentId> (<endpointId>… | --all-declared)")
+        waiting = [ep for ep in d["declared"] if ep not in d["consented"]]
+        if not named and not waiting:
+            fail(f"Failed [NO_CONSENTABLE_ENDPOINTS]: {a[3]} has no declared MCP endpoint waiting for consent.")
+        if any(ep not in d["declared"] for ep in named):
+            fail(f"Failed [MCP_ENDPOINT_UNKNOWN]: {a[3]} does not declare {named}")
+        d["consented"] = sorted(set(d["consented"]) | set(named or waiting))
     elif a[:3] == ["mcp", "target", "disable"]:
-        s["deps"][a[3]]["consented"] = []
+        confirmed(a, f"withdraw every MCP endpoint on {a[3]}")
+        dep_of(s, a[3])["consented"] = []
     elif a[:3] == ["mcp", "profile", "create"]:
         s["profiles"].setdefault(a[3], {})
     elif a[:3] == ["mcp", "profile", "grant"]:
+        if a[3] not in s["profiles"]:
+            fail(f"Failed [MCP_PROFILE_NOT_FOUND]: There is no connection profile {a[3]}.")
+        dep, _, ep = a[4].partition("/")
+        if dep not in s["deps"] or ep not in s["deps"][dep]["consented"]:
+            fail(f"Failed [MCP_GRANT_TARGET_UNKNOWN]: {a[4]} is not a consented MCP endpoint, "
+                 "so it has no target to grant.")
         grant = "*" if "--all-tools" in a else opt(a, "--tools").split(",")
         if s["profiles"][a[3]].get(a[4]) != grant:
             s["lag"][f"{a[3]}|{a[4]}"] = 10 ** 6 if BUG == "grant-unapplied" else 1
         s["profiles"][a[3]][a[4]] = grant
     elif a[:3] == ["mcp", "profile", "revoke"]:
+        if a[3] not in s["profiles"]:
+            fail(f"Failed [MCP_PROFILE_NOT_FOUND]: There is no connection profile {a[3]}.")
+        if a[4] not in s["profiles"][a[3]]:
+            fail(f"Failed [MCP_GRANT_NOT_FOUND]: {a[3]} holds no grant for {a[4]}.")
         if BUG != "grant-revoke-ignored":
             s["profiles"][a[3]].pop(a[4], None)
     elif a[:3] == ["mcp", "profile", "delete"]:
+        confirmed(a, f"delete connection profile {a[3]}")
+        if a[3] not in s["profiles"]:
+            fail(f"Failed [MCP_PROFILE_NOT_FOUND]: There is no connection profile {a[3]}.")
         if BUG != "profile-delete-ignored":
             s["profiles"].pop(a[3], None)
     elif a[:3] == ["mcp", "token", "create"]:
+        if opt(a, "--profile") not in s["profiles"]:
+            fail(f"Failed [MCP_PROFILE_NOT_FOUND]: There is no connection profile {opt(a, '--profile')}.")
         s["n"] += 1
         value = f"hola_mcp_selftest_{s['n']:04d}_abcdefgh"
         s["tokens"][value] = {"id": f"id{s['n']}", "profile": opt(a, "--profile"), "revoked": False}
         open(opt(a, "--token-file"), "w").write(value)
         out({"id": f"id{s['n']}"})
     elif a[:3] == ["mcp", "token", "revoke"]:
+        confirmed(a, f"revoke token {a[3]}")
+        if not any(t["id"] == a[3] for t in s["tokens"].values()):
+            fail(f"Failed [MCP_TOKEN_NOT_FOUND]: HTTP 404: no token {a[3]}")
         for t in s["tokens"].values():
             if t["id"] == a[3]:
                 t["revoked"] = True
     elif a[:3] == ["mcp", "binding", "add"]:
+        if opt(a, "--profile") not in s["profiles"]:
+            fail(f"Failed [MCP_PROFILE_NOT_FOUND]: There is no connection profile {opt(a, '--profile')}.")
         s["bindings"] = [opt(a, "--profile")]
     elif a[:3] == ["mcp", "binding", "remove"]:
+        confirmed(a, f"remove the binding of {a[3]}")
         s["bindings"] = []
-    elif a[0] in ("refresh", "source"):
-        pass
+    elif a[:2] == ["source", "add"]:
+        sid, url = a[2], opt(a, "--url")
+        if sid in RESERVED_SOURCES:
+            fail("Failed [SOURCE_ID_RESERVED]")
+        if not re.match(r"^[a-z0-9][a-z0-9-]*$", sid):
+            fail("Failed [SOURCE_ID_INVALID]")
+        if not url or not re.match(r"^https?://", url):
+            fail("Failed [SOURCE_URL_INVALID]")
+        if sid in s["sources"]:
+            fail("Failed [SOURCE_ID_EXISTS]")
+        allow = [p.strip() for p in (opt(a, "--allow-registry") or "").split(",") if p.strip()]
+        s["sources"][sid] = {"url": url, "apps": None, "allow": allow}
+    elif a[0] == "refresh":
+        # The server re-reads every source; --source only picks the one reported (refresh.ts).
+        if opt(a, "--source") is not None and opt(a, "--source") not in s["sources"]:
+            fail(f"Unknown catalog source '{opt(a, '--source')}'. Known: {', '.join(s['sources'])}")
+        for sid, src in s["sources"].items():
+            if sid not in RESERVED_SOURCES:
+                src["apps"] = json.loads(json.dumps(s["published"]))
     elif a[0] == "doctor":
         leak = next(iter(s["tokens"]), "") if BUG == "bundle-leaks" else ""
         open(opt(a, "--export"), "w").write(json.dumps({"doctor": "ok", "x": leak}))
     elif a[0] == "upgrade":
-        d = s["deps"][a[1]]
+        d = dep_of(s, a[1])
         app, ver = d["app"], opt(a, "--app-version")
+        # The target is looked up in the source the deployment was installed from (#340).
+        refused = locate(s, d["source"], app, ver)
+        if refused:
+            save(s)
+            fail(refused)
         if app == "fixture-a" and ver == "1.1.0" and BUG != "widened-stays":
             d["consented"] = []
         if (app, d["version"]) in (("omnigraph", "0.1.1"), ("hindsight", "0.2.1")):
@@ -338,20 +450,23 @@ def cli(args):
             d["direct"] = "closed" if BUG == "upgrade-closes-direct" else "open"
         d["version"] = ver
     elif a[0] == "rollback":
+        dep_of(s, a[1])
         if BUG == "rollback-fails":
             fail()
     elif a[0] in ("stop", "start", "restart"):
         if BUG == f"{a[0]}-fails" or (BUG == "start-loses-tools" and a[0] == "start"):
             return save(s)
-        s["deps"][a[1]]["state"] = "stopped" if a[0] == "stop" else "running"
+        dep_of(s, a[1])["state"] = "stopped" if a[0] == "stop" else "running"
     elif a[0] == "uninstall":
+        dep_of(s, a[1])
+        confirmed(a, f"uninstall {a[1]}")
         if BUG == "uninstall-keeps":
             return save(s)
-        s["deps"].pop(a[1], None)
+        s["deps"].pop(a[1])
     elif a[0] == "deployments":
         out({"items": [{"id": k, "url": f"https://{k}.apps.test", "status": d["state"]} for k, d in s["deps"].items()]})
     elif a[0] == "show":
-        out({"id": a[1], "signature": {"digest": s["deps"][a[1]]["digest"]}})
+        out({"id": a[1], "signature": {"digest": dep_of(s, a[1])["digest"]}})
     else:
         fail(f"fake cli: unknown {a}")
     save(s)
@@ -533,6 +648,11 @@ def ssh(cmd):
         if registry not in s["daemon_trusts"]:
             fail(f"Get \"https://{registry}/v2/\": tls: failed to verify certificate: "
                  "x509: certificate signed by unknown authority")
+    elif cmd == "cat > /tmp/mcpq/catalog/catalog.json":
+        index = json.loads(sys.stdin.read())
+        s["published"] = {a["id"]: {v["version"]: v["refs"]["oci"] for v in a["versions"]} for a in index["apps"]}
+    elif " oras push " in cmd:
+        s["pushed"].append(re.search(r" oras push [^/ ]+/(\S+) ", cmd).group(1))
     elif cmd.startswith("cat > ") or " cat > " in cmd or "&& cat >" in cmd:
         sys.stdin.read()
     elif any(k in cmd for k in ("rm -rf /tmp/mcpq", "docker build", "docker run -d", "docker tag", "docker rm -f",

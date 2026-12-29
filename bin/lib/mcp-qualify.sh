@@ -21,6 +21,10 @@ MQ_LIB_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 : "${MCP_REVOKE_BOUND_MS:=10000}"   # FR-057 / SC-013
 : "${MCP_WAIT_SECS:=90}"
 
+# The custom catalog source the fixture bundles are published in. The server looks an app up in
+# the one source an install names (the built-in `hola` when none is named), so every fixture
+# install goes through mq_install_fixture; the pilot apps and uptime-kuma come from `hola`.
+MQ_SOURCE=mcpq
 MQ_DIR=""; MQ_SEC=""; MQ_URL=""; MQ_REGISTRY=""; MQ_A=""; MQ_B=""; MQ_A2=""; MQ_OG=""; MQ_HS=""
 MQ_CLIENT_ID=""; MQ_ISSUER=""; MQ_FIXTURE_TOKEN=""; MQ_TID_A=""; MQ_TID_B=""; MQ_TID_A2=""
 
@@ -234,7 +238,7 @@ mq_fixture_source() {
     || { mq_fail "could not push the fixture image to the throwaway registry"; return 1; }
   for d in fixture-a fixture-b; do mq_push "$d" 1.0.0 "$MQ_LIB_DIR/mcp-fixtures/$d/manifest.json" "$MQ_LIB_DIR/mcp-fixtures/$d/compose.yaml" || return 1; done
   mq_publish_catalog fixture-a:1.0.0 fixture-b:1.0.0 || return 1
-  at_cli source add mcpq --url "https://registry.$DOMAIN_BASE:5444/catalog.json" --allow-registry "$MQ_REGISTRY/*" \
+  at_cli source add "$MQ_SOURCE" --url "https://registry.$DOMAIN_BASE:5444/catalog.json" --allow-registry "$MQ_REGISTRY/*" \
     > "$MQ_DIR/source.log" 2>&1 || { mq_fail "hola source add failed (logs/vm-qualify-mcp/mcp/source.log)"; return 1; }
 }
 # mq_push <app> <version> <manifest> <compose> — oras runs in the server container, which trusts the test CA.
@@ -264,6 +268,8 @@ mq_install() {
   AT_INSTALL_EXTRA=()
   (( rc == 0 )) || { mq_fail "install of $ref ${AT_SKIP_REASON:-failed} (logs/vm-qualify-mcp/mcp/$name/)"; return 1; }
 }
+# mq_install_fixture <app[@version]> <name> [--set…] — mq_install from the fixture source.
+mq_install_fixture() { mq_install "$@" --source "$MQ_SOURCE"; }
 mq_consent() {
   at_cli mcp target enable "$1" --all-declared > "$MQ_DIR/consent-$1.log" 2>&1 || { mq_fail "consent for $1 failed"; return 1; }
 }
@@ -271,8 +277,8 @@ mq_install_fixtures() {
   tt_enabled || { mq_skip "the throwaway registry needs the test CA (bin/vm-test-ca init)"; return; }
   MQ_FIXTURE_TOKEN=$(q_rand 24); qr_add_secret MCP_FIXTURE_TOKEN "$MQ_FIXTURE_TOKEN"
   mq_fixture_source || return 1
-  mq_install fixture-a@1.0.0 fixture-a || return 1; MQ_A=$AT_DEPLOY_ID
-  mq_install fixture-b@1.0.0 fixture-b --set "FIXTURE_TOKEN=$MQ_FIXTURE_TOKEN" || return 1; MQ_B=$AT_DEPLOY_ID
+  mq_install_fixture fixture-a@1.0.0 fixture-a || return 1; MQ_A=$AT_DEPLOY_ID
+  mq_install_fixture fixture-b@1.0.0 fixture-b --set "FIXTURE_TOKEN=$MQ_FIXTURE_TOKEN" || return 1; MQ_B=$AT_DEPLOY_ID
   mq_consent "$MQ_A" && mq_consent "$MQ_B" || return 1
   mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_A" default active || { mq_fail "fixture-a's target is not active"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_B" default active || { mq_fail "fixture-b's target is not active"; return 1; }
@@ -301,7 +307,7 @@ mq_install_pilot() {
   done
 }
 mq_two_installs() {
-  mq_install fixture-a@1.0.0 fixture-a2 || return 1; MQ_A2=$AT_DEPLOY_ID
+  mq_install_fixture fixture-a@1.0.0 fixture-a2 || return 1; MQ_A2=$AT_DEPLOY_ID
   [[ "$MQ_A2" != "$MQ_A" ]] || { mq_fail "the second install reused the first deployment"; return 1; }
   mq_consent "$MQ_A2" || return 1
   mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_A2" default active || { mq_fail "the second install's target is not active"; return 1; }
@@ -407,7 +413,7 @@ mq_protocol_versions() {
   done
   Q_DETAIL=$seen
   # A connected client survives a target-set change.
-  at_cli mcp target disable "$MQ_A2" >/dev/null 2>&1 || { mq_fail "could not disable a target"; return 1; }
+  at_cli mcp target disable "$MQ_A2" --yes >/dev/null 2>&1 || { mq_fail "could not disable a target"; return 1; }
   # Healthy alone may be the generation before the disable: wait for the target to leave first.
   mq_until "$MCP_WAIT_SECS" mq_target_not "$MQ_A2" default active && mq_until "$MCP_WAIT_SECS" mq_gateway_healthy \
     || { mq_fail "the gateway did not apply the change"; return 1; }
@@ -548,9 +554,9 @@ mq_malicious_input() {
     refs+=("fixture-bad:1.0.$i")
   done
   mq_publish_catalog fixture-a:1.0.0 fixture-b:1.0.0 "${refs[@]}" || return 1
-  at_cli refresh --source mcpq >/dev/null 2>&1 || true
+  at_cli refresh --source "$MQ_SOURCE" >/dev/null 2>&1 || true
   for (( i = 1; i <= ${#refs[@]}; i++ )); do
-    mq_install "fixture-bad@1.0.$i" "bad-$i" || return 1
+    mq_install_fixture "fixture-bad@1.0.$i" "bad-$i" || return 1
     [[ -z "$(jq -r --arg d "$AT_DEPLOY_ID" '.[] | select(.deploymentId == $d) | .endpointId' <<<"$(mq_rows)")" ]] || bad+="manifest $i registered an endpoint; "
     at_cli uninstall "$AT_DEPLOY_ID" --yes >/dev/null 2>&1 || true
   done
@@ -602,7 +608,7 @@ mq_consent_upgrade() {
   local base="$MQ_LIB_DIR/mcp-fixtures/fixture-a"
   jq '.version = "1.1.0" | .mcp[0].path = "/mcp/"' "$base/manifest.json" > "$MQ_DIR/upgrade.json"
   mq_push fixture-a 1.1.0 "$MQ_DIR/upgrade.json" "$base/compose.yaml" && mq_publish_catalog fixture-a:1.0.0 fixture-a:1.1.0 fixture-b:1.0.0 || return 1
-  at_cli refresh --source mcpq >/dev/null 2>&1 || true
+  at_cli refresh --source "$MQ_SOURCE" >/dev/null 2>&1 || true
   at_cli upgrade "$MQ_A" --app-version 1.1.0 > "$MQ_DIR/upgrade.log" 2>&1 || { mq_fail "upgrade to 1.1.0 failed"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_target_not "$MQ_A" default active || { mq_fail "a widened endpoint stayed active without new consent"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_call_not_ok || { mq_fail "a widened endpoint was still served"; return 1; }
@@ -664,13 +670,13 @@ mq_lifecycle() {
   jq '.version = "1.1.0"' "$MQ_LIB_DIR/mcp-fixtures/fixture-b/manifest.json" > "$MQ_DIR/upgrade-b.json"
   mq_push fixture-b 1.1.0 "$MQ_DIR/upgrade-b.json" "$MQ_LIB_DIR/mcp-fixtures/fixture-b/compose.yaml" \
     && mq_publish_catalog fixture-a:1.0.0 fixture-a:1.1.0 fixture-b:1.0.0 fixture-b:1.1.0 || return 1
-  at_cli refresh --source mcpq >/dev/null 2>&1 || true
+  at_cli refresh --source "$MQ_SOURCE" >/dev/null 2>&1 || true
   at_cli upgrade "$MQ_B" --app-version 1.1.0 >/dev/null 2>&1 && mq_back || bad+="upgrade; "
   at_cli rollback "$MQ_B" >/dev/null 2>&1 && mq_back || bad+="rollback; "
   mq_gone_within at_cli uninstall "$MQ_B" --yes || bad+="delete; "
   mq_refused "$(mq_call "$MQ_SEC/life.token" "${MQ_TID_B}_search")" || bad+="a stale client still reaches the deleted app; "
   # Put fixture-b back for the later cases.
-  mq_install fixture-b@1.0.0 fixture-b --set "FIXTURE_TOKEN=$MQ_FIXTURE_TOKEN" || return 1; MQ_B=$AT_DEPLOY_ID
+  mq_install_fixture fixture-b@1.0.0 fixture-b --set "FIXTURE_TOKEN=$MQ_FIXTURE_TOKEN" || return 1; MQ_B=$AT_DEPLOY_ID
   mq_consent "$MQ_B" && mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_B" default active || { mq_fail "fixture-b did not come back"; return 1; }
   MQ_TID_B=$(mq_tid "$MQ_B" default)
   [[ -z "$bad" ]] || { mq_fail "not reflected within ${MCP_REVOKE_BOUND_MS} ms, or the healthy target stopped answering: ${bad%; }"; return 1; }
