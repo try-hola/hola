@@ -159,13 +159,13 @@ declare -A BUGS=(
   [mcp-redaction]="log-leaks bundle-leaks empty-surface app-token-logged app-token-in-backup-log app-token-in-foreign-store bearer-in-store"
   [mcp-malicious-input]="bad-manifest-accepted redirect-passed foreign-host-routed origin-accepted"
   [mcp-reach-negatives]="reach-open caller-served caller-401 caller-timeout caller-reaches-upstream"
-  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied"
+  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready"
   [mcp-consent-upgrade]="widened-stays rollback-fails"
   [mcp-restore-nonresurrection]="restore-resurrects restore-traefik-stale"
   [mcp-lifecycle]="stop-keeps-tools start-loses-tools uninstall-keeps"
   [mcp-reload-failure]="validator-accepts restart-loses-withdrawal grant-revoke-ignored"
-  [mcp-dependency-faults]="upstream-down-serves adapter-down-serves no-recovery"
-  [mcp-bounds]="no-bound no-idle-timeout retried no-cap huge-wedges no-rate-limit limits-unapplied"
+  [mcp-dependency-faults]="upstream-down-serves adapter-down-serves no-recovery target-never-active upstream-restarts-always"
+  [mcp-bounds]="no-bound no-idle-timeout retried no-cap huge-wedges no-rate-limit rate-limit-429 rate-limit-off-by-one rate-refusal-no-retry rate-limit-reaches-upstream notify-not-429 limits-unapplied"
   [mcp-ordinary-apps]="app-unreachable render-changes"
   [mcp-private-exposure]="sources-ignored exposure-public"
   [mcp-pilot-scope]="fresh-direct-open upgrade-closes-direct ungranted-served grant-unapplied"
@@ -182,6 +182,8 @@ declare -A ACCEPTS=(
   [mcp-switch-on]="pre-820-candidate"
   # The front rule may refuse with a 403 or a refused connection as well as the designed reset.
   [mcp-reach-negatives]="caller-403 caller-refused"
+  # Hola's own recovery starts the stopped upstream again once, inside the down window.
+  [mcp-dependency-faults]="upstream-self-restart"
 )
 
 fn_of() { case "$1" in mcp-stack-up) echo mq_stack_up_case ;; *) local f=${1//-/_}; echo "mq_${f#mcp_}" ;; esac; }

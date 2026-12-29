@@ -72,9 +72,18 @@ mq_vm_env() {
   at_ssh "sed -i '/^$1=/d' /opt/hola/.env && printf '%s\n' '$1=$2' >> /opt/hola/.env" || mq_fail "could not set $1 on the VM"
 }
 mq_stack_up() { at_ssh 'cd /opt/hola && ./scripts/up.sh' > "$MQ_DIR/up.log" 2>&1 || mq_fail "scripts/up.sh failed (logs/vm-qualify-mcp/mcp/up.log)"; }
-# Change a setting and bring the stack to it, then wait for the API and the gateway.
+# The API answers: every `mcp status` from a running server names a provider state (denied,
+# available, enabled, healthy or degraded; mcp-aggregation.ts computeProviderState). q_verify_stack
+# checks the containers and the dashboard URL, not the API, and the first read after a restart can
+# come before the server answers (the rc.23 real-host run: no provider on the first read after
+# up.sh, denied on the next eight). Every restart of the server waits for this before it reads.
+mq_api_answers() { mq_status_is '.provider.state | type == "string" and length > 0'; }
+mq_api_ready() {
+  mq_until "$MCP_WAIT_SECS" mq_api_answers || mq_fail "the API did not answer hola mcp status with a provider state within ${MCP_WAIT_SECS}s of the restart"
+}
+# Change a setting and bring the stack to it, then wait for the stack and the API.
 mq_apply_env() {
-  mq_vm_env "$1" "$2" && mq_stack_up && q_retry 300 q_verify_stack
+  mq_vm_env "$1" "$2" && mq_stack_up && q_retry 300 q_verify_stack && mq_api_ready
 }
 MQ_HEALTHY='.gateway.state == "healthy" and .gateway.appliedGeneration == .gateway.desiredGeneration'
 mq_gateway_healthy() { mq_status_is "$MQ_HEALTHY"; }
@@ -99,7 +108,11 @@ mq_listed() {
 }
 mq_call_served() { mq_served "$(mq_call "$1" "${MQ_TID_A}_search")"; }
 
+# A command substitution the VM evaluates, so it names the app's container only while it runs:
+# `docker ps -q` lists running containers alone. A command that stops the container and later
+# starts it must resolve the id once, before the stop (mq_app_cid).
 mq_app_container() { printf '$(docker ps -q --filter name=hola-%s | head -1)' "$1"; }
+mq_app_cid() { at_ssh "docker ps -q --filter name=hola-$1 | head -1" | tr -d '\r\n '; }
 # Counters and modes of a fixture upstream, read inside its container (never through the gateway).
 mq_fixture_stats() { at_ssh "docker exec $(mq_app_container "$1") node -e \"fetch('http://127.0.0.1:8080/__control/stats').then(r=>r.text()).then(t=>process.stdout.write(t))\""; }
 mq_fixture_control() { # mq_fixture_control <dep> <path> <json>
@@ -155,6 +168,7 @@ mq_stack_up_case() {
   mq_vm_env COMPOSE_PROFILES "$profiles" && mq_vm_env HOLA_MCP_ENABLED true && mq_vm_env HOLA_MCP_DOMAIN "mcp.$DOMAIN_BASE" || return 1
   UPD_DIR=mcp q_update || return 1
   q_retry 300 q_verify_stack || return 1
+  mq_api_ready || return 1
   Q_BAD=""
   local c
   for c in hola-mcp-gateway hola-mcp-auth; do
@@ -686,6 +700,8 @@ mq_data_volume() {
       || { mq_fail "could not restore the hola-data volume (logs/vm-qualify-mcp/mcp/restore.log)"; return 1; }
   fi
   q_retry 300 q_verify_stack || return 1
+  # The server was restarted either way, and the next step is a CLI call.
+  mq_api_ready || return 1
   [[ "$1" == tar ]] && return 0
   # The whole stack was recreated: wait for what the later cases use, as mcp-stack-up does.
   local c
@@ -760,6 +776,7 @@ mq_reload_failure() {
   at_cli mcp profile revoke rf "$MQ_A/default" --yes >/dev/null 2>&1 || bad+="withdrawal failed; "
   at_ssh 'docker restart hola-server >/dev/null' || bad+="restart failed; "
   q_retry 300 q_verify_stack || bad+="the server did not come back; "
+  mq_api_ready || bad+="$Q_REASON; "
   mq_until 180 mq_gateway_healthy || bad+="the gateway did not reconstruct after the restart; "
   mq_revoked "$file" || bad+="the withdrawal did not survive the restart; "
   mq_until 120 mq_call_ok || bad+="granted calls are not served after the restart; "
@@ -767,19 +784,49 @@ mq_reload_failure() {
   Q_REASON="invalid file refused by --validate-only (the server cannot be made to render one here; that path is the Docker lane's); a withdrawal survived a restart mid-apply"
 }
 mq_app_up() { [[ "$(at_http_code "$1")" =~ $AT_HEALTHY_HTTP ]]; }
-mq_fault() { # mq_fault <container> — stopped: calls fail closed; started: they return
-  at_ssh "docker stop $1 >/dev/null" || return 1
-  local c ok=0; c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
-  mq_served "$c" && ok=1
-  [[ "$(q_api_code GET /api/system/status)" == 200 ]] || ok=1   # the rest of the platform is unaffected
-  at_ssh "docker start $1 >/dev/null" || return 1
-  (( ok == 0 )) && mq_until 180 mq_call_ok
+# The container's running flag and start time. Hola's own recovery may start a stopped app again
+# (the rc.23 real-host runs: once after about 20 s, once not within 50 s); a container started
+# between two reads shows a different start time, so the two reads bracket a window it was
+# stopped throughout.
+mq_ctr_run() { at_ssh "docker inspect --format '{{.State.Running}} {{.State.StartedAt}}' $1" | tr -d '\r'; }
+: "${MCP_RECOVER_SECS:=120}"   # a restarted app's target was pending for 36-46 s on the bench
+# mq_fault <container> — stopped: calls fail closed; started: the target is active and calls return.
+# <container> is a name or an id resolved before the call: it is stopped and started by that same
+# value. The down check counts only a call made while the container was stopped before and after
+# it; when the container comes back in between, it is stopped again, at most three times. Sets
+# MQ_FAULT_WHY on failure.
+MQ_FAULT_WHY=""
+mq_fault() {
+  local ctr=$1 c before after _try clean=0
+  MQ_FAULT_WHY=""
+  [[ -n "$ctr" ]] || { MQ_FAULT_WHY="no container to stop"; return 1; }
+  for _try in 1 2 3; do
+    at_ssh "docker stop $ctr >/dev/null" || { MQ_FAULT_WHY="could not stop it"; return 1; }
+    before=$(mq_ctr_run "$ctr")
+    [[ "$before" == "false "* ]] || continue
+    c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
+    after=$(mq_ctr_run "$ctr")
+    [[ "$after" == "$before" ]] || continue
+    clean=1
+    if mq_served "$c"; then MQ_FAULT_WHY="a call was served while it was stopped"; fi
+    # The rest of the platform is unaffected.
+    [[ "$(q_api_code GET /api/system/status)" == 200 ]] || MQ_FAULT_WHY+="${MQ_FAULT_WHY:+, }the platform API did not answer while it was stopped"
+    break
+  done
+  (( clean )) || MQ_FAULT_WHY="it did not stay stopped for one call in three tries"
+  at_ssh "docker start $ctr >/dev/null" || MQ_FAULT_WHY+="${MQ_FAULT_WHY:+, }could not start it"
+  [[ -z "$MQ_FAULT_WHY" ]] || return 1
+  mq_until "$MCP_RECOVER_SECS" mq_target_is "$MQ_A" default active \
+    || { MQ_FAULT_WHY="fixture-a's target was not active within ${MCP_RECOVER_SECS}s of the start"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_call_ok || { MQ_FAULT_WHY="calls were not served again"; return 1; }
 }
 mq_dependency_faults() {
-  local bad="" c
-  mq_fault "$(mq_app_container "$MQ_A")" || bad+="upstream down; "
-  mq_fault hola-mcp-gateway || bad+="gateway down; "
-  mq_fault hola-mcp-auth || bad+="adapter down; "
+  local bad="" c cid
+  # Resolved while it runs: `docker ps -q` would name nothing once it is stopped.
+  cid=$(mq_app_cid "$MQ_A")
+  mq_fault "$cid" || bad+="upstream down ($MQ_FAULT_WHY); "
+  mq_fault hola-mcp-gateway || bad+="gateway down ($MQ_FAULT_WHY); "
+  mq_fault hola-mcp-auth || bad+="adapter down ($MQ_FAULT_WHY); "
   # Authentik down: a Hola token keeps working (it is verified from the store), and nothing opens up.
   at_ssh 'docker stop authentik-server >/dev/null' || bad+="could not stop authentik; "
   c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search"); mq_served "$c" || bad+="a Hola token stopped working with Authentik down; "
@@ -815,9 +862,9 @@ mq_bounds() {
   mq_call_ok || bad+="the gateway stopped serving after an oversized answer; "
   gen=$(mq_generation)
   mq_apply_env HOLA_MCP_RATE_LIMIT_PER_MINUTE 5 && mq_until 180 mq_applied_past "$gen" '.gateway.limits.rateLimitPerMinute == 5' || bad+="could not apply the rate limit; "
-  local limited=0
-  for (( n = 0; n < 12; n++ )); do [[ "$(mq_status_code "$(mq_list "$MQ_SEC/qualify.token")")" == 429 ]] && limited=1; done
-  (( limited )) || bad+="twelve requests were not rate limited at 5 a minute; "
+  if mq_rate_limit_exact 5; then
+    figures=$(jq -c --argjson r "$MQ_RATE_FIGURES" '. + {rateLimit: $r}' <<<"$figures")
+  else bad+="the rate limit of 5 a minute did not hold exactly over twelve requests: $MQ_RATE_BAD; "; fi
   mq_apply_env HOLA_MCP_RATE_LIMIT_PER_MINUTE "" && mq_apply_env HOLA_MCP_MAX_IN_FLIGHT "" && mq_apply_env HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS "" && mq_until 180 mq_call_ok || bad+="could not restore the defaults; "
   # Concurrency at the default limits: a measurement, not a pass/fail.
   mq_fixture_control "$MQ_A" /__control/mode '{"mode":"slow","delayMs":5000}'
@@ -829,6 +876,50 @@ mq_bounds() {
   mq_fixture_control "$MQ_A" /__control/mode '{"mode":"ok"}'
   Q_DETAIL=$figures
   [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+# The rate limit (owner decision 2026-12-29, option A; contracts/gateway-config.md, rule 8). Over the
+# limit agentgateway v1.8.1 answers on the MCP route with an MCP refusal (mcp/mod.rs:299-355,
+# 410-485): HTTP 200 with JSON-RPC error -32003 and data.retryAfterSeconds for a request with an id,
+# HTTP 200 with an isError result for tools/call, and HTTP 429 with Retry-After only for a message
+# without an id. The bucket is refilled whole every 60 s, so the check first waits for a refill
+# (x-ratelimit-reset on a served answer), then sends twelve requests and one notification in one
+# process, well inside one interval: exactly <limit> are served, every later one is refused that
+# way, and fixture-a sees only the tools/call answers that were served.
+MQ_RATE_STEPS=list,call,list,call,list,list,call,list,call,list,call,list,notify
+MQ_RATE_BAD=""; MQ_RATE_FIGURES='{}'
+mq_rate_limit_exact() { # mq_rate_limit_exact <limit>
+  local limit=$1 probe reset seq calls want
+  MQ_RATE_BAD=""; MQ_RATE_FIGURES='{}'
+  probe=$(mq_client sequence --url "$MQ_URL" --key-file "$MQ_SEC/qualify.token" --steps list --tool "${MQ_TID_A}_search")
+  reset=$(jq -r '.answers[0] | select(.served == true) | .rateLimitReset // empty' <<<"$probe" 2>/dev/null)
+  if ! [[ "$reset" =~ ^[0-9]+$ ]] || (( reset > 60 )); then
+    MQ_RATE_BAD="the request before the sequence was not served with an x-ratelimit-reset"; return 1
+  fi
+  sleep $(( reset + 1 ))
+  mq_fixture_control "$MQ_A" /__control/reset '{}' || { MQ_RATE_BAD="could not reset fixture-a's counters"; return 1; }
+  seq=$(mq_client sequence --url "$MQ_URL" --key-file "$MQ_SEC/qualify.token" --steps "$MQ_RATE_STEPS" --tool "${MQ_TID_A}_search")
+  calls=$(mq_tool_calls "$MQ_A")
+  jq -e --arg n "$(tr ',' '\n' <<<"$MQ_RATE_STEPS" | wc -l)" '.answers | length == ($n | tonumber)' >/dev/null 2>&1 <<<"$seq" \
+    || { MQ_RATE_BAD="the sequence did not answer every request"; return 1; }
+  MQ_RATE_BAD=$(jq -r --argjson limit "$limit" '
+    def rpc: map(select(.step != "notify"));
+    .answers as $all | ($all | rpc) as $r | [
+      ($r[:$limit][] | select(.status != 200 or .served != true) | "a \(.step) within the limit answered HTTP \(.status), not served"),
+      ($r[$limit:][] | select(.served) | "a \(.step) over the limit was served"),
+      ($r[$limit:][] | select(.step == "list") | select(.status != 200 or .errorCode != -32003
+        or ((.errorMessage // "") | test("rate limit") | not) or (.retryAfterSeconds | type) != "number")
+        | "a tools/list over the limit answered HTTP \(.status) code \(.errorCode), want 200 with JSON-RPC -32003 and retryAfterSeconds"),
+      ($r[$limit:][] | select(.step == "call") | select(.status != 200 or .isError != true or ((.text // "") | contains("rate limit exceeded") | not))
+        | "a tools/call over the limit answered HTTP \(.status), want 200 with an isError result saying rate limit exceeded"),
+      ($all[] | select(.step == "notify") | select(.status != 429 or ((.retryAfter // "") | test("^[0-9]+$") | not))
+        | "a notification over the limit answered HTTP \(.status), want 429 with Retry-After")
+    ] | unique | join("; ")' <<<"$seq" 2>/dev/null) || MQ_RATE_BAD="the answers could not be read"
+  # The tools/call requests among the first <limit>: only those may reach the upstream.
+  want=$(tr ',' '\n' <<<"$MQ_RATE_STEPS" | grep -v notify | head -n "$limit" | grep -c '^call$' || true)
+  if ! [[ "$calls" =~ ^[0-9]+$ ]]; then MQ_RATE_BAD+="${MQ_RATE_BAD:+; }could not read fixture-a's call counter"
+  elif [[ "$calls" != "$want" ]]; then MQ_RATE_BAD+="${MQ_RATE_BAD:+; }fixture-a counted $calls tool calls, want $want"; fi
+  MQ_RATE_FIGURES=$(jq -c --arg c "$calls" '{answers: [.answers[] | {step, status, served, errorCode, retryAfterSeconds, isError, retryAfter}], upstreamCalls: $c}' <<<"$seq" 2>/dev/null || echo '{}')
+  [[ -z "$MQ_RATE_BAD" ]]
 }
 mq_config_hash() { at_ssh "docker inspect --format '{{index .Config.Labels \"com.docker.compose.config-hash\"}}' $(mq_app_container "$1")" | tr -d '\r\n '; }
 MQ_ORDINARY_URL=""

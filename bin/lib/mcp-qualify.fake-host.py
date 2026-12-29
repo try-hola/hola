@@ -6,6 +6,7 @@ $QS_BUG makes one behaviour wrong, so the selftest can prove the case that asser
 TEST-HARNESS ONLY. Usage: fake-host.py <cli|ssh|client|install|ak|curl|oauth> args...
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -45,6 +46,11 @@ def load():
             "staged": {}, "manifests": {},
             # Set by a restore that deletes /data under a running Traefik (see ssh()).
             "traefik_stale": False,
+            # Reads of the API that come before the server answers again after a restart.
+            "api_cold": 0,
+            # Container start counts (for .State.StartedAt), and a started app's target that the
+            # gateway has not reconnected yet: its remaining reads, by deployment.
+            "starts": {}, "warming": {}, "self_restart": [],
         }
 
 
@@ -137,6 +143,8 @@ def active_targets(s):
     for dep, d in s["deps"].items():
         if d["state"] != "running" and BUG != "stop-keeps-tools":
             continue
+        if s["warming"].get(dep, 0) > 0:
+            continue
         for ep in d["consented"]:
             yield dep, ep
 
@@ -179,8 +187,38 @@ def visible(s, profile):
     return names
 
 
+# Response headers of the last rpc() answer (Retry-After, x-ratelimit-*).
+HDR = {}
+
+
+def rate_limited(s, method, params):
+    """The answer over the rate limit, as agentgateway v1.8.1 gives it on an MCP route
+    (mcp/mod.rs maybe_convert_mcp_error): a JSON-RPC error -32003 for a request with an id, an
+    isError result for tools/call, and HTTP 429 with Retry-After only for a notification."""
+    limit = int(s["applied_env"]["HOLA_MCP_RATE_LIMIT_PER_MINUTE"])
+    reset = HDR["x-ratelimit-reset"]
+    HDR["x-ratelimit-remaining"] = "0"
+    if BUG == "rate-limit-429" or method.startswith("notifications/"):
+        if BUG != "notify-not-429" or not method.startswith("notifications/"):
+            HDR["retry-after"] = str(max(1, int(reset)))
+            return 429, None, None
+        return 202, None, None
+    if method == "tools/call":
+        if BUG == "rate-limit-reaches-upstream":
+            dep = next((d for d in s["deps"] if params.get("name", "").startswith(tid(d, "default") + "_")), None)
+            if dep:
+                s["calls"][dep] = s["calls"].get(dep, 0) + 1
+        return 200, {"result": {"isError": True, "content": [{"type": "text", "text":
+                     f"rate limit exceeded (retry after {reset}s; limit {limit}, remaining 0)"}]}}, None
+    data = {"limit": limit, "remaining": 0}
+    if BUG != "rate-refusal-no-retry":
+        data["retryAfterSeconds"] = int(reset)
+    return 200, {"error": {"code": -32003, "message": "rate limit exceeded", "data": data}}, None
+
+
 def rpc(s, key, params, headers, host, version, method, url_key):
     """(status, body-dict or None, www-authenticate)"""
+    HDR.clear()
     if s.get("traefik_stale"):
         # Traefik lost its file-provider watch: the route it still holds names the gateway's old
         # address, and nothing it was given after the restore is loaded.
@@ -193,6 +231,8 @@ def rpc(s, key, params, headers, host, version, method, url_key):
     if forged and BUG == "forged-headers-trusted":
         key = next(iter(s["tokens"]), None)
     who = principal(s, key)
+    self_restart(s)
+    warm(s)
     if "gateway" in s["down"] or "adapter" in s["down"] and BUG != "adapter-down-serves":
         return 502, None, None
     if not who:
@@ -201,10 +241,23 @@ def rpc(s, key, params, headers, host, version, method, url_key):
         return 503, None, None
     if s["env"].get("HOLA_MCP_PRIVATE_SOURCES") and BUG != "sources-ignored":
         return 403, None, None
+    # One bucket for the route, refilled whole every 60 s from the generation that set the limit.
+    window = s.get("rate_window") or now()
+    while now() >= window + 60:
+        window += 60
+        s["rate"] = 0
+    s["rate_window"] = window
     s["rate"] += 1
     limit = s["applied_env"].get("HOLA_MCP_RATE_LIMIT_PER_MINUTE")
-    if limit and s["rate"] > int(limit) and BUG != "no-rate-limit":
-        return 429, None, None
+    if limit:
+        HDR["x-ratelimit-limit"] = limit
+        HDR["x-ratelimit-remaining"] = str(max(0, int(limit) - s["rate"]))
+        HDR["x-ratelimit-reset"] = str(max(0, int(window + 60 - now())))
+    allowed = int(limit) + (1 if BUG == "rate-limit-off-by-one" else 0) if limit else 0
+    if limit and s["rate"] > allowed and BUG != "no-rate-limit":
+        return rate_limited(s, method, params)
+    if method.startswith("notifications/"):
+        return 202, None, None
     if version and version > "2026" and BUG != "version-breaks":
         return 404, {"error": {"message": "method not found"}}, None
     if version and BUG == "version-breaks":
@@ -259,6 +312,27 @@ def client(args):
         cap = int(s["env"].get("HOLA_MCP_MAX_IN_FLIGHT") or 64)
         accepted = n if BUG == "no-cap" else min(n, cap)
         out({"n": n, "accepted": accepted, "refused429": n - accepted, "other": 0, "slowestMs": 5})
+        return
+    if cmd == "sequence":
+        answers = []
+        for step in opt(rest, "--steps").split(","):
+            method = {"list": "tools/list", "call": "tools/call", "notify": "notifications/initialized"}[step]
+            params = {"name": opt(rest, "--tool"), "arguments": {}} if step == "call" else {}
+            status, body, _ = rpc(s, key, params, {}, None, None, method, key_file)
+            result = (body or {}).get("result")
+            error = (body or {}).get("error") or {}
+            answers.append({
+                "step": step, "status": status,
+                "served": result is not None and result.get("isError") is not True,
+                "errorCode": error.get("code"), "errorMessage": error.get("message"),
+                "retryAfterSeconds": (error.get("data") or {}).get("retryAfterSeconds"),
+                "isError": bool(result and result.get("isError") is True),
+                "text": " ".join(c.get("text", "") for c in (result or {}).get("content", [])),
+                "retryAfter": HDR.get("retry-after"), "rateLimitRemaining": HDR.get("x-ratelimit-remaining"),
+                "rateLimitReset": HDR.get("x-ratelimit-reset"),
+            })
+        save(s)
+        out({"answers": answers})
         return
     headers = {}
     for i, a in enumerate(rest):
@@ -325,6 +399,13 @@ def install(args):
 def cli(args):
     s = load()
     a = [x for x in args if x != "--json"]
+    if s.get("api_cold", 0) > 0:
+        # The server is starting: the CLI reaches no API, and `mcp status` names no provider.
+        s["api_cold"] = 10 ** 6 if BUG == "api-never-ready" else s["api_cold"] - 1
+        save(s)
+        if a[:2] == ["mcp", "status"]:
+            out({"error": {"code": "API_UNREACHABLE", "message": "could not reach the Hola API"}})
+        fail("Failed [API_UNREACHABLE]: could not reach the Hola API")
     if a[:2] == ["mcp", "status"]:
         if "apply_after" in s:
             if s["apply_after"] > 0:
@@ -367,12 +448,17 @@ def cli(args):
         confirmed(a, "disable MCP aggregation")
         s["switch"] = "off"
     elif a[:3] == ["mcp", "target", "list"]:
+        self_restart(s)
+        warm(s)
         rows = []
         for dep, d in s["deps"].items():
             for ep in d["declared"]:
                 on = ep in d["consented"] and (d["state"] == "running")
+                state = "active" if on else "pending-consent"
+                if on and (dep in s["down"] or s["warming"].get(dep, 0) > 0):
+                    state = "pending"   # the app's container is not (yet) serving the gateway
                 rows.append({"deploymentId": dep, "endpointId": ep, "targetId": tid(dep, ep),
-                             "target": {"state": "active" if on else "pending-consent"}})
+                             "target": {"state": state}})
         out(rows)
     elif a[:3] == ["mcp", "target", "enable"]:
         d = dep_of(s, a[3])
@@ -674,15 +760,58 @@ PLATFORM = {"hola-server": "server", "hola-web": "web", "traefik": "traefik", "a
             "authentik-worker": "authentikWorker", "hola-mcp-gateway": "agentgateway", "hola-mcp-auth": "server"}
 
 
+def cid(dep):
+    """The id of an app's container."""
+    return "c" + hashlib.sha1(dep.encode()).hexdigest()[:12]
+
+
+def runs(s, dep):
+    """Whether the app's container is running: what `docker ps -q` lists."""
+    return dep in s["deps"] and s["deps"][dep]["state"] == "running" and dep not in s["down"]
+
+
 def dep_in(cmd, s):
     for dep in sorted(s["deps"], key=len, reverse=True):
-        if f"name=hola-{dep} " in cmd:
+        if f"name=hola-{dep} " in cmd or re.search(rf"\b{cid(dep)}\b", cmd):
             return dep
     return None
 
 
+def docker_ps(s, cmd):
+    """The VM's shell evaluates `$(docker ps -q --filter name=hola-<dep> | head -1)`: the running
+    container's id, or nothing once it is stopped."""
+    def one(m):
+        dep = m.group(1)
+        return cid(dep) if runs(s, dep) else ""
+    return re.sub(r"\$\(docker ps -q --filter name=hola-([A-Za-z0-9-]+) \| head -1\)", one, cmd)
+
+
+def started(s, key):
+    """A container starts: a new start time; an app's target is pending for a few reads while the
+    gateway reconnects to it (the rc.23 bench: 36-46 s)."""
+    s["starts"][key] = s["starts"].get(key, 0) + 1
+    if key in s["deps"]:
+        s["warming"][key] = 10 ** 6 if BUG == "target-never-active" else 2
+
+
+def warm(s):
+    """One read of the targets: a reconnecting target is one read closer to active."""
+    for k in list(s["warming"]):
+        s["warming"][k] = max(0, s["warming"][k] - 1)
+
+
+def self_restart(s):
+    """Hola's own recovery starts a stopped app again before the next read (the variants)."""
+    for key in list(s["self_restart"]):
+        s["self_restart"].remove(key)
+        if key in s["down"]:
+            s["down"].remove(key)
+            started(s, key)
+
+
 def ssh(cmd):
     s = load()
+    cmd = docker_ps(s, cmd)
     denied = unprivileged_write(cmd)
     if denied:
         fail(denied)
@@ -695,17 +824,32 @@ def ssh(cmd):
             if m.group(1) in GATEWAY_LIMITS:
                 s["apply_after"] = 10 ** 6 if BUG == "limits-unapplied" else 1
         s["rate"] = 0
+        s["rate_window"] = now()
     elif "grep -m1 '^COMPOSE_PROFILES='" in cmd:
         out("authentik")
     elif "AUTHENTIK_BOOTSTRAP_PASSWORD" in cmd:
         out("AUTHENTIK_BOOTSTRAP_PASSWORD=selftest-akadmin-password")
     elif "find /data -mindepth 1 -delete" in cmd:
         restore(s, cmd)
+        s["api_cold"] = 1
     elif "tar czf /b/hola-data.tgz" in cmd:
         s["backup"] = {"tokens": json.loads(json.dumps(s["tokens"])), "bindings": list(s["bindings"])}
+        s["api_cold"] = 1   # hola-server was stopped and started around the archive
     elif "scripts/up.sh" in cmd:
         if BUG == "up-fails":
             fail()
+        # The stack is recreated: the first read of the API comes before the server answers.
+        s["api_cold"] = 1
+    elif re.fullmatch(r"docker ps -q --filter name=hola-[A-Za-z0-9-]+ \| head -1", cmd):
+        dep = re.search(r"name=hola-([A-Za-z0-9-]+) ", cmd).group(1)
+        out(cid(dep) if runs(s, dep) else "")
+    elif "{{.State.Running}} {{.State.StartedAt}}" in cmd:
+        what = cmd.rsplit(" ", 1)[1]
+        key = {"hola-mcp-gateway": "gateway", "hola-mcp-auth": "adapter"}.get(what) or dep_in(what, s)
+        if key is None:
+            fail(f"Error: No such object: {what}")
+        self_restart(s)
+        out(f"{'false' if key in s['down'] else 'true'} 2026-12-29T00:00:{s['starts'].get(key, 0):02d}Z")
     elif "docker image inspect --format '{{json .RepoDigests}}'" in cmd:
         ctr = re.search(r"'\{\{\.Image\}\}' ([a-z-]+)\)", cmd).group(1)
         ref = FREEZE["platformImages"][PLATFORM[ctr]]
@@ -738,14 +882,28 @@ def ssh(cmd):
     elif "com.docker.compose.config-hash" in cmd:
         out("hash-changed" if BUG == "render-changes" and s["switch"] == "off" else "hash-1")
     elif re.search(r"docker (stop|start|restart) ", cmd):
-        verb, what = re.search(r"docker (stop|start|restart) (.+?) >/dev/null", cmd).groups()
+        m = re.search(r"docker (stop|start|restart) (\S+) >/dev/null", cmd)
+        if not m:
+            fail(f'"docker {re.search(r"docker (stop|start|restart)", cmd).group(1)}" requires at least 1 argument.')
+        verb, what = m.groups()
         key = {"hola-mcp-gateway": "gateway", "hola-mcp-auth": "adapter", "authentik-server": "authentik",
                "hola-server": "server", "traefik": "traefik"}.get(what) or dep_in(what, s)
+        if key is None:
+            fail(f"Error response from daemon: No such container: {what}")
         if key == "traefik" and verb in ("start", "restart"):
             s["traefik_stale"] = False   # a fresh Traefik watches the directory again
+        if key == "server":
+            s["api_cold"] = 1
         if verb == "stop" and key not in s["down"]:
             s["down"].append(key)
+            # Hola starts a stopped app again by itself: once, or after every stop.
+            if key in s["deps"] and (BUG == "upstream-restarts-always" or
+                                     (BUG == "upstream-self-restart" and not s.get("self_restarted"))):
+                s["self_restart"].append(key)
+                s["self_restarted"] = True
         elif verb == "start" and BUG != "no-recovery":
+            if key in s["down"]:
+                started(s, key)
             s["down"] = [d for d in s["down"] if d != key]
         elif verb == "restart" and BUG == "restart-loses-withdrawal":
             s["profiles"].setdefault("rf", {})[next(f"{d}/default" for d in s["deps"] if "fixture-a" in d)] = ["search"]

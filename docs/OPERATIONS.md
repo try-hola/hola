@@ -639,7 +639,7 @@ never echoed back.
 | `HOLA_MCP_DOMAIN` | none | The host name of the MCP route. With none, no route is written. The name is reserved, so no deployed app can take it. |
 | `HOLA_MCP_EXPOSURE` | `private` | `private` limits the route to `HOLA_MCP_PRIVATE_SOURCES`; `public` removes that limit; any other value withholds the route. `public` is an explicit opt-in and is refused under `HOLA_AUTH_MODE=none`. Tailscale exposure of the route is not supported. |
 | `HOLA_MCP_PRIVATE_SOURCES` | loopback, RFC 1918 and the IPv6 local ranges | Comma-separated CIDR ranges allowed to reach a `private` route. |
-| `HOLA_MCP_RATE_LIMIT_PER_MINUTE` | `600` | Requests per minute per route, 1 to 6000. |
+| `HOLA_MCP_RATE_LIMIT_PER_MINUTE` | `600` | Requests per minute per route, 1 to 6000. Every request counts, across all clients. One over gets an MCP error rather than `429`: a JSON-RPC error `-32003` with `retryAfterSeconds`, or for a tool call an error result saying "rate limit exceeded". A notification over the limit gets `429` with a `Retry-After`. |
 | `HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS` | `120` | How long a silent upstream response is held, 10 to 3600. |
 | `HOLA_MCP_MAX_IN_FLIGHT` | `64` | Requests in progress at once on the route, 1 to 1000. One over is refused with `429` by Traefik. |
 | `HOLA_MCP_GATEWAY_CONTAINER` | `hola-mcp-gateway` | The gateway container's name, for a stack that renames it. |

@@ -3,6 +3,7 @@
 //   rpc   --url U [--key-file F] [--auth apikey|bearer] [--version V] [--method M] [--params JSON]
 //         [--host H] [--header 'name: value']... [--timeout MS]
 //   burst --url U --key-file F --count N --tool NAME
+//   sequence --url U --key-file F --steps list,call,notify,... --tool NAME
 //   sdk   --url U --key-file F --auth apikey|bearer --major 1|2 --sdk-dir DIR --tool NAME
 //
 // One JSON line on stdout. A credential is only ever read from a file and is never printed.
@@ -92,6 +93,51 @@ async function rpc() {
   });
 }
 
+/**
+ * Requests one after another in one process, so a sequence takes well under a second and cannot
+ * straddle a rate-limit refill. `list` is tools/list, `call` a tools/call of --tool, `notify` a
+ * notifications/initialized (no id). Each answer reports what a rate-limit refusal is read from: the
+ * JSON-RPC error (code, message, data.retryAfterSeconds), an isError result and its text, and the
+ * Retry-After and x-ratelimit-* headers.
+ */
+async function sequence() {
+  const steps = String(opts.steps ?? '')
+    .split(',')
+    .filter(Boolean);
+  const answers = [];
+  for (const step of steps) {
+    const body =
+      step === 'list'
+        ? message('tools/list')
+        : step === 'call'
+          ? message('tools/call', { name: opts.tool, arguments: {} })
+          : step === 'notify'
+            ? JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })
+            : undefined;
+    if (body === undefined) throw new Error(`unknown step ${step}`);
+    const a = await post(body, Number(opts.timeout ?? 30000));
+    const parsed = parse(a.text);
+    const header = (h) => (a.headers[h] === undefined ? null : String(a.headers[h]));
+    answers.push({
+      step,
+      status: a.status,
+      served: parsed?.result !== undefined && parsed?.result?.isError !== true,
+      errorCode: parsed?.error?.code ?? null,
+      errorMessage: parsed?.error?.message ?? null,
+      retryAfterSeconds: parsed?.error?.data?.retryAfterSeconds ?? null,
+      isError: parsed?.result?.isError === true,
+      text: (parsed?.result?.content ?? [])
+        .map((c) => c?.text ?? '')
+        .join(' ')
+        .slice(0, 200),
+      retryAfter: header('retry-after'),
+      rateLimitRemaining: header('x-ratelimit-remaining'),
+      rateLimitReset: header('x-ratelimit-reset'),
+    });
+  }
+  out({ answers });
+}
+
 async function burst() {
   const count = Number(opts.count);
   const answers = await Promise.all(
@@ -127,9 +173,9 @@ async function sdk() {
   out({ tools: listed.tools.length, called: called.isError !== true });
 }
 
-const commands = { rpc, burst, sdk };
+const commands = { rpc, burst, sequence, sdk };
 if (!commands[command]) {
-  process.stderr.write('usage: mcp-client.mjs rpc|burst|sdk [--name value]...\n');
+  process.stderr.write('usage: mcp-client.mjs rpc|burst|sequence|sdk [--name value]...\n');
   process.exit(2);
 }
 commands[command]().catch((error) => {
