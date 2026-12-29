@@ -96,7 +96,17 @@ These refine the validated template below; each is a gate in tasks-slice03.md.
 7. **PRM.** The `mcp-prm` route is rendered only when `prm` is present.
 8. **Limits.** `localRateLimit` from `limits.rateLimitPerMinute` (`fillInterval: 60s`),
    `timeout.responseIdleTimeout` from `limits.responseIdleTimeoutSeconds`. No `retry` policy is
-   ever rendered.
+   ever rendered. Over the rate limit the gateway answers with an MCP error, not HTTP 429
+   (agentgateway v1.8.1 `crates/agentgateway/src/mcp/mod.rs:299-355` `jsonrpc_error_body`,
+   `:410-485` `maybe_convert_mcp_error`): a JSON-RPC request with an id gets HTTP 200 with
+   error `-32003` "rate limit exceeded" and `data: { limit, remaining, retryAfterSeconds }`;
+   `tools/call` instead gets HTTP 200 with an `isError` result whose text reads "rate limit
+   exceeded (retry after Ns; limit L, remaining R)", the form of the MCP specification's own
+   rate-limit example; only a message without an id (a notification, a batch) gets HTTP 429 with
+   `Retry-After`. Every answer carries `x-ratelimit-limit`, `x-ratelimit-remaining` and
+   `x-ratelimit-reset`. A refused request never reaches an upstream. The owner kept this answer
+   on 2026-12-29 (option A). The in-flight cap (`maxInFlightRequests`) is a Traefik middleware
+   and still refuses with HTTP 429.
 9. **Front rule.** `frontendPolicies.networkAuthorization` allows `cidr(...)` for each of
    `frontCidrs`, joined with `||`.
 
@@ -493,8 +503,10 @@ response transformation (`transformations.response`, agentgateway v1.8.1 `http/t
 
 - **Scope.** The gateway registers a route transformation only after `extAuthz`, the route
   `authorization` rule and `localRateLimit` have passed (`proxy/httpproxy.rs`, request-policy order), so
-  the adapter's 401 challenge, the 403 for a profile without grants, a 429 and the 503 on adapter failure
-  never reach it. Inside the MCP handler the gateway's own refusals are 400 or a JSON-RPC error with 200.
+  the adapter's 401 challenge, the 403 for a profile without grants, the rate-limit refusal and the 503 on
+  adapter failure never reach it. The rate-limit refusal is HTTP 200 with a JSON-RPC error or an `isError`
+  result for a request with an id, and HTTP 429 only for a message without one (rule 8;
+  `mcp/mod.rs:410-485`). Inside the MCP handler the gateway's own refusals are 400 or a JSON-RPC error with 200.
   What remains with those statuses is an upstream's answer (`mcp::Error::UpstreamError`, relayed verbatim).
 - **Order.** `metadata` is evaluated first, on the upstream's status; `replace`, `set` and `body` read that
   verdict, because `set` changes the status before `body` runs. For any other response each step is a

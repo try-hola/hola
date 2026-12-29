@@ -187,8 +187,38 @@ def visible(s, profile):
     return names
 
 
+# Response headers of the last rpc() answer (Retry-After, x-ratelimit-*).
+HDR = {}
+
+
+def rate_limited(s, method, params):
+    """The answer over the rate limit, as agentgateway v1.8.1 gives it on an MCP route
+    (mcp/mod.rs maybe_convert_mcp_error): a JSON-RPC error -32003 for a request with an id, an
+    isError result for tools/call, and HTTP 429 with Retry-After only for a notification."""
+    limit = int(s["applied_env"]["HOLA_MCP_RATE_LIMIT_PER_MINUTE"])
+    reset = HDR["x-ratelimit-reset"]
+    HDR["x-ratelimit-remaining"] = "0"
+    if BUG == "rate-limit-429" or method.startswith("notifications/"):
+        if BUG != "notify-not-429" or not method.startswith("notifications/"):
+            HDR["retry-after"] = str(max(1, int(reset)))
+            return 429, None, None
+        return 202, None, None
+    if method == "tools/call":
+        if BUG == "rate-limit-reaches-upstream":
+            dep = next((d for d in s["deps"] if params.get("name", "").startswith(tid(d, "default") + "_")), None)
+            if dep:
+                s["calls"][dep] = s["calls"].get(dep, 0) + 1
+        return 200, {"result": {"isError": True, "content": [{"type": "text", "text":
+                     f"rate limit exceeded (retry after {reset}s; limit {limit}, remaining 0)"}]}}, None
+    data = {"limit": limit, "remaining": 0}
+    if BUG != "rate-refusal-no-retry":
+        data["retryAfterSeconds"] = int(reset)
+    return 200, {"error": {"code": -32003, "message": "rate limit exceeded", "data": data}}, None
+
+
 def rpc(s, key, params, headers, host, version, method, url_key):
     """(status, body-dict or None, www-authenticate)"""
+    HDR.clear()
     if s.get("traefik_stale"):
         # Traefik lost its file-provider watch: the route it still holds names the gateway's old
         # address, and nothing it was given after the restore is loaded.
@@ -211,10 +241,23 @@ def rpc(s, key, params, headers, host, version, method, url_key):
         return 503, None, None
     if s["env"].get("HOLA_MCP_PRIVATE_SOURCES") and BUG != "sources-ignored":
         return 403, None, None
+    # One bucket for the route, refilled whole every 60 s from the generation that set the limit.
+    window = s.get("rate_window") or now()
+    while now() >= window + 60:
+        window += 60
+        s["rate"] = 0
+    s["rate_window"] = window
     s["rate"] += 1
     limit = s["applied_env"].get("HOLA_MCP_RATE_LIMIT_PER_MINUTE")
-    if limit and s["rate"] > int(limit) and BUG != "no-rate-limit":
-        return 429, None, None
+    if limit:
+        HDR["x-ratelimit-limit"] = limit
+        HDR["x-ratelimit-remaining"] = str(max(0, int(limit) - s["rate"]))
+        HDR["x-ratelimit-reset"] = str(max(0, int(window + 60 - now())))
+    allowed = int(limit) + (1 if BUG == "rate-limit-off-by-one" else 0) if limit else 0
+    if limit and s["rate"] > allowed and BUG != "no-rate-limit":
+        return rate_limited(s, method, params)
+    if method.startswith("notifications/"):
+        return 202, None, None
     if version and version > "2026" and BUG != "version-breaks":
         return 404, {"error": {"message": "method not found"}}, None
     if version and BUG == "version-breaks":
@@ -269,6 +312,27 @@ def client(args):
         cap = int(s["env"].get("HOLA_MCP_MAX_IN_FLIGHT") or 64)
         accepted = n if BUG == "no-cap" else min(n, cap)
         out({"n": n, "accepted": accepted, "refused429": n - accepted, "other": 0, "slowestMs": 5})
+        return
+    if cmd == "sequence":
+        answers = []
+        for step in opt(rest, "--steps").split(","):
+            method = {"list": "tools/list", "call": "tools/call", "notify": "notifications/initialized"}[step]
+            params = {"name": opt(rest, "--tool"), "arguments": {}} if step == "call" else {}
+            status, body, _ = rpc(s, key, params, {}, None, None, method, key_file)
+            result = (body or {}).get("result")
+            error = (body or {}).get("error") or {}
+            answers.append({
+                "step": step, "status": status,
+                "served": result is not None and result.get("isError") is not True,
+                "errorCode": error.get("code"), "errorMessage": error.get("message"),
+                "retryAfterSeconds": (error.get("data") or {}).get("retryAfterSeconds"),
+                "isError": bool(result and result.get("isError") is True),
+                "text": " ".join(c.get("text", "") for c in (result or {}).get("content", [])),
+                "retryAfter": HDR.get("retry-after"), "rateLimitRemaining": HDR.get("x-ratelimit-remaining"),
+                "rateLimitReset": HDR.get("x-ratelimit-reset"),
+            })
+        save(s)
+        out({"answers": answers})
         return
     headers = {}
     for i, a in enumerate(rest):
@@ -760,6 +824,7 @@ def ssh(cmd):
             if m.group(1) in GATEWAY_LIMITS:
                 s["apply_after"] = 10 ** 6 if BUG == "limits-unapplied" else 1
         s["rate"] = 0
+        s["rate_window"] = now()
     elif "grep -m1 '^COMPOSE_PROFILES='" in cmd:
         out("authentik")
     elif "AUTHENTIK_BOOTSTRAP_PASSWORD" in cmd:

@@ -82,8 +82,10 @@ export const MCP_RESPONSE_STRIP_HEADERS: readonly string[] = ['www-authenticate'
  *
  * Only an upstream's answer is affected: the gateway registers the route transformation after `extAuthz`,
  * the route `authorization` rule and the rate limit, so the adapter's own 401 challenge, a 403 for a
- * profile without grants, a 429 and a 503 on adapter failure are returned before it exists and reach the
- * client unchanged (agentgateway v1.8.1 `proxy/httpproxy.rs`, request-policy order). Inside the MCP
+ * profile without grants, the rate-limit refusal and a 503 on adapter failure are returned before it
+ * exists and reach the client unchanged (agentgateway v1.8.1 `proxy/httpproxy.rs`, request-policy order).
+ * The rate-limit refusal is HTTP 200 with a JSON-RPC error (`-32003`) or, for `tools/call`, an `isError`
+ * result; only a message without an id gets HTTP 429 (`mcp/mod.rs:299-355`, `:410-485`). Inside the MCP
  * handler the gateway's own refusals are 400 or 200 (a JSON-RPC error), never one of these statuses.
  */
 export const MCP_NEUTRALIZED_UPSTREAM_STATUSES: readonly number[] = [401, 403, 407];

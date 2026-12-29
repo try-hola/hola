@@ -862,9 +862,9 @@ mq_bounds() {
   mq_call_ok || bad+="the gateway stopped serving after an oversized answer; "
   gen=$(mq_generation)
   mq_apply_env HOLA_MCP_RATE_LIMIT_PER_MINUTE 5 && mq_until 180 mq_applied_past "$gen" '.gateway.limits.rateLimitPerMinute == 5' || bad+="could not apply the rate limit; "
-  local limited=0
-  for (( n = 0; n < 12; n++ )); do [[ "$(mq_status_code "$(mq_list "$MQ_SEC/qualify.token")")" == 429 ]] && limited=1; done
-  (( limited )) || bad+="twelve requests were not rate limited at 5 a minute; "
+  if mq_rate_limit_exact 5; then
+    figures=$(jq -c --argjson r "$MQ_RATE_FIGURES" '. + {rateLimit: $r}' <<<"$figures")
+  else bad+="the rate limit of 5 a minute did not hold exactly over twelve requests: $MQ_RATE_BAD; "; fi
   mq_apply_env HOLA_MCP_RATE_LIMIT_PER_MINUTE "" && mq_apply_env HOLA_MCP_MAX_IN_FLIGHT "" && mq_apply_env HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS "" && mq_until 180 mq_call_ok || bad+="could not restore the defaults; "
   # Concurrency at the default limits: a measurement, not a pass/fail.
   mq_fixture_control "$MQ_A" /__control/mode '{"mode":"slow","delayMs":5000}'
@@ -876,6 +876,50 @@ mq_bounds() {
   mq_fixture_control "$MQ_A" /__control/mode '{"mode":"ok"}'
   Q_DETAIL=$figures
   [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
+}
+# The rate limit (owner decision 2026-12-29, option A; contracts/gateway-config.md, rule 8). Over the
+# limit agentgateway v1.8.1 answers on the MCP route with an MCP refusal (mcp/mod.rs:299-355,
+# 410-485): HTTP 200 with JSON-RPC error -32003 and data.retryAfterSeconds for a request with an id,
+# HTTP 200 with an isError result for tools/call, and HTTP 429 with Retry-After only for a message
+# without an id. The bucket is refilled whole every 60 s, so the check first waits for a refill
+# (x-ratelimit-reset on a served answer), then sends twelve requests and one notification in one
+# process, well inside one interval: exactly <limit> are served, every later one is refused that
+# way, and fixture-a sees only the tools/call answers that were served.
+MQ_RATE_STEPS=list,call,list,call,list,list,call,list,call,list,call,list,notify
+MQ_RATE_BAD=""; MQ_RATE_FIGURES='{}'
+mq_rate_limit_exact() { # mq_rate_limit_exact <limit>
+  local limit=$1 probe reset seq calls want
+  MQ_RATE_BAD=""; MQ_RATE_FIGURES='{}'
+  probe=$(mq_client sequence --url "$MQ_URL" --key-file "$MQ_SEC/qualify.token" --steps list --tool "${MQ_TID_A}_search")
+  reset=$(jq -r '.answers[0] | select(.served == true) | .rateLimitReset // empty' <<<"$probe" 2>/dev/null)
+  if ! [[ "$reset" =~ ^[0-9]+$ ]] || (( reset > 60 )); then
+    MQ_RATE_BAD="the request before the sequence was not served with an x-ratelimit-reset"; return 1
+  fi
+  sleep $(( reset + 1 ))
+  mq_fixture_control "$MQ_A" /__control/reset '{}' || { MQ_RATE_BAD="could not reset fixture-a's counters"; return 1; }
+  seq=$(mq_client sequence --url "$MQ_URL" --key-file "$MQ_SEC/qualify.token" --steps "$MQ_RATE_STEPS" --tool "${MQ_TID_A}_search")
+  calls=$(mq_tool_calls "$MQ_A")
+  jq -e --arg n "$(tr ',' '\n' <<<"$MQ_RATE_STEPS" | wc -l)" '.answers | length == ($n | tonumber)' >/dev/null 2>&1 <<<"$seq" \
+    || { MQ_RATE_BAD="the sequence did not answer every request"; return 1; }
+  MQ_RATE_BAD=$(jq -r --argjson limit "$limit" '
+    def rpc: map(select(.step != "notify"));
+    .answers as $all | ($all | rpc) as $r | [
+      ($r[:$limit][] | select(.status != 200 or .served != true) | "a \(.step) within the limit answered HTTP \(.status), not served"),
+      ($r[$limit:][] | select(.served) | "a \(.step) over the limit was served"),
+      ($r[$limit:][] | select(.step == "list") | select(.status != 200 or .errorCode != -32003
+        or ((.errorMessage // "") | test("rate limit") | not) or (.retryAfterSeconds | type) != "number")
+        | "a tools/list over the limit answered HTTP \(.status) code \(.errorCode), want 200 with JSON-RPC -32003 and retryAfterSeconds"),
+      ($r[$limit:][] | select(.step == "call") | select(.status != 200 or .isError != true or ((.text // "") | contains("rate limit exceeded") | not))
+        | "a tools/call over the limit answered HTTP \(.status), want 200 with an isError result saying rate limit exceeded"),
+      ($all[] | select(.step == "notify") | select(.status != 429 or ((.retryAfter // "") | test("^[0-9]+$") | not))
+        | "a notification over the limit answered HTTP \(.status), want 429 with Retry-After")
+    ] | unique | join("; ")' <<<"$seq" 2>/dev/null) || MQ_RATE_BAD="the answers could not be read"
+  # The tools/call requests among the first <limit>: only those may reach the upstream.
+  want=$(tr ',' '\n' <<<"$MQ_RATE_STEPS" | grep -v notify | head -n "$limit" | grep -c '^call$' || true)
+  if ! [[ "$calls" =~ ^[0-9]+$ ]]; then MQ_RATE_BAD+="${MQ_RATE_BAD:+; }could not read fixture-a's call counter"
+  elif [[ "$calls" != "$want" ]]; then MQ_RATE_BAD+="${MQ_RATE_BAD:+; }fixture-a counted $calls tool calls, want $want"; fi
+  MQ_RATE_FIGURES=$(jq -c --arg c "$calls" '{answers: [.answers[] | {step, status, served, errorCode, retryAfterSeconds, isError, retryAfter}], upstreamCalls: $c}' <<<"$seq" 2>/dev/null || echo '{}')
+  [[ -z "$MQ_RATE_BAD" ]]
 }
 mq_config_hash() { at_ssh "docker inspect --format '{{index .Config.Labels \"com.docker.compose.config-hash\"}}' $(mq_app_container "$1")" | tr -d '\r\n '; }
 MQ_ORDINARY_URL=""

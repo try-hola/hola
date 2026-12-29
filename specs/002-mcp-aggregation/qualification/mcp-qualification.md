@@ -17,10 +17,15 @@ once a candidate carries the product fixes. The real-client rows are still **NOT
 **2026-12-29, rc.23**: the fourth real-host run (candidate rc.23, harness `0c7bac5`) is **NOT
 QUALIFIED**: 26 passed, 3 failed ([runs/real-host-rc23-0c7bac5.md](./runs/real-host-rc23-0c7bac5.md)).
 Two failures are harness faults, fixed (`mcp-isolation-roundtrip` read the API before it answered;
-`mcp-dependency-faults` could not start the upstream it had stopped). The third, `mcp-bounds`, waits
-on an owner decision: over the rate limit the gateway answers HTTP 200 with a JSON-RPC error or an
-`isError` result, where the case and the contract expect HTTP 429. A rerun is needed after that
-decision.
+`mcp-dependency-faults` could not start the upstream it had stopped). The third, `mcp-bounds`:
+over the rate limit the gateway answers HTTP 200 with a JSON-RPC error or an `isError` result,
+where the case and the contract expected HTTP 429. **Owner decision, 2026-12-29: keep the
+MCP-level answer (option A).** The harness assertion and `contracts/gateway-config.md` are now
+corrected: the case checks the exact count and the MCP refusal of each request over the limit, and
+HTTP 429 only for a notification. Option B (a two-hop route that answers HTTP 429 for every request)
+is possible but was not taken: it doubles the adapter decisions, widens the front rule and needs a
+render and contract rewrite, and the released SDK clients do not act on a 429. A rerun on the
+corrected harness is needed.
 
 ## Header
 
