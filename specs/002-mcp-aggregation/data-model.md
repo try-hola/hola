@@ -272,7 +272,9 @@ log on request.
 
 **Operator switch**: `absent → on | off` (operator) · `on ⇄ off` (operator) · `* → off (restore)`
 (the access quarantine). Disable: write → bar all → withhold route → stop the loop → reconcile
-detaches. Enable: write → boot order → bars lowered after a confirmed apply.
+detaches. Enable: write → boot order → bars lowered after a confirmed apply. `absent → on` while the
+host gate is on changes nothing effective (absent already reads on): enable writes the file and
+nothing else (#820).
 
 **Exposure**: `private → public` only with an acknowledgement, Authentik mode and
 `HOLA_MCP_DOMAIN` set; `public → private` always.

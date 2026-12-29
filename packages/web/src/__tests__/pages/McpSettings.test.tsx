@@ -151,6 +151,63 @@ describe('Settings → MCP: provider card', () => {
     );
   });
 
+  it('says MCP is off after switching it off (#820)', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('switch', { name: /mcp enabled/i }, WAIT));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /switch off/i }));
+    expect(await screen.findByText('MCP aggregation is off.', undefined, WAIT)).toBeInTheDocument();
+  });
+
+  it('says MCP is on after switching it on', async () => {
+    fake.db.status = offStatus();
+    renderPage();
+    const toggle = await screen.findByRole('switch', { name: /mcp enabled/i }, WAIT);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(toggle);
+    expect(await screen.findByText('MCP aggregation is on.', undefined, WAIT)).toBeInTheDocument();
+    expect(fake.callsOf('setProvider')[0]!.args[0]).toEqual({ enabled: true });
+  });
+
+  it('host gate on, no switch recorded: says MCP is on, and recording it says nothing turned on (#820)', async () => {
+    fake.db.status = status({ operatorSwitch: { state: 'absent' } });
+    renderPage();
+    expect(await screen.findByTestId('mcp-operator-switch', undefined, WAIT)).toHaveTextContent(
+      'Not set: on because the host gate is on',
+    );
+    expect(screen.getByRole('switch', { name: /mcp enabled/i })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /record as on/i }));
+    expect(
+      await screen.findByText(
+        'MCP was already on (host gate on); recorded your choice as the operator switch.',
+        undefined,
+        WAIT,
+      ),
+    ).toBeInTheDocument();
+    expect(fake.callsOf('setProvider')[0]!.args[0]).toEqual({ enabled: true });
+    expect(screen.queryByText('MCP aggregation is on.')).toBeNull();
+    // The recorded switch replaces the button.
+    await waitFor(() => expect(screen.queryByRole('button', { name: /record as on/i })).toBeNull(), WAIT);
+    expect(screen.getByTestId('mcp-operator-switch')).toHaveTextContent(/^On \(operator\)/);
+  });
+
+  it('an answer that changed nothing says so', async () => {
+    fake.db.status = status({ operatorSwitch: { state: 'absent' } });
+    fake.api.setProvider.mockImplementationOnce(async () => ({ ...status(), changed: false, recorded: false }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /record as on/i }, WAIT));
+    expect(
+      await screen.findByText('MCP aggregation was already on. Nothing changed.', undefined, WAIT),
+    ).toBeInTheDocument();
+  });
+
+  it('a read-only principal sees the unset switch but no button to record it', async () => {
+    fake.db.principal = READ_ONLY;
+    fake.db.status = status({ operatorSwitch: { state: 'absent' } });
+    renderPage();
+    expect(await screen.findByTestId('mcp-operator-switch', undefined, WAIT)).toHaveTextContent('Not set');
+    expect(screen.queryByRole('button', { name: /record as on/i })).toBeNull();
+  });
+
   it('shows the host step instead of a working switch while the host gate is off', async () => {
     fake.db.status = status({
       hostGate: { enabled: false },

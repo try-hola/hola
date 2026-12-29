@@ -78,9 +78,10 @@ findings, and whether they still hold, are in [september-findings.md](september-
    that contains spec 013 ([#652](https://github.com/try-hola/hola/issues/652)). Every release published so far is unsigned.
 10. **MCP aggregation is not shipped, and its model has limits.** The following describe the
    unshipped design so an early tester knows what they would be accepting.
-   - *Consent, grant and switch are three different acts.* The operator switch turns the endpoint
-     on; a per-deployment consent lets an app's endpoint take part; a profile grant decides which
-     tools a credential may call. Each is needed and none implies another.
+   - *Consent, grant and switch are three different acts.* The host gate turns the endpoint on
+     (the operator switch can turn it off again, and with none recorded it stays on); a
+     per-deployment consent lets an app's endpoint take part; a profile grant decides which tools a
+     credential may call. Each is needed and none implies another.
    - *Hola cannot narrow an app's own credential.* For an endpoint that authenticates with a
      bearer secret, every call through any granted profile uses that app's credential, so what the
      app lets that credential do is outside Hola's control. The consent dialog says so.

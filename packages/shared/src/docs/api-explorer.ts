@@ -1,6 +1,6 @@
 /**
  * Interactive API documentation and exploration system
- * 
+ *
  * This module provides tools for generating interactive API documentation,
  * including OpenAPI schema generation, Swagger UI integration, and ReDoc setup.
  */
@@ -168,8 +168,8 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     tags: ['system'],
     responseType: 'HealthResponse',
     examples: {
-      response: { ok: true, ts: '2025-08-12T10:00:00Z' }
-    }
+      response: { ok: true, ts: '2025-08-12T10:00:00Z' },
+    },
   },
   {
     path: '/api/hello',
@@ -180,8 +180,8 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     tags: ['system'],
     responseType: 'HelloResponse',
     examples: {
-      response: { message: 'Hello from Bun server' }
-    }
+      response: { message: 'Hello from Bun server' },
+    },
   },
   {
     path: '/api/me',
@@ -192,8 +192,8 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     tags: ['identity'],
     responseType: 'GetMeResponse',
     examples: {
-      response: { id: 'demo-user', email: 'demo@example.com', name: 'Demo User', roles: ['user'] }
-    }
+      response: { id: 'demo-user', email: 'demo@example.com', name: 'Demo User', roles: ['user'] },
+    },
   },
   {
     path: '/api/summary',
@@ -202,7 +202,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'Get Dashboard Summary',
     description: 'Get summary data for the main dashboard including deployment counts, active jobs, and system status',
     tags: ['dashboard'],
-    responseType: 'GetSummaryResponse'
+    responseType: 'GetSummaryResponse',
   },
   {
     path: '/api/system/status',
@@ -211,9 +211,9 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'Get System Status',
     description: 'Get detailed system status including Docker, disk usage, and service health',
     tags: ['system'],
-    responseType: 'GetSystemStatusResponse'
+    responseType: 'GetSystemStatusResponse',
   },
-  
+
   // Catalog
   {
     path: '/api/catalog/apps',
@@ -228,38 +228,39 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'query',
         description: 'Page number for pagination',
         required: false,
-        schema: { type: 'integer', minimum: 1, default: 1 }
+        schema: { type: 'integer', minimum: 1, default: 1 },
       },
       {
         name: 'limit',
         in: 'query',
         description: 'Number of items per page',
         required: false,
-        schema: { type: 'integer', minimum: 1, maximum: 100, default: 12 }
+        schema: { type: 'integer', minimum: 1, maximum: 100, default: 12 },
       },
       {
         name: 'query',
         in: 'query',
         description: 'Search query to filter applications',
         required: false,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
       {
         name: 'category',
         in: 'query',
         description: 'Filter by application category',
         required: false,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
       {
         name: 'hidePrereleaseOnly',
         in: 'query',
-        description: 'When true, leave out apps that publish no stable version (only pre-release channels). The dashboard sets it for an operator not enrolled in pre-releases.',
+        description:
+          'When true, leave out apps that publish no stable version (only pre-release channels). The dashboard sets it for an operator not enrolled in pre-releases.',
         required: false,
-        schema: { type: 'boolean', default: false }
-      }
+        schema: { type: 'boolean', default: false },
+      },
     ],
-    responseType: 'GetCatalogAppsResponse'
+    responseType: 'GetCatalogAppsResponse',
   },
   {
     path: '/api/catalog/apps/{appId}',
@@ -274,10 +275,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Application identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'GetCatalogAppResponse'
+    responseType: 'GetCatalogAppResponse',
   },
   {
     path: '/api/catalog/apps/{appId}/versions',
@@ -292,10 +293,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Application identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'GetCatalogAppVersionsResponse'
+    responseType: 'GetCatalogAppVersionsResponse',
   },
   {
     path: '/api/catalog/apps/{appId}/versions/{version}',
@@ -310,19 +311,19 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Application identifier',
         required: true,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
       {
         name: 'version',
         in: 'path',
         description: 'Application version',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'GetCatalogAppVersionDetailResponse'
+    responseType: 'GetCatalogAppVersionDetailResponse',
   },
-  
+
   // Drafts (Install Wizard)
   {
     path: '/api/drafts',
@@ -340,9 +341,9 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         app: { id: 'nextcloud', name: 'Nextcloud', icon: '☁️' },
         systemEnv: [],
         appEnv: [],
-        defaults: { ports: [], volumes: [] }
-      }
-    }
+        defaults: { ports: [], volumes: [] },
+      },
+    },
   },
   {
     path: '/api/drafts/{draftId}',
@@ -357,10 +358,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Draft identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'GetDraftResponse'
+    responseType: 'GetDraftResponse',
   },
   {
     path: '/api/drafts/{draftId}',
@@ -375,11 +376,11 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Draft identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: 'PatchDraftRequest',
-    responseType: 'PatchDraftResponse'
+    responseType: 'PatchDraftResponse',
   },
   {
     path: '/api/drafts/{draftId}/uploads',
@@ -394,10 +395,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Draft identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'UploadDraftFileResponse'
+    responseType: 'UploadDraftFileResponse',
   },
   {
     path: '/api/drafts/{draftId}/uploads/{uploadId}',
@@ -412,17 +413,17 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Draft identifier',
         required: true,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
       {
         name: 'uploadId',
         in: 'path',
         description: 'Upload identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'DeleteDraftFileResponse'
+    responseType: 'DeleteDraftFileResponse',
   },
   {
     path: '/api/drafts/{draftId}/validate',
@@ -437,10 +438,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Draft identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'ValidateDraftResponse'
+    responseType: 'ValidateDraftResponse',
   },
   {
     path: '/api/drafts/{draftId}/preflight',
@@ -455,10 +456,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Draft identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'PreflightResponse'
+    responseType: 'PreflightResponse',
   },
   {
     path: '/api/drafts/{draftId}/finalize',
@@ -473,12 +474,12 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Draft identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'FinalizeDraftResponse'
+    responseType: 'FinalizeDraftResponse',
   },
-  
+
   // Deployments
   {
     path: '/api/deployments',
@@ -493,21 +494,21 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'query',
         description: 'Page number for pagination',
         required: false,
-        schema: { type: 'integer', minimum: 1, default: 1 }
+        schema: { type: 'integer', minimum: 1, default: 1 },
       },
       {
         name: 'limit',
         in: 'query',
         description: 'Number of items per page',
         required: false,
-        schema: { type: 'integer', minimum: 1, maximum: 100, default: 12 }
+        schema: { type: 'integer', minimum: 1, maximum: 100, default: 12 },
       },
       {
         name: 'q',
         in: 'query',
         description: 'Search query to filter deployments',
         required: false,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
       {
         name: 'status',
@@ -517,28 +518,30 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         schema: {
           type: 'string',
           enum: ['all', 'running', 'stopped', 'installing', 'updating', 'error'],
-          default: 'all'
-        }
+          default: 'all',
+        },
       },
       {
         name: 'prerelease',
         in: 'query',
-        description: "When 'true', keep only deployments whose followed channel or currently-running build's channel is non-stable (spec 005); applied before pagination, so `total` reflects the filtered count",
+        description:
+          "When 'true', keep only deployments whose followed channel or currently-running build's channel is non-stable (spec 005); applied before pagination, so `total` reflects the filtered count",
         required: false,
-        schema: { type: 'boolean', default: false }
-      }
+        schema: { type: 'boolean', default: false },
+      },
     ],
-    responseType: 'GetDeploymentsResponse'
+    responseType: 'GetDeploymentsResponse',
   },
   {
     path: '/api/deployments',
     method: 'POST',
     operationId: 'createDeployment',
     summary: 'Create Deployment from Draft',
-    description: 'Create a new deployment from a finalized installation draft. By default a start job is queued and the deployment reads `installing` until it runs. With `options.autoStart: false` no job is queued and the deployment is recorded `stopped`: configuration, grant, profile and private ingress changes are saved without starting it, and a `start` action runs the first deploy.',
+    description:
+      'Create a new deployment from a finalized installation draft. By default a start job is queued and the deployment reads `installing` until it runs. With `options.autoStart: false` no job is queued and the deployment is recorded `stopped`: configuration, grant, profile and private ingress changes are saved without starting it, and a `start` action runs the first deploy.',
     tags: ['deployments'],
     requestBodyType: 'CreateDeploymentRequest',
-    responseType: 'PostDeploymentActionResponse'
+    responseType: 'PostDeploymentActionResponse',
   },
   {
     path: '/api/deployments/{deploymentId}',
@@ -553,17 +556,18 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'GetDeploymentResponse'
+    responseType: 'GetDeploymentResponse',
   },
   {
     path: '/api/deployments/{deploymentId}',
     method: 'PATCH',
     operationId: 'updateDeployment',
     summary: 'Update Deployment Configuration',
-    description: 'Update configuration of an existing deployment. Env changes merge by key: vars in `env` are upserted, vars omitted are left untouched, and keys in `removeEnvKeys` are deleted. A running app is restarted to apply the change; a stopped app stays stopped, and the change applies the next time it starts.',
+    description:
+      'Update configuration of an existing deployment. Env changes merge by key: vars in `env` are upserted, vars omitted are left untouched, and keys in `removeEnvKeys` are deleted. A running app is restarted to apply the change; a stopped app stays stopped, and the change applies the next time it starts.',
     tags: ['deployments'],
     parameters: [
       {
@@ -571,11 +575,11 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: 'PatchDeploymentRequest',
-    responseType: 'PatchDeploymentResponse'
+    responseType: 'PatchDeploymentResponse',
   },
   {
     path: '/api/deployments/{deploymentId}/actions',
@@ -590,22 +594,23 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: 'PostDeploymentActionRequest',
     responseType: 'PostDeploymentActionResponse',
     examples: {
       request: { action: 'restart' },
-      response: { ok: true, jobId: 'job-uuid' }
-    }
+      response: { ok: true, jobId: 'job-uuid' },
+    },
   },
   {
     path: '/api/deployments/{deploymentId}/tailscale-ingress',
     method: 'GET',
     operationId: 'getTailscaleIngress',
     summary: 'Get Private Tailscale Ingress',
-    description: 'The opt-in private Tailscale ingress setting, live status (cached 30 s; refresh=true bypasses), defaults and setup guidance. Never contains the joining credential.',
+    description:
+      'The opt-in private Tailscale ingress setting, live status (cached 30 s; refresh=true bypasses), defaults and setup guidance. Never contains the joining credential.',
     tags: ['deployments'],
     parameters: [
       {
@@ -613,18 +618,25 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
-      { name: 'refresh', in: 'query', description: "When 'true', bypass the 30-second status cache", required: false, schema: { type: 'boolean' } }
+      {
+        name: 'refresh',
+        in: 'query',
+        description: "When 'true', bypass the 30-second status cache",
+        required: false,
+        schema: { type: 'boolean' },
+      },
     ],
-    responseType: 'GetTailscaleIngressResponse'
+    responseType: 'GetTailscaleIngressResponse',
   },
   {
     path: '/api/deployments/{deploymentId}/tailscale-ingress',
     method: 'PUT',
     operationId: 'setTailscaleIngress',
     summary: 'Enable or Replace Private Tailscale Ingress',
-    description: 'Replaces the setting. A running app is restarted once (jobId returned). Errors: 400 INVALID_TAILSCALE_INGRESS, TAILSCALE_BACKEND_UNKNOWN, TAILSCALE_BACKEND_UNSUPPORTED, TAILSCALE_FORWARD_AUTH_ACK_REQUIRED, TAILSCALE_CREDENTIAL_REQUIRED; 409 CONFLICT with details.code TAILSCALE_SERVICE_NAME_TAKEN or DEPLOYMENT_BUSY.',
+    description:
+      'Replaces the setting. A running app is restarted once (jobId returned). Errors: 400 INVALID_TAILSCALE_INGRESS, TAILSCALE_BACKEND_UNKNOWN, TAILSCALE_BACKEND_UNSUPPORTED, TAILSCALE_FORWARD_AUTH_ACK_REQUIRED, TAILSCALE_CREDENTIAL_REQUIRED; 409 CONFLICT with details.code TAILSCALE_SERVICE_NAME_TAKEN or DEPLOYMENT_BUSY.',
     tags: ['deployments'],
     parameters: [
       {
@@ -632,18 +644,19 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: 'SetTailscaleIngressRequest',
-    responseType: 'SetTailscaleIngressResponse'
+    responseType: 'SetTailscaleIngressResponse',
   },
   {
     path: '/api/deployments/{deploymentId}/tailscale-ingress',
     method: 'DELETE',
     operationId: 'disableTailscaleIngress',
     summary: 'Disable Private Tailscale Ingress',
-    description: 'Withdraws the Service, signs the device out where possible and removes the companion. Returns the removal report naming the device record left to delete. 409 DEPLOYMENT_BUSY while other work is in flight.',
+    description:
+      'Withdraws the Service, signs the device out where possible and removes the companion. Returns the removal report naming the device record left to delete. 409 DEPLOYMENT_BUSY while other work is in flight.',
     tags: ['deployments'],
     parameters: [
       {
@@ -651,17 +664,18 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'DisableTailscaleIngressResponse'
+    responseType: 'DisableTailscaleIngressResponse',
   },
   {
     path: '/api/deployments/{deploymentId}/profiles',
     method: 'GET',
     operationId: 'getDeploymentProfiles',
     summary: 'Get Compose Profiles',
-    description: "The optional Compose profiles the active release's manifest declares (key, label, description) and the ones this install runs.",
+    description:
+      "The optional Compose profiles the active release's manifest declares (key, label, description) and the ones this install runs.",
     tags: ['deployments'],
     parameters: [
       {
@@ -669,20 +683,24 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     responseType: 'GetDeploymentProfilesResponse',
     examples: {
-      response: { declared: [{ key: 'ollama', label: 'Bundled Ollama', description: 'Run a local model server' }], selected: [] }
-    }
+      response: {
+        declared: [{ key: 'ollama', label: 'Bundled Ollama', description: 'Run a local model server' }],
+        selected: [],
+      },
+    },
   },
   {
     path: '/api/deployments/{deploymentId}/profiles',
     method: 'PUT',
     operationId: 'setDeploymentProfiles',
     summary: 'Change Compose Profiles',
-    description: 'Replaces the selection with the complete set given. An unchanged set does nothing, except on an app in error, where it re-runs the job that applies it (the retry of a failed change). Otherwise the selection is saved and, unless the app is stopped, a job (jobId returned) pulls the new set, stops and removes the services no selected profile runs (their data is kept) and runs compose up with the new set. Administrators only (write:deployments). Errors: 400 UNKNOWN_PROFILE, INVALID_PROFILES; 409 CONFLICT with details.code DEPLOYMENT_BUSY.',
+    description:
+      'Replaces the selection with the complete set given. An unchanged set does nothing, except on an app in error, where it re-runs the job that applies it (the retry of a failed change). Otherwise the selection is saved and, unless the app is stopped, a job (jobId returned) pulls the new set, stops and removes the services no selected profile runs (their data is kept) and runs compose up with the new set. Administrators only (write:deployments). Errors: 400 UNKNOWN_PROFILE, INVALID_PROFILES; 409 CONFLICT with details.code DEPLOYMENT_BUSY.',
     tags: ['deployments'],
     parameters: [
       {
@@ -690,15 +708,15 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: 'SetDeploymentProfilesRequest',
     responseType: 'SetDeploymentProfilesResponse',
     examples: {
       request: { profiles: ['ollama'] },
-      response: { ok: true, changed: true, selected: ['ollama'], enabled: ['ollama'], disabled: [], jobId: 'job-uuid' }
-    }
+      response: { ok: true, changed: true, selected: ['ollama'], enabled: ['ollama'], disabled: [], jobId: 'job-uuid' },
+    },
   },
   {
     path: '/api/deployments/{deploymentId}/history',
@@ -713,24 +731,24 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
       {
         name: 'page',
         in: 'query',
         description: 'Page number for pagination',
         required: false,
-        schema: { type: 'integer', minimum: 1, default: 1 }
+        schema: { type: 'integer', minimum: 1, default: 1 },
       },
       {
         name: 'limit',
         in: 'query',
         description: 'Number of items per page',
         required: false,
-        schema: { type: 'integer', minimum: 1, maximum: 100, default: 10 }
-      }
+        schema: { type: 'integer', minimum: 1, maximum: 100, default: 10 },
+      },
     ],
-    responseType: 'GetDeploymentHistoryResponse'
+    responseType: 'GetDeploymentHistoryResponse',
   },
   {
     path: '/api/deployments/{deploymentId}/logs/stream',
@@ -745,12 +763,12 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Deployment identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'text/event-stream'
+    responseType: 'text/event-stream',
   },
-  
+
   // Jobs
   {
     path: '/api/jobs',
@@ -765,35 +783,35 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'query',
         description: 'Page number for pagination',
         required: false,
-        schema: { type: 'integer', minimum: 1, default: 1 }
+        schema: { type: 'integer', minimum: 1, default: 1 },
       },
       {
         name: 'limit',
         in: 'query',
         description: 'Number of items per page',
         required: false,
-        schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 }
+        schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
       },
       {
         name: 'deploymentId',
         in: 'query',
         description: 'Filter jobs by deployment',
         required: false,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
       {
         name: 'status',
         in: 'query',
         description: 'Filter jobs by status',
         required: false,
-        schema: { 
+        schema: {
           type: 'string',
           enum: ['all', 'queued', 'running', 'completed', 'failed'],
-          default: 'all'
-        }
-      }
+          default: 'all',
+        },
+      },
     ],
-    responseType: 'GetJobsResponse'
+    responseType: 'GetJobsResponse',
   },
   {
     path: '/api/jobs/{jobId}',
@@ -808,10 +826,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Job identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'GetJobResponse'
+    responseType: 'GetJobResponse',
   },
   {
     path: '/api/jobs/{jobId}/logs/stream',
@@ -826,12 +844,12 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Job identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'text/event-stream'
+    responseType: 'text/event-stream',
   },
-  
+
   // Backups
   {
     path: '/api/backups',
@@ -846,34 +864,34 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'query',
         description: 'Page number for pagination',
         required: false,
-        schema: { type: 'integer', minimum: 1, default: 1 }
+        schema: { type: 'integer', minimum: 1, default: 1 },
       },
       {
         name: 'limit',
         in: 'query',
         description: 'Number of items per page',
         required: false,
-        schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 }
+        schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
       },
       {
         name: 'appId',
         in: 'query',
         description: 'Filter backups by application',
         required: false,
-        schema: { type: 'string' }
+        schema: { type: 'string' },
       },
       {
         name: 'status',
         in: 'query',
         description: 'Filter backups by status',
         required: false,
-        schema: { 
+        schema: {
           type: 'string',
-          enum: ['completed', 'failed', 'running']
-        }
-      }
+          enum: ['completed', 'failed', 'running'],
+        },
+      },
     ],
-    responseType: 'GetBackupsResponse'
+    responseType: 'GetBackupsResponse',
   },
   {
     path: '/api/backups/{backupId}',
@@ -888,10 +906,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Backup identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'GetBackupResponse'
+    responseType: 'GetBackupResponse',
   },
   // No POST /api/backups and no DELETE /api/backups/{backupId}: Hola brokers
   // backups, it does not perform them (ADR 0004), and both verbs used to answer
@@ -912,27 +930,27 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'query',
         description: 'Page number for pagination',
         required: false,
-        schema: { type: 'integer', minimum: 1, default: 1 }
+        schema: { type: 'integer', minimum: 1, default: 1 },
       },
       {
         name: 'limit',
         in: 'query',
         description: 'Number of items per page',
         required: false,
-        schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 }
+        schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
       },
       {
         name: 'filter',
         in: 'query',
         description: 'Filter notifications by read status or type',
         required: false,
-        schema: { 
+        schema: {
           type: 'string',
-          enum: ['all', 'unread', 'type:error', 'type:success', 'type:warning', 'type:info', 'type:update']
-        }
-      }
+          enum: ['all', 'unread', 'type:error', 'type:success', 'type:warning', 'type:info', 'type:update'],
+        },
+      },
     ],
-    responseType: 'GetNotificationsResponse'
+    responseType: 'GetNotificationsResponse',
   },
   {
     path: '/api/notifications/{notificationId}',
@@ -947,11 +965,11 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Notification identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: 'PatchNotificationRequest',
-    responseType: 'PatchNotificationResponse'
+    responseType: 'PatchNotificationResponse',
   },
   {
     path: '/api/notifications/actions',
@@ -964,10 +982,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     responseType: 'PostNotificationsActionResponse',
     examples: {
       request: { action: 'markAllRead' },
-      response: { ok: true }
-    }
+      response: { ok: true },
+    },
   },
-  
+
   // Settings
   {
     path: '/api/settings',
@@ -976,7 +994,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'Get System Settings',
     description: 'Get current system settings including environment variables and service configuration',
     tags: ['settings'],
-    responseType: 'GetSettingsResponse'
+    responseType: 'GetSettingsResponse',
   },
   {
     path: '/api/settings',
@@ -986,7 +1004,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     description: 'Update system settings and configuration',
     tags: ['settings'],
     requestBodyType: 'PatchSettingsRequest',
-    responseType: 'PatchSettingsResponse'
+    responseType: 'PatchSettingsResponse',
   },
   {
     path: '/api/settings/backup',
@@ -995,7 +1013,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'Get Backup Settings',
     description: 'Get backup schedule and retention settings',
     tags: ['settings'],
-    responseType: 'GetBackupSettingsResponse'
+    responseType: 'GetBackupSettingsResponse',
   },
   {
     path: '/api/settings/backup',
@@ -1005,7 +1023,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     description: 'Update backup schedule and retention configuration',
     tags: ['settings'],
     requestBodyType: 'PatchBackupSettingsRequest',
-    responseType: 'PatchBackupSettingsResponse'
+    responseType: 'PatchBackupSettingsResponse',
   },
   // MCP control plane (spec 002, slice 05)
   {
@@ -1014,9 +1032,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     capability: 'authenticated',
     operationId: 'getMcpStatus',
     summary: 'MCP status',
-    description: 'Provider switch, gateway, access and target counts. Readable by every signed-in principal; never names tools, tokens or users.',
+    description:
+      'Provider switch, gateway, access and target counts. Readable by every signed-in principal; never names tools, tokens or users.',
     tags: ['mcp'],
-    responseType: 'McpStatusResponse'
+    responseType: 'McpStatusResponse',
   },
   {
     path: '/api/mcp/targets',
@@ -1026,7 +1045,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'MCP targets',
     description: 'Each deployment endpoint with the app state and the gateway target state shown separately.',
     tags: ['mcp'],
-    responseType: 'McpTargetRow[]'
+    responseType: 'McpTargetRow[]',
   },
   {
     path: '/api/mcp/provider',
@@ -1034,10 +1053,11 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     capability: 'manage:system',
     operationId: 'setMcpProvider',
     summary: 'Set the MCP provider switch and exposure',
-    description: 'Administrator. Enable or disable MCP aggregation and choose private or public exposure (public needs an explicit acknowledgement).',
+    description:
+      'Administrator. Enable or disable MCP aggregation and choose private or public exposure (public needs an explicit acknowledgement). With the host gate on and no operator switch recorded MCP is already on; enabling then records the choice. A request carrying `enabled` is answered with `changed` (the effective state changed) and `recorded` (the switch was written and audited).',
     tags: ['mcp'],
     requestBodyType: 'McpProviderUpdate',
-    responseType: 'McpStatusResponse'
+    responseType: 'McpProviderUpdateResponse',
   },
   {
     path: '/api/mcp/reconcile',
@@ -1047,7 +1067,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'Request an MCP reconcile',
     description: 'Administrator. Asks the gateway for a pass; answers 202 with the desired generation.',
     tags: ['mcp'],
-    responseType: 'McpReconcileResponse'
+    responseType: 'McpReconcileResponse',
   },
   {
     path: '/api/mcp/profiles',
@@ -1057,7 +1077,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'List MCP connection profiles',
     description: 'Administrator. Connection profiles with their grants and counts.',
     tags: ['mcp'],
-    responseType: 'McpProfile[]'
+    responseType: 'McpProfile[]',
   },
   {
     path: '/api/mcp/profiles',
@@ -1068,7 +1088,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     description: 'Administrator. A profile has no grants until some are added.',
     tags: ['mcp'],
     requestBodyType: '{ id, name }',
-    responseType: 'McpProfile'
+    responseType: 'McpProfile',
   },
   {
     path: '/api/mcp/profiles/{id}',
@@ -1084,11 +1104,11 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: '{ name }',
-    responseType: 'McpProfile'
+    responseType: 'McpProfile',
   },
   {
     path: '/api/mcp/profiles/{id}/grants',
@@ -1104,11 +1124,11 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: 'McpSetGrantsRequest',
-    responseType: 'McpProfile'
+    responseType: 'McpProfile',
   },
   {
     path: '/api/mcp/profiles/{id}',
@@ -1124,10 +1144,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'void'
+    responseType: 'void',
   },
   {
     path: '/api/mcp/bindings',
@@ -1137,7 +1157,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'List MCP OAuth bindings',
     description: 'User administrator. Per-user bindings only.',
     tags: ['mcp'],
-    responseType: 'McpSubjectBinding[]'
+    responseType: 'McpSubjectBinding[]',
   },
   {
     path: '/api/mcp/bindings/{userUuid}',
@@ -1153,11 +1173,11 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'User UUID',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
     requestBodyType: '{ profile }',
-    responseType: 'McpSubjectBinding'
+    responseType: 'McpSubjectBinding',
   },
   {
     path: '/api/mcp/bindings/{userUuid}',
@@ -1173,10 +1193,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'User UUID',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'void'
+    responseType: 'void',
   },
   {
     path: '/api/mcp/tokens',
@@ -1186,7 +1206,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'List MCP tokens',
     description: 'Administrator. Metadata only; the token value is never returned again.',
     tags: ['mcp'],
-    responseType: 'McpTokenMetadata[]'
+    responseType: 'McpTokenMetadata[]',
   },
   {
     path: '/api/mcp/tokens',
@@ -1197,7 +1217,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     description: 'Administrator. The value is returned once, in this response, with cache-control: no-store.',
     tags: ['mcp'],
     requestBodyType: 'McpCreateTokenRequest',
-    responseType: 'McpTokenCreated'
+    responseType: 'McpTokenCreated',
   },
   {
     path: '/api/mcp/tokens/{id}/rotate',
@@ -1213,10 +1233,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'McpTokenCreated'
+    responseType: 'McpTokenCreated',
   },
   {
     path: '/api/mcp/tokens/{id}',
@@ -1232,10 +1252,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
         in: 'path',
         description: 'Identifier',
         required: true,
-        schema: { type: 'string' }
-      }
+        schema: { type: 'string' },
+      },
     ],
-    responseType: 'void'
+    responseType: 'void',
   },
   {
     path: '/api/mcp/tool-listings',
@@ -1246,7 +1266,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     description: 'Administrator. The credential is used once in memory and never stored or echoed.',
     tags: ['mcp'],
     requestBodyType: '{ credential }',
-    responseType: 'McpToolListing'
+    responseType: 'McpToolListing',
   },
   {
     path: '/api/mcp/tool-listings',
@@ -1256,7 +1276,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'Read the latest tool observations',
     description: 'Administrator. Names observed by the last listings.',
     tags: ['mcp'],
-    responseType: 'McpToolObservations'
+    responseType: 'McpToolObservations',
   },
   {
     path: '/api/mcp/audit',
@@ -1264,9 +1284,10 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     capability: 'manage:grants',
     operationId: 'getMcpAudit',
     summary: 'Read the MCP audit view',
-    description: 'Administrator. source=control (this platform\'s own events) or source=decisions (the adapter\'s whitelisted decision fields).',
+    description:
+      "Administrator. source=control (this platform's own events) or source=decisions (the adapter's whitelisted decision fields).",
     tags: ['mcp'],
-    responseType: 'McpAuditPage'
+    responseType: 'McpAuditPage',
   },
   {
     path: '/api/mcp/client-setup',
@@ -1276,7 +1297,7 @@ export const API_ENDPOINTS: EndpointMetadata[] = [
     summary: 'Read client setup information',
     description: 'Administrator. Harness-tested forms with a placeholder token only.',
     tags: ['mcp'],
-    responseType: 'McpClientSetup'
+    responseType: 'McpClientSetup',
   },
 ];
 
@@ -1319,7 +1340,7 @@ export const API_ERROR_CODES: ApiErrorCodeMetadata[] = [
     code: 'CONFLICT',
     status: 409,
     details:
-      "details.code ∈ PROVIDER_EXISTS { contract, existing{id,name} }, ALREADY_INSTALLED { existing{id,name,channel}, channelPublished, restore?{candidateId,candidateIsExisting} }",
+      'details.code ∈ PROVIDER_EXISTS { contract, existing{id,name} }, ALREADY_INSTALLED { existing{id,name,channel}, channelPublished, restore?{candidateId,candidateIsExisting} }',
   },
   { code: 'VERSION_NOT_ON_CHANNEL', status: 409 },
   { code: 'DRAFT_VALIDATION_FAILED', status: 422, details: 'issues[]' },
@@ -1344,37 +1365,37 @@ export function generateTypeScriptSchemas(): Record<string, string> {
     details?: unknown;
   };
 }`,
-    
+
     PageRequest: `{
   page?: number;
   limit?: number;
   q?: string;
 }`,
-    
+
     PageResponse: `<T> {
   items: T[];
   page: number;
   limit: number;
   total: number;
 }`,
-    
+
     // Health & Identity
     HealthResponse: `{
   ok: boolean;
   ts: string; // ISO timestamp
 }`,
-    
+
     HelloResponse: `{
   message: string;
 }`,
-    
+
     GetMeResponse: `{
   id: string;
   name: string;
   email: string;
   roles: string[];
 }`,
-    
+
     // Dashboard
     GetSummaryResponse: `{
   deploymentsCount: number;
@@ -1383,7 +1404,7 @@ export function generateTypeScriptSchemas(): Record<string, string> {
   recentJobs: SummaryJob[];
   system: SystemStatus;
 }`,
-    
+
     SystemStatus: `{
   docker: { ok: boolean; version?: string };
   disk: { freeBytes: number; totalBytes: number };
@@ -1836,22 +1857,22 @@ API requests are rate limited to ensure system stability. See response headers f
       contact: {
         name: 'Hola Support',
         email: 'support@try-hola.com',
-        url: 'https://try-hola.com/support'
+        url: 'https://try-hola.com/support',
       },
       license: {
         name: 'MIT',
-        url: 'https://opensource.org/licenses/MIT'
-      }
+        url: 'https://opensource.org/licenses/MIT',
+      },
     },
     servers: [
       {
         url: 'http://localhost:3001',
-        description: 'Development server'
+        description: 'Development server',
       },
       {
         url: 'https://api.try-hola.com',
-        description: 'Production server'
-      }
+        description: 'Production server',
+      },
     ],
     paths: {},
     components: {
@@ -1861,9 +1882,9 @@ API requests are rate limited to ensure system stability. See response headers f
           type: 'apiKey',
           in: 'header',
           name: 'X-API-Key',
-          description: 'API key for authentication'
-        }
-      }
+          description: 'API key for authentication',
+        },
+      },
     },
     tags: [
       { name: 'system', description: 'System health and status endpoints' },
@@ -1877,8 +1898,8 @@ API requests are rate limited to ensure system stability. See response headers f
       { name: 'backups', description: 'Backup creation, restoration, and management' },
       { name: 'notifications', description: 'Notification management and alerts' },
       { name: 'settings', description: 'System configuration and settings' },
-      { name: 'mcp', description: 'MCP aggregation control plane (not shipped; off by default)' }
-    ]
+      { name: 'mcp', description: 'MCP aggregation control plane (not shipped; off by default)' },
+    ],
   };
 
   // Convert endpoint metadata to OpenAPI paths
@@ -1899,44 +1920,44 @@ API requests are rate limited to ensure system stability. See response headers f
           content: {
             'application/json': {
               schema: { $ref: `#/components/schemas/${endpoint.responseType}` },
-              example: endpoint.examples?.response
-            }
-          }
+              example: endpoint.examples?.response,
+            },
+          },
         },
         '400': {
           description: 'Bad Request - Invalid input',
           content: {
             'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-            }
-          }
+              schema: { $ref: '#/components/schemas/ErrorResponse' },
+            },
+          },
         },
         '401': {
           description: 'Unauthorized - Invalid or missing API key',
           content: {
             'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-            }
-          }
+              schema: { $ref: '#/components/schemas/ErrorResponse' },
+            },
+          },
         },
         '404': {
           description: 'Not Found - Resource does not exist',
           content: {
             'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-            }
-          }
+              schema: { $ref: '#/components/schemas/ErrorResponse' },
+            },
+          },
         },
         '500': {
           description: 'Internal Server Error',
           content: {
             'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-            }
-          }
-        }
+              schema: { $ref: '#/components/schemas/ErrorResponse' },
+            },
+          },
+        },
       },
-      security: [{ ApiKeyAuth: [] }]
+      security: [{ ApiKeyAuth: [] }],
     };
     if (endpoint.capability) {
       operation['x-hola-capability'] = endpoint.capability;
@@ -1950,9 +1971,9 @@ API requests are rate limited to ensure system stability. See response headers f
         content: {
           'application/json': {
             schema: { $ref: `#/components/schemas/${endpoint.requestBodyType}` },
-            example: endpoint.examples?.request
-          }
-        }
+            example: endpoint.examples?.request,
+          },
+        },
       };
     }
 
@@ -1965,11 +1986,11 @@ API requests are rate limited to ensure system stability. See response headers f
             'text/event-stream': {
               schema: {
                 type: 'string',
-                format: 'binary'
-              }
-            }
-          }
-        }
+                format: 'binary',
+              },
+            },
+          },
+        },
       };
     }
 
@@ -1986,7 +2007,7 @@ API requests are rate limited to ensure system stability. See response headers f
   for (const [name, definition] of Object.entries(schemas)) {
     spec.components.schemas[name] = {
       type: 'object',
-      description: `TypeScript definition: ${definition}`
+      description: `TypeScript definition: ${definition}`,
     };
   }
 
@@ -2148,10 +2169,7 @@ export interface APIChange {
 /**
  * Compare two OpenAPI specifications and detect changes
  */
-export function detectAPIChanges(
-  oldSpec: OpenAPISpec, 
-  newSpec: OpenAPISpec
-): APIChange[] {
+export function detectAPIChanges(oldSpec: OpenAPISpec, newSpec: OpenAPISpec): APIChange[] {
   const changes: APIChange[] = [];
 
   // Compare paths
@@ -2162,7 +2180,7 @@ export function detectAPIChanges(
         severity: 'high',
         path,
         description: `Endpoint removed: ${path}`,
-        migration: 'Update client code to remove calls to this endpoint'
+        migration: 'Update client code to remove calls to this endpoint',
       });
       continue;
     }
@@ -2177,7 +2195,7 @@ export function detectAPIChanges(
           path,
           method: method.toUpperCase(),
           description: `HTTP method removed: ${method.toUpperCase()} ${path}`,
-          migration: `Remove ${method.toUpperCase()} requests to ${path}`
+          migration: `Remove ${method.toUpperCase()} requests to ${path}`,
         });
       }
     }
@@ -2191,7 +2209,7 @@ export function detectAPIChanges(
         severity: 'low',
         path,
         description: `New endpoint added: ${path}`,
-        migration: 'No migration required - new functionality available'
+        migration: 'No migration required - new functionality available',
       });
       continue;
     }
@@ -2205,7 +2223,7 @@ export function detectAPIChanges(
           path,
           method: method.toUpperCase(),
           description: `New HTTP method added: ${method.toUpperCase()} ${path}`,
-          migration: 'No migration required - new functionality available'
+          migration: 'No migration required - new functionality available',
         });
       }
     }

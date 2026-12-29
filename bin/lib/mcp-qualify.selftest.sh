@@ -90,7 +90,7 @@ rm -f "$QS_STATE"
 declare -A BUGS=(
   [mcp-freeze-check]="wrong-server-image create-fails bootstrap-fails"
   [mcp-stack-up]="update-fails container-unhealthy wrong-gateway-image env-not-applied"
-  [mcp-switch-on]="enable-fails gateway-stuck"
+  [mcp-switch-on]="enable-fails gateway-stuck enable-unrecorded"
   [mcp-prm-https]="prm-wrong prm-stays-stale"
   [mcp-unauth-401]="no-auth-open 401-leaks-tools no-www-authenticate"
   [mcp-install-fixtures]="same-deployment-none"

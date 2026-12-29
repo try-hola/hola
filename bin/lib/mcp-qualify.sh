@@ -166,6 +166,8 @@ mq_running() {
 mq_switch_on() {
   at_cli mcp enable > "$MQ_DIR/enable.log" 2>&1 || { mq_fail "hola mcp enable failed"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_status_is '.effective == "on"' || { mq_fail "status does not read on"; return 1; }
+  # The enable is recorded as the operator switch (config/mcp/provider.json), not left to the host gate (#820).
+  mq_status_is '.operatorSwitch.state == "on"' || { mq_fail "enable recorded no operator switch (config/mcp/provider.json)"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || { mq_fail "the gateway did not apply its generation"; return 1; }
   local s; s=$(mq_status)
   Q_DETAIL=$(jq -c '{generation: .gateway.appliedGeneration, limits: .gateway.limits, concurrencyBound: .gateway.concurrencyBound, route: .endpoint.route}' <<<"$s")

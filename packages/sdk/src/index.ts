@@ -88,6 +88,7 @@ import {
   McpStatusResponse,
   McpTargetRow,
   McpProviderUpdate,
+  McpProviderUpdateResponse,
   McpReconcileResponse,
   McpProfile,
   McpProfileGrant,
@@ -439,7 +440,7 @@ export class HolaSdk {
   mcp = {
     status: () => this.get<McpStatusResponse>(API.mcp.status),
     targets: () => this.get<McpTargetRow[]>(API.mcp.targets),
-    setProvider: (update: McpProviderUpdate) => this.put<McpStatusResponse>(API.mcp.provider, update),
+    setProvider: (update: McpProviderUpdate) => this.put<McpProviderUpdateResponse>(API.mcp.provider, update),
     reconcile: () => this.post<McpReconcileResponse>(API.mcp.reconcile),
     profiles: {
       list: () => this.get<McpProfile[]>(API.mcp.profiles),

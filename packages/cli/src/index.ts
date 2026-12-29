@@ -498,6 +498,8 @@ prog
     'MCP aggregation: status, enable, disable, exposure, reconcile, target, profile, token, binding, tools, audit, client-setup',
   )
   .example('mcp status')
+  .example('mcp disable --yes      # with the host gate on, MCP is on until this turns it off')
+  .example('mcp enable             # turn MCP back on, or record the choice when it is already on')
   .example('mcp target enable gitea-ab12cd34 api')
   .example('mcp profile create dev --name Developers      # a connection profile, not `hola profiles`')
   .example('mcp profile grant dev gitea-ab12cd34/api --tools search,read')

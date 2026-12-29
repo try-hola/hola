@@ -44,6 +44,7 @@ import {
   type McpRuntime,
   type McpRuntimeDeps,
   type McpRuntimeStatus,
+  type McpSetEnabledResult,
   type McpUpstreamCredentialWriter,
 } from './types';
 
@@ -109,7 +110,9 @@ class Runtime implements McpRuntime {
       try {
         listener();
       } catch (error) {
-        this.log.warn('An MCP change listener failed', { error: error instanceof Error ? error.message : String(error) });
+        this.log.warn('An MCP change listener failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }
@@ -133,35 +136,53 @@ class Runtime implements McpRuntime {
   }
 
   /** Disable and enable sequences (D05-2); one at a time. */
-  setEnabled(on: boolean, by?: string): Promise<void> {
+  setEnabled(on: boolean, by?: string): Promise<McpSetEnabledResult> {
     const run = this.serial.then(() => (on ? this.enable(by) : this.disable(by)));
     this.serial = run.catch(() => undefined);
     return run;
   }
 
-  private async disable(by?: string): Promise<void> {
+  private async disable(by?: string): Promise<McpSetEnabledResult> {
     // Already off (the host gate or the operator): nothing to bar, withhold or stop a second time.
-    if (!this.providerSwitch.effective().on) return;
+    if (!this.providerSwitch.effective().on) return { changed: false, recorded: false };
     await this.providerSwitch.set({ enabled: false }, by);
     this.notifyChange();
     // Barred before the route is withheld: every credential gets 503 from the adapter whatever the gateway still serves.
     try {
       await this.adapterStore.barAll(this.gateway.status().desiredGeneration + 1);
     } catch (error) {
-      this.log.warn('Could not bar every MCP profile while disabling; the gateway is stopped regardless', { error: error instanceof Error ? error.message : String(error) });
+      this.log.warn('Could not bar every MCP profile while disabling; the gateway is stopped regardless', {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
-    (this.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void }).setRoute?.({ state: 'withheld', reason: 'provider-disabled' });
+    (this.gateway as { setRoute?: (r: { state: 'emitted' | 'withheld'; reason?: string }) => void }).setRoute?.({
+      state: 'withheld',
+      reason: 'provider-disabled',
+    });
     await this.gateway.stop();
     await this.boundDeployments?.requestMcpReconcile?.();
     this.notifyChange();
+    return { changed: true, recorded: true };
   }
 
-  private async enable(by?: string): Promise<void> {
-    // Already on: re-running the boot order would bar every profile for nothing.
-    if (this.providerSwitch.effective().on) return;
+  private async enable(by?: string): Promise<McpSetEnabledResult> {
+    if (this.providerSwitch.effective().on) {
+      // Already on: re-running the boot order would bar every profile for nothing. With no switch
+      // recorded the host gate alone turned MCP on; record the operator's choice and do nothing else (#820).
+      if (this.providerSwitch.operator().state !== 'absent') return { changed: false, recorded: false };
+      await this.providerSwitch.set({ enabled: true }, by);
+      this.notifyChange();
+      return { changed: false, recorded: true };
+    }
     const deployments = this.boundDeployments as { networkIsolationMode?: () => string } | undefined;
     if (this.hostGate && deployments?.networkIsolationMode?.() === 'legacy') {
-      throw new McpAccessError('MCP_LEGACY_ISOLATION', 'MCP aggregation cannot be enabled while app network isolation is legacy.', 409, undefined, { action: 'Set HOLA_APP_NETWORK_ISOLATION=enforce and run `hola update`' });
+      throw new McpAccessError(
+        'MCP_LEGACY_ISOLATION',
+        'MCP aggregation cannot be enabled while app network isolation is legacy.',
+        409,
+        undefined,
+        { action: 'Set HOLA_APP_NETWORK_ISOLATION=enforce and run `hola update`' },
+      );
     }
     await this.providerSwitch.set({ enabled: true }, by);
     // The boot order again; the bars lower only after a confirmed apply.
@@ -173,6 +194,7 @@ class Runtime implements McpRuntime {
     await this.gateway.start();
     await this.boundDeployments?.requestMcpReconcile?.();
     this.notifyChange();
+    return { changed: true, recorded: true };
   }
 }
 
@@ -202,7 +224,14 @@ export function createMcpRuntime(deps: McpRuntimeDeps): McpRuntime {
  * needs the real ones. Boot starts the slots only with `enabled: true`.
  */
 export function createMockMcpRuntime(
-  overrides: { files?: McpFileStore; adapterStore?: McpAdapterStoreWriter; dataDir?: string; enabled?: boolean; providerSwitch?: McpProviderSwitch; audit?: McpAuditLog } = {},
+  overrides: {
+    files?: McpFileStore;
+    adapterStore?: McpAdapterStoreWriter;
+    dataDir?: string;
+    enabled?: boolean;
+    providerSwitch?: McpProviderSwitch;
+    audit?: McpAuditLog;
+  } = {},
 ): McpRuntime {
   const dataDir = overrides.dataDir ?? '/data';
   const paths = mcpPaths(dataDir);

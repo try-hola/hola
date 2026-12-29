@@ -41,7 +41,7 @@
 |---|---|---|---|---|---|---|
 | 1 | GET | `/api/mcp/status` | authenticated | — | `McpStatusResponse` | — (an unreadable part reads `unknown` with a reason, never healthy) |
 | 2 | GET | `/api/mcp/targets` | authenticated | — | `McpTargetRow[]` | — |
-| 3 | PUT | `/api/mcp/provider` | `manage:system` | `McpProviderUpdate` | `McpStatusResponse` | `MCP_NOT_INSTALLED` 409, `MCP_LEGACY_ISOLATION` 409, `MCP_PUBLIC_UNACKNOWLEDGED` 400, `MCP_PUBLIC_REFUSED` 409, `MCP_DOMAIN_UNSET` 409, `MCP_OPERATOR_SWITCH_UNAVAILABLE` 503, `VALIDATION_ERROR` 400 |
+| 3 | PUT | `/api/mcp/provider` | `manage:system` | `McpProviderUpdate` | `McpProviderUpdateResponse` (amendment 4) | `MCP_NOT_INSTALLED` 409, `MCP_LEGACY_ISOLATION` 409, `MCP_PUBLIC_UNACKNOWLEDGED` 400, `MCP_PUBLIC_REFUSED` 409, `MCP_DOMAIN_UNSET` 409, `MCP_OPERATOR_SWITCH_UNAVAILABLE` 503, `VALIDATION_ERROR` 400 |
 | 4 | POST | `/api/mcp/reconcile` | `manage:system` | — | 202 `{ requestedAt, desiredGeneration }` | `MCP_DISABLED` 409 |
 | 5 | GET | `/api/mcp/profiles` | `manage:grants` | — | `McpProfile[]` | `MCP_ACCESS_STORE_UNAVAILABLE` 503 |
 | 6 | POST | `/api/mcp/profiles` | `manage:grants` | `{ id, name }` | 201 `McpProfile` | `MCP_PROFILE_EXISTS` 409, `MCP_PROFILE_RESERVED` 400, `MCP_ACCESS_STORE_UNAVAILABLE` 503, `MCP_PROJECTION_FAILED` 503, `VALIDATION_ERROR` 400 |
@@ -258,7 +258,14 @@ capabilities and error codes were checked against `control-routes.ts`, the route
    answer `MCP_NOT_INSTALLED` `409` with the host step in `action`.
 4. **`setEnabled` is idempotent.** Enabling when MCP is already effectively on, or disabling when it is
    already off, returns without error and without re-running the boot order or the stop sequence
-   (`runtime.ts`); the route answers with the current status.
+   (`runtime.ts`); the route answers with the current status. *(Amended 2026-12-29, #820.)* With the
+   host gate on and no operator switch recorded, MCP is already on, and enabling records the choice:
+   it writes `{ enabled: true, reason: 'operator' }` to `provider.json` and records one
+   `provider.enable`, and still runs no boot order (the gateway is not restarted). Enabling what the
+   switch already says is on, or disabling what is already off, writes and audits nothing. The answer
+   is `McpProviderUpdateResponse`: `McpStatusResponse` plus, when the request carried `enabled`,
+   `changed` (the effective state changed) and `recorded` (the switch was written and audited).
+   Disabling with no switch recorded writes the switch off, `changed: true, recorded: true`.
 5. **Decision audit pages carry `dropped`.** `McpAuditPage` for `source: 'decisions'` gains
    `dropped: number`: the count of lines that did not parse and were left out (rule in § Redaction).
 6. **Install consent is audited as `grant.mcp-consent`.** A consent given with the install request is

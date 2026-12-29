@@ -10,9 +10,14 @@ import { RealMcpAggregationService } from '../../services/core/mcp-aggregation';
 import { MockMcpAdapterStoreWriter } from '../../services/core/mcp/adapter-store-writer';
 import { MockMcpAccessService } from '../../services/core/mcp/access';
 import { MockMcpGatewayService } from '../../services/core/mcp/gateway';
-import { MockMcpProviderSwitch, type McpSwitchFile } from '../../services/core/mcp/provider-switch';
+import { MockMcpFileStore } from '../../services/core/mcp/files';
+import {
+  MockMcpProviderSwitch,
+  RealMcpProviderSwitch,
+  type McpSwitchFile,
+} from '../../services/core/mcp/provider-switch';
 import { createMockMcpRuntime } from '../../services/core/mcp/runtime';
-import type { McpRuntime } from '../../services/core/mcp/types';
+import { mcpPaths, type McpRuntime } from '../../services/core/mcp/types';
 import { T1, target, World } from './gateway-world';
 
 const OFF_FILE: McpSwitchFile = { version: 1, enabled: false, changedAt: '2026-12-01T00:00:00Z', reason: 'operator' };
@@ -33,12 +38,20 @@ function build(opts: { hostGate?: boolean; file?: McpSwitchFile; isolation?: 'en
       return (original as (...a: unknown[]) => Promise<void>)(...args);
     };
   }
-  const rt: McpRuntime = createMockMcpRuntime({ enabled: opts.hostGate ?? true, providerSwitch: sw, adapterStore: store });
+  const rt: McpRuntime = createMockMcpRuntime({
+    enabled: opts.hostGate ?? true,
+    providerSwitch: sw,
+    adapterStore: store,
+  });
   const gateway = new MockMcpGatewayService();
   for (const m of ['beginBoot', 'start', 'stop', 'setRoute'] as const) {
     const original = (gateway[m] as (...a: unknown[]) => unknown).bind(gateway);
     (gateway as unknown as Record<string, unknown>)[m] = async (...args: unknown[]) => {
-      log.push(m === 'setRoute' ? `route:${(args[0] as { state: string; reason?: string }).reason ?? (args[0] as { state: string }).state}` : m);
+      log.push(
+        m === 'setRoute'
+          ? `route:${(args[0] as { state: string; reason?: string }).reason ?? (args[0] as { state: string }).state}`
+          : m,
+      );
       return original(...args);
     };
   }
@@ -86,10 +99,21 @@ describe('disable', () => {
     const snapshot = { service: 'api', port: 3000, path: '/mcp/', authMode: 'none' as const };
     const input = {
       deploymentId: 'd',
-      endpoints: [{ id: 'a', transport: 'streamable-http' as const, service: 'api', port: 3000, path: '/mcp/', auth: { mode: 'none' as const } }],
+      endpoints: [
+        {
+          id: 'a',
+          transport: 'streamable-http' as const,
+          service: 'api',
+          port: 3000,
+          path: '/mcp/',
+          auth: { mode: 'none' as const },
+        },
+      ],
       resolution: { a: { status: 'ok' as const, path: '/mcp/' } },
       mcpEnabled: true,
-      consents: [{ endpointId: 'a', releaseId: 'r', targetId: 'abcdefghij', snapshot, consentedAt: '2026-12-17T00:00:00Z' }],
+      consents: [
+        { endpointId: 'a', releaseId: 'r', targetId: 'abcdefghij', snapshot, consentedAt: '2026-12-17T00:00:00Z' },
+      ],
     };
     expect(aggregation.participation(input)[0]).toMatchObject({ state: 'consented' });
     await rt.start();
@@ -148,6 +172,120 @@ describe('enable', () => {
     const frozen = n;
     await rt.setEnabled(true);
     expect(n).toBe(frozen);
+  });
+});
+
+describe('with the host gate on and no switch recorded (#820)', () => {
+  test('enable records the switch on and runs nothing else: no boot order, no restart, no reconcile', async () => {
+    const { rt, log, sw } = build();
+    await rt.start();
+    expect(sw.operator()).toEqual({ state: 'absent' });
+    expect(sw.effective()).toEqual({ on: true });
+    log.length = 0;
+    expect(await rt.setEnabled(true, 'Administrator')).toEqual({ changed: false, recorded: true });
+    expect(log).toEqual(['switch:on']);
+    expect(sw.writes).toHaveLength(1);
+    expect(sw.writes[0]).toMatchObject({ version: 1, enabled: true, reason: 'operator', changedBy: 'Administrator' });
+    expect(sw.writes[0]!.exposure).toBeUndefined(); // the environment seed still decides the exposure
+    expect(sw.operator()).toMatchObject({ state: 'on', reason: 'operator', changedBy: 'Administrator' });
+    expect(sw.effective()).toEqual({ on: true });
+  });
+
+  test('a second enable, with the switch now on, writes nothing and reports no change', async () => {
+    const { rt, log, sw } = build();
+    await rt.start();
+    await rt.setEnabled(true);
+    log.length = 0;
+    expect(await rt.setEnabled(true)).toEqual({ changed: false, recorded: false });
+    expect(log).toEqual([]);
+    expect(sw.writes).toHaveLength(1);
+  });
+
+  test('the change is announced to subscribers, so `mcp_update` carries the recorded switch', async () => {
+    const { rt } = build();
+    await rt.start();
+    let n = 0;
+    rt.onChange(() => (n += 1));
+    await rt.setEnabled(true);
+    expect(n).toBeGreaterThan(0);
+  });
+
+  test('a failed write is the 503 and leaves the switch unrecorded', async () => {
+    const { rt, log, sw } = build();
+    await rt.start();
+    sw.failWrites = true;
+    log.length = 0;
+    await expect(rt.setEnabled(true)).rejects.toMatchObject({ code: 'MCP_OPERATOR_SWITCH_UNAVAILABLE' });
+    expect(log).toEqual(['switch:on']);
+    expect(sw.operator()).toEqual({ state: 'absent' });
+  });
+
+  test('disable writes the switch off and runs the whole disable sequence', async () => {
+    const { rt, log, sw } = build();
+    await rt.start();
+    log.length = 0;
+    expect(await rt.setEnabled(false, 'Administrator')).toEqual({ changed: true, recorded: true });
+    expect(log).toEqual(['switch:off', 'barAll', 'route:provider-disabled', 'stop', 'reconcile']);
+    expect(sw.writes).toEqual([
+      expect.objectContaining({ enabled: false, reason: 'operator', changedBy: 'Administrator' }),
+    ]);
+    expect(sw.operator()).toMatchObject({ state: 'off', reason: 'operator' });
+  });
+
+  test('disabling what is already off writes nothing and reports no change', async () => {
+    const { rt, log, sw } = build({ file: OFF_FILE });
+    await rt.start();
+    log.length = 0;
+    expect(await rt.setEnabled(false)).toEqual({ changed: false, recorded: false });
+    expect(log).toEqual([]);
+    expect(sw.writes).toEqual([]);
+  });
+
+  test('an enable that turns MCP on reports a change', async () => {
+    const { rt } = build({ file: OFF_FILE });
+    await rt.start();
+    expect(await rt.setEnabled(true)).toEqual({ changed: true, recorded: true });
+  });
+
+  test('with the host gate off, enable is still MCP_NOT_INSTALLED and nothing is recorded', async () => {
+    const { rt, sw } = build({ hostGate: false });
+    await rt.start();
+    await expect(rt.setEnabled(true)).rejects.toMatchObject({ code: 'MCP_NOT_INSTALLED', status: 409 });
+    expect(sw.writes).toEqual([]);
+    expect(sw.operator()).toEqual({ state: 'absent' });
+  });
+
+  test('over the real switch and file store: provider.json is written 0600 and reads back on (operator)', async () => {
+    const files = new MockMcpFileStore();
+    const paths = mcpPaths('/data');
+    const sw = new RealMcpProviderSwitch(files, paths, {
+      env: { HOLA_MCP_ENABLED: 'true' },
+      now: () => new Date('2026-12-29T10:00:00Z'),
+    });
+    const rt = createMockMcpRuntime({ enabled: true, files, providerSwitch: sw });
+    const gateway = rt.gateway as MockMcpGatewayService;
+    await rt.start();
+    expect(files.files.has(paths.providerSwitch)).toBe(false);
+    const bootCalls = [...gateway.calls];
+    expect(await rt.setEnabled(true, 'Administrator')).toEqual({ changed: false, recorded: true });
+    expect(gateway.calls).toEqual(bootCalls); // no beginBoot, start or stop: the gateway is not restarted
+    const file = files.files.get(paths.providerSwitch)!;
+    expect(file.mode).toBe(0o600);
+    expect(JSON.parse(file.content)).toEqual({
+      version: 1,
+      enabled: true,
+      changedAt: '2026-12-29T10:00:00Z',
+      changedBy: 'Administrator',
+      reason: 'operator',
+    });
+    const again = new RealMcpProviderSwitch(files, paths, { env: { HOLA_MCP_ENABLED: 'true' } });
+    await again.load();
+    expect(again.operator()).toEqual({
+      state: 'on',
+      reason: 'operator',
+      changedAt: '2026-12-29T10:00:00Z',
+      changedBy: 'Administrator',
+    });
   });
 });
 

@@ -287,6 +287,14 @@ export type McpOffReason = 'not-installed' | 'operator-disabled' | 'operator-swi
  * synchronous over what `load()` and the last `set()` established, so "is MCP on" is one cheap
  * answer for every reader. Unreadable means off, never on.
  */
+/** What `McpRuntime.setEnabled` did (#820). */
+export interface McpSetEnabledResult {
+  /** The effective state changed. */
+  changed: boolean;
+  /** The operator switch was written (and the route audits it). */
+  recorded: boolean;
+}
+
 export interface McpProviderSwitch {
   /** Read the file once at start-up (and again on demand); never throws. */
   load(): Promise<void>;
@@ -560,8 +568,12 @@ export interface McpRuntime {
    * withhold the route, stop the loop, request a reconcile. On: write the file, then the boot
    * order, so the bars lower only after a confirmed apply. Refuses with `MCP_NOT_INSTALLED` while
    * the host gate is off and `MCP_LEGACY_ISOLATION` under legacy isolation.
+   *
+   * Already on with no switch recorded (the host gate alone decides): writes the switch on and
+   * nothing else, so the gateway is not booted again (#820). Already on by the switch, or already
+   * off: writes nothing. The result says which.
    */
-  setEnabled(on: boolean, by?: string): Promise<void>;
+  setEnabled(on: boolean, by?: string): Promise<McpSetEnabledResult>;
   /** Subscribe to state changes of the effective switch, the gateway state or its generations; returns the unsubscribe. */
   onChange(listener: () => void): () => void;
   /** Tell subscribers that something that feeds `mcp_update` may have changed; cheap and idempotent. */

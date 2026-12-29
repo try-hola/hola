@@ -670,6 +670,38 @@ export interface McpStatusResponse {
   checkedAt: string;
 }
 
+/**
+ * The answer to `PUT /api/mcp/provider`: the status after the request, plus what a request carrying
+ * `enabled` did (#820). Both fields are absent when the request carried no `enabled`.
+ *
+ * - `changed`: the effective state changed (off → on, or on → off).
+ * - `recorded`: the operator switch (`config/mcp/provider.json`) was written and audited.
+ *
+ * Enabling where the host gate is on and no switch is recorded leaves MCP on as it was and records
+ * the choice: `changed: false, recorded: true`. Enabling what the switch already says is on, or
+ * disabling what is already off, writes nothing: `changed: false, recorded: false`.
+ */
+export interface McpProviderUpdateResponse extends McpStatusResponse {
+  changed?: boolean;
+  recorded?: boolean;
+}
+
+/**
+ * The one sentence the CLI and Settings → MCP print for an enable or disable, from the answer's
+ * `changed` and `recorded` (#820). An answer without them (an older server) reads as a change.
+ */
+export function describeMcpEnabledResult(
+  enabled: boolean,
+  res: Pick<McpProviderUpdateResponse, 'changed' | 'recorded'>,
+): string {
+  if (res.changed !== false) return enabled ? 'MCP aggregation is on.' : 'MCP aggregation is off.';
+  // Only an enable records without a change: a disable that changes nothing writes nothing.
+  if (enabled && res.recorded) return 'MCP was already on (host gate on); recorded your choice as the operator switch.';
+  return enabled
+    ? 'MCP aggregation was already on. Nothing changed.'
+    : 'MCP aggregation was already off. Nothing changed.';
+}
+
 export interface McpTargetRow {
   deploymentId: string;
   deploymentName?: string;
