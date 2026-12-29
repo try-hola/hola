@@ -18,7 +18,16 @@ import { McpAccessError } from './access-store';
 import type { McpFileStore, McpOffReason, McpPaths, McpProviderSwitch } from './types';
 
 const FILE_VERSION = 1;
-const KEYS = new Set(['version', 'enabled', 'exposure', 'publicAcknowledgedAt', 'publicAcknowledgedBy', 'changedAt', 'changedBy', 'reason']);
+const KEYS = new Set([
+  'version',
+  'enabled',
+  'exposure',
+  'publicAcknowledgedAt',
+  'publicAcknowledgedBy',
+  'changedAt',
+  'changedBy',
+  'reason',
+]);
 
 /** The document on disk (data-model.md § 16). */
 export interface McpSwitchFile {
@@ -35,7 +44,8 @@ export interface McpSwitchFile {
 type Loaded = { kind: 'absent' } | { kind: 'file'; file: McpSwitchFile } | { kind: 'unreadable' };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const optionalString = (v: unknown): boolean => v === undefined || (typeof v === 'string' && v.length > 0 && v.length <= 256);
+const optionalString = (v: unknown): boolean =>
+  v === undefined || (typeof v === 'string' && v.length > 0 && v.length <= 256);
 
 /** Strict parse; `undefined` for anything that is not exactly what this code writes. */
 export function parseSwitchFile(text: string): McpSwitchFile | undefined {
@@ -51,7 +61,12 @@ export function parseSwitchFile(text: string): McpSwitchFile | undefined {
   if (typeof raw.changedAt !== 'string' || Number.isNaN(Date.parse(raw.changedAt))) return undefined;
   if (raw.reason !== 'operator' && raw.reason !== 'restore') return undefined;
   if (raw.exposure !== undefined && raw.exposure !== 'private' && raw.exposure !== 'public') return undefined;
-  if (!optionalString(raw.publicAcknowledgedAt) || !optionalString(raw.publicAcknowledgedBy) || !optionalString(raw.changedBy)) return undefined;
+  if (
+    !optionalString(raw.publicAcknowledgedAt) ||
+    !optionalString(raw.publicAcknowledgedBy) ||
+    !optionalString(raw.changedBy)
+  )
+    return undefined;
   return raw as unknown as McpSwitchFile;
 }
 
@@ -78,7 +93,15 @@ abstract class SwitchBase implements McpProviderSwitch {
     protected readonly now: () => Date,
   ) {}
 
-  abstract load(): Promise<void>;
+  /**
+   * Through the write queue, so a write that arrives while the file is still being read waits for it
+   * and decides on what the file says, not on the `absent` this starts from.
+   */
+  load(): Promise<void> {
+    return this.queue(() => this.read());
+  }
+
+  protected abstract read(): Promise<void>;
   protected abstract persist(file: McpSwitchFile): Promise<void>;
   protected abstract hostGateOn(): boolean;
 
@@ -92,7 +115,12 @@ abstract class SwitchBase implements McpProviderSwitch {
     if (l.kind === 'absent') return { state: 'absent' };
     if (l.kind === 'unreadable') return { state: 'unreadable' };
     const f = l.file;
-    return { state: f.enabled ? 'on' : 'off', reason: f.reason, changedAt: f.changedAt, ...(f.changedBy ? { changedBy: f.changedBy } : {}) };
+    return {
+      state: f.enabled ? 'on' : 'off',
+      reason: f.reason,
+      changedAt: f.changedAt,
+      ...(f.changedBy ? { changedBy: f.changedBy } : {}),
+    };
   }
 
   operatorAllows(): { allows: boolean; reason?: Exclude<McpOffReason, 'not-installed'> } {
@@ -121,14 +149,23 @@ abstract class SwitchBase implements McpProviderSwitch {
     return this.queue(async () => {
       const wantsEnabled = update.enabled;
       const wantsExposure = update.exposure;
-      if (wantsEnabled !== undefined && typeof wantsEnabled !== 'boolean') throw new McpAccessError('VALIDATION_ERROR', 'enabled must be true or false', 400);
-      if (wantsExposure !== undefined && wantsExposure !== 'private' && wantsExposure !== 'public') throw new McpAccessError('VALIDATION_ERROR', "exposure must be 'private' or 'public'", 400);
+      if (wantsEnabled !== undefined && typeof wantsEnabled !== 'boolean')
+        throw new McpAccessError('VALIDATION_ERROR', 'enabled must be true or false', 400);
+      if (wantsExposure !== undefined && wantsExposure !== 'private' && wantsExposure !== 'public')
+        throw new McpAccessError('VALIDATION_ERROR', "exposure must be 'private' or 'public'", 400);
       if (update.acknowledgePublicExposure !== undefined && typeof update.acknowledgePublicExposure !== 'boolean') {
         throw new McpAccessError('VALIDATION_ERROR', 'acknowledgePublicExposure must be true or false', 400);
       }
-      if (wantsEnabled === undefined && wantsExposure === undefined) throw new McpAccessError('VALIDATION_ERROR', 'Give enabled, exposure or both', 400);
+      if (wantsEnabled === undefined && wantsExposure === undefined)
+        throw new McpAccessError('VALIDATION_ERROR', 'Give enabled, exposure or both', 400);
       if (!this.hostGateOn()) {
-        throw new McpAccessError('MCP_NOT_INSTALLED', 'MCP aggregation is not installed on this host: the host gate (HOLA_MCP_ENABLED) is not true.', 409, undefined, { action: NOT_INSTALLED_ACTION });
+        throw new McpAccessError(
+          'MCP_NOT_INSTALLED',
+          'MCP aggregation is not installed on this host: the host gate (HOLA_MCP_ENABLED) is not true.',
+          409,
+          undefined,
+          { action: NOT_INSTALLED_ACTION },
+        );
       }
       if (wantsExposure === 'public') this.checkPublic(update);
 
@@ -143,13 +180,31 @@ abstract class SwitchBase implements McpProviderSwitch {
         ...(wantsExposure === 'public'
           ? { publicAcknowledgedAt: at, ...(by ? { publicAcknowledgedBy: by } : {}) }
           : previous?.publicAcknowledgedAt
-            ? { publicAcknowledgedAt: previous.publicAcknowledgedAt, ...(previous.publicAcknowledgedBy ? { publicAcknowledgedBy: previous.publicAcknowledgedBy } : {}) }
+            ? {
+                publicAcknowledgedAt: previous.publicAcknowledgedAt,
+                ...(previous.publicAcknowledgedBy ? { publicAcknowledgedBy: previous.publicAcknowledgedBy } : {}),
+              }
             : {}),
         changedAt: at,
         ...(by ? { changedBy: by } : {}),
         reason: 'operator',
       };
       await this.write(next);
+    });
+  }
+
+  recordOnIfAbsent(by?: string): Promise<boolean> {
+    // Decided inside the queue: a quarantine, exposure write or load queued ahead of this one wins (#820).
+    return this.queue(async () => {
+      if (!this.hostGateOn() || this.loaded.kind !== 'absent') return false;
+      await this.write({
+        version: FILE_VERSION,
+        enabled: true,
+        changedAt: iso(this.now()),
+        ...(by ? { changedBy: by } : {}),
+        reason: 'operator',
+      });
+      return true;
     });
   }
 
@@ -170,7 +225,11 @@ abstract class SwitchBase implements McpProviderSwitch {
         await this.persist(next);
       } catch (error) {
         // Fail closed: a restored host must not come up on, even if the file cannot be written.
-        getLogger().child({ service: 'mcp-provider-switch' }).warn('Could not persist the restore quarantine of the MCP switch; it stays off in memory', { error: error instanceof Error ? error.message : String(error) });
+        getLogger()
+          .child({ service: 'mcp-provider-switch' })
+          .warn('Could not persist the restore quarantine of the MCP switch; it stays off in memory', {
+            error: error instanceof Error ? error.message : String(error),
+          });
       }
       this.loaded = { kind: 'file', file: next };
     });
@@ -178,13 +237,31 @@ abstract class SwitchBase implements McpProviderSwitch {
 
   private checkPublic(update: McpProviderUpdate): void {
     if (update.acknowledgePublicExposure !== true) {
-      throw new McpAccessError('MCP_PUBLIC_UNACKNOWLEDGED', 'Public exposure needs an explicit acknowledgement.', 400, undefined, { action: 'Confirm public exposure explicitly' });
+      throw new McpAccessError(
+        'MCP_PUBLIC_UNACKNOWLEDGED',
+        'Public exposure needs an explicit acknowledgement.',
+        400,
+        undefined,
+        { action: 'Confirm public exposure explicitly' },
+      );
     }
     if ((clean(this.env.HOLA_AUTH_MODE) ?? 'none') === 'none') {
-      throw new McpAccessError('MCP_PUBLIC_REFUSED', 'Public MCP exposure is refused while HOLA_AUTH_MODE is none.', 409, undefined, { action: 'Public exposure needs Authentik' });
+      throw new McpAccessError(
+        'MCP_PUBLIC_REFUSED',
+        'Public MCP exposure is refused while HOLA_AUTH_MODE is none.',
+        409,
+        undefined,
+        { action: 'Public exposure needs Authentik' },
+      );
     }
     if (!clean(this.env.HOLA_MCP_DOMAIN)) {
-      throw new McpAccessError('MCP_DOMAIN_UNSET', 'Public MCP exposure needs a domain: HOLA_MCP_DOMAIN is not set.', 409, undefined, { action: 'Set HOLA_MCP_DOMAIN and run `hola update`' });
+      throw new McpAccessError(
+        'MCP_DOMAIN_UNSET',
+        'Public MCP exposure needs a domain: HOLA_MCP_DOMAIN is not set.',
+        409,
+        undefined,
+        { action: 'Set HOLA_MCP_DOMAIN and run `hola update`' },
+      );
     }
   }
 
@@ -192,7 +269,13 @@ abstract class SwitchBase implements McpProviderSwitch {
     try {
       await this.persist(next);
     } catch {
-      throw new McpAccessError('MCP_OPERATOR_SWITCH_UNAVAILABLE', 'The MCP operator switch could not be saved; nothing changed.', 503, undefined, { action: 'See the mcp-provider check of `hola doctor`' });
+      throw new McpAccessError(
+        'MCP_OPERATOR_SWITCH_UNAVAILABLE',
+        'The MCP operator switch could not be saved; nothing changed.',
+        503,
+        undefined,
+        { action: 'See the mcp-provider check of `hola doctor`' },
+      );
     }
     this.loaded = { kind: 'file', file: next };
   }
@@ -220,7 +303,7 @@ export class RealMcpProviderSwitch extends SwitchBase {
     return this.host;
   }
 
-  async load(): Promise<void> {
+  protected async read(): Promise<void> {
     try {
       const text = await this.files.read(this.paths.providerSwitch);
       if (text === undefined) {
@@ -255,7 +338,7 @@ export class MockMcpProviderSwitch extends SwitchBase {
     return this.hostGateEnabled;
   }
 
-  async load(): Promise<void> {}
+  protected async read(): Promise<void> {}
 
   protected async persist(file: McpSwitchFile): Promise<void> {
     if (this.failWrites) throw new Error('[mock] write failed');

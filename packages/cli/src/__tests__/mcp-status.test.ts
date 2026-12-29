@@ -143,6 +143,103 @@ describe('hola mcp enable', () => {
   });
 });
 
+// The answer's `changed` and `recorded` decide the sentence (#820).
+const answering = (body: Record<string, unknown>) =>
+  makeWorld({ mcp: { ...makeWorld().raw.mcp, setProvider: vi.fn(async () => ({ ...STATUS, ...body })) } });
+const UNRECORDED = { operatorSwitch: { state: 'absent' } };
+
+describe('hola mcp enable: what the answer says it did (#820)', () => {
+  it('a change prints "MCP aggregation is on."', async () => {
+    const c = capture();
+    await runMcp(['enable'], {}, c.injected(answering({ changed: true, recorded: true })));
+    expect(c.out[0]).toBe('MCP aggregation is on.');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('already on by the host gate with no switch: says the choice was recorded, not that MCP turned on', async () => {
+    const c = capture();
+    await runMcp(['enable'], {}, c.injected(answering({ changed: false, recorded: true })));
+    expect(c.out[0]).toBe('MCP was already on (host gate on); recorded your choice as the operator switch.');
+    expect(c.stdout()).not.toContain('MCP aggregation is on.');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('already on by the switch: says nothing changed', async () => {
+    const c = capture();
+    await runMcp(['enable'], {}, c.injected(answering({ changed: false, recorded: false })));
+    expect(c.out[0]).toBe('MCP aggregation was already on. Nothing changed.');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('an answer without the fields (an older server) reads as a change', async () => {
+    const c = capture();
+    await runMcp(['enable'], {}, c.injected(makeWorld()));
+    expect(c.out[0]).toBe('MCP aggregation is on.');
+  });
+
+  it('--json carries changed and recorded, and nothing else on stdout', async () => {
+    for (const fields of [
+      { changed: true, recorded: true },
+      { changed: false, recorded: true },
+      { changed: false, recorded: false },
+    ]) {
+      const c = capture();
+      await runMcp(['enable'], { json: true }, c.injected(answering(fields)));
+      expect(c.out).toHaveLength(1);
+      expect(JSON.parse(c.out[0]!)).toMatchObject({ effective: 'on', ...fields });
+      expect(c.err).toEqual([]);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('status explains an unset switch while the host gate is on', async () => {
+    const w = makeWorld({ mcp: { ...makeWorld().raw.mcp, status: vi.fn(async () => ({ ...STATUS, ...UNRECORDED })) } });
+    const c = capture();
+    await runMcp(['status'], {}, c.injected(w));
+    expect(c.stdout()).toContain('Operator switch:  not set (on by the host gate; `hola mcp enable` records it)');
+  });
+
+  it('status with the host gate off keeps the plain "not set"', async () => {
+    const off = { ...STATUS, ...UNRECORDED, hostGate: { enabled: false }, effective: 'off' };
+    const w = makeWorld({ mcp: { ...makeWorld().raw.mcp, status: vi.fn(async () => off) } });
+    const c = capture();
+    await runMcp(['status'], {}, c.injected(w));
+    expect(c.stdout()).toMatch(/Operator switch: {2}not set$/m);
+  });
+});
+
+describe('hola mcp disable: what the answer says it did (#820)', () => {
+  it('a change prints "MCP aggregation is off."', async () => {
+    const c = capture();
+    await runMcp(
+      ['disable'],
+      { yes: true },
+      c.injected(answering({ effective: 'off', changed: true, recorded: true })),
+    );
+    expect(c.out[0]).toBe('MCP aggregation is off.');
+  });
+
+  it('already off: says nothing changed', async () => {
+    const c = capture();
+    await runMcp(
+      ['disable'],
+      { yes: true },
+      c.injected(answering({ effective: 'off', changed: false, recorded: false })),
+    );
+    expect(c.out[0]).toBe('MCP aggregation was already off. Nothing changed.');
+  });
+
+  it('--json carries changed and recorded', async () => {
+    const c = capture();
+    await runMcp(
+      ['disable'],
+      { yes: true, json: true },
+      c.injected(answering({ effective: 'off', changed: true, recorded: true })),
+    );
+    expect(JSON.parse(c.out[0]!)).toMatchObject({ effective: 'off', changed: true, recorded: true });
+  });
+});
+
 describe('hola mcp disable', () => {
   it('without a terminal and without --yes → CONFIRMATION_REQUIRED, no request', async () => {
     const w = makeWorld();

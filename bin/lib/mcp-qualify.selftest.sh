@@ -90,7 +90,7 @@ rm -f "$QS_STATE"
 declare -A BUGS=(
   [mcp-freeze-check]="wrong-server-image create-fails bootstrap-fails"
   [mcp-stack-up]="update-fails container-unhealthy wrong-gateway-image env-not-applied"
-  [mcp-switch-on]="enable-fails gateway-stuck"
+  [mcp-switch-on]="enable-fails gateway-stuck enable-unrecorded enable-claims-recorded"
   [mcp-prm-https]="prm-wrong prm-stays-stale"
   [mcp-unauth-401]="no-auth-open 401-leaks-tools no-www-authenticate"
   [mcp-install-fixtures]="same-deployment-none"
@@ -123,6 +123,12 @@ BUGS[mcp-install-fixtures]="no-ca sudo-denied"
 BUGS[mcp-namespacing]="ungranted-listed-none"
 BUGS[mcp-namespacing]="same-tool-twice grant-unapplied"
 
+# Behaviours a case must still accept: each runs like a perturbation and must PASS.
+declare -A ACCEPTS=(
+  # A candidate from before #820 (the frozen cli-v0.11.0-rc.22) records no switch on enable.
+  [mcp-switch-on]="pre-820-candidate"
+)
+
 fn_of() { case "$1" in mcp-stack-up) echo mq_stack_up_case ;; *) local f=${1//-/_}; echo "mq_${f#mcp_}" ;; esac; }
 run_case() { # run_case <id> — the case's exit code; its reason on stdout
   local rc=0; Q_REASON=""; Q_DETAIL=""
@@ -136,6 +142,12 @@ for id in "${MCP_CASES[@]}"; do
     rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"; cp -a "$T/sec" "$T/snap.sec"
     rc=0; reason=$( export QS_BUG=$bug; run_case "$id" ) || rc=$?
     if (( rc != 0 )); then ok; (( VERBOSE == 0 )) || echo "  $id / $bug -> $rc $reason"; else bad "$id passed with $bug"; fi
+    rm -rf "$T/state" "$T/sec"; mv "$T/snap" "$T/state"; mv "$T/snap.sec" "$T/sec"
+  done
+  for variant in ${ACCEPTS[$id]:-}; do
+    rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"; cp -a "$T/sec" "$T/snap.sec"
+    rc=0; reason=$( export QS_BUG=$variant; run_case "$id" ) || rc=$?
+    if (( rc == 0 )); then ok; (( VERBOSE == 0 )) || echo "  $id / $variant accepted"; else bad "$id failed with $variant: rc=$rc $reason"; fi
     rm -rf "$T/state" "$T/sec"; mv "$T/snap" "$T/state"; mv "$T/snap.sec" "$T/sec"
   done
   rc=0; export QS_BUG=""

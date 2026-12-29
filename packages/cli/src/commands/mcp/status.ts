@@ -6,7 +6,9 @@ export function describeStatus(s: McpStatusResponse): string[] {
   const op = s.operatorSwitch;
   const operator =
     op.state === 'absent'
-      ? 'not set'
+      ? s.hostGate.enabled
+        ? 'not set (on by the host gate; `hola mcp enable` records it)'
+        : 'not set'
       : op.state === 'unreadable'
         ? 'unreadable'
         : `${op.state} (${op.reason}, changed ${op.changedAt}${op.changedBy ? ` by ${op.changedBy}` : ''})`;

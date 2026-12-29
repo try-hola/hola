@@ -282,6 +282,14 @@ export interface McpAdapterUsageV1 {
 /** Why MCP is not effectively on. */
 export type McpOffReason = 'not-installed' | 'operator-disabled' | 'operator-switch-unreadable';
 
+/** What `McpRuntime.setEnabled` did (#820). */
+export interface McpSetEnabledResult {
+  /** The effective state changed. */
+  changed: boolean;
+  /** The operator switch was written (and the route audits it). */
+  recorded: boolean;
+}
+
 /**
  * The operator's switch over the host gate (`config/mcp/provider.json`, D05-1). Reads are
  * synchronous over what `load()` and the last `set()` established, so "is MCP on" is one cheap
@@ -299,6 +307,13 @@ export interface McpProviderSwitch {
   exposure(): McpStatusResponse['exposure'];
   /** `enabled` and `exposure` are validated here; throws coded errors (`MCP_NOT_INSTALLED`, `MCP_PUBLIC_*`, …). */
   set(update: McpProviderUpdate, by?: string): Promise<void>;
+  /**
+   * Write the switch on (reason `operator`) only if the host gate is on and no switch is recorded,
+   * decided in the same queue as every other write and the load, so it never overwrites a switch
+   * written meanwhile (#820). Resolves whether it wrote; `MCP_OPERATOR_SWITCH_UNAVAILABLE` when the
+   * write fails.
+   */
+  recordOnIfAbsent(by?: string): Promise<boolean>;
   /** Write the switch off with reason `restore`. Off in memory even if the write fails. */
   quarantine(by?: string): Promise<void>;
 }
@@ -560,8 +575,15 @@ export interface McpRuntime {
    * withhold the route, stop the loop, request a reconcile. On: write the file, then the boot
    * order, so the bars lower only after a confirmed apply. Refuses with `MCP_NOT_INSTALLED` while
    * the host gate is off and `MCP_LEGACY_ISOLATION` under legacy isolation.
+   *
+   * Already on with no switch recorded (the host gate alone decides): writes the switch on and
+   * nothing else, so the gateway is not booted again (#820). Already on by the switch, or already
+   * off: writes nothing. The result says which.
+   *
+   * `recordOnly` (an enable only): do that recording if it applies when the call runs, and nothing
+   * otherwise; the enable sequence is never run, so a caller can order it before other writes.
    */
-  setEnabled(on: boolean, by?: string): Promise<void>;
+  setEnabled(on: boolean, by?: string, options?: { recordOnly?: boolean }): Promise<McpSetEnabledResult>;
   /** Subscribe to state changes of the effective switch, the gateway state or its generations; returns the unsubscribe. */
   onChange(listener: () => void): () => void;
   /** Tell subscribers that something that feeds `mcp_update` may have changed; cheap and idempotent. */

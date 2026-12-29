@@ -612,14 +612,19 @@ OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
 MCP aggregation (spec 002) is **not shipped**. Every setting below is off or blank by default, and
 nothing is exposed on a stock install. Client setup is in [mcp-clients.md](mcp-clients.md).
 
-**Two switches, both needed.** The *host gate* is `HOLA_MCP_ENABLED` (read once at boot; `true`
-switches the provider on, unset, blank or `false` is off, and any other value is off with a
-warning). It also decides whether the gateway and adapter containers exist: they run only under
-the `mcp` Compose profile, so set `HOLA_MCP_ENABLED=true`, add `mcp` to `COMPOSE_PROFILES` and run
-`hola update`. The *operator switch* is `hola mcp enable` / `hola mcp disable` (or the web
-Settings → MCP page); it is stored in `config/mcp/provider.json`. MCP is effective only when both
-allow it, so the operator switch can turn MCP off on a host whose gate is on, and can never turn it
-on when the gate is off (that is refused with `MCP_NOT_INSTALLED`, which names these steps). The
+**The host gate turns MCP on; the operator switch can turn it off.** The *host gate* is
+`HOLA_MCP_ENABLED` (read once at boot; `true` switches the provider on, unset, blank or `false` is
+off, and any other value is off with a warning). It also decides whether the gateway and adapter
+containers exist: they run only under the `mcp` Compose profile, so set `HOLA_MCP_ENABLED=true`,
+add `mcp` to `COMPOSE_PROFILES` and run `hola update`. With the host gate on and no operator switch
+recorded, MCP is on: no second step is needed. The *operator switch* is `hola mcp enable` /
+`hola mcp disable` (or the web Settings → MCP page); it is stored in `config/mcp/provider.json`.
+`hola mcp disable` turns MCP off on a host whose gate is on; `hola mcp enable` turns it back on, or,
+when MCP is already on and no switch is recorded, records that choice without restarting anything
+(`hola mcp status` then reads `Operator switch: on (operator, …)`). The operator switch can never
+turn MCP on when the gate is off: that is refused with `MCP_NOT_INSTALLED`, which names these steps.
+So MCP is on when the host gate is on, the switch does not say off, and the switch file is readable
+(an unreadable one holds MCP off). The
 exposure the operator sets through the API, CLI or web page wins over `HOLA_MCP_EXPOSURE`, which is
 only a seed. A restore leaves the operator switch off, so a restored host starts with MCP off even
 when the host gate is on; enable it again deliberately.

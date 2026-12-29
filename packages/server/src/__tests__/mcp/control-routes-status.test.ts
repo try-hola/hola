@@ -323,11 +323,106 @@ describe('PUT /api/mcp/provider', () => {
     expect(actions).toEqual(['provider.disable', 'provider.enable']);
   });
 
-  test('enabling what is already on, or disabling what is already off, changes and audits nothing', async () => {
+  test('the answer to a disable then an enable says each changed the effective state and was recorded', async () => {
     world = await controlWorld();
-    await world.call('PUT', '/api/mcp/provider', { enabled: true });
-    expect(world.audit()).toHaveLength(0);
+    const off = await world.call('PUT', '/api/mcp/provider', { enabled: false });
+    expect(off.body).toMatchObject({ effective: 'off', changed: true, recorded: true });
+    const on = await world.call('PUT', '/api/mcp/provider', { enabled: true });
+    expect(on.body).toMatchObject({ effective: 'on', changed: true, recorded: true });
+  });
+
+  test('host gate on, no switch recorded: enable records it (one provider.enable), status reads on (operator), the gateway is not restarted (#820)', async () => {
+    world = await controlWorld();
+    const sw = world.rt.providerSwitch as MockMcpProviderSwitch;
+    const before = await world.call('GET', '/api/mcp/status');
+    expect(before.body).toMatchObject({ effective: 'on', operatorSwitch: { state: 'absent' } });
+    const res = await world.call('PUT', '/api/mcp/provider', { enabled: true });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      effective: 'on',
+      changed: false,
+      recorded: true,
+      operatorSwitch: { state: 'on', reason: 'operator' },
+    });
+    expect(sw.writes).toEqual([expect.objectContaining({ version: 1, enabled: true, reason: 'operator' })]);
+    expect(world.audit().map((e) => `${e.action}:${e.outcome}`)).toEqual(['provider.enable:ok']);
     expect(world.gateway.calls).toEqual([]);
+    const after = await world.call('GET', '/api/mcp/status');
+    expect(after.body.operatorSwitch).toMatchObject({ state: 'on', reason: 'operator' });
+  });
+
+  test('enabling what the switch already says is on writes, audits and restarts nothing, and says so', async () => {
+    world = await controlWorld();
+    const sw = world.rt.providerSwitch as MockMcpProviderSwitch;
+    await world.call('PUT', '/api/mcp/provider', { enabled: true });
+    const again = await world.call('PUT', '/api/mcp/provider', { enabled: true });
+    expect(again.body).toMatchObject({ effective: 'on', changed: false, recorded: false });
+    expect(sw.writes).toHaveLength(1);
+    expect(world.audit()).toHaveLength(1);
+    expect(world.gateway.calls).toEqual([]);
+  });
+
+  test('host gate on, no switch recorded: disable writes the switch off and records one provider.disable', async () => {
+    world = await controlWorld();
+    const sw = world.rt.providerSwitch as MockMcpProviderSwitch;
+    const res = await world.call('PUT', '/api/mcp/provider', { enabled: false });
+    expect(res.body).toMatchObject({
+      effective: 'off',
+      changed: true,
+      recorded: true,
+      operatorSwitch: { state: 'off', reason: 'operator' },
+    });
+    expect(sw.writes).toEqual([expect.objectContaining({ enabled: false, reason: 'operator' })]);
+    expect(world.audit().map((e) => `${e.action}:${e.outcome}`)).toEqual(['provider.disable:ok']);
+  });
+
+  test('disabling what is already off writes and audits nothing, and says so', async () => {
+    world = await controlWorld();
+    await world.call('PUT', '/api/mcp/provider', { enabled: false });
+    const again = await world.call('PUT', '/api/mcp/provider', { enabled: false });
+    expect(again.body).toMatchObject({ effective: 'off', changed: false, recorded: false });
+    expect((world.rt.providerSwitch as MockMcpProviderSwitch).writes).toHaveLength(1);
+    expect(world.audit()).toHaveLength(1);
+  });
+
+  test('host gate on, no switch recorded: an enable with an exposure change still records and audits the enable', async () => {
+    world = await controlWorld();
+    const sw = world.rt.providerSwitch as MockMcpProviderSwitch;
+    const res = await world.call('PUT', '/api/mcp/provider', { enabled: true, exposure: 'private' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      effective: 'on',
+      changed: false,
+      recorded: true,
+      operatorSwitch: { state: 'on', reason: 'operator' },
+      exposure: { mode: 'private', source: 'operator' },
+    });
+    expect(sw.writes.map((w) => ({ enabled: w.enabled, exposure: w.exposure }))).toEqual([
+      { enabled: true, exposure: undefined },
+      { enabled: true, exposure: 'private' },
+    ]);
+    expect(world.audit().map((e) => `${e.action}:${e.outcome}`)).toEqual(['provider.enable:ok', 'exposure.set:ok']);
+    expect(world.gateway.calls).toEqual([]);
+  });
+
+  test('host gate on, no switch recorded: a record that cannot be written is the 503, audited once as failed', async () => {
+    world = await controlWorld();
+    const sw = world.rt.providerSwitch as MockMcpProviderSwitch;
+    sw.failWrites = true;
+    const res = await world.call('PUT', '/api/mcp/provider', { enabled: true });
+    expect(res.status).toBe(503);
+    expect(res.body.error).toMatchObject({ code: 'MCP_OPERATOR_SWITCH_UNAVAILABLE' });
+    expect(world.audit().map((e) => `${e.action}:${e.outcome}`)).toEqual(['provider.enable:failed']);
+    expect(sw.operator()).toEqual({ state: 'absent' });
+    expect(world.gateway.calls).toEqual([]);
+  });
+
+  test('an exposure-only answer carries neither changed nor recorded', async () => {
+    world = await controlWorld();
+    const res = await world.call('PUT', '/api/mcp/provider', { exposure: 'private' });
+    expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty('changed');
+    expect(res.body).not.toHaveProperty('recorded');
   });
 
   test('errors carry code, action and request id; a refusal is audited as refused', async () => {
@@ -337,6 +432,8 @@ describe('PUT /api/mcp/provider', () => {
     expect(res.body.error).toMatchObject({ code: 'MCP_NOT_INSTALLED' });
     expect(res.body.error.action).toContain('HOLA_MCP_ENABLED=true');
     expect(res.body.error.requestId).toBeTruthy();
+    expect(world.audit().map((e) => `${e.action}:${e.outcome}`)).toEqual(['provider.enable:refused']);
+    expect((world.rt.providerSwitch as MockMcpProviderSwitch).writes).toEqual([]);
   });
 
   test('exposure: public needs the acknowledgement; the answer reports the operator source', async () => {

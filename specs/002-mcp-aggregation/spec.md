@@ -2130,6 +2130,12 @@ behaviors. Exact route grouping may follow existing conventions.
     and the `mcp` Compose profile) and the operator switch (`config/mcp/provider.json`) are both on;
     the persisted exposure overrides the environment seed and `public` needs an explicit
     acknowledgement on every surface. Every `HOLA_MCP_*` setting treats an empty value as unset.
+  - **Amended 2026-12-29 (#820, owner decision):** the slice 05 amendment above is corrected to
+    match slice 05 Q1 itself: MCP is on when the host gate is on and the operator switch is not off.
+    With no switch recorded, the host gate decides alone and MCP is on; "both are on" read as if a
+    recorded switch were required, which neither Q1 nor the code ever did. `hola mcp disable` turns
+    it off, and `hola mcp enable` records the operator's choice. Defaulting to disabled is the host
+    gate's job: `HOLA_MCP_ENABLED` is unset by default.
 
 #### Added 2026-12-17 (owner decision: name-resolution hardening)
 

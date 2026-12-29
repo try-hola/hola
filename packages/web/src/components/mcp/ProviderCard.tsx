@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { RotateCw } from 'lucide-react';
-import type { McpExposure, McpProviderUpdate, McpStatusResponse } from '@hola/shared';
+import {
+  describeMcpEnabledResult,
+  type McpExposure,
+  type McpProviderUpdate,
+  type McpProviderUpdateResponse,
+  type McpStatusResponse,
+} from '@hola/shared';
 
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { describeMcpError, formatAt, providerBadge } from './format';
@@ -13,7 +19,7 @@ export const ProviderCard: React.FC<{
   statusError: string | null;
   canManage: boolean;
   onRefresh: () => void;
-  setProvider: (update: McpProviderUpdate) => Promise<unknown>;
+  setProvider: (update: McpProviderUpdate) => Promise<McpProviderUpdateResponse>;
   reconcile: () => Promise<{ desiredGeneration: number }>;
 }> = ({ status, stale, statusError, canManage, onRefresh, setProvider, reconcile }) => {
   const [confirm, setConfirm] = useState<'off' | 'public' | null>(null);
@@ -28,6 +34,9 @@ export const ProviderCard: React.FC<{
   const hostOff = !status.hostGate.enabled;
   const exposure = status.exposure.mode;
   const gen = status.gateway;
+  const op = status.operatorSwitch;
+  // With the host gate on and no switch recorded MCP is on; enabling records that choice (#820).
+  const unrecorded = on && op.state === 'absent';
 
   const close = () => {
     setConfirm(null);
@@ -41,8 +50,9 @@ export const ProviderCard: React.FC<{
     setDialogError(null);
     setNotice(null);
     try {
-      await setProvider(update);
+      const res = await setProvider(update);
       close();
+      if (update.enabled !== undefined) setNotice(describeMcpEnabledResult(update.enabled, res));
     } catch (e) {
       const text = describeMcpError(e, 'The change was refused.');
       if (inDialog) setDialogError(text);
@@ -79,7 +89,7 @@ export const ProviderCard: React.FC<{
   return (
     <McpSection
       title="MCP provider"
-      hint="One endpoint that aggregates the MCP tools of the apps you consent to. Off until you switch it on."
+      hint="One endpoint that aggregates the MCP tools of the apps you consent to. Off unless the host gate is on; then on until you switch it off here."
       actions={
         <button type="button" onClick={onRefresh} className={buttonClass()}>
           <RotateCw className="w-3.5 h-3.5" />
@@ -127,6 +137,27 @@ export const ProviderCard: React.FC<{
       )}
 
       <dl className="mt-3 mb-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[13px]">
+        <dt className="text-text-faint">Operator switch</dt>
+        <dd className="m-0" data-testid="mcp-operator-switch">
+          {op.state === 'absent'
+            ? hostOff
+              ? 'Not set'
+              : 'Not set: on because the host gate is on'
+            : op.state === 'unreadable'
+              ? 'Unreadable'
+              : `${op.state === 'on' ? 'On' : 'Off'} (${op.reason}) · ${formatAt(op.changedAt)}${op.changedBy ? ` by ${op.changedBy}` : ''}`}
+          {canManage && unrecorded && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-label="Record as on: the MCP operator switch"
+              onClick={() => void send({ enabled: true }, false)}
+              className={`${buttonClass()} ml-3`}
+            >
+              Record as on
+            </button>
+          )}
+        </dd>
         <dt className="text-text-faint">Endpoint</dt>
         <dd className="m-0 font-mono break-all">
           {status.endpoint.url ?? 'Not published'}

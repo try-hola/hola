@@ -147,8 +147,10 @@ is for a maintainer or early tester who switches it on deliberately. Client form
 [OPERATIONS.md](OPERATIONS.md#mcp-gateway-settings-not-shipped).
 
 - **Host gate and operator switch.** The host sets `HOLA_MCP_ENABLED=true` and the `mcp` Compose
-  profile. The operator then runs `hola mcp enable`. Both must allow it, and `hola mcp disable`
-  turns it off at once (the next request is refused) without editing `.env`.
+  profile. With the host gate on and no operator switch recorded, MCP is on. `hola mcp disable`
+  turns it off at once (the next request is refused) without editing `.env`; `hola mcp enable`
+  turns it back on, or records the choice when it is already on. The switch can never turn MCP on
+  while the host gate is off.
 - **Private or public.** Exposure is private by default. `hola mcp exposure public
   --accept-public-exposure` is an explicit opt-in, refused when the auth mode is `none`.
 - **Targets.** `hola mcp target list` shows each app endpoint, its state and the app's own state

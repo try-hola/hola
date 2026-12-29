@@ -69,7 +69,8 @@ def legacy(s):
 
 
 def effective(s):
-    return s["switch"] == "on" and (not legacy(s) or BUG == "legacy-serves")
+    # An absent switch counts as on: the fake's host gate is on once the stack is up.
+    return s["switch"] in ("on", "absent") and (not legacy(s) or BUG == "legacy-serves")
 
 
 def active_targets(s):
@@ -253,7 +254,7 @@ def cli(args):
         counts = {"targets": {"active": len(list(active_targets(s))), "pending": 0, "degraded": 0, "withdrawn": 0},
                   "bindings": len(s["bindings"]), "activeTokens": sum(not t["revoked"] for t in s["tokens"].values())}
         state = "denied" if legacy(s) and BUG != "legacy-allowed" else "ready"
-        out({"effective": "on" if s["switch"] == "on" else "off",
+        out({"effective": "on" if s["switch"] in ("on", "absent") else "off",
              "operatorSwitch": {"state": s["switch"], "reason": s["reason"]},
              "provider": {"state": state},
              "exposure": {"mode": "public" if BUG == "exposure-public" else "private"},
@@ -266,7 +267,17 @@ def cli(args):
     elif a[:2] == ["mcp", "enable"]:
         if BUG == "enable-fails":
             fail()
-        s["switch"], s["reason"] = "on", "operator"
+        # The #820 fault, MCP on by the host gate and no switch written, three ways: a candidate that
+        # predates the fix (the frozen rc.22; its answer has neither `changed` nor `recorded`, and the
+        # harness accepts it), and two with the new answer that must fail: one that says it recorded
+        # nothing, and one that claims a record it never wrote.
+        unrecorded = BUG in ("pre-820-candidate", "enable-unrecorded", "enable-claims-recorded")
+        changed = s["switch"] == "off"
+        s["switch"], s["reason"] = ("absent" if unrecorded else "on"), "operator"
+        answer = {"effective": "on", "operatorSwitch": {"state": s["switch"], "reason": s["reason"]}}
+        if BUG != "pre-820-candidate":
+            answer.update(changed=changed, recorded=BUG == "enable-claims-recorded" or not unrecorded)
+        out(answer)
         # The OAuth resource is provisioned after the switch, and the gateway serves the metadata only
         # from the generation after that: the first reads still answer from the one before.
         s["prm_stale"] = 2

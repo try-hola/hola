@@ -18,18 +18,20 @@ MCP endpoint:
 | Credential | a Hola MCP token (`hola_mcp_…`) or an Authentik OAuth access token | whatever the app asks for |
 | Who decides what a client may call | the operator: a connection profile with an exact tool list | the app |
 | Tool names | prefixed with a target id, so two apps cannot collide | the app's own |
-| Off by default | yes (host gate and operator switch) | no, it is an ordinary app route |
+| Off by default | yes (the host gate) | no, it is an ordinary app route |
 
 An app's own endpoint keeps working whether or not the platform endpoint exists.
 
 ## Before a client can connect
 
-All of these are separate acts; none implies another.
+All of these are separate acts; none implies another. Step 2 is needed only to turn MCP off or to make it public.
 
 1. **Host gate.** The operator sets `HOLA_MCP_ENABLED=true`, adds `mcp` to `COMPOSE_PROFILES` and
    `HOLA_MCP_DOMAIN` to `.env`, then runs `hola update`. See
    [OPERATIONS.md](OPERATIONS.md#mcp-gateway-settings-not-shipped).
-2. **Operator switch.** `hola mcp enable` (or the web Settings → MCP page). Exposure is **private**
+2. **Operator switch (optional).** With the host gate on and no operator switch recorded, MCP is
+   already on. `hola mcp disable` (or the web Settings → MCP page) turns it off; `hola mcp enable`
+   turns it back on, or records the choice when it is already on. Exposure is **private**
    by default. `hola mcp exposure public --accept-public-exposure` is an explicit opt-in, and it is
    refused when `HOLA_AUTH_MODE=none`.
 3. **Per-deployment consent.** `hola mcp target enable <deploymentId> <endpointId>` for each app

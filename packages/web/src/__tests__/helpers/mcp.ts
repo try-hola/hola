@@ -5,6 +5,7 @@ import type {
   McpProfile,
   McpProfileGrant,
   McpProviderUpdate,
+  McpProviderUpdateResponse,
   McpStatusResponse,
   McpSubjectBinding,
   McpTargetRow,
@@ -192,14 +193,23 @@ export function createFakeMcp() {
   const api = {
     status: op('status', () => db.status),
     targets: op('targets', () => db.targets),
-    setProvider: op('setProvider', (update: McpProviderUpdate) => {
+    // The server's rule (#820): a change writes the switch; an enable with no switch recorded
+    // while MCP is already on records it without a change; anything else writes nothing.
+    setProvider: op('setProvider', (update: McpProviderUpdate): McpProviderUpdateResponse => {
+      let result: { changed: boolean; recorded: boolean } | undefined;
       if (update.enabled !== undefined) {
-        db.status = update.enabled ? status() : offStatus();
+        const wasOn = db.status.effective === 'on';
+        const unrecorded = db.status.operatorSwitch.state === 'absent';
+        result =
+          update.enabled === wasOn
+            ? { changed: false, recorded: update.enabled && unrecorded }
+            : { changed: true, recorded: true };
+        if (result.recorded) db.status = update.enabled ? status() : offStatus();
       }
       if (update.exposure) {
         db.status = { ...db.status, exposure: { mode: update.exposure, source: 'operator' } };
       }
-      return db.status;
+      return result ? { ...db.status, ...result } : db.status;
     }),
     reconcile: op('reconcile', () => ({ requestedAt: '2026-12-19T09:10:00.000Z', desiredGeneration: 5 })),
     profiles: {

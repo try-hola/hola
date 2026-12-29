@@ -2023,7 +2023,7 @@ Critical unless marked (n). Cases a given run cannot perform are critical SKIPs.
 |---|---|---|
 | `mcp-freeze-check` | R1 | Pulled images and bundle digests equal `freeze.json` |
 | `mcp-stack-up` | R6 | `hola update` with profile `mcp`: gateway and adapter containers healthy, from the candidate's compose bundle and server image |
-| `mcp-switch-on` | R6 | `hola mcp enable`; status `enabled`, generation applied |
+| `mcp-switch-on` | R6 | `hola mcp enable`; status `on` with the operator switch recorded `on` (#820; a candidate whose enable answer has no `recorded` predates the fix and is noted, not failed), generation applied |
 | `mcp-prm-https` | R5 | `/.well-known/oauth-protected-resource` over https names the public resource and the https Authentik issuer (#750 item 1) |
 | `mcp-unauth-401` | R11 | No credential → 401 with `WWW-Authenticate`; body carries no tool or schema names |
 | `mcp-install-fixtures` | R7 | Fixture A (no auth, colliding tool names) and fixture B (bearer) installed from the throwaway source, consented |

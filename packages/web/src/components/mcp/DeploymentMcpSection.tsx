@@ -105,7 +105,7 @@ export const DeploymentMcpSection: React.FC<{
             MCP endpoints
           </h2>
           <p className="text-[13px] text-text-muted mb-3.5">
-            Tools this app offers to MCP clients. Off until you enable it here and switch MCP on in{' '}
+            Tools this app offers to MCP clients. Off until you enable it here and MCP is on in{' '}
             <Link to="/settings/mcp" className="text-primary hover:underline">
               Settings → MCP
             </Link>

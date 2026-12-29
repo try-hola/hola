@@ -30,7 +30,7 @@
 | Command | Route(s) | Capability | Notes |
 |---|---|---|---|
 | `hola mcp status [--json]` | 1 | authenticated | text: effective, host gate, switch, exposure (+source), route, gateway state/reason, generations, auth modes, counts, tool coverage; exit 0 even when degraded (a read) |
-| `hola mcp enable [--json]` | 3 `{ enabled: true }` | `manage:system` | `MCP_NOT_INSTALLED` prints the host step |
+| `hola mcp enable [--json]` | 3 `{ enabled: true }` | `manage:system` | `MCP_NOT_INSTALLED` prints the host step; the sentence follows `changed`/`recorded` (amendment 6) |
 | `hola mcp disable [--yes] [--json]` | 3 `{ enabled: false }` | `manage:system` | destructive: confirmation |
 | `hola mcp exposure private\|public [--accept-public-exposure] [--json]` | 3 `{ exposure }` | `manage:system` | `public` without the flag → exit 1, `MCP_PUBLIC_UNACKNOWLEDGED`, no request sent |
 | `hola mcp reconcile [--json]` | 4 | `manage:system` | prints the generation it will apply |
@@ -105,3 +105,10 @@ and passed (2026-12-19). MCP aggregation stays **not shipped**.
    `409` ([mcp-control-api.md § Amendments](./mcp-control-api.md#amendments-from-the-slice-05-implementation-2026-12-19)).
    Neither changes a command's exit status (1).
 6. **Enable is idempotent** (control-API amendment 4): `hola mcp enable` on an enabled platform exits 0.
+   *(Amended 2026-12-29, #820.)* Its first line says what happened: `MCP aggregation is on.` when it
+   changed the state; `MCP was already on (host gate on); recorded your choice as the operator
+   switch.` when the host gate had MCP on and no switch was recorded (under legacy app network
+   isolation that recording is `MCP_LEGACY_ISOLATION`, exit 1, like any enable); `MCP aggregation
+   was already on. Nothing changed.` when the switch already said on. `hola mcp disable` prints
+   `MCP aggregation is off.` or `MCP aggregation was already off. Nothing changed.`. `--json` is the
+   route's answer, with `changed` and `recorded`.
