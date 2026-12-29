@@ -72,17 +72,31 @@ LOG_DIR="$T/logs"; MQ_DIR="$LOG_DIR/mcp"; mkdir -p "$MQ_DIR"; MQ_SEC="$T/sec"; m
 API_KEY=$QS_API_KEY; PROBE_IMAGE=alpine:3.20
 qr_init "$T/report.json" "$CANDIDATE" "" >/dev/null 2>&1 || true
 
+# The fake host models the real one: the SSH user is not root, so a write under /etc/docker
+# fails unless it goes through sudo (q_ssh_root). Checked here so the model cannot quietly
+# become root again, which is how a bare write under /etc/docker once passed every case.
+export QS_BUG=""
+if fake ssh "mkdir -p /etc/docker/certs.d/probe:1 && cat > /etc/docker/certs.d/probe:1/ca.crt" </dev/null 2>/dev/null; then
+  bad "the fake host let an unprivileged write under /etc/docker through"; else ok; fi
+if fake ssh "sudo -n mkdir -p /etc/docker/certs.d/probe:1 && cat > /etc/docker/certs.d/probe:1/ca.crt" </dev/null 2>/dev/null; then
+  bad "the fake host let the unprivileged half of a sudo command line write under /etc/docker"; else ok; fi
+if q_ssh_root "sh -c 'mkdir -p /etc/docker/certs.d/probe:1 && cat > /etc/docker/certs.d/probe:1/ca.crt'" </dev/null 2>/dev/null; then
+  ok; else bad "q_ssh_root could not write under /etc/docker on the fake host"; fi
+if QS_BUG=sudo-denied q_ssh_root "sh -c 'mkdir -p /etc/docker/certs.d/probe:1'" </dev/null 2>/dev/null; then
+  bad "the fake host's sudo-denied still let q_ssh_root write"; else ok; fi
+rm -f "$QS_STATE"
+
 # The perturbations of each case: every one must turn that case red.
 declare -A BUGS=(
   [mcp-freeze-check]="wrong-server-image create-fails bootstrap-fails"
   [mcp-stack-up]="update-fails container-unhealthy wrong-gateway-image env-not-applied"
   [mcp-switch-on]="enable-fails gateway-stuck"
-  [mcp-prm-https]="prm-wrong"
+  [mcp-prm-https]="prm-wrong prm-stays-stale"
   [mcp-unauth-401]="no-auth-open 401-leaks-tools no-www-authenticate"
   [mcp-install-fixtures]="same-deployment-none"
   [mcp-install-pilot]="wrong-digest"
   [mcp-two-installs]="same-deployment"
-  [mcp-token-flow]="ungranted-listed sdk-fails sdk-install-fails"
+  [mcp-token-flow]="ungranted-listed sdk-fails sdk-install-fails grant-unapplied"
   [mcp-oauth-pkce]="signin-fails no-oauth"
   [mcp-namespacing]="stop-keeps-tools-none"
   [mcp-protocol-versions]="version-breaks"
@@ -98,16 +112,16 @@ declare -A BUGS=(
   [mcp-lifecycle]="stop-keeps-tools start-loses-tools uninstall-keeps"
   [mcp-reload-failure]="validator-accepts restart-loses-withdrawal grant-revoke-ignored"
   [mcp-dependency-faults]="upstream-down-serves adapter-down-serves no-recovery"
-  [mcp-bounds]="no-bound no-idle-timeout retried no-cap huge-wedges no-rate-limit"
+  [mcp-bounds]="no-bound no-idle-timeout retried no-cap huge-wedges no-rate-limit limits-unapplied"
   [mcp-ordinary-apps]="app-unreachable render-changes"
   [mcp-private-exposure]="sources-ignored exposure-public"
-  [mcp-pilot-scope]="fresh-direct-open upgrade-closes-direct ungranted-served"
+  [mcp-pilot-scope]="fresh-direct-open upgrade-closes-direct ungranted-served grant-unapplied"
   [mcp-teardown]="uninstall-keeps"
 )
 # Cases whose healthy run is itself the check (nothing to perturb is listed as `-none`).
-BUGS[mcp-install-fixtures]="no-ca"
+BUGS[mcp-install-fixtures]="no-ca sudo-denied"
 BUGS[mcp-namespacing]="ungranted-listed-none"
-BUGS[mcp-namespacing]="same-tool-twice"
+BUGS[mcp-namespacing]="same-tool-twice grant-unapplied"
 
 fn_of() { case "$1" in mcp-stack-up) echo mq_stack_up_case ;; *) local f=${1//-/_}; echo "mq_${f#mcp_}" ;; esac; }
 run_case() { # run_case <id> — the case's exit code; its reason on stdout
