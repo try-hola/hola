@@ -9,6 +9,36 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 Nothing yet.
 
+## 0.11.0-rc.23 (`cli-v0.11.0-rc.23`), 2026-12-29
+
+### Added
+
+- **Dashboard on phones** (#823): below 768 px the sidebar becomes a navigation drawer, pages
+  fit a 390 px screen without sideways scrolling, wide tables scroll inside their cards, and
+  content stays clear of the iOS home bar. Below 1024 px the Deployments table becomes stacked
+  rows. The desktop layout is unchanged. Checked in browser emulation, not on a real iPhone.
+
+### Fixed
+
+- **MCP refuses browser requests** (#830): MCP aggregation is experimental, off by default and
+  not shipped as supported. The platform MCP route now answers `403` to any request that
+  carries an `Origin` header, before it looks at the credential. Requests without one (the CLI,
+  SDK and desktop clients) are decided as before, so browser-based clients are refused.
+- **The MCP gateway catches up after a lifecycle job** (#830, MCP not shipped): when an app
+  with consented MCP endpoints ends a job running (an update or upgrade, start, rollback,
+  restart or profile change), the gateway is re-attached to it and its configuration
+  re-applied. Before, a step that cycled the app's containers could leave the gateway detached
+  until the next consent change, while the target still read `active`.
+- **`hola mcp enable` records your choice** (#827,
+  [#820](https://github.com/try-hola/hola/issues/820); MCP not shipped): on a host whose host
+  gate already has MCP on, it now records the operator switch and its audit entry instead of
+  doing nothing. The CLI and Settings → MCP say whether anything changed. Settings → MCP shows
+  the operator switch and has an admin-only **Record as on** button, and `hola mcp status`
+  words an unset switch as `not set (on by the host gate; hola mcp enable records it)`.
+- **`hola install --json` says why preflight failed** (#829): the error carries
+  `PREFLIGHT_FAILED`, a message naming each blocking check and its detail, and the checks in
+  `details.checks`, instead of only "Preflight failed.". Text mode prints the same message.
+
 ## 0.11.0-rc.22 (`cli-v0.11.0-rc.22`), 2026-12-28
 
 ### Added
