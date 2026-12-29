@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `72ad6f902ff58b128625125be34b80d0e40554cc7f20f23d025b40457099ed45`.
+Approval on record: absent. Input fingerprint: `af1a9246d12f88a58a59ce3d29f2c08a7aa186933741313e9980b49771bbe43e`.
 
 ## Why
 
@@ -14,11 +14,11 @@ Approval on record: absent. Input fingerprint: `72ad6f902ff58b128625125be34b80d0
 | --- | --- | --- |
 | - | approval-absent | the owner has not recorded an approval |
 | - | candidate-not-frozen | the candidate is not frozen: 8 problem(s), see candidate.problems |
-| - | no-qualified-report | no real-host qualification report is committed |
+| - | no-qualified-report | no committed report is a QUALIFIED real-host run of this candidate tag and commit |
 | - | preview-not-authorized | the owner has not authorized an external preview |
 | G01 | gate-not-verified | G01 is In progress with 2 open blocker(s) |
 | G02 | gate-missing-candidate-evidence | G02 has no passing evidence carrying the current candidate fingerprint |
-| G02 | gate-not-verified | G02 is In progress with 6 open blocker(s) |
+| G02 | gate-not-verified | G02 is In progress with 4 open blocker(s) |
 | G03 | gate-not-verified | G03 is In progress with 1 open blocker(s) |
 | G04 | gate-missing-candidate-evidence | G04 has no passing evidence carrying the current candidate fingerprint |
 | G04 | gate-not-verified | G04 is In progress with 1 open blocker(s) |
@@ -57,7 +57,7 @@ Not frozen because:
 | Gate | Title | Status | Passed | Candidate-bound | Counting evidence | Open blockers | Open tasks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | G01 | An unfamiliar user installs Hola from public instructions and opens their first app without help. | In progress | no | no | 0/1 | 2 | 16, 17, 32, 45 |
-| G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | no | yes | 0/2 | 6 | 13, 15 |
+| G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | no | yes | 0/4 | 4 | 13, 15 |
 | G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | no | no | 0/1 | 1 | 01, 02, 03, 04, 06, 07, 08, 10 |
 | G04 | App/control-plane boundaries and privilege grants validated with positive and negative tests. | In progress | no | yes | 0/1 | 1 | 01, 02, 03 |
 | G05 | Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy. | In progress | no | yes | 0/2 | 1 | 05, 29 |
@@ -79,9 +79,7 @@ Not frozen because:
 - No candidate version, tag or built artifacts exist, so there is nothing for a real-host run to qualify (docs/release/candidate.json). Removable by: Owner chooses the candidate version.
 - Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision. Removable by: Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
 - `integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action). Removable by: Owner marks the check required after 10 green runs.
-- No Proxmox endpoint or self-hosted runner: no real `bin/vm-qualify` run exists, so there is no real-host bootstrap, update or recovery evidence. Removable by: Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.
-- No Docker daemon in the authoring environment: `bun run test:integration` was not run here. Integration remains unverified until CI runs it. Removable by: The first CI run of integration.yml on the PR for this branch (green, with a Docker daemon).
-- The default suite is not hermetic: catalog-oci.test.ts fetches httpbin.org and its catch-all tests cannot fail (try-hola/hola#634). Removable by: hola#634 resolved.
+- No real-host replacement-host recovery evidence: the opt-in `recovery` phase of bin/vm-qualify has not run (the 2026-12-28 run used --phase all, which is fresh and update only; G06, task 11, hola#646). Removable by: Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).
 
 ### G03 open blockers
 
@@ -156,9 +154,9 @@ Not frozen because:
 | 10 | P0 | In progress | data-loss/high | hola#413, hola#573 | 4 | 4 |
 | 11 | P0 | In progress | data-loss/high | hola#499 | 3 | 4 |
 | 12 | P0 | In progress | security/medium | hola#417 | 4 | 3 |
-| 13 | P0 | In progress | security/medium | hola#244, hola#532, hola#543, hola#634, hola#635 | 6 | 5 |
+| 13 | P0 | In progress | security/medium | hola#244, hola#532, hola#543, hola#634, hola#635 | 8 | 3 |
 | 14 | P0 | In progress | security/medium | hola#593 | 3 | 2 |
-| 15 | P0 | In progress | - | - | 3 | 4 |
+| 15 | P0 | In progress | - | - | 4 | 3 |
 | 16 | P1 | In review | - | hola#681, hola#684 | 5 | 3 |
 | 17 | P1 | In review | - | hola#452, hola#681 | 5 | 2 |
 | 18 | P1 | In review | - | hola#614, hola#615, hola#616, hola#617, hola#618, hola#619, hola#620, hola#681 | 3 | 1 |
@@ -192,7 +190,9 @@ Not frozen because:
 
 ## Qualification reports
 
-None committed. No real-host qualification of this candidate exists.
+| File | Verdict | Counted | Why |
+| --- | --- | --- | --- |
+| qualification/2026-12-28-cli-v0.11.0-rc.22-QUALIFIED.json | QUALIFIED | no | no candidate tag has been chosen |
 
 ## Catalog
 
@@ -277,13 +277,13 @@ Open critical issues: none.
 - Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. (hola#681)
 - Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716. (hola#716)
 - Owner provides the infrastructure above; hola#691 tracks the run. (hola#691)
-- Owner provides the infrastructure listed in docs/release/README.md (Proxmox token, template VM, `hola-qualify` runner, test CA) and a real run is committed.
 - Owner provides the infrastructure; the findings are re-run on the candidate. (hola#691)
 - Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install. (hola#695)
 - Owner ratifies (or records why not) ADR 0005.
 - Owner review of the private drafts; re-run the drafts validation on the day they are published.
 - Owner reviews and approves or rejects the private draft.
 - Owner reviews the private drafts.
+- Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646). (hola#646)
 - Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552). (hola#652)
 - Owner runs the Hangar governance checks across both repositories and records the result.
 - Owner runs the image and attestation commands in docs/release/ARTIFACT_TRUST.md "Verify by hand" against cli-v0.11.0-rc.19 or later and records the result (hola#652). (hola#652)
