@@ -164,13 +164,24 @@ mq_running() {
   [[ "$s" == "true healthy" || "$s" == "true none" ]]
 }
 mq_switch_on() {
-  at_cli mcp enable > "$MQ_DIR/enable.log" 2>&1 || { mq_fail "hola mcp enable failed"; return 1; }
+  local answer record
+  answer=$(at_cli mcp enable --json 2>"$MQ_DIR/enable.log") || { mq_fail "hola mcp enable failed"; return 1; }
+  printf '%s\n' "$answer" > "$MQ_DIR/enable.json"
+  jq -e 'type == "object"' >/dev/null 2>&1 <<<"$answer" || { mq_fail "hola mcp enable --json did not answer a JSON object"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_status_is '.effective == "on"' || { mq_fail "status does not read on"; return 1; }
-  # The enable is recorded as the operator switch (config/mcp/provider.json), not left to the host gate (#820).
-  mq_status_is '.operatorSwitch.state == "on"' || { mq_fail "enable recorded no operator switch (config/mcp/provider.json)"; return 1; }
+  # The enable is recorded as the operator switch (config/mcp/provider.json), not left to the host
+  # gate (#820). The fix also added `changed` and `recorded` to the answer, so a candidate whose answer
+  # carries them must have recorded it; one without them predates the fix (the frozen
+  # cli-v0.11.0-rc.22) and is noted in the detail instead of failed.
+  if jq -e 'has("recorded")' >/dev/null <<<"$answer"; then
+    mq_status_is '.operatorSwitch.state == "on"' || { mq_fail "enable recorded no operator switch (config/mcp/provider.json)"; return 1; }
+    record="recorded"
+  else
+    record="not checked: the candidate predates #820 (its enable answer has no recorded)"
+  fi
   mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || { mq_fail "the gateway did not apply its generation"; return 1; }
   local s; s=$(mq_status)
-  Q_DETAIL=$(jq -c '{generation: .gateway.appliedGeneration, limits: .gateway.limits, concurrencyBound: .gateway.concurrencyBound, route: .endpoint.route}' <<<"$s")
+  Q_DETAIL=$(jq -c --arg record "$record" '{generation: .gateway.appliedGeneration, limits: .gateway.limits, concurrencyBound: .gateway.concurrencyBound, route: .endpoint.route, operatorSwitch: {state: .operatorSwitch.state, record: $record}}' <<<"$s")
 }
 # The OAuth resource is provisioned after the switch is on, and the gateway serves the metadata
 # only from the generation that follows it. Status names no generation for that resource (a

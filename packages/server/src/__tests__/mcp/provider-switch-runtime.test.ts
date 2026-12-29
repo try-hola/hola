@@ -30,6 +30,11 @@ function build(opts: { hostGate?: boolean; file?: McpSwitchFile; isolation?: 'en
     log.push(`switch:${update.enabled ? 'on' : 'off'}`);
     return set(update, by);
   };
+  const recordOnIfAbsent = sw.recordOnIfAbsent.bind(sw);
+  sw.recordOnIfAbsent = async (by) => {
+    log.push('switch:on');
+    return recordOnIfAbsent(by);
+  };
   const store = new MockMcpAdapterStoreWriter();
   for (const m of ['barAll', 'lowerBarrier', 'raiseBarrier'] as const) {
     const original = store[m].bind(store) as (...a: never[]) => Promise<void>;
@@ -201,7 +206,7 @@ describe('with the host gate on and no switch recorded (#820)', () => {
     expect(sw.writes).toHaveLength(1);
   });
 
-  test('the change is announced to subscribers, so `mcp_update` carries the recorded switch', async () => {
+  test('subscribers are told of the write (the `mcp_update` publisher drops it: its signature is unchanged)', async () => {
     const { rt } = build();
     await rt.start();
     let n = 0;
@@ -245,6 +250,29 @@ describe('with the host gate on and no switch recorded (#820)', () => {
     const { rt } = build({ file: OFF_FILE });
     await rt.start();
     expect(await rt.setEnabled(true)).toEqual({ changed: true, recorded: true });
+  });
+
+  test('recordOnly never runs the enable sequence: with MCP off it writes and starts nothing', async () => {
+    const { rt, log, sw } = build({ file: OFF_FILE });
+    await rt.start();
+    log.length = 0;
+    expect(await rt.setEnabled(true, 'Administrator', { recordOnly: true })).toEqual({
+      changed: false,
+      recorded: false,
+    });
+    expect(log).toEqual([]);
+    expect(sw.writes).toEqual([]);
+    expect(sw.effective().on).toBe(false);
+  });
+
+  test('under legacy isolation, recording is refused like any enable: MCP_LEGACY_ISOLATION, nothing written', async () => {
+    const { rt, log, sw } = build({ isolation: 'legacy' });
+    await rt.start();
+    log.length = 0;
+    await expect(rt.setEnabled(true)).rejects.toMatchObject({ code: 'MCP_LEGACY_ISOLATION', status: 409 });
+    expect(log).toEqual([]);
+    expect(sw.writes).toEqual([]);
+    expect(sw.operator()).toEqual({ state: 'absent' });
   });
 
   test('with the host gate off, enable is still MCP_NOT_INSTALLED and nothing is recorded', async () => {

@@ -385,6 +385,38 @@ describe('PUT /api/mcp/provider', () => {
     expect(world.audit()).toHaveLength(1);
   });
 
+  test('host gate on, no switch recorded: an enable with an exposure change still records and audits the enable', async () => {
+    world = await controlWorld();
+    const sw = world.rt.providerSwitch as MockMcpProviderSwitch;
+    const res = await world.call('PUT', '/api/mcp/provider', { enabled: true, exposure: 'private' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      effective: 'on',
+      changed: false,
+      recorded: true,
+      operatorSwitch: { state: 'on', reason: 'operator' },
+      exposure: { mode: 'private', source: 'operator' },
+    });
+    expect(sw.writes.map((w) => ({ enabled: w.enabled, exposure: w.exposure }))).toEqual([
+      { enabled: true, exposure: undefined },
+      { enabled: true, exposure: 'private' },
+    ]);
+    expect(world.audit().map((e) => `${e.action}:${e.outcome}`)).toEqual(['provider.enable:ok', 'exposure.set:ok']);
+    expect(world.gateway.calls).toEqual([]);
+  });
+
+  test('host gate on, no switch recorded: a record that cannot be written is the 503, audited once as failed', async () => {
+    world = await controlWorld();
+    const sw = world.rt.providerSwitch as MockMcpProviderSwitch;
+    sw.failWrites = true;
+    const res = await world.call('PUT', '/api/mcp/provider', { enabled: true });
+    expect(res.status).toBe(503);
+    expect(res.body.error).toMatchObject({ code: 'MCP_OPERATOR_SWITCH_UNAVAILABLE' });
+    expect(world.audit().map((e) => `${e.action}:${e.outcome}`)).toEqual(['provider.enable:failed']);
+    expect(sw.operator()).toEqual({ state: 'absent' });
+    expect(world.gateway.calls).toEqual([]);
+  });
+
   test('an exposure-only answer carries neither changed nor recorded', async () => {
     world = await controlWorld();
     const res = await world.call('PUT', '/api/mcp/provider', { exposure: 'private' });

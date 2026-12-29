@@ -200,6 +200,24 @@ describe('Settings → MCP: provider card', () => {
     ).toBeInTheDocument();
   });
 
+  it('a refused recording shows the refusal and keeps the switch unset with its button', async () => {
+    fake.db.status = status({ operatorSwitch: { state: 'absent' } });
+    fake.failures.set(
+      'setProvider',
+      httpError(409, 'MCP aggregation cannot be enabled while app network isolation is legacy.', {
+        action: 'Set HOLA_APP_NETWORK_ISOLATION=enforce and run `hola update`',
+      }),
+    );
+    renderPage();
+    const record = await screen.findByRole('button', { name: /record as on/i }, WAIT);
+    expect(record).toHaveAccessibleName('Record as on: the MCP operator switch');
+    fireEvent.click(record);
+    expect(await screen.findByText(/network isolation is legacy/i, undefined, WAIT)).toBeInTheDocument();
+    expect(screen.queryByText(/recorded your choice/i)).toBeNull();
+    expect(screen.getByTestId('mcp-operator-switch')).toHaveTextContent('Not set: on because the host gate is on');
+    expect(screen.getByRole('button', { name: /record as on/i })).toBeEnabled();
+  });
+
   it('a read-only principal sees the unset switch but no button to record it', async () => {
     fake.db.principal = READ_ONLY;
     fake.db.status = status({ operatorSwitch: { state: 'absent' } });

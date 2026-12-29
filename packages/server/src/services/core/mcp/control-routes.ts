@@ -229,6 +229,33 @@ async function putProvider(ctx: McpControlContext): Promise<Response> {
   const audit = (action: McpAuditAction, outcome: 'ok' | 'refused' | 'failed', reason?: string) =>
     rt.audit.append({ action, ...(actor ? { by: actor } : {}), outcome, ...(reason ? { reason } : {}) });
 
+  const setEnabled = async (enabled: boolean, recordOnly = false): Promise<McpSetEnabledResult> => {
+    const action: McpAuditAction = enabled ? 'provider.enable' : 'provider.disable';
+    let done: McpSetEnabledResult;
+    try {
+      done = await rt.setEnabled(enabled, actor, { recordOnly });
+    } catch (error) {
+      await audit(
+        action,
+        error instanceof McpAccessError && error.status >= 500 ? 'failed' : 'refused',
+        reasonOf(error),
+      );
+      throw error;
+    }
+    // One entry per write of the switch, including an enable that only records what the host gate
+    // already turned on (#820); a request that wrote nothing is not audited.
+    if (done.recorded) await audit(action, 'ok');
+    return done;
+  };
+  // An enable that only records the switch (#820) goes before an exposure change in the same request:
+  // that write would otherwise record the absent switch as on itself, unaudited, and leave the enable
+  // nothing to record. `recordOnly` never runs the enable sequence, so nothing is exposed earlier; if
+  // the state moved meanwhile it does nothing and the enable below runs after the exposure as before.
+  const recordFirst =
+    update.enabled === true && rt.providerSwitch.effective().on && rt.providerSwitch.operator().state === 'absent';
+  let result: McpSetEnabledResult | undefined = recordFirst ? await setEnabled(true, true) : undefined;
+  const recordedFirst = result?.recorded === true;
+
   if (update.exposure !== undefined) {
     try {
       await rt.providerSwitch.set(
@@ -252,23 +279,7 @@ async function putProvider(ctx: McpControlContext): Promise<Response> {
     // The route file follows the effective exposure; ask for the pass that rewrites it.
     void services.deployments.requestMcpReconcile?.();
   }
-  let result: McpSetEnabledResult | undefined;
-  if (update.enabled !== undefined) {
-    const action: McpAuditAction = update.enabled ? 'provider.enable' : 'provider.disable';
-    try {
-      result = await rt.setEnabled(update.enabled, actor);
-    } catch (error) {
-      await audit(
-        action,
-        error instanceof McpAccessError && error.status >= 500 ? 'failed' : 'refused',
-        reasonOf(error),
-      );
-      throw error;
-    }
-    // One entry per write of the switch, including an enable that only records what the host gate
-    // already turned on (#820); a request that wrote nothing is not audited.
-    if (result.recorded) await audit(action, 'ok');
-  }
+  if (update.enabled !== undefined && !recordedFirst) result = await setEnabled(update.enabled);
   rt.notifyChange();
   const status = await readMcpStatus(services, ctx.env, (ctx.now ?? (() => new Date()))());
   const body: McpProviderUpdateResponse = result

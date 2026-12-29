@@ -136,8 +136,8 @@ class Runtime implements McpRuntime {
   }
 
   /** Disable and enable sequences (D05-2); one at a time. */
-  setEnabled(on: boolean, by?: string): Promise<McpSetEnabledResult> {
-    const run = this.serial.then(() => (on ? this.enable(by) : this.disable(by)));
+  setEnabled(on: boolean, by?: string, options: { recordOnly?: boolean } = {}): Promise<McpSetEnabledResult> {
+    const run = this.serial.then(() => (on ? this.enable(by, options.recordOnly === true) : this.disable(by)));
     this.serial = run.catch(() => undefined);
     return run;
   }
@@ -165,15 +165,8 @@ class Runtime implements McpRuntime {
     return { changed: true, recorded: true };
   }
 
-  private async enable(by?: string): Promise<McpSetEnabledResult> {
-    if (this.providerSwitch.effective().on) {
-      // Already on: re-running the boot order would bar every profile for nothing. With no switch
-      // recorded the host gate alone turned MCP on; record the operator's choice and do nothing else (#820).
-      if (this.providerSwitch.operator().state !== 'absent') return { changed: false, recorded: false };
-      await this.providerSwitch.set({ enabled: true }, by);
-      this.notifyChange();
-      return { changed: false, recorded: true };
-    }
+  /** `MCP_LEGACY_ISOLATION`: neither turning MCP on nor recording it as on is accepted under legacy isolation. */
+  private refuseUnderLegacyIsolation(): void {
     const deployments = this.boundDeployments as { networkIsolationMode?: () => string } | undefined;
     if (this.hostGate && deployments?.networkIsolationMode?.() === 'legacy') {
       throw new McpAccessError(
@@ -184,6 +177,24 @@ class Runtime implements McpRuntime {
         { action: 'Set HOLA_APP_NETWORK_ISOLATION=enforce and run `hola update`' },
       );
     }
+  }
+
+  private async enable(by?: string, recordOnly = false): Promise<McpSetEnabledResult> {
+    if (this.providerSwitch.effective().on) {
+      // Already on: re-running the boot order would bar every profile for nothing. With no switch
+      // recorded the host gate alone turned MCP on; record the operator's choice and do nothing else (#820).
+      if (this.providerSwitch.operator().state !== 'absent') return { changed: false, recorded: false };
+      // The recording is an enable like any other: refused where the full sequence would be.
+      this.refuseUnderLegacyIsolation();
+      // Conditional and atomic in the switch's queue: a switch written since the check above (a
+      // restore quarantine, an exposure change, the boot-time load) is left as it is.
+      if (!(await this.providerSwitch.recordOnIfAbsent(by))) return { changed: false, recorded: false };
+      this.notifyChange();
+      return { changed: false, recorded: true };
+    }
+    // The state moved since the caller looked: it runs the whole enable itself, in its own order.
+    if (recordOnly) return { changed: false, recorded: false };
+    this.refuseUnderLegacyIsolation();
     await this.providerSwitch.set({ enabled: true }, by);
     // The boot order again; the bars lower only after a confirmed apply.
     await this.gateway.beginBoot();

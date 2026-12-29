@@ -39,7 +39,10 @@ describe('effective state', () => {
 
   test('{ enabled: false } is off even with the host gate on', async () => {
     const files = new MockMcpFileStore();
-    await files.writePrivateFile(paths.providerSwitch, JSON.stringify({ version: 1, enabled: false, changedAt: '2026-12-01T00:00:00Z', reason: 'operator' }));
+    await files.writePrivateFile(
+      paths.providerSwitch,
+      JSON.stringify({ version: 1, enabled: false, changedAt: '2026-12-01T00:00:00Z', reason: 'operator' }),
+    );
     const { sw } = build({ HOLA_MCP_ENABLED: 'true' }, files);
     await sw.load();
     expect(sw.effective()).toEqual({ on: false, reason: 'operator-disabled' });
@@ -48,10 +51,28 @@ describe('effective state', () => {
 
   test.each([
     ['not JSON', '{nope'],
-    ['an unknown key', JSON.stringify({ version: 1, enabled: true, changedAt: '2026-12-01T00:00:00Z', reason: 'operator', extra: 1 })],
-    ['a wrong version', JSON.stringify({ version: 2, enabled: true, changedAt: '2026-12-01T00:00:00Z', reason: 'operator' })],
-    ['a wrong type', JSON.stringify({ version: 1, enabled: 'yes', changedAt: '2026-12-01T00:00:00Z', reason: 'operator' })],
-    ['an unknown exposure', JSON.stringify({ version: 1, enabled: true, exposure: 'world', changedAt: '2026-12-01T00:00:00Z', reason: 'operator' })],
+    [
+      'an unknown key',
+      JSON.stringify({ version: 1, enabled: true, changedAt: '2026-12-01T00:00:00Z', reason: 'operator', extra: 1 }),
+    ],
+    [
+      'a wrong version',
+      JSON.stringify({ version: 2, enabled: true, changedAt: '2026-12-01T00:00:00Z', reason: 'operator' }),
+    ],
+    [
+      'a wrong type',
+      JSON.stringify({ version: 1, enabled: 'yes', changedAt: '2026-12-01T00:00:00Z', reason: 'operator' }),
+    ],
+    [
+      'an unknown exposure',
+      JSON.stringify({
+        version: 1,
+        enabled: true,
+        exposure: 'world',
+        changedAt: '2026-12-01T00:00:00Z',
+        reason: 'operator',
+      }),
+    ],
   ])('unreadable (%s) → off with operator-switch-unreadable, never on', async (_name, text) => {
     const files = new MockMcpFileStore();
     await files.writePrivateFile(paths.providerSwitch, text);
@@ -89,7 +110,13 @@ describe('writes', () => {
     await sw.set({ enabled: false }, 'Administrator');
     expect(files.files.get(paths.providerSwitch)!.mode).toBe(0o600);
     expect(files.renames).toContain(paths.providerSwitch);
-    expect(stored(files)).toEqual({ version: 1, enabled: false, changedAt: '2026-12-19T10:00:00Z', changedBy: 'Administrator', reason: 'operator' });
+    expect(stored(files)).toEqual({
+      version: 1,
+      enabled: false,
+      changedAt: '2026-12-19T10:00:00Z',
+      changedBy: 'Administrator',
+      reason: 'operator',
+    });
     expect(sw.effective()).toEqual({ on: false, reason: 'operator-disabled' });
     const again = new RealMcpProviderSwitch(files, paths, { env: { HOLA_MCP_ENABLED: 'true' } });
     await again.load();
@@ -100,7 +127,10 @@ describe('writes', () => {
     const { sw, files } = build({ HOLA_MCP_ENABLED: 'true' });
     await sw.load();
     files.failWrites = () => true;
-    await expect(sw.set({ enabled: false })).rejects.toMatchObject({ code: 'MCP_OPERATOR_SWITCH_UNAVAILABLE', status: 503 });
+    await expect(sw.set({ enabled: false })).rejects.toMatchObject({
+      code: 'MCP_OPERATOR_SWITCH_UNAVAILABLE',
+      status: 503,
+    });
     expect(sw.effective()).toEqual({ on: true });
     expect(files.files.has(paths.providerSwitch)).toBe(false);
   });
@@ -176,7 +206,11 @@ describe('exposure', () => {
     const { sw, files } = build({ HOLA_MCP_ENABLED: 'true', ...AUTHENTIK });
     await sw.load();
     await sw.set({ exposure: 'public', acknowledgePublicExposure: true }, 'Administrator');
-    expect(stored(files)).toMatchObject({ exposure: 'public', publicAcknowledgedAt: '2026-12-19T10:00:00Z', publicAcknowledgedBy: 'Administrator' });
+    expect(stored(files)).toMatchObject({
+      exposure: 'public',
+      publicAcknowledgedAt: '2026-12-19T10:00:00Z',
+      publicAcknowledgedBy: 'Administrator',
+    });
     expect(sw.exposure()).toEqual({ mode: 'public', source: 'operator', publicAcknowledgedAt: '2026-12-19T10:00:00Z' });
     await sw.set({ exposure: 'private' });
     expect(sw.exposure().mode).toBe('private');
@@ -192,5 +226,74 @@ describe('the mock', () => {
     mock.hostGateEnabled = false;
     expect(mock.effective().reason).toBe('not-installed');
     await expect(mock.set({ enabled: true })).rejects.toMatchObject({ code: 'MCP_NOT_INSTALLED' });
+  });
+});
+
+describe('recordOnIfAbsent (#820)', () => {
+  const OFF = JSON.stringify({ version: 1, enabled: false, changedAt: '2026-12-01T00:00:00Z', reason: 'operator' });
+
+  test('host gate on, no switch: writes { enabled: true, reason: operator } 0600 and resolves true', async () => {
+    const { sw, files } = build({ HOLA_MCP_ENABLED: 'true' });
+    await sw.load();
+    expect(await sw.recordOnIfAbsent('Administrator')).toBe(true);
+    expect(stored(files)).toEqual({
+      version: 1,
+      enabled: true,
+      changedAt: '2026-12-19T10:00:00Z',
+      changedBy: 'Administrator',
+      reason: 'operator',
+    });
+    expect(files.files.get(paths.providerSwitch)!.mode).toBe(0o600);
+    expect(sw.operator()).toMatchObject({ state: 'on', reason: 'operator', changedBy: 'Administrator' });
+    expect(await sw.recordOnIfAbsent('Administrator')).toBe(false);
+  });
+
+  test('a recorded switch, an unreadable one or a closed host gate: writes nothing and resolves false', async () => {
+    const off = new MockMcpFileStore();
+    await off.writePrivateFile(paths.providerSwitch, OFF);
+    const recorded = build({ HOLA_MCP_ENABLED: 'true' }, off);
+    await recorded.sw.load();
+    expect(await recorded.sw.recordOnIfAbsent()).toBe(false);
+    expect(off.files.get(paths.providerSwitch)!.content).toBe(OFF);
+
+    const bad = new MockMcpFileStore();
+    await bad.writePrivateFile(paths.providerSwitch, '{nope');
+    const unreadable = build({ HOLA_MCP_ENABLED: 'true' }, bad);
+    await unreadable.sw.load();
+    expect(await unreadable.sw.recordOnIfAbsent()).toBe(false);
+    expect(bad.files.get(paths.providerSwitch)!.content).toBe('{nope');
+
+    const gateOff = build({});
+    await gateOff.sw.load();
+    expect(await gateOff.sw.recordOnIfAbsent()).toBe(false);
+    expect(gateOff.files.files.has(paths.providerSwitch)).toBe(false);
+  });
+
+  test('queued behind a load still reading the file: decides on what the file says, never overwrites it', async () => {
+    const files = new MockMcpFileStore();
+    await files.writePrivateFile(paths.providerSwitch, OFF);
+    const { sw } = build({ HOLA_MCP_ENABLED: 'true' }, files);
+    const loading = sw.load();
+    expect(await sw.recordOnIfAbsent('Administrator')).toBe(false);
+    await loading;
+    expect(files.files.get(paths.providerSwitch)!.content).toBe(OFF);
+    expect(sw.effective()).toEqual({ on: false, reason: 'operator-disabled' });
+  });
+
+  test('queued behind a restore quarantine: the quarantine stands', async () => {
+    const { sw, files } = build({ HOLA_MCP_ENABLED: 'true' });
+    await sw.load();
+    const quarantined = sw.quarantine();
+    expect(await sw.recordOnIfAbsent('Administrator')).toBe(false);
+    await quarantined;
+    expect(stored(files)).toMatchObject({ enabled: false, reason: 'restore' });
+    expect(sw.effective()).toEqual({ on: false, reason: 'operator-disabled' });
+  });
+
+  test('a write that fails is MCP_OPERATOR_SWITCH_UNAVAILABLE and leaves the switch absent', async () => {
+    const sw = new MockMcpProviderSwitch({ hostGate: true });
+    sw.failWrites = true;
+    await expect(sw.recordOnIfAbsent()).rejects.toMatchObject({ code: 'MCP_OPERATOR_SWITCH_UNAVAILABLE', status: 503 });
+    expect(sw.operator()).toEqual({ state: 'absent' });
   });
 });

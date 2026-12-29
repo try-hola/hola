@@ -261,7 +261,8 @@ capabilities and error codes were checked against `control-routes.ts`, the route
    (`runtime.ts`); the route answers with the current status. *(Amended 2026-12-29, #820.)* With the
    host gate on and no operator switch recorded, MCP is already on, and enabling records the choice:
    it writes `{ enabled: true, reason: 'operator' }` to `provider.json` and records one
-   `provider.enable`, and still runs no boot order (the gateway is not restarted). Enabling what the
+   `provider.enable`, and still runs no boot order (the gateway is not restarted); under legacy app
+   network isolation it is refused with `MCP_LEGACY_ISOLATION`, like any enable. Enabling what the
    switch already says is on, or disabling what is already off, writes and audits nothing. The answer
    is `McpProviderUpdateResponse`: `McpStatusResponse` plus, when the request carried `enabled`,
    `changed` (the effective state changed) and `recorded` (the switch was written and audited).

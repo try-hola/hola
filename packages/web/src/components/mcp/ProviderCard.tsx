@@ -150,6 +150,7 @@ export const ProviderCard: React.FC<{
             <button
               type="button"
               disabled={busy}
+              aria-label="Record as on: the MCP operator switch"
               onClick={() => void send({ enabled: true }, false)}
               className={`${buttonClass()} ml-3`}
             >

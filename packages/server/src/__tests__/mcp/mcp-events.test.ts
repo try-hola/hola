@@ -130,4 +130,17 @@ describe('gateway.apply audit', () => {
     expect(w.seen).toHaveLength(1);
     expect(w.audit()).toEqual([]);
   });
+
+  test('an enable that only records the switch (#820) publishes nothing and audits no apply', async () => {
+    const w = world();
+    w.gateway.setStatus(status());
+    w.rt.notifyChange();
+    w.seen.length = 0;
+    expect(w.rt.providerSwitch.operator()).toEqual({ state: 'absent' });
+    expect(await w.rt.setEnabled(true, 'Administrator')).toEqual({ changed: false, recorded: true });
+    expect(w.rt.providerSwitch.operator()).toMatchObject({ state: 'on', reason: 'operator' });
+    expect(w.seen).toEqual([]);
+    expect(w.audit()).toEqual([]);
+    expect(w.gateway.calls).toEqual([]);
+  });
 });
