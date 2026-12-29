@@ -3,6 +3,11 @@
 **State on 2026-12-27**: the here lanes (hermetic and Docker) pass. The real-host lane and the
 real-client rows are **NOT RUN**. MCP stays experimental and off by default (Pending 15, option B).
 
+**2026-12-29**: the real-host lane ran once, on rc.22, and is **NOT QUALIFIED**: two harness faults
+stopped it after 6 of 29 cases, and a rerun is needed
+([runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md)). The real-client rows are
+still **NOT RUN**.
+
 ## Header
 
 - hola branch `002-mcp-slice07`, on `main` at `28cc9c6` or later (slices 02–06 merged).
@@ -22,7 +27,7 @@ real-client rows are **NOT RUN**. MCP stays experimental and off by default (Pen
 | Manifest agreement | `catalog/manifest-agreement.test.ts` | apps schema | agrees at `11514a8` |
 | Docker | [runs/2026-12-27-docker-d3e0255.md](./runs/2026-12-27-docker-d3e0255.md) | Docker 29.9.3 amd64 | 0 failures; supply-chain 4 skipped (NOT RUN) |
 | Harness, offline | `bin/lib/mcp-qualify.selftest.sh`, `bin/vm-qualify.selftest.sh` | fake host stubs | pass; each case can fail |
-| Real host | `bin/vm-qualify --phase mcp` ([quickstart](../quickstart.md#slice-07) step 5) | test bench | **NOT RUN** |
+| Real host | `bin/vm-qualify --phase mcp` ([quickstart](../quickstart.md#slice-07) step 5) | test bench | rc.22, harness `cf7656c`: **NOT QUALIFIED** on two harness faults (4 passed, 2 failed, 23 not reached); rerun needed. [runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md) |
 | Real clients, public, arm64 | quickstart step 6 | owner's accounts and hardware | **NOT RUN** |
 
 ## Acceptance rows R1–R28

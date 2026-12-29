@@ -72,7 +72,28 @@ mq_stack_up() { at_ssh 'cd /opt/hola && ./scripts/up.sh' > "$MQ_DIR/up.log" 2>&1
 mq_apply_env() {
   mq_vm_env "$1" "$2" && mq_stack_up && q_retry 300 q_verify_stack
 }
-mq_gateway_healthy() { mq_status_is '.gateway.state == "healthy" and .gateway.appliedGeneration == .gateway.desiredGeneration'; }
+MQ_HEALTHY='.gateway.state == "healthy" and .gateway.appliedGeneration == .gateway.desiredGeneration'
+mq_gateway_healthy() { mq_status_is "$MQ_HEALTHY"; }
+# A healthy gateway may still be on the generation before a change: the next pass bumps the
+# desired generation only when it starts. Where a change must re-render the gateway's config
+# (a limit it carries), wait for a generation applied after the one read before the change.
+mq_generation() { jq -r '.gateway.appliedGeneration // 0' <<<"$(mq_status)"; }
+mq_applied_past() { # mq_applied_past <generation> [jq condition]
+  [[ "$1" =~ ^[0-9]+$ ]] || return 1
+  mq_status_is "($MQ_HEALTHY) and .gateway.appliedGeneration > $1 and (${2:-true})"
+}
+# A grant widens a profile, and the gateway serves it only from the generation after it; status
+# names no generation for a grant, so the listing is polled until it shows what was granted.
+# mq_listed <token-file> <apikey|bearer> <want-regex> [forbidden-regex] — one tools/list, true when
+# a tool matches want. Sets MQ_LISTING; a listing with a forbidden tool sets MQ_LISTED_BAD, which
+# a later, clean listing does not clear.
+MQ_LISTING=""; MQ_LISTED_BAD=""
+mq_listed() {
+  MQ_LISTING=$(mq_rpc "$1" "$2" --method tools/list)
+  if [[ -n "${4:-}" ]] && mq_tools "$MQ_LISTING" | grep -qE "$4"; then MQ_LISTED_BAD=1; fi
+  mq_tools "$MQ_LISTING" | grep -qE "$3"
+}
+mq_call_served() { mq_served "$(mq_call "$1" "${MQ_TID_A}_search")"; }
 
 mq_app_container() { printf '$(docker ps -q --filter name=hola-%s | head -1)' "$1"; }
 # Counters and modes of a fixture upstream, read inside its container (never through the gateway).
@@ -149,14 +170,25 @@ mq_switch_on() {
   local s; s=$(mq_status)
   Q_DETAIL=$(jq -c '{generation: .gateway.appliedGeneration, limits: .gateway.limits, concurrencyBound: .gateway.concurrencyBound, route: .endpoint.route}' <<<"$s")
 }
-mq_prm_https() {
-  tt_enabled || { mq_skip "needs trusted TLS (bin/vm-test-ca init) for an https issuer"; return; }
+# The OAuth resource is provisioned after the switch is on, and the gateway serves the metadata
+# only from the generation that follows it. Status names no generation for that resource (a
+# healthy gateway may still be on the one before), so the metadata itself is polled until it is
+# right or MCP_WAIT_SECS runs out. MQ_PRM_TLS records whether the last read answered at all.
+MQ_PRM_TLS=0
+mq_prm_ok() {
   local body
   body=$(curl $(tt_curl_tls) -sS --max-time 20 "https://mcp.$DOMAIN_BASE/.well-known/oauth-protected-resource/mcp") \
-    || { mq_fail "the metadata URL did not answer over verified TLS"; return 1; }
+    || { MQ_PRM_TLS=0; return 1; }
+  MQ_PRM_TLS=1
   jq -e --arg r "$MQ_URL" --arg i "https://auth.$DOMAIN_BASE/" \
-    '.resource == $r and (.authorization_servers | length == 1 and (.[0] | startswith($i)))' >/dev/null 2>&1 <<<"$body" \
-    || { mq_fail "the metadata does not name $MQ_URL and the https Authentik issuer"; return 1; }
+    '.resource == $r and (.authorization_servers | length == 1 and (.[0] | startswith($i)))' >/dev/null 2>&1 <<<"$body"
+}
+mq_prm_https() {
+  tt_enabled || { mq_skip "needs trusted TLS (bin/vm-test-ca init) for an https issuer"; return; }
+  MQ_PRM_TLS=0
+  mq_until "$MCP_WAIT_SECS" mq_prm_ok && return 0
+  (( MQ_PRM_TLS )) || { mq_fail "the metadata URL did not answer over verified TLS within ${MCP_WAIT_SECS}s"; return 1; }
+  mq_fail "the metadata does not name $MQ_URL and the https Authentik issuer after ${MCP_WAIT_SECS}s"
 }
 mq_unauth_401() {
   local a; a=$(mq_list -) || a='{}'
@@ -182,8 +214,10 @@ mq_fixture_source() {
   at_ssh "docker rm -f mcpq-registry >/dev/null 2>&1; docker run -d --name mcpq-registry --restart unless-stopped -p 5443:5000 -v $work/tls:/tls:ro -e REGISTRY_HTTP_TLS_CERTIFICATE=/tls/cert.pem -e REGISTRY_HTTP_TLS_KEY=/tls/key.pem $registry_image" >/dev/null \
     || { mq_fail "the throwaway registry did not start"; return 1; }
   # The daemon trusts the test CA for this one registry, so apps can pull the fixture image.
-  at_ssh "mkdir -p /etc/docker/certs.d/$MQ_REGISTRY && cat > /etc/docker/certs.d/$MQ_REGISTRY/ca.crt" < "$CA_DIR/ca.pem" \
-    && at_ssh "docker tag hola-mcp-fixture:1.0.0 $MQ_REGISTRY/hola-mcp-fixture:1.0.0 && docker push -q $MQ_REGISTRY/hola-mcp-fixture:1.0.0" >/dev/null \
+  # /etc/docker belongs to root and the SSH user is not root: the write goes through q_ssh_root.
+  q_ssh_root "sh -c 'mkdir -p /etc/docker/certs.d/$MQ_REGISTRY && cat > /etc/docker/certs.d/$MQ_REGISTRY/ca.crt'" < "$CA_DIR/ca.pem" \
+    || { mq_fail "could not install the test CA for the throwaway registry under /etc/docker/certs.d (needs root or sudo -n)"; return 1; }
+  at_ssh "docker tag hola-mcp-fixture:1.0.0 $MQ_REGISTRY/hola-mcp-fixture:1.0.0 && docker push -q $MQ_REGISTRY/hola-mcp-fixture:1.0.0" >/dev/null \
     || { mq_fail "could not push the fixture image to the throwaway registry"; return 1; }
   for d in fixture-a fixture-b; do mq_push "$d" 1.0.0 "$MQ_LIB_DIR/mcp-fixtures/$d/manifest.json" "$MQ_LIB_DIR/mcp-fixtures/$d/compose.yaml" || return 1; done
   mq_publish_catalog fixture-a:1.0.0 fixture-b:1.0.0 || return 1
@@ -269,8 +303,11 @@ mq_token_flow() {
   mq_token qualify qualify || { mq_fail "hola mcp token create failed"; return 1; }
   local auth a
   for auth in apikey bearer; do
-    a=$(mq_rpc "$MQ_TOKEN_FILE" "$auth" --method tools/list)
-    mq_tools "$a" | grep -qx "${MQ_TID_A}_search" || { mq_fail "$auth: tools/list does not name ${MQ_TID_A}_search"; return 1; }
+    MQ_LISTED_BAD=""
+    mq_until "$MCP_WAIT_SECS" mq_listed "$MQ_TOKEN_FILE" "$auth" "^${MQ_TID_A}_search\$" admin_secret \
+      || { mq_fail "$auth: tools/list does not name ${MQ_TID_A}_search"; return 1; }
+    a=$MQ_LISTING
+    [[ -z "$MQ_LISTED_BAD" ]] || { mq_fail "$auth: an ungranted tool is listed"; return 1; }
     mq_tools "$a" | grep -q "admin_secret" && { mq_fail "$auth: an ungranted tool is listed"; return 1; }
     mq_served "$(mq_rpc "$MQ_TOKEN_FILE" "$auth" --method tools/call --params "{\"name\":\"${MQ_TID_A}_search\",\"arguments\":{}}")" \
       || { mq_fail "$auth: the granted call was not served"; return 1; }
@@ -308,8 +345,8 @@ mq_oauth_pkce() {
   Q_DETAIL=$(jq -c '{iss, aud}' <<<"$out")
   qr_add_secret MCP_ACCESS_TOKEN "$(cat "$MQ_SEC/oauth.token")"
   [[ ! -s "$MQ_SEC/oauth.idtoken" ]] || qr_add_secret MCP_ID_TOKEN "$(cat "$MQ_SEC/oauth.idtoken")"
-  local a; a=$(mq_rpc "$MQ_SEC/oauth.token" bearer --method tools/list)
-  mq_tools "$a" | grep -qx "${MQ_TID_A}_search" || { mq_fail "the access token does not list the bound profile's tools"; return 1; }
+  mq_until "$MCP_WAIT_SECS" mq_listed "$MQ_SEC/oauth.token" bearer "^${MQ_TID_A}_search\$" \
+    || { mq_fail "the access token does not list the bound profile's tools"; return 1; }
   mq_served "$(mq_rpc "$MQ_SEC/oauth.token" bearer --method tools/call --params "{\"name\":\"${MQ_TID_A}_search\",\"arguments\":{}}")" \
     || { mq_fail "the call with the access token was not served"; return 1; }
 }
@@ -323,10 +360,12 @@ mq_namespacing() {
   done
   mq_token wide wide || { mq_fail "token create failed"; return 1; }
   local a tids tool
-  a=$(mq_list "$MQ_TOKEN_FILE")
+  MQ_NS_WANT=$( { echo "$MQ_TID_A"; echo "$MQ_TID_B"; echo "$MQ_TID_A2"; mq_tid "$MQ_OG" graphs; mq_tid "$MQ_HS" bank1; mq_tid "$MQ_HS" bank2; } | sort -u)
+  MQ_LISTED_BAD=""
+  mq_until "$MCP_WAIT_SECS" mq_ns_listed || { mq_fail "the listed prefixes are not exactly the six consented targets"; return 1; }
+  a=$MQ_LISTING
   tids=$(mq_tools "$a" | sed 's/_.*//' | sort -u)
-  local want; want=$( { echo "$MQ_TID_A"; echo "$MQ_TID_B"; echo "$MQ_TID_A2"; mq_tid "$MQ_OG" graphs; mq_tid "$MQ_HS" bank1; mq_tid "$MQ_HS" bank2; } | sort -u)
-  [[ "$tids" == "$want" ]] || { mq_fail "the listed prefixes are not exactly the six consented targets"; return 1; }
+  [[ -z "$MQ_LISTED_BAD" && "$tids" == "$MQ_NS_WANT" ]] || { mq_fail "the listed prefixes are not exactly the six consented targets"; return 1; }
   [[ "$(mq_tools "$a" | sort | uniq -d | wc -l)" == 0 ]] || { mq_fail "two tools share a public name"; return 1; }
   for t in "$MQ_TID_A" "$MQ_TID_B" "$(mq_tid "$MQ_OG" graphs)" "$(mq_tid "$MQ_HS" bank1)"; do
     tool=$(mq_tools "$a" | grep -m1 -x "${t}_search\|${t}_.*list.*" || mq_tools "$a" | grep -m1 "^${t}_")
@@ -334,6 +373,16 @@ mq_namespacing() {
     # A pilot tool may refuse empty arguments; reaching it is what namespacing proves.
     [[ "$(mq_status_code "$c")" == 200 ]] || { mq_fail "a call to $tool answered HTTP $(mq_status_code "$c")"; return 1; }
   done
+}
+# One listing for the wide profile: true once every consented prefix is listed. A listing with a
+# prefix outside the six sets MQ_LISTED_BAD.
+MQ_NS_WANT=""
+mq_ns_listed() {
+  local have
+  MQ_LISTING=$(mq_list "$MQ_TOKEN_FILE")
+  have=$(mq_tools "$MQ_LISTING" | sed 's/_.*//' | sort -u)
+  [[ -z "$(comm -23 <(printf '%s\n' "$have") <(printf '%s\n' "$MQ_NS_WANT") | sed '/^$/d')" ]] || MQ_LISTED_BAD=1
+  [[ -z "$(comm -13 <(printf '%s\n' "$have") <(printf '%s\n' "$MQ_NS_WANT") | sed '/^$/d')" ]]
 }
 mq_protocol_versions() {
   local v a seen='{}'
@@ -346,7 +395,9 @@ mq_protocol_versions() {
   Q_DETAIL=$seen
   # A connected client survives a target-set change.
   at_cli mcp target disable "$MQ_A2" >/dev/null 2>&1 || { mq_fail "could not disable a target"; return 1; }
-  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || { mq_fail "the gateway did not apply the change"; return 1; }
+  # Healthy alone may be the generation before the disable: wait for the target to leave first.
+  mq_until "$MCP_WAIT_SECS" mq_target_not "$MQ_A2" default active && mq_until "$MCP_WAIT_SECS" mq_gateway_healthy \
+    || { mq_fail "the gateway did not apply the change"; return 1; }
   mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")" || { mq_fail "the client failed after the target set changed"; return 1; }
   mq_consent "$MQ_A2" || return 1
   mq_until "$MCP_WAIT_SECS" mq_target_is "$MQ_A2" default active || { mq_fail "the target did not return"; return 1; }
@@ -395,8 +446,9 @@ mq_revoked_within() {
   done
   (( MQ_MS <= MCP_REVOKE_BOUND_MS ))
 }
-mq_fresh_profile() { # mq_fresh_profile <id> — a profile with fixture-a's search and a token
-  mq_profile "$1" && mq_grant "$1" "$MQ_A/default" search && mq_token "$1" "$1" && mq_until "$MCP_WAIT_SECS" mq_gateway_healthy
+mq_fresh_profile() { # mq_fresh_profile <id> — a profile with fixture-a's search and a token the gateway serves
+  mq_profile "$1" && mq_grant "$1" "$MQ_A/default" search && mq_token "$1" "$1" && mq_until "$MCP_WAIT_SECS" mq_gateway_healthy \
+    && mq_until "$MCP_WAIT_SECS" mq_call_served "$MQ_TOKEN_FILE"
 }
 mq_revocation_10s() {
   local t='{}' bad="" MQ_MS=0
@@ -651,8 +703,12 @@ mq_dependency_faults() {
 }
 mq_bounds() {
   mq_status_is '.gateway.concurrencyBound == "ingress"' || { mq_fail "the candidate reports no in-flight cap at the ingress (it predates the cap; freeze a candidate that has it)"; return 1; }
-  mq_apply_env HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS 10 && mq_apply_env HOLA_MCP_MAX_IN_FLIGHT 8 && mq_until 180 mq_call_ok || { mq_fail "could not apply the test limits"; return 1; }
-  local bad="" figures c n
+  local bad="" figures c n gen
+  # The idle timeout is in the gateway's config: wait for the generation that carries it.
+  gen=$(mq_generation)
+  mq_apply_env HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS 10 && mq_apply_env HOLA_MCP_MAX_IN_FLIGHT 8 \
+    && mq_until 180 mq_applied_past "$gen" '.gateway.limits.responseIdleTimeoutSeconds == 10 and .gateway.limits.maxInFlightRequests == 8' \
+    && mq_until 180 mq_call_ok || { mq_fail "could not apply the test limits"; return 1; }
   mq_fixture_control "$MQ_A" /__control/reset '{}'
   mq_fixture_control "$MQ_A" /__control/mode '{"mode":"slow","delayMs":15000}'
   c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search" --timeout 60000)
@@ -671,7 +727,8 @@ mq_bounds() {
   figures=$(jq -c --argjson h "$c" '. + {oversize: {status: $h.status, bytes: $h.bytes}}' <<<"$figures")
   mq_fixture_control "$MQ_A" /__control/mode '{"mode":"ok"}'
   mq_call_ok || bad+="the gateway stopped serving after an oversized answer; "
-  mq_apply_env HOLA_MCP_RATE_LIMIT_PER_MINUTE 5 && mq_until 180 mq_gateway_healthy || bad+="could not apply the rate limit; "
+  gen=$(mq_generation)
+  mq_apply_env HOLA_MCP_RATE_LIMIT_PER_MINUTE 5 && mq_until 180 mq_applied_past "$gen" '.gateway.limits.rateLimitPerMinute == 5' || bad+="could not apply the rate limit; "
   local limited=0
   for (( n = 0; n < 12; n++ )); do [[ "$(mq_status_code "$(mq_list "$MQ_SEC/qualify.token")")" == 429 ]] && limited=1; done
   (( limited )) || bad+="twelve requests were not rate limited at 5 a minute; "
@@ -746,6 +803,13 @@ mq_pilot_upgraded() {
   at_cli uninstall "$dep" --yes >/dev/null 2>&1 || true
 }
 mq_direct_is() { [[ "$(mq_direct_code "$1" "$2" "$3")" == "$4" ]]; }
+# mq_only_listed <target-id> — one listing for MQ_TOKEN_FILE: true once it lists the target's
+# tools. A listing with any other tool sets MQ_LISTED_BAD.
+mq_only_listed() {
+  MQ_LISTING=$(mq_list "$MQ_TOKEN_FILE")
+  if mq_tools "$MQ_LISTING" | grep -qv "^${1}_"; then MQ_LISTED_BAD=1; fi
+  mq_tools "$MQ_LISTING" | grep -q "^${1}_"
+}
 mq_pilot_scope() {
   local bad="" code hs1 hs2 og a
   # A fresh install's direct /mcp is closed even to the app's own REST key.
@@ -759,15 +823,18 @@ mq_pilot_scope() {
   mq_profile bank && at_cli mcp profile grant bank "$MQ_HS/bank1" --all-tools --accept-all-tools-risk >/dev/null 2>&1 && mq_token bank bank || { mq_fail "setup failed"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || bad+="the gateway did not converge; "
   hs1=$(mq_tid "$MQ_HS" bank1); hs2=$(mq_tid "$MQ_HS" bank2)
-  a=$(mq_list "$MQ_TOKEN_FILE")
-  { mq_tools "$a" | grep -q "^${hs1}_" && ! mq_tools "$a" | grep -qv "^${hs1}_"; } || bad+="a bank1 profile does not see exactly bank1; "
+  MQ_LISTED_BAD=""
+  mq_until "$MCP_WAIT_SECS" mq_only_listed "$hs1" || true
+  a=$MQ_LISTING
+  { [[ -z "$MQ_LISTED_BAD" ]] && mq_tools "$a" | grep -q "^${hs1}_" && ! mq_tools "$a" | grep -qv "^${hs1}_"; } || bad+="a bank1 profile does not see exactly bank1; "
   mq_refused "$(mq_call "$MQ_TOKEN_FILE" "${hs2}_list_memories")" || bad+="a bank1 profile reached bank2; "
   # Omnigraph actor confinement: the gateway's actor is offered no administrative tool.
   og=$(mq_tid "$MQ_OG" graphs)
   # A new token: the restore case revoked every earlier one.
   mq_token pilot-wide wide || { mq_fail "setup failed"; return 1; }
   mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || bad+="the gateway did not converge; "
-  a=$(mq_list "$MQ_TOKEN_FILE")
+  mq_until "$MCP_WAIT_SECS" mq_listed "$MQ_TOKEN_FILE" apikey "^${og}_" || true
+  a=$MQ_LISTING
   mq_tools "$a" | grep -q "^${og}_" || bad+="the Omnigraph target lists no tool; "
   if mq_tools "$a" | grep "^${og}_" | grep -qiE 'admin|policy|token|delete_graph'; then bad+="the Omnigraph target offers an administrative tool; "; fi
   Q_DETAIL=$(jq -nc --argjson n "$(mq_tools "$a" | grep -c "^${og}_" || true)" '{omnigraphTools: $n}')

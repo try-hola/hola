@@ -9,6 +9,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import sys
 import time
 
@@ -32,7 +33,7 @@ def load():
         return {
             "deps": {}, "profiles": {}, "tokens": {}, "bindings": [], "switch": "off", "reason": "operator",
             "env": {}, "calls": {}, "unauthorized": {}, "modes": {}, "down": [], "n": 0, "backup": None,
-            "catalog": [], "rate": 0,
+            "catalog": [], "rate": 0, "gen": 3, "applied_env": {}, "lag": {}, "prm_stale": 0, "daemon_trusts": [],
         }
 
 
@@ -107,7 +108,7 @@ def visible(s, profile):
     names = []
     for dep, ep in active_targets(s):
         allowed = grants.get(f"{dep}/{ep}")
-        if allowed is None:
+        if allowed is None or s["lag"].get(f"{profile}|{dep}/{ep}", 0) > 0:
             continue
         for tool in TOOLS[s["deps"][dep]["app"]]:
             if allowed == "*" or tool in allowed or BUG == "ungranted-listed":
@@ -136,7 +137,7 @@ def rpc(s, key, params, headers, host, version, method, url_key):
     if s["env"].get("HOLA_MCP_PRIVATE_SOURCES") and BUG != "sources-ignored":
         return 403, None, None
     s["rate"] += 1
-    limit = s["env"].get("HOLA_MCP_RATE_LIMIT_PER_MINUTE")
+    limit = s["applied_env"].get("HOLA_MCP_RATE_LIMIT_PER_MINUTE")
     if limit and s["rate"] > int(limit) and BUG != "no-rate-limit":
         return 429, None, None
     if version and version > "2026" and BUG != "version-breaks":
@@ -144,6 +145,9 @@ def rpc(s, key, params, headers, host, version, method, url_key):
     if version and BUG == "version-breaks":
         return 500, None, None
     names = visible(s, who[0])
+    # A widened grant is served from the gateway's next generation: one read later.
+    for k in s["lag"]:
+        s["lag"][k] = max(0, s["lag"][k] - 1)
     if method == "tools/list":
         return 200, {"result": {"tools": [{"name": n} for n, _ in names]}}, None
     name = params.get("name")
@@ -165,7 +169,7 @@ def rpc(s, key, params, headers, host, version, method, url_key):
         return 500, {"error": {"message": "failed to send message"}}, None
     if mode == "redirect":
         return 302, None, None
-    idle = s["env"].get("HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS")
+    idle = s["applied_env"].get("HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS")
     if mode == "slow" and idle and s["modes"][target].get("delayMs", 0) > int(idle) * 1000 and BUG != "no-idle-timeout":
         return 500, None, None
     if mode == "huge" and BUG == "huge-wedges":
@@ -239,6 +243,13 @@ def cli(args):
     s = load()
     a = [x for x in args if x != "--json"]
     if a[:2] == ["mcp", "status"]:
+        if "apply_after" in s:
+            if s["apply_after"] > 0:
+                s["apply_after"] -= 1
+            else:
+                del s["apply_after"]
+                s["gen"] += 1
+                s["applied_env"] = {k: s["env"].get(k, "") for k in GATEWAY_LIMITS}
         counts = {"targets": {"active": len(list(active_targets(s))), "pending": 0, "degraded": 0, "withdrawn": 0},
                   "bindings": len(s["bindings"]), "activeTokens": sum(not t["revoked"] for t in s["tokens"].values())}
         state = "denied" if legacy(s) and BUG != "legacy-allowed" else "ready"
@@ -246,8 +257,8 @@ def cli(args):
              "operatorSwitch": {"state": s["switch"], "reason": s["reason"]},
              "provider": {"state": state},
              "exposure": {"mode": "public" if BUG == "exposure-public" else "private"},
-             "gateway": {"state": "stuck" if BUG == "gateway-stuck" else "healthy", "desiredGeneration": 3,
-                         "appliedGeneration": 3, "limits": {},
+             "gateway": {"state": "stuck" if BUG == "gateway-stuck" else "healthy", "desiredGeneration": s["gen"],
+                         "appliedGeneration": s["gen"], "limits": limits(s),
                          "concurrencyBound": "none" if BUG == "no-bound" else "ingress"},
              "auth": {"oauth": {"state": "ready", "issuer": "https://auth.apps.test/application/o/hola-mcp/",
                                 "clientId": "" if BUG == "no-oauth" else "hola-mcp-client"}},
@@ -256,6 +267,9 @@ def cli(args):
         if BUG == "enable-fails":
             fail()
         s["switch"], s["reason"] = "on", "operator"
+        # The OAuth resource is provisioned after the switch, and the gateway serves the metadata only
+        # from the generation after that: the first reads still answer from the one before.
+        s["prm_stale"] = 2
     elif a[:2] == ["mcp", "disable"]:
         s["switch"] = "off"
     elif a[:3] == ["mcp", "target", "list"]:
@@ -274,7 +288,10 @@ def cli(args):
     elif a[:3] == ["mcp", "profile", "create"]:
         s["profiles"].setdefault(a[3], {})
     elif a[:3] == ["mcp", "profile", "grant"]:
-        s["profiles"][a[3]][a[4]] = "*" if "--all-tools" in a else opt(a, "--tools").split(",")
+        grant = "*" if "--all-tools" in a else opt(a, "--tools").split(",")
+        if s["profiles"][a[3]].get(a[4]) != grant:
+            s["lag"][f"{a[3]}|{a[4]}"] = 10 ** 6 if BUG == "grant-unapplied" else 1
+        s["profiles"][a[3]][a[4]] = grant
     elif a[:3] == ["mcp", "profile", "revoke"]:
         if BUG != "grant-revoke-ignored":
             s["profiles"][a[3]].pop(a[4], None)
@@ -329,6 +346,76 @@ def cli(args):
     save(s)
 
 
+# The limits rendered into the gateway's config (the in-flight cap is the ingress's, not the gateway's).
+GATEWAY_LIMITS = ("HOLA_MCP_RATE_LIMIT_PER_MINUTE", "HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS")
+
+
+def limits(s):
+    env = s["env"]
+    return {"rateLimitPerMinute": int(env.get("HOLA_MCP_RATE_LIMIT_PER_MINUTE") or 600),
+            "responseIdleTimeoutSeconds": int(env.get("HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS") or 120),
+            "maxInFlightRequests": int(env.get("HOLA_MCP_MAX_IN_FLIGHT") or 64)}
+
+
+# The VM's SSH user is not root (uid 1000, in the docker group): a write under these paths is refused
+# unless the command runs through `sudo -n`, or through q_ssh_root's `$S` (S='sudo -n' off root).
+PRIVILEGED = ("/etc/", "/var/lib/docker", "/usr/", "/root/")
+WRITERS = {"mkdir", "tee", "cp", "install", "mv", "rm", "chmod", "chown", "ln", "touch", "truncate", "dd"}
+SEPARATORS = {";", "&&", "||", "|", "&", "(", ")"}
+
+
+def unprivileged_write(script, root=False, sudo_var=False):
+    """The refusal a real non-root host gives this command line, or None."""
+    lex = shlex.shlex(script.replace("\n", " ; "), posix=True, punctuation_chars=";&|()<>")
+    lex.whitespace_split = True
+    try:
+        tokens = list(lex)
+    except ValueError as e:
+        return f"fake ssh: cannot parse {script[:120]!r}: {e}"
+    command = []
+    for tok in tokens + [";"]:
+        if tok not in SEPARATORS:
+            command.append(tok)
+            continue
+        words = command
+        command = []
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            if words[0] == "S=sudo -n":
+                sudo_var = True
+            elif words[0] == "S=":
+                sudo_var = False
+            words = words[1:]
+        if not words:
+            continue
+        here = root
+        if words[0] == "sudo" or (words[0] == "$S" and sudo_var):
+            if BUG == "sudo-denied":
+                return "sudo: a password is required"
+            here = True
+            words = [w for w in words[1:] if w != "-n"]
+        elif words[0] == "$S":
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] in ("sh", "bash") and "-c" in words:
+            denied = unprivileged_write(words[words.index("-c") + 1], here, sudo_var)
+            if denied:
+                return denied
+            continue
+        if here:
+            continue
+        for i, w in enumerate(words):
+            if w in (">", ">>") and i + 1 < len(words) and words[i + 1].startswith(PRIVILEGED):
+                return f"bash: {words[i + 1]}: Permission denied"
+        if words[0] in WRITERS or (words[0] == "sed" and "-i" in words):
+            for w in words[1:]:
+                if w.startswith(PRIVILEGED):
+                    return f"{words[0]}: cannot write '{w}': Permission denied"
+        if words[0] == "systemctl" and len(words) > 1 and words[1] not in ("status", "is-active", "show", "cat"):
+            return "Failed to " + words[1] + ": Interactive authentication required."
+    return None
+
+
 PLATFORM = {"hola-server": "server", "hola-web": "web", "traefik": "traefik", "authentik-server": "authentik",
             "authentik-worker": "authentikWorker", "hola-mcp-gateway": "agentgateway", "hola-mcp-auth": "server"}
 
@@ -342,10 +429,17 @@ def dep_in(cmd, s):
 
 def ssh(cmd):
     s = load()
+    denied = unprivileged_write(cmd)
+    if denied:
+        fail(denied)
     m = re.search(r"sed -i '/\^([A-Z_]+)=/d' /opt/hola/\.env && printf '%s\\n' '[A-Z_]+=([^']*)'", cmd)
     if m:
         if BUG != "env-not-applied":
             s["env"][m.group(1)] = m.group(2)
+            # A limit the gateway carries re-renders its config, applied as the next generation: a
+            # status read later. Until then status still reads healthy at the generation before.
+            if m.group(1) in GATEWAY_LIMITS:
+                s["apply_after"] = 10 ** 6 if BUG == "limits-unapplied" else 1
         s["rate"] = 0
     elif "grep -m1 '^COMPOSE_PROFILES='" in cmd:
         out("authentik")
@@ -420,6 +514,14 @@ def ssh(cmd):
         out("20MiB / 2GiB\n12MiB / 2GiB")
     elif "docker logs --since" in cmd:
         out("")
+    elif "/etc/docker/certs.d/" in cmd:
+        sys.stdin.read()
+        s["daemon_trusts"].append(re.search(r"/etc/docker/certs\.d/([^/ ]+)/ca\.crt", cmd).group(1))
+    elif "docker push" in cmd:
+        registry = re.search(r"docker push -q ([^/ ]+)/", cmd).group(1)
+        if registry not in s["daemon_trusts"]:
+            fail(f"Get \"https://{registry}/v2/\": tls: failed to verify certificate: "
+                 "x509: certificate signed by unknown authority")
     elif cmd.startswith("cat > ") or " cat > " in cmd or "&& cat >" in cmd:
         sys.stdin.read()
     elif any(k in cmd for k in ("rm -rf /tmp/mcpq", "docker build", "docker run -d", "docker tag", "docker rm -f",
@@ -445,6 +547,11 @@ def curl(args):
     s = load()
     url = next(a for a in reversed(args) if a.startswith("https://"))
     if "oauth-protected-resource" in url:
+        if s["prm_stale"] > 0 or BUG == "prm-stays-stale":
+            s["prm_stale"] = max(0, s["prm_stale"] - 1)
+            save(s)
+            out("404 page not found")
+            return
         resource = "https://mcp.apps.test/mcp" if BUG != "prm-wrong" else "http://mcp.apps.test/mcp"
         out({"resource": resource, "authorization_servers": ["https://auth.apps.test/application/o/hola-mcp/"]})
         return
