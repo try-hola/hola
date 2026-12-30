@@ -3,15 +3,19 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 
 import { useAuth } from '../../hooks/useAuth';
+import { AuthConfigUnavailable } from './AuthConfigUnavailable';
 
 /**
  * Gate for the authenticated app. Shows a spinner while the auth mode/session is
  * resolving, redirects to /login when unauthenticated (remembering where the user
- * was headed), and renders the app once authenticated.
+ * was headed), and renders the app once authenticated. While the auth config
+ * cannot be read it shows the retry state rather than redirecting (hola#814).
  */
 export const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { status } = useAuth();
+  const { status, configIssue, retryConfig } = useAuth();
   const location = useLocation();
+
+  if (configIssue) return <AuthConfigUnavailable issue={configIssue} onRetry={retryConfig} />;
 
   if (status === 'loading') {
     return (

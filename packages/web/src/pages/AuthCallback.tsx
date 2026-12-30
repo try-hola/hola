@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 
 import { useAuth } from '../hooks/useAuth';
+import { AuthConfigUnavailable } from '../components/auth/AuthConfigUnavailable';
 
 /**
  * OIDC redirect landing page (/auth/callback). Once the AuthProvider has built
@@ -26,7 +27,7 @@ function isSilentRenewFrame(): boolean {
 }
 
 export const AuthCallback: React.FC = () => {
-  const { mode, completeOidcLogin, completeOidcSilentRenew } = useAuth();
+  const { mode, completeOidcLogin, completeOidcSilentRenew, configIssue, retryConfig } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -59,9 +60,13 @@ export const AuthCallback: React.FC = () => {
   // Nothing renders in the renewal iframe — it exists only to relay the result.
   if (silent) return null;
 
+  // The auth config can't be read yet. Keep the authorization code in the URL and
+  // wait: once the config arrives, the effect above completes the sign-in.
+  if (configIssue && mode === null) return <AuthConfigUnavailable issue={configIssue} onRetry={retryConfig} />;
+
   // We landed here with an authorization code. If auth resolved to non-OIDC, the
-  // boot config likely mis-resolved (e.g. it failed and fell back to apikey) —
-  // don't silently discard the code; surface an error so the user can retry.
+  // server's config changed since the redirect — don't silently discard the code;
+  // surface an error so the user can retry.
   const hasOidcCode = new URLSearchParams(window.location.search).has('code');
 
   // Non-OIDC with nothing pending — we shouldn't be here; go home.
