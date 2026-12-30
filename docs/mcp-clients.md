@@ -125,6 +125,18 @@ denies for a given call. A client's handshake therefore reaches each such app on
 list and every call are narrowed to the profile's grants; the handshake is not. This is documented
 rather than gated; a per-target gate is tracked as a follow-up.
 
+## How the gateway reaches an app: channel width
+
+The gateway reaches an app's endpoint through a declared attachment to that app's network, never
+through a network shared by apps. The attachment is to the app's whole network, not to the one
+service that serves the endpoint, so the gateway's network identity can reach the other services on
+that network. Only the gateway's configuration confines it to the consented endpoint. Apps still
+cannot reach each other or the gateway's admin port. The attachment exists only while app network
+isolation is `enforce`; under `legacy` MCP cannot be enabled. Narrowing the channel to the
+endpoint's service alone is tracked in [#740](https://github.com/try-hola/hola/issues/740); see
+also [#661](https://github.com/try-hola/hola/issues/661) and the
+[threat model](security/threat-model.md).
+
 ## Result size
 
 An app's JSON answer is relayed up to 2,097,152 bytes (2 MiB). A larger one reaches the client as

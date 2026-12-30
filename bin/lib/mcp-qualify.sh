@@ -626,12 +626,54 @@ mq_gw_ip_for() {
 # passed to the probe container inside them.
 # shellcheck disable=SC2016  # expanded by the probe container's sh
 MQ_CALLER_SCRIPT='read -r K; o=$(wget -S -q -T 8 -O /dev/null --header "x-api-key: $K" --header "content-type: application/json" --header "accept: application/json, text/event-stream" --post-data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":{}}}" "$1" 2>&1); c=$(printf "%s\n" "$o" | sed -n "s/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p" | head -1); if [ -n "$c" ]; then echo "CODE $c"; else echo "ERR $(printf "%s\n" "$o" | tail -1)"; fi'
+# mq_reach_record — the per-probe rows of the last q_probe_blocked as a JSON array, one
+# {target, by, result} per probe (result: blocked, REACHED or not reported). An address is recorded
+# by its label, never itself: the report keeps no platform addresses.
+mq_reach_record() {
+  local i res
+  for i in "${!MQ_RT[@]}"; do
+    if grep -qxF "BLOCKED ${MQ_RT[$i]}" <<<"$Q_PROBE_OUT"; then res=blocked
+    elif grep -qxF "REACH ${MQ_RT[$i]}" <<<"$Q_PROBE_OUT"; then res=REACHED
+    else res="not reported"; fi
+    printf '%s\t%s\t%s\n' "${MQ_RN[$i]}" "${MQ_RB[$i]}" "$res"
+  done | jq -Rnc '[inputs | split("\t") | {target: .[0], by: .[1], result: .[2]}]'
+}
+# mq_reach_add <target> <by> <host:port>... — queue probes of one target for mq_reach_negatives.
+mq_reach_add() { local name=$1 by=$2 t n=0; shift 2; for t in "$@"; do n=$(( n + 1 )); MQ_RT+=("$t"); MQ_RN+=("$name"); MQ_RB+=("${by/\#/$n}"); done; }
+MQ_RT=(); MQ_RN=(); MQ_RB=()
 mq_reach_negatives() {
-  local ctr gw b_ip
+  local ctr gw b_ctr t probes rc=0
   ctr=$(mq_app_container "$MQ_A")
   gw=$(mq_gw_ip_for "$MQ_A"); [[ -n "$gw" ]] || { mq_fail "the gateway has no address on the app network"; return 1; }
-  b_ip=$(mq_ctr_ip "$(mq_app_container "$MQ_B")" | awk '{print $1}')
-  q_probe_blocked "$ctr" hola-mcp-auth:9001 hola-server:3001 hola-mcp-gateway:15000 "$gw:15000" "$b_ip:8080" || return 1
+  [[ "$MQ_B" =~ ^[A-Za-z0-9_-]+$ ]] || { mq_fail "fixture-b has no usable deployment id"; return 1; }
+  b_ctr=$(mq_app_cid "$MQ_B"); [[ -n "$b_ctr" ]] || { mq_fail "fixture-b has no running container to probe"; return 1; }
+  MQ_RT=(); MQ_RN=(); MQ_RB=()
+  # Each target by name and by every address: a name probe alone passes on a name-resolution miss.
+  # The platform containers' addresses are the ones on networks fixture-a is not on (q_ip_targets,
+  # as isolation-platform builds them); the gateway, the one container on both the app's network
+  # and the platform's, is probed on the app's network too. fixture-b: all of its addresses, and
+  # its routing alias.
+  for t in hola-mcp-auth:9001 hola-server:3001 hola-mcp-gateway:15000; do
+    mq_reach_add "$t" name "$t"
+    q_ip_targets "$ctr" "$t" || { mq_fail "$Q_REASON"; return 1; }
+    # shellcheck disable=SC2086 # Q_IP_TARGETS is ip:port words
+    mq_reach_add "$t" "address # (another network)" $Q_IP_TARGETS
+  done
+  mq_reach_add hola-mcp-gateway:15000 "address (the app's network)" "$gw:15000"
+  mq_reach_add fixture-b:8080 "name ($MQ_B)" "$MQ_B:8080"
+  t=$(mq_ctr_ip "$b_ctr" | tr -s ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/$/:8080/' | paste -sd' ' -)
+  [[ -n "$t" ]] || { mq_fail "fixture-b has no address to probe"; return 1; }
+  # shellcheck disable=SC2086 # ip:port words
+  mq_reach_add fixture-b:8080 "address #" $t
+  q_probe_blocked "$ctr" "${MQ_RT[@]}" || rc=1
+  probes=$(mq_reach_record)
+  Q_DETAIL=$(jq -nc --argjson p "$probes" '{probes: $p}')
+  if (( rc != 0 )); then
+    t=$(jq -r '[.[] | select(.result != "blocked") | "\(.target) by \(.by) \(.result)"] | join(", ")' <<<"$probes")
+    # Q_REASON names the probes by label; a run or control failure keeps q_probe_blocked's own.
+    [[ -z "$t" ]] || Q_REASON="from fixture-a's network: $t"
+    return 1
+  fi
   # The front rule is the gateway's frontendPolicies.networkAuthorization (render.ts): it is
   # evaluated per connection, before any route policy, so the adapter is never called and the
   # designed refusal is a closed connection, not an HTTP status (spec.md "Network and Isolation",
@@ -647,10 +689,10 @@ mq_reach_negatives() {
   after=$(mq_tool_calls "$MQ_A")
   [[ "$after" == "$before" ]] || { mq_fail "a caller on the app network with a valid credential reached the upstream ('${out:-no answer}')"; return 1; }
   case "$out" in
-    "CODE 403") Q_DETAIL=$(jq -nc '{caller: "HTTP 403"}') ;;
+    "CODE 403") Q_DETAIL=$(jq -nc --argjson p "$probes" '{caller: "HTTP 403", probes: $p}') ;;
     "ERR "*) grep -qiE 'connection reset|connection refused|error getting response' <<<"$out" \
       || { mq_fail "a caller on the app network got '${out#ERR }', want the connection refused or reset (or 403)"; return 1; }
-      Q_DETAIL=$(jq -nc --arg e "${out#ERR }" '{caller: $e}') ;;
+      Q_DETAIL=$(jq -nc --arg e "${out#ERR }" --argjson p "$probes" '{caller: $e, probes: $p}') ;;
     *) mq_fail "a caller on the app network with a valid credential got '${out:-no answer}', want the connection refused or reset (or 403)"; return 1 ;;
   esac
 }
