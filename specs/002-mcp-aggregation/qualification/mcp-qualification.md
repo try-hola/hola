@@ -38,6 +38,17 @@ the #833 fixes) is **QUALIFIED**: 29 passed, 0 failed, 0 skipped
 ([runs/real-host-rc23-d9170eb.md](./runs/real-host-rc23-d9170eb.md)). Its report says
 `trustedTls: false` although the run used the test CA; the run record explains the reporting fault.
 
+**2026-12-30, rc.24**: the sixth real-host run (candidate rc.24, freeze #847, harness `be4eecc`) is
+**NOT QUALIFIED**: 28 passed, 1 failed, 0 skipped
+([runs/real-host-rc24-be4eecc.md](./runs/real-host-rc24-be4eecc.md),
+[report](./runs/2026-12-30-cli-v0.11.0-rc.24-mcp-NOT-QUALIFIED.json)). `mcp-isolation-roundtrip`
+failed after the switch back to `enforce`: calls were not served again, and the reach negatives found
+no gateway address on fixture-a's network. The harness recorded no detail; the bench found a fixture
+container `Exited (137)` after the switch's interrupted restarts. The likely cause, not proved, is
+#849; 8 replays did not reproduce it. A second finding, apps in `error` left on the shared network
+under `enforce`, is #848. The harness now records the containers, the gateway's networks and the jobs
+for that case. The rc.23 verdict above is unchanged.
+
 ## Header
 
 - hola branch `002-mcp-slice07`, on `main` at `28cc9c6` or later (slices 02–06 merged).
@@ -59,7 +70,7 @@ the #833 fixes) is **QUALIFIED**: 29 passed, 0 failed, 0 skipped
 | Manifest agreement | `catalog/manifest-agreement.test.ts` | apps schema | agrees at `11514a8` |
 | Docker | [runs/2026-12-27-docker-d3e0255.md](./runs/2026-12-27-docker-d3e0255.md) | Docker 29.9.3 amd64 | 0 failures; supply-chain 4 skipped (NOT RUN) |
 | Harness, offline | `bin/lib/mcp-qualify.selftest.sh`, `bin/vm-qualify.selftest.sh` | fake host stubs | pass; each case can fail |
-| Real host | `bin/vm-qualify --phase mcp` ([quickstart](../quickstart.md#slice-07) step 5) | test bench | rc.22, harness `cf7656c`: **NOT QUALIFIED** on two harness faults (4 passed, 2 failed, 23 not reached). [runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md). Rerun, harness `f2d35db`: **NOT QUALIFIED** on a harness fault (5 passed, 1 failed, 23 not reached). [runs/real-host-rc22-f2d35db.md](./runs/real-host-rc22-f2d35db.md). Third run, harness `71570a2`: **NOT QUALIFIED** (13 passed, 16 failed: 2 product faults, 14 harness faults or assertions); rerun needed. [runs/real-host-rc22-71570a2.md](./runs/real-host-rc22-71570a2.md). rc.23, harness `0c7bac5`: **NOT QUALIFIED** (26 passed, 3 failed). [runs/real-host-rc23-0c7bac5.md](./runs/real-host-rc23-0c7bac5.md). rc.23, harness `d9170eb` (2026-12-30): **QUALIFIED** (29 of 29). [runs/real-host-rc23-d9170eb.md](./runs/real-host-rc23-d9170eb.md), [report](./runs/2026-12-30-cli-v0.11.0-rc.23-mcp-QUALIFIED.json) |
+| Real host | `bin/vm-qualify --phase mcp` ([quickstart](../quickstart.md#slice-07) step 5) | test bench | rc.22, harness `cf7656c`: **NOT QUALIFIED** on two harness faults (4 passed, 2 failed, 23 not reached). [runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md). Rerun, harness `f2d35db`: **NOT QUALIFIED** on a harness fault (5 passed, 1 failed, 23 not reached). [runs/real-host-rc22-f2d35db.md](./runs/real-host-rc22-f2d35db.md). Third run, harness `71570a2`: **NOT QUALIFIED** (13 passed, 16 failed: 2 product faults, 14 harness faults or assertions); rerun needed. [runs/real-host-rc22-71570a2.md](./runs/real-host-rc22-71570a2.md). rc.23, harness `0c7bac5`: **NOT QUALIFIED** (26 passed, 3 failed). [runs/real-host-rc23-0c7bac5.md](./runs/real-host-rc23-0c7bac5.md). rc.23, harness `d9170eb` (2026-12-30): **QUALIFIED** (29 of 29). [runs/real-host-rc23-d9170eb.md](./runs/real-host-rc23-d9170eb.md), [report](./runs/2026-12-30-cli-v0.11.0-rc.23-mcp-QUALIFIED.json). rc.24, harness `be4eecc` (2026-12-30): **NOT QUALIFIED** (28 passed, 1 failed: `mcp-isolation-roundtrip`, #849). [runs/real-host-rc24-be4eecc.md](./runs/real-host-rc24-be4eecc.md), [report](./runs/2026-12-30-cli-v0.11.0-rc.24-mcp-NOT-QUALIFIED.json) |
 | Real clients, public, arm64 | quickstart step 6 | owner's accounts and hardware | **NOT RUN** |
 
 ## Acceptance rows R1–R28
@@ -313,6 +324,11 @@ Probed from fixture-a's main container's network namespace (`docker run --networ
 
 No reach that should be refused was observed, so nothing returns Pending 14 to the owner.
 
+*(2026-12-30, rc.24)* The [rc.24 run](./runs/real-host-rc24-be4eecc.md) records `mcp-reach-negatives`
+per probe, with the adapter, the control plane and the gateway's admin port by address on the other
+networks and fixture-b by name: all 13 blocked. That run is NOT QUALIFIED and its
+`mcp-isolation-roundtrip` has no probe detail, so T842 stays open until a QUALIFIED run.
+
 **T842 is not met.** The task asks for the probes by name and by address, and the case design
 (plan.md, `mcp-reach-negatives`: "unreachable by name and address") says the same. A name probe
 alone passes on a name-resolution miss; only an address probe shows the packet path is closed, and
@@ -438,8 +454,8 @@ Duplicate search on 2026-12-27 (open and closed issues).
 | Upstream results of 4 MB or more answer 500 (bound measured as 2,097,152 bytes of JSON; documented and pinned, #816) | #816 | New issue: "MCP gateway: large upstream results answer 500". "A tool result of 4 MB or more is answered with HTTP 500 by the pinned gateway. Decide whether to document the bound or raise it." |
 | Cap is one bucket per route | none found | No issue proposed; documented limit |
 
-Bench FAILs (T848): the fifth run (2026-12-30) has no FAIL or SKIP. Earlier runs' failures are in their
-run records.
+Bench FAILs (T848): the fifth run (2026-12-30) has no FAIL or SKIP. The sixth (rc.24) has one, with
+#849 and #848 filed. Earlier runs' failures are in their run records.
 
 ## Pull request description draft (T890): not opened
 
