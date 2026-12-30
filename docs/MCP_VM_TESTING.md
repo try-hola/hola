@@ -333,8 +333,9 @@ bin/vm-qualify --candidate cli-v0.11.0-rc.18 --phase full    # + recovery and ca
   it keeps A's address) is prepared and the archives restored (section 7 hand-copy path for apps). Then
   `restored-platform`, `restored-secrets`, `restored-sso`, `restored-apps` verify health, `.env`/`acme.json`
   hashes, the Authentik user and the app account. If B does not come up on A's address the case is a critical
-  `skip` with the reason, never a pass. `backup-provider-restore` is ALWAYS a critical `skip`: it needs an
-  owner-provided off-host restic repository, so a recovery run never qualifies on its own. The SQL-dump
+  `skip` with the reason, never a pass. `backup-provider-restore` is ALWAYS a critical `skip`: the harness
+  installs no backup provider, so a recovery run never qualifies on its own; provider recovery is the manual
+  drill in `docs/release/qualification/RECOVERY_DRILL.md`. The SQL-dump
   path of DR section 6 is not exercised (the harness restores cold volume archives instead of loading a dump). A read-only OIDC user is
   also not exercised. None of this has been run on a real host.
 - **catalog** (opt-in): bootstrap, then `bundle-install:<app>`, `bundle-route:<app>`, `bundle-remove:<app>`

@@ -71,6 +71,7 @@ export const LINK_CHECKED_DOCS: readonly string[] = Object.freeze([
   'docs/adr/0008-app-network-isolation.md',
   'docs/release/README.md',
   'docs/DISASTER_RECOVERY.md',
+  'docs/release/qualification/RECOVERY_DRILL.md',
   'packages/compose/README.md',
 ]);
 
@@ -82,9 +83,7 @@ const STACK_VOLUMES = ['hola-data', 'authentik-postgres', 'authentik-media', 'au
 // The five MCP volumes (`hola-mcp-gateway`, `-secrets`, `-adapter`, `-usage`, `-sockets`) are NOT
 // listed: the Compose file gives each a fixed `name:`, so on the host the bare name IS the volume
 // and `hola_<name>` would be the new, empty one (spec 002; the server mounts them by bare name).
-const BARE_VOLUME = new RegExp(
-  `(?:\\s-v\\s+|--volume[\\s=]+|source=)(${STACK_VOLUMES.join('|')})(?=[:,\\s]|$)`,
-);
+const BARE_VOLUME = new RegExp(`(?:\\s-v\\s+|--volume[\\s=]+|source=)(${STACK_VOLUMES.join('|')})(?=[:,\\s]|$)`);
 
 /** Fence languages whose lines are shell commands. */
 const SHELL_FENCES: readonly string[] = ['', 'bash', 'sh', 'shell', 'console', 'zsh'];
@@ -189,7 +188,8 @@ function linksOf(ls: Line[]): LinkRef[] {
   for (const l of ls) {
     if (l.fenced) continue;
     const text = stripCode(l.text);
-    for (const m of text.matchAll(/!?\[(?:[^\]\\]|\\.)*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) out.push({ target: m[1]!, line: l.n });
+    for (const m of text.matchAll(/!?\[(?:[^\]\\]|\\.)*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g))
+      out.push({ target: m[1]!, line: l.n });
     const ref = /^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+"[^"]*")?\s*$/.exec(text);
     if (ref) out.push({ target: ref[1]!, line: l.n });
     for (const m of text.matchAll(/<a\s+[^>]*href="([^"]+)"/g)) out.push({ target: m[1]!, line: l.n });
@@ -264,7 +264,8 @@ function claimUnits(ls: Line[]): { text: string; line: number }[] {
  */
 const MCP_AGGREGATION =
   /\bmcp\s+(?:aggregation|aggregator|gateway)\b|\baggregat\w*\s+(?:mcp|model context protocol)\b|\bmcp\b[^.;]{0,40}\baggregat\w*|\baggregat\w*[^.;]{0,40}\bmcp\b/i;
-const NOT_SHIPPED = /\bnot\s+(?:shipped|implemented|built|available)\b|\bdraft\b|\bunshipped\b|\bno\s+implementation\b/i;
+const NOT_SHIPPED =
+  /\bnot\s+(?:shipped|implemented|built|available)\b|\bdraft\b|\bunshipped\b|\bno\s+implementation\b/i;
 
 export interface CheckOptions {
   owned?: readonly string[];
@@ -311,8 +312,19 @@ export function checkDocs(root: string, opts: CheckOptions = {}): DocsReport {
         issues.push({ file, line, rule: 'link', message: `${target}: ${relative(root, dest)} does not exist` });
         continue;
       }
-      if (anchor !== null && anchor !== '' && dest.endsWith('.md') && statSync(dest).isFile() && !anchorsFor(dest).has(anchor)) {
-        issues.push({ file, line, rule: 'anchor', message: `${target}: no heading #${anchor} in ${relative(root, dest)}` });
+      if (
+        anchor !== null &&
+        anchor !== '' &&
+        dest.endsWith('.md') &&
+        statSync(dest).isFile() &&
+        !anchorsFor(dest).has(anchor)
+      ) {
+        issues.push({
+          file,
+          line,
+          rule: 'anchor',
+          message: `${target}: no heading #${anchor} in ${relative(root, dest)}`,
+        });
       }
     }
 
@@ -329,14 +341,29 @@ export function checkDocs(root: string, opts: CheckOptions = {}): DocsReport {
 
     for (const { word, line } of commandsOf(ls)) {
       if (CLI_FLAGS.has(word) || commands.has(word)) continue;
-      issues.push({ file, line, rule: 'command', message: `\`hola ${word}\` is not a command the CLI registers (packages/cli/src/index.ts)` });
+      issues.push({
+        file,
+        line,
+        rule: 'command',
+        message: `\`hola ${word}\` is not a command the CLI registers (packages/cli/src/index.ts)`,
+      });
     }
     for (const u of claimUnits(ls)) {
       if (/tailscale/i.test(u.text) && !/experimental/i.test(u.text)) {
-        issues.push({ file, line: u.line, rule: 'tailscale-experimental', message: 'mentions Tailscale without labelling it experimental' });
+        issues.push({
+          file,
+          line: u.line,
+          rule: 'tailscale-experimental',
+          message: 'mentions Tailscale without labelling it experimental',
+        });
       }
       if (MCP_AGGREGATION.test(u.text) && !NOT_SHIPPED.test(u.text)) {
-        issues.push({ file, line: u.line, rule: 'mcp-shipped', message: 'mentions MCP aggregation without saying it is not shipped' });
+        issues.push({
+          file,
+          line: u.line,
+          rule: 'mcp-shipped',
+          message: 'mentions MCP aggregation without saying it is not shipped',
+        });
       }
     }
   }

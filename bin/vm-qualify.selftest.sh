@@ -44,8 +44,12 @@ case "$args" in
     elif [[ -n "${QS_NORESTOREGRANT:-}" ]]; then echo '{"deploymentId":"dep-prov","contracts":{"granted":["backup@1"]}}'
     else echo '{"deploymentId":"dep-prov","contracts":{"granted":["backup@1","restore@1"]}}'; fi ;;
   *" show "*)
-    if [[ -n "${QS_NODIGEST:-}" ]]; then echo '{"id":"dep1","version":"1.2.3"}'
-    else echo "{\"id\":\"dep1\",\"version\":\"1.2.3\",\"signature\":{\"status\":\"verified\",\"digest\":\"sha256:${QS_DIGEST:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}\"}}"; fi ;;
+    # The deployment's status as `hola show` reads it (hola#789: the containers' real state).
+    # QS_STALE_STATUS: what the stale record reads on the restored replacement host.
+    sst=$(cat "$QS_DIR/dstate" 2>/dev/null || echo running)
+    [[ -n "${QS_STALE_STATUS:-}" && -f "$QS_DIR/restored" ]] && sst=$QS_STALE_STATUS
+    if [[ -n "${QS_NODIGEST:-}" ]]; then echo "{\"id\":\"dep1\",\"status\":\"$sst\",\"version\":\"1.2.3\"}"
+    else echo "{\"id\":\"dep1\",\"status\":\"$sst\",\"version\":\"1.2.3\",\"signature\":{\"status\":\"verified\",\"digest\":\"sha256:${QS_DIGEST:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}\"}}"; fi ;;
   *" install "*) echo running > "$QS_DIR/dstate"; echo '{"status":"completed","deploymentId":"dep1"}' ;;
   *" stop "*) echo stopped > "$QS_DIR/dstate" ;;
   *" restart "*) echo running > "$QS_DIR/dstate"; echo "restarting dep1"; echo '{"status":"completed"}' ;;
@@ -180,6 +184,7 @@ cat > "$T/bin/vm-ssh" <<'STUB'
 #!/usr/bin/env bash
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done; shift
 cmd="$*"
+printf '%s\n' "$cmd" >> "$QS_DIR/ssh-calls"
 updated=0; [[ -f "$QS_DIR/updated" ]] && updated=1
 rebooted=0; [[ -f "$QS_DIR/rebooted" ]] && rebooted=1
 case "$cmd" in
@@ -648,6 +653,37 @@ check "recovery: the SKIP names what is blocking" bash -c "case '$(case_field re
 check "recovery: source VM destroyed before restore" test "$(case_field recovery source-destroyed result)" = PASS
 check "recovery: report holds no pve secret" bash -c "! grep -q pve-secret-value-123 '$QREPORT'"
 check "recovery: report holds no seeded token" bash -c "! grep -rq tokenvalue123456 '$QS_DIR/logs' '$QREPORT'"
+# hola#646: the timestamps and RPO/RTO are structured detail on their cases, not only reason text.
+check "recovery: source-backup detail has t_backup" bash -c "jq -e '.t_backup | type == \"number\" and . > 0' <<<'$(case_detail recovery source-backup)' >/dev/null"
+check "recovery: source-destroyed detail has t_destroy and rpoSeconds = t_destroy - t_backup" \
+  bash -c "jq -e '(.t_destroy | type == \"number\") and .rpoSeconds == (.t_destroy - .t_backup) and .rpoSeconds >= 0' <<<'$(case_detail recovery source-destroyed)' >/dev/null"
+check "recovery: restored-sso detail has t_platform_sso and its RTO" \
+  bash -c "jq -e '(.t_platform_sso | type == \"number\") and .rtoSecondsPlatformSso == (.t_platform_sso - .t_destroy) and .rtoSecondsPlatformSso >= 0' <<<'$(case_detail recovery restored-sso)' >/dev/null"
+check "recovery: restored-apps detail has t_apps and its RTO" \
+  bash -c "jq -e '(.t_apps | type == \"number\") and .rtoSecondsApps == (.t_apps - .t_destroy) and .t_apps >= .t_destroy' <<<'$(case_detail recovery restored-apps)' >/dev/null"
+check "recovery: the RTO anchors agree across cases" \
+  test "$(case_detail recovery source-destroyed | jq -r '.t_destroy // "none"')" = "$(case_detail recovery restored-apps | jq -r '.t_destroy // "absent"')"
+check "recovery: restored-apps records the stale record it checked" \
+  test "$(case_detail recovery restored-apps | jq -r '.staleRecord | "\(.id)/\(.status)/\(.uninstalled)"')" = dep1/stopped/true
+check "recovery: the reasons stay human-readable" reason_has recovery restored-apps "RTO "
+check "recovery: the provider SKIP points at the manual drill" reason_has recovery backup-provider-restore "docs/release/qualification/RECOVERY_DRILL.md"
+# hola#646: the source stack is stopped with scripts/down.sh, as the runbook says, never a bare compose stop.
+check "recovery: the stack is stopped with scripts/down.sh on both hosts" test "$(grep -c 'scripts/down.sh' "$QS_DIR/ssh-calls")" = 2
+check "recovery: no bare docker compose stop" bash -c "! grep -q 'docker compose stop' '$QS_DIR/ssh-calls'"
+check "recovery: the stale record was uninstalled through the CLI" grep -q "uninstall dep1 --yes" "$QS_DIR/bun-calls"
+# hola#646: a stale record that still claims to run is the DR section 5 claim failing, not a pass.
+QS_STALE_STATUS=running run_q recstale on --phase recovery
+check "recstale: a running stale record FAILs restored-apps" test "$(case_field recovery restored-apps result)" = FAIL
+check "recstale: the reason names the status" reason_has recovery restored-apps "reads 'running' after the platform restore"
+check "recstale: nothing was uninstalled" bash -c "! grep -q 'uninstall dep1' '$QS_DIR/bun-calls'"
+check "recstale: the status is on the row" test "$(case_detail recovery restored-apps | jq -r .staleRecord.status)" = running
+QS_STALE_STATUS=error run_q recstaleerr on --phase recovery
+check "recstaleerr: an error stale record is what the runbook expects" test "$(case_field recovery restored-apps result)" = PASS
+# hola#646: a failed uninstall of the stale record is no longer ignored.
+QS_UNINSTALL_404=1 run_q recunfail on --phase recovery
+check "recunfail: a failed stale uninstall FAILs restored-apps" test "$(case_field recovery restored-apps result)" = FAIL
+check "recunfail: the reason quotes the CLI" reason_has recovery restored-apps "could not uninstall the stale record dep1: hola uninstall exited 1: Deployment not found: dep1"
+check "recunfail: the app was not reinstalled over it" test "$(grep -c ' install vaultwarden' "$QS_DIR/bun-calls")" = 1
 QS_RESTORE_DATALOSS=1 run_q recloss on --phase recovery
 check "recovery: lost app data FAILs restored-apps" test "$(case_field recovery restored-apps result)" = FAIL
 check "recovery: lost app data not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"

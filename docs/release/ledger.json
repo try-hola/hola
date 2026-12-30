@@ -1428,7 +1428,7 @@
         },
         {
           "what": "No real-host replacement-host recovery evidence: the opt-in `recovery` phase of bin/vm-qualify has not run (the 2026-12-28 run used --phase all, which is fresh and update only; G06, task 11, hola#646).",
-          "removableBy": "Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).",
+          "removableBy": "Owner runs bin/vm-qualify --phase recovery on the replacement-VM address listed in docs/release/README.md and commits its report (NOT QUALIFIED by design: the harness installs no backup provider, so backup-provider-restore is a critical SKIP), then runs the manual provider drill in docs/release/qualification/RECOVERY_DRILL.md and commits its report (hola#646).",
           "since": "2026-12-28",
           "open": true
         },
@@ -3982,7 +3982,7 @@
         },
         {
           "what": "No real-host replacement-host recovery evidence: the opt-in `recovery` phase of bin/vm-qualify has not run (the 2026-12-28 run used --phase all, which is fresh and update only; G06, task 11, hola#646).",
-          "removableBy": "Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).",
+          "removableBy": "Owner runs bin/vm-qualify --phase recovery on the replacement-VM address listed in docs/release/README.md and commits its report (NOT QUALIFIED by design: the harness installs no backup provider, so backup-provider-restore is a critical SKIP), then runs the manual provider drill in docs/release/qualification/RECOVERY_DRILL.md and commits its report (hola#646).",
           "since": "2026-12-28",
           "open": true
         },

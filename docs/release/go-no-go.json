@@ -111,7 +111,7 @@
           "what": "`integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action)."
         },
         {
-          "removableBy": "Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).",
+          "removableBy": "Owner runs bin/vm-qualify --phase recovery on the replacement-VM address listed in docs/release/README.md and commits its report (NOT QUALIFIED by design: the harness installs no backup provider, so backup-provider-restore is a critical SKIP), then runs the manual provider drill in docs/release/qualification/RECOVERY_DRILL.md and commits its report (hola#646).",
           "what": "No real-host replacement-host recovery evidence: the opt-in `recovery` phase of bin/vm-qualify has not run (the 2026-12-28 run used --phase all, which is fresh and update only; G06, task 11, hola#646)."
         }
       ],
@@ -490,7 +490,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "af1a9246d12f88a58a59ce3d29f2c08a7aa186933741313e9980b49771bbe43e",
+  "inputFingerprint": "a4d9c1aea720e3b8d67306402ec34102676cf357d3a185abe1ed0113961ad579",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -675,7 +675,7 @@
       "action": "Owner reviews the private drafts."
     },
     {
-      "action": "Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).",
+      "action": "Owner runs bin/vm-qualify --phase recovery on the replacement-VM address listed in docs/release/README.md and commits its report (NOT QUALIFIED by design: the harness installs no backup provider, so backup-provider-restore is a critical SKIP), then runs the manual provider drill in docs/release/qualification/RECOVERY_DRILL.md and commits its report (hola#646).",
       "anchor": "hola#646"
     },
     {

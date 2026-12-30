@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `af1a9246d12f88a58a59ce3d29f2c08a7aa186933741313e9980b49771bbe43e`.
+Approval on record: absent. Input fingerprint: `a4d9c1aea720e3b8d67306402ec34102676cf357d3a185abe1ed0113961ad579`.
 
 ## Why
 
@@ -79,7 +79,7 @@ Not frozen because:
 - No candidate version, tag or built artifacts exist, so there is nothing for a real-host run to qualify (docs/release/candidate.json). Removable by: Owner chooses the candidate version.
 - Planning only: no stable-channel candidate is designated. The proposal (cli-v0.11.0-rc.18 as candidate; the plan of record calls cli-v0.10.0 the baseline, which is 106 commits behind main) awaits an owner decision. Removable by: Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
 - `integration` is not a required check until it has 10 consecutive green runs on main (try-hola/hola#635, owner action). Removable by: Owner marks the check required after 10 green runs.
-- No real-host replacement-host recovery evidence: the opt-in `recovery` phase of bin/vm-qualify has not run (the 2026-12-28 run used --phase all, which is fresh and update only; G06, task 11, hola#646). Removable by: Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).
+- No real-host replacement-host recovery evidence: the opt-in `recovery` phase of bin/vm-qualify has not run (the 2026-12-28 run used --phase all, which is fresh and update only; G06, task 11, hola#646). Removable by: Owner runs bin/vm-qualify --phase recovery on the replacement-VM address listed in docs/release/README.md and commits its report (NOT QUALIFIED by design: the harness installs no backup provider, so backup-provider-restore is a critical SKIP), then runs the manual provider drill in docs/release/qualification/RECOVERY_DRILL.md and commits its report (hola#646).
 
 ### G03 open blockers
 
@@ -283,7 +283,7 @@ Open critical issues: none.
 - Owner review of the private drafts; re-run the drafts validation on the day they are published.
 - Owner reviews and approves or rejects the private draft.
 - Owner reviews the private drafts.
-- Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646). (hola#646)
+- Owner runs bin/vm-qualify --phase recovery on the replacement-VM address listed in docs/release/README.md and commits its report (NOT QUALIFIED by design: the harness installs no backup provider, so backup-provider-restore is a critical SKIP), then runs the manual provider drill in docs/release/qualification/RECOVERY_DRILL.md and commits its report (hola#646). (hola#646)
 - Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552). (hola#652)
 - Owner runs the Hangar governance checks across both repositories and records the result.
 - Owner runs the image and attestation commands in docs/release/ARTIFACT_TRUST.md "Verify by hand" against cli-v0.11.0-rc.19 or later and records the result (hola#652). (hola#652)
