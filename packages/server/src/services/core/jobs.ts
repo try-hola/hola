@@ -303,6 +303,11 @@ export interface InterruptedJob {
   id: string;
   deploymentId?: string;
   payload: Record<string, unknown>;
+  /**
+   * When the job started running (its creation time when no start was
+   * recorded): anything it asked Docker to do happened after this (#849).
+   */
+  startedAt?: string;
 }
 
 // Job states that are safe to clear — never a queued/running job.
@@ -848,10 +853,12 @@ export class RealJobService implements JobService {
       // showing an in-progress job that never resolves.
       for (const j of orphaned) {
         await this.repo.update(j.id, { status: 'failed', error: 'Interrupted by server restart' });
+        const startedAt = j.startedAt ?? j.createdAt;
         this.interrupted.push({
           id: j.id,
           deploymentId: (j.payload?.deploymentId as string | undefined) || undefined,
           payload: { ...(j.payload ?? {}) },
+          ...(startedAt ? { startedAt: new Date(startedAt).toISOString() } : {}),
         });
         this.notify(j.id, { id: j.id, status: 'failed', finishedAt: new Date().toISOString() });
         await this.logging.logJob(j.id, 'error', 'Job failed: interrupted by server restart');

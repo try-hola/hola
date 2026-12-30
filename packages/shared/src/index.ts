@@ -1492,6 +1492,20 @@ export type SystemStatus = {
 
 export type NetworkIsolationMode = 'enforce' | 'legacy';
 
+/**
+ * Under `enforce`, one app is not isolated yet (#848): containers of its
+ * services are still on the shared `hola` network, where a restart would take
+ * them off. Says why they are still there and what happens next.
+ */
+export type NetworkIsolationNotInForce = {
+  /** The services with a running container on `hola`. */
+  services: string[];
+  /** When this was first noticed (ISO 8601). */
+  since: string;
+  /** Operator-facing explanation: the cause, and whether a retry is coming. */
+  message: string;
+};
+
 /** Grant changes on a running deployment (spec 012). */
 export type AddDeploymentGrantsRequest = {
   grants?: string[];
@@ -2828,10 +2842,12 @@ export type DeploymentDetail = {
   /** Per-endpoint MCP consents (names and numbers only, never a secret value); absent = none. */
   mcpConsents?: McpEndpointConsent[];
   /**
-   * App network isolation in force (spec 012, FR-010). Host-wide, never per
-   * app; carried on the detail so it can say when isolation is off (`legacy`).
+   * App network isolation in force (spec 012, FR-010). The mode is host-wide,
+   * never per app; carried on the detail so it can say when isolation is off
+   * (`legacy`). `notInForce` (#848): under `enforce`, this app still has
+   * containers on the shared `hola` network, and why; absent otherwise.
    */
-  networkIsolation?: { mode: NetworkIsolationMode };
+  networkIsolation?: { mode: NetworkIsolationMode; notInForce?: NetworkIsolationNotInForce };
   // Release channel this deployment follows (#428); a record written before
   // this feature reads as `stable`. The server always emits it.
   channel?: string;

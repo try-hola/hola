@@ -600,6 +600,21 @@ OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
 - **Upgrading.** On the first start of this version every running app that is still
   on the shared `hola` network gets a restart job (`Moving <id> off the shared
   network`). Data and routes are untouched; each app is briefly restarted.
+- **Apps that are not running** (#848). Every start checks each app with a
+  container on `hola`, whatever its recorded status. An exited container exposes
+  nothing and is left alone.
+  - An app in `error` whose containers are still running there is restarted like
+    a running one.
+  - A failed isolation restart is retried twice, 60 s and then 120 s later, while
+    the server runs. A slow Authentik timing out on an SSO permission assignment
+    is the usual cause. After the third failure Hola stops retrying, and says so.
+  - A **stopped** app is never started for this. If a container of it is still
+    running on `hola`, Hola reports it: stop that container, or start the app.
+  - Until the app is off `hola`, `hola show <deploymentId>` prints `Isolation: NOT
+    in force for this app: …`, with the reason, and the app's log has a warning.
+    `GET /api/deployments/<id>` carries the same thing in
+    `networkIsolation.notInForce`. The notice is cleared when a job takes the app
+    off `hola`, and it is re-computed at every start.
 - **Rolling back.** Set `HOLA_APP_NETWORK_ISOLATION=legacy` in `.env` and run
   `docker compose up -d`; each app returns to the shared network on its next restart.
   Any other value than `enforce`/`legacy` is treated as `enforce`, with a warning.
@@ -860,7 +875,26 @@ routing survive.
 An app the server was installing or upgrading when it stopped is **reconciled
 from Docker** at startup instead of staying `installing`: containers running →
 `running`; present but stopped → `stopped`; none, or Docker unreachable →
-`error` with the reason in the app's log. An upgrade the server stopped in the
+`error` with the reason in the app's log. Two exceptions (#849):
+
+- **A stop is still in progress.** Docker finishes a `docker stop` even after the
+  server that asked for it is gone. It waits out the container's grace period,
+  10 s unless the compose sets `stop_grace_period`, and then kills the container.
+  If the server stopped in the middle of a restart, start or upgrade and Docker
+  is still stopping one of the app's containers, the app keeps its status until
+  that stop has finished, at most the grace period plus 5 s. Only then is it
+  reconciled. The app's log says so. Any job for the app waits for this too.
+- **A start that left nothing running.** If the interrupted job was meant to
+  bring the app up (a restart, start, deploy, rollback or profile change) and no
+  container of it runs, the app is `error`, not `stopped`: nobody stopped it.
+  Start it again.
+
+Every restart, start, deploy and rollback also checks that the app's containers
+run once Compose has returned. A restart checks every service that ran before it.
+If they do not run, the job fails, naming the services and their state, and is
+not reported as completed. Compose can return success here: the first `up` after
+an interrupted recreate only clears up the replacement container. Start the app
+again. An upgrade the server stopped in the
 middle of is undone rather than finished: its deploy job fails at startup, the
 previous release stays (or becomes again) the active one, and nothing is
 pulled or started. Run the upgrade again. After a host reboot, one health pass

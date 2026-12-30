@@ -7,7 +7,30 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **Network isolation now covers apps that are not running** (#848): under `enforce`, the
+  start-up migration skipped every app that was not recorded `running`. So an app whose
+  isolation restart had failed, for example on a slow Authentik, kept serving on the shared
+  `hola` network, and nothing said so.
+  - An app in `error` with containers running on `hola` is now restarted too, and a failed
+    isolation restart is retried twice (60 s, then 120 s).
+  - A stopped app is never started, but a container of it still running on `hola` is
+    reported.
+  - Until the app is off `hola`, `hola show` prints `Isolation: NOT in force for this app`
+    with the reason. The deployment carries `networkIsolation.notInForce`, and the app's log
+    has a warning.
+  - `legacy` mode is unchanged. See
+    [OPERATIONS.md](docs/OPERATIONS.md#app-network-isolation-spec-012).
+- **A restart cut short by a server switch is no longer reported completed while the app is
+  down** (#849):
+  - At start-up, the server waits for any stop Docker is still carrying out on an
+    interrupted app before reconciling it. It waits at most the container's grace period
+    plus 5 s, and the app's jobs wait too.
+  - An interrupted restart, start, deploy, rollback or profile change that left nothing
+    running reads `error`, not `stopped`.
+  - A restart, start, deploy or rollback is completed only if the app's containers run
+    afterwards. Compose can exit 0 with nothing running after an interrupted recreate.
 
 ## 0.11.0-rc.24 (`cli-v0.11.0-rc.24`), 2026-12-30
 

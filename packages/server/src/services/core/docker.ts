@@ -57,6 +57,8 @@ export interface ComposeService {
 export interface ComposeHealthContainer {
   /** Compose service name (falls back to the container name). */
   name: string;
+  /** Container id, when the daemon reported one. */
+  id?: string;
   state: ComposeService['state'];
   /** Docker's human status, e.g. `Up 3 minutes (unhealthy)`, `Exited (1) 2 minutes ago`. */
   status: string;
@@ -98,6 +100,7 @@ export function parseComposeHealthLines(stdout: string): ComposeHealthContainer[
     const health = /\((healthy|unhealthy|health: starting)\)/.exec(status)?.[1];
     out.push({
       name: svc ?? (typeof row.Names === 'string' ? row.Names : 'unknown'),
+      ...(typeof row.ID === 'string' && row.ID ? { id: row.ID } : {}),
       state,
       status,
       ...(exit ? { exitCode: Number(exit[1]) } : {}),
@@ -106,6 +109,70 @@ export function parseComposeHealthLines(stdout: string): ComposeHealthContainer[
     });
   }
   return out;
+}
+
+/** Docker's stop timeout for a container that sets none (`docker stop` without `-t`). */
+export const DEFAULT_STOP_GRACE_MS = 10_000;
+
+/**
+ * A container a stop was sent to and that has not exited yet (#849): Docker
+ * sent it a signal and is waiting out its grace period before it kills it.
+ * `docker stop` is carried out by the daemon, so it runs to the end even when
+ * the client that asked for it (a server that was then replaced) is gone.
+ */
+export interface StoppingContainer {
+  id: string;
+  /** Compose service name (falls back to the container name). */
+  service: string;
+  /** When the first signal of this stop was sent (ms since the epoch). */
+  signalledAt: number;
+  /** The container's stop grace period: Docker kills it this long after the signal. */
+  graceMs: number;
+}
+
+/**
+ * Containers whose LAST lifecycle event in `docker events --format '{{json .}}'`
+ * output is a `kill` (pure; exported for tests): a signal was sent and neither
+ * `die` nor a new `start` followed, so a stop may still be in progress. The time
+ * is the first signal after the container's latest start or exit, which is when
+ * its grace period began.
+ */
+export function parseStopSignalEvents(stdout: string): Map<string, { service: string; signalledAt: number }> {
+  const pending = new Map<string, { service: string; signalledAt: number }>();
+  for (const line of stdout.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    let row: Record<string, unknown>;
+    try {
+      row = JSON.parse(t) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const actor = (row.Actor ?? {}) as { ID?: unknown; Attributes?: Record<string, unknown> };
+    const id = typeof actor.ID === 'string' ? actor.ID : typeof row.id === 'string' ? row.id : '';
+    const action = typeof row.Action === 'string' ? row.Action : typeof row.status === 'string' ? row.status : '';
+    if (!id || !action) continue;
+    const at =
+      typeof row.timeNano === 'number'
+        ? Math.floor(row.timeNano / 1e6)
+        : typeof row.time === 'number'
+          ? row.time * 1000
+          : Date.now();
+    if (action === 'kill') {
+      if (pending.has(id)) continue; // the SIGKILL that ends a grace period, not a new stop
+      const attrs = actor.Attributes ?? {};
+      const service =
+        typeof attrs['com.docker.compose.service'] === 'string'
+          ? attrs['com.docker.compose.service']
+          : typeof attrs.name === 'string'
+            ? attrs.name
+            : id;
+      pending.set(id, { service, signalledAt: at });
+    } else if (action === 'die' || action === 'start' || action === 'destroy') {
+      pending.delete(id);
+    }
+  }
+  return pending;
 }
 
 export interface DockerLogs {
@@ -220,6 +287,13 @@ export interface DockerService {
    * cannot be asked: unknown is not absent.
    */
   composeHealth(projectName: string): Promise<ComposeHealthContainer[]>;
+  /**
+   * The project's containers that are still running although a stop signal
+   * was sent to them since `since` (#849), from Docker's event log, each with
+   * its stop grace period. THROWS when Docker cannot be asked: "could not tell"
+   * is not "nothing is stopping".
+   */
+  stoppingContainers(projectName: string, since: Date): Promise<StoppingContainer[]>;
   /** Remove one image by reference. Never forced: an image still used by a container is kept. */
   removeImage(ref: string): Promise<{ success: boolean; output: string }>;
   composeRestart(
@@ -862,6 +936,68 @@ export class RealDockerService implements DockerService, HealthCheckable {
       { timeout: 30000, env: appComposeEnv({}) },
     );
     return parseComposeHealthLines(stdout);
+  }
+
+  async stoppingContainers(projectName: string, since: Date): Promise<StoppingContainer[]> {
+    // `--until` makes `docker events` answer from the daemon's event log and
+    // exit, instead of streaming. Errors propagate (see the interface).
+    const { stdout } = await execFileAsync(
+      'docker',
+      [
+        'events',
+        '--since',
+        (since.getTime() / 1000).toFixed(3),
+        '--until',
+        (Date.now() / 1000).toFixed(3),
+        '--filter',
+        'type=container',
+        '--filter',
+        `label=com.docker.compose.project=${projectName}`,
+        '--format',
+        '{{json .}}',
+      ],
+      { timeout: 30000, env: appComposeEnv({}), maxBuffer: 16 * 1024 * 1024 },
+    );
+    const signalled = parseStopSignalEvents(stdout);
+    if (signalled.size === 0) return [];
+    const ids = [...signalled.keys()];
+    let out: string;
+    try {
+      ({ stdout: out } = await execFileAsync(
+        'docker',
+        [
+          'inspect',
+          '--type',
+          'container',
+          '--format',
+          '{{.Id}}|{{.State.Running}}|{{json .Config.StopTimeout}}',
+          ...ids,
+        ],
+        { timeout: 30000, env: appComposeEnv({}) },
+      ));
+    } catch (error) {
+      // `docker inspect a b` exits non-zero when ANY id is gone (a removed
+      // container is not stopping) and still prints the others.
+      const e = error as { stdout?: string };
+      if (typeof e.stdout !== 'string') throw error;
+      out = e.stdout;
+    }
+    const stopping: StoppingContainer[] = [];
+    for (const line of out.split('\n')) {
+      const [id = '', running = '', timeout = ''] = line.trim().split('|');
+      if (running !== 'true') continue;
+      const entry = signalled.get(id); // both name the full container id
+      if (!entry) continue;
+      const seconds = Number(timeout);
+      stopping.push({
+        id,
+        service: entry.service,
+        signalledAt: entry.signalledAt,
+        graceMs:
+          timeout !== 'null' && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : DEFAULT_STOP_GRACE_MS,
+      });
+    }
+    return stopping;
   }
 
   async removeImage(ref: string): Promise<{ success: boolean; output: string }> {
@@ -1828,12 +1964,42 @@ export class MockDockerService implements DockerService {
     return this.healthByProject.get(projectName) ?? [{ name: 'app', state: 'running', status: 'Up (mock)' }];
   }
 
+  /** Containers `stoppingContainers` reports per project (#849); none by default. */
+  readonly stoppingByProject = new Map<string, StoppingContainer[]>();
+  /** Make `stoppingContainers` throw, as when the event log cannot be read. */
+  failStoppingQuery = false;
+  /** Every `stoppingContainers` call, in order. */
+  readonly stoppingQueries: Array<{ projectName: string; since: Date }> = [];
+
+  async stoppingContainers(projectName: string, since: Date): Promise<StoppingContainer[]> {
+    this.stoppingQueries.push({ projectName, since });
+    if (this.failStoppingQuery) throw new Error('Cannot read the Docker event log (mock)');
+    return [...(this.stoppingByProject.get(projectName) ?? [])];
+  }
+
   async removeImage(ref: string): Promise<{ success: boolean; output: string }> {
     this.removedImages.push(ref);
     return { success: true, output: `[mock] removed ${ref}` };
   }
 
   async composePs(_projectPath: string, projectName: string): Promise<ComposeProject> {
+    // The same containers `composeHealth` reports, when a test set them: the two
+    // views of one project must agree (a job compares them, #849).
+    const health = this.healthByProject.get(projectName);
+    if (health) {
+      return {
+        name: projectName,
+        services: health.map((c) => ({
+          name: c.name,
+          ...(c.id ? { id: c.id } : {}),
+          state: c.state,
+          status: c.status,
+          image: 'mock:latest',
+          ports: [],
+        })),
+        configFiles: [],
+      };
+    }
     return {
       name: projectName,
       services: [{ name: 'app', state: 'running', status: 'Up (mock)', image: 'mock:latest', ports: [] }],
