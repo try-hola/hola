@@ -311,6 +311,16 @@ run_q() {
         if [[ "$c" == "${QS_MQSKIP:-}" ]]; then eval "$f() { Q_REASON='cannot be performed here'; return 77; }"; else eval "$f() { q_create; }"; fi
       done
     fi
+    # QS_MQREAL_FREEZE: with QS_MQSTUB, the real mcp-freeze-check runs (the stack-up path), its
+    # image digest comparison aside. QS_TLS_UNVERIFIED: a CA is configured but nothing verifies.
+    if [[ -n "${QS_MQREAL_FREEZE:-}" ]]; then
+      source "$HERE/lib/mcp-qualify.sh"; mq_image_is() { :; }
+      for c in "${MCP_CASES[@]}"; do
+        case "$c" in mcp-freeze-check) continue ;; mcp-stack-up) f=mq_stack_up_case ;; *) f=${c//-/_}; f=mq_${f#mcp_} ;; esac
+        eval "$f() { :; }"
+      done
+    fi
+    if [[ -n "${QS_TLS_UNVERIFIED:-}" ]]; then tt_wait_trusted() { return 1; }; fi
     set +e
     # QS_ROOT: a throwaway checkout root and no --report, to see where a run writes by default.
     if [[ -n "${QS_ROOT:-}" ]]; then
@@ -627,6 +637,7 @@ check "dry: full lists host-reboot" bash -c "grep -q host-reboot '$QS_DIR/out.tx
 # recovery phase (replacement host): everything the stubs can express passes, and the case
 # that needs an off-host restic repo is a critical SKIP, so the phase alone NEVER qualifies.
 run_q rec on --phase recovery
+check "rec: trustedTls true" test "$(jq -r .trustedTls "$QREPORT")" = true
 check "recovery: exit 1 (blocking skip)" test "$rc" = 1
 check "recovery: NOT QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
 for id in source-create source-bootstrap source-ready source-seed source-backup source-destroyed replacement-create replacement-prepare platform-restore restored-platform restored-secrets restored-sso restored-apps; do
@@ -650,6 +661,13 @@ QS_REPLACEMENT_IP=203.0.113.77 run_q recip on --phase recovery
 check "recovery: a replacement on another address is a SKIP, not a pass" test "$(case_field recovery replacement-create result)" = SKIP
 check "recovery: address mismatch not QUALIFIED" test "$(verdict)" = "NOT QUALIFIED"
 check "recovery: later critical cases are not reached" test "$(case_field recovery restored-apps result)" = SKIP
+check "recovery: trustedTls true from the source host, before the restore" test "$(jq -r .trustedTls "$QREPORT")" = true
+
+# the report's trustedTls of a recovery-only run (no `trusted-tls` case there)
+run_q recnoca off --phase recovery
+check "recnoca: trustedTls false" test "$(jq -r .trustedTls "$QREPORT")" = false
+QS_TLS_UNVERIFIED=1 run_q recbadca on --phase recovery
+check "recbadca: trustedTls false, restored-platform FAIL" test "$(jq -r .trustedTls "$QREPORT")/$(case_field recovery restored-platform result)" = false/FAIL
 
 # arg validation
 run_q badphase on --phase nonsense
@@ -711,6 +729,17 @@ check "mcp: teardown case is not critical" test "$(case_field mcp mcp-teardown c
 QS_MQSTUB=1 QS_MQSKIP=mcp-prm-https run_q mcpskip on --phase mcp
 check "mcp: an unperformable case is a critical SKIP" test "$(case_field mcp mcp-prm-https result)/$(case_field mcp mcp-prm-https critical)" = SKIP/true
 check "mcp: and the verdict is NOT QUALIFIED" test "$rc/$(verdict)" = "1/NOT QUALIFIED"
+# the report's trustedTls of an mcp-only run: true only when the CA is configured AND verifies
+MQ_FROZEN=$(jq -r .candidate.tag "$HERE/../specs/002-mcp-aggregation/qualification/freeze.json")
+QS_MQREAL_FREEZE=1 run_q mcptls on --phase mcp --candidate "$MQ_FROZEN"
+check "mcptls: the real freeze check passes" test "$rc/$(case_field mcp mcp-freeze-check result)" = 0/PASS
+check "mcptls: trustedTls true" test "$(jq -r .trustedTls "$QREPORT")" = true
+check "mcptls: no case added" test "$(jq -r '[.phases[].cases[].id] | join(" ")' "$QREPORT")" = "$PLAN_IDS"
+QS_MQREAL_FREEZE=1 run_q mcpnoca off --phase mcp --candidate "$MQ_FROZEN"
+check "mcpnoca: trustedTls false" test "$(case_field mcp mcp-freeze-check result)/$(jq -r .trustedTls "$QREPORT")" = PASS/false
+QS_MQREAL_FREEZE=1 QS_TLS_UNVERIFIED=1 run_q mcpbadca on --phase mcp --candidate "$MQ_FROZEN"
+check "mcpbadca: trustedTls false" test "$(case_field mcp mcp-freeze-check result)/$(jq -r .trustedTls "$QREPORT")" = PASS/false
+check "mcpbadca: the trace says why" grep -q "trustedTls stays false: TLS to .* does not verify" "$QS_DIR/err.txt"
 QS_MQSTUB=1 run_q mcpkeep on --phase mcp --keep
 check "keep: teardown recorded kept" test "$(jq -r '.phases[0].teardown.action' "$QREPORT")" = kept
 check "keep: no VM destroyed" test ! -e "$QS_DIR/destroyed"

@@ -155,6 +155,7 @@ mq_freeze_check() {
   q_trust_traefik || { mq_fail "trusted-TLS Traefik certificate failed"; return 1; }
   q_verify_stack || return 1
   q_authentik_ready || return 1
+  q_note_trusted_tls   # the report's trustedTls; the mcp case list has no `trusted-tls` case
   MQ_URL="https://mcp.$DOMAIN_BASE/mcp"
   Q_BAD=""
   mq_image_is hola-server server; mq_image_is hola-web web; mq_image_is traefik traefik

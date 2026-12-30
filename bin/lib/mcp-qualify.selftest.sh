@@ -55,6 +55,7 @@ mq_until() { shift; local i; for i in 1 2 3; do "$@" && return 0; done; return 1
 q_retry() { shift; Q_REASON=""; "$@"; }
 tt_enabled() { [[ "${QS_BUG:-}" != no-ca ]]; }
 tt_node_tls_env() { echo QS_TLS=1; }
+tt_wait_trusted() { [[ "${QS_BUG:-}" != tls-unverified ]]; }
 tt_curl_tls() { :; }
 q_create() { [[ "${QS_BUG:-}" != create-fails ]] || { Q_REASON="vm-create failed"; return 1; }; VMID=4242; }
 q_wait_ssh() { IP=203.0.113.9; DOMAIN_BASE=apps.test; DASHBOARD_URL=https://apps.test; AUTH_URL=https://auth.apps.test; }
@@ -192,6 +193,16 @@ run_case() { # run_case <id> — the case's exit code; its reason on stdout
   "$(fn_of "$1")" >"$T/case.out" 2>"$T/case.err" || rc=$?
   printf '%s' "$Q_REASON"; return "$rc"
 }
+
+# The report's trustedTls: mcp-freeze-check sets the flag only when the auth host verifies against
+# the test CA. It records no case and does not fail on the answer, and its reason stays its own.
+for spec in ":1" "no-ca:0" "tls-unverified:0"; do
+  bug=${spec%:*}
+  rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"
+  got=$( export QS_BUG=$bug; Q_TRUSTED_OK=0; rc=0; run_case mcp-freeze-check >/dev/null || rc=$?; echo "$rc/$Q_TRUSTED_OK/$Q_REASON" 2>/dev/null ) || true
+  rm -rf "$T/state"; mv "$T/snap" "$T/state"
+  if [[ "$got" == "0/${spec#*:}/"* && "$got" != *"test CA"* ]]; then ok; else bad "trustedTls flag with '${bug:-healthy}': rc/flag/reason $got, want 0/${spec#*:}"; fi
+done
 
 for id in "${MCP_CASES[@]}"; do
   [[ -n "${BUGS[$id]:-}" ]] || bad "$id has no perturbation"
