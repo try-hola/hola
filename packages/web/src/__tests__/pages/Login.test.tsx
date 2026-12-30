@@ -1,13 +1,19 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 
 import { Login } from '../../pages/Login';
-import { SSO_ATTEMPTED_KEY, SSO_SIGNED_OUT_KEY } from '../../hooks/useAuth';
+import { SSO_ATTEMPTED_KEY, SSO_SIGNED_OUT_KEY, type AuthConfigIssue } from '../../hooks/useAuth';
 
 // Control the auth context per test; keep the real flag-key constants.
 const login = vi.fn();
-let authState: { status: string; mode: string | null; loginError: string | null };
+const retryConfig = vi.fn();
+let authState: {
+  status: string;
+  mode: string | null;
+  loginError: string | null;
+  configIssue?: AuthConfigIssue | null;
+};
 
 vi.mock('../../hooks/useAuth', async (importActual) => {
   const actual = await importActual<typeof import('../../hooks/useAuth')>();
@@ -17,13 +23,19 @@ vi.mock('../../hooks/useAuth', async (importActual) => {
       ...authState,
       user: null,
       login,
+      retryConfig,
       logout: vi.fn(),
       completeOidcLogin: vi.fn(),
     }),
   };
 });
 
-const renderLogin = () => render(<MemoryRouter><Login /></MemoryRouter>);
+const renderLogin = () =>
+  render(
+    <MemoryRouter>
+      <Login />
+    </MemoryRouter>,
+  );
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -61,6 +73,39 @@ describe('Login — OIDC auto sign-in', () => {
     authState = { status: 'unauthenticated', mode: 'apikey', loginError: null };
     renderLogin();
     expect(await screen.findByPlaceholderText('hola admin key')).toBeInTheDocument();
+    expect(login).not.toHaveBeenCalled();
+  });
+});
+
+describe('Login — mode not known yet (hola#814)', () => {
+  it('shows the retry state, and neither login form, while the auth config is unreachable', () => {
+    authState = {
+      status: 'loading',
+      mode: null,
+      loginError: null,
+      configIssue: { problem: 'unreachable', detail: 'network error', failures: 3, retryInMs: 4000, checking: false },
+    };
+    renderLogin();
+    expect(screen.getByRole('status')).toHaveTextContent('Can’t reach Hola, retrying…');
+    expect(screen.queryByPlaceholderText('hola admin key')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sign in with SSO')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry now' }));
+    expect(retryConfig).toHaveBeenCalledTimes(1);
+    expect(login).not.toHaveBeenCalled();
+  });
+
+  it('shows the manual SSO button when it mounted before the mode resolved', async () => {
+    // A direct load of /login after logout: mounted with the mode unknown.
+    window.sessionStorage.setItem(SSO_SIGNED_OUT_KEY, '1');
+    authState = { status: 'loading', mode: null, loginError: null };
+    const view = renderLogin();
+    authState = { status: 'unauthenticated', mode: 'oidc', loginError: null };
+    view.rerender(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Sign in with SSO')).toBeInTheDocument();
     expect(login).not.toHaveBeenCalled();
   });
 });

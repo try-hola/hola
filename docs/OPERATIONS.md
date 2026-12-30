@@ -82,6 +82,14 @@ login flow:
 
 When `HOLA_USE_AUTH=false` (dev/test) the dashboard loads with no login.
 
+Only an answer from the server picks the login flow. If the browser can't read
+`/api/auth/config`, the login screen shows a retry state with a **Retry now** button
+instead of either form: **Can't reach Hola, retrying…** for no connection, a timeout
+or a `5xx`, and **Hola sent an unexpected response, retrying…** for any other answer
+that isn't the server's config, such as a proxy error page. It retries on its own,
+starting after one second and doubling up to every 30 seconds, and continues to sign
+in once the server answers. It never falls back to the admin-key form.
+
 #### Dashboard session security
 
 Hola puts every installed app on a subdomain of one domain — the dashboard at

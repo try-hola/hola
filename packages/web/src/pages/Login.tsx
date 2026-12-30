@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { KeyRound, ShieldCheck, LogIn, Loader2 } from 'lucide-react';
 
 import { useAuth, SSO_ATTEMPTED_KEY, SSO_SIGNED_OUT_KEY } from '../hooks/useAuth';
+import { AuthConfigUnavailable } from '../components/auth/AuthConfigUnavailable';
 import { clearSsoRejection, mayAutoRedirect, noteAutoRedirect, ssoRejectedAt } from '../utils/sso-guard';
 
 /** Read and clear a sessionStorage marker; false if absent or storage is blocked. */
@@ -22,25 +23,33 @@ function takeFlag(key: string): boolean {
  *             session lands in the app with no click; falls back to a manual
  *             "Sign in with SSO" button after a logout or a failed round-trip.
  *  - apikey → an admin-key field that posts to the session-login endpoint.
+ * Until the server's auth config has been read the mode is unknown, so neither
+ * form renders: a "can't reach Hola" retry state shows instead (hola#814).
  * Already-authenticated users (or auth-disabled servers) are bounced to the app.
  */
 export const Login: React.FC = () => {
-  const { status, mode, login, loginError } = useAuth();
+  const { status, mode, login, loginError, configIssue, retryConfig } = useAuth();
   const location = useLocation();
   const [key, setKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // Assume OIDC will auto-redirect so the spinner shows immediately (no button
   // flash); the effect flips this off if we fall back to the manual button.
   const [autoRedirecting, setAutoRedirecting] = useState(mode === 'oidc');
-  const decided = useRef(false);
+  // The ref guards the effect (it must decide once, StrictMode included); the
+  // state re-renders. When this page mounts before the mode is known (a direct
+  // load of /login) and the effect falls back to the manual button, nothing else
+  // changes, so without it the page stayed on "signing you in".
+  const decidedRef = useRef(false);
+  const [decided, setDecided] = useState(false);
   const rejected = ssoRejectedAt() !== undefined;
 
   // OIDC: auto-start the redirect once. We skip (showing the manual button) when
   // the user just logged out, or when a prior attempt bounced us back here still
   // unauthenticated — either case would otherwise loop straight back to the IdP.
   useEffect(() => {
-    if (mode !== 'oidc' || status !== 'unauthenticated' || decided.current) return;
-    decided.current = true;
+    if (mode !== 'oidc' || status !== 'unauthenticated' || decidedRef.current) return;
+    decidedRef.current = true;
+    setDecided(true);
     const justSignedOut = takeFlag(SSO_SIGNED_OUT_KEY);
     const priorAttemptFailed = takeFlag(SSO_ATTEMPTED_KEY);
     // hola#452: never auto-redirect after the server rejected a fresh sign-in,
@@ -59,12 +68,15 @@ export const Login: React.FC = () => {
     return <Navigate to={from} replace />;
   }
 
+  // The config fetch failed and is being retried: the login method is unknown.
+  if (configIssue) return <AuthConfigUnavailable issue={configIssue} onRetry={retryConfig} />;
+
   // While the auto-redirect (or the post-config 'loading' window for OIDC) is in
   // flight, show a quiet "signing you in" state rather than flashing the button.
   // `autoRedirecting` is seeded from `mode`, which is null on the first render, so
   // also cover the window where mode has resolved to 'oidc' but the effect below
   // hasn't yet decided whether to redirect or fall back to the manual button.
-  if (status === 'loading' || autoRedirecting || (mode === 'oidc' && !decided.current)) {
+  if (status === 'loading' || autoRedirecting || (mode === 'oidc' && !decided)) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-surface-0 text-text-strong px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <div className="flex flex-col items-center gap-3 animate-fadein">
