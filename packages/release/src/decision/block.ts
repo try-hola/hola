@@ -31,6 +31,7 @@ export function renderCandidateBlock(raw: unknown): string {
   const rows: Array<[string, string]> = [
     ['Version', r.version ?? 'not chosen'],
     ['Tag to be created', r.tagToBe ?? `none (${r.tagReason ?? 'no reason recorded'})`],
+    ...(r.buildTag ? ([['Frozen build (pre-release)', r.buildTag]] as Array<[string, string]>) : []),
     ['Platform commit', `\`${r.platform.commit}\``],
     ['Catalog commit', `\`${r.catalog.commit}\``],
     ['Artifacts built', `${built} of ${r.artifacts.length}`],
@@ -93,14 +94,16 @@ export function outsideBlock(doc: string): string {
 
 /**
  * Candidate-specific values printed outside the block that disagree with the record: a
- * `cli-v…` tag other than `tagToBe`, a `sha256:` digest the record does not name, or a bare
- * version number other than `version`.
+ * `cli-v…` tag other than `tagToBe` (or the frozen pre-release `buildTag`), a `sha256:` digest
+ * the record does not name, or a bare version number other than `version` (or the build's).
  */
 export function bodyDisagreements(doc: string, raw: unknown): string[] {
   const body = outsideBlock(doc);
   const rec = validateCandidate(raw).length === 0 ? (raw as CandidateFreeze) : null;
   const tag = rec?.tagToBe ?? null;
   const version = rec?.version ?? null;
+  const buildTag = rec?.buildTag ?? null;
+  const buildVersion = buildTag ? buildTag.replace(/^cli-v/, '') : null;
   const known = new Set<string>();
   if (rec) {
     for (const a of rec.artifacts) if (a.state === 'built') known.add(a.checksum);
@@ -108,12 +111,14 @@ export function bodyDisagreements(doc: string, raw: unknown): string[] {
   }
   const out: string[] = [];
   for (const m of body.matchAll(TAG_RE))
-    if (m[0] !== tag) out.push(`tag ${m[0]} disagrees with the record (${tag ?? 'no tag chosen'})`);
+    if (m[0] !== tag && m[0] !== buildTag)
+      out.push(`tag ${m[0]} disagrees with the record (${tag ?? 'no tag chosen'})`);
   for (const m of body.matchAll(DIGEST_RE))
     if (!known.has(m[0])) out.push(`digest ${m[0].slice(0, 19)}… is not in the record`);
   const stripped = body.replace(TAG_RE, ' ').replace(DIGEST_RE, ' ');
   for (const m of stripped.matchAll(SEMVER_RE))
-    if (m[1] !== version) out.push(`version ${m[1]} disagrees with the record (${version ?? 'no version chosen'})`);
+    if (m[1] !== version && m[1] !== buildVersion)
+      out.push(`version ${m[1]} disagrees with the record (${version ?? 'no version chosen'})`);
   return out;
 }
 

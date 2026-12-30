@@ -897,3 +897,95 @@ describe('committed docs/release/candidate.json', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// A candidate frozen on a published pre-release (the tag-before-GO circle)
+
+describe('a candidate frozen on a pre-release (buildTag)', () => {
+  const RC = 'cli-v0.11.0-rc.24';
+  const rcRecord = (): CandidateFreeze => ({ ...base(), buildTag: RC });
+  const tagLines = (sha: string, annotated = false): string =>
+    annotated ? `${'7'.repeat(40)}\trefs/tags/${RC}\n${sha}\trefs/tags/${RC}^{}` : `${sha}\trefs/tags/${RC}`;
+  const imageDigest = (r: CandidateFreeze, id: string): string => {
+    const a = r.artifacts.find((x) => x.id === id)!;
+    return a.state === 'built' ? a.checksum : '';
+  };
+  // Bundles resolve to anything; the pre-release's image tags resolve to the frozen digests.
+  const registry = (r: CandidateFreeze, server = imageDigest(r, 'image-server')) =>
+    fakeFetch(
+      () => 200,
+      (u) =>
+        u.includes('try-hola/server') ? server : u.includes('try-hola/web') ? imageDigest(r, 'image-web') : D(0xabc),
+    );
+
+  test('the pre-release tag pointing at the frozen commit, lightweight or annotated, is present', async () => {
+    for (const annotated of [false, true]) {
+      const rec = rcRecord();
+      const { run } = fakeRunner((argv) =>
+        argv[0] === 'git'
+          ? ok(`${rec.platform.commit}\tHEAD\n${tagLines(rec.platform.commit, annotated)}`)
+          : ok(rec.catalog.commit),
+      );
+      const out = await verifyCandidate(rec, deps(run, registry(rec)));
+      expect(resultOf(out, `try-hola/hola:${RC}`).result).toBe('present');
+      expect(out.verification!.refs.some((x) => x.ref === 'try-hola/hola:cli-v0.11.0')).toBe(false);
+      expect(resultOf(out, 'ghcr.io/try-hola/server:0.11.0-rc.24').result).toBe('present');
+      expect(validateCandidate(out)).toEqual([]);
+    }
+  });
+
+  test('a pre-release tag naming another commit is missing, so the record is not frozen', async () => {
+    const rec = rcRecord();
+    const { run } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(`${rec.platform.commit}\tHEAD\n${tagLines('c'.repeat(40))}`) : ok(rec.catalog.commit),
+    );
+    const out = await verifyCandidate(rec, deps(run, registry(rec)));
+    const t = resultOf(out, `try-hola/hola:${RC}`);
+    expect(t.result).toBe('missing');
+    expect(t.detail).toContain('not the frozen commit');
+    expect(frozenProblems(out).some((p) => p.includes(RC))).toBe(true);
+  });
+
+  test("a pre-release image tag that resolves to another digest is missing: the artifacts must be the pre-release's", async () => {
+    const rec = rcRecord();
+    const { run } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(`${rec.platform.commit}\tHEAD\n${tagLines(rec.platform.commit)}`) : ok(rec.catalog.commit),
+    );
+    const out = await verifyCandidate(rec, deps(run, registry(rec, D(0xbad))));
+    const t = resultOf(out, 'ghcr.io/try-hola/server:0.11.0-rc.24');
+    expect(t.result).toBe('missing');
+    expect(t.detail).toContain('the record pins');
+  });
+
+  test('freeze --build-tag records the pre-release, and refuses one that is not a pre-release of --version', async () => {
+    const f = tmpFile('{}');
+    const cliDeps = {
+      run: async (argv: string[]): Promise<RunResult> => ({
+        code: 0,
+        stdout: argv.includes('rev-parse') ? `${'a'.repeat(40)}\n` : '',
+        stderr: '',
+      }),
+      fetch: (async () => ({ status: 404, headers: { get: () => null }, json: async () => ({}) })) as Fetch,
+      catalogSource: { fetch: async () => ({ sha: 'b'.repeat(40), catalog: catalogFixture }) },
+      today: () => '2026-12-30',
+    };
+    expect((await cli(['freeze', '--version', '0.11.0', '--build-tag', RC], f, cliDeps)).code).toBe(0);
+    const written = JSON.parse(readFileSync(f, 'utf8')) as CandidateFreeze;
+    expect(written).toMatchObject({ version: '0.11.0', tagToBe: 'cli-v0.11.0', buildTag: RC });
+    expect(validateCandidate(written)).toEqual([]);
+    expect((await cli(['freeze', '--version', '0.11.0', '--build-tag', 'cli-v0.12.0-rc.1'], f, cliDeps)).code).toBe(2);
+    expect((await cli(['freeze', '--version', 'none', '--build-tag', RC], f, cliDeps)).code).toBe(2);
+    expect((await cli(['freeze', '--version', '0.11.0', '--build-tag', 'cli-v0.11.0'], f, cliDeps)).code).toBe(2);
+  });
+
+  test('buildFreeze without a build tag is unchanged (no buildTag key)', () => {
+    const rec = buildFreeze({
+      commit: 'a'.repeat(40),
+      version: '0.11.0',
+      catalogCommit: 'b'.repeat(40),
+      catalog: catalogFixture,
+      frozenOn: '2026-12-30',
+    });
+    expect('buildTag' in rec).toBe(false);
+  });
+});

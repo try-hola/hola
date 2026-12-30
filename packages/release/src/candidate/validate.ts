@@ -38,6 +38,8 @@ export function validateCandidate(input: unknown): Violation[] {
   if (r.tagToBe !== null && typeof r.tagToBe !== 'string') err('tagToBe', 'shape', 'tagToBe must be null or a string');
   if (r.tagReason !== undefined && !nonEmpty(r.tagReason))
     err('tagReason', 'shape', 'tagReason must be a non-empty string when present');
+  if (r.buildTag !== undefined && !nonEmpty(r.buildTag))
+    err('buildTag', 'shape', 'buildTag must be a non-empty string when present');
 
   const platform = isObj(r.platform) ? r.platform : null;
   if (!platform) err('platform', 'shape', 'platform must be an object');
@@ -88,6 +90,17 @@ export function validateCandidate(input: unknown): Violation[] {
     err('tagReason', 'tag', 'tagReason is required when tagToBe is null');
   if (typeof r.version === 'string' && r.tagToBe !== `cli-v${r.version}`)
     err('tagToBe', 'tag', `tagToBe must be cli-v${r.version} for version ${r.version}`);
+  if (typeof r.buildTag === 'string') {
+    if (typeof r.version !== 'string')
+      err('buildTag', 'tag', 'buildTag needs a version: it names a pre-release of that version');
+    else if (!new RegExp(`^cli-v${r.version.replace(/\./g, '\\.')}-[0-9A-Za-z][0-9A-Za-z.]*$`).test(r.buildTag)) {
+      err(
+        'buildTag',
+        'tag',
+        `buildTag must be a pre-release of ${r.version} (cli-v${r.version}-rc.N), got ${r.buildTag}`,
+      );
+    }
+  }
 
   // artifacts
   if (Array.isArray(r.artifacts)) {

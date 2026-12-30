@@ -8,6 +8,8 @@ export interface FreezeInput {
   commit: string;
   /** `x.y.z`, or null when the owner has not chosen a candidate version. */
   version: string | null;
+  /** The published pre-release of `version` whose build is frozen (`cli-v<version>-rc.N`), if any. */
+  buildTag?: string | null;
   /** try-hola/apps commit the catalog was read at (40 hex). */
   catalogCommit: string;
   /** Parsed apps `catalog.json`. */
@@ -64,6 +66,7 @@ export function buildFreeze(input: FreezeInput): CandidateFreeze {
     version: input.version,
     tagToBe: input.version === null ? null : `cli-v${input.version}`,
     ...(input.version === null ? { tagReason: NO_VERSION_REASON } : {}),
+    ...(input.buildTag ? { buildTag: input.buildTag } : {}),
     platform: { repo: 'try-hola/hola', commit: input.commit },
     artifacts: [...ARTIFACT_IDS].map((id) => ({ id, state: 'notBuilt' as const, reason: NOT_BUILT_REASON })),
     catalog: { repo: 'try-hola/apps', commit: input.catalogCommit, bundles: bundlesOf(input.catalog) },

@@ -51,6 +51,7 @@ export function checkCandidate(record: unknown): CheckResult {
 
 interface Opts {
   version?: string;
+  buildTag?: string;
   commit?: string;
   catalog?: string;
   out?: string;
@@ -65,6 +66,7 @@ function parse(argv: string[]): Opts | string {
     const next = () => argv[++i];
     if (a === '--json') o.json = true;
     else if (a === '--version') o.version = next();
+    else if (a === '--build-tag') o.buildTag = next();
     else if (a === '--commit') o.commit = next();
     else if (a === '--catalog') o.catalog = next();
     else if (a === '--out') o.out = next();
@@ -94,6 +96,17 @@ async function freezeCmd(o: Opts, d: Deps): Promise<number> {
     return 2;
   }
   const version = o.version === undefined || o.version === 'none' ? null : o.version;
+  if (
+    o.buildTag !== undefined &&
+    (version === null ||
+      !o.buildTag.startsWith(`cli-v${version}-`) ||
+      !/^cli-v\d+\.\d+\.\d+-[0-9A-Za-z][0-9A-Za-z.]*$/.test(o.buildTag))
+  ) {
+    console.error(
+      `candidate freeze: --build-tag must be a pre-release of --version (cli-v<version>-rc.N), got ${o.buildTag}`,
+    );
+    return 2;
+  }
   let commit = o.commit;
   if (!commit) {
     const r = await d.run(['git', 'rev-parse', 'HEAD']).catch(() => null);
@@ -120,6 +133,7 @@ async function freezeCmd(o: Opts, d: Deps): Promise<number> {
   const built = buildFreeze({
     commit,
     version,
+    buildTag: o.buildTag ?? null,
     catalogCommit: catalog.sha,
     catalog: catalog.catalog,
     frozenOn: o.frozenOn ?? d.today(),
@@ -138,6 +152,7 @@ async function freezeCmd(o: Opts, d: Deps): Promise<number> {
     previous &&
     previous.fingerprint !== next.fingerprint &&
     previous.version === next.version &&
+    previous.buildTag === next.buildTag &&
     previous.platform?.commit === next.platform.commit
   ) {
     console.error(
@@ -189,7 +204,7 @@ export async function main(argv: string[], deps: Deps = defaults()): Promise<num
   const cmd = argv[0];
   if (cmd !== 'check' && cmd !== 'freeze' && cmd !== 'verify') {
     console.error(
-      'usage: candidate <check [--json] | freeze [--version x.y.z|none] [--commit sha] [--catalog dir] [--out file] | verify [--json]>',
+      'usage: candidate <check [--json] | freeze [--version x.y.z|none] [--build-tag cli-vx.y.z-rc.N] [--commit sha] [--catalog dir] [--out file] | verify [--json]>',
     );
     return 2;
   }

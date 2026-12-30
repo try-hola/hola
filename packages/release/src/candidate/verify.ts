@@ -72,6 +72,8 @@ interface Remote {
   ok: boolean;
   tips: Set<string>;
   tags: Set<string>;
+  /** The commit each tag names: the peeled `^{}` line for an annotated tag, else the tag line. */
+  tagCommits: Map<string, string>;
   error: string;
 }
 
@@ -83,20 +85,29 @@ async function lsRemote(run: Runner): Promise<Remote> {
         ok: false,
         tips: new Set(),
         tags: new Set(),
+        tagCommits: new Map(),
         error: brief(r.stderr || `git ls-remote exited ${r.code}`),
       };
     const tips = new Set<string>();
     const tags = new Set<string>();
+    const tagCommits = new Map<string, string>();
+    const peeled = new Set<string>();
     for (const line of r.stdout.split('\n')) {
       const [sha, ref] = line.split(/\s+/);
       if (!sha || !ref) continue;
       tips.add(sha);
       const m = /^refs\/tags\/(.+?)(\^\{\})?$/.exec(ref);
-      if (m) tags.add(m[1]!);
+      if (m) {
+        tags.add(m[1]!);
+        if (m[2]) {
+          tagCommits.set(m[1]!, sha);
+          peeled.add(m[1]!);
+        } else if (!peeled.has(m[1]!)) tagCommits.set(m[1]!, sha);
+      }
     }
-    return { ok: true, tips, tags, error: '' };
+    return { ok: true, tips, tags, tagCommits, error: '' };
   } catch (e) {
-    return { ok: false, tips: new Set(), tags: new Set(), error: brief((e as Error).message) };
+    return { ok: false, tips: new Set(), tags: new Set(), tagCommits: new Map(), error: brief((e as Error).message) };
   }
 }
 
@@ -134,9 +145,15 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
     if (r.kind === 'tag') {
       const tag = r.ref.slice('try-hola/hola:'.length);
       if (!remote.ok) return { result: 'unverified', detail: remote.error };
-      return remote.tags.has(tag)
-        ? { result: 'present' }
-        : { result: 'missing', detail: `no tag ${tag} on the remote` };
+      if (!remote.tags.has(tag)) return { result: 'missing', detail: `no tag ${tag} on the remote` };
+      // The pre-release the record is frozen on must be the frozen commit, or its evidence is about other bits.
+      if (record.buildTag === tag && remote.tagCommits.get(tag) !== record.platform.commit) {
+        return {
+          result: 'missing',
+          detail: `tag ${tag} names ${remote.tagCommits.get(tag) ?? 'an unknown commit'}, not the frozen commit ${record.platform.commit}`,
+        };
+      }
+      return { result: 'present' };
     }
     if (r.kind === 'commit') {
       const [repo, sha] = r.ref.split('@') as [string, string];
@@ -147,7 +164,7 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
       const ev = await checkRef(deps.fetch, r.ref);
       if (ev.manifestStatus === 200 && ev.digest) {
         const at = r.ref.lastIndexOf('@');
-        const expected = pinned.get(r.ref) ?? (at > 0 ? r.ref.slice(at + 1) : null);
+        const expected = r.expect ?? pinned.get(r.ref) ?? (at > 0 ? r.ref.slice(at + 1) : null);
         if (expected !== null && expected !== ev.digest) {
           return { result: 'missing', detail: `resolves to ${ev.digest}, but the record pins ${expected}` };
         }

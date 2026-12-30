@@ -204,6 +204,7 @@ evidence says, and only the owner approves.
 ```bash
 bun run --cwd packages/release candidate check     # validate docs/release/candidate.json; prints why it is not frozen
 bun run --cwd packages/release candidate freeze --version none   # rewrite the draft record (--version x.y.z once chosen)
+bun run --cwd packages/release candidate freeze --version x.y.z --build-tag cli-vx.y.z-rc.N   # freeze on a published pre-release
 bun run --cwd packages/release candidate verify    # maintainer only, read-only: record which refs exist
 bun run --cwd packages/release preview check       # validate docs/release/preview/outcomes.json
 bun run --cwd packages/release decision render     # regenerate GO_NO_GO.md, go-no-go.json and the candidate blocks
@@ -219,6 +220,18 @@ bun run --cwd packages/release decision check      # fail when any generated out
   elsewhere is recorded `missing`. Evidence in the ledger that
   carries a `candidate` fingerprint counts for a candidate-bound gate (G02, G04, G05, G06, G07,
   G08, G10) only while it equals the current one; a new fingerprint supersedes it.
+- **Freezing on a pre-release** (`buildTag`). The tag to be created cannot exist before the
+  decision is GO, because pushing it is what publishes the release. A record therefore names the
+  published pre-release whose build it freezes (`--build-tag cli-vx.y.z-rc.N`): its commit is
+  `platform.commit`, its artifacts are the seven pinned in the record, `candidate verify` checks
+  that the pre-release tag names that commit and that its image tags resolve to the pinned
+  digests, and a qualification report counts only when it names that pre-release tag and commit
+  (and, where it records artifact digests, the pinned ones). Without `buildTag` the record can
+  only freeze a tag that already exists.
+- **Proposal, not decided:** `vm-qualify` records the artifact digests it ran in its report
+  (`candidate.artifacts`), so a QUALIFIED report names the qualified bits and not only the tag and
+  commit. Today `bin/lib/qualify-report.sh` records the tag and commit only, so the digest check
+  above applies only to a report that carries them.
 - **`candidate verify`** uses only `git ls-remote`, `gh api` GET requests and anonymous registry
   lookups. A lookup that cannot run is `unverified`, never `present`; the remote is the authority.
 - **Risk.** Tasks 01 to 14 carry a `risk` in the ledger. A critical or high security or data-loss
