@@ -1,6 +1,6 @@
 {
   "approval": {
-    "request": "Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.",
+    "request": "Not ready for approval: 17 unmet condition(s); approval cannot be requested until they clear.",
     "state": "absent"
   },
   "candidate": {
@@ -32,38 +32,6 @@
   },
   "decision": "NO-GO",
   "gates": [
-    {
-      "candidateBound": false,
-      "evidence": [
-        {
-          "counts": false,
-          "date": "2026-12-15",
-          "ref": "3fddb4e",
-          "result": "blocked",
-          "summary": "Not verified. NOT RUN: no unfamiliar user has installed Hola from public instructions (task 32 independent run hola#692; preview task 45)."
-        }
-      ],
-      "id": "G01",
-      "openBlockers": [
-        {
-          "removableBy": "Owner authorizes an independent run and the preview.",
-          "what": "No independent fresh-user run of the quickstart (hola#692) and no external preview (hola#718)."
-        },
-        {
-          "removableBy": "Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install.",
-          "what": "The installer refuses every published release until the first signed release exists (hola#695), and the README installs from main rather than a pinned tag (finding recorded in spec 022 research R8; pinning is a post-approval release-order step, hola#717)."
-        }
-      ],
-      "openTasks": [
-        "16",
-        "17",
-        "32",
-        "45"
-      ],
-      "passed": false,
-      "status": "In progress",
-      "title": "An unfamiliar user installs Hola from public instructions and opens their first app without help."
-    },
     {
       "candidateBound": true,
       "evidence": [
@@ -324,63 +292,6 @@
       "title": "Experimental/unsupported features and known limitations are clearly identified."
     },
     {
-      "candidateBound": true,
-      "evidence": [
-        {
-          "counts": false,
-          "date": "2026-12-15",
-          "ref": "3fddb4e",
-          "result": "blocked",
-          "summary": "Not verified. NOT RUN: the external preview. No authorization, participants or candidate exist; the preview kit and outcome record are in place."
-        }
-      ],
-      "id": "G10",
-      "openBlockers": [
-        {
-          "removableBy": "Owner authorizes the preview and chooses the candidate.",
-          "what": "No preview authorization and no qualified candidate (tasks 15 and 45; hola#718)."
-        }
-      ],
-      "openTasks": [
-        "45"
-      ],
-      "passed": false,
-      "status": "In progress",
-      "title": "External preview users have successfully installed and operated Hola; critical feedback resolved and retested."
-    },
-    {
-      "candidateBound": false,
-      "evidence": [
-        {
-          "counts": false,
-          "date": "2026-12-15",
-          "ref": "3fddb4e",
-          "result": "blocked",
-          "summary": "Not verified. The website does not exist. Private Notion staging drafts (announcement, invitation, community post) await owner review; no announcement copy is in the repository."
-        }
-      ],
-      "id": "G11",
-      "openBlockers": [
-        {
-          "removableBy": "Owner delivers the get2know.io redesign (prompt 09) so the website exists.",
-          "what": "Public website deferred by the owner to the get2know.io redesign (prompt 09); website, release, README, catalog and announcement cannot be compared until it exists (hola#719)."
-        },
-        {
-          "removableBy": "Owner reviews the private drafts.",
-          "what": "Owner review of the private Notion drafts (announcement, preview invitation, community post) is outstanding."
-        }
-      ],
-      "openTasks": [
-        "31",
-        "40",
-        "41",
-        "42"
-      ],
-      "passed": false,
-      "status": "In progress",
-      "title": "Website, release, README, catalog and announcement describe the same qualified product."
-    },
-    {
       "candidateBound": false,
       "evidence": [
         {
@@ -490,13 +401,10 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "af1a9246d12f88a58a59ce3d29f2c08a7aa186933741313e9980b49771bbe43e",
+  "inputFingerprint": "02c5ba549df4ccc0e2cb5ea3d75f9356b887fe6ddc8253b1c0eca80ac3a486c3",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
-    },
-    {
-      "action": "Authorize external preview recruitment and the approved channel"
     },
     {
       "action": "Approve docs/release/POLICY.md and ADR 0005 (ADR 0008 was ratified 2026-12-17)"
@@ -521,17 +429,7 @@
       "action": "Provide the Proxmox, template VM, runner and test CA infrastructure for bin/vm-qualify"
     },
     {
-      "action": "Review private Notion drafts: announcement, preview invitation, community post"
-    },
-    {
-      "action": "Website deferred to the get2know.io redesign (prompt 09)"
-    },
-    {
-      "action": "Record the final go/no-go approval in docs/release/approval.json"
-    },
-    {
-      "action": "Gate G02 passes, hola#652 ships a signed release, and the owner approves each draft after re-running the drafts validation.",
-      "anchor": "hola#652"
+      "action": "Record the release approval in docs/release/approval.json"
     },
     {
       "action": "Organization owner confirms Settings → Authentication security → Require two-factor authentication, or re-runs the checker with an owner token."
@@ -558,22 +456,7 @@
       "anchor": "hola#652"
     },
     {
-      "action": "Owner authorizes an independent run and the preview.",
-      "anchor": "hola#692"
-    },
-    {
-      "action": "Owner authorizes recruitment of about five to ten participants and the approved channel (docs/release/preview/README.md)."
-    },
-    {
       "action": "Owner authorizes the external preview and its channel."
-    },
-    {
-      "action": "Owner authorizes the preview and chooses the candidate.",
-      "anchor": "hola#718"
-    },
-    {
-      "action": "Owner chooses the candidate and the real-host qualification report is committed.",
-      "anchor": "hola#718"
     },
     {
       "action": "Owner chooses the candidate version."
@@ -583,10 +466,6 @@
     },
     {
       "action": "Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013."
-    },
-    {
-      "action": "Owner delivers the get2know.io redesign (prompt 09) so the website exists.",
-      "anchor": "hola#719"
     },
     {
       "action": "Owner designates the candidate; a real `bin/vm-qualify` report for it is committed."
@@ -644,7 +523,7 @@
     },
     {
       "action": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed.",
-      "anchor": "hola#681"
+      "anchor": "apps#254"
     },
     {
       "action": "Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716.",
@@ -659,20 +538,7 @@
       "anchor": "hola#691"
     },
     {
-      "action": "Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install.",
-      "anchor": "hola#695"
-    },
-    {
       "action": "Owner ratifies (or records why not) ADR 0005."
-    },
-    {
-      "action": "Owner review of the private drafts; re-run the drafts validation on the day they are published."
-    },
-    {
-      "action": "Owner reviews and approves or rejects the private draft."
-    },
-    {
-      "action": "Owner reviews the private drafts."
     },
     {
       "action": "Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646).",
@@ -710,9 +576,6 @@
       "action": "Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it."
     },
     {
-      "action": "Owner-provided infrastructure (docs/release/README.md, Owner-provided infrastructure)."
-    },
-    {
       "action": "The remaining #413 scope is implemented or explicitly deferred by the owner.",
       "anchor": "hola#413"
     },
@@ -739,7 +602,7 @@
   },
   "reasons": [
     {
-      "message": "the owner has not recorded an approval",
+      "message": "the owner has not recorded an approval in approval.json",
       "rule": "approval-absent"
     },
     {
@@ -749,15 +612,6 @@
     {
       "message": "no committed report is a QUALIFIED real-host run of this candidate tag and commit",
       "rule": "no-qualified-report"
-    },
-    {
-      "message": "the owner has not authorized an external preview",
-      "rule": "preview-not-authorized"
-    },
-    {
-      "gate": "G01",
-      "message": "G01 is In progress with 2 open blocker(s)",
-      "rule": "gate-not-verified"
     },
     {
       "gate": "G02",
@@ -830,26 +684,12 @@
       "rule": "gate-not-verified"
     },
     {
-      "gate": "G10",
-      "message": "G10 has no passing evidence carrying the current candidate fingerprint",
-      "rule": "gate-missing-candidate-evidence"
-    },
-    {
-      "gate": "G10",
-      "message": "G10 is In progress with 1 open blocker(s)",
-      "rule": "gate-not-verified"
-    },
-    {
-      "gate": "G11",
-      "message": "G11 is In progress with 2 open blocker(s)",
-      "rule": "gate-not-verified"
-    },
-    {
       "gate": "G12",
       "message": "G12 is In progress with 17 open blocker(s)",
       "rule": "gate-not-verified"
     }
   ],
+  "requirements": [],
   "residualRisks": [
     {
       "item": "task 01",
@@ -1116,6 +956,47 @@
     }
   ],
   "schemaVersion": 1,
+  "scope": {
+    "decision": "release",
+    "elsewhere": [
+      "G01",
+      "G10",
+      "G11"
+    ],
+    "gates": [
+      "G02",
+      "G03",
+      "G04",
+      "G05",
+      "G06",
+      "G07",
+      "G08",
+      "G09",
+      "G12"
+    ],
+    "inherited": [],
+    "placement": {
+      "G01": "Proposal: the announcement. Its evidence is an unfamiliar user installing from public instructions, which is the external preview (task 45 links G01 and G10); kept on the release, it would bring the preview back in through the linked task. Tasks 16, 17 and 32 stay tracked in the ledger.",
+      "G02": "Owner decision: the release. Real-host qualification of the exact build that ships.",
+      "G03": "Owner decision: the release. Critical and high security or data-loss items cannot be deferred.",
+      "G04": "Owner decision: the release. Isolation and grants, high security risk.",
+      "G05": "Owner decision: the release. Signed, verifiable artifacts, high security risk.",
+      "G06": "Owner decision: the release. Replacement-host recovery, high data-loss risk.",
+      "G07": "Proposal: the release. The release ships the catalog pinned in the freeze record and shows each entry's qualification level to every user, so a wrong level is a wrong product statement whether or not anything is announced.",
+      "G08": "Owner decision: the release. Authentication, upgrade, rollback and uninstall, high data-loss risk.",
+      "G09": "Proposal: the release. The release ships MCP and Tailscale as experimental, so saying so clearly is part of the release itself; it also links task 14 (security, medium).",
+      "G10": "Owner decision: the announcement. The external preview runs before the announcement.",
+      "G11": "Owner decision: the announcement. Website, README, catalog and announcement describing the same product.",
+      "G12": "Proposal: the release. Security reports and support requests can arrive the day a stable release is public, and the governance controls protect what the release installs. The community channel (task 44) is already Deferred, so the gate holds no announcement-only work."
+    },
+    "proposals": [
+      "MCP ships as a supported feature in 0.12.0, and the announcement is of that build (not decided).",
+      "The 5 to 10 person external preview (G10, task 45) runs on that build (not decided)."
+    ],
+    "question": "Can the frozen candidate be tagged and published as a stable release, with MCP experimental and off by default?",
+    "requirements": [],
+    "title": "Release decision"
+  },
   "tasks": [
     {
       "anchors": [

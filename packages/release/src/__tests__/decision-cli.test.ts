@@ -119,6 +119,8 @@ describe('decision render and check on a directory', () => {
     expect(run(['render', '--dir', dir]).code).toBe(0);
     const json = JSON.parse(readFileSync(join(dir, 'go-no-go.json'), 'utf8')) as { decision: string };
     expect(json.decision).toBe('GO');
+    const ann = JSON.parse(readFileSync(join(dir, 'announce-go-no-go.json'), 'utf8')) as { decision: string };
+    expect(ann.decision).toBe('GO');
     expect(readFileSync(join(dir, 'public-beta/RELEASE_NOTES.md'), 'utf8')).toContain('| Version | 0.11.0 |');
     const check = run(['check', '--dir', dir]);
     expect(check.code).toBe(0);
@@ -128,11 +130,16 @@ describe('decision render and check on a directory', () => {
   test('render is byte-identical when run twice', () => {
     const dir = scratch();
     run(['render', '--dir', dir]);
-    const first = ['go-no-go.json', 'GO_NO_GO.md', ...PUBLIC_BETA_DOCS].map((f) => readFileSync(join(dir, f), 'utf8'));
+    const outputs = [
+      'go-no-go.json',
+      'GO_NO_GO.md',
+      'announce-go-no-go.json',
+      'ANNOUNCE_GO_NO_GO.md',
+      ...PUBLIC_BETA_DOCS,
+    ];
+    const first = outputs.map((f) => readFileSync(join(dir, f), 'utf8'));
     run(['render', '--dir', dir]);
-    expect(
-      ['go-no-go.json', 'GO_NO_GO.md', ...PUBLIC_BETA_DOCS].map((f) => readFileSync(join(dir, f), 'utf8')),
-    ).toEqual(first);
+    expect(outputs.map((f) => readFileSync(join(dir, f), 'utf8'))).toEqual(first);
   });
 
   test('check lists each stale output with the regeneration command, and --json reports them', () => {
@@ -215,25 +222,28 @@ describe('decision render and check on a directory', () => {
     const inputs = goInputs();
     const dir = scratch(inputs);
     run(['render', '--dir', dir]);
-    expect(decide(loadInputs(dir).inputs).approval.state).toBe('matches');
+    expect(decide(loadInputs(dir).inputs, 'release').approval.state).toBe('matches');
+    expect(decide(loadInputs(dir).inputs, 'announcement').approval.state).toBe('matches');
     const ledger = JSON.parse(readFileSync(join(dir, 'ledger.json'), 'utf8')) as { tasks: { notes?: string }[] };
     ledger.tasks[3]!.notes = 'edited after approval';
     writeFileSync(join(dir, 'ledger.json'), JSON.stringify(ledger, null, 2) + '\n');
-    const after = decide(loadInputs(dir).inputs);
-    expect(after.approval.state).toBe('stale');
-    expect(after.decision).toBe('NO-GO');
+    for (const name of ['release', 'announcement'] as const) {
+      const after = decide(loadInputs(dir).inputs, name);
+      expect(after.approval.state).toBe('stale');
+      expect(after.decision).toBe('NO-GO');
+    }
   });
 
   test('qualification reports on disk are hashed into the fingerprint', () => {
     const inputs = goInputs();
     const dir = scratch(inputs);
-    const before = decide(loadInputs(dir).inputs).inputFingerprint;
+    const before = decide(loadInputs(dir).inputs, 'release').inputFingerprint;
     const q = inputs.qualification[0]!;
     writeFileSync(
       join(dir, q.file),
       JSON.stringify({ ...(q.report as object), harness: { sha: '0'.repeat(40), dirty: true } }, null, 2) + '\n',
     );
-    expect(decide(loadInputs(dir).inputs).inputFingerprint).not.toBe(before);
+    expect(decide(loadInputs(dir).inputs, 'release').inputFingerprint).not.toBe(before);
   });
 
   test('a committed report carrying an mcp phase is a problem: MCP evidence is not release evidence', () => {
@@ -268,13 +278,27 @@ describe('committed docs/release outputs', () => {
     expect(run(['check']).code).toBe(0);
   });
 
-  test('the committed decision is NO-GO and lists all 12 gates; GO is never asserted for committed data', () => {
+  test('the committed release decision is NO-GO and lists the release gates; GO is never asserted for committed data', () => {
     const report = JSON.parse(committed('go-no-go.json')) as {
       decision: string;
       gates: { id: string }[];
       reasons: unknown[];
     };
     expect(report.decision).toBe('NO-GO');
+    expect(report.gates.map((g) => g.id)).toEqual(['G02', 'G03', 'G04', 'G05', 'G06', 'G07', 'G08', 'G09', 'G12']);
+    expect(report.reasons.length).toBeGreaterThan(0);
+    expect(committed('GO_NO_GO.md')).toContain('## Decision: NO-GO');
+  });
+
+  test('the committed announcement decision is NO-GO and lists all 12 gates plus the MCP requirement', () => {
+    const report = JSON.parse(committed('announce-go-no-go.json')) as {
+      decision: string;
+      gates: { id: string }[];
+      requirements: { id: string; passed: boolean }[];
+      reasons: unknown[];
+    };
+    expect(report.decision).toBe('NO-GO');
+    expect(report.requirements.map((r) => [r.id, r.passed])).toEqual([['R01', false]]);
     expect(report.gates.map((g) => g.id)).toEqual([
       'G01',
       'G02',
@@ -290,18 +314,28 @@ describe('committed docs/release outputs', () => {
       'G12',
     ]);
     expect(report.reasons.length).toBeGreaterThan(0);
-    expect(committed('GO_NO_GO.md')).toContain('## Decision: NO-GO');
+    expect(committed('ANNOUNCE_GO_NO_GO.md')).toContain('## Decision: NO-GO');
   });
 
-  for (const file of ['go-no-go.json', 'GO_NO_GO.md', ...PUBLIC_BETA_DOCS]) {
+  for (const file of [
+    'go-no-go.json',
+    'GO_NO_GO.md',
+    'announce-go-no-go.json',
+    'ANNOUNCE_GO_NO_GO.md',
+    ...PUBLIC_BETA_DOCS,
+  ]) {
     test(`a one-character edit to ${file} makes check return 1`, () => {
       const dir = mkdtempSync(join(tmpdir(), 'decision-committed-'));
       for (const rel of [
         'ledger.json',
         'candidate.json',
         'approval.json',
+        'announce-approval.json',
+        'decisions.json',
         'go-no-go.json',
         'GO_NO_GO.md',
+        'announce-go-no-go.json',
+        'ANNOUNCE_GO_NO_GO.md',
         'preview',
         'public-beta',
       ])
@@ -319,12 +353,14 @@ describe('committed docs/release outputs', () => {
   }
 
   test('every NO-GO reason on committed data is an unmet condition, never an approval of a different thing', () => {
-    const report = JSON.parse(committed('go-no-go.json')) as {
-      reasons: { rule: string }[];
-      approval: { state: string };
-    };
-    expect(report.approval.state).toBe('absent');
-    expect(report.reasons.some((r) => r.rule === 'approval-absent')).toBe(true);
+    for (const file of ['go-no-go.json', 'announce-go-no-go.json']) {
+      const report = JSON.parse(committed(file)) as {
+        reasons: { rule: string }[];
+        approval: { state: string };
+      };
+      expect(report.approval.state).toBe('absent');
+      expect(report.reasons.some((r) => r.rule === 'approval-absent')).toBe(true);
+    }
   });
 });
 

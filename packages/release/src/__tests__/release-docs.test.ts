@@ -2,7 +2,16 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { BLOCK_BEGIN, BLOCK_END, DRAFT_BANNER, bodyDisagreements, hasBlock, hasDraftBanner, renderCandidateBlock, replaceBlock } from '../decision/block';
+import {
+  BLOCK_BEGIN,
+  BLOCK_END,
+  DRAFT_BANNER,
+  bodyDisagreements,
+  hasBlock,
+  hasDraftBanner,
+  renderCandidateBlock,
+  replaceBlock,
+} from '../decision/block';
 import { PUBLIC_BETA_DOCS } from '../decision/cli';
 import { decide } from '../decision/decide';
 import { loadInputs } from '../decision/inputs';
@@ -70,7 +79,10 @@ describe('public-beta documents', () => {
     const rows = order.split('\n').filter((l) => /^\| \d\. /.test(l));
     expect(rows.length).toBe(7);
     for (const row of rows) {
-      const cells = row.split('|').slice(1, -1).map((c) => c.trim());
+      const cells = row
+        .split('|')
+        .slice(1, -1)
+        .map((c) => c.trim());
       expect(cells.length).toBe(5);
       for (const c of cells) expect(c.length).toBeGreaterThan(0);
       expect(cells[4]).toMatch(/Required/);
@@ -138,7 +150,13 @@ describe('no announcement copy in the repository (FR-021)', () => {
   }
 
   test('no tracked-style file under docs/release, docs/launch or the repository root is announcement or invitation copy', () => {
-    const files = [...walk(join(root, 'docs/release')), ...walk(join(root, 'docs/launch')), ...readdirSync(root).map((n) => join(root, n)).filter((p) => statSync(p).isFile())];
+    const files = [
+      ...walk(join(root, 'docs/release')),
+      ...walk(join(root, 'docs/launch')),
+      ...readdirSync(root)
+        .map((n) => join(root, n))
+        .filter((p) => statSync(p).isFile()),
+    ];
     expect(files.filter((f) => NAME.test(f.slice(f.lastIndexOf('/') + 1)))).toEqual([]);
   });
 
@@ -148,30 +166,40 @@ describe('no announcement copy in the repository (FR-021)', () => {
     expect(Array.isArray(claims.claims)).toBe(true);
   });
 
-  test('G11 is not passed while task 41\'s website blocker is open, and the owner is told about the private staging pages', () => {
+  test("G11 is not passed while task 41's website blocker is open, and the owner is told about the private staging pages", () => {
     const { inputs, problems } = loadInputs(release);
     expect(problems).toEqual([]);
     const task41 = inputs.ledger.tasks.find((t) => t.id === '41')!;
     expect(task41.blockers.some((b) => b.open && /get2know\.io redesign/.test(b.what))).toBe(true);
-    const d = decide(inputs);
+    const d = decide(inputs, 'announcement');
     const g11 = d.gates.find((g) => g.id === 'G11')!;
     expect(g11.passed).toBe(false);
     expect(g11.openBlockers.some((b) => /get2know\.io redesign/.test(b.what))).toBe(true);
     const actions = d.ownerActions.map((a) => a.action);
     expect(actions).toContain('Review private Notion drafts: announcement, preview invitation, community post');
     expect(actions).toContain('Website deferred to the get2know.io redesign (prompt 09)');
-    const md = read('GO_NO_GO.md');
+    const md = read('ANNOUNCE_GO_NO_GO.md');
     expect(md).toContain('Review private Notion drafts: announcement, preview invitation, community post');
+    // G11 and the private drafts belong to the announcement: the release decision does not hold them.
+    const rel = decide(inputs, 'release');
+    expect(rel.gates.some((g) => g.id === 'G11')).toBe(false);
+    expect(rel.ownerActions.map((a) => a.action)).not.toContain(
+      'Review private Notion drafts: announcement, preview invitation, community post',
+    );
   });
 });
 
 describe('preview in the decision (T041)', () => {
   test('with no preview, outcomes read "none yet" and G10 is not passed', () => {
     const { inputs } = loadInputs(release);
-    const d = decide(inputs);
+    const d = decide(inputs, 'announcement');
     expect(d.preview.outcomes).toBe('none yet');
     expect(d.preview.authorized).toBe(false);
     expect(d.gates.find((g) => g.id === 'G10')!.passed).toBe(false);
     expect(d.reasons.some((r) => r.rule === 'preview-not-authorized')).toBe(true);
+    // The preview is G10, which the owner moved to the announcement decision.
+    const r = decide(inputs, 'release');
+    expect(r.gates.some((g) => g.id === 'G10')).toBe(false);
+    expect(r.reasons.some((x) => x.rule.startsWith('preview-'))).toBe(false);
   });
 });

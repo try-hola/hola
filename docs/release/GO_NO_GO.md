@@ -4,19 +4,22 @@
 
 ## Decision: NO-GO
 
-**Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
+**Approval request:** Not ready for approval: 17 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `af1a9246d12f88a58a59ce3d29f2c08a7aa186933741313e9980b49771bbe43e`.
+Approval on record: absent. Input fingerprint: `02c5ba549df4ccc0e2cb5ea3d75f9356b887fe6ddc8253b1c0eca80ac3a486c3`.
+
+**Release decision:** Can the frozen candidate be tagged and published as a stable release, with MCP experimental and off by default?
+
+It needs gates G02, G03, G04, G05, G06, G07, G08, G09, G12, a frozen candidate and a valid ledger and decision split (`docs/release/decisions.json`).
+Gates G01, G10, G11 are decided by the announcement decision ([ANNOUNCE_GO_NO_GO.md](ANNOUNCE_GO_NO_GO.md)), not here.
 
 ## Why
 
 | Gate | Rule | Reason |
 | --- | --- | --- |
-| - | approval-absent | the owner has not recorded an approval |
+| - | approval-absent | the owner has not recorded an approval in approval.json |
 | - | candidate-not-frozen | the candidate is not frozen: 8 problem(s), see candidate.problems |
 | - | no-qualified-report | no committed report is a QUALIFIED real-host run of this candidate tag and commit |
-| - | preview-not-authorized | the owner has not authorized an external preview |
-| G01 | gate-not-verified | G01 is In progress with 2 open blocker(s) |
 | G02 | gate-missing-candidate-evidence | G02 has no passing evidence carrying the current candidate fingerprint |
 | G02 | gate-not-verified | G02 is In progress with 4 open blocker(s) |
 | G03 | gate-not-verified | G03 is In progress with 1 open blocker(s) |
@@ -31,9 +34,6 @@ Approval on record: absent. Input fingerprint: `af1a9246d12f88a58a59ce3d29f2c08a
 | G08 | gate-missing-candidate-evidence | G08 has no passing evidence carrying the current candidate fingerprint |
 | G08 | gate-not-verified | G08 is In progress with 1 open blocker(s) |
 | G09 | gate-not-verified | G09 is In progress with 1 open blocker(s) |
-| G10 | gate-missing-candidate-evidence | G10 has no passing evidence carrying the current candidate fingerprint |
-| G10 | gate-not-verified | G10 is In progress with 1 open blocker(s) |
-| G11 | gate-not-verified | G11 is In progress with 2 open blocker(s) |
 | G12 | gate-not-verified | G12 is In progress with 17 open blocker(s) |
 
 ## Candidate
@@ -56,7 +56,6 @@ Not frozen because:
 
 | Gate | Title | Status | Passed | Candidate-bound | Counting evidence | Open blockers | Open tasks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| G01 | An unfamiliar user installs Hola from public instructions and opens their first app without help. | In progress | no | no | 0/1 | 2 | 16, 17, 32, 45 |
 | G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | no | yes | 0/4 | 4 | 13, 15 |
 | G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | no | no | 0/1 | 1 | 01, 02, 03, 04, 06, 07, 08, 10 |
 | G04 | App/control-plane boundaries and privilege grants validated with positive and negative tests. | In progress | no | yes | 0/1 | 1 | 01, 02, 03 |
@@ -65,14 +64,7 @@ Not frozen because:
 | G07 | Each advertised catalog entry meets published qualification status with dated evidence. | In progress | no | yes | 0/1 | 1 | 26, 27, 28 |
 | G08 | Authentication, upgrades, rollback and uninstall work as documented, including interruption/failure. | In progress | no | yes | 0/1 | 1 | 07, 09, 12, 21 |
 | G09 | Experimental/unsupported features and known limitations are clearly identified. | In progress | no | no | 1/1 | 1 | 14, 27, 31, 33 |
-| G10 | External preview users have successfully installed and operated Hola; critical feedback resolved and retested. | In progress | no | yes | 0/1 | 1 | 45 |
-| G11 | Website, release, README, catalog and announcement describe the same qualified product. | In progress | no | no | 0/1 | 2 | 31, 40, 41, 42 |
 | G12 | Support, contribution and private vulnerability reporting are ready. | In progress | no | no | 1/3 | 17 | 30, 34, 35, 36, 37, 38, 39 |
-
-### G01 open blockers
-
-- No independent fresh-user run of the quickstart (hola#692) and no external preview (hola#718). Removable by: Owner authorizes an independent run and the preview.
-- The installer refuses every published release until the first signed release exists (hola#695), and the README installs from main rather than a pinned tag (finding recorded in spec 022 research R8; pinning is a post-approval release-order step, hola#717). Removable by: Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install.
 
 ### G02 open blockers
 
@@ -108,15 +100,6 @@ Not frozen because:
 ### G09 open blockers
 
 - Real-tailnet validation is NOT RUN (hola#593) and the host matrix has no row tested on the candidate. Removable by: Owner provides a tailnet and a qualified candidate.
-
-### G10 open blockers
-
-- No preview authorization and no qualified candidate (tasks 15 and 45; hola#718). Removable by: Owner authorizes the preview and chooses the candidate.
-
-### G11 open blockers
-
-- Public website deferred by the owner to the get2know.io redesign (prompt 09); website, release, README, catalog and announcement cannot be compared until it exists (hola#719). Removable by: Owner delivers the get2know.io redesign (prompt 09) so the website exists.
-- Owner review of the private Notion drafts (announcement, preview invitation, community post) is outstanding. Removable by: Owner reviews the private drafts.
 
 ### G12 open blockers
 
@@ -200,6 +183,8 @@ Not frozen because:
 
 ## External preview
 
+Not a condition of this decision: the preview is G10, which the announcement decision holds.
+
 Authorized: no. Participants: 0.
 Outcomes: none yet.
 Open critical issues: none.
@@ -228,20 +213,40 @@ Open critical issues: none.
 | gate G06 | data-loss | high | In progress | hola#499 |
 | gate G08 | data-loss | high | In progress | apps#134, apps#45, hola#284, hola#417, hola#542, hola#562 |
 
+## Gate placement
+
+Which decision holds each gate, and why. Edit `docs/release/decisions.json` to move one; a gate carrying, or linking a task carrying, a critical or high security or data-loss risk cannot leave the release decision.
+
+| Gate | Decision | Why |
+| --- | --- | --- |
+| G01 | announcement | Proposal: the announcement. Its evidence is an unfamiliar user installing from public instructions, which is the external preview (task 45 links G01 and G10); kept on the release, it would bring the preview back in through the linked task. Tasks 16, 17 and 32 stay tracked in the ledger. |
+| G02 | release | Owner decision: the release. Real-host qualification of the exact build that ships. |
+| G03 | release | Owner decision: the release. Critical and high security or data-loss items cannot be deferred. |
+| G04 | release | Owner decision: the release. Isolation and grants, high security risk. |
+| G05 | release | Owner decision: the release. Signed, verifiable artifacts, high security risk. |
+| G06 | release | Owner decision: the release. Replacement-host recovery, high data-loss risk. |
+| G07 | release | Proposal: the release. The release ships the catalog pinned in the freeze record and shows each entry's qualification level to every user, so a wrong level is a wrong product statement whether or not anything is announced. |
+| G08 | release | Owner decision: the release. Authentication, upgrade, rollback and uninstall, high data-loss risk. |
+| G09 | release | Proposal: the release. The release ships MCP and Tailscale as experimental, so saying so clearly is part of the release itself; it also links task 14 (security, medium). |
+| G10 | announcement | Owner decision: the announcement. The external preview runs before the announcement. |
+| G11 | announcement | Owner decision: the announcement. Website, README, catalog and announcement describing the same product. |
+| G12 | release | Proposal: the release. Security reports and support requests can arrive the day a stable release is public, and the governance controls protect what the release installs. The community channel (task 44) is already Deferred, so the gate holds no announcement-only work. |
+
+## Proposals (not decisions)
+
+- MCP ships as a supported feature in 0.12.0, and the announcement is of that build (not decided).
+- The 5 to 10 person external preview (G10, task 45) runs on that build (not decided).
+
 ## Owner actions
 
 - Choose the candidate version and tag
-- Authorize external preview recruitment and the approved channel
 - Approve docs/release/POLICY.md and ADR 0005 (ADR 0008 was ratified 2026-12-17)
 - Enable private vulnerability reporting and create the Discussions categories (hola#699)
 - Publish the first signed release and SHA256SUMS (hola#652)
 - Make the integration check required after 10 consecutive green runs on main (hola#635)
 - Resolve the hola#667 residuals (hola#667)
 - Provide the Proxmox, template VM, runner and test CA infrastructure for bin/vm-qualify
-- Review private Notion drafts: announcement, preview invitation, community post
-- Website deferred to the get2know.io redesign (prompt 09)
-- Record the final go/no-go approval in docs/release/approval.json
-- Gate G02 passes, hola#652 ships a signed release, and the owner approves each draft after re-running the drafts validation. (hola#652)
+- Record the release approval in docs/release/approval.json
 - Organization owner confirms Settings → Authentication security → Require two-factor authentication, or re-runs the checker with an owner token.
 - Owner accepts the documented provider-first procedure, or a provider bootstrap path is built. (hola#499)
 - Owner applies or rejects specs/018-release-docs-governance/notion-updates.md.
@@ -249,15 +254,10 @@ Open critical issues: none.
 - Owner approves or amends docs/release/POLICY.md.
 - Owner approves the backfill dispatch; the weekly rescan runs on its schedule or by owner-approved dispatch. (apps#306)
 - Owner authorises and runs the disposable fork test described in hola#652 step 2. (hola#652)
-- Owner authorizes an independent run and the preview. (hola#692)
-- Owner authorizes recruitment of about five to ten participants and the approved channel (docs/release/preview/README.md).
 - Owner authorizes the external preview and its channel.
-- Owner authorizes the preview and chooses the candidate. (hola#718)
-- Owner chooses the candidate and the real-host qualification report is committed. (hola#718)
 - Owner chooses the candidate version.
 - Owner chooses the candidate version; the release workflow then builds the artifacts and `candidate freeze --version <x.y.z>` records them.
 - Owner closes or re-scopes #536/#549 and confirms #551/#552 are resolved by spec 013.
-- Owner delivers the get2know.io redesign (prompt 09) so the website exists. (hola#719)
 - Owner designates the candidate; a real `bin/vm-qualify` report for it is committed.
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning.status).
 - Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps .security_and_analysis.secret_scanning_push_protection.status).
@@ -274,15 +274,11 @@ Open critical issues: none.
 - Owner provides an authorized disposable tailnet (never the production tailnet) and a disposable host; each validation.md row is run and recorded with environment, date and result.
 - Owner provides disposable VMs and runs the drill. (hola#646)
 - Owner provides disposable VMs; hola#646 tracks the drill. (hola#646)
-- Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. (hola#681)
+- Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. (apps#254)
 - Owner provides the Proxmox endpoint and token, template VM, runner and test CA listed in docs/release/README.md, and a real bin/vm-qualify run for the chosen candidate is committed. The missing harness cases are tracked in hola#716. (hola#716)
 - Owner provides the infrastructure above; hola#691 tracks the run. (hola#691)
 - Owner provides the infrastructure; the findings are re-run on the candidate. (hola#691)
-- Owner publishes the first signed release (hola#652, hola#695) and approves pinning the documented install. (hola#695)
 - Owner ratifies (or records why not) ADR 0005.
-- Owner review of the private drafts; re-run the drafts validation on the day they are published.
-- Owner reviews and approves or rejects the private draft.
-- Owner reviews the private drafts.
 - Owner runs bin/vm-qualify --phase recovery with the replacement-VM address and off-host restic repository listed in docs/release/README.md, and the report is committed (hola#646). (hola#646)
 - Owner runs image-scan.yml / the release scan job and bin/vm-qualify with the new image (hola#652, hola#551, hola#552). (hola#652)
 - Owner runs the Hangar governance checks across both repositories and records the result.
@@ -293,7 +289,6 @@ Open critical issues: none.
 - Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
 - Owner verifies manually in repository settings (repos/try-hola/apps/vulnerability-alerts) with a token that can read it.
 - Owner verifies manually in repository settings (repos/try-hola/hola/vulnerability-alerts) with a token that can read it.
-- Owner-provided infrastructure (docs/release/README.md, Owner-provided infrastructure).
 - The remaining #413 scope is implemented or explicitly deferred by the owner. (hola#413)
 - Those issues closed or explicitly deferred by the owner (hola#660)
 
@@ -301,7 +296,7 @@ Open critical issues: none.
 
 State: absent.
 
-Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
+Not ready for approval: 17 unmet condition(s); approval cannot be requested until they clear.
 
 Only the owner, or someone on the owner's explicit instruction, writes `docs/release/approval.json`.
 

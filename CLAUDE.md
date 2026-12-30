@@ -956,7 +956,7 @@ Full guide: `docs/MCP_VM_TESTING.md`.
   documents it checks are listed in `packages/release/src/docs/check.ts`. Never mark a
   real-host result passed from hermetic evidence (`docs/security/september-findings.md`).
 - `docs/launch/README.md` — launch claims registry, private drafts check, `bin/vm-capture` and the sanitization gate (spec 019).
-- `specs/022-release-go-no-go/plan.md` — candidate freeze record, preview outcomes and the computed go/no-go report (`candidate`, `preview`, `decision` in `packages/release`).
+- `specs/022-release-go-no-go/plan.md` — candidate freeze record, preview outcomes and the computed go/no-go reports, one for the release and one for the announcement, split by `docs/release/decisions.json` (`candidate`, `preview`, `decision` in `packages/release`).
 
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,

@@ -110,6 +110,14 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | G11 | Website, release, README, catalog and announcement describe the same qualified product. | In progress | 31, 40, 41, 42 | 1 | 2 |
 | G12 | Support, contribution and private vulnerability reporting are ready. | In progress | 30, 34, 35, 36, 37, 38, 39, 44 | 3 | 17 |
 
+## Requirements
+
+Added by the owner after the plan of record. `docs/release/decisions.json` says which decision needs each one.
+
+| Requirement | Title | Owner | Status | Evidence | Open blockers |
+| --- | --- | --- | --- | --- | --- |
+| R01 | MCP (the AI tools) is a supported feature, no longer experimental and off by default, in the build being announced. | TBD | In progress | 0 | 2 |
+
 ## Evidence and blockers
 
 #### Task 01: Isolate app networks and platform services; direct app-to-app and auth database access denied unless explicitly authorized; preserve ingress, scoped provider APIs and migration safety.
@@ -1016,6 +1024,12 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 - Blocker (open) since 2026-12-14: try-hola/apps: code-of-conduct is absent (files.code_of_conduct is null). Removable by: Owner enables/adds it, then re-run governance check (manual check: repos/try-hola/apps/community/profile).
 - Blocker (open) since 2026-12-14: try-hola/apps: hangar-run is unverifiable (not performed by this check). Removable by: Owner verifies manually in repository settings (n/a (manual)) with a token that can read it.
 - Blocker (open) since 2026-12-14: Hangar governance run not performed: the Hangar tooling is not available to this environment. Removable by: Owner runs the Hangar governance checks across both repositories and records the result.
+
+#### Requirement R01
+
+- Notes: Added with the release/announcement split: the announcement decision needs it and the release decision does not (docs/release/decisions.json). Not a plan-of-record gate, so it is a requirement rather than a new gate id.
+- Blocker (open) since 2026-12-30: MCP ships experimental and off by default in the release the release decision covers (owner decision, 2026-12-30). Which release makes it a supported feature is not decided. Proposal, not a decision: MCP ships as supported in 0.12.0, and the announcement is of that build. Removable by: Owner decides which release makes MCP a supported feature.
+- Blocker (open) since 2026-12-30: No evidence that MCP is supported on a frozen candidate. MCP qualification (bin/vm-qualify --phase mcp) is not release evidence today, and the decision refuses a committed qualification report that carries an mcp phase. Removable by: A maintainer records passing MCP evidence bound to the candidate being announced, once MCP is no longer experimental.
 
 ## Prompt matrix
 

@@ -61,15 +61,20 @@ function evidenceLines(ev: EvidenceItem[]): string[] {
 
 function blockerLines(bl: Blocker[]): string[] {
   return bl.map(
-    (b) => `- Blocker (${b.open ? 'open' : 'closed'}) since ${b.since}: ${b.what.replace(/\r?\n/g, ' ')} Removable by: ${b.removableBy}`,
+    (b) =>
+      `- Blocker (${b.open ? 'open' : 'closed'}) since ${b.since}: ${b.what.replace(/\r?\n/g, ' ')} Removable by: ${b.removableBy}`,
   );
 }
 
-function detail(title: string, e: { evidence: EvidenceItem[]; blockers: Blocker[]; notes?: string; deferral?: Task['deferral'] }): string[] {
+function detail(
+  title: string,
+  e: { evidence: EvidenceItem[]; blockers: Blocker[]; notes?: string; deferral?: Task['deferral'] },
+): string[] {
   if (e.evidence.length === 0 && e.blockers.length === 0 && !e.notes && !e.deferral) return [];
   const out = [`#### ${title}`, ''];
   if (e.notes) out.push(`- Notes: ${e.notes.replace(/\r?\n/g, ' ')}`);
-  if (e.deferral) out.push(`- Deferred: ${e.deferral.reason} (approved by ${e.deferral.approvedBy} on ${e.deferral.approvedOn})`);
+  if (e.deferral)
+    out.push(`- Deferred: ${e.deferral.reason} (approved by ${e.deferral.approvedBy} on ${e.deferral.approvedOn})`);
   out.push(...evidenceLines(e.evidence), ...blockerLines(e.blockers), '');
   return out;
 }
@@ -78,7 +83,10 @@ function detail(title: string, e: { evidence: EvidenceItem[]; blockers: Blocker[
 export function render(ledger: Ledger): string {
   const L: string[] = [];
   L.push('# Release readiness ledger', '');
-  L.push('> Generated from `docs/release/ledger.json` - do not edit. Regenerate with `bun run --cwd packages/release ledger render`.', '');
+  L.push(
+    '> Generated from `docs/release/ledger.json` - do not edit. Regenerate with `bun run --cwd packages/release ledger render`.',
+    '',
+  );
   L.push(`Plan of record: ${ledger.planOfRecord.url} (reviewed ${ledger.planOfRecord.reviewed}).`, '');
 
   L.push('## Summary', '');
@@ -124,14 +132,45 @@ export function render(ledger: Ledger): string {
   L.push(
     ...table(
       ['Gate', 'Title', 'Status', 'Tasks', 'Evidence', 'Open blockers'],
-      gates.map((g: Gate) => [g.id, g.title, g.status, g.tasks.join(', '), String(g.evidence.length), String(openBlockers(g.blockers))]),
+      gates.map((g: Gate) => [
+        g.id,
+        g.title,
+        g.status,
+        g.tasks.join(', '),
+        String(g.evidence.length),
+        String(openBlockers(g.blockers)),
+      ]),
     ),
     '',
   );
 
+  const requirements = [...(ledger.requirements ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+  if (requirements.length > 0) {
+    L.push('## Requirements', '');
+    L.push(
+      'Added by the owner after the plan of record. `docs/release/decisions.json` says which decision needs each one.',
+      '',
+    );
+    L.push(
+      ...table(
+        ['Requirement', 'Title', 'Owner', 'Status', 'Evidence', 'Open blockers'],
+        requirements.map((r) => [
+          r.id,
+          r.title,
+          r.owner,
+          r.status,
+          String(r.evidence.length),
+          String(openBlockers(r.blockers)),
+        ]),
+      ),
+      '',
+    );
+  }
+
   const detailBlocks: string[] = [];
   for (const t of byId) detailBlocks.push(...detail(`Task ${t.id}: ${t.title}`, t));
   for (const g of gates) detailBlocks.push(...detail(`Gate ${g.id}`, g));
+  for (const r of requirements) detailBlocks.push(...detail(`Requirement ${r.id}`, r));
   if (detailBlocks.length > 0) L.push('## Evidence and blockers', '', ...detailBlocks);
 
   L.push('## Prompt matrix', '');

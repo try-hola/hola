@@ -8,6 +8,8 @@ import { canonicalJson } from '../trusted-root/compare';
 import { errorsOf, validate } from '../ledger/validate';
 import type { Ledger } from '../ledger/types';
 import { validatePreview } from '../preview/validate';
+import { validateScopes } from './scope';
+import type { DecisionName } from './scope';
 import type { ApprovalFile, DecisionInputs, QualificationFile } from './types';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -68,23 +70,35 @@ export function normalizeLedger(ledger: Ledger): Ledger {
   return norm(ledger) as Ledger;
 }
 
+/** The approval file each decision reads, relative to the release directory. */
+export const APPROVAL_FILES: Readonly<Record<DecisionName, string>> = Object.freeze({
+  release: 'approval.json',
+  announcement: 'announce-approval.json',
+});
+
 /**
- * The fingerprint the owner approves: the ledger, the freeze record, the preview record and the
- * committed qualification reports (by content hash). The approval file is excluded, otherwise
- * approving would change what was approved (research R6).
+ * The fingerprint the owner approves: the decision it is for, the ledger, the freeze record, the
+ * preview record, the decision split (decisions.json) and the committed qualification reports
+ * (by content hash). The approval files are excluded, otherwise approving would change what was
+ * approved (research R6). The decision name and the split are included, so an approval of one
+ * decision never matches the other, and moving a gate between decisions after an approval makes
+ * that approval stale.
  */
 export function inputFingerprint(
-  inputs: Pick<DecisionInputs, 'ledger' | 'candidate' | 'preview' | 'qualification'>,
+  inputs: Pick<DecisionInputs, 'ledger' | 'candidate' | 'preview' | 'qualification' | 'scopes'>,
+  decision: DecisionName,
 ): string {
   const qualification = [...inputs.qualification]
     .map((q) => ({ file: q.file, sha256: q.sha256 }))
     .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   return sha256(
     canonicalJson({
+      decision,
       ledger: normalizeLedger(inputs.ledger),
       candidate: inputs.candidate,
       preview: inputs.preview,
       qualification,
+      scopes: inputs.scopes,
     }),
   );
 }
@@ -104,7 +118,9 @@ export function loadInputs(dir = DEFAULT_DIR): LoadedInputs {
   const ledger = readJson(join(dir, 'ledger.json'), 'ledger.json', problems) as Ledger;
   const candidate = readJson(join(dir, 'candidate.json'), 'candidate.json', problems);
   const preview = readJson(join(dir, 'preview/outcomes.json'), 'preview/outcomes.json', problems);
-  const approval = readJson(join(dir, 'approval.json'), 'approval.json', problems);
+  const approval = readJson(join(dir, APPROVAL_FILES.release), APPROVAL_FILES.release, problems);
+  const announcementApproval = readJson(join(dir, APPROVAL_FILES.announcement), APPROVAL_FILES.announcement, problems);
+  const scopes = readJson(join(dir, 'decisions.json'), 'decisions.json', problems);
   const qualification: QualificationFile[] = [];
   const qdir = join(dir, 'qualification');
   if (existsSync(qdir)) {
@@ -133,7 +149,18 @@ export function loadInputs(dir = DEFAULT_DIR): LoadedInputs {
     for (const v of validatePreview(preview))
       problems.push(`preview/outcomes.json: ${v.path}: ${v.rule}: ${v.message}`);
   if (approval !== null) problems.push(...validateApproval(approval));
-  return { inputs: { ledger, candidate, preview, qualification, approval } as DecisionInputs, problems };
+  if (announcementApproval !== null)
+    problems.push(
+      ...validateApproval(announcementApproval).map((p) =>
+        p.replace(/^approval\.json:/, `${APPROVAL_FILES.announcement}:`),
+      ),
+    );
+  if (scopes !== null)
+    for (const v of validateScopes(scopes, ledger)) problems.push(`decisions.json: ${v.path}: ${v.rule}: ${v.message}`);
+  return {
+    inputs: { ledger, candidate, preview, qualification, scopes, approval, announcementApproval } as DecisionInputs,
+    problems,
+  };
 }
 
 export type { ApprovalFile };
