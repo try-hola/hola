@@ -690,6 +690,63 @@ def caller_probe(s, cmd):
     sys.stdout.write(r.stdout)
 
 
+def app_net(dep):
+    """An app's own network and the third and fourth octets of its subnet (10.x.y.0/24)."""
+    h = hashlib.sha1(dep.encode()).digest()
+    return f"hola-{dep}_default", f"{h[0]}.{h[1]}"
+
+
+def networks(s, who):
+    """The model's network attachments (network -> address) of a container: an app's container (by
+    id) sits on its own network; the gateway on the platform's MCP network and on every app's; the
+    token adapter on the MCP network; the control plane on that and the shared `hola` network."""
+    if who == "hola-server":
+        return {"hola": "172.18.0.2", "hola-mcp": "172.19.0.4"}
+    if who == "hola-mcp-auth":
+        return {"hola-mcp": "172.19.0.3"}
+    if who == "hola-mcp-gateway":
+        nets = {"hola-mcp": "172.19.0.2"}
+        for dep in s["deps"]:
+            net, sub = app_net(dep)
+            nets[net] = f"10.{sub}.9"
+        return nets
+    for dep in s["deps"]:
+        if who == cid(dep) and runs(s, dep):
+            net, sub = app_net(dep)
+            return {net: f"10.{sub}.7"}
+    return {}
+
+
+def inspected(cmd):
+    m = re.search(r"docker inspect (?:--format '[^']*' )?(\S+)(?: --format|$)", cmd)
+    return m.group(1) if m else ""
+
+
+def reach_probe(s, cmd):
+    """The core harness's isolation probe (ISO_SCRIPT) in an app's network namespace: every target
+    is blocked, as the front rule and the per-app networks make it, unless a variant opens one."""
+    dep = dep_in(cmd, s)
+    targets = cmd.rsplit("' sh ", 1)[1].split()
+    owner = {}
+    for who in ("hola-server", "hola-mcp-auth", "hola-mcp-gateway") + tuple(cid(d) for d in s["deps"]):
+        for net, ip in networks(s, who).items():
+            owner[ip] = (who, net)
+    a_net = app_net(dep)[0] if dep else ""
+    b = next((d for d in s["deps"] if "fixture-b" in d), None)
+
+    def opened(t):
+        host, port = t.rsplit(":", 1)
+        who, net = owner.get(host, (host, None))
+        return ((BUG == "reach-open" and t == "hola-mcp-auth:9001")
+                or (BUG == "adapter-ip-open" and who == "hola-mcp-auth" and net is not None)
+                or (BUG == "server-ip-open" and who == "hola-server" and net is not None)
+                or (BUG == "gw-admin-second-net" and who == "hola-mcp-gateway" and net not in (None, a_net) and port == "15000")
+                or (BUG == "fixture-b-name-open" and b is not None and t == f"{b}:8080"))
+    print("CONTROL=ok")
+    for t in targets:
+        print(("REACH " if opened(t) else "BLOCKED ") + t)
+
+
 WGET_STUB = r"""#!/bin/sh
 case "$QS_WGET" in
   200) printf '  HTTP/1.1 200 OK\n  content-type: application/json\n' >&2; exit 0 ;;
@@ -907,10 +964,17 @@ def ssh(cmd):
             s["down"] = [d for d in s["down"] if d != key]
         elif verb == "restart" and BUG == "restart-loses-withdrawal":
             s["profiles"].setdefault("rf", {})[next(f"{d}/default" for d in s["deps"] if "fixture-a" in d)] = ["search"]
+    elif "--network container:" in cmd and "CONTROL=ok" in cmd:
+        reach_probe(s, cmd)
     elif "hola-mcp-gateway" in cmd and "index .NetworkSettings.Networks" in cmd:
-        out("172.30.0.9")
+        dep = dep_in(cmd, s)
+        out(networks(s, "hola-mcp-gateway").get(app_net(dep)[0], "") if dep and runs(s, dep) else "")
+    elif "}}={{" in cmd:   # q_ip_targets: a container's network=address pairs
+        out("".join(f"{n}={ip} " for n, ip in networks(s, inspected(cmd)).items()))
+    elif "{{$k}} {{end}}" in cmd:   # q_ip_targets: the probed container's network names
+        out("".join(f"{n} " for n in networks(s, inspected(cmd))))
     elif "IPAddress" in cmd:
-        out("172.30.0.7 ")
+        out("".join(f"{ip} " for ip in networks(s, inspected(cmd)).values()))
     elif "--network container:" in cmd and "read -r K" in cmd:
         caller_probe(s, cmd)
     elif re.search(r"cat > /tmp/mcpq/(values|app-values)$", cmd):
