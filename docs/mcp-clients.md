@@ -125,6 +125,12 @@ denies for a given call. A client's handshake therefore reaches each such app on
 list and every call are narrowed to the profile's grants; the handshake is not. This is documented
 rather than gated; a per-target gate is tracked as a follow-up.
 
+## Result size
+
+An app's JSON answer is relayed up to 2,097,152 bytes (2 MiB). A larger one reaches the client as
+HTTP 500 with JSON-RPC error `-32603` "failed to send message"; a streamed (SSE) answer is not
+bounded. A `tools/list` leaves out, without notice, an app whose answer is over the bound (#816).
+
 ## Not supported
 
 - **Tailscale.** Tailscale ingress is experimental ([TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md))

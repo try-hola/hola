@@ -189,8 +189,15 @@ const call = (tool = 'search', opts: SendOptions = {}, id?: number) =>
 
 /** The JSON-RPC members these rows read. */
 interface Answer {
-  result?: { protocolVersion?: string; tools?: unknown[] };
-  error?: { message?: string };
+  jsonrpc?: string;
+  id?: number;
+  result?: {
+    protocolVersion?: string;
+    tools?: unknown[];
+    isError?: boolean;
+    content?: { type: string; text: string }[];
+  };
+  error?: { code?: number; message?: string; data?: unknown };
 }
 
 const parsed = (w: Wire): Answer | undefined => {
@@ -208,7 +215,16 @@ interface Stats {
   openCalls: number;
   peakOpenCalls: number;
   abortedCalls: number;
+  /** The size of the fixture's last `exact` or `sse` answer: the whole body, and the padding inside it. */
+  lastAnswer: { mode: string; method: string; bytes: number; padLength: number } | null;
 }
+
+/**
+ * The pinned gateway's bound on an upstream's JSON answer (#816): `DEFAULT_BUFFER_LIMIT` (agentgateway v1.8.1
+ * `crates/http/src/lib.rs:56`), applied when the MCP client reads a JSON body
+ * (`crates/agentgateway/src/mcp/upstream/streamablehttp.rs:140-151`). Hola renders no `maxBufferSize`.
+ */
+const UPSTREAM_JSON_BOUND = 2_097_152;
 
 async function upstreamControl<T>(path: string, body?: unknown): Promise<T> {
   const ip = await ipOf(UP, APP);
@@ -664,25 +680,59 @@ describe.skipIf(!dockerOk || !isRoot)('MCP protocol versions, duplicate side eff
     expect((await call()).status).toBe(200);
   }, 60_000);
 
-  test('R20: an oversized upstream message is measured, and the gateway keeps serving', async () => {
-    const results: object[] = [];
-    for (const bytes of [1_000_000, 4_000_000, 32_000_000]) {
-      await upstreamMode('huge', { bytes });
-      try {
-        const answer = await call();
-        results.push({
-          bytes,
-          status: answer.status,
-          delivered: answer.text.length >= bytes,
-          received: answer.text.length,
-        });
-      } finally {
-        await upstreamMode('ok');
-      }
+  test('R20 (#816): an upstream JSON answer of exactly 2,097,152 bytes is delivered whole; one byte more answers HTTP 500 with JSON-RPC -32603 "failed to send message", and the gateway keeps serving', async () => {
+    try {
+      await upstreamMode('exact', { bytes: UPSTREAM_JSON_BOUND });
+      const at = await call();
+      const atSent = (await stats()).lastAnswer;
+      expect(atSent).toMatchObject({ mode: 'exact', method: 'tools/call', bytes: UPSTREAM_JSON_BOUND });
+      expect(at.status).toBe(200);
+      const delivered = parsed(at)?.result;
+      expect(delivered?.isError).toBeUndefined();
+      expect(delivered?.content?.[0]?.text).toBe('x'.repeat(atSent!.padLength));
+
+      await resetStats();
+      await upstreamMode('exact', { bytes: UPSTREAM_JSON_BOUND + 1 });
+      const id = rpcId++;
+      const over = await call('search', {}, id);
+      const overSent = (await stats()).lastAnswer;
+      measure('oversized-upstream', {
+        atBound: { bytes: atSent?.bytes, status: at.status, received: at.text.length },
+        overBound: { bytes: overSent?.bytes, status: over.status, received: over.text.length, body: over.text },
+        gatewayMemory: await memoryOf(GW),
+      });
+      // The upstream answered once, with one byte over the bound, and nothing of it reached the client.
+      expect(overSent).toMatchObject({ mode: 'exact', method: 'tools/call', bytes: UPSTREAM_JSON_BOUND + 1 });
+      expect(await invocations()).toBe(1);
+      expect(over.status).toBe(500);
+      expect(String(over.headers['content-type'])).toBe('application/json');
+      expect(JSON.parse(over.text)).toEqual({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32603, message: 'failed to send message' },
+      });
+    } finally {
+      await upstreamMode('ok');
     }
-    measure('oversized-upstream', { results, gatewayMemory: await memoryOf(GW) });
     expect((await call()).status).toBe(200);
-  }, 180_000);
+  }, 120_000);
+
+  test('R20 (#816): a streamed (SSE) upstream answer well over 2 MiB is not bounded and is delivered whole', async () => {
+    const bytes = 4 * UPSTREAM_JSON_BOUND;
+    try {
+      await upstreamMode('sse', { bytes });
+      const answer = await call();
+      expect((await stats()).lastAnswer).toMatchObject({ mode: 'sse', method: 'tools/call', padLength: bytes });
+      measure('streamed-upstream', { bytes, status: answer.status, received: answer.text.length });
+      expect(answer.status).toBe(200);
+      const delivered = parsed(answer)?.result;
+      expect(delivered?.isError).toBeUndefined();
+      expect(delivered?.content?.[0]?.text).toBe('x'.repeat(bytes));
+    } finally {
+      await upstreamMode('ok');
+    }
+    expect((await call()).status).toBe(200);
+  }, 120_000);
 
   test('R20: the duplicate-call check detects a retrying intermediary (it can fail)', async () => {
     await upstreamMode('slow', { delayMs: 3000 });

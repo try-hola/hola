@@ -856,9 +856,18 @@ mq_bounds() {
   c=$(mq_client burst --url "$MQ_URL" --key-file "$MQ_SEC/qualify.token" --count 20 --tool "${MQ_TID_A}_search")
   figures=$(jq -c . <<<"$c")
   jq -e '.accepted <= 8 and .refused429 >= 12' >/dev/null 2>&1 <<<"$c" || bad+="the in-flight cap of 8 did not hold under 20 concurrent calls; "
-  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"huge","bytes":8000000}'
+  # #816: the pinned gateway reads an upstream's JSON answer up to 2,097,152 bytes (agentgateway v1.8.1
+  # crates/http/src/lib.rs:56). The fixture answers with a body of exactly that size, then one byte more:
+  # the first is served, the second is HTTP 500 with JSON-RPC -32603 "failed to send message".
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"exact","bytes":2097152}'
   c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
-  figures=$(jq -c --argjson h "$c" '. + {oversize: {status: $h.status, bytes: $h.bytes}}' <<<"$figures")
+  figures=$(jq -c --argjson h "$c" '. + {atBound: {status: $h.status, bytes: $h.bytes, served: $h.ok}}' <<<"$figures")
+  mq_served "$c" || bad+="an upstream answer of exactly 2097152 bytes was not served (status $(mq_status_code "$c")); "
+  mq_fixture_control "$MQ_A" /__control/mode '{"mode":"exact","bytes":2097153}'
+  c=$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")
+  figures=$(jq -c --argjson h "$c" '. + {oversize: {status: $h.status, bytes: $h.bytes, errorCode: $h.errorCode, error: $h.error}}' <<<"$figures")
+  jq -e '.status == 500 and .errorCode == -32603 and .error == "failed to send message" and .ok == false' >/dev/null 2>&1 <<<"$c" \
+    || bad+="an upstream answer of 2097153 bytes was not HTTP 500 with JSON-RPC -32603 \"failed to send message\"; "
   mq_fixture_control "$MQ_A" /__control/mode '{"mode":"ok"}'
   mq_call_ok || bad+="the gateway stopped serving after an oversized answer; "
   gen=$(mq_generation)

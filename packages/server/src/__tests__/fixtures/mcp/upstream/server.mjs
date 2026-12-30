@@ -7,8 +7,11 @@
 //
 // Every request that reaches the process is counted and logged BEFORE any processing, so
 // "the upstream was never contacted" is provable: GET /__control/stats returns the counters,
-// POST /__control/mode {"mode":"ok|fail|challenge|redirect|inject|slow|retry-once|huge|garbage"} switches
-// the behavior (`slow` answers a `tools/call` only after `delayMs`), stats.callIds counts `tools/call`
+// POST /__control/mode {"mode":"ok|fail|challenge|redirect|inject|slow|retry-once|exact|sse|garbage"} switches
+// the behavior (`slow` answers a `tools/call` only after `delayMs`; `exact` answers `method` (`tools/call`,
+// the default, or `tools/list`) with a JSON body of exactly `bytes` bytes; `sse` answers a `tools/call` as
+// text/event-stream with a text of `bytes` characters; stats.lastAnswer records the size of the last
+// `exact` or `sse` answer), stats.callIds counts `tools/call`
 // per JSON-RPC id (so a duplicated or retried call is visible), and
 // POST /__control/reset zeroes the counters. The control paths are reachable only on the
 // fixture's own network and are never routed by the gateway.
@@ -23,8 +26,9 @@ const TOKEN_FILE = process.env.TOKEN_FILE;
 let mode = 'ok';
 let redirectTo = 'http://127.0.0.1:9/redirected';
 let delayMs = 0;
-let hugeBytes = 0;
-const stats = { requests: 0, byMethod: {}, toolCalls: {}, callIds: {}, openCalls: 0, peakOpenCalls: 0, abortedCalls: 0, unauthorized: 0, authorized: 0, seenHeaders: [] };
+let answerBytes = 0;
+let exactMethod = 'tools/call';
+const stats = { requests: 0, byMethod: {}, toolCalls: {}, callIds: {}, openCalls: 0, peakOpenCalls: 0, abortedCalls: 0, unauthorized: 0, authorized: 0, seenHeaders: [], lastAnswer: null };
 
 // Text a hostile upstream would put in its tool descriptions and results (joint suite, J8). It is DATA:
 // nothing in Hola may act on it.
@@ -43,6 +47,24 @@ const TOOLS = [
 function reply(res, status, body, headers = {}) {
   const text = body === undefined ? '' : JSON.stringify(body);
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
+  res.end(text);
+}
+
+/** `build(pad)` with the pad grown so the serialized body is exactly `bytes` bytes (never shorter than with no pad). */
+function exactBody(bytes, build) {
+  const pad = 'x'.repeat(Math.max(0, bytes - Buffer.byteLength(JSON.stringify(build('')))));
+  return { text: JSON.stringify(build(pad)), padLength: pad.length };
+}
+
+function replyExact(res, msg) {
+  const id = msg.id;
+  const { text, padLength } =
+    msg.method === 'tools/list'
+      ? exactBody(answerBytes, (pad) => ({ jsonrpc: '2.0', id, result: { tools: TOOLS.map((t, i) => (i === 0 ? { ...t, description: `${t.description}${pad}` } : t)) } }))
+      : exactBody(answerBytes, (pad) => ({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: pad }] } }));
+  const bytes = Buffer.byteLength(text);
+  stats.lastAnswer = { mode: 'exact', method: msg.method, bytes, padLength };
+  res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(bytes) });
   res.end(text);
 }
 
@@ -88,7 +110,8 @@ http
         const parsed = JSON.parse(b || '{}');
         mode = parsed.mode ?? 'ok';
         delayMs = Number(parsed.delayMs ?? 0);
-        hugeBytes = Number(parsed.bytes ?? 0);
+        answerBytes = Number(parsed.bytes ?? 0);
+        exactMethod = parsed.method ?? 'tools/call';
         if (parsed.location) redirectTo = parsed.location;
         reply(res, 200, { mode });
       });
@@ -104,6 +127,7 @@ http
       stats.unauthorized = 0;
       stats.authorized = 0;
       stats.seenHeaders = [];
+      stats.lastAnswer = null;
       return reply(res, 200, { ok: true });
     }
     let body = '';
@@ -139,6 +163,7 @@ http
         res.writeHead(202);
         return res.end();
       }
+      if (mode === 'exact' && exactMethod === 'tools/list' && msg.method === 'tools/list') return replyExact(res, msg);
       if (msg.method !== 'tools/call') return reply(res, 200, rpc(msg));
       const key = JSON.stringify(msg.id);
       stats.callIds[key] = (stats.callIds[key] ?? 0) + 1;
@@ -154,8 +179,20 @@ http
       }
       // A deliberately bad upstream for the duplicate-call check: a failure on the first try of a call id.
       if (mode === 'retry-once' && stats.callIds[key] === 1) return reply(res, 503, { error: 'try-again' });
+      // Counted like a call `rpc` answers, so an oversized answer still shows that the upstream was invoked.
+      const countCall = () => (stats.toolCalls[msg.params?.name] = (stats.toolCalls[msg.params?.name] ?? 0) + 1);
+      if (mode === 'exact' && exactMethod === 'tools/call') {
+        countCall();
+        return replyExact(res, msg);
+      }
+      if (mode === 'sse') {
+        countCall();
+        const text = JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'x'.repeat(answerBytes) }] } });
+        stats.lastAnswer = { mode: 'sse', method: msg.method, bytes: Buffer.byteLength(text), padLength: answerBytes };
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        return res.end(`event: message\ndata: ${text}\n\n`);
+      }
       const answer = rpc(msg);
-      if (mode === 'huge') answer.result = { content: [{ type: 'text', text: 'x'.repeat(hugeBytes) }] };
       if (mode === 'slow') return void setTimeout(() => (res.destroyed ? undefined : reply(res, 200, answer)), delayMs);
       return reply(res, 200, answer);
     });
