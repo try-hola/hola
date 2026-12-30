@@ -88,6 +88,7 @@ async function rpc() {
     tools: body?.result?.tools?.map((t) => t.name) ?? null,
     ok: body?.result !== undefined && body?.result?.isError !== true,
     error: body?.error?.message ?? null,
+    errorCode: body?.error?.code ?? null,
     protocolVersion: body?.result?.protocolVersion ?? null,
     body: answer.text.slice(0, 2000),
   });

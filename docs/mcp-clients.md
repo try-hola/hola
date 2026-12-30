@@ -137,6 +137,12 @@ endpoint's service alone is tracked in [#740](https://github.com/try-hola/hola/i
 also [#661](https://github.com/try-hola/hola/issues/661) and the
 [threat model](security/threat-model.md).
 
+## Result size
+
+An app's JSON answer is relayed up to 2,097,152 bytes (2 MiB). A larger one reaches the client as
+HTTP 500 with JSON-RPC error `-32603` "failed to send message"; a streamed (SSE) answer is not
+bounded. A `tools/list` leaves out, without notice, an app whose answer is over the bound (#816).
+
 ## Not supported
 
 - **Tailscale.** Tailscale ingress is experimental ([TAILSCALE_INGRESS.md](TAILSCALE_INGRESS.md))

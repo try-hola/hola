@@ -290,8 +290,17 @@ def rpc(s, key, params, headers, host, version, method, url_key):
     idle = s["applied_env"].get("HOLA_MCP_RESPONSE_IDLE_TIMEOUT_SECONDS")
     if mode == "slow" and idle and s["modes"][target].get("delayMs", 0) > int(idle) * 1000 and BUG != "no-idle-timeout":
         return 500, None, None
-    if mode == "huge" and BUG == "huge-wedges":
-        s["down"].append(target)
+    if mode == "exact":
+        # #816: the pinned gateway's bound on an upstream JSON answer is 2,097,152 bytes.
+        size = s["modes"][target].get("bytes", 0)
+        bound = 2097151 if BUG == "bound-lower" else 2097152
+        if size > bound and BUG != "oversize-served":
+            if BUG == "huge-wedges":
+                s["down"].append(target)
+            if BUG == "oversize-bare-500":
+                return 500, None, None
+            code = -32000 if BUG == "oversize-other-code" else -32603
+            return 500, {"jsonrpc": "2.0", "id": 1, "error": {"code": code, "message": "failed to send message"}}, None
     return 200, {"result": {"content": []}}, None
 
 
@@ -350,7 +359,8 @@ def client(args):
     if status == 401 and BUG == "no-www-authenticate":
         www = None
     out({"status": status, "ms": 1, "bytes": len(text), "wwwAuthenticate": www, "tools": tools,
-         "ok": bool(body and "result" in body), "error": None, "body": text})
+         "ok": bool(body and "result" in body), "error": ((body or {}).get("error") or {}).get("message"),
+         "errorCode": ((body or {}).get("error") or {}).get("code"), "body": text})
 
 
 def install(args):

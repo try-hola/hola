@@ -142,7 +142,7 @@ slower than a 10 s idle timeout (500 after 10.0 s) and a gateway reload mid-call
 retrying stand-in shows two, so the check can fail.
 
 **Cancel**: the gateway closes the upstream request. **Bad upstream message**: invalid JSON answers
-500 and the next call is served; a 1 MB result is delivered, 4 MB and 32 MB answer 500 (gateway
+500 and the next call is served; a JSON result of 2,097,152 bytes is delivered, 2,097,153 bytes answer 500 with -32603, an 8 MiB SSE result is delivered (#816; 4 MB and 32 MB JSON answered 500, gateway
 memory 59.87 MiB) and the gateway keeps serving.
 
 Sample of the suite's sanitized output:
@@ -181,7 +181,7 @@ Per-user bindings only (#760); no per-tool-call audit (#762); `initialize` reach
 profile may see; Tailscale unsupported; arm64 untested and the Omnigraph pilot amd64 only; a
 Hindsight MCP-only token reaches every bank; token deletion uses the bootstrap token (#747); the
 in-flight cap is one bucket for the whole route, so one client can use all of it; upstream results of
-4 MB or more answer 500; the gateway's network identity can reach other services on an attached app's
+over 2,097,152 bytes (JSON; SSE is not bounded) answer 500 with -32603, and a `tools/list` silently omits such a target (#816); the gateway's network identity can reach other services on an attached app's
 network, and only its configuration confines it to the consented endpoint (#661, #740).
 
 ## Owner brief (T866)
@@ -435,7 +435,7 @@ Duplicate search on 2026-12-27 (open and closed issues).
 | Item | Existing | Draft |
 |---|---|---|
 | `authentik-provision.it.ts` leaves an anonymous postgres volume | #750 (item 8) | Comment on #750: "Item 8 is done for the MCP suites; `authentik-provision.it.ts` still leaves one anonymous postgres volume. Its teardown should remove the volumes of its own containers." |
-| Upstream results of 4 MB or more answer 500 | none found | New issue: "MCP gateway: large upstream results answer 500". "A tool result of 4 MB or more is answered with HTTP 500 by the pinned gateway. Decide whether to document the bound or raise it." |
+| Upstream results of 4 MB or more answer 500 (bound measured as 2,097,152 bytes of JSON; documented and pinned, #816) | #816 | New issue: "MCP gateway: large upstream results answer 500". "A tool result of 4 MB or more is answered with HTTP 500 by the pinned gateway. Decide whether to document the bound or raise it." |
 | Cap is one bucket per route | none found | No issue proposed; documented limit |
 
 Bench FAILs (T848): the fifth run (2026-12-30) has no FAIL or SKIP. Earlier runs' failures are in their

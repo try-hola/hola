@@ -106,7 +106,15 @@ These refine the validated template below; each is a gate in tasks-slice03.md.
    `Retry-After`. Every answer carries `x-ratelimit-limit`, `x-ratelimit-remaining` and
    `x-ratelimit-reset`. A refused request never reaches an upstream. The owner kept this answer
    on 2026-12-29 (option A). The in-flight cap (`maxInFlightRequests`) is a Traefik middleware
-   and still refuses with HTTP 429.
+   and still refuses with HTTP 429. No `maxBufferSize` is rendered, so an upstream's JSON answer is
+   read up to `DEFAULT_BUFFER_LIMIT`, 2,097,152 bytes (`crates/http/src/lib.rs:56`, `:92-98`;
+   `mcp/upstream/streamablehttp.rs:140-151`). Up to and including that size it is delivered; one
+   byte more is HTTP 500 with JSON-RPC `-32603` "failed to send message" (`mcp/session.rs:478`,
+   `mcp/mod.rs:288`, `:378-379`, `proxy/mod.rs:641`). An SSE answer is not bounded
+   (`streamablehttp.rs:132-139`). In a `tools/list` fan-out (`failureMode: failOpen`) a target whose
+   answer is over the bound is skipped and the list answers 200 without it. The owner kept this
+   bound, documented, on 2026-12-30 (#816, option 1); pinned by `mcp-gateway-bounds.it.ts` and
+   `mcp-gateway.it.ts`.
 9. **Front rule.** `frontendPolicies.networkAuthorization` allows `cidr(...)` for each of
    `frontCidrs`, joined with `||`.
 

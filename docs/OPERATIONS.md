@@ -664,8 +664,11 @@ any case or with a trailing dot, is refused like any other platform name. Under
   client, so one client can use all of it. With 200 concurrent slow calls at the default, 64 were served and 136
   refused; the gateway used about 25 MiB (about 54 MiB with no cap). `hola mcp status` shows the value.
   Each response is also held in memory while it is relayed.
-- *Result size.* In the measured run a 1 MB tool result was delivered, and results of 4 MB and
-  32 MB were answered with HTTP 500; the gateway kept serving.
+- *Result size* (#816). The gateway reads an app's JSON answer only up to 2,097,152 bytes (2 MiB).
+  Answers up to and including 2,097,152 bytes are delivered. A larger answer is answered with
+  HTTP 500 and JSON-RPC error `-32603` "failed to send message", which does not say why; the gateway
+  keeps serving. A streamed (SSE) answer is not bounded by this limit. In a `tools/list`, an app
+  whose answer is over the bound is left out without notice and the list still answers 200.
 - *Upgrade, rollback and restore.* An upgrade or rollback that changes what an endpoint declares
   withdraws it until it is consented again. A restore leaves MCP off, revokes every Hola token and
   drops every OAuth binding.

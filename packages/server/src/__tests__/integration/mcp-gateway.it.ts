@@ -325,6 +325,7 @@ interface Stats {
   byMethod: Record<string, number>;
   toolCalls: Record<string, number>;
   seenHeaders: Array<{ method: string; names: string[]; authorization: string; host?: string }>;
+  lastAnswer: { mode: string; method: string; bytes: number; padLength: number } | null;
 }
 
 async function stats(container: string, network: string): Promise<Stats> {
@@ -661,6 +662,40 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     } finally {
       await control(UP2, APP2, '/__control/mode', { mode: 'ok' });
     }
+  }, 60_000);
+
+  test("#816: a tools/list fan-out silently omits a target whose JSON answer is over 2,097,152 bytes, answering 200 with the other target's tools; at exactly 2,097,152 bytes both are listed", async () => {
+    // agentgateway v1.8.1 reads an upstream JSON body with DEFAULT_BUFFER_LIMIT (crates/http/src/lib.rs:56;
+    // mcp/upstream/streamablehttp.rs:140-151); the route's `failureMode: failOpen` skips a failed target in a fan-out.
+    const bound = 2_097_152;
+    const baseline = toolNames(await rpc('key-alpha', 'tools/list'));
+    expect(baseline).toContain(`${T2}_search`);
+    const t1Only = baseline.filter((n) => n.startsWith(`${T1}_`));
+    expect(t1Only.length).toBeGreaterThan(0);
+    try {
+      await resetStats();
+      await control(UP2, APP2, '/__control/mode', { mode: 'exact', method: 'tools/list', bytes: bound });
+      const at = await rpc('key-alpha', 'tools/list');
+      expect((await stats(UP2, APP2)).lastAnswer).toMatchObject({ mode: 'exact', method: 'tools/list', bytes: bound });
+      expect(at.status).toBe(200);
+      expect(toolNames(at)).toEqual(baseline);
+
+      await resetStats();
+      await control(UP2, APP2, '/__control/mode', { mode: 'exact', method: 'tools/list', bytes: bound + 1 });
+      const over = await rpc('key-alpha', 'tools/list');
+      // The target was asked and answered, one byte over the bound; the list says nothing of it.
+      expect((await stats(UP2, APP2)).lastAnswer).toMatchObject({
+        mode: 'exact',
+        method: 'tools/list',
+        bytes: bound + 1,
+      });
+      expect(over.status).toBe(200);
+      expect(over.body?.error).toBeUndefined();
+      expect(toolNames(over)).toEqual(t1Only);
+    } finally {
+      await control(UP2, APP2, '/__control/mode', { mode: 'ok' });
+    }
+    expect(toolNames(await rpc('key-alpha', 'tools/list'))).toEqual(baseline);
   }, 60_000);
 
   test('UPSTREAM-401 and NO-REDIRECT: an upstream challenge or redirect reaches the client as a neutral 502, without its status, header or body, and a redirect is not followed', async () => {
