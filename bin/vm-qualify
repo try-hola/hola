@@ -49,7 +49,9 @@
 # case is PASS. A failed critical case, a SKIPPED critical case (including every case a
 # crashed step never reached) and a run with no critical case are all NOT QUALIFIED.
 # `trusted-tls` is critical in both phases: with no test CA (bin/vm-test-ca init) it is a
-# SKIP, so a run without the CA can never qualify a candidate. A teardown outcome is
+# SKIP, so a run without the CA can never qualify a candidate. The `recovery` and `mcp` phases
+# record no such case; they run the same check only to set the report's `trustedTls`, which is
+# true only when the auth host verified against the test CA. A teardown outcome is
 # recorded but never changes the verdict. Unresolved access is a blocker, not a pass.
 #
 # Exit codes: 0 QUALIFIED, 1 NOT QUALIFIED, 3 blocked before any VM exists (nothing ran,
@@ -311,6 +313,15 @@ q_trusted_tls() {
   if ! tt_enabled; then Q_REASON="test CA not configured"; return 77; fi
   if tt_wait_trusted "$AUTH_URL/-/health/live/"; then Q_TRUSTED_OK=1; Q_REASON="auth host verifies against the test CA"; return 0; fi
   Q_REASON="TLS to $AUTH_URL does not verify against the test CA"; return 1
+}
+# q_note_trusted_tls — for a phase with no `trusted-tls` case (mcp, recovery): the same check,
+# feeding the report's trustedTls only. It records no case, never fails its caller and leaves
+# Q_REASON as it found it. Call it once the stack is up and the auth host answers.
+q_note_trusted_tls() {
+  local keep=$Q_REASON rc=0
+  q_trusted_tls || rc=$?
+  (( rc != 1 )) || warn "trustedTls stays false: $Q_REASON"
+  Q_REASON=$keep
 }
 # q_trusted_case <list> <fatal> — like q_case but rc 77 is a critical SKIP, not a FAIL.
 q_trusted_case() {
@@ -1120,7 +1131,7 @@ q_ak_api() {
 
 q_recovery_a_create() { q_create && q_wait_ssh && RC_A_IP=$IP; }
 q_recovery_a_bootstrap() { q_fresh_bootstrap recovery && q_trust_traefik || { [[ -n "$Q_REASON" ]] || Q_REASON="trusted-TLS Traefik certificate failed"; return 1; }; }
-q_recovery_a_ready() { q_verify_stack && q_authentik_ready; }
+q_recovery_a_ready() { q_verify_stack && q_authentik_ready && q_note_trusted_tls; }
 q_recovery_seed() {
   if is_dry; then return 0; fi
   mkdir -p "$LOG_DIR/recovery"
