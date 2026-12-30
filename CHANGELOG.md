@@ -9,6 +9,38 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 Nothing yet.
 
+## 0.11.0-rc.24 (`cli-v0.11.0-rc.24`), 2026-12-30
+
+### Changed
+
+- MCP (experimental): documented and pinned with tests the gateway's 2 MiB (2,097,152-byte)
+  bound on an app's JSON answer. Larger answers get HTTP 500 with JSON-RPC -32603, streamed
+  answers aren't bounded, and `tools/list` leaves out an app whose answer is over the bound
+  (#844, [#816](https://github.com/try-hola/hola/issues/816)).
+- **Disaster recovery runbook corrections** (#842,
+  [#646](https://github.com/try-hola/hola/issues/646)): [DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md)
+  now gives one recovery order (restore `hola-data` before installing Backrest, which that
+  restore would otherwise wipe), says to uninstall the stale Backrest record first, gives the
+  commands for taking the copies, and fixes several commands (`hola bootstrap --host`, `sudo` to
+  restore `acme.json`, the fixed `hola-mcp-*` volume names, `--ack restore-env-not-carried`).
+  Restored apps come back under new deployment ids, and `vm-sso-check` proves only the admin's
+  sign-in, so the runbook adds a manual sign-in as the seeded user. The drill itself has not
+  been run.
+- **MCP documentation** (#833, #836; MCP not shipped): docs/OPERATIONS.md says how the MCP rate
+  limit refuses a request (a JSON-RPC error `-32003` with `retryAfterSeconds`, or an error result
+  for a tool call; only a notification gets `429`), and docs/mcp-clients.md explains that the
+  gateway joins an app's whole network, so only its configuration confines it to the consented
+  endpoint.
+- Maintainer qualification harness only, nothing changes for users (#832, #833, #834, #835,
+  #840, #842): the rc.23 MCP freeze and its QUALIFIED real-host record, fixes to the MCP and
+  recovery phases of `bin/vm-qualify`, and the recovery drill procedure.
+
+### Fixed
+
+- Dashboard: if the browser can't reach the server's sign-in settings, the login page now
+  shows "Can't reach Hola, retrying…" with a Retry button, instead of switching to the admin-key
+  form on OIDC installs (#837, [#814](https://github.com/try-hola/hola/issues/814)).
+
 ## 0.11.0-rc.23 (`cli-v0.11.0-rc.23`), 2026-12-29
 
 ### Added
