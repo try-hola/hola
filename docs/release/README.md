@@ -185,7 +185,7 @@ ledger, and the cost of its absence is stated so the choice is informed.
 | Template VM | `VM_TEMPLATE_ID` (a repository variable in CI): the cloud-init template `bin/vm-create` clones, with SSH, Docker prerequisites and a guest agent | same: exit 3 |
 | Self-hosted runner | a runner labelled `hola-qualify` that can reach the Proxmox host and the VMs' network | `qualify.yml` cannot run in CI; qualification stays a manual local run |
 | Test CA (needed to qualify) | `bin/vm-test-ca init`, plus `VM_TEST_CA_DIR` on the runner | `trusted-tls` is a critical `SKIP` in both phases, so the verdict can never be `QUALIFIED` |
-| Replacement-host recovery (opt-in) | the same address for the replacement VM (a DHCP reservation for the template MAC, or a static range), and an off-host restic repository reachable from both VMs | the `recovery` phase records a critical `skip` (address) and `backup-provider-restore` is always a critical `skip`; G06 stays blocked |
+| Replacement-host recovery (opt-in) | the same address for the replacement VM (a DHCP reservation for the template MAC, or a static range); for the manual provider drill (`qualification/RECOVERY_DRILL.md`), a throwaway restic repository off both VMs and reachable from both. The harness itself takes no repository: it never installs a provider | the `recovery` phase records a critical `skip` (address). `backup-provider-restore` is always a critical `skip`, because provider recovery is the manual drill; G06 stays blocked until both the `--phase recovery` report and the drill report are committed |
 | Probe image on the VM | `--probe-image` (default `alpine:3.20`) pullable from the VM, e.g. via a mirror when Docker Hub rate-limits | `isolation-*` and `provider-gateway-scope` fail |
 | `integration` required check | a repository setting, changed by the owner after 10 green runs (try-hola/hola#635) | Docker-gated tests stay advisory; the pre-tag manual gate in `CONTRIBUTING.md` still applies |
 
@@ -247,7 +247,7 @@ bun run --cwd packages/release decision check      # fail when any generated out
 | Negative isolation, consent and authentication | none yet; real-host regression is hola#691 | No | G03, G04, tasks 01 to 04, 06 (NOT RUN) |
 | Signed supply chain | `bun run --cwd packages/release artifacts check`; the CLI's `SHA256SUMS` verifier | Anonymous signature lookups (32/36 signed, 2026-12-20) and offline `SHA256SUMS` verification of `cli-v0.11.0-rc.19`; `cosign verify` and `gh attestation verify` cannot reach Sigstore here | G05, task 05 (partly NOT RUN) |
 | Upgrade | `bin/vm-qualify` (update phase) | No | G08, task 07 (NOT RUN) |
-| Replacement-host recovery | the VM drill in `docs/DISASTER_RECOVERY.md` | No | G06, task 11 (NOT RUN, hola#646) |
+| Replacement-host recovery | `bin/vm-qualify --phase recovery` and the manual drill in `qualification/RECOVERY_DRILL.md` (`docs/DISASTER_RECOVERY.md` section 8) | No | G06, task 11 (NOT RUN, hola#646) |
 | Catalog evidence | `candidate verify`, apps qualification records | Registry level only | G07, tasks 26 to 28 (NOT RUN on hosts) |
 | Documentation | `bun run --cwd packages/release docs check` | Yes | G09, G12, tasks 31 to 37 |
 

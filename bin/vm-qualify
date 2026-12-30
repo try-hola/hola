@@ -34,8 +34,11 @@
 #           Authentik user), cold platform copies off the VM (docs/DISASTER_RECOVERY.md
 #           section 1), destroy A; host B: a fresh VM on A's address, bootstrap, restore
 #           (sections 5, 6, 7 alternate path), verify platform, secrets, SSO login and app
-#           data. `backup-provider-restore` is a critical SKIP: the harness has no
-#           off-host restic repository, so a recovery run never qualifies on its own.
+#           data. `backup-provider-restore` is a critical SKIP: the harness installs no
+#           backup provider and takes no provider backup, so a recovery run never qualifies
+#           on its own; provider recovery is the manual drill
+#           (docs/release/qualification/RECOVERY_DRILL.md). Cases carry their timestamps
+#           and RPO/RTO seconds as `detail` (t_backup, t_destroy, t_platform_sso, t_apps).
 #   catalog (G07) install, route and remove each pinned bundle (--bundles) with the
 #           catalog sweep's per-app primitives, recording version and bundle digest on the
 #           report row (case `detail`).
@@ -164,7 +167,7 @@ phase_has() {
   esac
 }
 
-usage() { grep -E '^# ' "$BIN_DIR/vm-qualify" | sed -n '2,40p' | sed 's/^# \{0,1\}//'; }
+usage() { grep -E '^# ' "$BIN_DIR/vm-qualify" | sed -n '2,/^# VERDICT/p' | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 parse_args() {
   while [[ $# -gt 0 ]]; do
@@ -1109,11 +1112,12 @@ q_provider_remove() {
 # --- replacement-host recovery (G06), opt-in phase `recovery` ----------------------------
 # docs/DISASTER_RECOVERY.md sections 1 and 5-8 on two disposable VMs. The platform copies are
 # COLD volume archives (section 1 row 4 allows volume archives): the stack is stopped so every
-# copy is consistent. The app comes back by the section 7 ALTERNATE path (a hand copy), because
-# the primary path needs a backup provider and an off-host repository this harness does not have.
+# copy is consistent. The app comes back by the section 7 ALTERNATE path (a hand copy): the
+# primary path needs a backup provider and an off-host repository, which is the manual drill
+# (docs/release/qualification/RECOVERY_DRILL.md), not this harness.
 RC_VOLUMES=(hola-data authentik-postgres authentik-media authentik-templates authentik-certs)
 RC_DIR=""; RC_IMG=""; RC_OLD_ID=""; RC_A_IP=""; RC_A_NET0=""; RC_ENV_SHA=""; RC_ACME_SHA=""; RC_ENVREC_SHA=""; RC_ENVREC=0
-RC_T_BACKUP=0; RC_T_DESTROY=0; RC_AK_USER=""
+RC_T_BACKUP=0; RC_T_DESTROY=0; RC_T_SSO=0; RC_AK_USER=""
 q_recovery_cleanup() { [[ -z "$RC_DIR" ]] || rm -rf "$RC_DIR"; RC_DIR=""; }
 q_ssh_root() { at_ssh "S=; [ \"\$(id -u)\" = 0 ] || S='sudo -n'; \$S $*"; }
 q_vol_name() { at_ssh "docker volume ls --format '{{.Name}}'" | tr -d '\r' | grep -E "(^|_)$1\$" | head -1 || true; }
@@ -1163,13 +1167,16 @@ q_recovery_backup() {
   (umask 077; at_ssh 'cat /opt/hola/.env' > "$RC_DIR/env"; q_ssh_root "cat /opt/hola/traefik/acme/acme.json" > "$RC_DIR/acme.json")
   [[ -s "$RC_DIR/env" && -s "$RC_DIR/acme.json" ]] || { Q_REASON="could not copy .env and acme.json off the host"; return 1; }
   RC_ENV_SHA=$(q_sha_of "$RC_DIR/env"); RC_ACME_SHA=$(q_sha_of "$RC_DIR/acme.json")
-  at_ssh 'cd /opt/hola && docker compose stop' > "$LOG_DIR/recovery/source-stop.log" 2>&1 || { Q_REASON="could not stop the platform for a consistent cold copy"; return 1; }
+  # DR section 5: the stack is stopped with scripts/down.sh, never a bare `docker compose` (it
+  # drops the overlay files .env selects). down removes containers, not volumes or images.
+  at_ssh 'cd /opt/hola && ./scripts/down.sh' > "$LOG_DIR/recovery/source-down.log" 2>&1 || { Q_REASON="could not stop the platform for a consistent cold copy (see logs/vm-qualify/recovery/source-down.log)"; return 1; }
   for v in "${RC_VOLUMES[@]}"; do
     vol=$(q_vol_name "$v"); [[ -n "$vol" ]] || { Q_REASON="no volume named $v on the source host"; return 1; }
     (umask 077; at_ssh "docker run --rm --entrypoint sh -v $vol:/v $RC_IMG -c 'cd /v && tar -czf - .'" > "$RC_DIR/$v.tgz")
     tar -tzf "$RC_DIR/$v.tgz" >/dev/null 2>&1 || { Q_REASON="the archive of volume $v is missing or unreadable"; return 1; }
   done
   RC_T_BACKUP=$(date +%s)
+  Q_DETAIL=$(jq -nc --argjson b "$RC_T_BACKUP" '{t_backup: $b}')
   Q_REASON="cold copies of .env, acme.json, ${#RC_VOLUMES[@]} volumes and the app data root taken off the host"
   [[ "$RC_ENVREC" == 1 ]] || Q_REASON+="; NO app env record directory at $root/.hola"
 }
@@ -1182,6 +1189,9 @@ q_recovery_destroy_source() {
   for v in "${Q_VMS[@]}"; do [[ "$v" == "$VMID" ]] || keep+=("$v"); done
   Q_VMS=("${keep[@]}")
   RC_T_DESTROY=$(date +%s)
+  # rpoSeconds: the age of the platform copy when the source was lost. The stack stayed down
+  # from the copy to the loss, so no write could fall in that window in this run.
+  Q_DETAIL=$(jq -nc --argjson b "$RC_T_BACKUP" --argjson d "$RC_T_DESTROY" '{t_backup: $b, t_destroy: $d, rpoSeconds: ($d - $b)}')
   Q_REASON="source VM destroyed; RPO anchor $(( RC_T_DESTROY - RC_T_BACKUP ))s between the copy and the loss"
 }
 # The replacement answers on the OLD address (same domains: DR section 3 step 1). A clone with the
@@ -1272,14 +1282,31 @@ q_restored_sso() {
     Q_REASON="Authentik user $RC_AK_USER did not come back (HTTP ${out%% *})"; return 1
   fi
   q_browser_login recovery/web || return 1
-  Q_REASON="Authentik user $RC_AK_USER restored and the dashboard OIDC login works on the replacement host"
+  RC_T_SSO=$(date +%s)
+  Q_DETAIL=$(jq -nc --argjson d "$RC_T_DESTROY" --argjson s "$RC_T_SSO" '{t_destroy: $d, t_platform_sso: $s, rtoSecondsPlatformSso: ($s - $d)}')
+  Q_REASON="Authentik user $RC_AK_USER restored and the dashboard OIDC login works on the replacement host; RTO $(( RC_T_SSO - RC_T_DESTROY ))s from the loss of the source"
 }
 q_restored_apps() {
   if is_dry; then return 0; fi
-  local root old=$RC_OLD_ID
+  local root old=$RC_OLD_ID st rc=0 t
   root=$(q_apps_root)
   # DR section 7: drop the stale record, install the same app with NO restore, stop it, hand-copy the tree, start it.
-  at_cli uninstall "$old" --yes >/dev/null 2>&1 || true
+  # The stale record must read as DR section 5 says it will (`error` or `stopped`; `hola show`
+  # reads the containers' real state, hola#789) before it is uninstalled, and the uninstall
+  # must succeed: a record that still claims to run, or one that cannot be removed, is a
+  # runbook claim that did not hold.
+  st=$(at_cli show "$old" --json 2>/dev/null | jq -r '.status // empty' 2>/dev/null || true)
+  Q_DETAIL=$(jq -nc --arg id "$old" --arg st "$st" '{staleRecord: {id: $id, status: $st}}')
+  case "$st" in
+    error|stopped) ;;
+    *) Q_REASON="the stale record $old reads '${st:-no status}' after the platform restore; DR section 5 says error or stopped"; return 1 ;;
+  esac
+  mkdir -p "$LOG_DIR/recovery/stale"
+  local sid=$AT_DEPLOY_ID surl=$AT_APP_URL
+  AT_DEPLOY_ID=$old
+  at_uninstall "$APP" "$LOG_DIR/recovery/stale" || rc=$?
+  AT_DEPLOY_ID=$sid; AT_APP_URL=$surl
+  (( rc == 0 )) || { Q_REASON="could not uninstall the stale record $old: $(at_uninstall_reason "$ROOT_DIR")"; return 1; }
   q_install recovery || return 1
   at_stop "$APP" "$LOG_DIR/recovery" || { Q_REASON="could not stop the reinstalled app before the copy"; return 1; }
   q_ssh_root "sh -c 'mkdir -p $root/$AT_DEPLOY_ID && tar -C $root/$AT_DEPLOY_ID --numeric-owner -xpf - --strip-components=1 $old'" < "$RC_DIR/apps.tar" \
@@ -1288,12 +1315,16 @@ q_restored_apps() {
   q_reach recovery || return 1
   UP_SENTINEL_FILE="$root/$AT_DEPLOY_ID/.hola-qualify-sentinel"
   q_check_data "the replacement-host restore" || return 1
-  Q_REASON="app data restored by hand copy (DR section 7 alternate path): sentinel file and account intact; RTO $(( $(date +%s) - RC_T_DESTROY ))s from the loss of the source"
+  t=$(date +%s)
+  Q_DETAIL=$(jq -nc --arg id "$old" --arg st "$st" --argjson d "$RC_T_DESTROY" --argjson a "$t" \
+    '{staleRecord: {id: $id, status: $st, uninstalled: true}, t_destroy: $d, t_apps: $a, rtoSecondsApps: ($a - $d)}')
+  Q_REASON="stale record $old ($st) uninstalled; app data restored by hand copy (DR section 7 alternate path): sentinel file and account intact; RTO $(( t - RC_T_DESTROY ))s from the loss of the source"
 }
 
 run_recovery_phase() {
   log "── phase: recovery (replacement-host disaster recovery, candidate $CANDIDATE)"
   q_reset_vm; qr_phase recovery ""
+  RC_T_BACKUP=0; RC_T_DESTROY=0; RC_T_SSO=0
   mkdir -p "$LOG_DIR/recovery"
   q_case RECOVERY_CASES source-create 1 1 q_recovery_a_create || true
   q_case RECOVERY_CASES source-bootstrap 1 1 q_recovery_a_bootstrap || true
@@ -1308,9 +1339,10 @@ run_recovery_phase() {
   q_case RECOVERY_CASES restored-secrets 1 0 q_restored_secrets || true
   q_case RECOVERY_CASES restored-sso 1 0 q_restored_sso || true
   q_case RECOVERY_CASES restored-apps 1 0 q_restored_apps || true
-  # DR section 4 / 7 primary path. Needs a restic repository reachable from BOTH VMs (off-host
-  # storage the harness has no notion of): recorded as a critical SKIP so it blocks, never passes.
-  [[ "$Q_ABORTED" == 1 ]] || q_skip backup-provider-restore 1 "needs an owner-provided off-host restic repository reachable from both VMs; the app was restored by the section 7 alternate path (hand copy) instead, so provider recovery is NOT demonstrated"
+  # DR section 4 / 7 primary path. The harness installs no provider and takes no provider
+  # backup: that is the manual drill (docs/release/qualification/RECOVERY_DRILL.md). Recorded as
+  # a critical SKIP so it blocks, never passes.
+  [[ "$Q_ABORTED" == 1 ]] || q_skip backup-provider-restore 1 "provider recovery is not automated: the app was restored by the section 7 alternate path (hand copy), so provider recovery is NOT demonstrated here; the owner runs it as the manual drill in docs/release/qualification/RECOVERY_DRILL.md"
   q_recovery_cleanup
   q_phase_failed_check
   q_teardown_phase

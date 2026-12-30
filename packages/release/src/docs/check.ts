@@ -71,6 +71,7 @@ export const LINK_CHECKED_DOCS: readonly string[] = Object.freeze([
   'docs/adr/0008-app-network-isolation.md',
   'docs/release/README.md',
   'docs/DISASTER_RECOVERY.md',
+  'docs/release/qualification/RECOVERY_DRILL.md',
   'packages/compose/README.md',
 ]);
 
