@@ -4,11 +4,25 @@
   "title": "Hola go/no-go report (generated, never hand-edited)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "decision", "inputFingerprint", "candidate", "gates", "tasks", "qualification", "catalog", "preview", "residualRisks", "ownerActions", "approval", "reasons"],
+  "required": ["schemaVersion", "decision", "inputFingerprint", "scope", "candidate", "gates", "requirements", "tasks", "qualification", "catalog", "preview", "residualRisks", "ownerActions", "approval", "reasons"],
   "properties": {
     "schemaVersion": { "const": 1 },
     "decision": { "enum": ["GO", "NO-GO"] },
     "inputFingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "scope": {
+      "description": "Which of the two decisions this report is (docs/release/decisions.json) and what it needs",
+      "type": "object", "additionalProperties": false,
+      "required": ["decision", "title", "question", "gates", "requirements", "inherited", "elsewhere", "placement", "proposals"],
+      "properties": {
+        "decision": { "enum": ["release", "announcement"] }, "title": { "type": "string" }, "question": { "type": "string" },
+        "gates": { "type": "array", "items": { "type": "string", "pattern": "^G(0[1-9]|1[0-2])$" } },
+        "requirements": { "type": "array", "items": { "type": "string", "pattern": "^R\\d{2}$" } },
+        "inherited": { "type": "array", "items": { "type": "string" } },
+        "elsewhere": { "type": "array", "items": { "type": "string" } },
+        "placement": { "type": "object", "additionalProperties": { "type": "string" } },
+        "proposals": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "candidate": {
       "type": "object", "additionalProperties": false,
       "required": ["version", "tagToBe", "platformCommit", "catalogCommit", "fingerprint", "frozen", "problems"],
@@ -20,7 +34,7 @@
       }
     },
     "gates": {
-      "type": "array", "minItems": 12, "maxItems": 12,
+      "type": "array", "minItems": 1, "maxItems": 12,
       "items": {
         "type": "object", "additionalProperties": false,
         "required": ["id", "title", "status", "passed", "candidateBound", "evidence", "openBlockers", "openTasks"],
@@ -30,6 +44,19 @@
           "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } },
           "openBlockers": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["what", "removableBy"], "properties": { "what": { "type": "string" }, "removableBy": { "type": "string" } } } },
           "openTasks": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "title", "status", "passed", "candidateBound", "evidence", "openBlockers"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^R\\d{2}$" }, "title": { "type": "string" }, "status": { "type": "string" },
+          "passed": { "type": "boolean" }, "candidateBound": { "type": "boolean" },
+          "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } },
+          "openBlockers": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["what", "removableBy"], "properties": { "what": { "type": "string" }, "removableBy": { "type": "string" } } } }
         }
       }
     },

@@ -8,14 +8,21 @@ import { join, resolve } from 'node:path';
 import { bodyDisagreements, hasBlock, hasDraftBanner, renderCandidateBlock, replaceBlock } from './block';
 import { decide } from './decide';
 import { DEFAULT_DIR, loadInputs } from './inputs';
-import { renderJson, renderMarkdown } from './render';
+import { REPORT_FILES, renderJson, renderMarkdown } from './render';
+import { DECISIONS } from './scope';
+import type { DecisionName } from './scope';
 import type { GoNoGo } from './types';
 
-export const PUBLIC_BETA_DOCS = ['RELEASE_NOTES', 'VERIFY_AND_INSTALL', 'ROLLBACK_AND_RECOVERY', 'RELEASE_ORDER'].map((n) => `public-beta/${n}.md`);
+export const PUBLIC_BETA_DOCS = ['RELEASE_NOTES', 'VERIFY_AND_INSTALL', 'ROLLBACK_AND_RECOVERY', 'RELEASE_ORDER'].map(
+  (n) => `public-beta/${n}.md`,
+);
 export const RENDER_COMMAND = 'bun run --cwd packages/release decision render';
 
 export interface Rendered {
+  /** The release decision (go-no-go.json, GO_NO_GO.md). */
   report: GoNoGo;
+  /** Both decisions, by name. */
+  reports: Record<DecisionName, GoNoGo>;
   /** Files that should exist, as release-dir-relative path to expected content. */
   files: Map<string, string>;
   /** Problems that make the committed documents wrong regardless of staleness. */
@@ -26,10 +33,13 @@ export interface Rendered {
 export function renderAll(dir: string): { rendered: Rendered | null; problems: string[] } {
   const { inputs, problems } = loadInputs(dir);
   if (problems.length > 0) return { rendered: null, problems };
-  const report = decide(inputs);
+  const reports = Object.fromEntries(DECISIONS.map((d) => [d, decide(inputs, d)])) as Record<DecisionName, GoNoGo>;
+  const report = reports.release;
   const files = new Map<string, string>();
-  files.set('go-no-go.json', renderJson(report));
-  files.set('GO_NO_GO.md', renderMarkdown(report, inputs.candidate));
+  for (const d of DECISIONS) {
+    files.set(REPORT_FILES[d].json, renderJson(reports[d]));
+    files.set(REPORT_FILES[d].md, renderMarkdown(reports[d], inputs.candidate));
+  }
   const documentProblems: string[] = [];
   const block = renderCandidateBlock(inputs.candidate);
   for (const rel of PUBLIC_BETA_DOCS) {
@@ -47,7 +57,7 @@ export function renderAll(dir: string): { rendered: Rendered | null; problems: s
     for (const d of bodyDisagreements(doc, inputs.candidate)) documentProblems.push(`${rel}: ${d}`);
     files.set(rel, replaceBlock(doc, block));
   }
-  return { rendered: { report, files, documentProblems }, problems: [] };
+  return { rendered: { report, reports, files, documentProblems }, problems: [] };
 }
 
 export function main(argv: string[]): number {
@@ -79,7 +89,9 @@ export function main(argv: string[]): number {
       return 1;
     }
     for (const [rel, content] of rendered.files) writeFileSync(join(dir, rel), content);
-    console.log(`${rendered.report.decision}: wrote ${rendered.files.size} file(s) under ${dir}`);
+    console.log(
+      `release ${rendered.reports.release.decision}, announcement ${rendered.reports.announcement.decision}: wrote ${rendered.files.size} file(s) under ${dir}`,
+    );
     return 0;
   }
   const stale: string[] = [];
@@ -88,11 +100,28 @@ export function main(argv: string[]): number {
     if (!existsSync(path) || readFileSync(path, 'utf8') !== content) stale.push(rel);
   }
   const bad = stale.length > 0 || rendered.documentProblems.length > 0;
-  if (json) console.log(JSON.stringify({ decision: rendered.report.decision, reasons: rendered.report.reasons, stale, documentProblems: rendered.documentProblems }, null, 2));
+  const { release, announcement } = rendered.reports;
+  if (json)
+    console.log(
+      JSON.stringify(
+        {
+          decision: release.decision,
+          reasons: release.reasons,
+          announcement: { decision: announcement.decision, reasons: announcement.reasons },
+          stale,
+          documentProblems: rendered.documentProblems,
+        },
+        null,
+        2,
+      ),
+    );
   else {
     for (const f of stale) console.error(`${f}: stale: differs from a fresh render; run \`${RENDER_COMMAND}\``);
     for (const p of rendered.documentProblems) console.error(p);
-    if (!bad) console.log(`decision ok: ${rendered.report.decision} (${rendered.report.reasons.length} reason(s)); outputs are current`);
+    if (!bad)
+      console.log(
+        `decision ok: ${release.decision} (${release.reasons.length} reason(s)); announcement ${announcement.decision} (${announcement.reasons.length} reason(s)); outputs are current`,
+      );
   }
   return bad ? 1 : 0;
 }

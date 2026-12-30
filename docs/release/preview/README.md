@@ -65,4 +65,4 @@ participants hit the same critical failure.
 
 Each critical issue gets a tracked issue, a fix and a retest on the current candidate. The record
 counts a critical issue as closed only when the retest passed on the same fingerprint. The
-decision report ([GO_NO_GO.md](../GO_NO_GO.md)) lists the open ones.
+announcement decision report ([ANNOUNCE_GO_NO_GO.md](../ANNOUNCE_GO_NO_GO.md)) lists the open ones.

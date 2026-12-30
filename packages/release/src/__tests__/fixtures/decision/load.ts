@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 
 import { inputFingerprint } from '../../../decision/inputs';
 import type { ApprovalFile, DecisionInputs, QualificationFile } from '../../../decision/types';
+import type { DecisionName, DecisionsFile } from '../../../decision/scope';
 import { CANDIDATE_BOUND_GATES } from '../../../decision/types';
 import { CATALOGUE, STATUSES } from '../../../ledger/types';
 import type { EvidenceItem, Gate, Ledger, Task } from '../../../ledger/types';
@@ -51,7 +52,22 @@ function fixtureLedger(fingerprint: string): Ledger {
     evidence: [evidence(CANDIDATE_BOUND_GATES.includes(c.id) ? fingerprint : undefined)],
     blockers: [],
   }));
-  return { schemaVersion: 1, planOfRecord: { url: 'https://example.org/plan', reviewed: '2026-12-12' }, statusVocabulary: [...STATUSES], tasks, gates };
+  const requirements = [{ id: 'R01', title: 'MCP is a supported feature', owner: 'owner', status: 'Verified' as const, evidence: [evidence(fingerprint)], blockers: [] }];
+  return { schemaVersion: 1, planOfRecord: { url: 'https://example.org/plan', reviewed: '2026-12-12' }, statusVocabulary: [...STATUSES], tasks, gates, requirements };
+}
+
+/** The release/announcement split as committed: release G02-G09 and G12; announcement adds G01, G10, G11 and R01. */
+export function fixtureScopes(): DecisionsFile {
+  const announcementGates = ['G01', 'G10', 'G11'];
+  return {
+    schemaVersion: 1,
+    decisions: {
+      release: { title: 'Release decision', question: 'Can the candidate be tagged?', gates: CATALOGUE.gates.map((g) => g.id).filter((g) => !announcementGates.includes(g)), requirements: [] },
+      announcement: { title: 'Announcement decision', question: 'Can the announcement go out?', includes: 'release', gates: announcementGates, requirements: ['R01'] },
+    },
+    placement: Object.fromEntries(CATALOGUE.gates.map((g) => [g.id, `fixture reason for ${g.id}`])),
+    proposals: ['a fixture proposal'],
+  };
 }
 
 export const participant = (n: number): Participant => ({
@@ -80,16 +96,17 @@ export function qualificationReport(tag: string, sha: string): QualificationFile
   return { file: `qualification/2026-12-20-${tag}-QUALIFIED.json`, sha256: sha256(JSON.stringify(report, null, 2) + '\n'), report };
 }
 
-/** Recomputes the approval so it matches the inputs as they now stand (the owner re-approving). */
+const approvalFor = (inputs: DecisionInputs, decision: DecisionName): ApprovalFile => ({
+  schemaVersion: 1,
+  approval: { decision: 'GO', approvedBy: 'owner', approvedOn: '2026-12-21', inputFingerprint: inputFingerprint(inputs, decision) },
+});
+
+/** Recomputes both approvals so they match the inputs as they now stand (the owner re-approving). */
 export function approve(inputs: DecisionInputs): DecisionInputs {
-  const approval: ApprovalFile = {
-    schemaVersion: 1,
-    approval: { decision: 'GO', approvedBy: 'owner', approvedOn: '2026-12-21', inputFingerprint: inputFingerprint(inputs) },
-  };
-  return { ...inputs, approval };
+  return { ...inputs, approval: approvalFor(inputs, 'release'), announcementApproval: approvalFor(inputs, 'announcement') };
 }
 
-/** The GO scenario: every gate Verified with current evidence, a frozen candidate, a QUALIFIED report, a five-participant preview, an approval that matches. */
+/** The GO scenario for both decisions: every gate and requirement Verified with current evidence, a frozen candidate, a QUALIFIED report, a five-participant preview, approvals that match. */
 export function goInputs(): DecisionInputs {
   const candidate = frozenCandidate();
   const preview: PreviewOutcomes = {
@@ -104,7 +121,9 @@ export function goInputs(): DecisionInputs {
     candidate,
     preview,
     qualification: [qualificationReport(candidate.tagToBe!, candidate.platform.commit)],
+    scopes: fixtureScopes(),
     approval: null,
+    announcementApproval: null,
   });
 }
 
@@ -118,6 +137,8 @@ export function writeDir(dir: string, inputs: DecisionInputs, docs: Record<strin
   put('candidate.json', inputs.candidate);
   put('preview/outcomes.json', inputs.preview);
   put('approval.json', inputs.approval);
+  put('announce-approval.json', inputs.announcementApproval);
+  put('decisions.json', inputs.scopes);
   for (const q of inputs.qualification) put(q.file, q.report);
   for (const [rel, text] of Object.entries(docs)) put(rel, text);
 }

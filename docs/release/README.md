@@ -196,20 +196,42 @@ not as a product verdict.
 
 ## Candidate, preview and go/no-go
 
-Spec 022. The question "can we publish the public beta?" has a computed answer, and nothing in
-this section tags, pushes, publishes, promotes, announces or changes a setting. The committed
-answer is **NO-GO** (`GO_NO_GO.md`, `go-no-go.json`); only the owner can change what the
-evidence says, and only the owner approves.
+Spec 022, split in two by the owner on 2026-12-30. There are two computed answers, and nothing
+in this section tags, pushes, publishes, promotes, announces or changes a setting:
+
+- **The release decision** (`GO_NO_GO.md`, `go-no-go.json`): can the frozen candidate be tagged
+  and published as a stable release? MCP stays experimental and off by default in it.
+- **The announcement decision** (`ANNOUNCE_GO_NO_GO.md`, `announce-go-no-go.json`): can the
+  public announcement go out? It needs everything the release decision needs, plus its own gates
+  and MCP as a supported feature (requirement R01).
+
+Both committed answers are **NO-GO**; only the owner can change what the evidence says, and only
+the owner approves.
 
 ```bash
 bun run --cwd packages/release candidate check     # validate docs/release/candidate.json; prints why it is not frozen
 bun run --cwd packages/release candidate freeze --version none   # rewrite the draft record (--version x.y.z once chosen)
 bun run --cwd packages/release candidate verify    # maintainer only, read-only: record which refs exist
 bun run --cwd packages/release preview check       # validate docs/release/preview/outcomes.json
-bun run --cwd packages/release decision render     # regenerate GO_NO_GO.md, go-no-go.json and the candidate blocks
+bun run --cwd packages/release decision render     # regenerate both reports and the candidate blocks
 bun run --cwd packages/release decision check      # fail when any generated output is stale
 ```
 
+- **The split** (`decisions.json`) lists the gates and requirements each decision needs; the
+  announcement includes the release. Moving a gate is a one-line edit there, followed by
+  `decision render`. Today the release needs G02 to G09 and G12, and the announcement adds G01,
+  G10, G11 and R01. G02 to G06, G08, G10 and G11 are where the owner put them; G01, G07, G09 and
+  G12 are proposals, and the file gives the reason for each. A gate that carries, or links a task
+  that carries, a critical or high security or data-loss risk cannot leave the release decision:
+  `decision check` refuses the split. An invalid split fails closed: every gate and requirement
+  applies to both decisions.
+- **Requirements** (ledger `requirements`, ids `R01`...) are conditions the owner added after the
+  plan of record. R01 is "MCP is a supported feature". A requirement is met like a candidate-bound
+  gate: `Verified`, no open blocker, passing evidence carrying the current candidate fingerprint.
+- **Proposals, not decisions:** MCP ships as a supported feature in 0.12.0, and the announcement
+  is of that build; the 5 to 10 person external preview (G10, task 45) runs on that build. Both
+  decisions are computed over the one current freeze record, so the announcement decision is
+  always about the build frozen at the time.
 - **The freeze record** (`candidate.json`, schema `candidate.schema.json`) names the platform
   commit, the tag to be created, seven artifacts, the catalog commit and one bundle per catalog
   version. Its fingerprint hashes everything except `verification`, bundle digests included
@@ -222,15 +244,20 @@ bun run --cwd packages/release decision check      # fail when any generated out
 - **`candidate verify`** uses only `git ls-remote`, `gh api` GET requests and anonymous registry
   lookups. A lookup that cannot run is `unverified`, never `present`; the remote is the authority.
 - **Risk.** Tasks 01 to 14 carry a `risk` in the ledger. A critical or high security or data-loss
-  item cannot be `Deferred`; `ledger check` fails if one is.
-- **The decision** is a pure function of the ledger, the freeze record, the committed
-  qualification reports and the preview record. It is NO-GO unless every gate is `Verified` with
-  current evidence, the candidate is frozen, a real QUALIFIED report matches the tag and commit,
-  the preview met its authorized minimum with no unretested critical issue, and the owner's
-  `approval.json` carries the report's input fingerprint. The approval file is outside that
-  fingerprint, and only the owner (or someone on the owner's explicit instruction) writes it.
-- **Staleness** is enforced by `bun run test`: any change to the ledger, the record or the
-  preview makes `decision check` fail until `decision render` is run and the result committed.
+  item cannot be `Deferred`; `ledger check` fails if one is. Both decisions need a valid ledger,
+  so the rule holds on both.
+- **Each decision** is a pure function of the ledger, the split, the freeze record, the committed
+  qualification reports and the preview record. The release decision is NO-GO unless every gate
+  it needs is `Verified` with current evidence, the candidate is frozen, a real QUALIFIED report
+  matches the tag and commit, and the owner's `approval.json` carries its input
+  fingerprint. The announcement decision adds its gates and R01, and the preview rules (the
+  preview met its authorized minimum with no unretested critical issue), and reads
+  `announce-approval.json`. Each input fingerprint names its decision and covers the split, so an
+  approval of one never matches the other and moving a gate makes both approvals stale. The
+  approval files are outside the fingerprints, and only the owner (or someone on the owner's
+  explicit instruction) writes them.
+- **Staleness** is enforced by `bun run test`: any change to the ledger, the split, the record or
+  the preview makes `decision check` fail until `decision render` is run and the result committed.
 - **Release documents** (`public-beta/`) are drafts. Candidate values appear only in the
   generated block each page carries.
 - **Preview kit** (`preview/`): process, consent, observation and feedback pages. It requires

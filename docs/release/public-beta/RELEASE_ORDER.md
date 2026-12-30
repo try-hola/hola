@@ -29,6 +29,16 @@ Not frozen because:
 
 <!-- candidate:end -->
 
+Two computed decisions govern this order ([README](../README.md#candidate-preview-and-gono-go)):
+the **release decision** ([GO_NO_GO.md](../GO_NO_GO.md)) for steps 1 to 5, and the
+**announcement decision** ([ANNOUNCE_GO_NO_GO.md](../ANNOUNCE_GO_NO_GO.md)) for steps 6 and 7.
+The announcement decision includes everything the release decision needs, plus the external
+preview, the website and announcement consistency, and MCP as a supported feature. A release can
+therefore be published while MCP is experimental and off by default, and announced only later.
+
+**Proposals, not decisions:** MCP ships as a supported feature in the next minor release, and the
+announcement is of that build; the 5 to 10 person external preview runs on that build.
+
 The signing and publication detail is in
 [Artifact trust: release order](../ARTIFACT_TRUST.md#release-order-first-signed-catalog-and-compatible-server).
 
@@ -39,8 +49,8 @@ The signing and publication detail is in
 | 3. Catalog bundles | `try-hola/apps` | signed OCI bundles and `catalog.json` | The apps repository is at the commit named in the record; bundles are signed | Required to run the publish workflow |
 | 4. Installer | `try-hola/hola` | `cli-install.sh` and the README pin | Steps 1 to 3 verified from a clean machine | Required to change the documented install |
 | 5. Documentation | `try-hola/hola` | release notes, handbook and host matrix | They match the candidate block | Required to publish the notes |
-| 6. Site | the website repository | release-specific install call to action | The site is built (deferred to the get2know.io redesign) | Required |
-| 7. Announcement | community channels | announcement, invitation, community post | Steps 1 to 6 are done; the private drafts are reviewed | Required, per channel |
+| 6. Site | the website repository | release-specific install call to action | The announcement decision is GO; the site is built (deferred to the get2know.io redesign) | Required |
+| 7. Announcement | community channels | announcement, invitation, community post | The announcement decision is GO for the build being announced; steps 1 to 6 are done; the private drafts are reviewed | Required, per channel |
 
 Re-run `bun run --cwd packages/release decision check` between steps. Changing any ref in the
 candidate record changes its fingerprint and discards the evidence bound to the old one.

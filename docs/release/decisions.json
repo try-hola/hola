@@ -1,0 +1,37 @@
+{
+  "$comment": "Which gates and requirements each go/no-go decision needs. Moving a gate is a one-line edit: take its id out of one gates list, put it in the other, update its placement reason, then run `bun run --cwd packages/release decision render`. The announcement includes everything the release needs. A gate that carries, or links a task that carries, a critical or high security or data-loss risk cannot leave the release decision (`decision check` fails). Changing this file changes both input fingerprints, so an approval given before the change goes stale.",
+  "schemaVersion": 1,
+  "decisions": {
+    "release": {
+      "title": "Release decision",
+      "question": "Can the frozen candidate be tagged and published as a stable release, with MCP experimental and off by default?",
+      "gates": ["G02", "G03", "G04", "G05", "G06", "G07", "G08", "G09", "G12"],
+      "requirements": []
+    },
+    "announcement": {
+      "title": "Announcement decision",
+      "question": "Can the public announcement go out for the build being announced, with MCP a supported feature?",
+      "includes": "release",
+      "gates": ["G01", "G10", "G11"],
+      "requirements": ["R01"]
+    }
+  },
+  "placement": {
+    "G01": "Proposal: the announcement. Its evidence is an unfamiliar user installing from public instructions, which is the external preview (task 45 links G01 and G10); kept on the release, it would bring the preview back in through the linked task. Tasks 16, 17 and 32 stay tracked in the ledger.",
+    "G02": "Owner decision: the release. Real-host qualification of the exact build that ships.",
+    "G03": "Owner decision: the release. Critical and high security or data-loss items cannot be deferred.",
+    "G04": "Owner decision: the release. Isolation and grants, high security risk.",
+    "G05": "Owner decision: the release. Signed, verifiable artifacts, high security risk.",
+    "G06": "Owner decision: the release. Replacement-host recovery, high data-loss risk.",
+    "G07": "Proposal: the release. The release ships the catalog pinned in the freeze record and shows each entry's qualification level to every user, so a wrong level is a wrong product statement whether or not anything is announced.",
+    "G08": "Owner decision: the release. Authentication, upgrade, rollback and uninstall, high data-loss risk.",
+    "G09": "Proposal: the release. The release ships MCP and Tailscale as experimental, so saying so clearly is part of the release itself; it also links task 14 (security, medium).",
+    "G10": "Owner decision: the announcement. The external preview runs before the announcement.",
+    "G11": "Owner decision: the announcement. Website, README, catalog and announcement describing the same product.",
+    "G12": "Proposal: the release. Security reports and support requests can arrive the day a stable release is public, and the governance controls protect what the release installs. The community channel (task 44) is already Deferred, so the gate holds no announcement-only work."
+  },
+  "proposals": [
+    "MCP ships as a supported feature in 0.12.0, and the announcement is of that build (not decided).",
+    "The 5 to 10 person external preview (G10, task 45) runs on that build (not decided)."
+  ]
+}
