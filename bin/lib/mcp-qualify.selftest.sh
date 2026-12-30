@@ -162,7 +162,9 @@ declare -A BUGS=(
   # networks): adapter-ip-open is the adapter reachable by address while refused by name.
   [mcp-reach-negatives]="reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open caller-served caller-401 caller-timeout caller-reaches-upstream"
   # It re-runs the reach negatives, so it fails on the same reachable targets.
-  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open"
+  # app-exits-after-enforce is the rc.24 real-host failure: fixture-a's container exits after the
+  # switch back to enforce while its target still reads active.
+  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open app-exits-after-enforce"
   [mcp-consent-upgrade]="widened-stays rollback-fails"
   [mcp-restore-nonresurrection]="restore-resurrects restore-traefik-stale"
   [mcp-lifecycle]="stop-keeps-tools start-loses-tools uninstall-keeps"
@@ -188,6 +190,18 @@ declare -A ACCEPTS=(
   # Hola's own recovery starts the stopped upstream again once, inside the down window.
   [mcp-dependency-faults]="upstream-self-restart"
 )
+
+# The round trip's detail (mq_isolation_roundtrip): every fixture container's state, the gateway's
+# network names and the fixtures' recent jobs, with no address and no host name in it.
+# shellcheck disable=SC2016 # a jq program: $d is jq's
+DETAIL_SHAPE='(.at | type == "string" and length > 0)
+  and (.gatewayNetworks | type == "array" and length > 0 and all(.[]; type == "string"))
+  and (["fixture-a", "fixture-b"] | all(. as $a | $d.containers | any(.app == $a and (.name | type == "string") and (.status | type == "string") and has("exitCode") and has("startedAt"))))
+  and (.jobs | type == "array" and length > 0 and all(.[]; has("app") and has("kind") and has("status") and has("error")))'
+detail_clean() { # detail_clean <label> <json> — no address and no host name
+  if grep -qE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' <<<"$2"; then bad "$1 records an address: $2"; else ok; fi
+  if grep -qF "apps.test" <<<"$2"; then bad "$1 records a host name: $2"; else ok; fi
+}
 
 fn_of() { case "$1" in mcp-stack-up) echo mq_stack_up_case ;; *) local f=${1//-/_}; echo "mq_${f#mcp_}" ;; esac; }
 run_case() { # run_case <id> — the case's exit code; its reason on stdout
@@ -220,6 +234,28 @@ for id in "${MCP_CASES[@]}"; do
     if (( rc == 0 )); then ok; (( VERBOSE == 0 )) || echo "  $id / $variant accepted"; else bad "$id failed with $variant: rc=$rc $reason"; fi
     rm -rf "$T/state" "$T/sec"; mv "$T/snap" "$T/state"; mv "$T/snap.sec" "$T/sec"
   done
+  # The rc.24 failure, again with its detail kept: the case fails, says the container exited, and
+  # records the container state, the gateway's networks and the jobs, scrubbed.
+  if [[ "$id" == mcp-isolation-roundtrip ]]; then
+    rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"; cp -a "$T/sec" "$T/snap.sec"
+    rc=0; ( export QS_BUG=app-exits-after-enforce; r=0; run_case "$id" > "$T/rt.reason" || r=$?
+      printf '%s' "$Q_DETAIL" > "$T/rt.detail"; exit "$r" ) || rc=$?
+    rm -rf "$T/state" "$T/sec"; mv "$T/snap" "$T/state"; mv "$T/snap.sec" "$T/sec"
+    d=$(cat "$T/rt.detail"); r=$(cat "$T/rt.reason")
+    if (( rc != 0 )); then ok; else bad "$id passed with fixture-a's container exited"; fi
+    if jq -e '. as $d | '"$DETAIL_SHAPE" <<<"${d:-null}" >/dev/null 2>&1; then ok; else
+      bad "$id failure detail lacks the containers, the gateway's networks or the jobs: ${d:-none}"; fi
+    if jq -e '[.containers[] | select(.app == "fixture-a")] | length > 0 and all(.[]; .status == "exited" and .exitCode == 137)' <<<"${d:-null}" >/dev/null 2>&1
+    then ok; else bad "$id failure detail does not name fixture-a's exited container (137): ${d:-none}"; fi
+    if jq -e '.containers | any(.app == "fixture-b" and .status == "running")' <<<"${d:-null}" >/dev/null 2>&1; then ok; else
+      bad "$id failure detail does not record fixture-b's running container: ${d:-none}"; fi
+    if jq -e '.jobs | any(.app == "fixture-a" and .kind == "restart" and .status == "failed" and (.error | test("<address>") and test("<host>")))
+        and any(.app == "fixture-a" and .kind == "restart" and .status == "completed")' <<<"${d:-null}" >/dev/null 2>&1
+    then ok; else bad "$id failure detail does not record fixture-a's interrupted and completed restarts, scrubbed: ${d:-none}"; fi
+    if jq -e '.at != "end"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else bad "$id took its snapshot at the end, not at the failure: ${d:-none}"; fi
+    if grep -q 'exited (137)' <<<"$r"; then ok; else bad "$id reason does not name the exited container: $r"; fi
+    detail_clean "$id failure detail" "$d"
+  fi
   rc=0; export QS_BUG=""
   # In this shell, not a subshell: later cases use the ids this one records.
   Q_REASON=""; Q_DETAIL=""; "$(fn_of "$id")" >"$T/case.out" 2>"$T/case.err" || rc=$?
@@ -235,6 +271,12 @@ for id in "${MCP_CASES[@]}"; do
         and ($p | any(.target == "hola-mcp-gateway:15000" and (.by | endswith("(another network)"))))' <<<"${Q_DETAIL:-null}" >/dev/null 2>&1
     then ok; else bad "$id detail does not record every probe by name and by address: ${Q_DETAIL:-none}"; fi
     if grep -qE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' <<<"$Q_DETAIL"; then bad "$id detail records an address: $Q_DETAIL"; else ok; fi
+  fi
+  # On a pass, the round trip records the same snapshot, taken at the end, with every container running.
+  if [[ "$id" == mcp-isolation-roundtrip ]]; then
+    if jq -e '. as $d | '"$DETAIL_SHAPE"' and .at == "end" and .negatives == "probed" and all(.containers[]; .status == "running")' <<<"${Q_DETAIL:-null}" >/dev/null 2>&1
+    then ok; else bad "$id healthy detail lacks the end snapshot: ${Q_DETAIL:-none}"; fi
+    detail_clean "$id healthy detail" "$Q_DETAIL"
   fi
 done
 

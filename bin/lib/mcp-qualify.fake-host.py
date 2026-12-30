@@ -51,6 +51,9 @@ def load():
             # Container start counts (for .State.StartedAt), and a started app's target that the
             # gateway has not reconnected yet: its remaining reads, by deployment.
             "starts": {}, "warming": {}, "self_restart": [],
+            # Lifecycle jobs, oldest first ({deploymentId, type, status, error}); an app container's
+            # exit code once it has stopped; the isolation mode the stack last came up with.
+            "jobs": [], "exit": {}, "iso_up": "",
         }
 
 
@@ -465,7 +468,7 @@ def cli(args):
             for ep in d["declared"]:
                 on = ep in d["consented"] and (d["state"] == "running")
                 state = "active" if on else "pending-consent"
-                if on and (dep in s["down"] or s["warming"].get(dep, 0) > 0):
+                if on and (dep in s["down"] and BUG != "app-exits-after-enforce" or s["warming"].get(dep, 0) > 0):
                     state = "pending"   # the app's container is not (yet) serving the gateway
                 rows.append({"deploymentId": dep, "endpointId": ep, "targetId": tid(dep, ep),
                              "target": {"state": state}})
@@ -576,6 +579,7 @@ def cli(args):
         if BUG == f"{a[0]}-fails" or (BUG == "start-loses-tools" and a[0] == "start"):
             return save(s)
         dep_of(s, a[1])["state"] = "stopped" if a[0] == "stop" else "running"
+        job(s, a[1], a[0])
     elif a[0] == "uninstall":
         dep_of(s, a[1])
         confirmed(a, f"uninstall {a[1]}")
@@ -861,6 +865,44 @@ def started(s, key):
         s["warming"][key] = 10 ** 6 if BUG == "target-never-active" else 2
 
 
+def job(s, dep, kind, status="completed", error=None):
+    s.setdefault("jobs", []).append({"deploymentId": dep, "type": kind, "status": status, "error": error})
+
+
+def isolation_restarts(s):
+    """scripts/up.sh with a changed HOLA_APP_NETWORK_ISOLATION: the server restarts every app onto
+    its networks, one restart job each. app-exits-after-enforce is the rc.24 real-host failure: the
+    restarts the legacy server began are interrupted by the switch, the enforce server re-runs and
+    completes them, and fixture-a's container is later found exited (137) while its target still
+    reads active."""
+    mode = s["env"].get("HOLA_APP_NETWORK_ISOLATION", "")
+    before, s["iso_up"] = s.get("iso_up", ""), mode
+    if mode == before:
+        return
+    for dep in s["deps"]:
+        if BUG == "app-exits-after-enforce" and mode == "enforce" and before == "legacy":
+            job(s, dep, "restart", "failed", "interrupted by a server restart (connect ECONNREFUSED "
+                "172.18.0.2:3001 via hola.apps.test)")
+        job(s, dep, "restart")
+    if BUG == "app-exits-after-enforce" and mode == "enforce" and before == "legacy":
+        dep = next(d for d in s["deps"] if s["deps"][d]["app"] == "fixture-a" and "fixture-a2" not in d)
+        if dep not in s["down"]:
+            s["down"].append(dep)
+        s.setdefault("exit", {})[dep] = 137
+
+
+def ctr_states(s, cmd):
+    """The harness's container snapshot: `docker inspect` of every container in each named Compose
+    project, running or not, as `<label> /<name> <status> <exit code> <started at>`."""
+    for dep, label in re.findall(r"label=com\.docker\.compose\.project=hola-(\S+)\); do docker inspect --format '(\S+) ", cmd):
+        if dep not in s["deps"]:
+            continue
+        up = runs(s, dep)
+        code = 0 if up else s.get("exit", {}).get(dep, 0)
+        print(f"{label} /hola-{dep}-app-1 {'running' if up else 'exited'} {code} "
+              f"2026-12-29T00:00:{s['starts'].get(dep, 0):02d}Z")
+
+
 def warm(s):
     """One read of the targets: a reconnecting target is one read closer to active."""
     for k in list(s["warming"]):
@@ -907,9 +949,12 @@ def ssh(cmd):
             fail()
         # The stack is recreated: the first read of the API comes before the server answers.
         s["api_cold"] = 1
+        isolation_restarts(s)
     elif re.fullmatch(r"docker ps -q --filter name=hola-[A-Za-z0-9-]+ \| head -1", cmd):
         dep = re.search(r"name=hola-([A-Za-z0-9-]+) ", cmd).group(1)
         out(cid(dep) if runs(s, dep) else "")
+    elif "docker ps -aq --filter label=com.docker.compose.project=" in cmd:
+        ctr_states(s, cmd)
     elif "{{.State.Running}} {{.State.StartedAt}}" in cmd:
         what = cmd.rsplit(" ", 1)[1]
         key = {"hola-mcp-gateway": "gateway", "hola-mcp-auth": "adapter"}.get(what) or dep_in(what, s)
@@ -969,6 +1014,7 @@ def ssh(cmd):
                 s["self_restart"].append(key)
                 s["self_restarted"] = True
         elif verb == "start" and BUG != "no-recovery":
+            s.get("exit", {}).pop(key, None)
             if key in s["down"]:
                 started(s, key)
             s["down"] = [d for d in s["down"] if d != key]
@@ -1040,6 +1086,17 @@ def curl(args):
     url = next(a for a in reversed(args) if a.startswith("https://"))
     if s.get("traefik_stale"):
         sys.stdout.write("404")
+        return
+    if "/api/jobs?" in url:
+        # GET /api/jobs?deploymentId=&limit=: newest first, with the dashboard key only.
+        if f"Authorization: Bearer {os.environ['QS_API_KEY']}" not in args:
+            out({"error": {"code": "UNAUTHORIZED"}})
+            return
+        q = dict(p.split("=", 1) for p in url.split("?", 1)[1].split("&"))
+        items = [dict(j, id=f"j{i}", startedAt=f"2026-12-29T00:01:{i:02d}Z", finishedAt=f"2026-12-29T00:01:{i:02d}Z")
+                 for i, j in enumerate(s.get("jobs", [])) if j["deploymentId"] == q.get("deploymentId")]
+        items = [{k: v for k, v in j.items() if v is not None} for j in reversed(items)][:int(q.get("limit", 20))]
+        out({"items": items, "page": 1, "limit": int(q.get("limit", 20)), "total": len(items)})
         return
     if "oauth-protected-resource" in url:
         if s["prm_stale"] > 0 or BUG == "prm-stays-stale":

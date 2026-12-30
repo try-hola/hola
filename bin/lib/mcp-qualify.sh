@@ -616,10 +616,85 @@ mq_malicious_input() {
 
 # --- R16–R23: isolation, lifecycle, faults, bounds ------------------------------------
 mq_ctr_ip() { at_ssh "docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' $1" | tr -d '\r\n'; }
-# The gateway's address on the app's own network.
+# The gateway's address on the app's own network. Empty when the app has no running container as
+# well as when the gateway is not on its network: `docker ps -q` names running containers alone, and
+# a stopped container has no address and no namespace to probe from, so the running-only lookup is
+# right; mq_reach_negatives tells the two causes apart before it reads this (the rc.24 real-host run
+# reported "no address" for a fixture container that had exited).
 mq_gw_ip_for() {
   at_ssh "n=\$(docker inspect --format '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}' $(mq_app_container "$1") | awk '{print \$1}'); docker inspect --format \"{{(index .NetworkSettings.Networks \\\"\$n\\\").IPAddress}}\" hola-mcp-gateway" | tr -d '\r\n '
 }
+# --- evidence of the isolation round trip ----------------------------------------------
+# What the rc.24 real-host failure ("the gateway has no address on the app network") left no trace
+# of: the fixtures' containers, the gateway's networks and the fixtures' recent jobs. Network and
+# container names only, never an address; a job's error has addresses and the host's domain
+# replaced (the report scrubber removes credentials, not addresses).
+# MQ_JQ_SCRUB: a jq `scrub` that does that to a string, reading $dom (the domain, or "").
+# shellcheck disable=SC2016 # a jq program: $dom is jq's
+MQ_JQ_SCRUB='def scrub: if type != "string" then . else
+  gsub("[0-9]{1,3}(\\.[0-9]{1,3}){3}"; "<address>")
+  | gsub("[0-9A-Fa-f:]*::[0-9A-Fa-f:]*|([0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{1,4}"; "<address>")
+  | (if $dom == "" then . else gsub("[A-Za-z0-9.-]*" + ($dom | gsub("\\."; "\\.")); "<host>") end)
+  | .[0:240] end;'
+# mq_ctr_states <label> <deployment> [<label> <deployment>...] — every container of each
+# deployment's Compose project (hola-<id>), running or not, as a JSON array of {app, name, status,
+# exitCode, startedAt}; one with none gives {app, name: null, status: "no container"}. By the
+# project label, not a name filter, so fixture-a's id does not also match another deployment.
+mq_ctr_states() {
+  local cmd="" labels=() i args=("$@")
+  for (( i = 0; i + 1 < ${#args[@]}; i += 2 )); do
+    labels+=("${args[i]}")
+    [[ "${args[i+1]}" =~ ^[A-Za-z0-9_-]+$ && "${args[i]}" =~ ^[A-Za-z0-9_-]+$ ]] || continue
+    cmd+="for c in \$(docker ps -aq --filter label=com.docker.compose.project=hola-${args[i+1]}); do docker inspect --format '${args[i]} {{.Name}} {{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}}' \$c; done; "
+  done
+  { [[ -z "$cmd" ]] || at_ssh "$cmd" 2>/dev/null || true; } | tr -d '\r' | jq -Rnc --args \
+    '[inputs | select(length > 0) | split(" ") | {app: .[0], name: (.[1] // "" | ltrimstr("/")), status: .[2], exitCode: (.[3] | tonumber? // .), startedAt: .[4]}] as $r
+     | $r + [$ARGS.positional[] as $a | select(($r | map(.app) | index($a)) == null) | {app: $a, name: null, status: "no container"}]' \
+    "${labels[@]}"
+}
+# mq_gw_networks — the names of the networks the gateway container is on, as a JSON array.
+mq_gw_networks() {
+  at_ssh "docker inspect --format '{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}' hola-mcp-gateway" 2>/dev/null \
+    | tr -d '\r' | jq -Rnc '[inputs | split(" ")[] | select(length > 0)]'
+}
+# mq_jobs <label> <deployment> [...] — the five newest jobs of each deployment (GET /api/jobs, newest
+# first), as a JSON array of {app, kind, status, startedAt, finishedAt, error}.
+mq_jobs() {
+  local rows="[]" more body i args=("$@")
+  for (( i = 0; i + 1 < ${#args[@]}; i += 2 )); do
+    [[ "${args[i+1]}" =~ ^[A-Za-z0-9_-]+$ ]] || continue
+    # shellcheck disable=SC2046 # tt_curl_tls is one flag pair or nothing
+    body=$(curl $(tt_curl_tls) -sS --max-time 20 -H "Authorization: Bearer $API_KEY" \
+      "$DASHBOARD_URL/api/jobs?deploymentId=${args[i+1]}&limit=5" 2>/dev/null) || body=""
+    more=$(jq -c --arg app "${args[i]}" --arg dom "${DOMAIN_BASE:-}" "$MQ_JQ_SCRUB"'
+      [.items[] | {app: $app, kind: .type, status, startedAt, finishedAt, error: ((.error // null) | scrub)}]' <<<"$body" 2>/dev/null) \
+      && [[ -n "$more" ]] || more=$(jq -nc --arg app "${args[i]}" '[{app: $app, kind: null, status: "jobs not readable"}]')
+    rows=$(jq -c --argjson m "$more" '. + $m' <<<"$rows")
+  done
+  printf '%s\n' "$rows"
+}
+# mq_snapshot — {containers, gatewayNetworks, jobs} for fixture-a and fixture-b.
+mq_snapshot() {
+  local c n j
+  c=$(mq_ctr_states fixture-a "$MQ_A" fixture-b "$MQ_B"); n=$(mq_gw_networks); j=$(mq_jobs fixture-a "$MQ_A" fixture-b "$MQ_B")
+  jq -nc --argjson c "${c:-[]}" --argjson n "${n:-[]}" --argjson j "${j:-[]}" '{containers: $c, gatewayNetworks: $n, jobs: $j}'
+}
+# mq_unprobed <why> — mq_reach_negatives could not probe: fail with the containers and the gateway's
+# networks in the reason and the detail.
+mq_unprobed() {
+  local snap; snap=$(mq_snapshot)
+  Q_DETAIL=$snap
+  mq_fail "$1 ($(jq -r '[(.containers[] | "\(.app) \(.name // "-") \(.status)\(if .exitCode != null and .status != "running" then " (\(.exitCode))" else "" end)"),
+    "the gateway on \(.gatewayNetworks | length) networks: \(.gatewayNetworks | join(" "))"] | join("; ")' <<<"$snap"))"
+}
+# The round trip's snapshot, taken once: at the first failing step, else at the end (MQ_RT_SNAP
+# gains {at}). mq_rt_bad <why> takes it and adds <why> to the caller's `bad`.
+MQ_RT_SNAP=""
+mq_rt_snapshot() {
+  [[ -z "$MQ_RT_SNAP" ]] || return 0
+  MQ_RT_SNAP=$(jq -c --arg at "$1" '{at: $at} + .' <<<"$(mq_snapshot)")
+}
+mq_rt_bad() { mq_rt_snapshot "$1"; bad+="$1; "; }
 # The caller probe, run in an app's network namespace with a valid credential on stdin: one
 # tools/call of a granted tool to the gateway's data-plane address. It prints `CODE <status>` when an
 # HTTP answer came back, else `ERR <wget's last line>`. Single quotes are not allowed in it: it is
@@ -644,7 +719,8 @@ MQ_RT=(); MQ_RN=(); MQ_RB=()
 mq_reach_negatives() {
   local ctr gw b_ctr t probes rc=0
   ctr=$(mq_app_container "$MQ_A")
-  gw=$(mq_gw_ip_for "$MQ_A"); [[ -n "$gw" ]] || { mq_fail "the gateway has no address on the app network"; return 1; }
+  [[ -n "$(mq_app_cid "$MQ_A")" ]] || { mq_unprobed "fixture-a has no running container to probe from"; return 1; }
+  gw=$(mq_gw_ip_for "$MQ_A"); [[ -n "$gw" ]] || { mq_unprobed "the gateway has no address on fixture-a's network"; return 1; }
   [[ "$MQ_B" =~ ^[A-Za-z0-9_-]+$ ]] || { mq_fail "fixture-b has no usable deployment id"; return 1; }
   b_ctr=$(mq_app_cid "$MQ_B"); [[ -n "$b_ctr" ]] || { mq_fail "fixture-b has no running container to probe"; return 1; }
   MQ_RT=(); MQ_RN=(); MQ_RB=()
@@ -697,15 +773,29 @@ mq_reach_negatives() {
   esac
 }
 mq_isolation_roundtrip() {
-  mq_apply_env HOLA_APP_NETWORK_ISOLATION legacy || return 1
-  local bad=""
-  mq_status_is '.provider.state == "denied"' || bad+="MCP is not denied under legacy isolation; "
-  mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")" && bad+="a call was served under legacy isolation; "
-  mq_apply_env HOLA_APP_NETWORK_ISOLATION enforce || return 1
-  mq_until 180 mq_target_is "$MQ_A" default active || bad+="the attachment was not restored; "
-  mq_until 180 mq_gateway_healthy || bad+="the gateway did not converge; "
-  mq_until 120 mq_call_ok || bad+="calls are not served again; "
-  mq_reach_negatives || bad+="negatives after the round trip: $Q_REASON; "
+  local bad="" neg=""
+  MQ_RT_SNAP=""
+  if mq_apply_env HOLA_APP_NETWORK_ISOLATION legacy; then
+    mq_status_is '.provider.state == "denied"' || mq_rt_bad "MCP is not denied under legacy isolation"
+    mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")" && mq_rt_bad "a call was served under legacy isolation"
+    if mq_apply_env HOLA_APP_NETWORK_ISOLATION enforce; then
+      mq_until 180 mq_target_is "$MQ_A" default active || mq_rt_bad "the attachment was not restored"
+      mq_until 180 mq_gateway_healthy || mq_rt_bad "the gateway did not converge"
+      mq_until 120 mq_call_ok || mq_rt_bad "calls are not served again"
+      Q_DETAIL=""
+      mq_reach_negatives || mq_rt_bad "negatives after the round trip: $Q_REASON"
+      neg=${Q_DETAIL:-}
+    else
+      mq_rt_bad "applying enforce isolation: $Q_REASON"
+    fi
+  else
+    mq_rt_bad "applying legacy isolation: $Q_REASON"
+  fi
+  mq_rt_snapshot end
+  # The snapshot, then the reach negatives' own rows when that step ran (absent when it stopped
+  # before probing, or was not reached).
+  Q_DETAIL=$(jq -nc --argjson s "$MQ_RT_SNAP" --argjson n "${neg:-null}" \
+    '$s + {negatives: (if ($n // {}) | has("probes") then "probed" else "not probed" end)} + (($n // {}) | {probes, caller} | with_entries(select(.value != null)))')
   [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
 }
 mq_call_ok() { mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")"; }
