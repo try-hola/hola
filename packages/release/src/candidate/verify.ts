@@ -21,7 +21,19 @@ export interface VerifyDeps {
   command: string;
 }
 
-const MUTATING_WORDS = new Set(['push', 'tag', 'release', 'delete', 'create', 'edit', 'merge', 'fetch', 'pull', 'clone', 'commit']);
+const MUTATING_WORDS = new Set([
+  'push',
+  'tag',
+  'release',
+  'delete',
+  'create',
+  'edit',
+  'merge',
+  'fetch',
+  'pull',
+  'clone',
+  'commit',
+]);
 const WRITE_FLAGS = new Set(['-f', '-F', '--field', '--raw-field', '--input']);
 
 /**
@@ -35,13 +47,16 @@ export function assertReadOnly(argv: string[]): void {
   }
   argv.forEach((a, i) => {
     if (MUTATING_WORDS.has(a)) throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` is not read-only`);
-    if (WRITE_FLAGS.has(a)) throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` turns a gh api call into a write`);
+    if (WRITE_FLAGS.has(a))
+      throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` turns a gh api call into a write`);
     if ((a === '-X' || a === '--method') && String(argv[i + 1]).toUpperCase() !== 'GET') {
       throw new Error(`refusing to run ${argv.join(' ')}: only GET is allowed`);
     }
     const joined = /^(?:--method=|-X)(.+)$/.exec(a);
-    if (joined && joined[1]!.toUpperCase() !== 'GET') throw new Error(`refusing to run ${argv.join(' ')}: only GET is allowed`);
-    if (/^(?:--field|--raw-field|--input)=/.test(a)) throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` turns a gh api call into a write`);
+    if (joined && joined[1]!.toUpperCase() !== 'GET')
+      throw new Error(`refusing to run ${argv.join(' ')}: only GET is allowed`);
+    if (/^(?:--field|--raw-field|--input)=/.test(a))
+      throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` turns a gh api call into a write`);
   });
 }
 
@@ -63,7 +78,13 @@ interface Remote {
 async function lsRemote(run: Runner): Promise<Remote> {
   try {
     const r = await readOnly(run, ['git', 'ls-remote', 'https://github.com/try-hola/hola']);
-    if (r.code !== 0) return { ok: false, tips: new Set(), tags: new Set(), error: brief(r.stderr || `git ls-remote exited ${r.code}`) };
+    if (r.code !== 0)
+      return {
+        ok: false,
+        tips: new Set(),
+        tags: new Set(),
+        error: brief(r.stderr || `git ls-remote exited ${r.code}`),
+      };
     const tips = new Set<string>();
     const tags = new Set<string>();
     for (const line of r.stdout.split('\n')) {
@@ -113,7 +134,9 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
     if (r.kind === 'tag') {
       const tag = r.ref.slice('try-hola/hola:'.length);
       if (!remote.ok) return { result: 'unverified', detail: remote.error };
-      return remote.tags.has(tag) ? { result: 'present' } : { result: 'missing', detail: `no tag ${tag} on the remote` };
+      return remote.tags.has(tag)
+        ? { result: 'present' }
+        : { result: 'missing', detail: `no tag ${tag} on the remote` };
     }
     if (r.kind === 'commit') {
       const [repo, sha] = r.ref.split('@') as [string, string];
@@ -132,7 +155,10 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
         return { result: 'present' };
       }
       if (ev.manifestStatus === 404) return { result: 'missing', detail: 'manifest HTTP 404' };
-      return { result: 'unverified', detail: ev.manifestStatus === 0 ? 'anonymous token request failed' : `manifest HTTP ${ev.manifestStatus}` };
+      return {
+        result: 'unverified',
+        detail: ev.manifestStatus === 0 ? 'anonymous token request failed' : `manifest HTTP ${ev.manifestStatus}`,
+      };
     } catch (e) {
       return { result: 'unverified', detail: brief((e as Error).message) };
     }
@@ -156,13 +182,21 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
   return {
     ...next,
     fingerprint: canonicalFingerprint(next),
-    verification: { checkedOn: deps.checkedOn, command: deps.command, refs: results.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)) },
+    verification: {
+      checkedOn: deps.checkedOn,
+      command: deps.command,
+      refs: results.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)),
+    },
   };
 }
 
 /** Default runner: spawns the process, never through a shell. */
 export const spawnRunner: Runner = async (argv) => {
   const proc = Bun.spawn(argv, { stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
   return { code, stdout, stderr };
 };

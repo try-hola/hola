@@ -48,11 +48,17 @@ describe('canonicalFingerprint', () => {
   const mutations: Array<[string, (r: CandidateFreeze) => void]> = [
     ['platform commit', (r) => void (r.platform.commit = 'c'.repeat(40))],
     ['catalog commit', (r) => void (r.catalog.commit = 'c'.repeat(40))],
-    ['tag and version', (r) => {
-      r.version = '0.11.1';
-      r.tagToBe = 'cli-v0.11.1';
-    }],
-    ['an artifact checksum', (r) => void (r.artifacts[0] = { id: r.artifacts[0]!.id, state: 'built', checksum: `sha256:${'9'.repeat(64)}` })],
+    [
+      'tag and version',
+      (r) => {
+        r.version = '0.11.1';
+        r.tagToBe = 'cli-v0.11.1';
+      },
+    ],
+    [
+      'an artifact checksum',
+      (r) => void (r.artifacts[0] = { id: r.artifacts[0]!.id, state: 'built', checksum: `sha256:${'9'.repeat(64)}` }),
+    ],
     ['an artifact state', (r) => void (r.artifacts[0] = { id: r.artifacts[0]!.id, state: 'notBuilt', reason: 'x' })],
     ['a bundle oci ref', (r) => void (r.catalog.bundles[0]!.oci = 'ghcr.io/example-org/alpha:1.0.1')],
     ['a bundle version', (r) => void (r.catalog.bundles[0]!.version = '1.0.1')],
@@ -95,7 +101,16 @@ describe('validateCandidate', () => {
       (r.catalog as Record<string, unknown>).commit = 'zz';
       r.verification = { checkedOn: 'x', command: '', refs: [{ ref: '', kind: 'nope', result: 'maybe' }] };
       const paths = ruleOf(r, 'shape').map((v) => v.path);
-      expect(paths).toEqual(expect.arrayContaining(['catalog.commit', 'verification.checkedOn', 'verification.command', 'verification.refs[0].ref', 'verification.refs[0].kind', 'verification.refs[0].result']));
+      expect(paths).toEqual(
+        expect.arrayContaining([
+          'catalog.commit',
+          'verification.checkedOn',
+          'verification.command',
+          'verification.refs[0].ref',
+          'verification.refs[0].kind',
+          'verification.refs[0].result',
+        ]),
+      );
     });
   });
 
@@ -123,7 +138,11 @@ describe('validateCandidate', () => {
     test('a missing artifact', () => {
       const r = fresh();
       r.artifacts.pop();
-      expect(ruleOf(refp(r), 'artifacts').map((v) => v.message).join()).toContain('missing artifact image-web');
+      expect(
+        ruleOf(refp(r), 'artifacts')
+          .map((v) => v.message)
+          .join(),
+      ).toContain('missing artifact image-web');
     });
     test('a duplicate artifact', () => {
       const r = fresh();
@@ -212,7 +231,9 @@ describe('validateCandidate', () => {
     test('a verified ref the record does not name', () => {
       const r = fresh();
       r.verification!.refs.push({ ref: 'try-hola/hola@' + 'f'.repeat(40), kind: 'commit', result: 'present' });
-      expect(ruleOf(r, 'verification-coverage').map((v) => v.path)).toContain(`verification.refs[${r.verification!.refs.length - 1}].ref`);
+      expect(ruleOf(r, 'verification-coverage').map((v) => v.path)).toContain(
+        `verification.refs[${r.verification!.refs.length - 1}].ref`,
+      );
     });
     test('a record ref missing from verification', () => {
       const r = fresh();
@@ -262,7 +283,12 @@ const catalogFixture = {
   apps: [
     {
       id: 'zeta',
-      qualification: { level: 'experimental', criteriaVersion: 1, assessedBy: 'registry-api', assessedAt: '2026-12-15' },
+      qualification: {
+        level: 'experimental',
+        criteriaVersion: 1,
+        assessedBy: 'registry-api',
+        assessedAt: '2026-12-15',
+      },
       versions: [{ version: '3.0.0', channel: 'stable', refs: { oci: 'ghcr.io/example-org/zeta:3.0.0' } }],
     },
     {
@@ -274,10 +300,19 @@ const catalogFixture = {
         { version: '1.2.0-beta.1', channel: 'beta', refs: { oci: 'ghcr.io/example-org/alpha:1.2.0-beta.1' } },
       ],
     },
-    { id: 'no-qualification', versions: [{ version: '0.1.0', channel: 'stable', refs: { oci: 'ghcr.io/example-org/nq:0.1.0' } }] },
+    {
+      id: 'no-qualification',
+      versions: [{ version: '0.1.0', channel: 'stable', refs: { oci: 'ghcr.io/example-org/nq:0.1.0' } }],
+    },
   ],
 };
-const freezeInput = { commit: 'a'.repeat(40), version: null, catalogCommit: 'b'.repeat(40), catalog: catalogFixture, frozenOn: '2026-12-15' };
+const freezeInput = {
+  commit: 'a'.repeat(40),
+  version: null,
+  catalogCommit: 'b'.repeat(40),
+  catalog: catalogFixture,
+  frozenOn: '2026-12-15',
+};
 
 describe('buildFreeze', () => {
   test('--version none yields tagToBe null with a tagReason', () => {
@@ -297,8 +332,17 @@ describe('buildFreeze', () => {
 
   test('the seven artifact ids are fixed, sorted and notBuilt with a reason', () => {
     const r = buildFreeze(freezeInput);
-    expect(r.artifacts.map((a) => a.id)).toEqual(['cli-darwin-arm64', 'cli-darwin-x64', 'cli-linux-arm64', 'cli-linux-x64', 'compose-bundle', 'image-server', 'image-web']);
-    for (const a of r.artifacts) expect(a).toEqual({ id: a.id, state: 'notBuilt', reason: 'no release built from this commit' });
+    expect(r.artifacts.map((a) => a.id)).toEqual([
+      'cli-darwin-arm64',
+      'cli-darwin-x64',
+      'cli-linux-arm64',
+      'cli-linux-x64',
+      'compose-bundle',
+      'image-server',
+      'image-web',
+    ]);
+    for (const a of r.artifacts)
+      expect(a).toEqual({ id: a.id, state: 'notBuilt', reason: 'no release built from this commit' });
   });
 
   test('bundles come from the catalog sorted by app then version, with qualification copied', () => {
@@ -310,7 +354,11 @@ describe('buildFreeze', () => {
       'no-qualification@0.1.0:stable',
       'zeta@3.0.0:stable',
     ]);
-    expect(r.catalog.bundles[0]!.qualification).toEqual({ level: 'community', assessedBy: 'registry-api', assessedAt: null });
+    expect(r.catalog.bundles[0]!.qualification).toEqual({
+      level: 'community',
+      assessedBy: 'registry-api',
+      assessedAt: null,
+    });
     expect(r.catalog.bundles[3]!.qualification).toBeNull();
     expect(r.catalog.bundles[4]!.qualification?.level).toBe('experimental');
     for (const b of r.catalog.bundles) {
@@ -334,7 +382,17 @@ describe('buildFreeze', () => {
     const draft = buildFreeze(freezeInput);
     const pinned = withFingerprint({
       ...draft,
-      catalog: { ...draft.catalog, bundles: draft.catalog.bundles.map((b, i) => ({ app: b.app, version: b.version, channel: b.channel, oci: b.oci, digest: `sha256:${String(i + 1).repeat(64)}`, qualification: b.qualification })) },
+      catalog: {
+        ...draft.catalog,
+        bundles: draft.catalog.bundles.map((b, i) => ({
+          app: b.app,
+          version: b.version,
+          channel: b.channel,
+          oci: b.oci,
+          digest: `sha256:${String(i + 1).repeat(64)}`,
+          qualification: b.qualification,
+        })),
+      },
     });
     expect(carryPinnedDigests(pinned, buildFreeze(freezeInput))).toEqual(pinned);
     const changedRef = structuredClone(pinned);
@@ -380,21 +438,45 @@ const D = (n: number): string => `sha256:${n.toString(16).padStart(64, '0')}`;
 /** A registry that answers the anonymous token + manifest HEAD flow for the given refs. */
 function fakeFetch(status: (url: string) => number, digestFor: (url: string) => string = () => D(0xabc)): Fetch {
   return async (url, init) => {
-    if (url.includes('/token')) return { status: status(url), headers: { get: () => null }, json: async () => ({ token: 't' }) };
+    if (url.includes('/token'))
+      return { status: status(url), headers: { get: () => null }, json: async () => ({ token: 't' }) };
     if (init.method === 'HEAD' && url.includes('/manifests/')) {
       const s = status(url);
       // A HEAD by digest answers with that digest, as a registry does.
       const byDigest = /\/manifests\/(sha256:[0-9a-f]{64})$/.exec(url)?.[1];
-      return { status: s, headers: { get: (n: string) => (n.toLowerCase() === 'docker-content-digest' && s === 200 ? (byDigest ?? digestFor(url)) : null) }, json: async () => ({}) };
+      return {
+        status: s,
+        headers: {
+          get: (n: string) =>
+            n.toLowerCase() === 'docker-content-digest' && s === 200 ? (byDigest ?? digestFor(url)) : null,
+        },
+        json: async () => ({}),
+      };
     }
     return { status: 404, headers: { get: () => null }, json: async () => ({}) };
   };
 }
 
-const deps = (run: Runner, f: Fetch) => ({ run, fetch: f, checkedOn: '2026-12-16', command: 'bun run --cwd packages/release candidate verify' });
+const deps = (run: Runner, f: Fetch) => ({
+  run,
+  fetch: f,
+  checkedOn: '2026-12-16',
+  command: 'bun run --cwd packages/release candidate verify',
+});
 const base = (): CandidateFreeze => {
   const r = frozenCandidate();
-  return { ...r, verification: null, catalog: { ...r.catalog, bundles: r.catalog.bundles.map((b) => ({ ...b, digest: null, digestReason: 'not resolved: run candidate verify' })) } };
+  return {
+    ...r,
+    verification: null,
+    catalog: {
+      ...r.catalog,
+      bundles: r.catalog.bundles.map((b) => ({
+        ...b,
+        digest: null,
+        digestReason: 'not resolved: run candidate verify',
+      })),
+    },
+  };
 };
 const lsRemoteOut = (r: CandidateFreeze, tags: string[] = []): string =>
   [`${r.platform.commit}\tHEAD`, ...tags.map((t) => `${'9'.repeat(40)}\trefs/tags/${t}`)].join('\n');
@@ -403,10 +485,20 @@ const resultOf = (r: CandidateFreeze, ref: string) => r.verification!.refs.find(
 describe('verifyCandidate', () => {
   test('commit and tag present, catalog commit via gh, digests via the registry probe', async () => {
     const rec = base();
-    const { run, calls } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit)));
-    const out = await verifyCandidate(rec, deps(run, fakeFetch(() => 200)));
+    const { run, calls } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit),
+    );
+    const out = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch(() => 200),
+      ),
+    );
     expect(out.verification!.refs.every((x) => x.result === 'present')).toBe(true);
-    expect(calls.some((c) => c.argv.join(' ') === `gh api repos/try-hola/apps/commits/${rec.catalog.commit} --jq .sha`)).toBe(true);
+    expect(
+      calls.some((c) => c.argv.join(' ') === `gh api repos/try-hola/apps/commits/${rec.catalog.commit} --jq .sha`),
+    ).toBe(true);
     expect(calls.filter((c) => c.argv[0] === 'git').length).toBe(1);
     expect(out.verification!.checkedOn).toBe('2026-12-16');
     expect(out.verification!.command).toBe('bun run --cwd packages/release candidate verify');
@@ -420,7 +512,13 @@ describe('verifyCandidate', () => {
       if (argv[2]!.startsWith('repos/try-hola/hola/commits/')) return fail('gh: Not Found (HTTP 404)');
       return ok(rec.catalog.commit);
     });
-    const out = await verifyCandidate(rec, deps(run, fakeFetch(() => 200)));
+    const out = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch(() => 200),
+      ),
+    );
     expect(resultOf(out, `try-hola/hola@${rec.platform.commit}`).result).toBe('missing');
     expect(resultOf(out, 'try-hola/hola:cli-v0.11.0').result).toBe('present');
     expect(calls.some((c) => c.argv[2] === `repos/try-hola/hola/commits/${rec.platform.commit}`)).toBe(true);
@@ -429,7 +527,13 @@ describe('verifyCandidate', () => {
   test('a tag absent from a reachable remote is missing, with the detail', async () => {
     const rec = base();
     const { run } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec)) : ok(rec.catalog.commit)));
-    const out = await verifyCandidate(rec, deps(run, fakeFetch(() => 200)));
+    const out = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch(() => 200),
+      ),
+    );
     const t = resultOf(out, 'try-hola/hola:cli-v0.11.0');
     expect(t.result).toBe('missing');
     expect(t.detail).toContain('cli-v0.11.0');
@@ -444,7 +548,13 @@ describe('verifyCandidate', () => {
     test(`${name} is unverified with the error text and never present`, async () => {
       const rec = base();
       const { run } = fakeRunner(() => runner() as Promise<RunResult>);
-      const out = await verifyCandidate(rec, deps(run, fakeFetch(() => 200)));
+      const out = await verifyCandidate(
+        rec,
+        deps(
+          run,
+          fakeFetch(() => 200),
+        ),
+      );
       const commit = resultOf(out, `try-hola/hola@${rec.platform.commit}`);
       const apps = resultOf(out, `try-hola/apps@${rec.catalog.commit}`);
       const tag = resultOf(out, 'try-hola/hola:cli-v0.11.0');
@@ -458,20 +568,51 @@ describe('verifyCandidate', () => {
 
   test('a registry that cannot be reached is unverified, a 404 manifest is missing', async () => {
     const rec = base();
-    const { run } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit)));
-    const unreachable = await verifyCandidate(rec, deps(run, fakeFetch((u) => (u.includes('/token') ? 500 : 200))));
-    expect(resultOf(unreachable, 'ghcr.io/example-org/alpha:1.0.0')).toMatchObject({ result: 'unverified', detail: 'anonymous token request failed' });
-    const gone = await verifyCandidate(rec, deps(run, fakeFetch((u) => (u.includes('/manifests/') && u.includes('alpha') ? 404 : 200))));
+    const { run } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit),
+    );
+    const unreachable = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch((u) => (u.includes('/token') ? 500 : 200)),
+      ),
+    );
+    expect(resultOf(unreachable, 'ghcr.io/example-org/alpha:1.0.0')).toMatchObject({
+      result: 'unverified',
+      detail: 'anonymous token request failed',
+    });
+    const gone = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch((u) => (u.includes('/manifests/') && u.includes('alpha') ? 404 : 200)),
+      ),
+    );
     expect(resultOf(gone, 'ghcr.io/example-org/alpha:1.0.0').result).toBe('missing');
     expect(resultOf(gone, 'ghcr.io/example-org/beta:2.0.0').result).toBe('present');
-    const thrown = await verifyCandidate(rec, deps(run, async () => Promise.reject(new Error('network down'))));
-    expect(resultOf(thrown, 'ghcr.io/example-org/alpha:1.0.0')).toMatchObject({ result: 'unverified', detail: 'network down' });
+    const thrown = await verifyCandidate(
+      rec,
+      deps(run, async () => Promise.reject(new Error('network down'))),
+    );
+    expect(resultOf(thrown, 'ghcr.io/example-org/alpha:1.0.0')).toMatchObject({
+      result: 'unverified',
+      detail: 'network down',
+    });
   });
 
   test('results are sorted by ref and never read the clock', async () => {
     const rec = base();
-    const { run } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit)));
-    const out = await verifyCandidate(rec, deps(run, fakeFetch(() => 200)));
+    const { run } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit),
+    );
+    const out = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch(() => 200),
+      ),
+    );
     const refs = out.verification!.refs.map((x) => x.ref);
     expect(refs).toEqual([...refs].sort());
     expect(out.verification!.checkedOn).toBe('2026-12-16');
@@ -479,8 +620,13 @@ describe('verifyCandidate', () => {
 
   test('pins unresolved digests (a new fingerprint); re-verifying a pinned record keeps it', async () => {
     const rec = base();
-    const { run } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit)));
-    const registry = fakeFetch(() => 200, (u) => (u.includes('alpha') ? D(0xa1) : D(0xb2)));
+    const { run } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit),
+    );
+    const registry = fakeFetch(
+      () => 200,
+      (u) => (u.includes('alpha') ? D(0xa1) : D(0xb2)),
+    );
     const out = await verifyCandidate(rec, deps(run, registry));
     expect(out.catalog.bundles[0]).toMatchObject({ app: 'alpha', digest: D(0xa1) });
     expect(out.catalog.bundles[0]!.digestReason).toBeUndefined();
@@ -495,9 +641,20 @@ describe('verifyCandidate', () => {
 
   test('never rewrites a pinned digest: a tag that moved is missing and the fingerprint stays', async () => {
     const rec = frozenCandidate();
-    const { run } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit)));
+    const { run } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit),
+    );
     const moved = D(0xdead);
-    const out = await verifyCandidate(rec, deps(run, fakeFetch(() => 200, (u) => (u.includes('alpha') ? moved : rec.catalog.bundles[1]!.digest!))));
+    const out = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch(
+          () => 200,
+          (u) => (u.includes('alpha') ? moved : rec.catalog.bundles[1]!.digest!),
+        ),
+      ),
+    );
     expect(out.catalog.bundles).toEqual(rec.catalog.bundles);
     expect(out.fingerprint).toBe(rec.fingerprint);
     const alpha = resultOf(out, 'ghcr.io/example-org/alpha:1.0.0');
@@ -512,18 +669,41 @@ describe('verifyCandidate', () => {
     const server = rec.artifacts.find((a) => a.id === 'image-server')!;
     const ref = `ghcr.io/try-hola/server@${server.state === 'built' ? server.checksum : ''}`;
     expect(recordRefs(rec).some((x) => x.ref === ref && x.kind === 'digest')).toBe(true);
-    const { run } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit)));
-    const digestOfUrl = (u: string): string => (u.includes('alpha') ? rec.catalog.bundles[0]!.digest! : rec.catalog.bundles[1]!.digest!);
-    const out = await verifyCandidate(rec, deps(run, fakeFetch(() => 200, digestOfUrl)));
+    const { run } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit),
+    );
+    const digestOfUrl = (u: string): string =>
+      u.includes('alpha') ? rec.catalog.bundles[0]!.digest! : rec.catalog.bundles[1]!.digest!;
+    const out = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch(() => 200, digestOfUrl),
+      ),
+    );
     expect(resultOf(out, ref).result).toBe('present');
-    const gone = await verifyCandidate(rec, deps(run, fakeFetch((u) => (u.includes('try-hola/server') && u.includes('/manifests/') ? 404 : 200), digestOfUrl)));
+    const gone = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch((u) => (u.includes('try-hola/server') && u.includes('/manifests/') ? 404 : 200), digestOfUrl),
+      ),
+    );
     expect(resultOf(gone, ref).result).toBe('missing');
   });
 
   test('an unresolved digest stays null with its reason', async () => {
     const rec = base();
-    const { run } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit)));
-    const out = await verifyCandidate(rec, deps(run, fakeFetch(() => 429)));
+    const { run } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(lsRemoteOut(rec, ['cli-v0.11.0'])) : ok(rec.catalog.commit),
+    );
+    const out = await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch(() => 429),
+      ),
+    );
     expect(out.catalog.bundles[0]!.digest).toBeNull();
     expect(out.catalog.bundles[0]!.digestReason).toContain('candidate verify');
     expect(validateCandidate(out)).toEqual([]);
@@ -531,8 +711,16 @@ describe('verifyCandidate', () => {
 
   test('every command it runs passes the read-only allow-list', async () => {
     const rec = base();
-    const { run, calls } = fakeRunner((argv) => (argv[0] === 'git' ? ok(lsRemoteOut(rec)) : fail('gh: Not Found (HTTP 404)')));
-    await verifyCandidate(rec, deps(run, fakeFetch(() => 200)));
+    const { run, calls } = fakeRunner((argv) =>
+      argv[0] === 'git' ? ok(lsRemoteOut(rec)) : fail('gh: Not Found (HTTP 404)'),
+    );
+    await verifyCandidate(
+      rec,
+      deps(
+        run,
+        fakeFetch(() => 200),
+      ),
+    );
     expect(calls.length).toBeGreaterThan(0);
     for (const c of calls) expect(() => assertReadOnly(c.argv)).not.toThrow();
   });
@@ -573,7 +761,13 @@ describe('read-only guard (FR-014)', () => {
       return ok();
     };
     // verifyCandidate only builds allow-listed argv; the guard is exercised on the runner path too.
-    const out = await verifyCandidate(base(), deps(bad, fakeFetch(() => 200)));
+    const out = await verifyCandidate(
+      base(),
+      deps(
+        bad,
+        fakeFetch(() => 200),
+      ),
+    );
     expect(out.verification).not.toBeNull();
     for (const argv of calls) expect(() => assertReadOnly(argv)).not.toThrow();
   });
@@ -583,16 +777,25 @@ describe('read-only guard (FR-014)', () => {
 // CLI (T014) and the committed record (T015)
 
 const root = resolve(import.meta.dir, '../../../..');
-const committedRecord = (): CandidateFreeze => JSON.parse(readFileSync(resolve(root, 'docs/release/candidate.json'), 'utf8')) as CandidateFreeze;
+const committedRecord = (): CandidateFreeze =>
+  JSON.parse(readFileSync(resolve(root, 'docs/release/candidate.json'), 'utf8')) as CandidateFreeze;
 
-async function cli(argv: string[], file: string, cliDeps?: Parameters<typeof candidateMain>[1]): Promise<{ code: number; out: string; err: string }> {
+async function cli(
+  argv: string[],
+  file: string,
+  cliDeps?: Parameters<typeof candidateMain>[1],
+): Promise<{ code: number; out: string; err: string }> {
   const log = spyOn(console, 'log').mockImplementation(() => {});
   const error = spyOn(console, 'error').mockImplementation(() => {});
   const prev = process.env.HOLA_CANDIDATE_PATH;
   process.env.HOLA_CANDIDATE_PATH = file;
   try {
     const code = await candidateMain(argv, cliDeps);
-    return { code, out: log.mock.calls.map((c) => c.join(' ')).join('\n'), err: error.mock.calls.map((c) => c.join(' ')).join('\n') };
+    return {
+      code,
+      out: log.mock.calls.map((c) => c.join(' ')).join('\n'),
+      err: error.mock.calls.map((c) => c.join(' ')).join('\n'),
+    };
   } finally {
     if (prev === undefined) delete process.env.HOLA_CANDIDATE_PATH;
     else process.env.HOLA_CANDIDATE_PATH = prev;
@@ -634,7 +837,11 @@ describe('candidate CLI', () => {
   test('freeze writes the draft and refuses a silent identity change', async () => {
     const f = tmpFile('{}');
     const deps = {
-      run: async (argv: string[]): Promise<RunResult> => ({ code: 0, stdout: argv.includes('rev-parse') ? `${'a'.repeat(40)}\n` : '', stderr: '' }),
+      run: async (argv: string[]): Promise<RunResult> => ({
+        code: 0,
+        stdout: argv.includes('rev-parse') ? `${'a'.repeat(40)}\n` : '',
+        stderr: '',
+      }),
       fetch: (async () => ({ status: 404, headers: { get: () => null }, json: async () => ({}) })) as Fetch,
       catalogSource: { fetch: async () => ({ sha: 'b'.repeat(40), catalog: catalogFixture }) },
       today: () => '2026-12-15',

@@ -12,8 +12,7 @@ export const ARTIFACT_IDS = [
 export type ArtifactId = (typeof ARTIFACT_IDS)[number];
 
 export type Artifact =
-  | { id: string; state: 'built'; checksum: string }
-  | { id: string; state: 'notBuilt'; reason: string };
+  { id: string; state: 'built'; checksum: string } | { id: string; state: 'notBuilt'; reason: string };
 
 export interface BundleQualification {
   level: string;
@@ -62,7 +61,10 @@ export interface CandidateFreeze {
 }
 
 /** Container image artifacts and the GHCR repository whose manifest digest `checksum` names. */
-export const IMAGE_REPOS: Readonly<Record<string, string>> = Object.freeze({ 'image-server': 'ghcr.io/try-hola/server', 'image-web': 'ghcr.io/try-hola/web' });
+export const IMAGE_REPOS: Readonly<Record<string, string>> = Object.freeze({
+  'image-server': 'ghcr.io/try-hola/server',
+  'image-web': 'ghcr.io/try-hola/web',
+});
 
 /** A reference the record names and `candidate verify` must resolve. */
 export interface RecordRef {

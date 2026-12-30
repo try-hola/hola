@@ -45,7 +45,10 @@ export function bundlesOf(catalog: unknown): Bundle[] {
         oci,
         digest: null,
         digestReason: UNRESOLVED_DIGEST_REASON,
-        qualification: q && typeof q.level === 'string' ? { level: q.level, assessedBy: q.assessedBy ?? '', assessedAt: q.assessedAt ?? null } : null,
+        qualification:
+          q && typeof q.level === 'string'
+            ? { level: q.level, assessedBy: q.assessedBy ?? '', assessedAt: q.assessedAt ?? null }
+            : null,
       });
     }
   }

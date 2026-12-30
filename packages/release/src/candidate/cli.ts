@@ -81,7 +81,12 @@ export interface Deps {
   today: () => string;
 }
 
-const defaults = (): Deps => ({ run: spawnRunner, fetch: fetch as unknown as Fetch, catalogSource: remoteCatalogSource, today: () => new Date().toISOString().slice(0, 10) });
+const defaults = (): Deps => ({
+  run: spawnRunner,
+  fetch: fetch as unknown as Fetch,
+  catalogSource: remoteCatalogSource,
+  today: () => new Date().toISOString().slice(0, 10),
+});
 
 async function freezeCmd(o: Opts, d: Deps): Promise<number> {
   if (o.version !== undefined && o.version !== 'none' && !/^\d+\.\d+\.\d+$/.test(o.version)) {
@@ -112,7 +117,13 @@ async function freezeCmd(o: Opts, d: Deps): Promise<number> {
     console.error(`candidate freeze: catalog unreadable: ${(e as Error).message}`);
     return 2;
   }
-  const built = buildFreeze({ commit, version, catalogCommit: catalog.sha, catalog: catalog.catalog, frozenOn: o.frozenOn ?? d.today() });
+  const built = buildFreeze({
+    commit,
+    version,
+    catalogCommit: catalog.sha,
+    catalog: catalog.catalog,
+    frozenOn: o.frozenOn ?? d.today(),
+  });
   const out = o.out ? resolve(o.out) : candidatePath();
   let previous: CandidateFreeze | null = null;
   if (existsSync(out)) {
@@ -123,7 +134,12 @@ async function freezeCmd(o: Opts, d: Deps): Promise<number> {
     }
   }
   const next = carryPinnedDigests(previous, built);
-  if (previous && previous.fingerprint !== next.fingerprint && previous.version === next.version && previous.platform?.commit === next.platform.commit) {
+  if (
+    previous &&
+    previous.fingerprint !== next.fingerprint &&
+    previous.version === next.version &&
+    previous.platform?.commit === next.platform.commit
+  ) {
     console.error(
       `candidate freeze: refusing to overwrite ${out}: the identity changed (${previous.fingerprint} -> ${next.fingerprint}) without --version or --commit changing (the catalog moved or a bundle digest changed). Write elsewhere with --out to compare.`,
     );
@@ -162,14 +178,19 @@ async function verifyCmd(o: Opts, d: Deps): Promise<number> {
   const counts = { present: 0, missing: 0, unverified: 0 };
   for (const r of out.verification!.refs) counts[r.result]++;
   if (o.json) console.log(JSON.stringify({ fingerprint: out.fingerprint, ...counts }));
-  else console.log(`verified ${out.verification!.refs.length} ref(s): ${counts.present} present, ${counts.missing} missing, ${counts.unverified} unverified (fingerprint ${out.fingerprint})`);
+  else
+    console.log(
+      `verified ${out.verification!.refs.length} ref(s): ${counts.present} present, ${counts.missing} missing, ${counts.unverified} unverified (fingerprint ${out.fingerprint})`,
+    );
   return 0;
 }
 
 export async function main(argv: string[], deps: Deps = defaults()): Promise<number> {
   const cmd = argv[0];
   if (cmd !== 'check' && cmd !== 'freeze' && cmd !== 'verify') {
-    console.error('usage: candidate <check [--json] | freeze [--version x.y.z|none] [--commit sha] [--catalog dir] [--out file] | verify [--json]>');
+    console.error(
+      'usage: candidate <check [--json] | freeze [--version x.y.z|none] [--commit sha] [--catalog dir] [--out file] | verify [--json]>',
+    );
     return 2;
   }
   const o = parse(argv.slice(1));
@@ -187,7 +208,8 @@ export async function main(argv: string[], deps: Deps = defaults()): Promise<num
     return 2;
   }
   const res = checkCandidate(record);
-  if (o.json) console.log(JSON.stringify({ frozen: res.frozen, violations: res.violations, notFrozen: res.notFrozen }, null, 2));
+  if (o.json)
+    console.log(JSON.stringify({ frozen: res.frozen, violations: res.violations, notFrozen: res.notFrozen }, null, 2));
   else {
     for (const l of res.violations) console.error(l);
     for (const l of res.notFrozen) console.error(`not frozen: ${l}`);
