@@ -272,12 +272,23 @@ describe.skipIf(!dockerOk)('a restart cut short by a server switch (real daemon,
     expect((await b.deployments.getDeployment(id)).status).toBe('error');
     expect((await b.jobs.getJob(jobId))?.status).toBe('failed');
 
-    // The first `up` after an interrupted recreate only removes the
-    // replacement Compose left `created`, and exits 0 with nothing running.
-    // A start that trusted the exit code was `completed` here; it fails now.
+    // What the first `up` after an interrupted recreate does depends on the
+    // Compose version. Some versions only remove the replacement Compose left
+    // `created`, and exit 0 with nothing running. Others remove it and start
+    // the app properly. The guarantee under test holds for both: a start is
+    // `completed` exactly when the app's containers run afterwards. The
+    // nothing-running branch is forced on any daemon by the unit tests in
+    // `lifecycle/interrupted-stop.test.ts`.
     const first = await b.deployments.executeAction(id, { action: 'start' });
     const firstJob = await waitForJob(b.jobs, first.jobId!);
+    const runningAfterFirst = (await fixtureStates(project)).filter((s) => s.startsWith('running'));
+    if (firstJob.status === 'completed') {
+      expect(runningAfterFirst).toEqual(['running 0']);
+      expect((await b.deployments.getDeployment(id)).status).toBe('running');
+      return;
+    }
     expect(firstJob.status).toBe('failed');
+    expect(runningAfterFirst).toEqual([]);
     expect(firstJob.error).toContain("none of the app's containers is running");
     expect((await b.deployments.getDeployment(id)).status).toBe('error');
 
