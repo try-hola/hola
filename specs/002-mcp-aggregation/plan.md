@@ -256,6 +256,9 @@ both pass (owner brief, MCP-04 row).
   `bin/vm-qualify --phase mcp` on the owner's test bench; real clients, public exposure and arm64 are
   owner-gated. Four owner decisions are OPEN: Pending 8 (concurrency bound), 13 (#747), 14 (#661/#740)
   and 15 (the release decision).
+- *(2026-12-30)* The real-host qualification passed: `cli-v0.11.0-rc.23`, harness `d9170eb`, 29 of 29
+  ([run record](./qualification/runs/real-host-rc23-d9170eb.md)). The four decisions are recorded in the
+  qualification record; real clients, public exposure and arm64 are still NOT RUN.
 
 ## Interfaces slices 03 and 04 must agree before either merges
 
@@ -356,14 +359,14 @@ first.)*
 | Gate (owner brief) | Spec requirements | Owning slice | Status (2026-12-16; a dated cell is current) |
 |---|---|---|---|
 | M01 Pinned gateway + Authentik qualify the agreed client/protocol matrix; spec 002 revised | PoC gates 1–11; Clarifications | 01 | Partially met: infrastructure qualified (amd64, TS SDKs); real clients and arm64 NOT RUN (research.md §3.4) |
-| M02 `mcp@1`, plural schema, upgrade compatibility, opt-in consent, no widening | FR-001–004, FR-048, SC-016 | 02 | Met hermetically (slice 02); real host NOT RUN (slice 07 R17). *(2026-12-27)* |
-| M03 Real Docker: gateway reaches only declared endpoints; apps isolated from each other and from gateway admin; no host ports or shared network; app unaffected with gateway off; *(2026-12-17)* name-resolution hardening, spoofed `hostname:` refused and 100% of calls reach the genuine upstream | FR-044–046, FR-059–061, FR-032, SC-008, SC-012, SC-018 | 02 + 03 | Met in Docker on Hola's reconciler (slice 07); real host NOT RUN (R16, R21). *(2026-12-27)* |
-| M04 One stable endpoint, two native apps, namespaced tools, duplicates and multiple installs safe | FR-010–011, FR-055, SC-001, SC-002 | 03 + 06 | Met in Docker with fixtures and both pilot apps; real host NOT RUN (R6, R7). *(2026-12-27)* |
-| M05 OAuth real client PKCE + resource binding, named scoped token, revocation/expiry ≤ 10 s, deny guessed tool before upstream, no leaks | FR-020–027, FR-049, FR-050, FR-056, FR-057, SC-004, SC-009, SC-010, SC-013 | 04 | Met with the harness and real Authentik in Docker; real client NOT RUN (R8, R9). *(2026-12-27)* |
-| M06 Least-privilege upstream identities or disclosed exceptions; bank/graph isolation; rotation; no passthrough; redacted audit | FR-027–031, FR-038, FR-053 | 04 + 06 | Met in Docker; real host NOT RUN (R23); tool-call audit not built (#762). *(2026-12-27)* |
-| M07 Lifecycle incl. reload failure and stale clients; removal fail closed; healthy targets continue | FR-012–019, FR-047, FR-052, SC-003, SC-006, SC-007, SC-015, SC-017 | 03 | Met in Docker; real host NOT RUN (R18, R19). *(2026-12-27)* |
+| M02 `mcp@1`, plural schema, upgrade compatibility, opt-in consent, no widening | FR-001–004, FR-048, SC-016 | 02 | Met hermetically (slice 02); real host met (slice 07 R17). *(2026-12-30)* |
+| M03 Real Docker: gateway reaches only declared endpoints; apps isolated from each other and from gateway admin; no host ports or shared network; app unaffected with gateway off; *(2026-12-17)* name-resolution hardening, spoofed `hostname:` refused and 100% of calls reach the genuine upstream | FR-044–046, FR-059–061, FR-032, SC-008, SC-012, SC-018 | 02 + 03 | Met in Docker on Hola's reconciler (slice 07); real host met (R16, R21). *(2026-12-30)* |
+| M04 One stable endpoint, two native apps, namespaced tools, duplicates and multiple installs safe | FR-010–011, FR-055, SC-001, SC-002 | 03 + 06 | Met in Docker with fixtures and both pilot apps; real host met (R6, R7). *(2026-12-30)* |
+| M05 OAuth real client PKCE + resource binding, named scoped token, revocation/expiry ≤ 10 s, deny guessed tool before upstream, no leaks | FR-020–027, FR-049, FR-050, FR-056, FR-057, SC-004, SC-009, SC-010, SC-013 | 04 | Met with the harness and real Authentik in Docker; harness met on a real host (R8, R12); real client NOT RUN (R9). *(2026-12-30)* |
+| M06 Least-privilege upstream identities or disclosed exceptions; bank/graph isolation; rotation; no passthrough; redacted audit | FR-027–031, FR-038, FR-053 | 04 + 06 | Met in Docker; real host met (R23); tool-call audit not built (#762). *(2026-12-30)* |
+| M07 Lifecycle incl. reload failure and stale clients; removal fail closed; healthy targets continue | FR-012–019, FR-047, FR-052, SC-003, SC-006, SC-007, SC-015, SC-017 | 03 | Met in Docker; real host met (R18, R19). *(2026-12-30)* |
 | M08 UI/CLI/SDK/API parity, safe defaults, catalog support/status, diagnostics, backup/restore/revocation semantics | FR-034–036, FR-058 | 05 | Met (slice 05, #764). *(2026-12-27)* |
-| M09 VM qualification incl. client interoperability, malicious input/SSRF/headers/Origin, resource bounds, failure injection, exposure modes | FR-042, SC-011 | 07 | Not met: the `mcp` harness phase is built and selftested, not run. *(2026-12-27)* |
+| M09 VM qualification incl. client interoperability, malicious input/SSRF/headers/Origin, resource bounds, failure injection, exposure modes | FR-042, SC-011 | 07 | Partially met: the real-host `mcp` phase is QUALIFIED on rc.23 ([run record](./qualification/runs/real-host-rc23-d9170eb.md)); real clients, public exposure and arm64 NOT RUN. *(2026-12-30)* |
 | M10 Docs, security model, launch claims accurate; owner decision; no publication until authorized | FR-043, docs claims | 05 + 07 | Docs and claims accurate, owner decisions recorded (slice 07); nothing published. *(2026-12-27)* |
 
 *Reconciled 2026-12-27 (slice 07 design; the Status column above is the 2026-12-16 snapshot and its

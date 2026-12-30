@@ -2583,7 +2583,9 @@ accounts, public HTTPS, an arm64 host or a tailnet are owner-gated and stay NOT 
 ### Slice 07 coverage (added 2026-12-27)
 
 Only rows whose named test passed. The full trace, with each NOT RUN row, is
-[qualification/mcp-qualification.md](./qualification/mcp-qualification.md). No real-host or real-client row has run.
+[qualification/mcp-qualification.md](./qualification/mcp-qualification.md). No real-client row has run. *(2026-12-30)*
+The real-host lane is QUALIFIED on `cli-v0.11.0-rc.23`
+([run record](./qualification/runs/real-host-rc23-d9170eb.md)).
 
 | Requirement | Covered by |
 |---|---|

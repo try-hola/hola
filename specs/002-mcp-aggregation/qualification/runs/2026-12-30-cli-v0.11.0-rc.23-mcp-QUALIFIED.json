@@ -1,0 +1,455 @@
+{
+  "schemaVersion": 1,
+  "candidate": {
+    "ref": "cli-v0.11.0-rc.23"
+  },
+  "harness": {
+    "sha": "d9170ebac2fe8feceeaad11c6b776390ccc8c8cf",
+    "dirty": false
+  },
+  "host": {
+    "templateId": "<vmid>"
+  },
+  "authMode": "authentik",
+  "trustedTls": false,
+  "startedAt": "2026-12-30T02:00:07Z",
+  "finishedAt": "2026-12-30T02:42:37Z",
+  "phases": [
+    {
+      "name": "mcp",
+      "vmid": "<vmid>",
+      "cases": [
+        {
+          "id": "mcp-freeze-check",
+          "critical": true,
+          "result": "PASS",
+          "reason": "the running platform images are the frozen ones",
+          "seconds": 455
+        },
+        {
+          "id": "mcp-stack-up",
+          "critical": true,
+          "result": "PASS",
+          "reason": "gateway and adapter run the frozen images after hola update with profile mcp",
+          "seconds": 21
+        },
+        {
+          "id": "mcp-switch-on",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 1,
+          "detail": {
+            "generation": 2,
+            "limits": {
+              "rateLimitPerMinute": 600,
+              "responseIdleTimeoutSeconds": 120,
+              "maxInFlightRequests": 64
+            },
+            "concurrencyBound": "ingress",
+            "route": "emitted",
+            "operatorSwitch": {
+              "state": "on",
+              "record": "recorded"
+            }
+          }
+        },
+        {
+          "id": "mcp-prm-https",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 1
+        },
+        {
+          "id": "mcp-unauth-401",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 0
+        },
+        {
+          "id": "mcp-install-fixtures",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 34
+        },
+        {
+          "id": "mcp-install-pilot",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 251,
+          "detail": {
+            "omnigraph": "sha256:80eaccbdf3e873d07d7d5f554c0f0e38fb1a6acfdc5512078373b9cf0236897d",
+            "hindsight": "sha256:937bc1e7f1ddb8f965889a2904a62d9eab187304f4aad7f5cead5664b9d1de4d"
+          }
+        },
+        {
+          "id": "mcp-two-installs",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 5
+        },
+        {
+          "id": "mcp-token-flow",
+          "critical": true,
+          "result": "PASS",
+          "reason": "raw JSON-RPC with both header forms and SDK v1 and v2 listed and called",
+          "seconds": 16
+        },
+        {
+          "id": "mcp-oauth-pkce",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 44,
+          "detail": {
+            "iss": "https://auth.<test-vm-domain>/application/o/hola-mcp/",
+            "aud": "https://mcp.<test-vm-domain>/mcp"
+          }
+        },
+        {
+          "id": "mcp-namespacing",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 5
+        },
+        {
+          "id": "mcp-protocol-versions",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 5,
+          "detail": {
+            "2025-03-26": {
+              "status": 200,
+              "tools": 3
+            },
+            "2025-06-18": {
+              "status": 200,
+              "tools": 3
+            },
+            "2025-11-25": {
+              "status": 200,
+              "tools": 3
+            },
+            "2026-07-28": {
+              "status": 400,
+              "tools": null
+            }
+          }
+        },
+        {
+          "id": "mcp-auth-negatives",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 354
+        },
+        {
+          "id": "mcp-revocation-10s",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 56,
+          "detail": {
+            "tokenMs": 159,
+            "grantMs": 1768,
+            "profileMs": 147,
+            "unbindMs": 1619
+          }
+        },
+        {
+          "id": "mcp-no-passthrough",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 5,
+          "detail": {
+            "deniedRequests": 0,
+            "deniedToolCalls": 0
+          }
+        },
+        {
+          "id": "mcp-redaction",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 6
+        },
+        {
+          "id": "mcp-malicious-input",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 103
+        },
+        {
+          "id": "mcp-reach-negatives",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 18,
+          "detail": {
+            "caller": "wget: error getting response: Connection reset by peer"
+          }
+        },
+        {
+          "id": "mcp-isolation-roundtrip",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 222,
+          "detail": {
+            "caller": "wget: error getting response"
+          }
+        },
+        {
+          "id": "mcp-consent-upgrade",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 32,
+          "detail": {
+            "stateAfterRollback": "none"
+          }
+        },
+        {
+          "id": "mcp-restore-nonresurrection",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 81
+        },
+        {
+          "id": "mcp-lifecycle",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 74
+        },
+        {
+          "id": "mcp-reload-failure",
+          "critical": true,
+          "result": "PASS",
+          "reason": "invalid file refused by --validate-only (the server cannot be made to render one here; that path is the Docker lane's); a withdrawal survived a restart mid-apply",
+          "seconds": 15
+        },
+        {
+          "id": "mcp-dependency-faults",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 76
+        },
+        {
+          "id": "mcp-bounds",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 194,
+          "detail": {
+            "n": 20,
+            "accepted": 8,
+            "refused429": 12,
+            "other": 0,
+            "slowestMs": 5099,
+            "oversize": {
+              "status": 500,
+              "bytes": 83
+            },
+            "rateLimit": {
+              "answers": [
+                {
+                  "step": "list",
+                  "status": 200,
+                  "served": true,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "call",
+                  "status": 200,
+                  "served": true,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "list",
+                  "status": 200,
+                  "served": true,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "call",
+                  "status": 200,
+                  "served": true,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "list",
+                  "status": 200,
+                  "served": true,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "list",
+                  "status": 200,
+                  "served": false,
+                  "errorCode": -32003,
+                  "retryAfterSeconds": 58,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "call",
+                  "status": 200,
+                  "served": false,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": true,
+                  "retryAfter": null
+                },
+                {
+                  "step": "list",
+                  "status": 200,
+                  "served": false,
+                  "errorCode": -32003,
+                  "retryAfterSeconds": 58,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "call",
+                  "status": 200,
+                  "served": false,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": true,
+                  "retryAfter": null
+                },
+                {
+                  "step": "list",
+                  "status": 200,
+                  "served": false,
+                  "errorCode": -32003,
+                  "retryAfterSeconds": 58,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "call",
+                  "status": 200,
+                  "served": false,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": true,
+                  "retryAfter": null
+                },
+                {
+                  "step": "list",
+                  "status": 200,
+                  "served": false,
+                  "errorCode": -32003,
+                  "retryAfterSeconds": 58,
+                  "isError": false,
+                  "retryAfter": null
+                },
+                {
+                  "step": "notify",
+                  "status": 429,
+                  "served": false,
+                  "errorCode": null,
+                  "retryAfterSeconds": null,
+                  "isError": false,
+                  "retryAfter": "58"
+                }
+              ],
+              "upstreamCalls": "2"
+            },
+            "n10": {
+              "n": 10,
+              "accepted": 10,
+              "refused429": 0,
+              "other": 0,
+              "slowestMs": 5076,
+              "memoryAfter": "14.18MiB / 512MiB;11.09MiB / 7.756GiB"
+            },
+            "n50": {
+              "n": 50,
+              "accepted": 50,
+              "refused429": 0,
+              "other": 0,
+              "slowestMs": 5289,
+              "memoryAfter": "21.43MiB / 512MiB;11.78MiB / 7.756GiB"
+            },
+            "n200": {
+              "n": 200,
+              "accepted": 64,
+              "refused429": 136,
+              "other": 0,
+              "slowestMs": 5680,
+              "memoryAfter": "24.19MiB / 512MiB;12.45MiB / 7.756GiB"
+            }
+          }
+        },
+        {
+          "id": "mcp-ordinary-apps",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 119
+        },
+        {
+          "id": "mcp-private-exposure",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 23,
+          "detail": {
+            "sourceAddressSeen": "src.addr=<ip> src.addr=<ip> src.addr=<ip>"
+          }
+        },
+        {
+          "id": "mcp-pilot-scope",
+          "critical": true,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 193,
+          "detail": {
+            "omnigraphTools": 24
+          }
+        },
+        {
+          "id": "mcp-teardown",
+          "critical": false,
+          "result": "PASS",
+          "reason": "ok",
+          "seconds": 137
+        }
+      ],
+      "teardown": {
+        "action": "destroyed",
+        "detail": "VM <vmid> destroyed"
+      }
+    }
+  ],
+  "verdict": "QUALIFIED"
+}
