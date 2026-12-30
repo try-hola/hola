@@ -7,20 +7,10 @@ export const DRAFT_BANNER = 'Draft — awaiting owner approval; not a published 
 
 /** Candidate values appear in documents only inside this generated block (FR-019). */
 export function renderCandidateBlock(raw: unknown): string {
-  const L: string[] = [
-    BLOCK_BEGIN,
-    '',
-    '_Generated from `docs/release/candidate.json` by `decision render`; do not edit._',
-    '',
-  ];
+  const L: string[] = [BLOCK_BEGIN, '', '_Generated from `docs/release/candidate.json` by `decision render`; do not edit._', ''];
   const violations = validateCandidate(raw);
   if (violations.length > 0) {
-    L.push(
-      '| Field | Value |',
-      '| --- | --- |',
-      '| Candidate record | invalid: run `bun run --cwd packages/release candidate check` |',
-      '',
-    );
+    L.push('| Field | Value |', '| --- | --- |', '| Candidate record | invalid: run `bun run --cwd packages/release candidate check` |', '');
     L.push(BLOCK_END);
     return L.join('\n');
   }
@@ -31,7 +21,6 @@ export function renderCandidateBlock(raw: unknown): string {
   const rows: Array<[string, string]> = [
     ['Version', r.version ?? 'not chosen'],
     ['Tag to be created', r.tagToBe ?? `none (${r.tagReason ?? 'no reason recorded'})`],
-    ...(r.buildTag ? ([['Frozen build (pre-release)', r.buildTag]] as Array<[string, string]>) : []),
     ['Platform commit', `\`${r.platform.commit}\``],
     ['Catalog commit', `\`${r.catalog.commit}\``],
     ['Artifacts built', `${built} of ${r.artifacts.length}`],
@@ -53,12 +42,7 @@ export function summarizeProblems(problems: string[]): string[] {
   const artifacts = problems.filter((p) => /^artifact .* is notBuilt/.test(p));
   const rest = problems.filter((p) => !/^artifact .* is notBuilt/.test(p));
   const out = [...rest];
-  if (artifacts.length > 0)
-    out.splice(
-      Math.min(1, out.length),
-      0,
-      `${artifacts.length} artifact(s) notBuilt: no release has been built from this commit`,
-    );
+  if (artifacts.length > 0) out.splice(Math.min(1, out.length), 0, `${artifacts.length} artifact(s) notBuilt: no release has been built from this commit`);
   return out;
 }
 
@@ -66,8 +50,7 @@ export function summarizeProblems(problems: string[]): string[] {
 export function replaceBlock(doc: string, block: string): string {
   const begins = doc.split(BLOCK_BEGIN).length - 1;
   const ends = doc.split(BLOCK_END).length - 1;
-  if (begins !== 1 || ends !== 1)
-    throw new Error(`expected exactly one ${BLOCK_BEGIN} … ${BLOCK_END} block, found ${begins}/${ends}`);
+  if (begins !== 1 || ends !== 1) throw new Error(`expected exactly one ${BLOCK_BEGIN} … ${BLOCK_END} block, found ${begins}/${ends}`);
   const start = doc.indexOf(BLOCK_BEGIN);
   const end = doc.indexOf(BLOCK_END) + BLOCK_END.length;
   if (end <= start) throw new Error('candidate block markers are out of order');
@@ -75,11 +58,7 @@ export function replaceBlock(doc: string, block: string): string {
 }
 
 export function hasBlock(doc: string): boolean {
-  return (
-    doc.split(BLOCK_BEGIN).length === 2 &&
-    doc.split(BLOCK_END).length === 2 &&
-    doc.indexOf(BLOCK_BEGIN) < doc.indexOf(BLOCK_END)
-  );
+  return doc.split(BLOCK_BEGIN).length === 2 && doc.split(BLOCK_END).length === 2 && doc.indexOf(BLOCK_BEGIN) < doc.indexOf(BLOCK_END);
 }
 
 const TAG_RE = /cli-v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/g;
@@ -94,38 +73,28 @@ export function outsideBlock(doc: string): string {
 
 /**
  * Candidate-specific values printed outside the block that disagree with the record: a
- * `cli-v…` tag other than `tagToBe` (or the frozen pre-release `buildTag`), a `sha256:` digest
- * the record does not name, or a bare version number other than `version` (or the build's).
+ * `cli-v…` tag other than `tagToBe`, a `sha256:` digest the record does not name, or a bare
+ * version number other than `version`.
  */
 export function bodyDisagreements(doc: string, raw: unknown): string[] {
   const body = outsideBlock(doc);
   const rec = validateCandidate(raw).length === 0 ? (raw as CandidateFreeze) : null;
   const tag = rec?.tagToBe ?? null;
   const version = rec?.version ?? null;
-  const buildTag = rec?.buildTag ?? null;
-  const buildVersion = buildTag ? buildTag.replace(/^cli-v/, '') : null;
   const known = new Set<string>();
   if (rec) {
     for (const a of rec.artifacts) if (a.state === 'built') known.add(a.checksum);
     for (const b of rec.catalog.bundles) if (b.digest) known.add(b.digest);
   }
   const out: string[] = [];
-  for (const m of body.matchAll(TAG_RE))
-    if (m[0] !== tag && m[0] !== buildTag)
-      out.push(`tag ${m[0]} disagrees with the record (${tag ?? 'no tag chosen'})`);
-  for (const m of body.matchAll(DIGEST_RE))
-    if (!known.has(m[0])) out.push(`digest ${m[0].slice(0, 19)}… is not in the record`);
+  for (const m of body.matchAll(TAG_RE)) if (m[0] !== tag) out.push(`tag ${m[0]} disagrees with the record (${tag ?? 'no tag chosen'})`);
+  for (const m of body.matchAll(DIGEST_RE)) if (!known.has(m[0])) out.push(`digest ${m[0].slice(0, 19)}… is not in the record`);
   const stripped = body.replace(TAG_RE, ' ').replace(DIGEST_RE, ' ');
-  for (const m of stripped.matchAll(SEMVER_RE))
-    if (m[1] !== version && m[1] !== buildVersion)
-      out.push(`version ${m[1]} disagrees with the record (${version ?? 'no version chosen'})`);
+  for (const m of stripped.matchAll(SEMVER_RE)) if (m[1] !== version) out.push(`version ${m[1]} disagrees with the record (${version ?? 'no version chosen'})`);
   return out;
 }
 
 /** True when the first lines of the document carry the draft banner (FR-020). */
 export function hasDraftBanner(doc: string): boolean {
-  return doc
-    .split('\n')
-    .slice(0, 6)
-    .some((l) => l.includes(DRAFT_BANNER));
+  return doc.split('\n').slice(0, 6).some((l) => l.includes(DRAFT_BANNER));
 }

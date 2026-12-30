@@ -21,19 +21,7 @@ export interface VerifyDeps {
   command: string;
 }
 
-const MUTATING_WORDS = new Set([
-  'push',
-  'tag',
-  'release',
-  'delete',
-  'create',
-  'edit',
-  'merge',
-  'fetch',
-  'pull',
-  'clone',
-  'commit',
-]);
+const MUTATING_WORDS = new Set(['push', 'tag', 'release', 'delete', 'create', 'edit', 'merge', 'fetch', 'pull', 'clone', 'commit']);
 const WRITE_FLAGS = new Set(['-f', '-F', '--field', '--raw-field', '--input']);
 
 /**
@@ -47,16 +35,13 @@ export function assertReadOnly(argv: string[]): void {
   }
   argv.forEach((a, i) => {
     if (MUTATING_WORDS.has(a)) throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` is not read-only`);
-    if (WRITE_FLAGS.has(a))
-      throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` turns a gh api call into a write`);
+    if (WRITE_FLAGS.has(a)) throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` turns a gh api call into a write`);
     if ((a === '-X' || a === '--method') && String(argv[i + 1]).toUpperCase() !== 'GET') {
       throw new Error(`refusing to run ${argv.join(' ')}: only GET is allowed`);
     }
     const joined = /^(?:--method=|-X)(.+)$/.exec(a);
-    if (joined && joined[1]!.toUpperCase() !== 'GET')
-      throw new Error(`refusing to run ${argv.join(' ')}: only GET is allowed`);
-    if (/^(?:--field|--raw-field|--input)=/.test(a))
-      throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` turns a gh api call into a write`);
+    if (joined && joined[1]!.toUpperCase() !== 'GET') throw new Error(`refusing to run ${argv.join(' ')}: only GET is allowed`);
+    if (/^(?:--field|--raw-field|--input)=/.test(a)) throw new Error(`refusing to run ${argv.join(' ')}: \`${a}\` turns a gh api call into a write`);
   });
 }
 
@@ -72,42 +57,25 @@ interface Remote {
   ok: boolean;
   tips: Set<string>;
   tags: Set<string>;
-  /** The commit each tag names: the peeled `^{}` line for an annotated tag, else the tag line. */
-  tagCommits: Map<string, string>;
   error: string;
 }
 
 async function lsRemote(run: Runner): Promise<Remote> {
   try {
     const r = await readOnly(run, ['git', 'ls-remote', 'https://github.com/try-hola/hola']);
-    if (r.code !== 0)
-      return {
-        ok: false,
-        tips: new Set(),
-        tags: new Set(),
-        tagCommits: new Map(),
-        error: brief(r.stderr || `git ls-remote exited ${r.code}`),
-      };
+    if (r.code !== 0) return { ok: false, tips: new Set(), tags: new Set(), error: brief(r.stderr || `git ls-remote exited ${r.code}`) };
     const tips = new Set<string>();
     const tags = new Set<string>();
-    const tagCommits = new Map<string, string>();
-    const peeled = new Set<string>();
     for (const line of r.stdout.split('\n')) {
       const [sha, ref] = line.split(/\s+/);
       if (!sha || !ref) continue;
       tips.add(sha);
       const m = /^refs\/tags\/(.+?)(\^\{\})?$/.exec(ref);
-      if (m) {
-        tags.add(m[1]!);
-        if (m[2]) {
-          tagCommits.set(m[1]!, sha);
-          peeled.add(m[1]!);
-        } else if (!peeled.has(m[1]!)) tagCommits.set(m[1]!, sha);
-      }
+      if (m) tags.add(m[1]!);
     }
-    return { ok: true, tips, tags, tagCommits, error: '' };
+    return { ok: true, tips, tags, error: '' };
   } catch (e) {
-    return { ok: false, tips: new Set(), tags: new Set(), tagCommits: new Map(), error: brief((e as Error).message) };
+    return { ok: false, tips: new Set(), tags: new Set(), error: brief((e as Error).message) };
   }
 }
 
@@ -145,15 +113,7 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
     if (r.kind === 'tag') {
       const tag = r.ref.slice('try-hola/hola:'.length);
       if (!remote.ok) return { result: 'unverified', detail: remote.error };
-      if (!remote.tags.has(tag)) return { result: 'missing', detail: `no tag ${tag} on the remote` };
-      // The pre-release the record is frozen on must be the frozen commit, or its evidence is about other bits.
-      if (record.buildTag === tag && remote.tagCommits.get(tag) !== record.platform.commit) {
-        return {
-          result: 'missing',
-          detail: `tag ${tag} names ${remote.tagCommits.get(tag) ?? 'an unknown commit'}, not the frozen commit ${record.platform.commit}`,
-        };
-      }
-      return { result: 'present' };
+      return remote.tags.has(tag) ? { result: 'present' } : { result: 'missing', detail: `no tag ${tag} on the remote` };
     }
     if (r.kind === 'commit') {
       const [repo, sha] = r.ref.split('@') as [string, string];
@@ -164,7 +124,7 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
       const ev = await checkRef(deps.fetch, r.ref);
       if (ev.manifestStatus === 200 && ev.digest) {
         const at = r.ref.lastIndexOf('@');
-        const expected = r.expect ?? pinned.get(r.ref) ?? (at > 0 ? r.ref.slice(at + 1) : null);
+        const expected = pinned.get(r.ref) ?? (at > 0 ? r.ref.slice(at + 1) : null);
         if (expected !== null && expected !== ev.digest) {
           return { result: 'missing', detail: `resolves to ${ev.digest}, but the record pins ${expected}` };
         }
@@ -172,10 +132,7 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
         return { result: 'present' };
       }
       if (ev.manifestStatus === 404) return { result: 'missing', detail: 'manifest HTTP 404' };
-      return {
-        result: 'unverified',
-        detail: ev.manifestStatus === 0 ? 'anonymous token request failed' : `manifest HTTP ${ev.manifestStatus}`,
-      };
+      return { result: 'unverified', detail: ev.manifestStatus === 0 ? 'anonymous token request failed' : `manifest HTTP ${ev.manifestStatus}` };
     } catch (e) {
       return { result: 'unverified', detail: brief((e as Error).message) };
     }
@@ -199,21 +156,13 @@ export async function verifyCandidate(record: CandidateFreeze, deps: VerifyDeps)
   return {
     ...next,
     fingerprint: canonicalFingerprint(next),
-    verification: {
-      checkedOn: deps.checkedOn,
-      command: deps.command,
-      refs: results.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)),
-    },
+    verification: { checkedOn: deps.checkedOn, command: deps.command, refs: results.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)) },
   };
 }
 
 /** Default runner: spawns the process, never through a shell. */
 export const spawnRunner: Runner = async (argv) => {
   const proc = Bun.spawn(argv, { stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { code, stdout, stderr };
 };

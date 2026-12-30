@@ -12,7 +12,8 @@ export const ARTIFACT_IDS = [
 export type ArtifactId = (typeof ARTIFACT_IDS)[number];
 
 export type Artifact =
-  { id: string; state: 'built'; checksum: string } | { id: string; state: 'notBuilt'; reason: string };
+  | { id: string; state: 'built'; checksum: string }
+  | { id: string; state: 'notBuilt'; reason: string };
 
 export interface BundleQualification {
   level: string;
@@ -53,14 +54,6 @@ export interface CandidateFreeze {
   version: string | null;
   tagToBe: string | null;
   tagReason?: string;
-  /**
-   * The published pre-release (`cli-v<version>-rc.N`) whose build is frozen as this candidate.
-   * When present, the frozen commit and artifacts are that pre-release's, its tag is what
-   * `candidate verify` resolves (it must point at `platform.commit`), and a qualification report
-   * names it. Without it the record can only freeze an already-created `tagToBe`, which the
-   * release order forbids creating before the release decision is GO.
-   */
-  buildTag?: string;
   platform: { repo: 'try-hola/hola'; commit: string };
   artifacts: Artifact[];
   catalog: { repo: 'try-hola/apps'; commit: string; bundles: Bundle[] };
@@ -69,43 +62,25 @@ export interface CandidateFreeze {
 }
 
 /** Container image artifacts and the GHCR repository whose manifest digest `checksum` names. */
-export const IMAGE_REPOS: Readonly<Record<string, string>> = Object.freeze({
-  'image-server': 'ghcr.io/try-hola/server',
-  'image-web': 'ghcr.io/try-hola/web',
-});
+export const IMAGE_REPOS: Readonly<Record<string, string>> = Object.freeze({ 'image-server': 'ghcr.io/try-hola/server', 'image-web': 'ghcr.io/try-hola/web' });
 
 /** A reference the record names and `candidate verify` must resolve. */
 export interface RecordRef {
   ref: string;
   kind: RefKind;
-  /** The digest a `digest` ref must resolve to, when the record pins one for it. */
-  expect?: string;
-}
-
-/** The version a pre-release build tag names (`cli-v0.11.0-rc.24` -> `0.11.0-rc.24`). */
-export function buildVersion(record: Pick<CandidateFreeze, 'buildTag'>): string | null {
-  return record.buildTag ? record.buildTag.replace(/^cli-v/, '') : null;
 }
 
 /** Every reference the record names, de-duplicated and sorted by ref. */
 export function recordRefs(record: CandidateFreeze): RecordRef[] {
   const refs = new Map<string, RecordRef>();
-  const add = (ref: string, kind: RefKind, expect?: string) =>
-    refs.set(ref, { ref, kind, ...(expect ? { expect } : {}) });
+  const add = (ref: string, kind: RefKind) => refs.set(ref, { ref, kind });
   add(`try-hola/hola@${record.platform.commit}`, 'commit');
-  // A record frozen on a pre-release names that tag; the tag to be created does not exist yet.
-  const tag = record.buildTag ?? record.tagToBe;
-  if (tag) add(`try-hola/hola:${tag}`, 'tag');
+  if (record.tagToBe) add(`try-hola/hola:${record.tagToBe}`, 'tag');
   add(`try-hola/apps@${record.catalog.commit}`, 'commit');
   for (const b of record.catalog.bundles) add(b.oci, 'digest');
-  const pre = buildVersion(record);
   for (const a of record.artifacts) {
     const image = IMAGE_REPOS[a.id];
-    if (image && a.state === 'built') {
-      add(`${image}@${a.checksum}`, 'digest');
-      // The pre-release's own image tag must name the frozen digest: the artifacts are its build.
-      if (pre) add(`${image}:${pre}`, 'digest', a.checksum);
-    }
+    if (image && a.state === 'built') add(`${image}@${a.checksum}`, 'digest');
   }
   return [...refs.values()].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
 }

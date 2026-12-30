@@ -1,23 +1,18 @@
 /**
- * The release/announcement split (docs/release/decisions.json) and the pre-release-frozen
- * candidate that breaks the tag-before-GO circle. Each test breaks one thing in the GO fixture.
+ * The release/announcement split (docs/release/decisions.json). Each test breaks one thing in the
+ * GO fixture.
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { withFingerprint } from './fixtures/candidate';
-import { approve, evidence, fixtureScopes, goInputs, qualificationReport } from './fixtures/decision/load';
-import { bodyDisagreements } from '../decision/block';
-import { decide, reportCounts } from '../decision/decide';
+import { approve, evidence, fixtureScopes, goInputs } from './fixtures/decision/load';
+import { decide } from '../decision/decide';
 import { inputFingerprint } from '../decision/inputs';
 import { renderMarkdown } from '../decision/render';
 import { resolveScope, validateScopes } from '../decision/scope';
 import type { DecisionName, DecisionsFile } from '../decision/scope';
 import type { DecisionInputs, GoNoGo } from '../decision/types';
-import { recordRefs } from '../candidate/types';
-import type { CandidateFreeze } from '../candidate/types';
-import { frozenProblems, validateCandidate } from '../candidate/validate';
 import type { Gate, Ledger, Task } from '../ledger/types';
 
 const root = resolve(import.meta.dir, '../../../..');
@@ -256,133 +251,6 @@ describe('split: approvals are per decision', () => {
   });
 });
 
-// ---------------------------------------------------------------------------------------------
-// The circle: the stable tag cannot exist before GO, so the candidate is frozen on a pre-release.
-
-const RC = 'cli-v0.11.0-rc.24';
-/** The GO fixture, with the candidate frozen on the published pre-release RC. */
-function rcFrozen(): DecisionInputs {
-  const i = go();
-  const c = structuredClone(i.candidate as CandidateFreeze);
-  c.buildTag = RC;
-  const rec = withFingerprint(c);
-  rec.verification = {
-    ...rec.verification!,
-    refs: recordRefs(rec).map((x) => ({ ref: x.ref, kind: x.kind, result: 'present' as const })),
-  };
-  i.candidate = rec;
-  // Bound evidence follows the new fingerprint (a new freeze supersedes old evidence).
-  for (const g of i.ledger.gates) for (const e of g.evidence) if (e.candidate) e.candidate = rec.fingerprint;
-  for (const r of i.ledger.requirements ?? [])
-    for (const e of r.evidence) if (e.candidate) e.candidate = rec.fingerprint;
-  (i.preview as { candidate: string }).candidate = rec.fingerprint;
-  for (const iss of (i.preview as { issues: { retest: { candidate: string } | null }[] }).issues)
-    if (iss.retest) iss.retest.candidate = rec.fingerprint;
-  i.qualification = [qualificationReport(RC, rec.platform.commit)];
-  return approve(i);
-}
-const cand = (i: DecisionInputs): CandidateFreeze => i.candidate as CandidateFreeze;
-const serverDigest = (c: CandidateFreeze): string => {
-  const a = c.artifacts.find((x) => x.id === 'image-server')!;
-  return a.state === 'built' ? a.checksum : '';
-};
-
-describe('circularity fix: a candidate frozen on a published pre-release', () => {
-  test('is valid and frozen without the stable tag existing; the stable tag is not a ref it verifies', () => {
-    const c = cand(rcFrozen());
-    expect(validateCandidate(c)).toEqual([]);
-    expect(frozenProblems(c)).toEqual([]);
-    const refs = recordRefs(c).map((r) => r.ref);
-    expect(refs).toContain(`try-hola/hola:${RC}`);
-    expect(refs).not.toContain('try-hola/hola:cli-v0.11.0');
-    // The pre-release's own image tags must name the frozen digests.
-    expect(recordRefs(c)).toContainEqual({
-      ref: 'ghcr.io/try-hola/server:0.11.0-rc.24',
-      kind: 'digest',
-      expect: serverDigest(c),
-    });
-  });
-
-  test('both decisions are GO with a QUALIFIED report for the pre-release tag and the frozen commit', () => {
-    const i = rcFrozen();
-    expect(decide(i, 'release').reasons).toEqual([]);
-    expect(decide(i, 'announcement').reasons).toEqual([]);
-    expect(decide(i, 'release').qualification.reports[0]!.why).toContain(RC);
-  });
-
-  test('a report for the stable tag does not count for a pre-release-frozen candidate', () => {
-    const i = rcFrozen();
-    expect(reportCounts(qualificationReport('cli-v0.11.0', cand(i).platform.commit).report, cand(i))).toMatchObject({
-      counted: false,
-    });
-  });
-
-  test('a report for another pre-release, or another commit, does not count', () => {
-    const c = cand(rcFrozen());
-    expect(reportCounts(qualificationReport('cli-v0.11.0-rc.23', c.platform.commit).report, c).counted).toBe(false);
-    const other = reportCounts(qualificationReport(RC, 'c'.repeat(40)).report, c);
-    expect(other.counted).toBe(false);
-    expect(other.why).toContain('commit');
-  });
-
-  test('a report that records the frozen artifact digests counts; one digest off does not', () => {
-    const c = cand(rcFrozen());
-    const withArtifacts = (digest: string) => {
-      const q = qualificationReport(RC, c.platform.commit).report as { candidate: Record<string, unknown> };
-      q.candidate.artifacts = { 'image-server': digest };
-      return q;
-    };
-    expect(reportCounts(withArtifacts(serverDigest(c)), c).counted).toBe(true);
-    const off = reportCounts(withArtifacts(`sha256:${'e'.repeat(64)}`), c);
-    expect(off.counted).toBe(false);
-    expect(off.why).toContain('image-server');
-    const unknown = qualificationReport(RC, c.platform.commit).report as { candidate: Record<string, unknown> };
-    unknown.candidate.artifacts = { 'not-an-artifact': serverDigest(c) };
-    expect(reportCounts(unknown, c).counted).toBe(false);
-  });
-
-  test('a mismatched report leaves both decisions NO-GO', () => {
-    const i = rcFrozen();
-    i.qualification = [qualificationReport(RC, 'c'.repeat(40))];
-    const a = approve(i);
-    expect(rulesOf(decide(a, 'release'))).toContain('no-qualified-report');
-    expect(rulesOf(decide(a, 'announcement'))).toContain('no-qualified-report');
-  });
-
-  test('a pre-release tag whose verification is not present keeps the candidate unfrozen', () => {
-    const i = rcFrozen();
-    const c = cand(i);
-    c.verification!.refs.find((r) => r.ref === `try-hola/hola:${RC}`)!.result = 'missing';
-    expect(frozenProblems(c).join()).toContain(RC);
-    expect(rulesOf(decide(approve(i), 'release'))).toContain('candidate-not-frozen');
-  });
-
-  test('buildTag must be a pre-release of the chosen version', () => {
-    const c = cand(rcFrozen());
-    const bad = (buildTag: string, version: string | null = c.version) =>
-      validateCandidate(
-        withFingerprint({
-          ...c,
-          buildTag,
-          version,
-          tagToBe: version ? `cli-v${version}` : null,
-          ...(version ? {} : { tagReason: 'x' }),
-          verification: null,
-        }),
-      );
-    expect(bad('cli-v0.11.0').map((v) => v.rule)).toContain('tag');
-    expect(bad('cli-v0.12.0-rc.1').map((v) => v.rule)).toContain('tag');
-    expect(bad(RC, null).map((v) => v.rule)).toContain('tag');
-    expect(bad('cli-v0.11.0-rc.2')).toEqual([]);
-  });
-
-  test('the public-beta documents may name the frozen pre-release outside the block', () => {
-    const c = cand(rcFrozen());
-    expect(bodyDisagreements(`Qualified as ${RC} (version 0.11.0-rc.24), released as cli-v0.11.0.`, c)).toEqual([]);
-    expect(bodyDisagreements('Qualified as cli-v0.11.0-rc.23.', c).length).toBe(1);
-  });
-});
-
 describe('committed docs/release/decisions.json', () => {
   const committed = (): DecisionsFile =>
     JSON.parse(readFileSync(join(root, 'docs/release/decisions.json'), 'utf8')) as DecisionsFile;
@@ -408,5 +276,15 @@ describe('committed docs/release/decisions.json', () => {
     const x = fixtureScopes();
     expect(f.decisions.release.gates).toEqual(x.decisions.release.gates);
     expect(f.decisions.announcement.gates).toEqual(x.decisions.announcement.gates);
+  });
+});
+
+describe('decide without a decision name', () => {
+  test('computes the release decision, the one GO_NO_GO.md reports', () => {
+    const i = go();
+    task(i, '45').status = 'In progress';
+    const a = approve(i);
+    expect(decide(a)).toEqual(decide(a, 'release'));
+    expect(decide(a)).not.toEqual(decide(a, 'announcement'));
   });
 });

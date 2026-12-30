@@ -151,14 +151,7 @@ function taskReport(t: Task): TaskReport {
   };
 }
 
-/**
- * Whether a committed report qualifies the frozen candidate. The tag it must name is the
- * pre-release the record is frozen on (`buildTag`) when there is one, else `tagToBe`: the
- * stable tag cannot exist before the release decision is GO, so a candidate is qualified as the
- * published pre-release whose commit and artifacts the record pins. The report's commit must be
- * the frozen commit, and any artifact digest the report records must be the frozen one.
- */
-export function reportCounts(
+function reportCounts(
   file: unknown,
   candidate: CandidateFreeze | null,
 ): { counted: boolean; why: string; verdict: string } {
@@ -171,8 +164,8 @@ export function reportCounts(
     return { counted: false, why: 'dry-run reports prove the harness, not the candidate', verdict };
   if (!candidate) return { counted: false, why: 'the freeze record is invalid', verdict };
   if (candidate.tagToBe === null) return { counted: false, why: 'no candidate tag has been chosen', verdict };
-  const tag = candidate.buildTag ?? candidate.tagToBe;
-  if (cand.ref !== tag) return { counted: false, why: `report is for ${String(cand.ref)}, not ${tag}`, verdict };
+  if (cand.ref !== candidate.tagToBe)
+    return { counted: false, why: `report is for ${String(cand.ref)}, not ${candidate.tagToBe}`, verdict };
   const sha = typeof cand.sha === 'string' ? cand.sha : '';
   if (sha.length < 7 || !candidate.platform.commit.startsWith(sha))
     return {
@@ -180,23 +173,7 @@ export function reportCounts(
       why: `report is for commit ${sha || 'unrecorded'}, not ${candidate.platform.commit}`,
       verdict,
     };
-  if (cand.artifacts !== undefined) {
-    if (!isObj(cand.artifacts)) return { counted: false, why: "the report's artifact digests are unreadable", verdict };
-    for (const [id, digest] of Object.entries(cand.artifacts).sort(([a], [b]) => cmp(a, b))) {
-      const frozen = candidate.artifacts.find((a) => a.id === id);
-      if (!frozen || frozen.state !== 'built')
-        return { counted: false, why: `report records ${id}, which the freeze record does not pin as built`, verdict };
-      if (digest !== frozen.checksum)
-        return {
-          counted: false,
-          why: `report's ${id} is ${String(digest)}, not the frozen ${frozen.checksum}`,
-          verdict,
-        };
-    }
-  }
-  return candidate.buildTag
-    ? { counted: true, why: `QUALIFIED real-host report for the frozen pre-release ${tag} and commit`, verdict }
-    : { counted: true, why: 'QUALIFIED real-host report for this tag and commit', verdict };
+  return { counted: true, why: 'QUALIFIED real-host report for this tag and commit', verdict };
 }
 
 const ANCHOR_IN_TEXT = /(?:try-hola\/)?\b(hola|apps)#(\d+)/;
@@ -282,9 +259,10 @@ function requirementReport(r: Requirement, fingerprint: string | null, reasons: 
  * Both decisions need a valid ledger (so a critical or high item is never Deferred), a valid
  * decision split (so such an item is never moved off the release) and a frozen candidate. The
  * qualification-report rule belongs to G02 and the preview rules to G10, so each applies to the
- * decision that holds that gate.
+ * decision that holds that gate. Without a decision name it computes the release decision, the
+ * one `GO_NO_GO.md` reports (the single decision before the split).
  */
-export function decide(raw: DecisionInputs, decision: DecisionName): GoNoGo {
+export function decide(raw: DecisionInputs, decision: DecisionName = 'release'): GoNoGo {
   const inputs: DecisionInputs = { ...raw, ledger: normalizeLedger(raw.ledger) };
   const reasons: Reason[] = [];
   const fingerprintOfInputs = inputFingerprint(inputs, decision);

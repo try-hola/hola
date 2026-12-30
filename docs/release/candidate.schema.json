@@ -12,7 +12,6 @@
     "version": { "type": ["string", "null"], "pattern": "^\\d+\\.\\d+\\.\\d+$" },
     "tagToBe": { "type": ["string", "null"], "pattern": "^cli-v\\d+\\.\\d+\\.\\d+$" },
     "tagReason": { "type": "string", "minLength": 1 },
-    "buildTag": { "type": "string", "pattern": "^cli-v\\d+\\.\\d+\\.\\d+-[0-9A-Za-z][0-9A-Za-z.]*$", "description": "The published pre-release of version whose build is frozen; its tag, commit and image digests are what qualification evidence names" },
     "platform": {
       "type": "object", "additionalProperties": false, "required": ["repo", "commit"],
       "properties": { "repo": { "const": "try-hola/hola" }, "commit": { "$ref": "#/$defs/sha40" } }
