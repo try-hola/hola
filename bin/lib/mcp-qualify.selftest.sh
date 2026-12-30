@@ -66,7 +66,6 @@ q_authentik_ready() { :; }
 q_update() { [[ "${QS_BUG:-}" != update-fails ]] || { Q_REASON="update failed"; return 1; }; }
 q_api_code() { echo 200; }
 at_http_code() { fake http "$1"; }
-q_probe_blocked() { [[ "${QS_BUG:-}" != reach-open ]] || { Q_REASON="it can reach the adapter"; return 1; }; }
 
 export QS_STATE="$T/state/host.json" QS_API_KEY="selftest-dashboard-key-0123456789"
 LOG_DIR="$T/logs"; MQ_DIR="$LOG_DIR/mcp"; mkdir -p "$MQ_DIR"; MQ_SEC="$T/sec"; mkdir -p "$MQ_SEC"
@@ -159,8 +158,11 @@ declare -A BUGS=(
   [mcp-no-passthrough]="credential-forwarded ungranted-served denied-counted"
   [mcp-redaction]="log-leaks bundle-leaks empty-surface app-token-logged app-token-in-backup-log app-token-in-foreign-store bearer-in-store"
   [mcp-malicious-input]="bad-manifest-accepted redirect-passed foreign-host-routed origin-accepted"
-  [mcp-reach-negatives]="reach-open caller-served caller-401 caller-timeout caller-reaches-upstream"
-  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready"
+  # Every target by name and by every address (the fake host models the platform containers'
+  # networks): adapter-ip-open is the adapter reachable by address while refused by name.
+  [mcp-reach-negatives]="reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open caller-served caller-401 caller-timeout caller-reaches-upstream"
+  # It re-runs the reach negatives, so it fails on the same reachable targets.
+  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open"
   [mcp-consent-upgrade]="widened-stays rollback-fails"
   [mcp-restore-nonresurrection]="restore-resurrects restore-traefik-stale"
   [mcp-lifecycle]="stop-keeps-tools start-loses-tools uninstall-keeps"
@@ -223,6 +225,16 @@ for id in "${MCP_CASES[@]}"; do
   Q_REASON=""; Q_DETAIL=""; "$(fn_of "$id")" >"$T/case.out" 2>"$T/case.err" || rc=$?
   if (( rc == 0 )); then ok; (( VERBOSE == 0 )) || echo "PASS $id"; else
     bad "$id healthy run: rc=$rc $Q_REASON"; (( VERBOSE == 0 )) || tail -5 "$T/case.err"
+  fi
+  # The reach negatives record every probe, by name and by address, and no address itself.
+  if [[ "$id" == mcp-reach-negatives || "$id" == mcp-isolation-roundtrip ]]; then
+    if jq -e '.probes as $p | all($p[]; .result == "blocked")
+        and (["fixture-b:8080", "hola-mcp-auth:9001", "hola-mcp-gateway:15000", "hola-server:3001"] | all(. as $t
+          | ($p | any(.target == $t and (.by | startswith("name")))) and ($p | any(.target == $t and (.by | startswith("address"))))))
+        and ($p | any(.target == "hola-mcp-gateway:15000" and (.by | endswith("(the app'"'"'s network)"))))
+        and ($p | any(.target == "hola-mcp-gateway:15000" and (.by | endswith("(another network)"))))' <<<"${Q_DETAIL:-null}" >/dev/null 2>&1
+    then ok; else bad "$id detail does not record every probe by name and by address: ${Q_DETAIL:-none}"; fi
+    if grep -qE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' <<<"$Q_DETAIL"; then bad "$id detail records an address: $Q_DETAIL"; else ok; fi
   fi
 done
 

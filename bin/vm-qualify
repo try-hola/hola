@@ -972,9 +972,14 @@ q_probe() {
   at_ssh "docker image inspect $PROBE_IMAGE >/dev/null 2>&1 || docker pull -q $PROBE_IMAGE >/dev/null; docker run --rm --network container:$ctr $PROBE_IMAGE sh -c '$script' sh $*"
 }
 # q_probe_blocked <container> <host:port>... — every target must be unreachable from <container>.
+# The probe's own lines (`REACH t` / `BLOCKED t`) are left in Q_PROBE_OUT for a per-probe record.
+Q_PROBE_OUT=""
+# shellcheck disable=SC2034 # Q_PROBE_OUT is read by bin/lib/mcp-qualify.sh (mq_reach_negatives)
 q_probe_blocked() {
   local ctr=$1 out t reach; shift
+  Q_PROBE_OUT=""
   out=$(q_probe "$ctr" "$ISO_SCRIPT" "$@") || { Q_REASON="the probe container could not run in $ctr's network (is $PROBE_IMAGE pullable on the VM?)"; return 1; }
+  Q_PROBE_OUT=$(tr -d '\r' <<<"$out")
   grep -qx 'CONTROL=ok' <<<"$out" || { Q_REASON="the probe's own control connection failed in $ctr, so a blocked result would prove nothing"; return 1; }
   reach=$(sed -n 's/^REACH //p' <<<"$out" | paste -sd' ' -)
   [[ -z "$reach" ]] || { Q_REASON="$ctr can reach: $reach"; return 1; }
