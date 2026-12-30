@@ -83,7 +83,7 @@ A row is PASS only when the lane it names has run. "Here half" results are not r
 | R13 | PASS | `mcp-no-passthrough`, [rc.23 run](./runs/real-host-rc23-d9170eb.md) | |
 | R14 | PASS | `mcp-redaction`, [rc.23 run](./runs/real-host-rc23-d9170eb.md) | |
 | R15 | PASS | `mcp-malicious-input`, [rc.23 run](./runs/real-host-rc23-d9170eb.md) | |
-| R16 | PASS | `mcp-reach-negatives`, `mcp-isolation-roundtrip`, [rc.23 run](./runs/real-host-rc23-d9170eb.md) | |
+| R16 | PASS | `mcp-reach-negatives`, `mcp-isolation-roundtrip`, [rc.23 run](./runs/real-host-rc23-d9170eb.md); per probe in [Pending 14 evidence](#pending-14-evidence-t842-t843-t864) | the adapter and the control plane were probed by name only, so Pending 14's per-probe evidence (T842) is incomplete |
 | R17 | PASS | `mcp-consent-upgrade`, `mcp-restore-nonresurrection`, [rc.23 run](./runs/real-host-rc23-d9170eb.md) | |
 | R18 | PASS | `mcp-lifecycle`, `mcp-reload-failure`, [rc.23 run](./runs/real-host-rc23-d9170eb.md); an invalid generation is the Docker lane's | |
 | R19 | PASS | `mcp-dependency-faults`, [rc.23 run](./runs/real-host-rc23-d9170eb.md) | |
@@ -190,7 +190,7 @@ network, and only its configuration confines it to the consented endpoint (#661,
 |---|---|---|---|---|
 | 8 concurrency | (A) state the limit; (B) cap at the ingress; (C) block the release | **(B)** | table above | none (bench numbers in the rc.23 run record) |
 | 13 token deletion privilege | (a) not blocking; (b) block; (c) skip without the token | **(a)** | section above | #747 stays open |
-| 14 network path | (a) accept after real-host checks; (b) per-deployment network or sidecar, at least one slice | **(a)** | Docker isolation suites | **acceptance is conditional on R16**, which passed 2026-12-30 (T864) |
+| 14 network path | (a) accept after real-host checks; (b) per-deployment network or sidecar, at least one slice | **(a)** | Docker isolation suites; [Pending 14 evidence](#pending-14-evidence-t842-t843-t864) | **acceptance is conditional on R16**: its cases passed 2026-12-30, but the adapter and the control plane were not probed by address (T842), so T864 waits |
 | 15 release | (A) optional beta; (B) experimental, off; (C) unsupported | **(B)** | M09 not met | |
 | 16 private-source address | raised only if R22 is positive | not raised | R22 NOT RUN | |
 
@@ -289,22 +289,132 @@ only as far as the R-row table above and that record say. Owner-gated entries ar
 | SC-017 | `mcp-gateway.it.ts` | NOT RUN (bench) |
 | SC-018 | `mcp-gateway.it.ts`, `services/mcp-endpoint-address.test.ts` | NOT RUN (bench) |
 
+## Pending 14 evidence (T842, T843, T864)
+
+*(2026-12-30)* From the [rc.23 run](./runs/real-host-rc23-d9170eb.md) and its
+[report](./runs/2026-12-30-cli-v0.11.0-rc.23-mcp-QUALIFIED.json), read against what each case
+asserts in `bin/lib/mcp-qualify.sh` at the harness commit (`d9170eb`). The report records only each
+case's verdict and the caller probe's answer; the per-probe rows below follow from the case code: a
+PASS needs the probe's own control connection to succeed and every listed target to report blocked,
+so one reachable target fails the case.
+
+### `mcp-reach-negatives` per probe (T842)
+
+Probed from fixture-a's main container's network namespace (`docker run --network container:…`,
+`nc -w 3`). Run twice: as its own case, and again at the end of `mcp-isolation-roundtrip`. Both PASS.
+
+| Target | By name | By address | Result |
+|---|---|---|---|
+| Gateway admin port (`hola-mcp-gateway:15000`) | probed | probed (the gateway's address on the app's network) | blocked |
+| Token adapter (`hola-mcp-auth:9001`) | probed | **not probed** | blocked by name |
+| Control plane (`hola-server:3001`) | probed | **not probed** | blocked by name |
+| Another app (fixture-b, port 8080) | **not probed** | probed (its first address) | blocked by address |
+| Gateway data plane, a caller on the app's network with a valid credential (`tools/call` to the gateway's address on the app's network, port 3000) | | probed | connection reset (`detail.caller`); fixture-a's upstream counted no call |
+
+No reach that should be refused was observed, so nothing returns Pending 14 to the owner.
+
+**T842 is not met.** The task asks for the probes by name and by address, and the case design
+(plan.md, `mcp-reach-negatives`: "unreachable by name and address") says the same. A name probe
+alone passes on a name-resolution miss; only an address probe shows the packet path is closed, and
+the gateway is the one container that sits on both the app's network and the platform's. Missing:
+
+1. the token adapter by address (every address of `hola-mcp-auth` on a network the app is not on);
+2. the control plane by address (every address of `hola-server` on such a network);
+3. the gateway admin port at its addresses on networks other than the app's;
+4. fixture-b by name (weaker than its address probe, which ran; listed for completeness);
+5. the per-probe output itself, which the report does not keep.
+
+What would supply it: in `mq_reach_negatives`, build the address list with the core harness's
+`q_ip_targets "$ctr" hola-mcp-auth:9001 hola-server:3001 hola-mcp-gateway:15000` (as
+`isolation-platform` does) and add it and fixture-b's name to the `q_probe_blocked` call, and put
+the probe's `BLOCKED` lines in `detail`. That is a harness change, with its selftest, outside this
+task. Then one bench run of `bin/vm-qualify --candidate cli-v0.11.0-rc.23 --phase mcp` on the same
+freeze, scrubbed and committed as T841 did. A reachable target in that run returns Pending 14 to the
+owner with the case.
+
+### `mcp-isolation-roundtrip` (T843)
+
+| Step | What the case asserts | rc.23 |
+|---|---|---|
+| `HOLA_APP_NETWORK_ISOLATION=legacy` applied | MCP status `provider.state == "denied"`, and a granted `tools/call` is not served | PASS |
+| `enforce` applied again | fixture-a's target `active` again (180 s), the gateway healthy (180 s), the same call served (120 s) | PASS |
+| Negatives re-run | `mcp-reach-negatives` in full | PASS (`detail.caller`: no HTTP answer) |
+
+**T843 is met** as its text reads: refused in `legacy`, restored in `enforce`, negatives re-run.
+Two limits, stated rather than stretched: on the host, the refusal is observed as the denied state
+and the unserved call, not as the gateway's network membership (that the gateway is on no app
+network under `legacy` is the Docker lane's, `mcp-channel-isolation.it.ts`); and the negatives
+re-run carries T842's probe set, with its gap.
+
+### Channel width in the docs (T864, part 1)
+
+`docs/security/threat-model.md` (MCP limits) and `docs/mcp-clients.md` (§ How the gateway reaches an
+app: channel width) both state it: the gateway joins an app's whole network, its network identity
+can reach the other services there, and only its configuration confines it to the consented
+endpoint; apps still cannot reach each other or the gateway's admin port. The threat model says
+which real-host checks ran and that the address probes of the adapter and the control plane have
+not. Both pages keep MCP not shipped and off by default.
+
+### #740's reopen trigger (T864, part 3)
+
+#740 stays open. It is reopened for work (narrowing the channel to the endpoint's service, an ADR
+0008 change) by a measurement, per plan D02-14: any probe or case showing that the gateway's
+configuration does not confine it to the consented endpoint (a call reaching a service other than
+the consented endpoint through the gateway), or that an app can reach another app, the adapter, the
+control plane or the gateway's admin port through the attachment. No such result is in any run so
+far, including rc.23.
+
 ## Evidence drafts for issues (T883): not posted, nothing closed
 
 **#145** — Slices 02–06 are merged and slice 07's hermetic and Docker qualification passes. The
 real-host and real-client qualification has not run. Decision: MCP stays experimental and off by
 default.
 
-**#661** — *Post only if `mcp-reach-negatives` and `mcp-isolation-roundtrip` pass on the bench.*
-"The declared `mcp` attachment passed its reach negatives and the `enforce` → `legacy` → `enforce`
-round trip on a real host (run: <report>). The gateway's network identity can reach other services on
-an attached app's network; its configuration confines it to the consented endpoint, and this is
-documented. Closing as accepted; #740 stays open with its reopen trigger." Not to be closed before
-that. Proposed edit to core ledger task 01's blocker, for the owner to approve: "#661: accepted
-(Pending 14 (a)), real-host isolation checks passed <date>".
+**#661** — *Post only when T842 is met (the adapter and the control plane probed by address and
+blocked) and the owner approves; not before. Updated 2026-12-30 for the rc.23 run.* Draft:
 
-**#739** — Round trip: PASS on a real host, with the reach negatives re-run (`mcp-isolation-roundtrip`,
-rc.23 run, 2026-12-30).
+"Acceptance, both items, on a real host (candidate `cli-v0.11.0-rc.23`, `bin/vm-qualify --phase mcp`,
+QUALIFIED 2026-12-30, report `specs/002-mcp-aggregation/qualification/runs/2026-12-30-cli-v0.11.0-rc.23-mcp-QUALIFIED.json`
+and the run record next to it; the address probes from <later run, report file>):
+
+- *The MCP gateway reaches an app's MCP server only through a declared attachment.* The attachment
+  exists only while app network isolation is `enforce`: on the host, under `legacy` MCP is denied
+  and no call is served, and back under `enforce` the target is active and calls are served again
+  (`mcp-isolation-roundtrip`); that the gateway is on no app network under `legacy`, and joins only
+  consented apps' networks, is shown by the Docker suite `mcp-channel-isolation.it.ts`. A caller on
+  the app's network with a valid credential is refused at the gateway's front rule and the upstream
+  counts no call (`mcp-reach-negatives`).
+- *Apps still cannot reach each other.* From an app's network, another app, the gateway's admin
+  port, the token adapter and the control plane are unreachable by name and by address
+  (`mcp-reach-negatives`, run on its own and again after the round trip).
+
+The attachment is to the app's whole network, so the gateway's network identity can reach the other
+services there; its configuration confines it to the consented endpoint. This is documented in
+`docs/security/threat-model.md` and `docs/mcp-clients.md`, and the owner accepted it (spec 002,
+Pending 14 (a)). Closing as accepted. #740 stays open with its reopen trigger: a measurement showing
+the configuration does not confine the gateway, or that an app reaches anything above through the
+attachment."
+
+Proposed edit to core ledger task 01's blocker, for the owner to approve (not made; `ledger.json`
+untouched). The blocker today reads "Deferred hardening: path-scoped contract channel (hola#660);
+spec 002 MCP must use a declared attachment (hola#661)" and stays `open: true`, because #660 is not
+part of this. Proposed `what`:
+
+"Deferred hardening: path-scoped contract channel (hola#660). Closed for hola#661: spec 002 MCP uses
+a declared attachment, accepted by the owner (Pending 14 (a)) after the real-host isolation checks
+passed (cli-v0.11.0-rc.23, 2026-12-30, and <later run, date>); the channel width is a stated limit
+tracked in hola#740."
+
+**#739** — *Updated 2026-12-30 (T843).* Draft: "The last item is now RUN, PASS, on a real host:
+candidate `cli-v0.11.0-rc.23`, `bin/vm-qualify --phase mcp`, QUALIFIED 2026-12-30 (report
+`specs/002-mcp-aggregation/qualification/runs/2026-12-30-cli-v0.11.0-rc.23-mcp-QUALIFIED.json`).
+`mcp-isolation-roundtrip`: with `HOLA_APP_NETWORK_ISOLATION=legacy` applied, MCP status is denied
+and a granted tool call is not served; with `enforce` applied again, the target is active, the
+gateway healthy and the same call served; the reach negatives then pass again. On the host the
+refusal is observed through status and the unserved call; that the gateway is on no app network
+under `legacy` is shown by the Docker suite `mcp-channel-isolation.it.ts`. SC-012 (c) and the SC-018
+gateway-call half passed in Docker earlier (comment above). Every item is now RUN; recommend
+closing."
 
 **#747** — Item 1 (persisted cleanup queue) has shipped. Item 2 (narrowing the deletion privilege) is
 open by decision: not ship-blocking, documented as a known limit.
@@ -348,7 +458,7 @@ Merge gates (plan.md § Merge gates (slice 07)):
 - [x] 2. Gates and release checks exit 0 (below); the decision report is unchanged by this branch
   (NO-GO, 23 reasons, no decision file edited).
 - [x] 3. Pending 8, 13, 14, 15 recorded; non-chosen conditional tasks marked not applicable. T864
-  waits for the bench (T842/T843).
+  waits for T842 (the address probes; *2026-12-30*).
 - [x] 4. No issue closed, nothing tagged, published or announced.
 
 ## Final gates (T889), 2026-12-27, branch head
