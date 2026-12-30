@@ -1,0 +1,347 @@
+/**
+ * A lifecycle job cut short by a server switch can leave a stop running (#849).
+ *
+ * `docker stop` is carried out by the daemon: when the server that asked for it
+ * is replaced, the stop still runs to the end of the container's grace period
+ * and then kills it. The new server used to settle such an app at once —
+ * "containers are running, so the app is marked running" — and its next job
+ * could finish `completed` before the container went down. Now:
+ *  - startup reconciliation settles an interrupted deployment only once any
+ *    stop still in progress has finished (bounded by the container's own
+ *    grace period), and every lifecycle job of it waits for that too;
+ *  - an interrupted start-like job that leaves no container running reads
+ *    `error`, not `stopped`: nobody stopped the app;
+ *  - a job that brings an app up is `completed` only if its containers run.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { decideReconciledStatus } from '../../services/core/startup-reconcile';
+import { parseStopSignalEvents, type ComposeHealthContainer } from '../../services/core/docker';
+import {
+  ControlledDocker,
+  deferred,
+  installApp,
+  makeLifecycleSystem,
+  waitForJob,
+  waitUntil,
+  type LifecycleSystem,
+} from './harness';
+
+const versions = { '1.0.0': {} };
+const up = (id = 'c0ffee000001'): ComposeHealthContainer => ({
+  name: 'fixture',
+  id,
+  state: 'running',
+  status: 'Up 2 minutes',
+});
+const killed = (id = 'c0ffee000001'): ComposeHealthContainer => ({
+  name: 'fixture',
+  id,
+  state: 'exited',
+  status: 'Exited (137) 1 second ago',
+  exitCode: 137,
+});
+
+describe('reading a stop in progress off the Docker event log (pure)', () => {
+  const ev = (Action: string, id: string, timeNano: number, attrs: Record<string, string> = {}) =>
+    JSON.stringify({ Type: 'container', Action, Actor: { ID: id, Attributes: attrs }, timeNano });
+
+  it('a signal with no exit after it is a stop in progress, timed from its first signal', () => {
+    const out = parseStopSignalEvents(
+      [
+        ev('start', 'a', 1e9),
+        ev('kill', 'a', 5e9, { signal: '15', 'com.docker.compose.service': 'web' }),
+        ev('kill', 'a', 6e9, { signal: '15' }),
+        ev('kill', 'b', 7e9, { signal: '15', name: 'proj-db-1' }),
+        ev('die', 'b', 8e9),
+        ev('kill', 'c', 2e9, { signal: '15' }),
+        ev('start', 'c', 3e9),
+        'not json',
+      ].join('\n'),
+    );
+    expect([...out.entries()]).toEqual([['a', { service: 'web', signalledAt: 5000 }]]);
+  });
+});
+
+describe('an interrupted start-like job that leaves nothing running (pure)', () => {
+  const record = { activeReleaseId: 'r1', isOwnRelease: () => true };
+
+  it.each(['restart', 'start', 'deploy', 'rollback', 'profiles'])('%s -> error, not stopped', (interruptedAction) => {
+    const d = decideReconciledStatus(
+      'installing',
+      { kind: 'containers', containers: [killed()] },
+      { ...record, interruptedAction },
+    );
+    expect(d).toMatchObject({ status: 'error', lifecycleState: 'failed' });
+    expect(d.reason).toContain(interruptedAction);
+    expect(d.reason).toContain('Exited (137)');
+  });
+
+  it('an interrupted stop, or no job at all, still reads stopped', () => {
+    for (const r of [{ ...record, interruptedAction: 'stop' }, record]) {
+      expect(decideReconciledStatus('installing', { kind: 'containers', containers: [killed()] }, r)).toMatchObject({
+        status: 'stopped',
+        lifecycleState: 'stopped',
+      });
+    }
+  });
+});
+
+describe('a server switch during a restart (#849)', () => {
+  let dataRoot: string;
+  let sys: LifecycleSystem;
+  let upGate: ReturnType<typeof deferred<void>>;
+  let parked: boolean;
+
+  beforeEach(async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hola-interrupted-stop-'));
+    sys = makeLifecycleSystem(dataRoot, { versions });
+    upGate = deferred();
+    parked = false;
+  });
+  afterEach(async () => {
+    upGate.resolve();
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+
+  /** Install, then start a restart that the "old server" never finishes: it dies inside `compose up`. */
+  async function restartCutShort(): Promise<{ deploymentId: string; jobId: string }> {
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    sys.docker.composeUp = async () => {
+      parked = true;
+      await upGate.promise;
+      return { success: false, output: 'the old server is gone' };
+    };
+    const { jobId } = await sys.deployments.executeAction(deploymentId, { action: 'restart' });
+    await waitUntil(() => parked);
+    return { deploymentId, jobId: jobId! };
+  }
+
+  /** The new server, with Docker still stopping the app's only container. */
+  function nextServer(deploymentId: string, opts: { failEventLog?: boolean } = {}) {
+    const docker = new ControlledDocker();
+    const project = `hola-${deploymentId}`;
+    docker.healthByProject.set(project, [up()]);
+    if (opts.failEventLog) docker.failStoppingQuery = true;
+    else
+      docker.stoppingByProject.set(project, [
+        { id: 'c0ffee000001aaaa', service: 'fixture', signalledAt: Date.now(), graceMs: 30_000 },
+      ]);
+    const next = makeLifecycleSystem(dataRoot, { versions, docker });
+    next.deployments.bootHealScheduler = (fn, ms) => {
+      void fn;
+      void ms;
+      const t = setTimeout(() => {}, 1 << 30);
+      clearTimeout(t);
+      return t;
+    };
+    // The stop finishes when the test says so: Docker kills the container then.
+    const stopDone = deferred<void>();
+    const sleeps: number[] = [];
+    next.deployments.stopSettleSleep = async (ms) => {
+      sleeps.push(ms);
+      await stopDone.promise;
+    };
+    const finishStop = () => {
+      docker.healthByProject.set(project, [killed()]);
+      stopDone.resolve();
+    };
+    return { next, docker, sleeps, finishStop };
+  }
+
+  async function persisted(on: LifecycleSystem, id: string): Promise<{ status: string; lifecycleState: string }> {
+    return JSON.parse(await on.storage.readFileAsString(`deployments/${id}/metadata.json`));
+  }
+
+  it('reconciliation does not report running for a container that is still stopping; it settles once the stop ends', async () => {
+    const { deploymentId, jobId } = await restartCutShort();
+    const { next, docker, sleeps, finishStop } = nextServer(deploymentId);
+    await next.deployments.warmUp();
+
+    // The stop is still in progress: nothing is decided yet.
+    await waitUntil(() => sleeps.length > 0);
+    expect(docker.stoppingQueries[0]?.projectName).toBe(`hola-${deploymentId}`);
+    expect((await persisted(next, deploymentId)).status).toBe('installing');
+    expect((await next.deployments.getDeployment(deploymentId)).status).not.toBe('running');
+
+    finishStop();
+    await waitUntil(async () => (await persisted(next, deploymentId)).status !== 'installing');
+    const record = await persisted(next, deploymentId);
+    expect(record).toMatchObject({ status: 'error', lifecycleState: 'failed' });
+    const log = next.logging.recentLogs({ kind: 'deployment', id: deploymentId }).map((l) => l.message);
+    expect(
+      log.some((m) => m.startsWith('Startup: the restart the server restart interrupted had started stopping fixture')),
+    ).toBe(true);
+    expect(
+      log.some(
+        (m) => m.startsWith('Startup reconciliation:') && m.includes('restart job the server restart cut short'),
+      ),
+    ).toBe(true);
+    expect((await next.jobs.getJob(jobId))?.status).toBe('failed');
+  });
+
+  it('a job queued while the stop runs waits for it, and then really brings the app up', async () => {
+    const { deploymentId } = await restartCutShort();
+    const { next, docker, sleeps, finishStop } = nextServer(deploymentId);
+    await next.deployments.warmUp();
+    await waitUntil(() => sleeps.length > 0);
+
+    const { jobId } = await next.deployments.executeAction(deploymentId, { action: 'start' });
+    await new Promise((r) => setTimeout(r, 100));
+    // Nothing touched the containers while Docker was still stopping one.
+    expect(docker.composeCalls.filter((c) => c.command === 'up' || c.command === 'pull')).toEqual([]);
+
+    // The stop ends with the container killed; the start then starts it again.
+    finishStop();
+    docker.composeUp = async (...args) => {
+      docker.healthByProject.set(`hola-${deploymentId}`, [up('c0ffee000002')]);
+      return ControlledDocker.prototype.composeUp.apply(docker, args);
+    };
+    const job = await waitForJob(next.jobs, jobId!);
+    expect(job.status).toBe('completed');
+    expect((await next.deployments.getDeployment(deploymentId)).status).toBe('running');
+  });
+
+  it('an unreadable event log is treated as a stop that may be in progress, not as none', async () => {
+    const { deploymentId } = await restartCutShort();
+    const { next, sleeps, finishStop } = nextServer(deploymentId, { failEventLog: true });
+    await next.deployments.warmUp();
+    await waitUntil(() => sleeps.length > 0);
+    expect((await persisted(next, deploymentId)).status).toBe('installing');
+    finishStop();
+    await waitUntil(async () => (await persisted(next, deploymentId)).status !== 'installing');
+    expect((await persisted(next, deploymentId)).status).toBe('error');
+  });
+
+  it('the wait is bounded: a container still running past its grace period is reported as it is', async () => {
+    const { deploymentId } = await restartCutShort();
+    const { next, docker } = nextServer(deploymentId);
+    let now = Date.now();
+    next.deployments.stopSettleNow = () => now;
+    next.deployments.stopSettleSleep = async (ms) => {
+      now += ms;
+    };
+    await next.deployments.warmUp();
+    await waitUntil(async () => (await persisted(next, deploymentId)).status !== 'installing');
+    expect((await persisted(next, deploymentId)).status).toBe('running');
+    // It looked until the grace period (30 s) plus the margin had passed, and no longer.
+    expect(now - docker.stoppingByProject.get(`hola-${deploymentId}`)![0].signalledAt).toBeGreaterThanOrEqual(35_000);
+    expect(now - docker.stoppingByProject.get(`hola-${deploymentId}`)![0].signalledAt).toBeLessThan(37_000);
+  });
+
+  it('legacy: an app settled running after the stop still gets its restart that rejoins hola', async () => {
+    const { deploymentId } = await restartCutShort();
+    const prev = process.env.HOLA_APP_NETWORK_ISOLATION;
+    process.env.HOLA_APP_NETWORK_ISOLATION = 'legacy';
+    try {
+      const { next, docker, sleeps } = nextServer(deploymentId);
+      docker.existingNetworks.set('hola', []); // the app is on its own network only
+      const stopDone = deferred<void>();
+      next.deployments.stopSettleSleep = async (ms) => {
+        sleeps.push(ms);
+        await stopDone.promise;
+      };
+      await next.deployments.warmUp();
+      await waitUntil(() => sleeps.length > 0);
+      // The boot-time isolation pass ran while the stop was still in progress.
+      await next.deployments.networkIsolationStarted();
+      const jobsBefore = (await next.jobs.listJobs({ deploymentId })).length;
+      // A `compose restart` the old server started: the daemon ends the stop and starts the container again.
+      docker.healthByProject.set(`hola-${deploymentId}`, [up('c0ffee000002')]);
+      stopDone.resolve();
+      await waitUntil(async () => (await persisted(next, deploymentId)).status !== 'installing');
+      // The restart that rejoins hola, queued once the status is known.
+      await waitUntil(async () => (await next.jobs.listJobs({ deploymentId })).length === jobsBefore + 1);
+    } finally {
+      if (prev === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
+      else process.env.HOLA_APP_NETWORK_ISOLATION = prev;
+    }
+  });
+
+  it('with no stop in progress, reconciliation decides at once, as before', async () => {
+    const { deploymentId } = await restartCutShort();
+    const docker = new ControlledDocker();
+    docker.healthByProject.set(`hola-${deploymentId}`, [up()]);
+    const next = makeLifecycleSystem(dataRoot, { versions, docker });
+    let slept = false;
+    next.deployments.stopSettleSleep = async () => {
+      slept = true;
+    };
+    await next.deployments.warmUp();
+    expect((await persisted(next, deploymentId)).status).toBe('running');
+    expect(slept).toBe(false);
+  });
+});
+
+describe('a job that brings an app up is completed only if its containers run (#849)', () => {
+  let dataRoot: string;
+  beforeEach(async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hola-up-postcondition-'));
+  });
+  afterEach(async () => {
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+
+  it.each(['restart', 'start'] as const)(
+    '%s: `up` succeeds but the container is stopped under it -> failed, error',
+    async (action) => {
+      const sys = makeLifecycleSystem(dataRoot, { versions });
+      const { deploymentId } = await installApp(sys, '1.0.0');
+      const project = `hola-${deploymentId}`;
+      sys.docker.healthByProject.set(project, [up()]);
+      // The in-flight stop lands right after `up` returns.
+      sys.docker.composeUp = async (...args) => {
+        const res = await ControlledDocker.prototype.composeUp.apply(sys.docker, args);
+        sys.docker.healthByProject.set(project, [killed()]);
+        return res;
+      };
+      const { jobId } = await sys.deployments.executeAction(deploymentId, { action });
+      const job = await waitForJob(sys.jobs, jobId!);
+      expect(job.status).toBe('failed');
+      // A restart names the service that ran before it; a start has no "before".
+      expect(job.error).toContain(
+        action === 'restart' ? 'fixture is not running' : "none of the app's containers is running",
+      );
+      expect(job.error).toContain('Exited (137)');
+      expect((await sys.deployments.getDeployment(deploymentId)).status).toBe('error');
+    },
+  );
+
+  it('restart: a service that ran before and is down after fails the job, naming it', async () => {
+    const sys = makeLifecycleSystem(dataRoot, { versions });
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    const project = `hola-${deploymentId}`;
+    sys.docker.composePs = async (_p, name) => ({
+      name,
+      services: ['web', 'db'].map((s) => ({ name: s, state: 'running' as const, status: 'Up', image: 'x', ports: [] })),
+      configFiles: [],
+    });
+    sys.docker.healthByProject.set(project, [
+      { name: 'web', state: 'exited', status: 'Exited (137) 1 second ago', exitCode: 137 },
+      { name: 'db', state: 'running', status: 'Up 1 minute' },
+    ]);
+    const { jobId } = await sys.deployments.executeAction(deploymentId, { action: 'restart' });
+    const job = await waitForJob(sys.jobs, jobId!);
+    expect(job.status).toBe('failed');
+    expect(job.error).toContain('web is not running');
+  });
+
+  it('a running app passes, and a Docker that cannot be asked after `up` leaves the job completed', async () => {
+    const sys = makeLifecycleSystem(dataRoot, { versions });
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    sys.docker.healthByProject.set(`hola-${deploymentId}`, [up()]);
+    const ok = await sys.deployments.executeAction(deploymentId, { action: 'restart' });
+    expect((await waitForJob(sys.jobs, ok.jobId!)).status).toBe('completed');
+
+    sys.docker.failHealthChecks = true;
+    const unknown = await sys.deployments.executeAction(deploymentId, { action: 'restart' });
+    expect((await waitForJob(sys.jobs, unknown.jobId!)).status).toBe('completed');
+    const log = sys.logging.recentLogs({ kind: 'deployment', id: deploymentId }).map((l) => l.message);
+    expect(
+      log.some((m) => m.startsWith("Could not check that the app's containers are running after the restart")),
+    ).toBe(true);
+  });
+});

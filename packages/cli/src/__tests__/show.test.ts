@@ -108,6 +108,22 @@ describe('hola show / deployments signature column (spec 013)', () => {
     await runShow('gitea-1', {}, { sdk });
     expect(logs.find((l) => l.startsWith('Isolation:'))).toContain('enforced');
     logs = [];
+    // #848: an app still on the shared network does not claim its own.
+    Object.assign(d, {
+      networkIsolation: {
+        mode: 'enforce',
+        notInForce: {
+          services: ['web'],
+          since: 't',
+          message: 'containers of web are still running on the shared hola network',
+        },
+      },
+    });
+    await runShow('gitea-1', {}, { sdk });
+    const notInForce = logs.find((l) => l.startsWith('Isolation:'));
+    expect(notInForce).toContain('NOT in force for this app: containers of web are still running');
+    expect(notInForce).not.toContain('enforced');
+    logs = [];
     Object.assign(d, { networkIsolation: { mode: 'legacy' } });
     await runShow('gitea-1', {}, { sdk });
     expect(logs.find((l) => l.startsWith('Isolation:'))).toContain('OFF');

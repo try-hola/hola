@@ -1,5 +1,5 @@
 import { HolaSdk } from '@hola/sdk';
-import type { GetDeploymentResponse, NetworkIsolationMode } from '@hola/shared';
+import type { GetDeploymentResponse, NetworkIsolationMode, NetworkIsolationNotInForce } from '@hola/shared';
 
 import { isUnauthorizedError } from '../../lib/deploy-flow';
 import { signatureLines } from '../../lib/signature-text';
@@ -15,8 +15,14 @@ export interface ShowOptions {
 /**
  * The host-wide app network isolation mode (spec 012, FR-010), worded so that
  * `legacy` reads as isolation being OFF. Absent from a server that predates it.
+ * Under `enforce`, an app that still has containers on the shared network says
+ * so instead of claiming its own network (#848).
  */
-export function isolationText(mode: NetworkIsolationMode | undefined): string | undefined {
+export function isolationText(
+  mode: NetworkIsolationMode | undefined,
+  notInForce?: NetworkIsolationNotInForce,
+): string | undefined {
+  if (mode === 'enforce' && notInForce) return `NOT in force for this app: ${notInForce.message}`;
   if (mode === 'enforce') return 'enforced (this app runs on its own network)';
   if (mode === 'legacy')
     return 'OFF (host-wide legacy mode: every app shares the hola network; HOLA_APP_NETWORK_ISOLATION=legacy)';
@@ -56,7 +62,7 @@ export async function runShow(deploymentId: string, opts: ShowOptions, injected?
     if (d.status === 'stopped') console.log(`${'Hint:'.padEnd(13)}start it with 'hola start ${d.id}'`);
     // #774: why the status has not moved, when queued work waits on SSO.
     if (d.waitingOn) console.log(`${'Waiting:'.padEnd(13)}${waitingOnDetail(d.waitingOn)}`);
-    const isolation = isolationText(d.networkIsolation?.mode);
+    const isolation = isolationText(d.networkIsolation?.mode, d.networkIsolation?.notInForce);
     if (isolation) console.log(`${'Isolation:'.padEnd(13)}${isolation}`);
     for (const line of signatureLines(d.signature)) console.log(line);
     for (const line of supplyChainLines(d.supplyChain)) console.log(line);

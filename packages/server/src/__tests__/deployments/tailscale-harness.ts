@@ -98,14 +98,23 @@ export async function makeTsSystem(): Promise<TsSystem> {
   wrap('composeRemoveService', (a) => `rm:${a[2]}`);
   wrap('removeVolume', (a) => `rmvolume:${a[0]}`);
   wrap('removeNetwork', (a) => `rmnetwork:${a[0]}`);
-  docker.composePs = async (_p: string, projectName: string) => ({
-    name: projectName,
-    services: [
-      { name: 'app', state: 'running', status: 'Up', image: 'x', ports: [] },
-      ...(companionRunning.value ? [{ name: 'hola-tailscale', state: 'running', status: 'Up', image: 'x', ports: [] }] : []),
-    ],
-    configFiles: [],
-  }) as any;
+  docker.composePs = async (_p: string, projectName: string) =>
+    ({
+      name: projectName,
+      services: [
+        { name: 'app', state: 'running', status: 'Up', image: 'x', ports: [] },
+        ...(companionRunning.value
+          ? [{ name: 'hola-tailscale', state: 'running', status: 'Up', image: 'x', ports: [] }]
+          : []),
+      ],
+      configFiles: [],
+    }) as any;
+  // The by-label view reports the same containers as `compose ps` above: a job
+  // that brings the app up checks it there (#849).
+  docker.composeHealth = async () => [
+    { name: 'app', state: 'running', status: 'Up' },
+    ...(companionRunning.value ? [{ name: 'hola-tailscale', state: 'running' as const, status: 'Up' }] : []),
+  ];
   for (const op of ['withdraw', 'signOut', 'signIn', 'applyServe'] as const) {
     const orig = (tailscale as any)[op].bind(tailscale);
     (tailscale as any)[op] = async (...a: any[]) => {
@@ -115,15 +124,33 @@ export async function makeTsSystem(): Promise<TsSystem> {
   }
 
   const deployments = new RealDeploymentService(
-    storage, jobs, docker, drafts, routing, logging, new MockProvisionerService(),
-    undefined, undefined, undefined, undefined, tailscale,
+    storage,
+    jobs,
+    docker,
+    drafts,
+    routing,
+    logging,
+    new MockProvisionerService(),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    tailscale,
   );
   deployments.tsPollIntervalMs = 5;
   deployments.tsHookBudgetMs = 500;
   deployments.tsOffboardBudgetMs = 500;
 
   const sys: TsSystem = {
-    dataRoot, storage, jobs, drafts, deployments, docker, tailscale, companionRunning, events,
+    dataRoot,
+    storage,
+    jobs,
+    drafts,
+    deployments,
+    docker,
+    tailscale,
+    companionRunning,
+    events,
     async cleanup() {
       if (prev === undefined) delete process.env.HOLA_APPS_BIND_ROOT;
       else process.env.HOLA_APPS_BIND_ROOT = prev;

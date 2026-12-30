@@ -58,7 +58,21 @@ export interface ReconcileRecord {
   activeReleaseId?: string;
   /** Whether `releaseId` is one of this deployment's releases. */
   isOwnRelease(releaseId: string): boolean;
+  /**
+   * The action of the lifecycle job the restart interrupted, when there was one
+   * (#849). A start-like one (see {@link START_LIKE_ACTIONS}) that leaves no
+   * container running did not leave the app stopped ON PURPOSE.
+   */
+  interruptedAction?: string;
 }
+
+/**
+ * Actions whose job was there to leave the app running. Nobody stopped an app
+ * whose such job a restart interrupted: reading it `stopped` would make every
+ * later re-apply job treat the outage as the operator's stop (#712) and leave
+ * it down without saying why.
+ */
+export const START_LIKE_ACTIONS: ReadonlySet<string> = new Set(['start', 'restart', 'deploy', 'rollback', 'profiles']);
 
 /** Statuses that only make sense while a job is moving the deployment. */
 export const TRANSIENT_STATUSES: ReadonlySet<string> = new Set(['installing', 'updating']);
@@ -73,6 +87,8 @@ export const TRANSIENT_STATUSES: ReadonlySet<string> = new Set(['installing', 'u
  *   other releases → `error` / `failed`: nothing names what is running
  * - otherwise (a container from the active release, or no release labels):
  *   - any container running (or restarting) → `running` / `active`
+ *   - containers present, none running, and the interrupted job was a
+ *     start-like one (#849) → `error` / `failed`: nobody stopped the app
  *   - containers present, none running → `stopped` / `stopped`
  *   - no containers → `error` / `failed`, the operation was interrupted
  */
@@ -118,6 +134,17 @@ export function decideReconciledStatus(
       status: 'running',
       lifecycleState: 'active',
       reason: `Interrupted while '${previous}'; containers are running, so the app is marked running.`,
+    };
+  }
+  const interrupted = record?.interruptedAction;
+  if (containers.length > 0 && interrupted && START_LIKE_ACTIONS.has(interrupted)) {
+    const states = containers.map((c) => `${c.name}: ${c.status || c.state}`).join(', ');
+    return {
+      status: 'error',
+      lifecycleState: 'failed',
+      reason:
+        `Interrupted while '${previous}': the ${interrupted} job the server restart cut short left none of the app's containers ` +
+        `running (${states}). The app was not stopped on purpose; start it again.`,
     };
   }
   if (containers.length > 0) {

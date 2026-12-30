@@ -66,6 +66,7 @@ import type {
   AddDeploymentGrantsRequest,
   DeploymentGrantChangeResponse,
   NetworkIsolationMode,
+  NetworkIsolationNotInForce,
   ScanSummaryView,
   SupersessionAssessment,
 } from '@hola/shared';
@@ -212,9 +213,17 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { rm, chmod } from 'node:fs/promises';
 import type { HealthCheckable, ServiceHealth } from './types';
 import type { StorageService } from './storage';
-import type { JobService, JobContext } from './jobs';
+import type { JobService, JobContext, InterruptedJob } from './jobs';
 import { JobCancelledError, JobDeferredError, DeploymentLocks } from './jobs';
-import type { ComposeProfileSet, ComposeProfiles, DockerService } from './docker';
+import type {
+  ComposeHealthContainer,
+  ComposeProfileSet,
+  ComposeProfiles,
+  DockerService,
+  NetworkContainer,
+  StoppingContainer,
+} from './docker';
+import { DEFAULT_STOP_GRACE_MS } from './docker';
 import {
   composeServiceProfiles,
   planProfileChange,
@@ -404,8 +413,35 @@ const DEFERRED_ON_STOP_MESSAGES: Record<DeferrableReason, string> = {
   'boot-heal': 'The boot health restart was not run: the app was stopped after it was queued.',
 };
 
+/**
+ * Startup settling of a stop the previous server started (#849): the margin
+ * past a container's grace period, at which Docker has killed it; how often a
+ * container still stopping is looked at; and how far back the event log is
+ * read for a job with no recorded start.
+ */
+const STOP_SETTLE_MARGIN_MS = 5_000;
+const STOP_SETTLE_POLL_MS = 1_000;
+const STOP_LOOKBACK_MS = 15 * 60_000;
+
 /** How often a re-apply job deferred on SSO probes Authentik again (#774). */
 const SSO_RETRY_INTERVAL_MS = 60_000;
+
+/**
+ * How many times, in all, this process runs the restart that moves an app off
+ * the shared `hola` network under `enforce` before it stops retrying and only
+ * reports it (#848).
+ */
+const ISOLATION_MIGRATION_ATTEMPTS = 3;
+/** Delay before the first retry of a failed isolation-migration restart; doubled for each later one (#848). */
+const ISOLATION_MIGRATION_RETRY_MS = 60_000;
+/** Container states in which a container on a network is reachable through it. */
+const LIVE_CONTAINER_STATES: ReadonlySet<string> = new Set(['running', 'restarting', 'paused']);
+
+/** One line of an error, short enough to quote in a status message. */
+function shortCause(error: unknown): string {
+  const text = (error instanceof Error ? error.message : String(error)).split('\n')[0]?.trim() || 'unknown error';
+  return text.length > 300 ? `${text.slice(0, 297)}...` : text;
+}
 
 /**
  * Spec 024 (FR-012): the longest a rollback waits for the superseded-version
@@ -3863,6 +3899,12 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     return resolveIsolationMode().mode;
   }
 
+  /** Why isolation is not in force for this app yet (#848); only the real service moves apps. */
+  protected isolationNotInForce(deploymentId: string): NetworkIsolationNotInForce | undefined {
+    void deploymentId;
+    return undefined;
+  }
+
   async getDeployment(deploymentId: string): Promise<GetDeploymentResponse> {
     await this.ensureLoaded();
     this.logger.info('Getting deployment', { deploymentId });
@@ -3881,7 +3923,8 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     if (siblings) detail.siblings = siblings;
     // Spec 012 FR-010: the mode is host-wide, but the detail must say when
     // isolation is off — the operator reading one app is the one who needs to know.
-    detail.networkIsolation = { mode: this.networkIsolationMode() };
+    const notInForce = this.isolationNotInForce(deploymentId);
+    detail.networkIsolation = { mode: this.networkIsolationMode(), ...(notInForce ? { notInForce } : {}) };
     await this.enrichUpdateInfo([detail]);
     // What a default rollback would do (#584), for the dashboard's rollback
     // dialog: the same assessment `rollback` refuses on, so the two cannot
@@ -4695,6 +4738,30 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   public prepareExpiryScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
   /** Schedules the once-per-boot health pass (spec 014 FR-033); overridable in tests. */
   public bootHealScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
+  /** Schedules the retry of a failed isolation-migration restart (#848); overridable in tests. */
+  public isolationRetryScheduler = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
+  /**
+   * Deployments under `enforce` with containers still on the shared `hola`
+   * network that a restart would move (#848), and why they are still there.
+   * Shown on the deployment detail (`networkIsolation.notInForce`); cleared by
+   * the next lifecycle job that succeeds, which re-materializes the app.
+   */
+  private readonly isolationNotices = new Map<string, NetworkIsolationNotInForce>();
+  /** The isolation-migration attempt a deployment is on, this process (#848). */
+  private readonly isolationAttempts = new Map<string, number>();
+  /**
+   * Deployments whose interrupted job left a container stopping (#849): settled
+   * once the stop has finished. Every lifecycle job of the deployment waits for it.
+   */
+  private readonly stopSettles = new Map<string, Promise<void>>();
+  /** Waits between looks at a container that is still stopping (#849); overridable in tests. */
+  public stopSettleSleep = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const t = setTimeout(resolve, ms);
+      t.unref?.();
+    });
+  /** The clock the in-flight stop wait measures its bound against (#849); overridable in tests. */
+  public stopSettleNow = (): number => Date.now();
   private bootHealScheduled = false;
   /**
    * Deployments recorded `running` when this process loaded, until the boot
@@ -4751,6 +4818,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /** The isolation mode in force (surfaced on the deployment detail). */
   override networkIsolationMode(): NetworkIsolationMode {
     return this.isolation.mode;
+  }
+
+  protected override isolationNotInForce(deploymentId: string): NetworkIsolationNotInForce | undefined {
+    return this.isolation.mode === 'enforce' ? this.isolationNotices.get(deploymentId) : undefined;
   }
 
   /**
@@ -9566,43 +9637,169 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const pointerJob = interrupted.find(
         (j) => j.deploymentId === deployment.id && movedPointerTo(j.payload, deployment.currentReleaseId),
       );
-      if (!transient && !pointerJob) continue;
-      const jobs = await this.jobService.listJobs({ deploymentId: deployment.id });
-      if (jobs.some((j) => j.status === 'queued' || j.status === 'running')) continue; // the job settles it (FR-032)
+      // The newest lifecycle job of this deployment the restart cut short (#849).
+      const lifecycleJob = [...interrupted]
+        .reverse()
+        .find((j) => j.deploymentId === deployment.id && typeof j.payload.action === 'string');
+      if (!transient && !pointerJob && !lifecycleJob) continue;
 
-      let observed: ObservedProject;
-      try {
-        observed = {
-          kind: 'containers',
-          containers: await this.dockerService.composeHealth(this.projectName(deployment.id)),
-        };
-      } catch (err) {
-        observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
+      // That job may have asked Docker to stop a container, and Docker finishes
+      // a stop whoever asked for it: the container then still reads `running`
+      // until its grace period ends and it is killed. Deciding now would report
+      // it running. So the decision (and every job of the deployment) waits for
+      // the stop, bounded by the container's own grace period; meanwhile the
+      // record keeps its status. Not awaited: boot must not wait on one app.
+      if (lifecycleJob) {
+        const stopping = await this.inFlightStops(deployment, lifecycleJob);
+        if (stopping.length > 0) {
+          const settle = this.settleAfterInFlightStops(deployment, stopping, lifecycleJob, { transient, pointerJob })
+            .catch((err) => {
+              this.logger.warn('Could not settle an app after a stop the previous server started', {
+                deploymentId: deployment.id,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            })
+            .finally(() => this.stopSettles.delete(deployment.id));
+          this.stopSettles.set(deployment.id, settle);
+          continue;
+        }
       }
-      const previous = transient ? deployment.status : String(pointerJob?.payload.action);
-      const decision = decideReconciledStatus(previous, observed, {
-        activeReleaseId: deployment.currentReleaseId,
-        isOwnRelease: (id) => this.releases.get(id)?.deploymentId === deployment.id,
-      });
-      const logBoth = async (level: 'info' | 'warn' | 'error' | 'debug', message: string) => {
-        await this.loggingService.logDeployment(deployment.id, level, message).catch(() => undefined);
-      };
-      if (decision.revertToReleaseId) {
-        await this.revertInterruptedPointer(deployment, decision, pointerJob?.payload, logBoth);
-      } else {
-        deployment.status = decision.status;
-        deployment.lifecycleState = decision.lifecycleState;
-        deployment.lastUpdated = new Date().toISOString();
-        await this.persistDeployment(deployment);
-      }
-      this.logger.warn('Reconciled an interrupted deployment at startup', {
-        deploymentId: deployment.id,
-        previous,
-        status: deployment.status,
-        ...(decision.revertToReleaseId ? { revertedTo: decision.revertToReleaseId } : {}),
-      });
-      await logBoth(decision.status === 'error' ? 'error' : 'warn', `Startup reconciliation: ${decision.reason}`);
+      if (!transient && !pointerJob) continue;
+      await this.settleInterruptedDeployment(deployment, { transient, pointerJob, lifecycleJob });
     }
+  }
+
+  /**
+   * The containers of `deployment` still stopping at startup because `job`
+   * (interrupted by the restart) stopped them (#849). When the event log cannot
+   * be read, every running container is assumed to be stopping, with Docker's
+   * default grace period: waiting for nothing costs seconds, deciding too early
+   * reports a stopped app running.
+   */
+  private async inFlightStops(deployment: EnhancedDeploymentDetail, job: InterruptedJob): Promise<StoppingContainer[]> {
+    const project = this.projectName(deployment.id);
+    const since = job.startedAt ? new Date(job.startedAt) : new Date(this.stopSettleNow() - STOP_LOOKBACK_MS);
+    try {
+      return await this.dockerService.stoppingContainers(project, since);
+    } catch (error) {
+      this.logger.warn('Could not read the Docker event log; waiting out a possible stop before settling', {
+        deploymentId: deployment.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      let containers: ComposeHealthContainer[];
+      try {
+        containers = await this.dockerService.composeHealth(project);
+      } catch {
+        return []; // Docker cannot be asked at all: the decision says so
+      }
+      const now = this.stopSettleNow();
+      return containers
+        .filter((c) => c.state === 'running' || c.state === 'restarting')
+        .map((c) => ({ id: c.id ?? c.name, service: c.name, signalledAt: now, graceMs: DEFAULT_STOP_GRACE_MS }));
+    }
+  }
+
+  /**
+   * Wait until none of `stopping` runs any more, or its grace period (from the
+   * signal) plus {@link STOP_SETTLE_MARGIN_MS} has passed — Docker kills the
+   * container at the end of it — then settle the deployment from what Docker
+   * shows THEN (#849). A container still running past that bound was not being
+   * stopped after all (or was restarted), and is reported as it is.
+   */
+  private async settleAfterInFlightStops(
+    deployment: EnhancedDeploymentDetail,
+    stopping: StoppingContainer[],
+    job: InterruptedJob,
+    facts: { transient: boolean; pointerJob?: InterruptedJob },
+  ): Promise<void> {
+    const project = this.projectName(deployment.id);
+    const deadline = Math.max(...stopping.map((s) => s.signalledAt + s.graceMs)) + STOP_SETTLE_MARGIN_MS;
+    const names = [...new Set(stopping.map((s) => s.service))].sort().join(', ');
+    const action = String(job.payload.action);
+    const waitS = Math.max(0, Math.ceil((deadline - this.stopSettleNow()) / 1000));
+    this.logger.warn('A stop the previous server started is still in progress; settling the app once it has finished', {
+      deploymentId: deployment.id,
+      action,
+      containers: names,
+      waitS,
+    });
+    await this.loggingService
+      .logDeployment(
+        deployment.id,
+        'warn',
+        `Startup: the ${action} the server restart interrupted had started stopping ${names}, and Docker is still ` +
+          `stopping ${stopping.length === 1 ? 'it' : 'them'}. Waiting up to ${waitS} s for the stop to finish before ` +
+          `deciding the app's status.`,
+      )
+      .catch(() => undefined);
+    const ids = new Set(stopping.map((s) => s.id));
+    for (;;) {
+      let containers: ComposeHealthContainer[];
+      try {
+        containers = await this.dockerService.composeHealth(project);
+      } catch {
+        break; // the decision below asks again, and says so if it still cannot
+      }
+      const still = containers.some(
+        (c) =>
+          (c.state === 'running' || c.state === 'restarting') &&
+          (c.id ? [...ids].some((id) => id.startsWith(c.id!) || c.id!.startsWith(id)) : ids.has(c.name)),
+      );
+      const left = deadline - this.stopSettleNow();
+      if (!still || left <= 0) break;
+      await this.stopSettleSleep(Math.min(STOP_SETTLE_POLL_MS, left));
+    }
+    if (!this.deployments.has(deployment.id)) return;
+    if (!facts.transient && !facts.pointerJob) return;
+    await this.settleInterruptedDeployment(deployment, { ...facts, lifecycleJob: job });
+  }
+
+  /**
+   * Settle one interrupted deployment from what Docker reports now (FR-030,
+   * #655). Left alone while a job of it is queued or running: that job settles
+   * it (FR-032).
+   */
+  private async settleInterruptedDeployment(
+    deployment: EnhancedDeploymentDetail,
+    facts: { transient: boolean; pointerJob?: InterruptedJob; lifecycleJob?: InterruptedJob },
+  ): Promise<void> {
+    const { transient, pointerJob, lifecycleJob } = facts;
+    const jobs = await this.jobService.listJobs({ deploymentId: deployment.id });
+    if (jobs.some((j) => j.status === 'queued' || j.status === 'running')) return; // the job settles it (FR-032)
+
+    let observed: ObservedProject;
+    try {
+      observed = {
+        kind: 'containers',
+        containers: await this.dockerService.composeHealth(this.projectName(deployment.id)),
+      };
+    } catch (err) {
+      observed = { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
+    }
+    const previous = transient ? deployment.status : String(pointerJob?.payload.action);
+    const decision = decideReconciledStatus(previous, observed, {
+      activeReleaseId: deployment.currentReleaseId,
+      isOwnRelease: (id) => this.releases.get(id)?.deploymentId === deployment.id,
+      ...(typeof lifecycleJob?.payload.action === 'string' ? { interruptedAction: lifecycleJob.payload.action } : {}),
+    });
+    const logBoth = async (level: 'info' | 'warn' | 'error' | 'debug', message: string) => {
+      await this.loggingService.logDeployment(deployment.id, level, message).catch(() => undefined);
+    };
+    if (decision.revertToReleaseId) {
+      await this.revertInterruptedPointer(deployment, decision, pointerJob?.payload, logBoth);
+    } else {
+      deployment.status = decision.status;
+      deployment.lifecycleState = decision.lifecycleState;
+      deployment.lastUpdated = new Date().toISOString();
+      await this.persistDeployment(deployment);
+    }
+    this.logger.warn('Reconciled an interrupted deployment at startup', {
+      deploymentId: deployment.id,
+      previous,
+      status: deployment.status,
+      ...(decision.revertToReleaseId ? { revertedTo: decision.revertToReleaseId } : {}),
+    });
+    await logBoth(decision.status === 'error' ? 'error' : 'warn', `Startup reconciliation: ${decision.reason}`);
   }
 
   /**
@@ -11875,6 +12072,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       await this.loggingService.logDeployment(deploymentId, level, message);
     };
 
+    // A stop the previous server started is still running on this app (#849):
+    // nothing may act on its containers until it has finished, or this job
+    // could report the app running and the stop then take it down.
+    const settling = this.stopSettles.get(deploymentId);
+    if (settling) {
+      await ctx.log('info', 'Waiting for a stop the previous server started on this app to finish…');
+      await settling;
+      if (!this.deployments.has(deploymentId)) return false;
+    }
+
     // Immutable target release (F10, #524, #538). A deploy or rollback job
     // records WHICH release it was created to bring up, and everything
     // downstream — `materializeCompose`, `provisionAuth`, `writeInstanceMarkers`
@@ -12062,6 +12269,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // The published address of a `tailscale-only` app (registry feed) follows
         // the setting and the last observed tailnet name; refresh the feed.
         if (hadPrivateIngress) await this.reconcileAppRegistry();
+        // Completed only if the app is really up (#849): every service that ran before still runs.
+        await this.assertRunningAfterUp(
+          deployment,
+          action,
+          [...before].filter(([, svc]) => svc.running).map(([name]) => name),
+          logBoth,
+        );
         nextStatus = 'running';
         nextLifecycle = 'active';
       } else {
@@ -12228,6 +12442,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // The published address of a `tailscale-only` app (registry feed) follows
         // the setting and the last observed tailnet name; refresh the feed.
         if (hadPrivateIngress) await this.reconcileAppRegistry();
+        await this.assertRunningAfterUp(deployment, action, [], logBoth);
         nextStatus = 'running';
         nextLifecycle = 'active';
       }
@@ -12242,6 +12457,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       delete deployment.waitingOn;
       this.deployments.set(deploymentId, deployment);
       await this.persistDeployment(deployment);
+      // Re-materialized the enforce way, or taken down: nothing of it is left on `hola` (#848).
+      this.clearIsolationNotice(deploymentId);
       // `compose up` succeeded: the identity record may now name this release
       // as the running one, and the env record its env (hola#658).
       if (nextStatus === 'running') await this.confirmInstanceMarkers(deployment);
@@ -12272,8 +12489,54 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         `Deployment action '${action}' failed: ${error instanceof Error ? error.message : String(error)}`,
       );
       if (action === 'deploy' && !reachedUp) await this.revertUnstartedPromote(deployment, ctx.payload, logBoth);
+      // Still on `hola` after the failure: retried (a migration restart) or reported, never silent (#848).
+      await this.reviewIsolationAfterFailure(deployment, action, ctx.payload, error).catch((err) => {
+        this.logger.warn('Could not review network isolation after a failed job', {
+          deploymentId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
       throw error;
     }
+  }
+
+  /**
+   * The post-condition of every job that brings an app up (#849): `compose up`
+   * returning is not proof that the app runs. A container can be stopped under
+   * it (a stop the previous server started, finishing after this job's `up`),
+   * or crash at once. So the job is completed only when at least one container
+   * of the project runs and so does every service in `expected` (for a restart,
+   * the services that ran before it); otherwise it fails, naming what is not
+   * running, and the deployment reads `error` instead of `running`. A Docker
+   * that cannot be asked right after a successful `up` is not evidence either
+   * way: that is logged and the job stands.
+   */
+  private async assertRunningAfterUp(
+    deployment: EnhancedDeploymentDetail,
+    action: string,
+    expected: readonly string[],
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<void> {
+    let containers: ComposeHealthContainer[];
+    try {
+      containers = await this.dockerService.composeHealth(this.projectName(deployment.id));
+    } catch (error) {
+      await logBoth(
+        'warn',
+        `Could not check that the app's containers are running after the ${action} (${shortCause(error)}).`,
+      );
+      return;
+    }
+    const isUp = (c: ComposeHealthContainer) => c.state === 'running' || c.state === 'restarting';
+    const down = expected.filter((name) => !containers.some((c) => c.name === name && isUp(c)));
+    if (containers.some(isUp) && down.length === 0) return;
+    const states = containers.length
+      ? containers.map((c) => `${c.name}: ${c.status || c.state}`).join(', ')
+      : 'no containers';
+    const what = down.length
+      ? `${down.join(', ')} ${down.length === 1 ? 'is' : 'are'} not running`
+      : "none of the app's containers is running";
+    throw new Error(`The ${action} finished, but ${what} (${states}). Check the app's logs, then start it again.`);
   }
 
   /** Derive the Traefik routing rule for a deployment's active release. Carries the
@@ -12464,10 +12727,31 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   }
 
   /**
-   * Queue one restart for each running deployment on the wrong side of the mode:
-   * under `enforce`, one with a container still on `hola` that a restart takes
-   * off it; under `legacy`, a routed one with none on it. Idempotent across
-   * boots (a moved app is skipped).
+   * Queue one restart for each deployment on the wrong side of the mode.
+   *
+   * Under `legacy`: a running, routed deployment with no container on `hola`.
+   *
+   * Under `enforce`: a deployment with a container still on `hola` that a
+   * restart takes off it (#848). Which ones are restarted depends on the status:
+   *  - `running`: always, as before (any container of it on `hola` counts);
+   *  - `error`: when a container of it is RUNNING there. Its last job failed —
+   *    typically a migration restart that timed out against SSO — and the old
+   *    containers kept serving on the shared network. A restart is what the
+   *    failed job was doing, and is retried with a bound
+   *    ({@link reviewIsolationAfterFailure});
+   *  - `stopped`: never. The operator stopped it, and a stop removes its
+   *    containers (`compose down`); a container of it running on `hola` was
+   *    started outside Hola, and starting the app is not ours to decide. It is
+   *    reported instead (`networkIsolation.notInForce` and a warning). The
+   *    same goes for an `error` left by a stop that failed (its lifecycle state
+   *    still reads `stopped`): the operator asked for the app to be down;
+   *  - `installing`/`updating`: a job is moving it (reconciliation settles the
+   *    others first) and re-materializes it the enforce way; if that job fails,
+   *    its failure is reviewed like any other.
+   * An exited container on `hola` exposes nothing and is moved by the app's next
+   * start, so it only counts for a running deployment, as before.
+   *
+   * Idempotent across boots (a moved app is skipped).
    *
    * A pre-012 package can join `hola` through its OWN compose (`external` /
    * `name: hola`), which no render undoes. Such a service is not counted: a
@@ -12476,14 +12760,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * `hola` — what an older render attached there, which the restart removes.
    */
   private async queueIsolationMigrations(): Promise<void> {
-    const onHola = new Map<string, Set<string>>();
+    let onNetwork: NetworkContainer[];
     try {
-      for (const c of await this.dockerService.containersOnNetwork('hola')) {
-        if (!c.project) continue;
-        const services = onHola.get(c.project) ?? new Set<string>();
-        services.add(c.service);
-        onHola.set(c.project, services);
-      }
+      onNetwork = await this.dockerService.containersOnNetwork('hola');
     } catch (error) {
       this.logger.warn('Could not list containers on the hola network; no isolation migration queued', {
         error: error instanceof Error ? error.message : String(error),
@@ -12491,29 +12770,267 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       return;
     }
     for (const deployment of this.deployments.values()) {
-      if (!deployment.currentReleaseId || deployment.status !== 'running') continue;
-      const servicesOnHola = onHola.get(this.projectName(deployment.id));
-      let needsMove: boolean;
-      if (this.isolation.mode === 'enforce') {
-        needsMove =
-          servicesOnHola !== undefined && (await this.holaServicesARestartMoves(deployment, servicesOnHola)).length > 0;
-      } else {
-        needsMove = !servicesOnHola && hasTraefikRoute(deployment.tailscaleIngress);
+      if (!deployment.currentReleaseId) continue;
+      // A stop the previous server started is still running (#849): the
+      // deployment's status is not decided yet, so neither is whether it must
+      // move. Decide once the stop has finished, under either mode.
+      const settling = this.stopSettles.get(deployment.id);
+      if (settling) {
+        void settling.then(() => this.recheckIsolation(deployment.id));
+        continue;
       }
-      if (!needsMove) continue;
-      try {
-        await this.queueAction(deployment, 'restart', 'isolation-migration');
-        this.logger.info('Queued a restart to apply the network isolation mode', {
-          deploymentId: deployment.id,
-          mode: this.isolation.mode,
-        });
-      } catch (error) {
-        this.logger.warn('Could not queue the isolation migration restart', {
-          deploymentId: deployment.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      if (this.isolation.mode === 'enforce') await this.moveOffHola(deployment, onNetwork);
+      else await this.rejoinHola(deployment, onNetwork);
     }
+  }
+
+  /**
+   * The `legacy` half of {@link queueIsolationMigrations} for one deployment:
+   * a running, routed deployment with no container on `hola` is restarted so
+   * it joins it again.
+   */
+  private async rejoinHola(deployment: EnhancedDeploymentDetail, onNetwork: NetworkContainer[]): Promise<void> {
+    if (deployment.status !== 'running') return;
+    const project = this.projectName(deployment.id);
+    if (onNetwork.some((c) => c.project === project) || !hasTraefikRoute(deployment.tailscaleIngress)) return;
+    try {
+      await this.queueAction(deployment, 'restart', 'isolation-migration');
+      this.logger.info('Queued a restart to apply the network isolation mode', {
+        deploymentId: deployment.id,
+        mode: this.isolation.mode,
+      });
+    } catch (error) {
+      this.logger.warn('Could not queue the isolation migration restart', {
+        deploymentId: deployment.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * The `enforce` half of {@link queueIsolationMigrations} for one deployment,
+   * given every container on `hola`: queue the restart that moves it, or say
+   * why isolation is not in force for it. Also what a retry runs (#848).
+   */
+  private async moveOffHola(deployment: EnhancedDeploymentDetail, onNetwork: NetworkContainer[]): Promise<void> {
+    const project = this.projectName(deployment.id);
+    const ofApp = onNetwork.filter((c) => c.project === project);
+    const live = ofApp.filter((c) => LIVE_CONTAINER_STATES.has(c.state));
+    // Only a running deployment counts an exited container (see queueIsolationMigrations).
+    const counted = deployment.status === 'running' ? ofApp : live;
+    if (counted.length === 0) {
+      this.clearIsolationNotice(deployment.id);
+      return;
+    }
+    const moves = await this.holaServicesARestartMoves(deployment, new Set(counted.map((c) => c.service)));
+    if (moves.length === 0) {
+      this.clearIsolationNotice(deployment.id);
+      return;
+    }
+    const liveMoves = moves.filter((s) => live.some((c) => c.service === s));
+    // A stop that failed reads `error` but keeps the stop's lifecycle state: the
+    // operator asked for the app to be down, and a restart would start it.
+    if (deployment.status === 'error' && deployment.lifecycleState === 'stopped') {
+      const message =
+        `The last stop of this app failed, and containers of ${liveMoves.join(', ')} are still running on the shared ` +
+        `hola network, so network isolation is not in force for them. Hola does not start an app that was being ` +
+        `stopped: stop it again (hola stop ${deployment.id}), or start it (hola start ${deployment.id}) to move it ` +
+        `to its own network.`;
+      await this.noteIsolationNotInForce(deployment.id, liveMoves, message, { log: 'warn' });
+      return;
+    }
+    if (deployment.status === 'stopped') {
+      const message =
+        `This app is stopped, but containers of ${liveMoves.join(', ')} are running on the shared hola network ` +
+        `(started outside Hola), so network isolation is not in force for them. Hola does not start a stopped app: ` +
+        `stop those containers, or start the app (hola start ${deployment.id}) to move it to its own network.`;
+      await this.noteIsolationNotInForce(deployment.id, liveMoves, message, { log: 'warn' });
+      return;
+    }
+    if (deployment.status !== 'running' && deployment.status !== 'error') {
+      // A job is moving it; its outcome is reviewed (reviewIsolationAfterFailure).
+      return;
+    }
+    const attempt = this.isolationAttempts.get(deployment.id) ?? 1;
+    this.isolationAttempts.set(deployment.id, attempt);
+    const wasError = deployment.status === 'error';
+    try {
+      await this.queueAction(deployment, 'restart', 'isolation-migration');
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      this.logger.warn('Could not queue the isolation migration restart', {
+        deploymentId: deployment.id,
+        error: cause,
+      });
+      await this.noteIsolationNotInForce(
+        deployment.id,
+        moves,
+        `Containers of ${moves.join(', ')} are still on the shared hola network, and the restart that moves them ` +
+          `could not be queued (${cause}). Restart the app (hola restart ${deployment.id}) to move it.`,
+        { log: 'warn' },
+      );
+      return;
+    }
+    this.logger.info('Queued a restart to apply the network isolation mode', {
+      deploymentId: deployment.id,
+      mode: this.isolation.mode,
+      ...(wasError ? { status: 'error' } : {}),
+      attempt,
+    });
+    const why = wasError
+      ? `This app is in error and containers of ${moves.join(', ')} are still running on the shared hola network`
+      : `Containers of ${moves.join(', ')} are still on the shared hola network`;
+    await this.noteIsolationNotInForce(
+      deployment.id,
+      moves,
+      `${why}; a restart that moves it to its own network is queued (attempt ${attempt} of ${ISOLATION_MIGRATION_ATTEMPTS}).`,
+      { log: wasError ? 'warn' : undefined },
+    );
+  }
+
+  /** Look at `hola` again for one deployment and move it, or report it (#848, #849). */
+  private async recheckIsolation(deploymentId: string): Promise<void> {
+    const deployment = this.deployments.get(deploymentId);
+    if (!deployment?.currentReleaseId) return;
+    try {
+      const onNetwork = await this.dockerService.containersOnNetwork('hola');
+      if (this.isolation.mode === 'enforce') await this.moveOffHola(deployment, onNetwork);
+      else await this.rejoinHola(deployment, onNetwork);
+    } catch (error) {
+      this.logger.warn('Could not check whether an app is still on the hola network', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * After a lifecycle job failed under `enforce` (#848): if the app still has a
+   * container running on `hola` that a restart would move, isolation is not in
+   * force for it, and that must not end silently. A failed isolation-migration
+   * restart is retried, at most {@link ISOLATION_MIGRATION_ATTEMPTS} attempts
+   * in all, with a growing delay; past that, and for any other failed job (an
+   * operator's restart, a deploy, a stop — never retried as a restart, which
+   * would start the app being stopped), the record says so and names the
+   * cause. The SSO gate's deferral (#774) is not a failure and never gets here.
+   */
+  private async reviewIsolationAfterFailure(
+    deployment: EnhancedDeploymentDetail,
+    action: string,
+    payload: Record<string, unknown>,
+    error: unknown,
+  ): Promise<void> {
+    if (this.isolation.mode !== 'enforce' || action === 'delete') return;
+    if (!deployment.currentReleaseId || !this.deployments.has(deployment.id)) return;
+    let onNetwork: NetworkContainer[];
+    try {
+      onNetwork = await this.dockerService.containersOnNetwork('hola');
+    } catch (err) {
+      this.logger.warn('Could not check whether a failed app is still on the hola network', {
+        deploymentId: deployment.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+    const project = this.projectName(deployment.id);
+    const live = onNetwork.filter((c) => c.project === project && LIVE_CONTAINER_STATES.has(c.state));
+    const moves = live.length
+      ? await this.holaServicesARestartMoves(deployment, new Set(live.map((c) => c.service)))
+      : [];
+    if (moves.length === 0) {
+      this.clearIsolationNotice(deployment.id);
+      return;
+    }
+    const cause = shortCause(error);
+    const onHola = `Network isolation is not in force for this app: containers of ${moves.join(', ')} are still running on the shared hola network`;
+    if (action === 'stop') {
+      // Never retried as a restart: that would start the app the operator is stopping.
+      await this.noteIsolationNotInForce(
+        deployment.id,
+        moves,
+        `${onHola}, because the stop failed (${cause}). Stop the app again (hola stop ${deployment.id}) once the ` +
+          `cause is fixed.`,
+        { log: 'warn' },
+      );
+      return;
+    }
+    if (deferrableReasonOf(action, payload) !== 'isolation-migration') {
+      await this.noteIsolationNotInForce(
+        deployment.id,
+        moves,
+        `${onHola}, because the ${action} failed before it moved them (${cause}). ` +
+          `Restart the app (hola restart ${deployment.id}) once the cause is fixed.`,
+        { log: 'warn' },
+      );
+      return;
+    }
+    const attempt = this.isolationAttempts.get(deployment.id) ?? 1;
+    if (attempt >= ISOLATION_MIGRATION_ATTEMPTS) {
+      await this.noteIsolationNotInForce(
+        deployment.id,
+        moves,
+        `${onHola}: the restart that moves them failed ${attempt} times (last: ${cause}), and is not retried ` +
+          `again. Restart the app (hola restart ${deployment.id}) once the cause is fixed.`,
+        { log: 'error' },
+      );
+      return;
+    }
+    const delayMs = ISOLATION_MIGRATION_RETRY_MS * 2 ** (attempt - 1);
+    this.isolationAttempts.set(deployment.id, attempt + 1);
+    await this.noteIsolationNotInForce(
+      deployment.id,
+      moves,
+      `${onHola}: the restart that moves them failed (attempt ${attempt} of ${ISOLATION_MIGRATION_ATTEMPTS}: ${cause}). ` +
+        `It is retried in ${Math.round(delayMs / 1000)} s.`,
+      { log: 'warn' },
+    );
+    const timer = this.isolationRetryScheduler(() => {
+      void this.retryIsolationMigration(deployment.id, delayMs);
+    }, delayMs);
+    timer.unref?.();
+  }
+
+  /** The delayed retry of a failed isolation-migration restart (#848). */
+  private async retryIsolationMigration(deploymentId: string, delayMs: number): Promise<void> {
+    try {
+      await this.ensureLoaded();
+      if (!this.deployments.has(deploymentId)) return;
+      // Another job is moving it: look again once that one has had its turn.
+      if (this.jobService.isDeploymentBusy(deploymentId)) {
+        const timer = this.isolationRetryScheduler(() => {
+          void this.retryIsolationMigration(deploymentId, delayMs);
+        }, delayMs);
+        timer.unref?.();
+        return;
+      }
+      await this.recheckIsolation(deploymentId);
+    } catch (error) {
+      this.logger.warn('The isolation migration retry failed', {
+        deploymentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** Record, log and write to the deployment log why isolation is not in force for an app (#848). */
+  private async noteIsolationNotInForce(
+    deploymentId: string,
+    services: string[],
+    message: string,
+    opts: { log?: 'warn' | 'error' } = {},
+  ): Promise<void> {
+    const since = this.isolationNotices.get(deploymentId)?.since ?? new Date().toISOString();
+    this.isolationNotices.set(deploymentId, { services: [...services].sort(), since, message });
+    const level = opts.log;
+    if (!level) return;
+    this.logger.warn('Network isolation is not in force for an app', { deploymentId, services, message });
+    await this.loggingService.logDeployment(deploymentId, level, message).catch(() => undefined);
+  }
+
+  /** The app was re-materialized (or is gone): drop what {@link noteIsolationNotInForce} recorded. */
+  private clearIsolationNotice(deploymentId: string): void {
+    this.isolationNotices.delete(deploymentId);
+    this.isolationAttempts.delete(deploymentId);
   }
 
   /**
