@@ -254,6 +254,44 @@ describe('isolation of apps that are not running (#848)', () => {
     expect(deploymentLog(second, id).some((m) => m.includes('network isolation is not in force'))).toBe(true);
   });
 
+  test('an app whose stop failed is never started at start-up, but its containers on hola are reported', async () => {
+    const first = makeSystem();
+    const id = await install(first);
+    // The operator stopped it and `compose down` failed: the record reads
+    // `error`, the stop intent (`lifecycleState: stopped`) stays, and the
+    // containers keep running on hola.
+    first.docker.composeDown = async () => ({ success: false, output: 'timed out stopping containers' });
+    const stop = await first.deployments.executeAction(id, { action: 'stop' });
+    expect((await waitForJob(first.jobs, stop.jobId!)).status).toBe('failed');
+    const failed = JSON.parse(await first.storage.readFileAsString(`deployments/${id}/metadata.json`));
+    expect(failed.status).toBe('error');
+    expect(failed.lifecycleState).toBe('stopped');
+
+    const second = makeSystem({ docker: onHola(id) });
+    await boot(second);
+    expect(await restarts(second, id)).toBe(1); // the install's own: a restart would undo the stop
+    const detail = await second.deployments.getDeployment(id);
+    expect(detail.status).toBe('error');
+    expect(detail.networkIsolation?.notInForce?.services).toEqual(['web']);
+    expect(detail.networkIsolation?.notInForce?.message).toContain('stop');
+    expect(deploymentLog(second, id).some((m) => m.includes('network isolation is not in force'))).toBe(true);
+  });
+
+  test('under enforce, a stop that fails with the containers still on hola is reported, not retried', async () => {
+    const first = makeSystem();
+    const id = await install(first);
+    const second = makeSystem({ docker: onHola(id) });
+    await boot(second);
+    await settle(second, id); // the migration restart (the mock leaves the container listed on hola)
+    second.docker.composeDown = async () => ({ success: false, output: 'timed out stopping containers' });
+    const stop = await second.deployments.executeAction(id, { action: 'stop' });
+    expect((await waitForJob(second.jobs, stop.jobId!)).status).toBe('failed');
+    const detail = await second.deployments.getDeployment(id);
+    expect(detail.networkIsolation?.notInForce?.services).toEqual(['web']);
+    expect(detail.networkIsolation?.notInForce?.message).toContain('stop failed');
+    expect(second.retries).toHaveLength(0);
+  });
+
   test('an exited container on hola exposes nothing: an app in error or stopped is left alone and not reported', async () => {
     const first = makeSystem();
     const failed = await install(first, 'failed');

@@ -232,6 +232,35 @@ describe('a server switch during a restart (#849)', () => {
     expect(now - docker.stoppingByProject.get(`hola-${deploymentId}`)![0].signalledAt).toBeLessThan(37_000);
   });
 
+  it('legacy: an app settled running after the stop still gets its restart that rejoins hola', async () => {
+    const { deploymentId } = await restartCutShort();
+    const prev = process.env.HOLA_APP_NETWORK_ISOLATION;
+    process.env.HOLA_APP_NETWORK_ISOLATION = 'legacy';
+    try {
+      const { next, docker, sleeps } = nextServer(deploymentId);
+      docker.existingNetworks.set('hola', []); // the app is on its own network only
+      const stopDone = deferred<void>();
+      next.deployments.stopSettleSleep = async (ms) => {
+        sleeps.push(ms);
+        await stopDone.promise;
+      };
+      await next.deployments.warmUp();
+      await waitUntil(() => sleeps.length > 0);
+      // The boot-time isolation pass ran while the stop was still in progress.
+      await next.deployments.networkIsolationStarted();
+      const jobsBefore = (await next.jobs.listJobs({ deploymentId })).length;
+      // A `compose restart` the old server started: the daemon ends the stop and starts the container again.
+      docker.healthByProject.set(`hola-${deploymentId}`, [up('c0ffee000002')]);
+      stopDone.resolve();
+      await waitUntil(async () => (await persisted(next, deploymentId)).status !== 'installing');
+      // The restart that rejoins hola, queued once the status is known.
+      await waitUntil(async () => (await next.jobs.listJobs({ deploymentId })).length === jobsBefore + 1);
+    } finally {
+      if (prev === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
+      else process.env.HOLA_APP_NETWORK_ISOLATION = prev;
+    }
+  });
+
   it('with no stop in progress, reconciliation decides at once, as before', async () => {
     const { deploymentId } = await restartCutShort();
     const docker = new ControlledDocker();

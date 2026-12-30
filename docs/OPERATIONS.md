@@ -610,6 +610,8 @@ OIDC sign-in. Authentik's Postgres sits on the internal `hola-identity` network.
     is the usual cause. After the third failure Hola stops retrying, and says so.
   - A **stopped** app is never started for this. If a container of it is still
     running on `hola`, Hola reports it: stop that container, or start the app.
+    The same goes for an app in `error` because its stop failed: it is
+    reported, not restarted. Stop it again, or start it.
   - Until the app is off `hola`, `hola show <deploymentId>` prints `Isolation: NOT
     in force for this app: …`, with the reason, and the app's log has a warning.
     `GET /api/deployments/<id>` carries the same thing in

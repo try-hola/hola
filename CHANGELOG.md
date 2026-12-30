@@ -16,7 +16,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   - An app in `error` with containers running on `hola` is now restarted too, and a failed
     isolation restart is retried twice (60 s, then 120 s).
   - A stopped app is never started, but a container of it still running on `hola` is
-    reported.
+    reported. Nor is an app whose stop failed: it is reported, not restarted.
   - Until the app is off `hola`, `hola show` prints `Isolation: NOT in force for this app`
     with the reason. The deployment carries `networkIsolation.notInForce`, and the app's log
     has a warning.

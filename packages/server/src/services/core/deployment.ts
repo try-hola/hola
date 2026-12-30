@@ -437,18 +437,6 @@ const ISOLATION_MIGRATION_RETRY_MS = 60_000;
 /** Container states in which a container on a network is reachable through it. */
 const LIVE_CONTAINER_STATES: ReadonlySet<string> = new Set(['running', 'restarting', 'paused']);
 
-/** Compose project → the services with a container in `containers`. */
-function servicesByProject(containers: readonly NetworkContainer[]): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  for (const c of containers) {
-    if (!c.project) continue;
-    const services = out.get(c.project) ?? new Set<string>();
-    services.add(c.service);
-    out.set(c.project, services);
-  }
-  return out;
-}
-
 /** One line of an error, short enough to quote in a status message. */
 function shortCause(error: unknown): string {
   const text = (error instanceof Error ? error.message : String(error)).split('\n')[0]?.trim() || 'unknown error';
@@ -12754,7 +12742,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    *  - `stopped`: never. The operator stopped it, and a stop removes its
    *    containers (`compose down`); a container of it running on `hola` was
    *    started outside Hola, and starting the app is not ours to decide. It is
-   *    reported instead (`networkIsolation.notInForce` and a warning);
+   *    reported instead (`networkIsolation.notInForce` and a warning). The
+   *    same goes for an `error` left by a stop that failed (its lifecycle state
+   *    still reads `stopped`): the operator asked for the app to be down;
    *  - `installing`/`updating`: a job is moving it (reconciliation settles the
    *    others first) and re-materializes it the enforce way; if that job fails,
    *    its failure is reviewed like any other.
@@ -12779,33 +12769,41 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       });
       return;
     }
-    const onHola = servicesByProject(onNetwork);
     for (const deployment of this.deployments.values()) {
       if (!deployment.currentReleaseId) continue;
-      if (this.isolation.mode === 'enforce') {
-        // A stop the previous server started is still running (#849): decide once it has finished.
-        const settling = this.stopSettles.get(deployment.id);
-        if (settling) {
-          void settling.then(() => this.recheckIsolation(deployment.id));
-          continue;
-        }
-        await this.moveOffHola(deployment, onNetwork);
+      // A stop the previous server started is still running (#849): the
+      // deployment's status is not decided yet, so neither is whether it must
+      // move. Decide once the stop has finished, under either mode.
+      const settling = this.stopSettles.get(deployment.id);
+      if (settling) {
+        void settling.then(() => this.recheckIsolation(deployment.id));
         continue;
       }
-      if (deployment.status !== 'running') continue;
-      if (onHola.get(this.projectName(deployment.id)) || !hasTraefikRoute(deployment.tailscaleIngress)) continue;
-      try {
-        await this.queueAction(deployment, 'restart', 'isolation-migration');
-        this.logger.info('Queued a restart to apply the network isolation mode', {
-          deploymentId: deployment.id,
-          mode: this.isolation.mode,
-        });
-      } catch (error) {
-        this.logger.warn('Could not queue the isolation migration restart', {
-          deploymentId: deployment.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      if (this.isolation.mode === 'enforce') await this.moveOffHola(deployment, onNetwork);
+      else await this.rejoinHola(deployment, onNetwork);
+    }
+  }
+
+  /**
+   * The `legacy` half of {@link queueIsolationMigrations} for one deployment:
+   * a running, routed deployment with no container on `hola` is restarted so
+   * it joins it again.
+   */
+  private async rejoinHola(deployment: EnhancedDeploymentDetail, onNetwork: NetworkContainer[]): Promise<void> {
+    if (deployment.status !== 'running') return;
+    const project = this.projectName(deployment.id);
+    if (onNetwork.some((c) => c.project === project) || !hasTraefikRoute(deployment.tailscaleIngress)) return;
+    try {
+      await this.queueAction(deployment, 'restart', 'isolation-migration');
+      this.logger.info('Queued a restart to apply the network isolation mode', {
+        deploymentId: deployment.id,
+        mode: this.isolation.mode,
+      });
+    } catch (error) {
+      this.logger.warn('Could not queue the isolation migration restart', {
+        deploymentId: deployment.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -12830,6 +12828,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       return;
     }
     const liveMoves = moves.filter((s) => live.some((c) => c.service === s));
+    // A stop that failed reads `error` but keeps the stop's lifecycle state: the
+    // operator asked for the app to be down, and a restart would start it.
+    if (deployment.status === 'error' && deployment.lifecycleState === 'stopped') {
+      const message =
+        `The last stop of this app failed, and containers of ${liveMoves.join(', ')} are still running on the shared ` +
+        `hola network, so network isolation is not in force for them. Hola does not start an app that was being ` +
+        `stopped: stop it again (hola stop ${deployment.id}), or start it (hola start ${deployment.id}) to move it ` +
+        `to its own network.`;
+      await this.noteIsolationNotInForce(deployment.id, liveMoves, message, { log: 'warn' });
+      return;
+    }
     if (deployment.status === 'stopped') {
       const message =
         `This app is stopped, but containers of ${liveMoves.join(', ')} are running on the shared hola network ` +
@@ -12881,11 +12890,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
 
   /** Look at `hola` again for one deployment and move it, or report it (#848, #849). */
   private async recheckIsolation(deploymentId: string): Promise<void> {
-    if (this.isolation.mode !== 'enforce') return;
     const deployment = this.deployments.get(deploymentId);
     if (!deployment?.currentReleaseId) return;
     try {
-      await this.moveOffHola(deployment, await this.dockerService.containersOnNetwork('hola'));
+      const onNetwork = await this.dockerService.containersOnNetwork('hola');
+      if (this.isolation.mode === 'enforce') await this.moveOffHola(deployment, onNetwork);
+      else await this.rejoinHola(deployment, onNetwork);
     } catch (error) {
       this.logger.warn('Could not check whether an app is still on the hola network', {
         deploymentId,
@@ -12900,8 +12910,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * force for it, and that must not end silently. A failed isolation-migration
    * restart is retried, at most {@link ISOLATION_MIGRATION_ATTEMPTS} attempts
    * in all, with a growing delay; past that, and for any other failed job (an
-   * operator's restart, a deploy), the record says so and names the cause. The
-   * SSO gate's deferral (#774) is not a failure and never gets here.
+   * operator's restart, a deploy, a stop — never retried as a restart, which
+   * would start the app being stopped), the record says so and names the
+   * cause. The SSO gate's deferral (#774) is not a failure and never gets here.
    */
   private async reviewIsolationAfterFailure(
     deployment: EnhancedDeploymentDetail,
@@ -12909,7 +12920,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     payload: Record<string, unknown>,
     error: unknown,
   ): Promise<void> {
-    if (this.isolation.mode !== 'enforce' || action === 'stop' || action === 'delete') return;
+    if (this.isolation.mode !== 'enforce' || action === 'delete') return;
     if (!deployment.currentReleaseId || !this.deployments.has(deployment.id)) return;
     let onNetwork: NetworkContainer[];
     try {
@@ -12932,6 +12943,17 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     }
     const cause = shortCause(error);
     const onHola = `Network isolation is not in force for this app: containers of ${moves.join(', ')} are still running on the shared hola network`;
+    if (action === 'stop') {
+      // Never retried as a restart: that would start the app the operator is stopping.
+      await this.noteIsolationNotInForce(
+        deployment.id,
+        moves,
+        `${onHola}, because the stop failed (${cause}). Stop the app again (hola stop ${deployment.id}) once the ` +
+          `cause is fixed.`,
+        { log: 'warn' },
+      );
+      return;
+    }
     if (deferrableReasonOf(action, payload) !== 'isolation-migration') {
       await this.noteIsolationNotInForce(
         deployment.id,
