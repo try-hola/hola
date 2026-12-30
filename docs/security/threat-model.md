@@ -96,8 +96,12 @@ findings, and whether they still hold, are in [september-findings.md](september-
    - *The network path is wider than the endpoint.* The gateway joins an app's network, so its
      network identity can reach other services there; only its configuration confines it to the
      consented endpoint ([#661](https://github.com/try-hola/hola/issues/661),
-     [#740](https://github.com/try-hola/hola/issues/740)). The checks of this from a real host have
-     not been run.
+     [#740](https://github.com/try-hola/hola/issues/740)). Apps still cannot reach each other or the
+     gateway's admin port. On a real host (2026-12-30), the checks from an app's network passed: the
+     gateway's admin port, the token adapter, the control plane and another app were unreachable,
+     and a caller on the app's network was refused even with a valid credential. Those checks
+     probed the token adapter and the control plane by name only; probing them by address is still
+     to run.
    - *Token deletion uses an administrator credential.* Deleting a user's OAuth access and refresh
      tokens (`/api/v3/oauth2/access_tokens/`, `…/refresh_tokens/`) uses
      `HOLA_AUTHENTIK_BOOTSTRAP_TOKEN` ([#747](https://github.com/try-hola/hola/issues/747)).
