@@ -92,10 +92,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     >
       {/* Brand */}
       <div className="h-[calc(60px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-[60px] md:pt-0 flex-none flex items-center gap-3 px-[18px] border-b border-border-soft">
-        <div className="w-[30px] h-[30px] flex-none rounded-lg bg-gradient-to-br from-primary to-violet flex items-center justify-center text-white font-bold text-[17px] shadow-[0_2px_10px_rgba(91,140,255,0.4)]">
-          h
-        </div>
-        {!isCollapsed && <div className="font-semibold text-[17px] tracking-[-0.01em]">Hola</div>}
+        {isCollapsed ? (
+          <img src="/brand/hola-mark-512.png" alt="Hola" width={30} height={30} className="w-[30px] h-[30px] flex-none" />
+        ) : (
+          <img src="/brand/hola-logo-480.png" alt="Hola" width={96} height={33} className="h-[33px] w-auto flex-none" />
+        )}
         {!isDesktop && (
           <button
             type="button"
