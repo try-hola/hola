@@ -893,10 +893,18 @@ from Docker** at startup instead of staying `installing`: containers running →
 
 Every restart, start, deploy and rollback also checks that the app's containers
 run once Compose has returned. A restart checks every service that ran before it.
-If they do not run, the job fails, naming the services and their state, and is
-not reported as completed. Compose can return success here: the first `up` after
-an interrupted recreate only clears up the replacement container. Start the app
-again. An upgrade the server stopped in the
+Compose can return success with nothing started: after an interrupted recreate,
+the first `up` can remove the old container and leave its replacement created
+but not started (Docker Compose v5.7.1 does this). So when the check finds an app
+down after a successful `up`, Hola runs the same `up` exactly once more and checks
+again (#854). The app's log has a warning that says so, naming what was not
+running. If the app runs then, the job
+is completed. This includes the isolation migration's restart at startup, so an
+app an interrupted restart left down comes back, off `hola`, without an operator.
+Only if it still does not run does the job fail, naming the services and their
+state, and it is not reported as completed: check the app's logs, then start it
+again. A failed `up` is never run again, and the second `up` is never repeated.
+An upgrade the server stopped in the
 middle of is undone rather than finished: its deploy job fails at startup, the
 previous release stays (or becomes again) the active one, and nothing is
 pulled or started. Run the upgrade again. After a host reboot, one health pass

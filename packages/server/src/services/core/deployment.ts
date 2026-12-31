@@ -12237,16 +12237,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           await this.removeDeselectedProfileServices(deployment, previous, composeDir, logBoth);
         }
         await this.prepareRenamedProjectNetworks(deploymentId, composeDir, projectName, migrating, logBoth);
-        const res = await this.dockerService.composeUp(
-          composeDir,
-          projectName,
-          registryAuth,
-          await this.composeProfiles(deployment.id),
-          {
+        const upProfiles = await this.composeProfiles(deployment.id);
+        const composeUp = () =>
+          this.dockerService.composeUp(composeDir, projectName, registryAuth, upProfiles, {
             timeoutMs: COMPOSE_UP_TIMEOUT_MS,
             forceRecreate: migrating.migrating,
-          },
-        );
+          });
+        const res = await composeUp();
         output = res.output;
         if (!res.success) throw new Error(res.output);
         // Spec 012: Traefik and the channel services join this app's own
@@ -12270,11 +12267,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // the setting and the last observed tailnet name; refresh the feed.
         if (hadPrivateIngress) await this.reconcileAppRegistry();
         // Completed only if the app is really up (#849): every service that ran before still runs.
+        // If not, the same `up` runs once more first (#854).
         await this.assertRunningAfterUp(
           deployment,
           action,
           [...before].filter(([, svc]) => svc.running).map(([name]) => name),
           logBoth,
+          async () => {
+            const again = await composeUp();
+            output = `${output}\n${again.output}`;
+            if (again.success) await this.reconcilePlatformAttachments(deploymentId, logBoth);
+            return again;
+          },
         );
         nextStatus = 'running';
         nextLifecycle = 'active';
@@ -12418,16 +12422,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         }
         reachedUp = true;
         await this.prepareRenamedProjectNetworks(deploymentId, composeDir, projectName, migrating, logBoth);
-        const res = await this.dockerService.composeUp(
-          composeDir,
-          projectName,
-          registryAuth,
-          await this.composeProfiles(deployment.id),
-          {
+        const upProfiles = await this.composeProfiles(deployment.id);
+        const composeUp = () =>
+          this.dockerService.composeUp(composeDir, projectName, registryAuth, upProfiles, {
             timeoutMs: COMPOSE_UP_TIMEOUT_MS,
             forceRecreate: migrating.migrating,
-          },
-        );
+          });
+        const res = await composeUp();
         output = res.output;
         if (!res.success) throw new Error(res.output);
         // Spec 012: Traefik and the channel services join this app's own
@@ -12442,7 +12443,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // The published address of a `tailscale-only` app (registry feed) follows
         // the setting and the last observed tailnet name; refresh the feed.
         if (hadPrivateIngress) await this.reconcileAppRegistry();
-        await this.assertRunningAfterUp(deployment, action, [], logBoth);
+        await this.assertRunningAfterUp(deployment, action, [], logBoth, async () => {
+          const again = await composeUp();
+          output = `${output}\n${again.output}`;
+          if (again.success) await this.reconcilePlatformAttachments(deploymentId, logBoth);
+          return again;
+        });
         nextStatus = 'running';
         nextLifecycle = 'active';
       }
@@ -12510,13 +12516,50 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * running, and the deployment reads `error` instead of `running`. A Docker
    * that cannot be asked right after a successful `up` is not evidence either
    * way: that is logged and the job stands.
+   *
+   * Before failing, the same `compose up` runs exactly once more (`upAgain`),
+   * and the check is made again (#854). After an interrupted recreate, the
+   * first `up` can exit 0 having removed the old container and left the
+   * replacement the cut-short one created unstarted (Docker Compose v5.7.1
+   * does); the second one starts the app. The retry
+   * is logged as a warning naming the reason. It is never repeated, and it is
+   * only reached after an `up` that succeeded: a failed `up` fails the job
+   * before this check.
    */
   private async assertRunningAfterUp(
     deployment: EnhancedDeploymentDetail,
     action: string,
     expected: readonly string[],
     logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+    upAgain: () => Promise<{ success: boolean; output: string }>,
   ): Promise<void> {
+    const first = await this.notRunningAfterUp(deployment, action, expected, logBoth);
+    if (first === undefined) return;
+    await logBoth(
+      'warn',
+      `${first} Running \`compose up\` once more: after an interrupted recreate, the first \`up\` can exit 0 ` +
+        `having started nothing.`,
+    );
+    const again = await upAgain();
+    if (!again.success) await logBoth('warn', `The second \`compose up\` failed: ${shortCause(again.output)}`);
+    const second = await this.notRunningAfterUp(deployment, action, expected, logBoth);
+    if (second === undefined) {
+      await logBoth('info', `The second \`compose up\` started the app: its containers are running.`);
+      return;
+    }
+    throw new Error(`${second} Check the app's logs, then start it again.`);
+  }
+
+  /**
+   * What {@link assertRunningAfterUp} checks, once: `undefined` when the app
+   * runs (or Docker cannot be asked, which is logged), else what is not running.
+   */
+  private async notRunningAfterUp(
+    deployment: EnhancedDeploymentDetail,
+    action: string,
+    expected: readonly string[],
+    logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
+  ): Promise<string | undefined> {
     let containers: ComposeHealthContainer[];
     try {
       containers = await this.dockerService.composeHealth(this.projectName(deployment.id));
@@ -12525,18 +12568,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         'warn',
         `Could not check that the app's containers are running after the ${action} (${shortCause(error)}).`,
       );
-      return;
+      return undefined;
     }
     const isUp = (c: ComposeHealthContainer) => c.state === 'running' || c.state === 'restarting';
     const down = expected.filter((name) => !containers.some((c) => c.name === name && isUp(c)));
-    if (containers.some(isUp) && down.length === 0) return;
+    if (containers.some(isUp) && down.length === 0) return undefined;
     const states = containers.length
       ? containers.map((c) => `${c.name}: ${c.status || c.state}`).join(', ')
       : 'no containers';
     const what = down.length
       ? `${down.join(', ')} ${down.length === 1 ? 'is' : 'are'} not running`
       : "none of the app's containers is running";
-    throw new Error(`The ${action} finished, but ${what} (${states}). Check the app's logs, then start it again.`);
+    return `The ${action} finished, but ${what} (${states}).`;
   }
 
   /** Derive the Traefik routing rule for a deployment's active release. Carries the

@@ -7,7 +7,22 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **An app an interrupted recreate left down now comes back on the first start**
+  ([#854](https://github.com/try-hola/hola/issues/854)): after a restart cut short by a server
+  switch, the first `compose up` can exit 0 with nothing running (Docker Compose v5.7.1 does).
+  The restart, start, deploy or rollback then failed, and so did the isolation migration's
+  restart under `enforce` (the rc.25 qualification run), so the app stayed down until an
+  operator started it again.
+  - When a job's `up` succeeds but the app's containers do not run, or a restart's
+    services that ran before it do not, Hola now runs the same `up` once more and checks
+    again. The app's log has a warning naming the reason.
+  - The job fails, with the same message as before, only if the app still does not run. A
+    failed `up` is not run again, and the second `up` is never repeated. See
+    [OPERATIONS.md](docs/OPERATIONS.md#restart-recovery).
+- Maintainer qualification harness only: `mcp-isolation-roundtrip` records the host's Docker
+  Compose version (`composeVersion`) in its detail, whether it passes or fails.
 
 ## 0.11.0-rc.25 (`cli-v0.11.0-rc.25`), 2026-12-30
 

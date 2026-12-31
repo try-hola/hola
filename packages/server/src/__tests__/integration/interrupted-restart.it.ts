@@ -13,7 +13,12 @@
  * directory. The container is still `running` for the rest of its grace
  * period; it then exits 137. B must never report the app `running` in that
  * window (it used to, at once), must settle it as failed once the stop has
- * finished, and must bring it up again on a `start`, which it then checks.
+ * finished, and must bring it up again on the first `start`, which it then
+ * checks (#854: a first `up` that starts nothing is run once more).
+ *
+ * The enforce case does the same under a switch from `legacy` to `enforce`:
+ * the isolation migration's restart, not an operator, brings the app back,
+ * off the shared `hola` network.
  *
  * Gated like the other `*.it.ts` files: skipped, visibly, when no daemon answers.
  */
@@ -91,6 +96,27 @@ async function signalled(project: string, since: number): Promise<boolean> {
     `docker events --since ${since} --until "$(date +%s.%N)" --filter type=container --filter event=kill --filter "label=com.docker.compose.project=${project}" --format '{{.Action}}'`,
   );
   return r.stdout.includes('kill');
+}
+
+/** Which containers of the project are attached to the shared `hola` network, as `<state>`. */
+async function onHola(project: string): Promise<string[]> {
+  const r = await sh(
+    `docker ps -a --filter network=hola --filter "label=com.docker.compose.project=${project}" --format '{{.State}}'`,
+  );
+  expect(r.ok).toBe(true);
+  return r.stdout.trim().split('\n').filter(Boolean).sort();
+}
+
+/**
+ * Whether the job ran `compose up` a second time (#854) depends on the
+ * Compose version, so it is reported rather than asserted: the guarantee is
+ * the job's outcome.
+ */
+function reportSecondUp(b: { logging: RealLoggingService }, id: string): void {
+  const again = b.logging
+    .recentLogs({ kind: 'deployment', id })
+    .filter((l) => l.message.includes('Running `compose up` once more'));
+  console.info(`[#854] second \`compose up\` runs: ${again.length}${again.length ? ` (${again[0]!.message})` : ''}`);
 }
 
 describe.skipIf(!dockerOk)('a restart cut short by a server switch (real daemon, #849)', () => {
@@ -233,7 +259,7 @@ describe.skipIf(!dockerOk)('a restart cut short by a server switch (real daemon,
     a.deployments.stopPlatformAttachments();
     // The daemon is still waiting out the grace period: the container runs.
     expect(await fixtureStates(project)).toContain('running 0');
-    return { id, project, jobId: restart.jobId!, signalledAt };
+    return { id, project, jobId: restart.jobId!, installJobId: created.jobId!, signalledAt };
   }
 
   /**
@@ -272,34 +298,81 @@ describe.skipIf(!dockerOk)('a restart cut short by a server switch (real daemon,
     expect((await b.deployments.getDeployment(id)).status).toBe('error');
     expect((await b.jobs.getJob(jobId))?.status).toBe('failed');
 
-    // What the first `up` after an interrupted recreate does depends on the
-    // Compose version. Some versions only remove the replacement Compose left
-    // `created`, and exit 0 with nothing running. Others remove it and start
-    // the app properly. The guarantee under test holds for both: a start is
-    // `completed` exactly when the app's containers run afterwards. The
-    // nothing-running branch is forced on any daemon by the unit tests in
-    // `lifecycle/interrupted-stop.test.ts`.
+    // The first `up` after an interrupted recreate can exit 0 with nothing
+    // running: Docker Compose v5.7.1 leaves the replacement the cut-short
+    // recreate created in `created`. The start then runs the same `up` once
+    // more (#854), so the FIRST start is completed with the app running, on
+    // every Compose version.
     const first = await b.deployments.executeAction(id, { action: 'start' });
     const firstJob = await waitForJob(b.jobs, first.jobId!);
-    const runningAfterFirst = (await fixtureStates(project)).filter((s) => s.startsWith('running'));
-    if (firstJob.status === 'completed') {
-      expect(runningAfterFirst).toEqual(['running 0']);
-      expect((await b.deployments.getDeployment(id)).status).toBe('running');
-      return;
-    }
-    expect(firstJob.status).toBe('failed');
-    expect(runningAfterFirst).toEqual([]);
-    expect(firstJob.error).toContain("none of the app's containers is running");
-    expect((await b.deployments.getDeployment(id)).status).toBe('error');
-
-    // Started again, as the failure says, it runs, and is completed.
-    const again = await b.deployments.executeAction(id, { action: 'start' });
-    const againJob = await waitForJob(b.jobs, again.jobId!);
-    expect(againJob.error ?? '').toBe('');
-    expect(againJob.status).toBe('completed');
+    expect(firstJob.error ?? '').toBe('');
+    expect(firstJob.status).toBe('completed');
     expect(await fixtureStates(project)).toEqual(['running 0']);
     expect((await b.deployments.getDeployment(id)).status).toBe('running');
+    reportSecondUp(b, id);
   }, 180_000);
+
+  test('an enforce boot after a recreate cut short under legacy: the isolation migration brings the app up, off hola', async () => {
+    const prev = process.env.HOLA_APP_NETWORK_ISOLATION;
+    try {
+      // Server A runs `legacy`, so the app joins the shared `hola` network,
+      // and its recreate is cut short once the daemon has signalled the
+      // container. The daemon finishes that stop: the container still runs on
+      // `hola` for the rest of its grace period, then exits 137.
+      process.env.HOLA_APP_NETWORK_ISOLATION = 'legacy';
+      const { id, project, jobId, installJobId } = await restartCutShort('recreate');
+      expect(await onHola(project)).toContain('running');
+
+      // Server B boots under `enforce`. Its event-log read misses the signal,
+      // as a bounded event buffer on a busy host can (#854's first item): B
+      // takes the app for running, on `hola`, and queues the restart that
+      // moves it off. That restart gets to the app's containers only once the
+      // daemon has ended the old one (137), as a job held back (by the SSO
+      // gate, say) does; its first look at them waits for that here. Its
+      // `up -d` then exits 0 with nothing running (Docker Compose v5.7.1), as
+      // on the rc.25 qualification host, where the app stayed down until an
+      // operator started it (#854). The same `up` run once more starts it.
+      delete process.env.HOLA_APP_NETWORK_ISOLATION;
+      const dockerB = new RealDockerService();
+      dockerB.stoppingContainers = async () => [];
+      const realPs = dockerB.composePs.bind(dockerB);
+      dockerB.composePs = async (projectPath, projectName) => {
+        for (let i = 0; i < 4 * (GRACE_S + 10); i++) {
+          if (!(await fixtureStates(project)).some((st) => st.startsWith('running'))) break;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        return realPs(projectPath, projectName);
+      };
+      const b = stack(dockerB);
+      await b.deployments.warmUp();
+      await b.deployments.networkIsolationStarted();
+      expect((await b.deployments.getDeployment(id)).status).not.toBe('error');
+      // The only job B queues by itself is the isolation migration's restart.
+      const jobs = async () =>
+        (await b.jobs.listJobs({ deploymentId: id })).filter((j) => j.id !== jobId && j.id !== installJobId);
+      const deadline = Date.now() + 60_000;
+      while ((await jobs()).length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
+      const queued = await jobs();
+      expect(queued.length).toBe(1);
+      const done = await waitForJob(b.jobs, queued[0]!.id);
+      const log = b.logging.recentLogs({ kind: 'deployment', id }).map((l) => `${l.level}: ${l.message}`);
+      expect(log).toContain(
+        "warn: Startup reconciliation: Interrupted while 'installing'; containers are running, so the app is marked running.",
+      );
+      expect(done.error ?? '').toBe('');
+      expect(done.status).toBe('completed');
+      reportSecondUp(b, id);
+      // Up, and off `hola`: isolation is in force for it.
+      expect(await fixtureStates(project)).toEqual(['running 0']);
+      expect(await onHola(project)).toEqual([]);
+      const after = await b.deployments.getDeployment(id);
+      expect(after.status).toBe('running');
+      expect(after.networkIsolation?.notInForce).toBeUndefined();
+    } finally {
+      if (prev === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
+      else process.env.HOLA_APP_NETWORK_ISOLATION = prev;
+    }
+  }, 240_000);
 
   test('a `compose restart` cut short: the daemon finishes the restart itself, and B reports running only once it has', async () => {
     const { id, project, signalledAt } = await restartCutShort('restart');

@@ -345,3 +345,136 @@ describe('a job that brings an app up is completed only if its containers run (#
     ).toBe(true);
   });
 });
+
+describe('a job whose `up` leaves nothing running runs the same `up` once more (#854)', () => {
+  let dataRoot: string;
+  beforeEach(async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hola-up-again-'));
+  });
+  afterEach(async () => {
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+
+  /**
+   * An app installed and then left down, as an interrupted recreate leaves it.
+   * `after[n]` is what Docker shows after the job's n-th `up` (the last entry
+   * repeats); the returned `ups` counts the job's `up` calls.
+   */
+  async function appWhoseUpsLeave(after: ComposeHealthContainer[][]) {
+    const sys = makeLifecycleSystem(dataRoot, { versions });
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    const project = `hola-${deploymentId}`;
+    sys.docker.healthByProject.set(project, [killed()]);
+    const counter = { ups: 0 };
+    sys.docker.composeUp = async (...args) => {
+      const res = await ControlledDocker.prototype.composeUp.apply(sys.docker, args);
+      counter.ups++;
+      if (res.success) sys.docker.healthByProject.set(project, after[Math.min(counter.ups, after.length) - 1]!);
+      return res;
+    };
+    const log = () => sys.logging.recentLogs({ kind: 'deployment', id: deploymentId });
+    return { sys, deploymentId, counter, log };
+  }
+
+  it.each(['restart', 'start'] as const)(
+    '%s: the first `up` starts nothing, the second does -> completed, with a warning naming the reason',
+    async (action) => {
+      const { sys, deploymentId, counter, log } = await appWhoseUpsLeave([[], [up('c0ffee000002')]]);
+      const { jobId } = await sys.deployments.executeAction(deploymentId, { action });
+      const job = await waitForJob(sys.jobs, jobId!);
+      expect(job.error ?? '').toBe('');
+      expect(job.status).toBe('completed');
+      expect(counter.ups).toBe(2);
+      expect((await sys.deployments.getDeployment(deploymentId)).status).toBe('running');
+      const warning = log().find((l) => l.level === 'warn' && l.message.includes('once more'));
+      expect(warning?.message).toContain(`The ${action} finished, but none of the app's containers is running`);
+      expect(warning?.message).toContain('interrupted recreate');
+    },
+  );
+
+  it.each(['restart', 'start'] as const)(
+    '%s: neither `up` starts anything -> failed with the message, after exactly two `up` calls',
+    async (action) => {
+      const { sys, deploymentId, counter } = await appWhoseUpsLeave([[killed('c0ffee000002')]]);
+      const { jobId } = await sys.deployments.executeAction(deploymentId, { action });
+      const job = await waitForJob(sys.jobs, jobId!);
+      expect(job.status).toBe('failed');
+      expect(job.error).toContain(`The ${action} finished, but none of the app's containers is running`);
+      expect(job.error).toContain('Exited (137)');
+      expect(job.error).toContain("Check the app's logs, then start it again.");
+      expect(counter.ups).toBe(2);
+      expect((await sys.deployments.getDeployment(deploymentId)).status).toBe('error');
+    },
+  );
+
+  it.each(['restart', 'start'] as const)('%s: a failed `up` is not retried', async (action) => {
+    const { sys, deploymentId, counter, log } = await appWhoseUpsLeave([[up('c0ffee000002')]]);
+    sys.docker.upResult = { success: false, output: 'simulated up failure' };
+    const { jobId } = await sys.deployments.executeAction(deploymentId, { action });
+    const job = await waitForJob(sys.jobs, jobId!);
+    expect(job.status).toBe('failed');
+    expect(job.error).toContain('simulated up failure');
+    expect(counter.ups).toBe(1);
+    expect(log().some((l) => l.message.includes('once more'))).toBe(false);
+  });
+
+  it('a second `up` that fails is logged, and the job fails with the message when nothing runs', async () => {
+    const { sys, deploymentId, counter, log } = await appWhoseUpsLeave([[]]);
+    const realUp = sys.docker.composeUp;
+    sys.docker.composeUp = async (...args) => {
+      if (counter.ups === 1) {
+        counter.ups++;
+        return { success: false, output: 'simulated second up failure' };
+      }
+      return realUp(...args);
+    };
+    const { jobId } = await sys.deployments.executeAction(deploymentId, { action: 'start' });
+    const job = await waitForJob(sys.jobs, jobId!);
+    expect(job.status).toBe('failed');
+    expect(job.error).toContain("The start finished, but none of the app's containers is running (no containers)");
+    expect(counter.ups).toBe(2);
+    expect(log().some((l) => l.level === 'warn' && l.message.includes('simulated second up failure'))).toBe(true);
+  });
+
+  it('restart: a service that ran before and is down after the first `up` gets the second `up`, once', async () => {
+    const sys = makeLifecycleSystem(dataRoot, { versions });
+    const { deploymentId } = await installApp(sys, '1.0.0');
+    const project = `hola-${deploymentId}`;
+    const running = { name: 'db', state: 'running' as const, status: 'Up 1 minute' };
+    const web = (state: 'running' | 'exited') =>
+      state === 'running'
+        ? { name: 'web', state, status: 'Up 1 second' }
+        : { name: 'web', state, status: 'Exited (137) 1 second ago', exitCode: 137 };
+    sys.docker.healthByProject.set(project, [web('running'), running]);
+    let ups = 0;
+    sys.docker.composeUp = async (...args) => {
+      const res = await ControlledDocker.prototype.composeUp.apply(sys.docker, args);
+      ups++;
+      sys.docker.healthByProject.set(project, [web(ups === 1 ? 'exited' : 'running'), running]);
+      return res;
+    };
+    const ok = await sys.deployments.executeAction(deploymentId, { action: 'restart' });
+    const okJob = await waitForJob(sys.jobs, ok.jobId!);
+    expect(okJob.error ?? '').toBe('');
+    expect(okJob.status).toBe('completed');
+    expect(ups).toBe(2);
+    const log = sys.logging.recentLogs({ kind: 'deployment', id: deploymentId }).map((l) => l.message);
+    expect(
+      log.some((m) => m.startsWith('The restart finished, but web is not running') && m.includes('once more')),
+    ).toBe(true);
+
+    // Still down after the second `up`: failed, naming it, and no third `up`.
+    ups = 0;
+    sys.docker.composeUp = async (...args) => {
+      const res = await ControlledDocker.prototype.composeUp.apply(sys.docker, args);
+      ups++;
+      sys.docker.healthByProject.set(project, [web('exited'), running]);
+      return res;
+    };
+    const bad = await sys.deployments.executeAction(deploymentId, { action: 'restart' });
+    const badJob = await waitForJob(sys.jobs, bad.jobId!);
+    expect(badJob.status).toBe('failed');
+    expect(badJob.error).toContain('web is not running');
+    expect(ups).toBe(2);
+  });
+});
