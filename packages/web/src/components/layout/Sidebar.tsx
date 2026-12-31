@@ -93,7 +93,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Brand */}
       <div className="h-[calc(60px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-[60px] md:pt-0 flex-none flex items-center gap-3 px-[18px] border-b border-border-soft">
         {isCollapsed ? (
-          <img src="/brand/hola-mark-512.png" alt="Hola" width={30} height={30} className="w-[30px] h-[30px] flex-none" />
+          <img
+            src="/brand/hola-mark-512.png"
+            alt="Hola"
+            width={30}
+            height={30}
+            className="w-[30px] h-[30px] flex-none"
+          />
         ) : (
           <img src="/brand/hola-logo-480.png" alt="Hola" width={96} height={33} className="h-[33px] w-auto flex-none" />
         )}
