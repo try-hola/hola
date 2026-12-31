@@ -411,6 +411,7 @@ def install(args):
 
 def cli(args):
     s = load()
+    in_progress(s)
     a = [x for x in args if x != "--json"]
     if s.get("api_cold", 0) > 0:
         # The server is starting: the CLI reaches no API, and `mcp status` names no provider.
@@ -557,6 +558,9 @@ def cli(args):
     elif a[0] == "doctor":
         leak = next(iter(s["tokens"]), "") if BUG == "bundle-leaks" else ""
         open(opt(a, "--export"), "w").write(json.dumps({"doctor": "ok", "x": leak}))
+    elif a[0] in ("upgrade", "rollback", "stop", "start", "restart", "uninstall") and len(a) > 1 and pending(s, a[1]):
+        # The server runs one operation per deployment at a time (the rc.26 bench's upgrade.log).
+        fail("Another operation is already running for this deployment; promote was not started.")
     elif a[0] == "upgrade":
         d = dep_of(s, a[1])
         app, ver = d["app"], opt(a, "--app-version")
@@ -865,8 +869,54 @@ def started(s, key):
         s["warming"][key] = 10 ** 6 if BUG == "target-never-active" else 2
 
 
-def job(s, dep, kind, status="completed", error=None):
-    s.setdefault("jobs", []).append({"deploymentId": dep, "type": kind, "status": status, "error": error})
+def job(s, dep, kind, status="completed", error=None, reads=0, then=None, comes_up=False):
+    """A lifecycle job. A pending one (queued or running) settles to `then` ({status, error}) after
+    `reads` reads of its deployment's jobs; one that comes_up starts the app's container as it
+    completes, the way a recovery start does."""
+    j = {"deploymentId": dep, "type": kind, "status": status, "error": error}
+    if reads:
+        j.update(reads=reads, then=then or {"status": "completed", "error": None}, comesUp=comes_up)
+    s.setdefault("jobs", []).append(j)
+
+
+def advance(s, dep):
+    """One read of a deployment's jobs: each pending job is one read closer to settling."""
+    for j in s.get("jobs", []):
+        if j["deploymentId"] != dep or not j.get("reads"):
+            continue
+        j["reads"] -= 1
+        if j["reads"] == 0:
+            j.update(j.pop("then"))
+            if j.pop("comesUp") and j["status"] == "completed" and dep in s["down"]:
+                s["down"].remove(dep)
+                s.get("exit", {}).pop(dep, None)
+                s["starts"][dep] = s["starts"].get(dep, 0) + 1
+
+
+def pending(s, dep):
+    return any(j["deploymentId"] == dep and j["status"] in ("queued", "running") for j in s.get("jobs", []))
+
+
+def fixture(s, app):
+    """The deployment of the first install of a fixture (not fixture-a's second install)."""
+    return next((d for d in s["deps"] if s["deps"][d]["app"] == app and "fixture-a2" not in d), None)
+
+
+# A case that starts while the fixtures' operations are still in progress: a running start job for
+# each, settling after a few reads (operation-in-progress) or never (operation-stuck). Made once, at
+# the first command of the case.
+IN_PROGRESS = {"operation-in-progress": 3, "operation-stuck": 10 ** 6}
+
+
+def in_progress(s):
+    if BUG not in IN_PROGRESS or s.get("in_progress_made"):
+        return
+    s["in_progress_made"] = True
+    for app in ("fixture-a", "fixture-b"):
+        dep = fixture(s, app)
+        if dep:
+            job(s, dep, "start", "running", reads=IN_PROGRESS[BUG])
+    save(s)
 
 
 def isolation_restarts(s):
@@ -889,6 +939,30 @@ def isolation_restarts(s):
         if dep not in s["down"]:
             s["down"].append(dep)
         s.setdefault("exit", {})[dep] = 137
+    if BUG in RECOVERY and mode == "enforce" and before == "legacy":
+        recovery(s)
+
+
+# The rc.26 real-host run: the switch to enforce interrupts fixture-b's start (its container killed,
+# 137) and the server queues a recovery start for it, while fixture-a's recovery start is still
+# running. recovery-queued: both settle after a few reads and fixture-b runs again;
+# recovery-fails: fixture-b's recovery fails; recovery-never-settles: it stays queued.
+RECOVERY = ("recovery-queued", "recovery-fails", "recovery-never-settles")
+
+
+def recovery(s):
+    a, b = fixture(s, "fixture-a"), fixture(s, "fixture-b")
+    job(s, a, "start", "running", reads=3)
+    job(s, b, "start", "failed", "Interrupted by server restart")
+    if b not in s["down"]:
+        s["down"].append(b)
+    s.setdefault("exit", {})[b] = 137
+    if BUG == "recovery-fails":
+        then = {"status": "failed", "error": "The start finished, but none of the app's containers is running "
+                "(upstream: Exited (1): connect ECONNREFUSED 172.18.0.7:8080 via fixture-b.apps.test)"}
+        job(s, b, "start", "queued", reads=3, then=then)
+    else:
+        job(s, b, "start", "queued", reads=10 ** 6 if BUG == "recovery-never-settles" else 3, comes_up=True)
 
 
 def ctr_states(s, cmd):
@@ -920,6 +994,7 @@ def self_restart(s):
 
 def ssh(cmd):
     s = load()
+    in_progress(s)
     cmd = docker_ps(s, cmd)
     denied = unprivileged_write(cmd)
     if denied:
@@ -1090,6 +1165,7 @@ def ak(args):
 
 def curl(args):
     s = load()
+    in_progress(s)
     url = next(a for a in reversed(args) if a.startswith("https://"))
     if s.get("traefik_stale"):
         sys.stdout.write("404")
@@ -1100,9 +1176,12 @@ def curl(args):
             out({"error": {"code": "UNAUTHORIZED"}})
             return
         q = dict(p.split("=", 1) for p in url.split("?", 1)[1].split("&"))
+        advance(s, q.get("deploymentId"))
+        save(s)
         items = [dict(j, id=f"j{i}", startedAt=f"2026-12-29T00:01:{i:02d}Z", finishedAt=f"2026-12-29T00:01:{i:02d}Z")
                  for i, j in enumerate(s.get("jobs", [])) if j["deploymentId"] == q.get("deploymentId")]
-        items = [{k: v for k, v in j.items() if v is not None} for j in reversed(items)][:int(q.get("limit", 20))]
+        items = [{k: v for k, v in j.items() if v is not None and k not in ("reads", "then", "comesUp")}
+                 for j in reversed(items)][:int(q.get("limit", 20))]
         out({"items": items, "page": 1, "limit": int(q.get("limit", 20)), "total": len(items)})
         return
     if "oauth-protected-resource" in url:

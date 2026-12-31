@@ -164,10 +164,13 @@ declare -A BUGS=(
   # It re-runs the reach negatives, so it fails on the same reachable targets.
   # app-exits-after-enforce is the rc.24 real-host failure: fixture-a's container exits after the
   # switch back to enforce while its target still reads active.
-  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open app-exits-after-enforce"
-  [mcp-consent-upgrade]="widened-stays rollback-fails"
+  # recovery-fails and recovery-never-settles are the rc.26 real-host shape (fixture-b's start
+  # interrupted by the switch, its recovery queued) with a recovery that fails or never settles.
+  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open app-exits-after-enforce recovery-fails recovery-never-settles"
+  # operation-stuck: a fixture's operation is still running when the case starts, and never ends.
+  [mcp-consent-upgrade]="widened-stays rollback-fails operation-stuck"
   [mcp-restore-nonresurrection]="restore-resurrects restore-traefik-stale"
-  [mcp-lifecycle]="stop-keeps-tools start-loses-tools uninstall-keeps"
+  [mcp-lifecycle]="stop-keeps-tools start-loses-tools uninstall-keeps operation-stuck"
   [mcp-reload-failure]="validator-accepts restart-loses-withdrawal grant-revoke-ignored"
   [mcp-dependency-faults]="upstream-down-serves adapter-down-serves no-recovery target-never-active upstream-restarts-always"
   [mcp-bounds]="no-bound no-idle-timeout retried no-cap huge-wedges oversize-bare-500 oversize-other-code oversize-served bound-lower no-rate-limit rate-limit-429 rate-limit-off-by-one rate-refusal-no-retry rate-limit-reaches-upstream notify-not-429 limits-unapplied"
@@ -189,6 +192,13 @@ declare -A ACCEPTS=(
   [mcp-reach-negatives]="caller-403 caller-refused"
   # Hola's own recovery starts the stopped upstream again once, inside the down window.
   [mcp-dependency-faults]="upstream-self-restart"
+  # The rc.26 real-host run: fixture-b's recovery start still queued, and fixture-a's running, when
+  # the round trip reaches its negatives; both settle a few reads later.
+  [mcp-isolation-roundtrip]="recovery-queued"
+  # A fixture's operation still running when the case starts (the rc.26 run's refused upgrade), and
+  # ending a few reads later.
+  [mcp-consent-upgrade]="operation-in-progress"
+  [mcp-lifecycle]="operation-in-progress"
 )
 
 # The round trip's detail (mq_isolation_roundtrip): every fixture container's state, the gateway's
@@ -201,6 +211,16 @@ DETAIL_SHAPE='(.at | type == "string" and length > 0)
 detail_clean() { # detail_clean <label> <json> — no address and no host name
   if grep -qE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' <<<"$2"; then bad "$1 records an address: $2"; else ok; fi
   if grep -qF "apps.test" <<<"$2"; then bad "$1 records a host name: $2"; else ok; fi
+}
+
+# reason_of <id> <bug> — run the case with <bug> from a copy of the state; sets RC, R (the reason)
+# and D (the detail).
+reason_of() {
+  rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"; cp -a "$T/sec" "$T/snap.sec"
+  RC=0; ( export QS_BUG=$2; r=0; run_case "$1" > "$T/rs.reason" || r=$?
+    printf '%s' "$Q_DETAIL" > "$T/rs.detail"; exit "$r" ) || RC=$?
+  rm -rf "$T/state" "$T/sec"; mv "$T/snap" "$T/state"; mv "$T/snap.sec" "$T/sec"
+  R=$(cat "$T/rs.reason"); D=$(cat "$T/rs.detail")
 }
 
 fn_of() { case "$1" in mcp-stack-up) echo mq_stack_up_case ;; *) local f=${1//-/_}; echo "mq_${f#mcp_}" ;; esac; }
@@ -258,6 +278,24 @@ for id in "${MCP_CASES[@]}"; do
     if jq -e '.composeVersion == "5.8.1" and .hostComposeVersion == "5.7.1"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else
       bad "$id failure detail does not record hola-server's and the host's Compose versions: ${d:-none}"; fi
     detail_clean "$id failure detail" "$d"
+    # The rc.26 shape. Recovery still queued, then done: the case waited for it, so the negatives ran.
+    reason_of "$id" recovery-queued
+    if (( RC == 0 )) && jq -e '.negatives == "probed" and .at == "end" and all(.containers[]; .status == "running")' <<<"${D:-null}" >/dev/null 2>&1
+    then ok; else bad "$id did not wait for the queued recovery and probe: rc=$RC $R ${D:-none}"; fi
+    # A recovery job that fails: the case fails at once, naming the app and the job's error, scrubbed,
+    # and does not probe.
+    reason_of "$id" recovery-fails
+    if (( RC != 0 )) && grep -qF "recovery after the round trip: a recovery job failed: fixture-b's start job failed: The start finished, but none of the app's containers is running" <<<"$R" \
+        && grep -qF '<address>' <<<"$R" && grep -qF '<host>' <<<"$R"; then ok; else
+      bad "$id reason does not name fixture-b's failed recovery and its scrubbed error: rc=$RC $R"; fi
+    detail_clean "$id reason on a failed recovery" "$R"
+    if jq -e '.negatives == "not probed" and (.at | startswith("recovery after the round trip"))' <<<"${D:-null}" >/dev/null 2>&1; then ok; else
+      bad "$id probed, or took its snapshot elsewhere, after a failed recovery: ${D:-none}"; fi
+    # Recovery that never settles: the case fails at the limit and names what is still pending.
+    reason_of "$id" recovery-never-settles
+    if (( RC != 0 )) && grep -qE "recovery after the round trip: not settled within [0-9]+s: .*fixture-b start queued" <<<"$R" \
+        && grep -qF "fixture-b has no running container" <<<"$R"; then ok; else
+      bad "$id reason does not name the recovery still pending at the limit: rc=$RC $R"; fi
     # A host whose Compose cannot be asked: the case is decided as before, and the detail says unknown.
     rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"; cp -a "$T/sec" "$T/snap.sec"
     rc=0; ( export QS_BUG=compose-version-unreadable; r=0; run_case "$id" > "$T/rt.reason" || r=$?
@@ -267,6 +305,12 @@ for id in "${MCP_CASES[@]}"; do
     if (( rc == 0 )); then ok; else bad "$id failed when the Compose version could not be read: $(cat "$T/rt.reason")"; fi
     if jq -e '.composeVersion == "unknown" and .hostComposeVersion == "unknown" and .at == "end"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else
       bad "$id detail does not record an unreadable Compose version as unknown: ${d:-none}"; fi
+  fi
+  # A precondition that is never met names the operation still running.
+  if [[ "$id" == mcp-consent-upgrade || "$id" == mcp-lifecycle ]]; then
+    reason_of "$id" operation-stuck
+    if (( RC != 0 )) && grep -qE "^precondition, before the (upgrade|lifecycle operations): not settled within [0-9]+s: fixture-a start running" <<<"$R"; then ok; else
+      bad "$id reason does not name the operation still in progress: rc=$RC $R"; fi
   fi
   rc=0; export QS_BUG=""
   # In this shell, not a subshell: later cases use the ids this one records.
