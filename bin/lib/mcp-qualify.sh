@@ -772,19 +772,23 @@ mq_reach_negatives() {
     *) mq_fail "a caller on the app network with a valid credential got '${out:-no answer}', want the connection refused or reset (or 403)"; return 1 ;;
   esac
 }
-# mq_compose_version — the host's Docker Compose version, `unknown` when it cannot be read. The
-# round trip records it, passed or failed: what the first `up` after an interrupted recreate does
-# depends on it (#854; v5.7.1 exits 0 with nothing started).
+# mq_compose_version [server] — a Docker Compose version, `unknown` when it cannot be read. With
+# `server`, the Compose inside hola-server, which is the one Hola runs every `up` with; without, the
+# host's. The round trip records both, passed or failed: what the first `up` after an interrupted
+# recreate does depends on it (#854), and the host's alone named the wrong one (the rc.25 run's
+# server ran 5.8.1).
 mq_compose_version() {
-  local v
-  v=$(at_ssh "docker compose version --short" 2>/dev/null | tr -d '\r' | tail -1) || v=""
+  local v cmd="docker compose version --short"
+  [[ "${1:-}" == server ]] && cmd="docker exec hola-server $cmd"
+  v=$(at_ssh "$cmd" 2>/dev/null | tr -d '\r' | tail -1) || v=""
   [[ "$v" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || v=unknown
   printf '%s' "$v"
 }
 mq_isolation_roundtrip() {
-  local bad="" neg="" compose
+  local bad="" neg="" compose host_compose
   MQ_RT_SNAP=""
-  compose=$(mq_compose_version)
+  compose=$(mq_compose_version server)
+  host_compose=$(mq_compose_version)
   if mq_apply_env HOLA_APP_NETWORK_ISOLATION legacy; then
     mq_status_is '.provider.state == "denied"' || mq_rt_bad "MCP is not denied under legacy isolation"
     mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")" && mq_rt_bad "a call was served under legacy isolation"
@@ -804,8 +808,8 @@ mq_isolation_roundtrip() {
   mq_rt_snapshot end
   # The snapshot, then the reach negatives' own rows when that step ran (absent when it stopped
   # before probing, or was not reached).
-  Q_DETAIL=$(jq -nc --argjson s "$MQ_RT_SNAP" --argjson n "${neg:-null}" --arg cv "$compose" \
-    '$s + {composeVersion: $cv, negatives: (if ($n // {}) | has("probes") then "probed" else "not probed" end)} + (($n // {}) | {probes, caller} | with_entries(select(.value != null)))')
+  Q_DETAIL=$(jq -nc --argjson s "$MQ_RT_SNAP" --argjson n "${neg:-null}" --arg cv "$compose" --arg hcv "$host_compose" \
+    '$s + {composeVersion: $cv, hostComposeVersion: $hcv, negatives: (if ($n // {}) | has("probes") then "probed" else "not probed" end)} + (($n // {}) | {probes, caller} | with_entries(select(.value != null)))')
   [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
 }
 mq_call_ok() { mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")"; }

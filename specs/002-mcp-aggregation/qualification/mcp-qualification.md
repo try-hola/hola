@@ -49,6 +49,17 @@ container `Exited (137)` after the switch's interrupted restarts. The likely cau
 under `enforce`, is #848. The harness now records the containers, the gateway's networks and the jobs
 for that case. The rc.23 verdict above is unchanged.
 
+**2026-12-31, rc.25**: the seventh real-host run (candidate rc.25, freeze #856, harness `d8b8ac2`) is
+**NOT QUALIFIED**: 27 passed, 2 failed, 0 skipped
+([runs/real-host-rc25-d8b8ac2.md](./runs/real-host-rc25-d8b8ac2.md),
+[report](./runs/2026-12-31-cli-v0.11.0-rc.25-mcp-NOT-QUALIFIED.json)).
+- **`mcp-isolation-roundtrip`**: the new detail shows both fixtures' containers `Exited (137)` after the
+  switch interrupted their restarts. The restarts that followed succeeded at `compose up`, which started
+  nothing, and failed truthfully (#851).
+- **`mcp-lifecycle`**: failed its precondition, consistent with fixture-b being left down.
+- **Fix**: #857 (rc.26). When an `up` leaves the app not running, the job runs the same `up` once more.
+- The rc.23 verdict above is unchanged.
+
 ## Header
 
 - hola branch `002-mcp-slice07`, on `main` at `28cc9c6` or later (slices 02–06 merged).
@@ -70,7 +81,7 @@ for that case. The rc.23 verdict above is unchanged.
 | Manifest agreement | `catalog/manifest-agreement.test.ts` | apps schema | agrees at `11514a8` |
 | Docker | [runs/2026-12-27-docker-d3e0255.md](./runs/2026-12-27-docker-d3e0255.md) | Docker 29.9.3 amd64 | 0 failures; supply-chain 4 skipped (NOT RUN) |
 | Harness, offline | `bin/lib/mcp-qualify.selftest.sh`, `bin/vm-qualify.selftest.sh` | fake host stubs | pass; each case can fail |
-| Real host | `bin/vm-qualify --phase mcp` ([quickstart](../quickstart.md#slice-07) step 5) | test bench | rc.22, harness `cf7656c`: **NOT QUALIFIED** on two harness faults (4 passed, 2 failed, 23 not reached). [runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md). Rerun, harness `f2d35db`: **NOT QUALIFIED** on a harness fault (5 passed, 1 failed, 23 not reached). [runs/real-host-rc22-f2d35db.md](./runs/real-host-rc22-f2d35db.md). Third run, harness `71570a2`: **NOT QUALIFIED** (13 passed, 16 failed: 2 product faults, 14 harness faults or assertions); rerun needed. [runs/real-host-rc22-71570a2.md](./runs/real-host-rc22-71570a2.md). rc.23, harness `0c7bac5`: **NOT QUALIFIED** (26 passed, 3 failed). [runs/real-host-rc23-0c7bac5.md](./runs/real-host-rc23-0c7bac5.md). rc.23, harness `d9170eb` (2026-12-30): **QUALIFIED** (29 of 29). [runs/real-host-rc23-d9170eb.md](./runs/real-host-rc23-d9170eb.md), [report](./runs/2026-12-30-cli-v0.11.0-rc.23-mcp-QUALIFIED.json). rc.24, harness `be4eecc` (2026-12-30): **NOT QUALIFIED** (28 passed, 1 failed: `mcp-isolation-roundtrip`, #849). [runs/real-host-rc24-be4eecc.md](./runs/real-host-rc24-be4eecc.md), [report](./runs/2026-12-30-cli-v0.11.0-rc.24-mcp-NOT-QUALIFIED.json) |
+| Real host | `bin/vm-qualify --phase mcp` ([quickstart](../quickstart.md#slice-07) step 5) | test bench | rc.22, harness `cf7656c`: **NOT QUALIFIED** on two harness faults (4 passed, 2 failed, 23 not reached). [runs/real-host-rc22-cf7656c.md](./runs/real-host-rc22-cf7656c.md). Rerun, harness `f2d35db`: **NOT QUALIFIED** on a harness fault (5 passed, 1 failed, 23 not reached). [runs/real-host-rc22-f2d35db.md](./runs/real-host-rc22-f2d35db.md). Third run, harness `71570a2`: **NOT QUALIFIED** (13 passed, 16 failed: 2 product faults, 14 harness faults or assertions); rerun needed. [runs/real-host-rc22-71570a2.md](./runs/real-host-rc22-71570a2.md). rc.23, harness `0c7bac5`: **NOT QUALIFIED** (26 passed, 3 failed). [runs/real-host-rc23-0c7bac5.md](./runs/real-host-rc23-0c7bac5.md). rc.23, harness `d9170eb` (2026-12-30): **QUALIFIED** (29 of 29). [runs/real-host-rc23-d9170eb.md](./runs/real-host-rc23-d9170eb.md), [report](./runs/2026-12-30-cli-v0.11.0-rc.23-mcp-QUALIFIED.json). rc.24, harness `be4eecc` (2026-12-30): **NOT QUALIFIED** (28 passed, 1 failed: `mcp-isolation-roundtrip`, #849). [runs/real-host-rc24-be4eecc.md](./runs/real-host-rc24-be4eecc.md), [report](./runs/2026-12-30-cli-v0.11.0-rc.24-mcp-NOT-QUALIFIED.json). rc.25, harness `d8b8ac2` (2026-12-31): **NOT QUALIFIED** (27 passed, 2 failed: `mcp-isolation-roundtrip`, `mcp-lifecycle`; fix #857). [runs/real-host-rc25-d8b8ac2.md](./runs/real-host-rc25-d8b8ac2.md), [report](./runs/2026-12-31-cli-v0.11.0-rc.25-mcp-NOT-QUALIFIED.json) |
 | Real clients, public, arm64 | quickstart step 6 | owner's accounts and hardware | **NOT RUN** |
 
 ## Acceptance rows R1–R28

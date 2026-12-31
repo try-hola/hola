@@ -934,12 +934,13 @@ def ssh(cmd):
                 s["apply_after"] = 10 ** 6 if BUG == "limits-unapplied" else 1
         s["rate"] = 0
         s["rate_window"] = now()
-    elif cmd == "docker compose version --short":
-        # The host's Compose, which the round trip records (#854). compose-version-unreadable is a
-        # host where it cannot be asked.
+    elif cmd in ("docker compose version --short", "docker exec hola-server docker compose version --short"):
+        # The Compose inside hola-server, which Hola runs every `up` with, and the host's: the round
+        # trip records both (#854). They differ here on purpose, so a case that records one in the
+        # other's place fails. compose-version-unreadable is a host where neither can be asked.
         if BUG == "compose-version-unreadable":
             fail("docker: 'compose' is not a docker command.")
-        out("5.7.1")
+        out("5.8.1" if cmd.startswith("docker exec hola-server") else "5.7.1")
     elif "grep -m1 '^COMPOSE_PROFILES='" in cmd:
         out("authentik")
     elif "AUTHENTIK_BOOTSTRAP_PASSWORD" in cmd:
