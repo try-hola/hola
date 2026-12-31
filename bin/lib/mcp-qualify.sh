@@ -673,6 +673,60 @@ mq_jobs() {
   done
   printf '%s\n' "$rows"
 }
+# --- waiting for the fixtures' own operations to settle ----------------------------------
+# A switch of the isolation mode, a restore or a restart of the server leaves the apps' recovery
+# jobs behind it, and the server runs one operation per deployment at a time. The rc.26 real-host
+# run judged the round trip while fixture-b's recovery start was still queued ("fixture-b has no
+# running container to probe"), and the next case's upgrade was refused because fixture-a's start
+# was still running ("Another operation is already running for this deployment"). Settled means:
+# none of the named deployments has a queued or running job (mq_jobs, the same query the round
+# trip's detail uses), and each has a running container (mq_app_cid).
+: "${MCP_SETTLE_SECS:=240}"
+MQ_SETTLE_ARGS=(); MQ_SETTLE_BASE="[]"; MQ_PENDING=""; MQ_SETTLE_FAILED=""
+# A job's identity across reads; the API's id is not in mq_jobs' rows.
+# shellcheck disable=SC2016 # a jq program
+MQ_JQ_JOB_KEY='def jobkey: "\(.app)|\(.kind)|\(.startedAt)";'
+# mq_settle_poll — one look. True when settled, or when a job failed that had not failed when the
+# wait began (MQ_SETTLE_FAILED names it, with its error scrubbed by mq_jobs), so the wait stops at
+# once on a real failure. Otherwise false, with MQ_PENDING naming what is still pending.
+mq_settle_poll() {
+  local jobs i args=("${MQ_SETTLE_ARGS[@]}")
+  jobs=$(mq_jobs "${args[@]}")
+  MQ_SETTLE_FAILED=$(jq -r --argjson base "$MQ_SETTLE_BASE" "$MQ_JQ_JOB_KEY"'
+    [.[] | select(.status == "failed" and (jobkey as $k | $base | index($k) | not))
+     | "\(.app)'"'"'s \(.kind) job failed: \(.error // "no error recorded")"] | join("; ")' <<<"$jobs" 2>/dev/null) || MQ_SETTLE_FAILED=""
+  [[ -z "$MQ_SETTLE_FAILED" ]] || return 0
+  MQ_PENDING=$(jq -r '[.[] | select(.status == "queued" or .status == "running") | "\(.app) \(.kind) \(.status) since \(.startedAt // "-")"]
+    + [.[] | select(.status == "jobs not readable") | "\(.app) jobs not readable"] | join(", ")' <<<"$jobs" 2>/dev/null) || MQ_PENDING="the jobs not readable"
+  for (( i = 0; i + 1 < ${#args[@]}; i += 2 )); do
+    [[ -n "$(mq_app_cid "${args[i+1]}")" ]] || MQ_PENDING+="${MQ_PENDING:+, }${args[i]} has no running container"
+  done
+  [[ -z "$MQ_PENDING" ]]
+}
+# mq_await_settled <secs> <label> <deployment> [...] — wait until the deployments are settled. Fails
+# at once when a job fails during the wait, naming the app and the job's error; fails at the limit
+# naming what is still pending. A job that had already failed when the wait began (the one the switch
+# interrupted) is history, not a failure of the recovery.
+mq_await_settled() {
+  local secs=$1; shift
+  MQ_SETTLE_ARGS=("$@"); MQ_PENDING=""; MQ_SETTLE_FAILED=""
+  MQ_SETTLE_BASE=$(mq_jobs "$@" | jq -c "$MQ_JQ_JOB_KEY"'[.[] | select(.status == "failed") | jobkey]' 2>/dev/null) || MQ_SETTLE_BASE="[]"
+  [[ -n "$MQ_SETTLE_BASE" ]] || MQ_SETTLE_BASE="[]"
+  if mq_until "$secs" mq_settle_poll; then
+    [[ -z "$MQ_SETTLE_FAILED" ]] || { mq_fail "a recovery job failed: $MQ_SETTLE_FAILED"; return 1; }
+    return 0
+  fi
+  # At the limit, every container of the deployments too, as mq_unprobed names them.
+  local ctrs
+  ctrs=$(mq_ctr_states "$@" | jq -r '[.[] | "\(.app) \(.name // "-") \(.status)\(if .exitCode != null and .status != "running" then " (\(.exitCode))" else "" end)"] | join("; ")' 2>/dev/null) || ctrs=""
+  mq_fail "not settled within ${secs}s: ${MQ_PENDING:-pending}${ctrs:+ (containers: $ctrs)}"
+}
+# mq_no_operation <before what> <label> <deployment> [...] — a case's precondition: no operation of
+# the named deployments still in progress, and each running, before the case starts its own.
+mq_no_operation() {
+  local what=$1; shift
+  mq_await_settled "$MCP_SETTLE_SECS" "$@" || { mq_fail "precondition, before $what: $Q_REASON"; return 1; }
+}
 # mq_snapshot — {containers, gatewayNetworks, jobs} for fixture-a and fixture-b.
 mq_snapshot() {
   local c n j
@@ -796,8 +850,16 @@ mq_isolation_roundtrip() {
       mq_until 180 mq_target_is "$MQ_A" default active || mq_rt_bad "the attachment was not restored"
       mq_until 180 mq_gateway_healthy || mq_rt_bad "the gateway did not converge"
       mq_until 120 mq_call_ok || mq_rt_bad "calls are not served again"
+      # The switch interrupts the fixtures' jobs and the server queues their recovery; the
+      # negatives probe fixture-b's container, so they wait for both fixtures to settle (the rc.26
+      # real-host run probed while fixture-b's recovery start was still queued). A recovery that
+      # fails, or does not settle, fails the case here, and the negatives are not run.
       Q_DETAIL=""
-      mq_reach_negatives || mq_rt_bad "negatives after the round trip: $Q_REASON"
+      if mq_await_settled "$MCP_SETTLE_SECS" fixture-a "$MQ_A" fixture-b "$MQ_B"; then
+        mq_reach_negatives || mq_rt_bad "negatives after the round trip: $Q_REASON"
+      else
+        mq_rt_bad "recovery after the round trip: $Q_REASON"
+      fi
       neg=${Q_DETAIL:-}
     else
       mq_rt_bad "applying enforce isolation: $Q_REASON"
@@ -816,6 +878,9 @@ mq_call_ok() { mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search"
 mq_call_not_ok() { ! mq_call_ok; }
 mq_consent_upgrade() {
   local base="$MQ_LIB_DIR/mcp-fixtures/fixture-a"
+  # The server refuses an upgrade while another operation on the deployment runs (the rc.26 run:
+  # fixture-a's recovery start from the round trip was still running, and this case failed in 2 s).
+  mq_no_operation "the upgrade" fixture-a "$MQ_A" || return 1
   jq '.version = "1.1.0" | .mcp[0].path = "/mcp/"' "$base/manifest.json" > "$MQ_DIR/upgrade.json"
   mq_push fixture-a 1.1.0 "$MQ_DIR/upgrade.json" "$base/compose.yaml" && mq_publish_catalog fixture-a:1.0.0 fixture-a:1.1.0 fixture-b:1.0.0 || return 1
   at_cli refresh --source "$MQ_SOURCE" >/dev/null 2>&1 || true
@@ -892,6 +957,9 @@ mq_gone_within() {
 mq_back() { mq_until "$MCP_WAIT_SECS" mq_lists_b; }
 mq_lists_b() { mq_tools "$(mq_list "$MQ_SEC/life.token")" | grep -q "^${MQ_TID_B}_"; }
 mq_lifecycle() {
+  # It stops, starts, upgrades, rolls back and deletes fixture-b, and the restore before it recreated
+  # the stack: no operation of either fixture may still be in progress.
+  mq_no_operation "the lifecycle operations" fixture-a "$MQ_A" fixture-b "$MQ_B" || return 1
   mq_profile life && mq_grant life "$MQ_A/default" search && mq_grant life "$MQ_B/default" search && mq_token life life || { mq_fail "setup failed"; return 1; }
   mq_back || { mq_fail "fixture-b is not listed before the test"; return 1; }
   local bad=""
