@@ -7,12 +7,32 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.11.0-rc.25 (`cli-v0.11.0-rc.25`), 2026-12-30
+
+### Changed
+
+- **Release tooling, maintainers only** (#843): `candidate freeze --build-tag cli-vX.Y.Z-rc.N`
+  freezes a candidate on a published pre-release of the chosen version, so the decision can
+  reach GO before the stable tag, which publishes the release, is pushed. `candidate verify`
+  then checks that the pre-release tag names the frozen commit and that its image tags resolve
+  to the pinned digests, and a qualification report counts when it names that tag and the
+  frozen commit. The committed decision is unchanged: NO-GO.
+- Maintainer qualification harness only, nothing changes for users (#847, #850): the rc.24 MCP
+  freeze and its NOT QUALIFIED real-host record (28 pass, 1 fail in `mcp-isolation-roundtrip`,
+  which led to the two fixes below), and `bin/vm-qualify --phase mcp` now keeps the fixtures'
+  containers, networks and recent jobs as evidence when that case fails.
+- Development dependencies only (#846): the root `minimatch` override is raised to `^11.0.25`
+  (GHSA-p9q2-3w37-w9wr). minimatch comes in only through eslint and typescript-eslint.
+
 ### Fixed
 
-- **Network isolation now covers apps that are not running** (#848): under `enforce`, the
-  start-up migration skipped every app that was not recorded `running`. So an app whose
-  isolation restart had failed, for example on a slow Authentik, kept serving on the shared
-  `hola` network, and nothing said so.
+- **Network isolation now covers apps that are not running** (#851,
+  [#848](https://github.com/try-hola/hola/issues/848)): under `enforce`, the start-up
+  migration skipped every app that was not recorded `running`. So an app whose isolation
+  restart had failed, for example on a slow Authentik, kept serving on the shared `hola`
+  network, and nothing said so.
   - An app in `error` with containers running on `hola` is now restarted too, and a failed
     isolation restart is retried twice (60 s, then 120 s).
   - A stopped app is never started, but a container of it still running on `hola` is
@@ -23,7 +43,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   - `legacy` mode is unchanged. See
     [OPERATIONS.md](docs/OPERATIONS.md#app-network-isolation-spec-012).
 - **A restart cut short by a server switch is no longer reported completed while the app is
-  down** (#849):
+  down** (#851, [#849](https://github.com/try-hola/hola/issues/849)):
   - At start-up, the server waits for any stop Docker is still carrying out on an
     interrupted app before reconciling it. It waits at most the container's grace period
     plus 5 s, and the app's jobs wait too.
