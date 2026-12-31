@@ -560,6 +560,18 @@ const RESTORE_HOOK_WAIT_TIMEOUT_MS = 900_000; // 15 minutes
  * deploy runs immediately beforehand.
  */
 const COMPOSE_UP_TIMEOUT_MS = 900_000; // 15 minutes
+
+/**
+ * The one extra `compose up` a job that brings an app up may run (#854),
+ * shared by the job's two running checks so it runs at most once per job
+ * (see `assertRunningAfterUp`).
+ */
+interface SecondComposeUp {
+  ran: boolean;
+  isCancelled: () => boolean;
+  run: () => Promise<{ success: boolean; output: string }>;
+}
+
 /** Private-ingress status cache lifetime and the window a not-yet-answering companion reads as "starting" (spec 010). */
 const TS_STATUS_TTL_MS = 30_000;
 const TS_STARTING_WINDOW_MS = 60_000;
@@ -12246,6 +12258,20 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         const res = await composeUp();
         output = res.output;
         if (!res.success) throw new Error(res.output);
+        // Every service that ran before must run after (#849). An `up` that
+        // left them down is run once more NOW (#854), before anything below
+        // wires the app (auth setup execs into it, private ingress probes it).
+        const expected = [...before].filter(([, svc]) => svc.running).map(([name]) => name);
+        const secondUp: SecondComposeUp = {
+          ran: false,
+          isCancelled: () => ctx.isCancelled(),
+          run: async () => {
+            const again = await composeUp();
+            output = `${output}\n${again.output}`;
+            return again;
+          },
+        };
+        await this.assertRunningAfterUp(deployment, action, expected, logBoth, secondUp, false);
         // Spec 012: Traefik and the channel services join this app's own
         // network now that it exists. Before auth wiring, which probes the app.
         await this.reconcilePlatformAttachments(deploymentId, logBoth);
@@ -12267,19 +12293,8 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // the setting and the last observed tailnet name; refresh the feed.
         if (hadPrivateIngress) await this.reconcileAppRegistry();
         // Completed only if the app is really up (#849): every service that ran before still runs.
-        // If not, the same `up` runs once more first (#854).
-        await this.assertRunningAfterUp(
-          deployment,
-          action,
-          [...before].filter(([, svc]) => svc.running).map(([name]) => name),
-          logBoth,
-          async () => {
-            const again = await composeUp();
-            output = `${output}\n${again.output}`;
-            if (again.success) await this.reconcilePlatformAttachments(deploymentId, logBoth);
-            return again;
-          },
-        );
+        // If not, and the second `up` has not run yet, it runs now (#854).
+        await this.assertRunningAfterUp(deployment, action, expected, logBoth, secondUp, true);
         nextStatus = 'running';
         nextLifecycle = 'active';
       } else {
@@ -12431,6 +12446,18 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         const res = await composeUp();
         output = res.output;
         if (!res.success) throw new Error(res.output);
+        // An `up` that left nothing running is run once more NOW (#854), before
+        // anything below wires the app (auth setup execs into it).
+        const secondUp: SecondComposeUp = {
+          ran: false,
+          isCancelled: () => ctx.isCancelled(),
+          run: async () => {
+            const again = await composeUp();
+            output = `${output}\n${again.output}`;
+            return again;
+          },
+        };
+        await this.assertRunningAfterUp(deployment, action, [], logBoth, secondUp, false);
         // Spec 012: Traefik and the channel services join this app's own
         // network now that it exists. Before auth wiring, which probes the app.
         await this.reconcilePlatformAttachments(deploymentId, logBoth);
@@ -12443,12 +12470,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         // The published address of a `tailscale-only` app (registry feed) follows
         // the setting and the last observed tailnet name; refresh the feed.
         if (hadPrivateIngress) await this.reconcileAppRegistry();
-        await this.assertRunningAfterUp(deployment, action, [], logBoth, async () => {
-          const again = await composeUp();
-          output = `${output}\n${again.output}`;
-          if (again.success) await this.reconcilePlatformAttachments(deploymentId, logBoth);
-          return again;
-        });
+        await this.assertRunningAfterUp(deployment, action, [], logBoth, secondUp, true);
         nextStatus = 'running';
         nextLifecycle = 'active';
       }
@@ -12517,31 +12539,41 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * that cannot be asked right after a successful `up` is not evidence either
    * way: that is logged and the job stands.
    *
-   * Before failing, the same `compose up` runs exactly once more (`upAgain`),
-   * and the check is made again (#854). After an interrupted recreate, the
-   * first `up` can exit 0 having removed the old container and left the
-   * replacement the cut-short one created unstarted (Docker Compose v5.7.1
-   * does); the second one starts the app. The retry
-   * is logged as a warning naming the reason. It is never repeated, and it is
-   * only reached after an `up` that succeeded: a failed `up` fails the job
-   * before this check.
+   * Before failing, the same `compose up` runs once more and the check is
+   * made again (#854). After an interrupted recreate, the first `up` can exit
+   * 0 having removed the old container and left the replacement the cut-short
+   * one created unstarted (Docker Compose v5.7.1 does); the second one starts
+   * the app. A job makes this check twice: right after its `up`, before
+   * anything wires the app (auth setup execs into it, private ingress probes
+   * it), and at its end. `secondUp` is shared by both, so the second `up` runs
+   * at most once per job. Once the wiring has run (`wired`), a second `up`
+   * reconciles the platform attachments again. The retry is logged as a
+   * warning naming the reason; it is only reached after an `up` that
+   * succeeded (a failed `up` fails the job before this check), and never in a
+   * job cancelled meanwhile (a force-delete flags it so): that `up` would
+   * start an app the operator is removing.
    */
   private async assertRunningAfterUp(
     deployment: EnhancedDeploymentDetail,
     action: string,
     expected: readonly string[],
     logBoth: (level: 'info' | 'warn' | 'error' | 'debug', message: string) => Promise<void>,
-    upAgain: () => Promise<{ success: boolean; output: string }>,
+    secondUp: SecondComposeUp,
+    wired: boolean,
   ): Promise<void> {
     const first = await this.notRunningAfterUp(deployment, action, expected, logBoth);
     if (first === undefined) return;
+    if (secondUp.ran) throw new Error(`${first} Check the app's logs, then start it again.`);
+    if (secondUp.isCancelled()) throw new JobCancelledError();
     await logBoth(
       'warn',
       `${first} Running \`compose up\` once more: after an interrupted recreate, the first \`up\` can exit 0 ` +
         `having started nothing.`,
     );
-    const again = await upAgain();
+    secondUp.ran = true;
+    const again = await secondUp.run();
     if (!again.success) await logBoth('warn', `The second \`compose up\` failed: ${shortCause(again.output)}`);
+    else if (wired) await this.reconcilePlatformAttachments(deployment.id, logBoth);
     const second = await this.notRunningAfterUp(deployment, action, expected, logBoth);
     if (second === undefined) {
       await logBoth('info', `The second \`compose up\` started the app: its containers are running.`);

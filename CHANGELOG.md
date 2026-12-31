@@ -17,9 +17,11 @@ the [releases page](https://github.com/try-hola/hola/releases).
   operator started it again.
   - When a job's `up` succeeds but the app's containers do not run, or a restart's
     services that ran before it do not, Hola now runs the same `up` once more and checks
-    again. The app's log has a warning naming the reason.
+    again. It checks right after the `up`, so the app's auth setup and private ingress are
+    wired to the started app. The app's log has a warning naming the reason.
   - The job fails, with the same message as before, only if the app still does not run. A
-    failed `up` is not run again, and the second `up` is never repeated. See
+    failed `up` is not run again, the second `up` runs at most once per job, and a job
+    cancelled meanwhile (a force-delete cancels it) does not run it. See
     [OPERATIONS.md](docs/OPERATIONS.md#restart-recovery).
 - Maintainer qualification harness only: `mcp-isolation-roundtrip` records the host's Docker
   Compose version (`composeVersion`) in its detail, whether it passes or fails.

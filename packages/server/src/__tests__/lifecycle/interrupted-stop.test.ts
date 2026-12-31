@@ -418,6 +418,70 @@ describe('a job whose `up` leaves nothing running runs the same `up` once more (
     expect(log().some((l) => l.message.includes('once more'))).toBe(false);
   });
 
+  it.each(['restart', 'start'] as const)(
+    '%s: an app up after the first `up` but down at the end of the job gets the second `up` there',
+    async (action) => {
+      // Up right after the first `up`, down at the end of the job (a stop finishing under it):
+      // the end check runs the second `up`, which starts it.
+      const late = await appWhoseUpsLeave([[up('c0ffee000002')], [up('c0ffee000003')]]);
+      const project = `hola-${late.deploymentId}`;
+      let checks = 0;
+      const health = late.sys.docker.composeHealth.bind(late.sys.docker);
+      late.sys.docker.composeHealth = async (n) => {
+        checks++;
+        if (n === project && checks === 2) return [killed('c0ffee000002')];
+        return health(n);
+      };
+      const ok = await late.sys.deployments.executeAction(late.deploymentId, { action });
+      const okJob = await waitForJob(late.sys.jobs, ok.jobId!);
+      expect(okJob.error ?? '').toBe('');
+      expect(okJob.status).toBe('completed');
+      expect(late.counter.ups).toBe(2);
+      expect(late.log().filter((l) => l.message.includes('once more'))).toHaveLength(1);
+    },
+  );
+
+  it.each(['restart', 'start'] as const)(
+    '%s: once the check right after `up` has run the second `up`, the end check fails without a third',
+    async (action) => {
+      // Down right after the first `up`, up after the second, down again at the end.
+      const early = await appWhoseUpsLeave([[], [up('c0ffee000002')]]);
+      const earlyProject = `hola-${early.deploymentId}`;
+      let earlyChecks = 0;
+      const earlyHealth = early.sys.docker.composeHealth.bind(early.sys.docker);
+      early.sys.docker.composeHealth = async (n) => {
+        if (n === earlyProject && early.counter.ups === 2 && ++earlyChecks === 2) return [killed('c0ffee000002')];
+        return earlyHealth(n);
+      };
+      const bad = await early.sys.deployments.executeAction(early.deploymentId, { action });
+      const badJob = await waitForJob(early.sys.jobs, bad.jobId!);
+      expect(badJob.status).toBe('failed');
+      expect(badJob.error).toContain(`The ${action} finished, but none of the app's containers is running`);
+      expect(early.counter.ups).toBe(2);
+      expect(early.log().filter((l) => l.message.includes('once more'))).toHaveLength(1);
+    },
+  );
+
+  it.each(['restart', 'start'] as const)(
+    '%s: a job cancelled while its first `up` ran is not run again (a force-delete flags it so)',
+    async (action) => {
+      const { sys, deploymentId, counter, log } = await appWhoseUpsLeave([[], [up('c0ffee000002')]]);
+      const firstUp = sys.docker.composeUp;
+      sys.docker.composeUp = async (...args) => {
+        const res = await firstUp(...args);
+        for (const j of await sys.jobs.listJobs({ deploymentId, status: 'running' })) await sys.jobs.cancelJob(j.id);
+        return res;
+      };
+      const { jobId } = await sys.deployments.executeAction(deploymentId, { action });
+      // `cancelled` is a status the job record holds, though not one `JobStatus` names.
+      const status = async (): Promise<string> => (await sys.jobs.getJob(jobId!))!.status;
+      await waitUntil(async () => ['completed', 'failed', 'cancelled'].includes(await status()));
+      expect(await status()).toBe('cancelled');
+      expect(counter.ups).toBe(1);
+      expect(log().some((l) => l.message.includes('once more'))).toBe(false);
+    },
+  );
+
   it('a second `up` that fails is logged, and the job fails with the message when nothing runs', async () => {
     const { sys, deploymentId, counter, log } = await appWhoseUpsLeave([[]]);
     const realUp = sys.docker.composeUp;
