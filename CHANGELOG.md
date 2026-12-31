@@ -7,10 +7,20 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.11.0-rc.26 (`cli-v0.11.0-rc.26`), 2026-12-31
+
+### Changed
+
+- Maintainer qualification harness only, nothing changes for users (#856): the MCP
+  qualification is re-frozen on rc.25, the first build with the #848 and #849 fixes, for the
+  next real-host run.
+
 ### Fixed
 
-- **An app an interrupted recreate left down now comes back on the first start**
-  ([#854](https://github.com/try-hola/hola/issues/854)): after a restart cut short by a server
+- **An app an interrupted recreate left down now comes back on the first start** (#857,
+  [#854](https://github.com/try-hola/hola/issues/854)): after a restart cut short by a server
   switch, the first `compose up` can exit 0 with nothing running (Docker Compose v5.7.1 does).
   The restart, start, deploy or rollback then failed, and so did the isolation migration's
   restart under `enforce` (the rc.25 qualification run), so the app stayed down until an
@@ -23,8 +33,9 @@ the [releases page](https://github.com/try-hola/hola/releases).
     failed `up` is not run again, the second `up` runs at most once per job, and a job
     cancelled meanwhile (a force-delete cancels it) does not run it. See
     [OPERATIONS.md](docs/OPERATIONS.md#restart-recovery).
-- Maintainer qualification harness only: `mcp-isolation-roundtrip` records the host's Docker
-  Compose version (`composeVersion`) in its detail, whether it passes or fails.
+- Maintainer qualification harness only (#857,
+  [#854](https://github.com/try-hola/hola/issues/854)): `mcp-isolation-roundtrip` records the
+  host's Docker Compose version (`composeVersion`) in its detail, whether it passes or fails.
 
 ## 0.11.0-rc.25 (`cli-v0.11.0-rc.25`), 2026-12-30
 
