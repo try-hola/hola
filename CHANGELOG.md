@@ -9,6 +9,39 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 Nothing yet.
 
+## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
+
+### Added
+
+- **The ¡Hola! logo and brand palette in the dashboard** (#877, #878): the wordmark is in the
+  sidebar and above the sign-in card, with a real favicon and home-screen icon. Both themes use
+  the brand palette: espresso and parchment surfaces, butter yellow for primary actions, and
+  turquoise, ochre and brick red for status. Text meets WCAG AA contrast in both themes. The
+  error page now follows the theme too.
+
+### Changed
+
+- The public-beta release notes list a known limitation (#864): sign-in is not restricted by
+  group yet, so don't create Authentik accounts for anyone you don't want to have operator
+  access ([#156](https://github.com/try-hola/hola/issues/156)).
+- Maintainers only (#863): Dependabot now watches the platform's Compose images, and the release
+  ledger records the Authentik upgrade ([#862](https://github.com/try-hola/hola/issues/862)) as
+  an open blocker for 0.11.0.
+- Maintainer qualification harness only, nothing changes for users (#859, #860, #861, #880): the
+  MCP qualification was re-frozen on rc.26; `mcp-isolation-roundtrip` records hola-server's Docker
+  Compose version; and after each server restart the harness now waits for every installed app,
+  not only its fixtures, to settle. Its failure snapshots record every app's containers, jobs,
+  status and scrubbed log lines. The two rc.26 real-host runs are recorded (both NOT QUALIFIED).
+
+### Fixed
+
+- **An app whose isolation-migration restart was cut short now comes back** (#879): switching
+  `HOLA_NETWORK_ISOLATION` restarts the server, which then restarts each app on the wrong side
+  of the mode. Switching twice within seconds could interrupt the slowest app's restart, which
+  left it recorded `error` and down until an operator started it. Hola now queues that restart
+  again, once, and says so in the app's log. If it cannot be queued, the log names
+  `hola start <id>`. A restart the operator started is still left to the operator.
+
 ## 0.11.0-rc.26 (`cli-v0.11.0-rc.26`), 2026-12-31
 
 ### Changed
