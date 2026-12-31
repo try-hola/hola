@@ -1408,4 +1408,39 @@ describe('Auth provisioning lifecycle', () => {
     expect(docker.execCalls.some((c) => c.command.includes('add-oauth'))).toBe(false);
     expect(docker.execCalls.some((c) => c.command.includes('list'))).toBe(true);
   });
+
+  test('#854: a first `up` that starts nothing is run once more BEFORE the post-deploy setup, which then configures the app', async () => {
+    // The first `up` exits 0 with nothing running, as after an interrupted
+    // recreate; the second one starts the app. An exec into a service that is
+    // not running fails, as `docker compose exec` does.
+    class UpOnSecondDocker extends RecordingDocker {
+      ups = 0;
+      override async composeUp(...args: Parameters<MockDockerService['composeUp']>) {
+        const res = await super.composeUp(...args);
+        this.ups++;
+        this.healthByProject.set(
+          args[1],
+          this.ups === 1 ? [] : [{ name: 'gitea', state: 'running', status: 'Up 1 second' }],
+        );
+        return res;
+      }
+      override async composeExec(p: string, n: string, service: string, command: string[], opts?: { user?: string }) {
+        if (!(this.healthByProject.get(n) ?? []).some((c) => c.state === 'running'))
+          return { success: false, output: `service "${service}" is not running` };
+        return super.composeExec(p, n, service, command, opts);
+      }
+    }
+    const docker = new UpOnSecondDocker();
+    const sys = makeSystem({ auth: OIDC_SETUP_AUTH, docker });
+    sys.deployments.authSetupMaxAttempts = 2;
+    sys.deployments.authSetupIntervalMs = 0;
+
+    const created = await sys.deployments.createFromDraft({ draftId: await finalizedDraft(sys.drafts), name: 'gitea' });
+    const job = await waitForJob(sys.jobs, created.jobId!);
+    expect(job.error ?? '').toBe('');
+    expect(job.status).toBe('completed');
+    expect(docker.ups).toBe(2);
+    // The setup ran against the started app, not the empty one.
+    expect(docker.execCalls.some((c) => c.command.includes('add-oauth'))).toBe(true);
+  });
 });

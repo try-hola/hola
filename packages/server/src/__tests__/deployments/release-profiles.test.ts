@@ -527,8 +527,9 @@ describe('Promote and rollback re-resolve the selected profiles (#711)', () => {
 
       const res = await sys.deployments.promote(created.deploymentId, { draftId: await draftFor(sys, '3.1.0') });
       expect((await waitForJob(sys.jobs, res.jobId!)).status).toBe('completed');
-      // Exactly one: the check every job that brings an app up makes after `up` (#849). Nothing for profiles.
-      expect(healthCalls).toBe(1);
+      // Exactly two: the checks every job that brings an app up makes, right after `up` (#854) and at its
+      // end (#849). Nothing for profiles.
+      expect(healthCalls).toBe(2);
       expect(sys.docker.removalCalls).toEqual([]);
       expect(await stored(sys, created.deploymentId)).toBeUndefined();
       expect(

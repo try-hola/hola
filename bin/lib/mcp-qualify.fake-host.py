@@ -934,6 +934,12 @@ def ssh(cmd):
                 s["apply_after"] = 10 ** 6 if BUG == "limits-unapplied" else 1
         s["rate"] = 0
         s["rate_window"] = now()
+    elif cmd == "docker compose version --short":
+        # The host's Compose, which the round trip records (#854). compose-version-unreadable is a
+        # host where it cannot be asked.
+        if BUG == "compose-version-unreadable":
+            fail("docker: 'compose' is not a docker command.")
+        out("5.7.1")
     elif "grep -m1 '^COMPOSE_PROFILES='" in cmd:
         out("authentik")
     elif "AUTHENTIK_BOOTSTRAP_PASSWORD" in cmd:
