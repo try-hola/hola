@@ -166,7 +166,8 @@ declare -A BUGS=(
   # switch back to enforce while its target still reads active.
   # recovery-fails and recovery-never-settles are the rc.26 real-host shape (fixture-b's start
   # interrupted by the switch, its recovery queued) with a recovery that fails or never settles.
-  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open app-exits-after-enforce recovery-fails recovery-never-settles"
+  # pilot-stays-down is the rc.26 second run: Omnigraph's restart cut short, the app left down.
+  [mcp-isolation-roundtrip]="legacy-serves legacy-allowed env-not-applied api-never-ready reach-open adapter-ip-open server-ip-open gw-admin-second-net fixture-b-name-open app-exits-after-enforce recovery-fails recovery-never-settles pilot-stays-down"
   # operation-stuck: a fixture's operation is still running when the case starts, and never ends.
   [mcp-consent-upgrade]="widened-stays rollback-fails operation-stuck"
   [mcp-restore-nonresurrection]="restore-resurrects restore-traefik-stale"
@@ -176,7 +177,8 @@ declare -A BUGS=(
   [mcp-bounds]="no-bound no-idle-timeout retried no-cap huge-wedges oversize-bare-500 oversize-other-code oversize-served bound-lower no-rate-limit rate-limit-429 rate-limit-off-by-one rate-refusal-no-retry rate-limit-reaches-upstream notify-not-429 limits-unapplied"
   [mcp-ordinary-apps]="app-unreachable render-changes"
   [mcp-private-exposure]="sources-ignored exposure-public"
-  [mcp-pilot-scope]="fresh-direct-open upgrade-closes-direct ungranted-served grant-unapplied"
+  # pilot-down: Omnigraph is down when the case starts, with nothing queued to bring it back.
+  [mcp-pilot-scope]="fresh-direct-open upgrade-closes-direct ungranted-served grant-unapplied pilot-down"
   [mcp-teardown]="uninstall-keeps"
 )
 # Cases whose healthy run is itself the check (nothing to perturb is listed as `-none`).
@@ -194,7 +196,9 @@ declare -A ACCEPTS=(
   [mcp-dependency-faults]="upstream-self-restart"
   # The rc.26 real-host run: fixture-b's recovery start still queued, and fixture-a's running, when
   # the round trip reaches its negatives; both settle a few reads later.
-  [mcp-isolation-roundtrip]="recovery-queued"
+  # The rc.26 second run's Omnigraph with a recovery queued that brings it up a few reads later.
+  [mcp-isolation-roundtrip]="recovery-queued pilot-recovers-late"
+  [mcp-pilot-scope]="pilot-late"
   # A fixture's operation still running when the case starts (the rc.26 run's refused upgrade), and
   # ending a few reads later.
   [mcp-consent-upgrade]="operation-in-progress"
@@ -208,6 +212,20 @@ DETAIL_SHAPE='(.at | type == "string" and length > 0)
   and (.gatewayNetworks | type == "array" and length > 0 and all(.[]; type == "string"))
   and (["fixture-a", "fixture-b"] | all(. as $a | $d.containers | any(.app == $a and (.name | type == "string") and (.status | type == "string") and has("exitCode") and has("startedAt"))))
   and (.jobs | type == "array" and length > 0 and all(.[]; has("app") and has("kind") and has("status") and has("error")))'
+# The snapshot's fields for every deployment the phase installed (mq_snapshot): each one's recorded
+# status and server log lines, and every container with its restart policy. $apps: the names.
+# shellcheck disable=SC2016 # a jq program: $s and $apps are jq's
+SNAPSHOT_SHAPE='($apps | length > 0)
+  and ($apps | all(. as $a | $s.deployments | any(.app == $a and (.id | type == "string") and (.status | type == "string"))))
+  and ($apps | all(. as $a | $s.serverLog | any(.app == $a and (.lines | type == "array" and length > 0 and all(.[]; type == "string")))))
+  and ($apps | all(. as $a | $s.containers | any(.app == $a and (.name | type == "string") and has("exitCode") and has("startedAt") and has("restartPolicy"))))
+  and (.gatewayNetworks | type == "array") and (.jobs | type == "array")'
+# snapshot_covers <label> <snapshot> <name>... — the snapshot has every field, for every named app.
+snapshot_covers() {
+  local what=$1 snap=$2; shift 2
+  if jq -e --argjson apps "$(printf '%s\n' "$@" | jq -Rnc '[inputs]')" '. as $s | '"$SNAPSHOT_SHAPE" <<<"${snap:-null}" >/dev/null 2>&1
+  then ok; else bad "$what lacks a deployment's status, server log lines or containers (for $*): ${snap:-none}"; fi
+}
 detail_clean() { # detail_clean <label> <json> — no address and no host name
   if grep -qE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' <<<"$2"; then bad "$1 records an address: $2"; else ok; fi
   if grep -qF "apps.test" <<<"$2"; then bad "$1 records a host name: $2"; else ok; fi
@@ -296,6 +314,22 @@ for id in "${MCP_CASES[@]}"; do
     if (( RC != 0 )) && grep -qE "recovery after the round trip: not settled within [0-9]+s: .*fixture-b start queued" <<<"$R" \
         && grep -qF "fixture-b has no running container" <<<"$R"; then ok; else
       bad "$id reason does not name the recovery still pending at the limit: rc=$RC $R"; fi
+    # The rc.26 second run: Omnigraph left down by the round trip, which had waited for the fixtures
+    # alone. The case fails naming Omnigraph, its status, its containers and its last job, scrubbed.
+    reason_of "$id" pilot-stays-down
+    if (( RC != 0 )) && grep -qE "recovery after the round trip: not settled within [0-9]+s: .*omnigraph reads error \(last job: start failed: Interrupted by server restart" <<<"$R" \
+        && grep -qF "omnigraph has no running container" <<<"$R" && grep -qF "omnigraph hola-" <<<"$R" \
+        && grep -qF '<address>' <<<"$R" && grep -qF '<host>' <<<"$R"; then ok; else
+      bad "$id reason does not name Omnigraph down after the round trip: rc=$RC $R"; fi
+    detail_clean "$id reason on a pilot app left down" "$R"
+    snapshot_covers "$id detail on a pilot app left down" "$D" fixture-a fixture-b omnigraph hindsight fixture-a2
+    if jq -e '(.deployments | any(.app == "omnigraph" and .status == "error"))
+        and (.containers | any(.app == "omnigraph" and .status == "exited" and .exitCode == 0 and .restartPolicy == "unless-stopped"))
+        and (.containers | any(.app == "omnigraph" and (.name | test("init")) and .restartPolicy == "no"))
+        and (.jobs | any(.app == "omnigraph" and .status == "failed" and (.error | test("<address>"))))
+        and (.serverLog | any(.app == "omnigraph" and any(.lines[]; test("Reconciled an interrupted deployment"))))' <<<"${D:-null}" >/dev/null 2>&1
+    then ok; else bad "$id detail does not record Omnigraph's status, containers, job and log: ${D:-none}"; fi
+    detail_clean "$id detail on a pilot app left down" "$D"
     # A host whose Compose cannot be asked: the case is decided as before, and the detail says unknown.
     rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"; cp -a "$T/sec" "$T/snap.sec"
     rc=0; ( export QS_BUG=compose-version-unreadable; r=0; run_case "$id" > "$T/rt.reason" || r=$?
@@ -305,6 +339,24 @@ for id in "${MCP_CASES[@]}"; do
     if (( rc == 0 )); then ok; else bad "$id failed when the Compose version could not be read: $(cat "$T/rt.reason")"; fi
     if jq -e '.composeVersion == "unknown" and .hostComposeVersion == "unknown" and .at == "end"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else
       bad "$id detail does not record an unreadable Compose version as unknown: ${d:-none}"; fi
+  fi
+  # The rc.26 second run's Omnigraph, down when the pilot checks start: the precondition names it,
+  # and the failure carries the snapshot of every deployment, scrubbed.
+  if [[ "$id" == mcp-pilot-scope ]]; then
+    reason_of "$id" pilot-down
+    if (( RC != 0 )) && grep -qE "^precondition, before the pilot checks: not settled within [0-9]+s: .*omnigraph reads error" <<<"$R" \
+        && grep -qF "omnigraph has no running container" <<<"$R"; then ok; else
+      bad "$id reason does not name Omnigraph down before the pilot checks: rc=$RC $R"; fi
+    snapshot_covers "$id detail on a pilot app down" "$(jq -c '.snapshot' <<<"${D:-null}" 2>/dev/null)" fixture-a fixture-b omnigraph hindsight ordinary
+    if jq -e '.snapshot.at == "precondition" and (.snapshot.deployments | any(.app == "omnigraph" and .status == "error"))' <<<"${D:-null}" >/dev/null 2>&1
+    then ok; else bad "$id detail does not record Omnigraph's status: ${D:-none}"; fi
+    detail_clean "$id detail on a pilot app down" "$D"
+    # Any other failure of the case carries the snapshot too, taken at the first failing step.
+    reason_of "$id" ungranted-served
+    if (( RC != 0 )) && jq -e '(.snapshot.at | type == "string") and (.omnigraphTools | type == "number")' <<<"${D:-null}" >/dev/null 2>&1; then ok; else
+      bad "$id failure detail carries no snapshot: rc=$RC ${D:-none}"; fi
+    snapshot_covers "$id failure detail" "$(jq -c '.snapshot' <<<"${D:-null}" 2>/dev/null)" fixture-a fixture-b omnigraph hindsight ordinary
+    detail_clean "$id failure detail" "$D"
   fi
   # A precondition that is never met names the operation still running.
   if [[ "$id" == mcp-consent-upgrade || "$id" == mcp-lifecycle ]]; then
@@ -333,6 +385,7 @@ for id in "${MCP_CASES[@]}"; do
     if jq -e '. as $d | '"$DETAIL_SHAPE"' and .at == "end" and .negatives == "probed" and all(.containers[]; .status == "running") and .composeVersion == "5.8.1" and .hostComposeVersion == "5.7.1"' <<<"${Q_DETAIL:-null}" >/dev/null 2>&1
     then ok; else bad "$id healthy detail lacks the end snapshot or the Compose versions: ${Q_DETAIL:-none}"; fi
     detail_clean "$id healthy detail" "$Q_DETAIL"
+    snapshot_covers "$id healthy detail" "$Q_DETAIL" fixture-a fixture-b omnigraph hindsight fixture-a2
   fi
 done
 

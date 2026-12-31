@@ -891,6 +891,8 @@ def advance(s, dep):
                 s["down"].remove(dep)
                 s.get("exit", {}).pop(dep, None)
                 s["starts"][dep] = s["starts"].get(dep, 0) + 1
+                if s["deps"][dep]["state"] == "error":
+                    s["deps"][dep]["state"] = "running"
 
 
 def pending(s, dep):
@@ -909,6 +911,10 @@ IN_PROGRESS = {"operation-in-progress": 3, "operation-stuck": 10 ** 6}
 
 
 def in_progress(s):
+    if BUG in PILOT_DOWN and not s.get("pilot_down_made"):
+        s["pilot_down_made"] = True
+        pilot_down(s, late=BUG == "pilot-late")
+        save(s)
     if BUG not in IN_PROGRESS or s.get("in_progress_made"):
         return
     s["in_progress_made"] = True
@@ -941,6 +947,31 @@ def isolation_restarts(s):
         s.setdefault("exit", {})[dep] = 137
     if BUG in RECOVERY and mode == "enforce" and before == "legacy":
         recovery(s)
+    if BUG in ("pilot-stays-down", "pilot-recovers-late") and mode == "enforce" and before == "legacy":
+        pilot_down(s, late=BUG == "pilot-recovers-late")
+
+
+# The rc.26 second real-host run: the switch back to enforce cuts short the restart the legacy server
+# began for Omnigraph, the pilot app whose shutdown is slowest. Its server drained and exited 0, its
+# one-shot init had exited 0, and the deployment reads error with the interrupted job failed and
+# nothing queued after it: it stays down (pilot-stays-down, and pilot-down at the pilot checks). A
+# product that queues the interrupted restart again brings it up a few reads later
+# (pilot-recovers-late, pilot-late).
+PILOT_DOWN = ("pilot-down", "pilot-late")
+
+
+def pilot_down(s, late):
+    dep = next((d for d, v in s["deps"].items() if v["app"] == "omnigraph" and v["name"] == "omnigraph"), None)
+    if dep is None:
+        return
+    job(s, dep, "start", "failed", "Interrupted by server restart (connect ECONNREFUSED 172.18.0.2:3001 "
+        "via omnigraph.apps.test)")
+    s["deps"][dep]["state"] = "error"
+    if dep not in s["down"]:
+        s["down"].append(dep)
+    s.setdefault("exit", {})[dep] = 0
+    if late:
+        job(s, dep, "start", "queued", reads=3, comes_up=True)
 
 
 # The rc.26 real-host run: the switch to enforce interrupts fixture-b's start (its container killed,
@@ -973,8 +1004,30 @@ def ctr_states(s, cmd):
             continue
         up = runs(s, dep)
         code = 0 if up else s.get("exit", {}).get(dep, 0)
+        policy = " unless-stopped" if "RestartPolicy" in cmd else ""
         print(f"{label} /hola-{dep}-app-1 {'running' if up else 'exited'} {code} "
-              f"2026-12-29T00:00:{s['starts'].get(dep, 0):02d}Z")
+              f"2026-12-29T00:00:{s['starts'].get(dep, 0):02d}Z{policy}")
+        # Omnigraph's one-shot init (restart: "no") exits 0 once it has prepared the cluster root. Only
+        # the variants that model Omnigraph list it: the healthy model keeps one container per app,
+        # which is what the selftest's all-running checks read.
+        if s["deps"][dep]["app"] == "omnigraph" and BUG in PILOT_DOWN + ("pilot-stays-down", "pilot-recovers-late"):
+            print(f"{label} /hola-{dep}-omnigraph-init-1 exited 0 2026-12-29T00:00:00Z{' no' if policy else ''}")
+
+
+def server_log(s, cmd):
+    """`docker logs hola-server | grep -F <deployment> | tail`: the server's log lines naming one
+    deployment, with the addresses and host names a real log carries."""
+    dep = re.search(r"grep -F -- '([A-Za-z0-9_-]+)'", cmd).group(1)
+    if dep not in s["deps"]:
+        return
+    lines = [{"level": "info", "message": "Executing deployment action", "context": {"deploymentId": dep}},
+             {"level": "info", "message": "Platform attachment", "context": {"deploymentId": dep,
+              "address": "10.4.2.7", "url": f"https://{dep}.apps.test"}}]
+    if s["deps"][dep]["state"] == "error":
+        lines.append({"level": "warn", "message": "Reconciled an interrupted deployment at startup",
+                      "context": {"deploymentId": dep, "previous": "installing", "status": "error"}})
+    for line in lines:
+        print(json.dumps(line))
 
 
 def warm(s):
@@ -1124,6 +1177,8 @@ def ssh(cmd):
         out("20MiB / 2GiB\n12MiB / 2GiB")
     elif "docker logs --since" in cmd:
         out("")
+    elif re.match(r"docker logs --tail \d+ hola-server 2>&1 \| grep -F -- ", cmd):
+        server_log(s, cmd)
     elif "/etc/docker/certs.d/" in cmd:
         sys.stdin.read()
         s["daemon_trusts"].append(re.search(r"/etc/docker/certs\.d/([^/ ]+)/ca\.crt", cmd).group(1))
