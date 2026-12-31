@@ -109,3 +109,34 @@ updates:
       default-days: 7
     commit-message:
       prefix: "chore(mcp-gateway)"
+
+  # The platform images in the shipped Compose file (Authentik server and LDAP
+  # outpost, Traefik, Postgres). Untracked until 2026-12-31, which is how the
+  # Authentik pin aged out of upstream security support unnoticed (#862).
+  # Every bump here is a deliberate upgrade, never merged automatically:
+  # - Authentik must be upgraded one major release at a time, and Dependabot
+  #   proposes the newest, so treat its PR as the signal to plan the next step.
+  #   Check each step against the real-Authentik integration tests
+  #   (authentik-provision, mcp-gateway-auth, mcp-oauth: they pin the same tag)
+  #   and a qualification run, including `hola update` on an existing install.
+  # - Postgres majors need a data migration, so only minor and patch are offered.
+  # - agentgateway is tracked by its pin file above; a hermetic test keeps the
+  #   Compose reference equal to it, so it is ignored here.
+  # - Hola's own server and web images are variables, not pins.
+  - package-ecosystem: "docker-compose"
+    directory: "/packages/compose"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(platform)"
+    ignore:
+      - dependency-name: "ghcr.io/agentgateway/agentgateway"
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "docker.io/library/postgres"
+        update-types: ["version-update:semver-major"]
