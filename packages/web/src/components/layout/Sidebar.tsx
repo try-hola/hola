@@ -136,7 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
               {!isCollapsed && <span className="flex-1">{item.name}</span>}
               {item.badge && !isCollapsed && (
-                <span className="flex-none min-w-[18px] h-[18px] px-[5px] rounded-full bg-primary text-white text-[11px] font-semibold font-mono flex items-center justify-center">
+                <span className="flex-none min-w-[18px] h-[18px] px-[5px] rounded-full bg-brand text-brand-contrast text-[11px] font-semibold font-mono flex items-center justify-center">
                   {item.badge}
                 </span>
               )}

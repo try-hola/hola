@@ -161,7 +161,7 @@ const DraftErrorPanel: React.FC<{
               <button
                 onClick={allowRegistry}
                 disabled={busy}
-                className="bg-primary text-primary-contrast px-3 py-1.5 rounded-lg text-[13px] font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center gap-2"
+                className="bg-brand text-brand-contrast px-3 py-1.5 rounded-lg text-[13px] font-medium hover:bg-brand/90 transition-colors disabled:opacity-50 flex items-center gap-2"
               >
                 <ShieldCheck className="w-4 h-4" />
                 Allow <code className="font-mono">{suggestedGlob}</code> for “{source}”
@@ -286,7 +286,7 @@ const AlreadyInstalledPanel: React.FC<{
             type="button"
             onClick={handleSwitch}
             disabled={busy}
-            className="bg-primary text-primary-contrast px-3 py-1.5 rounded-lg text-[13px] font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+            className="bg-brand text-brand-contrast px-3 py-1.5 rounded-lg text-[13px] font-medium hover:bg-brand/90 transition-colors disabled:opacity-50"
           >
             Switch {existing.name} to {requestedChannel} instead
           </button>
@@ -1972,7 +1972,7 @@ services:
                     Drag &amp; drop your docker-compose.override.yml here
                   </p>
                   <div className="flex items-center justify-center gap-3">
-                    <label className="bg-primary text-white px-4 py-2 rounded-[9px] text-[13.5px] font-semibold hover:brightness-110 transition cursor-pointer">
+                    <label className="bg-brand text-brand-contrast px-4 py-2 rounded-[9px] text-[13.5px] font-semibold hover:brightness-95 transition cursor-pointer">
                       Browse files
                       <input
                         type="file"
@@ -2777,7 +2777,7 @@ services:
                     Boolean(platformRefusal) ||
                     (Boolean(supersession) && !supersessionAcked)
                   }
-                  className="h-11 sm:h-[42px] px-[22px] flex items-center gap-2 whitespace-nowrap bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
+                  className="h-11 sm:h-[42px] px-[22px] flex items-center gap-2 whitespace-nowrap bg-brand text-brand-contrast rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-95 disabled:opacity-50 transition"
                 >
                   {isLoading ? (
                     <>
@@ -2792,7 +2792,7 @@ services:
                 <button
                   onClick={handleNext}
                   disabled={!canProceed()}
-                  className="h-11 sm:h-[42px] px-[22px] flex items-center gap-2 whitespace-nowrap bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 disabled:opacity-50 transition"
+                  className="h-11 sm:h-[42px] px-[22px] flex items-center gap-2 whitespace-nowrap bg-brand text-brand-contrast rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-95 disabled:opacity-50 transition"
                 >
                   Next
                   <ChevronRight className="w-4 h-4" />

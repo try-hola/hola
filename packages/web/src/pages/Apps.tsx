@@ -68,7 +68,7 @@ export const Apps: React.FC = () => {
         )}
         <Link
           to="/catalog"
-          className="flex flex-none items-center gap-2 h-10 px-4 whitespace-nowrap bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition"
+          className="flex flex-none items-center gap-2 h-10 px-4 whitespace-nowrap bg-brand text-brand-contrast rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-95 transition"
         >
           <Plus className="w-[18px] h-[18px]" />
           <span>Install app</span>
@@ -186,7 +186,7 @@ export const Apps: React.FC = () => {
           </p>
           <Link
             to="/catalog"
-            className="flex items-center gap-2 h-[42px] px-[18px] bg-primary text-white rounded-[10px] text-sm font-semibold"
+            className="flex items-center gap-2 h-[42px] px-[18px] bg-brand text-brand-contrast rounded-[10px] text-sm font-semibold"
           >
             <Plus className="w-[18px] h-[18px]" /> Browse the catalog
           </Link>

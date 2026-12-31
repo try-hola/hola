@@ -120,7 +120,7 @@ const InstallFromRefModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
           <button
             onClick={submit}
             disabled={!ref.trim()}
-            className="bg-primary text-primary-contrast px-5 py-2 rounded-lg font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="bg-brand text-brand-contrast px-5 py-2 rounded-lg font-medium hover:bg-brand/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Continue
           </button>
@@ -467,7 +467,7 @@ export const Catalog: React.FC = () => {
                       <Link
                         to={primaryInstallTo}
                         onClick={(e) => e.stopPropagation()}
-                        className="h-[34px] px-[14px] flex items-center gap-[6px] bg-primary-weak text-primary rounded-lg text-[13px] font-semibold hover:bg-primary hover:text-white transition whitespace-nowrap flex-none"
+                        className="h-[34px] px-[14px] flex items-center gap-[6px] bg-primary-weak text-primary rounded-lg text-[13px] font-semibold hover:bg-brand hover:text-brand-contrast transition whitespace-nowrap flex-none"
                       >
                         <Plus className="w-4 h-4" />
                         Install

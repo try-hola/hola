@@ -113,8 +113,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             <button
               onClick={onConfirm}
               disabled={busy || confirmDisabled}
-              className={`h-[38px] px-[14px] flex items-center gap-[7px] text-white border border-transparent rounded-[9px] text-[13.5px] font-semibold hover:brightness-110 transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                danger ? 'bg-danger' : 'bg-primary'
+              className={`h-[38px] px-[14px] flex items-center gap-[7px] border border-transparent rounded-[9px] text-[13.5px] font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                danger
+                  ? 'bg-danger text-primary-contrast hover:brightness-110'
+                  : 'bg-brand text-brand-contrast hover:brightness-95'
               }`}
             >
               {busy ? <RotateCw className="w-4 h-4 animate-spin" /> : confirmIcon}
