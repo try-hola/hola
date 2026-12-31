@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { KeyRound, ShieldCheck, LogIn, Loader2 } from 'lucide-react';
+import { KeyRound, LogIn, Loader2 } from 'lucide-react';
 
 import { useAuth, SSO_ATTEMPTED_KEY, SSO_SIGNED_OUT_KEY } from '../hooks/useAuth';
 import { AuthConfigUnavailable } from '../components/auth/AuthConfigUnavailable';
@@ -111,11 +111,8 @@ export const Login: React.FC = () => {
   return (
     <div className="min-h-dvh flex items-center justify-center bg-surface-0 text-text-strong px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <div className="w-full max-w-[380px] animate-fadein">
-        <div className="flex items-center gap-3 mb-7 justify-center">
-          <div className="w-10 h-10 rounded-[11px] bg-primary/15 border border-primary/30 flex items-center justify-center">
-            <ShieldCheck className="w-5 h-5 text-primary" />
-          </div>
-          <div className="font-semibold text-[20px] tracking-[-0.01em]">Hola</div>
+        <div className="flex items-center mb-7 justify-center">
+          <img src="/brand/hola-logo-480.png" alt="Hola" width={164} height={56} className="h-14 w-auto" />
         </div>
 
         <div className="bg-surface-1 border border-border rounded-[15px] p-7 shadow-xl">
