@@ -99,6 +99,16 @@ describe('materialization: apps that have not opted in are untouched (US3, SC-00
 describe('setting API (US1)', () => {
   test('enable on a running app persists, writes the 0600 credential file and enqueues exactly one restart whose payload has no credential', async () => {
     const { deploymentId } = await sys.deploy();
+    // The queued restart signs the device in and then deletes the credential,
+    // as it should. Hold the sign-in until the assertions below have read the
+    // file, or a fast worker deletes it first and the test races the job.
+    let releaseSignIn!: () => void;
+    const signInGate = new Promise<void>((resolve) => (releaseSignIn = resolve));
+    const signIn = sys.tailscale.signIn.bind(sys.tailscale);
+    (sys.tailscale as any).signIn = async (...a: any[]) => {
+      await signInGate;
+      return (signIn as any)(...a);
+    };
     const res = await sys.deployments.setTailscaleIngress(deploymentId, BODY);
     expect(res.ok).toBe(true);
     expect(res.jobId).toBeTruthy();
@@ -119,6 +129,7 @@ describe('setting API (US1)', () => {
     const meta = await readFile(join(sys.dataRoot, 'deployments', deploymentId, 'metadata.json'), 'utf8');
     expect(meta).not.toContain(MARKER);
     expect(meta).toContain('svc:omnigraph');
+    releaseSignIn();
     await sys.runningJob(res.jobId!);
   });
 
