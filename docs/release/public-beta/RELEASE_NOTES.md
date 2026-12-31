@@ -77,6 +77,11 @@ what is only expected to work. It is the single source; these notes add nothing 
   how to bootstrap it.
 - Replacement-host recovery and the real-host negative isolation, consent and authentication
   tests have not been run. See [Disaster recovery](../../DISASTER_RECOVERY.md#8-verification-and-the-vm-drill-not-run).
+- Sign-in is not restricted by group. Any account in the built-in Authentik can sign in to the
+  dashboard (read-only, including logs) and to every app that uses Authentik sign-in, unless
+  the app limits groups itself. On a single-operator host that account is yours; do not create
+  Authentik accounts for anyone else until
+  [hola#156](https://github.com/try-hola/hola/issues/156) adds a default access group.
 
 ## Data-loss and security caveats
 
