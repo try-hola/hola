@@ -199,7 +199,7 @@ describe.skipIf(!dockerOk)('a restart cut short by a server switch (real daemon,
    * signalled the container, and the job never finishes on A. Returns the
    * deployment and the job A left running.
    */
-  async function restartCutShort(cut: 'restart' | 'recreate') {
+  async function restartCutShort(cut: 'restart' | 'recreate', trigger: 'operator' | 'migration' = 'operator') {
     const dockerA = new RealDockerService();
     let killed = false;
     let installed = false;
@@ -233,33 +233,48 @@ describe.skipIf(!dockerOk)('a restart cut short by a server switch (real daemon,
           ? run(projectPath, projectName, ['up', '-d', '--force-recreate'], profiles)
           : realUp(projectPath, projectName, auth, profiles, options);
     }
-    const a = stack(dockerA);
-    await a.deployments.listDeployments({});
-    await a.deployments.networkIsolationStarted();
+    // A migration's restart is queued by a server booting under the other isolation mode, so the
+    // install runs on a server of its own (under the mode in force now) and the restart on the next.
+    const installer = trigger === 'migration' ? stack() : stack(dockerA);
+    await installer.deployments.listDeployments({});
+    await installer.deployments.networkIsolationStarted();
 
-    const { draftId } = await a.drafts.createDraft({ appId: 'stopfixture', version: '1.0.0' });
-    await a.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
-    await a.drafts.finalizeDraft(draftId);
-    const created = await a.deployments.createFromDraft({ draftId, name: 'stopfixture' });
+    const { draftId } = await installer.drafts.createDraft({ appId: 'stopfixture', version: '1.0.0' });
+    await installer.drafts.updateDraft(draftId, { composeOverride: COMPOSE });
+    await installer.drafts.finalizeDraft(draftId);
+    const created = await installer.deployments.createFromDraft({ draftId, name: 'stopfixture' });
     const id = created.deploymentId;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const project: string = (a.deployments as any).projectName(id);
+    const project: string = (installer.deployments as any).projectName(id);
     projects.push(project);
     allProjects.push(project);
-    const install = await waitForJob(a.jobs, created.jobId!);
+    const install = await waitForJob(installer.jobs, created.jobId!);
     expect(install.error ?? '').toBe('');
     expect(install.status).toBe('completed');
     expect(await fixtureStates(project)).toEqual(['running 0']);
     installed = true;
 
-    const restart = await a.deployments.executeAction(id, { action: 'restart' });
+    let jobId: string;
+    let a = installer;
+    if (trigger === 'migration') {
+      installer.deployments.stopPlatformAttachments();
+      process.env.HOLA_APP_NETWORK_ISOLATION = 'legacy';
+      a = stack(dockerA);
+      await a.deployments.warmUp();
+      await a.deployments.networkIsolationStarted();
+      const [queued] = (await a.jobs.listJobs({ deploymentId: id })).filter((j) => j.id !== created.jobId);
+      expect(queued).toBeDefined();
+      jobId = queued!.id;
+    } else {
+      jobId = (await a.deployments.executeAction(id, { action: 'restart' })).jobId!;
+    }
     const signalledAt = Date.now();
     for (let i = 0; i < 200 && !killed; i++) await new Promise((r) => setTimeout(r, 100));
     expect(killed).toBe(true);
     a.deployments.stopPlatformAttachments();
     // The daemon is still waiting out the grace period: the container runs.
     expect(await fixtureStates(project)).toContain('running 0');
-    return { id, project, jobId: restart.jobId!, installJobId: created.jobId!, signalledAt };
+    return { id, project, jobId, installJobId: created.jobId!, signalledAt };
   }
 
   /**
@@ -368,6 +383,43 @@ describe.skipIf(!dockerOk)('a restart cut short by a server switch (real daemon,
       const after = await b.deployments.getDeployment(id);
       expect(after.status).toBe('running');
       expect(after.networkIsolation?.notInForce).toBeUndefined();
+    } finally {
+      if (prev === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
+      else process.env.HOLA_APP_NETWORK_ISOLATION = prev;
+    }
+  }, 240_000);
+
+  test('an enforce boot after an isolation-migration recreate cut short under legacy, the stop seen: the migration is queued again and brings the app up, off hola', async () => {
+    const prev = process.env.HOLA_APP_NETWORK_ISOLATION;
+    try {
+      // Server A boots under `legacy` and queues the restart that moves the
+      // app onto `hola`; Server B, booted under `enforce` within the app's
+      // grace period, cuts it short (the qualification's isolation round trip).
+      // B sees the stop, waits it out and settles the app failed: nobody
+      // stopped it. The restart was the platform's own, so B queues it again.
+      delete process.env.HOLA_APP_NETWORK_ISOLATION;
+      const { id, project, jobId, installJobId, signalledAt } = await restartCutShort('recreate', 'migration');
+      delete process.env.HOLA_APP_NETWORK_ISOLATION;
+      const b = await bootWhileStopping(project, id, signalledAt);
+      await b.deployments.networkIsolationStarted();
+      expect((await b.jobs.getJob(jobId))?.status).toBe('failed');
+      const jobs = async () =>
+        (await b.jobs.listJobs({ deploymentId: id })).filter((j) => j.id !== jobId && j.id !== installJobId);
+      const deadline = Date.now() + 60_000;
+      while ((await jobs()).length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
+      const queued = await jobs();
+      expect(queued.length).toBe(1);
+      const done = await waitForJob(b.jobs, queued[0]!.id);
+      const log = b.logging.recentLogs({ kind: 'deployment', id }).map((l) => l.message);
+      expect(
+        log.some((m) => m.includes('The isolation migration restart the server restart interrupted left the app down')),
+      ).toBe(true);
+      expect(done.error ?? '').toBe('');
+      expect(done.status).toBe('completed');
+      reportSecondUp(b, id);
+      expect(await fixtureStates(project)).toEqual(['running 0']);
+      expect(await onHola(project)).toEqual([]);
+      expect((await b.deployments.getDeployment(id)).status).toBe('running');
     } finally {
       if (prev === undefined) delete process.env.HOLA_APP_NETWORK_ISOLATION;
       else process.env.HOLA_APP_NETWORK_ISOLATION = prev;
