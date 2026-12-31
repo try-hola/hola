@@ -4045,6 +4045,12 @@
           "removableBy": "Owner provides the infrastructure; the findings are re-run on the candidate.",
           "since": "2026-12-15",
           "open": true
+        },
+        {
+          "what": "The bundled Authentik (server and LDAP outpost, ghcr.io/goauthentik/*:2025.10) is out of upstream security support, which now covers only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31.",
+          "removableBy": "hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).",
+          "since": "2026-12-31",
+          "open": true
         }
       ],
       "risk": {
@@ -4072,7 +4078,8 @@
           "hola#552",
           "hola#562",
           "hola#573",
-          "hola#691"
+          "hola#691",
+          "hola#862"
         ]
       }
     },

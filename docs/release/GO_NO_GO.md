@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `a4d9c1aea720e3b8d67306402ec34102676cf357d3a185abe1ed0113961ad579`.
+Approval on record: absent. Input fingerprint: `5a3b2acd1bd6accbe9371d9bb23d801517d525c7166fbb342913d89a6abf1f55`.
 
 ## Why
 
@@ -19,7 +19,7 @@ Approval on record: absent. Input fingerprint: `a4d9c1aea720e3b8d67306402ec34102
 | G01 | gate-not-verified | G01 is In progress with 2 open blocker(s) |
 | G02 | gate-missing-candidate-evidence | G02 has no passing evidence carrying the current candidate fingerprint |
 | G02 | gate-not-verified | G02 is In progress with 4 open blocker(s) |
-| G03 | gate-not-verified | G03 is In progress with 1 open blocker(s) |
+| G03 | gate-not-verified | G03 is In progress with 2 open blocker(s) |
 | G04 | gate-missing-candidate-evidence | G04 has no passing evidence carrying the current candidate fingerprint |
 | G04 | gate-not-verified | G04 is In progress with 1 open blocker(s) |
 | G05 | gate-missing-candidate-evidence | G05 has no passing evidence carrying the current candidate fingerprint |
@@ -58,7 +58,7 @@ Not frozen because:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | G01 | An unfamiliar user installs Hola from public instructions and opens their first app without help. | In progress | no | no | 0/1 | 2 | 16, 17, 32, 45 |
 | G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | no | yes | 0/4 | 4 | 13, 15 |
-| G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | no | no | 0/1 | 1 | 01, 02, 03, 04, 06, 07, 08, 10 |
+| G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | no | no | 0/1 | 2 | 01, 02, 03, 04, 06, 07, 08, 10 |
 | G04 | App/control-plane boundaries and privilege grants validated with positive and negative tests. | In progress | no | yes | 0/1 | 1 | 01, 02, 03 |
 | G05 | Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy. | In progress | no | yes | 0/2 | 1 | 05, 29 |
 | G06 | Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling. | In progress | no | yes | 0/1 | 1 | 11 |
@@ -84,6 +84,7 @@ Not frozen because:
 ### G03 open blockers
 
 - Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656). Removable by: Owner provides the infrastructure; the findings are re-run on the candidate.
+- The bundled Authentik (server and LDAP outpost, ghcr.io/goauthentik/*:2025.10) is out of upstream security support, which now covers only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31. Removable by: hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).
 
 ### G04 open blockers
 
@@ -222,7 +223,7 @@ Open critical issues: none.
 | task 12 | security | medium | In progress | hola#417 |
 | task 13 | security | medium | In progress | hola#244, hola#532, hola#543, hola#634, hola#635 |
 | task 14 | security | medium | In progress | hola#593 |
-| gate G03 | security | high | In progress | apps#45, hola#284, hola#413, hola#438, hola#478, hola#480, hola#500, hola#522, hola#525, hola#531, hola#534, hola#535, hola#536, hola#538, hola#539, hola#540, hola#549, hola#551, hola#552, hola#562, hola#573, hola#691 |
+| gate G03 | security | high | In progress | apps#45, hola#284, hola#413, hola#438, hola#478, hola#480, hola#500, hola#522, hola#525, hola#531, hola#534, hola#535, hola#536, hola#538, hola#539, hola#540, hola#549, hola#551, hola#552, hola#562, hola#573, hola#691, hola#862 |
 | gate G04 | security | high | In progress | hola#480, hola#500, hola#522, hola#531 |
 | gate G05 | security | high | In progress | hola#527, hola#528, hola#551, hola#552 |
 | gate G06 | data-loss | high | In progress | hola#499 |

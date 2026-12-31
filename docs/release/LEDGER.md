@@ -99,7 +99,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
 | --- | --- | --- | --- | --- | --- |
 | G01 | An unfamiliar user installs Hola from public instructions and opens their first app without help. | In progress | 16, 17, 32, 45 | 1 | 2 |
 | G02 | Designated release passes real-host Docker, browser, bootstrap/update and recovery qualification; exact build pinned. | In progress | 13, 15 | 4 | 4 |
-| G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | 01, 02, 03, 04, 06, 07, 08, 10 | 1 | 1 |
+| G03 | No unresolved critical/high-impact security or data-loss issues in supported configurations. | In progress | 01, 02, 03, 04, 06, 07, 08, 10 | 1 | 2 |
 | G04 | App/control-plane boundaries and privilege grants validated with positive and negative tests. | In progress | 01, 02, 03 | 1 | 1 |
 | G05 | Official release artifacts and bundles have verifiable provenance; tampering refused according to documented policy. | In progress | 05, 29 | 2 | 1 |
 | G06 | Replacement-host disaster recovery demonstrated, including backup provider and SSO/secret handling. | In progress | 11 | 1 | 1 |
@@ -919,6 +919,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - Not verified. Hermetic regression of F01-F16 passes (docs/security/september-findings.md); every real-host column is NOT RUN (hola#691).
   - docs/security/september-findings.md
 - Blocker (open) since 2026-12-15: Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656). Removable by: Owner provides the infrastructure; the findings are re-run on the candidate.
+- Blocker (open) since 2026-12-31: The bundled Authentik (server and LDAP outpost, ghcr.io/goauthentik/*:2025.10) is out of upstream security support, which now covers only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31. Removable by: hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).
 
 #### Gate G04
 

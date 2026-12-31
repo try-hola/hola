@@ -139,6 +139,10 @@
         {
           "removableBy": "Owner provides the infrastructure; the findings are re-run on the candidate.",
           "what": "Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656)."
+        },
+        {
+          "removableBy": "hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).",
+          "what": "The bundled Authentik (server and LDAP outpost, ghcr.io/goauthentik/*:2025.10) is out of upstream security support, which now covers only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31."
         }
       ],
       "openTasks": [
@@ -490,7 +494,7 @@
       "title": "Support, contribution and private vulnerability reporting are ready."
     }
   ],
-  "inputFingerprint": "a4d9c1aea720e3b8d67306402ec34102676cf357d3a185abe1ed0113961ad579",
+  "inputFingerprint": "5a3b2acd1bd6accbe9371d9bb23d801517d525c7166fbb342913d89a6abf1f55",
   "ownerActions": [
     {
       "action": "Choose the candidate version and tag"
@@ -771,7 +775,7 @@
     },
     {
       "gate": "G03",
-      "message": "G03 is In progress with 1 open blocker(s)",
+      "message": "G03 is In progress with 2 open blocker(s)",
       "rule": "gate-not-verified"
     },
     {
@@ -1053,7 +1057,8 @@
           "hola#552",
           "hola#562",
           "hola#573",
-          "hola#691"
+          "hola#691",
+          "hola#862"
         ],
         "severity": "high"
       },
