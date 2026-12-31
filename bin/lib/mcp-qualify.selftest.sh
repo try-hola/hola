@@ -254,9 +254,9 @@ for id in "${MCP_CASES[@]}"; do
     then ok; else bad "$id failure detail does not record fixture-a's interrupted and completed restarts, scrubbed: ${d:-none}"; fi
     if jq -e '.at != "end"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else bad "$id took its snapshot at the end, not at the failure: ${d:-none}"; fi
     if grep -q 'exited (137)' <<<"$r"; then ok; else bad "$id reason does not name the exited container: $r"; fi
-    # The host's Compose version is recorded on a failure too (#854).
-    if jq -e '.composeVersion == "5.7.1"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else
-      bad "$id failure detail does not record the host's Compose version: ${d:-none}"; fi
+    # Both Compose versions are recorded on a failure too, each in its own field (#854).
+    if jq -e '.composeVersion == "5.8.1" and .hostComposeVersion == "5.7.1"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else
+      bad "$id failure detail does not record hola-server's and the host's Compose versions: ${d:-none}"; fi
     detail_clean "$id failure detail" "$d"
     # A host whose Compose cannot be asked: the case is decided as before, and the detail says unknown.
     rm -rf "$T/snap"; cp -a "$T/state" "$T/snap"; cp -a "$T/sec" "$T/snap.sec"
@@ -265,7 +265,7 @@ for id in "${MCP_CASES[@]}"; do
     rm -rf "$T/state" "$T/sec"; mv "$T/snap" "$T/state"; mv "$T/snap.sec" "$T/sec"
     d=$(cat "$T/rt.detail")
     if (( rc == 0 )); then ok; else bad "$id failed when the Compose version could not be read: $(cat "$T/rt.reason")"; fi
-    if jq -e '.composeVersion == "unknown" and .at == "end"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else
+    if jq -e '.composeVersion == "unknown" and .hostComposeVersion == "unknown" and .at == "end"' <<<"${d:-null}" >/dev/null 2>&1; then ok; else
       bad "$id detail does not record an unreadable Compose version as unknown: ${d:-none}"; fi
   fi
   rc=0; export QS_BUG=""
@@ -286,8 +286,8 @@ for id in "${MCP_CASES[@]}"; do
   fi
   # On a pass, the round trip records the same snapshot, taken at the end, with every container running.
   if [[ "$id" == mcp-isolation-roundtrip ]]; then
-    if jq -e '. as $d | '"$DETAIL_SHAPE"' and .at == "end" and .negatives == "probed" and all(.containers[]; .status == "running") and .composeVersion == "5.7.1"' <<<"${Q_DETAIL:-null}" >/dev/null 2>&1
-    then ok; else bad "$id healthy detail lacks the end snapshot or the host's Compose version: ${Q_DETAIL:-none}"; fi
+    if jq -e '. as $d | '"$DETAIL_SHAPE"' and .at == "end" and .negatives == "probed" and all(.containers[]; .status == "running") and .composeVersion == "5.8.1" and .hostComposeVersion == "5.7.1"' <<<"${Q_DETAIL:-null}" >/dev/null 2>&1
+    then ok; else bad "$id healthy detail lacks the end snapshot or the Compose versions: ${Q_DETAIL:-none}"; fi
     detail_clean "$id healthy detail" "$Q_DETAIL"
   fi
 done
