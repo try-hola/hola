@@ -10,10 +10,19 @@ import { join } from 'path';
 import { makeTsSystem, MARKER, type TsSystem } from './tailscale-harness';
 
 let sys: TsSystem;
-beforeEach(async () => { sys = await makeTsSystem(); });
-afterEach(async () => { await sys.cleanup(); });
+beforeEach(async () => {
+  sys = await makeTsSystem();
+});
+afterEach(async () => {
+  await sys.cleanup();
+});
 
-const BODY = { serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 8080 }, authKey: MARKER };
+const BODY = {
+  serviceName: 'svc:omnigraph',
+  tag: 'tag:hola-ingress',
+  backend: { service: 'app', port: 8080 },
+  authKey: MARKER,
+};
 const FEATURE_STRINGS = ['hola-tailscale', 'hola-ts-backend', 'hola-ts-egress', 'hola-ts-state'];
 
 describe('materialization: apps that have not opted in are untouched (US3, SC-003)', () => {
@@ -23,7 +32,17 @@ describe('materialization: apps that have not opted in are untouched (US3, SC-00
     for (const s of FEATURE_STRINGS) expect(absent).not.toContain(s);
 
     const rec = sys.record(deploymentId);
-    rec.tailscaleIngress = { enabled: false, serviceName: 'svc:x', tag: 'tag:hola-ingress', backend: { service: 'app', port: 80 }, mode: 'https', listenPort: 443, forwardAuthAcknowledged: false, nodeName: 'hola-x', updatedAt: new Date().toISOString() };
+    rec.tailscaleIngress = {
+      enabled: false,
+      serviceName: 'svc:x',
+      tag: 'tag:hola-ingress',
+      backend: { service: 'app', port: 80 },
+      mode: 'https',
+      listenPort: 443,
+      forwardAuthAcknowledged: false,
+      nodeName: 'hola-x',
+      updatedAt: new Date().toISOString(),
+    };
     expect((await sys.restart(deploymentId)).status).toBe('completed');
     const off = await sys.rendered(deploymentId);
     for (const s of FEATURE_STRINGS) expect(off).not.toContain(s);
@@ -33,7 +52,17 @@ describe('materialization: apps that have not opted in are untouched (US3, SC-00
 
   test('(b) enabled -> the companion is rendered, with its networks and volume', async () => {
     const { deploymentId } = await sys.deploy();
-    sys.record(deploymentId).tailscaleIngress = { enabled: true, serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 8080 }, mode: 'https', listenPort: 443, forwardAuthAcknowledged: false, nodeName: 'hola-omnigraph', updatedAt: new Date().toISOString() };
+    sys.record(deploymentId).tailscaleIngress = {
+      enabled: true,
+      serviceName: 'svc:omnigraph',
+      tag: 'tag:hola-ingress',
+      backend: { service: 'app', port: 8080 },
+      mode: 'https',
+      listenPort: 443,
+      forwardAuthAcknowledged: false,
+      nodeName: 'hola-omnigraph',
+      updatedAt: new Date().toISOString(),
+    };
     await sys.restart(deploymentId);
     const doc = await sys.renderedDoc(deploymentId);
     expect(doc.services['hola-tailscale'].image).toMatch(/@sha256:[0-9a-f]{64}$/);
@@ -46,7 +75,17 @@ describe('materialization: apps that have not opted in are untouched (US3, SC-00
     const { deploymentId } = await sys.deploy();
     const base = await sys.rendered(deploymentId);
     const rec = sys.record(deploymentId);
-    rec.tailscaleIngress = { enabled: true, serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 8080 }, mode: 'https', listenPort: 443, forwardAuthAcknowledged: false, nodeName: 'hola-omnigraph', updatedAt: 'x' };
+    rec.tailscaleIngress = {
+      enabled: true,
+      serviceName: 'svc:omnigraph',
+      tag: 'tag:hola-ingress',
+      backend: { service: 'app', port: 8080 },
+      mode: 'https',
+      listenPort: 443,
+      forwardAuthAcknowledged: false,
+      nodeName: 'hola-omnigraph',
+      updatedAt: 'x',
+    };
     await sys.restart(deploymentId);
     expect(await sys.rendered(deploymentId)).toContain('hola-tailscale');
     delete rec.tailscaleIngress;
@@ -57,7 +96,17 @@ describe('materialization: apps that have not opted in are untouched (US3, SC-00
   test('(e) backend missing in the active release -> app renders, no companion, no throw', async () => {
     const { deploymentId, jobId } = await sys.deploy();
     void jobId;
-    sys.record(deploymentId).tailscaleIngress = { enabled: true, serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'gone', port: 8080 }, mode: 'https', listenPort: 443, forwardAuthAcknowledged: false, nodeName: 'hola-omnigraph', updatedAt: 'x' };
+    sys.record(deploymentId).tailscaleIngress = {
+      enabled: true,
+      serviceName: 'svc:omnigraph',
+      tag: 'tag:hola-ingress',
+      backend: { service: 'gone', port: 8080 },
+      mode: 'https',
+      listenPort: 443,
+      forwardAuthAcknowledged: false,
+      nodeName: 'hola-omnigraph',
+      updatedAt: 'x',
+    };
     const job = await sys.restart(deploymentId);
     expect(job.status).toBe('completed');
     const out = await sys.rendered(deploymentId);
@@ -69,7 +118,17 @@ describe('materialization: apps that have not opted in are untouched (US3, SC-00
 
   test('(c) on a provider app the companion carries no env, no DOCKER_HOST, no token, no staging mount, no hola membership', async () => {
     const { deploymentId } = await sys.deploy();
-    sys.record(deploymentId).tailscaleIngress = { enabled: true, serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 8080 }, mode: 'https', listenPort: 443, forwardAuthAcknowledged: false, nodeName: 'hola-omnigraph', updatedAt: 'x' };
+    sys.record(deploymentId).tailscaleIngress = {
+      enabled: true,
+      serviceName: 'svc:omnigraph',
+      tag: 'tag:hola-ingress',
+      backend: { service: 'app', port: 8080 },
+      mode: 'https',
+      listenPort: 443,
+      forwardAuthAcknowledged: false,
+      nodeName: 'hola-omnigraph',
+      updatedAt: 'x',
+    };
     await sys.restart(deploymentId);
     const doc = await sys.renderedDoc(deploymentId);
     const ts = doc.services['hola-tailscale'];
@@ -81,14 +140,35 @@ describe('materialization: apps that have not opted in are untouched (US3, SC-00
 
   test('(f) the existing containment gate still runs over the rendering and passes without a new exemption', async () => {
     const { deploymentId } = await sys.deploy();
-    sys.record(deploymentId).tailscaleIngress = { enabled: true, serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 8080 }, mode: 'https', listenPort: 443, forwardAuthAcknowledged: false, nodeName: 'hola-omnigraph', updatedAt: 'x' };
+    sys.record(deploymentId).tailscaleIngress = {
+      enabled: true,
+      serviceName: 'svc:omnigraph',
+      tag: 'tag:hola-ingress',
+      backend: { service: 'app', port: 8080 },
+      mode: 'https',
+      listenPort: 443,
+      forwardAuthAcknowledged: false,
+      nodeName: 'hola-omnigraph',
+      updatedAt: 'x',
+    };
     let configCalls = 0;
     const orig = sys.docker.composeConfig.bind(sys.docker);
-    sys.docker.composeConfig = async (...a: Parameters<typeof orig>) => { configCalls++; return orig(...a); };
+    sys.docker.composeConfig = async (...a: Parameters<typeof orig>) => {
+      configCalls++;
+      return orig(...a);
+    };
     // A resolved config in which the companion has only a named volume: nothing for the gate to flag.
     sys.docker.composeConfig = async () => {
       configCalls++;
-      return { success: true, output: '', config: { services: { 'hola-tailscale': { volumes: [{ type: 'volume', source: 'hola-ts-state', target: '/var/lib/tailscale' }] } } } };
+      return {
+        success: true,
+        output: '',
+        config: {
+          services: {
+            'hola-tailscale': { volumes: [{ type: 'volume', source: 'hola-ts-state', target: '/var/lib/tailscale' }] },
+          },
+        },
+      };
     };
     const job = await sys.restart(deploymentId);
     expect(configCalls).toBeGreaterThan(0);
@@ -99,11 +179,27 @@ describe('materialization: apps that have not opted in are untouched (US3, SC-00
 describe('setting API (US1)', () => {
   test('enable on a running app persists, writes the 0600 credential file and enqueues exactly one restart whose payload has no credential', async () => {
     const { deploymentId } = await sys.deploy();
+    // The queued restart signs the device in and then deletes the credential,
+    // as it should. Hold the sign-in until the assertions below have read the
+    // file, or a fast worker deletes it first and the test races the job.
+    let releaseSignIn!: () => void;
+    const signInGate = new Promise<void>((resolve) => (releaseSignIn = resolve));
+    const signIn = sys.tailscale.signIn.bind(sys.tailscale);
+    (sys.tailscale as any).signIn = async (...a: any[]) => {
+      await signInGate;
+      return (signIn as any)(...a);
+    };
     const res = await sys.deployments.setTailscaleIngress(deploymentId, BODY);
     expect(res.ok).toBe(true);
     expect(res.jobId).toBeTruthy();
     expect(res.credentialHeld).toBe(true);
-    expect(res.setting).toMatchObject({ enabled: true, serviceName: 'svc:omnigraph', nodeName: 'hola-omnigraph', mode: 'https', listenPort: 443 });
+    expect(res.setting).toMatchObject({
+      enabled: true,
+      serviceName: 'svc:omnigraph',
+      nodeName: 'hola-omnigraph',
+      mode: 'https',
+      listenPort: 443,
+    });
 
     const credPath = join(sys.dataRoot, 'deployments', deploymentId, 'tailscale', 'credential');
     expect(existsSync(credPath)).toBe(true);
@@ -119,6 +215,7 @@ describe('setting API (US1)', () => {
     const meta = await readFile(join(sys.dataRoot, 'deployments', deploymentId, 'metadata.json'), 'utf8');
     expect(meta).not.toContain(MARKER);
     expect(meta).toContain('svc:omnigraph');
+    releaseSignIn();
     await sys.runningJob(res.jobId!);
   });
 
@@ -138,12 +235,27 @@ describe('setting API (US1)', () => {
     ['bad port', { ...BODY, backend: { service: 'app', port: 0 } }, 'INVALID_TAILSCALE_INGRESS'],
     ['bad credential form', { ...BODY, authKey: 'hunter2' }, 'INVALID_TAILSCALE_INGRESS'],
     ['unknown backend', { ...BODY, backend: { service: 'zzz', port: 80 } }, 'TAILSCALE_BACKEND_UNKNOWN'],
-    ['platform backend', { ...BODY, backend: { service: 'hola-tailscale', port: 80 } }, 'TAILSCALE_BACKEND_UNSUPPORTED'],
-    ['no credential on first enable', { serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 80 } }, 'TAILSCALE_CREDENTIAL_REQUIRED'],
-    ['no port and none declared', { serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', authKey: MARKER }, 'INVALID_TAILSCALE_INGRESS'],
+    [
+      'platform backend',
+      { ...BODY, backend: { service: 'hola-tailscale', port: 80 } },
+      'TAILSCALE_BACKEND_UNSUPPORTED',
+    ],
+    [
+      'no credential on first enable',
+      { serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', backend: { service: 'app', port: 80 } },
+      'TAILSCALE_CREDENTIAL_REQUIRED',
+    ],
+    [
+      'no port and none declared',
+      { serviceName: 'svc:omnigraph', tag: 'tag:hola-ingress', authKey: MARKER },
+      'INVALID_TAILSCALE_INGRESS',
+    ],
   ])('refuses %s with %s semantics', async (_n, body, code) => {
     const { deploymentId } = await sys.deploy();
-    const err = (await sys.deployments.setTailscaleIngress(deploymentId, body).then(() => null, (e) => e)) as any;
+    const err = (await sys.deployments.setTailscaleIngress(deploymentId, body).then(
+      () => null,
+      (e) => e,
+    )) as any;
     expect(err).toBeTruthy();
     expect(err.status).toBe(400);
     expect(err.code).toBe(code);
@@ -152,9 +264,12 @@ describe('setting API (US1)', () => {
   });
 
   test('a backend with network_mode is refused at save', async () => {
-    const compose = 'services:\n  app:\n    image: nginx:1.27\n  side:\n    image: busybox:1.36\n    network_mode: "service:app"\n';
+    const compose =
+      'services:\n  app:\n    image: nginx:1.27\n  side:\n    image: busybox:1.36\n    network_mode: "service:app"\n';
     const { deploymentId } = await sys.deploy({ compose });
-    const err = (await sys.deployments.setTailscaleIngress(deploymentId, { ...BODY, backend: { service: 'side', port: 80 } }).catch((e) => e)) as any;
+    const err = (await sys.deployments
+      .setTailscaleIngress(deploymentId, { ...BODY, backend: { service: 'side', port: 80 } })
+      .catch((e) => e)) as any;
     expect(err.code).toBe('TAILSCALE_BACKEND_UNSUPPORTED');
     expect(err.details.reason).toBe('network-mode');
   });
@@ -183,9 +298,16 @@ describe('setting API (US1)', () => {
     await sys.runningJob(first.jobId!);
     expect(sys.record(a.deploymentId).tailscaleIngress.enrolledAt).toBeTruthy();
     // Renamed after enrolment: the Service is now svc:renamed, the device keeps its name.
-    const renamed = await sys.deployments.setTailscaleIngress(a.deploymentId, { ...BODY, serviceName: 'svc:renamed', authKey: undefined });
+    const renamed = await sys.deployments.setTailscaleIngress(a.deploymentId, {
+      ...BODY,
+      serviceName: 'svc:renamed',
+      authKey: undefined,
+    });
     await sys.runningJob(renamed.jobId!);
-    expect(sys.record(a.deploymentId).tailscaleIngress).toMatchObject({ serviceName: 'svc:renamed', nodeName: 'hola-omnigraph' });
+    expect(sys.record(a.deploymentId).tailscaleIngress).toMatchObject({
+      serviceName: 'svc:renamed',
+      nodeName: 'hola-omnigraph',
+    });
     const err = (await sys.deployments.setTailscaleIngress(b.deploymentId, BODY).catch((e) => e)) as any;
     expect(err.status).toBe(409);
     expect(err.details).toMatchObject({ code: 'TAILSCALE_SERVICE_NAME_TAKEN', deploymentId: a.deploymentId });
@@ -194,7 +316,10 @@ describe('setting API (US1)', () => {
 
   test('forward-auth app needs the acknowledgement', async () => {
     const { deploymentId } = await sys.deploy();
-    sys.record(deploymentId).metadata = { ...(sys.record(deploymentId).metadata ?? {}), auth: { mode: 'forward-auth', ref: 'r' } };
+    sys.record(deploymentId).metadata = {
+      ...(sys.record(deploymentId).metadata ?? {}),
+      auth: { mode: 'forward-auth', ref: 'r' },
+    };
     const err = (await sys.deployments.setTailscaleIngress(deploymentId, BODY).catch((e) => e)) as any;
     expect(err.code).toBe('TAILSCALE_FORWARD_AUTH_ACK_REQUIRED');
     const ok = await sys.deployments.setTailscaleIngress(deploymentId, { ...BODY, acknowledgeForwardAuthBypass: true });
