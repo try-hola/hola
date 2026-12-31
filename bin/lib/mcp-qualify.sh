@@ -27,6 +27,9 @@ MQ_LIB_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 MQ_SOURCE=mcpq
 MQ_DIR=""; MQ_SEC=""; MQ_URL=""; MQ_REGISTRY=""; MQ_A=""; MQ_B=""; MQ_A2=""; MQ_OG=""; MQ_HS=""
 MQ_CLIENT_ID=""; MQ_ISSUER=""; MQ_FIXTURE_TOKEN=""; MQ_TID_A=""; MQ_TID_B=""; MQ_TID_A2=""
+# Every deployment the phase installed, as `<name> <deployment>` in install order (mq_install), so the
+# settle waits and the snapshots cover all of them, not only the fixtures.
+MQ_INSTALLED=()
 
 # --- primitives ----------------------------------------------------------------------
 mq_fail() { Q_REASON=$1; return 1; }
@@ -282,6 +285,7 @@ mq_install() {
   local rc=0; at_install "$ref" "$MQ_DIR/$name" || rc=$?
   AT_INSTALL_EXTRA=()
   (( rc == 0 )) || { mq_fail "install of $ref ${AT_SKIP_REASON:-failed} (logs/vm-qualify-mcp/mcp/$name/)"; return 1; }
+  MQ_INSTALLED+=("$name $AT_DEPLOY_ID")
 }
 # mq_install_fixture <app[@version]> <name> [--set…] — mq_install from the fixture source.
 mq_install_fixture() { mq_install "$@" --source "$MQ_SOURCE"; }
@@ -638,17 +642,17 @@ MQ_JQ_SCRUB='def scrub: if type != "string" then . else
   | .[0:240] end;'
 # mq_ctr_states <label> <deployment> [<label> <deployment>...] — every container of each
 # deployment's Compose project (hola-<id>), running or not, as a JSON array of {app, name, status,
-# exitCode, startedAt}; one with none gives {app, name: null, status: "no container"}. By the
+# exitCode, startedAt, restartPolicy}; one with none gives {app, name: null, status: "no container"}. By the
 # project label, not a name filter, so fixture-a's id does not also match another deployment.
 mq_ctr_states() {
   local cmd="" labels=() i args=("$@")
   for (( i = 0; i + 1 < ${#args[@]}; i += 2 )); do
     labels+=("${args[i]}")
     [[ "${args[i+1]}" =~ ^[A-Za-z0-9_-]+$ && "${args[i]}" =~ ^[A-Za-z0-9_-]+$ ]] || continue
-    cmd+="for c in \$(docker ps -aq --filter label=com.docker.compose.project=hola-${args[i+1]}); do docker inspect --format '${args[i]} {{.Name}} {{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}}' \$c; done; "
+    cmd+="for c in \$(docker ps -aq --filter label=com.docker.compose.project=hola-${args[i+1]}); do docker inspect --format '${args[i]} {{.Name}} {{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}} {{.HostConfig.RestartPolicy.Name}}' \$c; done; "
   done
   { [[ -z "$cmd" ]] || at_ssh "$cmd" 2>/dev/null || true; } | tr -d '\r' | jq -Rnc --args \
-    '[inputs | select(length > 0) | split(" ") | {app: .[0], name: (.[1] // "" | ltrimstr("/")), status: .[2], exitCode: (.[3] | tonumber? // .), startedAt: .[4]}] as $r
+    '[inputs | select(length > 0) | split(" ") | {app: .[0], name: (.[1] // "" | ltrimstr("/")), status: .[2], exitCode: (.[3] | tonumber? // .), startedAt: .[4], restartPolicy: (.[5] // "")}] as $r
      | $r + [$ARGS.positional[] as $a | select(($r | map(.app) | index($a)) == null) | {app: $a, name: null, status: "no container"}]' \
     "${labels[@]}"
 }
@@ -673,34 +677,78 @@ mq_jobs() {
   done
   printf '%s\n' "$rows"
 }
-# --- waiting for the fixtures' own operations to settle ----------------------------------
+# --- every deployment the phase installed --------------------------------------------
+# mq_dep_statuses — every deployment's recorded status, as a JSON array of {id, status}; null when
+# the API cannot be read.
+mq_dep_statuses() {
+  local v
+  v=$(at_cli deployments --json 2>/dev/null | jq -c '[.items[] | {id, status}]' 2>/dev/null) || v=""
+  printf '%s\n' "${v:-null}"
+}
+# mq_collect_all — MQ_ALL: `<name> <deployment>` pairs, flat, of every deployment the phase
+# installed that is still installed (an uninstalled one drops out; all of them when the list cannot
+# be read). Every installed deployment is the harness's own: the VM is created for the phase.
+MQ_ALL=()
+mq_collect_all() {
+  local listed e
+  listed=$(mq_dep_statuses)
+  MQ_ALL=()
+  for e in "${MQ_INSTALLED[@]}"; do
+    [[ "$listed" == null ]] || jq -e --arg id "${e#* }" 'any(.[]; .id == $id)' >/dev/null 2>&1 <<<"$listed" || continue
+    MQ_ALL+=("${e%% *}" "${e#* }")
+  done
+}
+# --- waiting for the deployments' own operations to settle --------------------------------
 # A switch of the isolation mode, a restore or a restart of the server leaves the apps' recovery
 # jobs behind it, and the server runs one operation per deployment at a time. The rc.26 real-host
 # run judged the round trip while fixture-b's recovery start was still queued ("fixture-b has no
 # running container to probe"), and the next case's upgrade was refused because fixture-a's start
-# was still running ("Another operation is already running for this deployment"). Settled means:
-# none of the named deployments has a queued or running job (mq_jobs, the same query the round
-# trip's detail uses), and each has a running container (mq_app_cid).
-: "${MCP_SETTLE_SECS:=240}"
+# was still running ("Another operation is already running for this deployment"). Its second run
+# found Omnigraph, which the round trip had never waited for, down 17 minutes later
+# (mcp-pilot-scope: a 502 from its route, no tool through the gateway). Settled means, for every
+# named deployment: no queued or running job (mq_jobs, the same query the snapshots use), the
+# recorded status `running`, and every container running, except a one-shot (restart policy `no`,
+# as an init service declares) that exited 0. A deployment whose every container exited 0 is down,
+# not finished: at least one must run.
+: "${MCP_SETTLE_SECS:=300}"
 MQ_SETTLE_ARGS=(); MQ_SETTLE_BASE="[]"; MQ_PENDING=""; MQ_SETTLE_FAILED=""
 # A job's identity across reads; the API's id is not in mq_jobs' rows.
 # shellcheck disable=SC2016 # a jq program
 MQ_JQ_JOB_KEY='def jobkey: "\(.app)|\(.kind)|\(.startedAt)";'
+# MQ_JQ_PENDING: what keeps the named deployments ($ARGS.positional, label/deployment pairs) from
+# settled, as one string, from the jobs ($j), the containers ($c) and the statuses ($s, or null).
+# shellcheck disable=SC2016 # a jq program
+MQ_JQ_PENDING='def ctr: "\(.name // "-") \(.status)\(if .exitCode != null and .status != "running" then " (\(.exitCode))" else "" end)";
+  def oneshot: (.restartPolicy // "") as $p | $p == "no" or $p == "";
+  def ok: .status == "running" or (oneshot and .status == "exited" and .exitCode == 0);
+  [$ARGS.positional | range(0; length; 2) as $i | {app: .[$i], id: .[$i + 1]}] as $deps
+  | ([$j[] | select(.status == "queued" or .status == "running") | "\(.app) \(.kind) \(.status) since \(.startedAt // "-")"]
+    + [$j[] | select(.status == "jobs not readable") | "\(.app) jobs not readable"]
+    + [$deps[] | .app as $a | .id as $id
+       | ([$c[] | select(.app == $a)]) as $mine
+       | (if $s == null then [] else
+            (([$s[] | select(.id == $id) | .status] | first) // "not listed") as $st
+            | if $st == "running" then [] else
+                ([$j[] | select(.app == $a)] | first) as $last
+                | ["\($a) reads \($st)\(if $last.status == "failed" then " (last job: \($last.kind) failed: \($last.error // "no error recorded"))" else "" end)"]
+              end end)
+         + (if ($mine | any(.status == "running")) then [] else ["\($a) has no running container"] end)
+         + [$mine[] | select(.name != null and (ok | not)) | "\($a) \(ctr)"]
+       | .[]])
+  | join(", ")'
 # mq_settle_poll — one look. True when settled, or when a job failed that had not failed when the
 # wait began (MQ_SETTLE_FAILED names it, with its error scrubbed by mq_jobs), so the wait stops at
 # once on a real failure. Otherwise false, with MQ_PENDING naming what is still pending.
 mq_settle_poll() {
-  local jobs i args=("${MQ_SETTLE_ARGS[@]}")
+  local jobs ctrs sts args=("${MQ_SETTLE_ARGS[@]}")
   jobs=$(mq_jobs "${args[@]}")
   MQ_SETTLE_FAILED=$(jq -r --argjson base "$MQ_SETTLE_BASE" "$MQ_JQ_JOB_KEY"'
     [.[] | select(.status == "failed" and (jobkey as $k | $base | index($k) | not))
      | "\(.app)'"'"'s \(.kind) job failed: \(.error // "no error recorded")"] | join("; ")' <<<"$jobs" 2>/dev/null) || MQ_SETTLE_FAILED=""
   [[ -z "$MQ_SETTLE_FAILED" ]] || return 0
-  MQ_PENDING=$(jq -r '[.[] | select(.status == "queued" or .status == "running") | "\(.app) \(.kind) \(.status) since \(.startedAt // "-")"]
-    + [.[] | select(.status == "jobs not readable") | "\(.app) jobs not readable"] | join(", ")' <<<"$jobs" 2>/dev/null) || MQ_PENDING="the jobs not readable"
-  for (( i = 0; i + 1 < ${#args[@]}; i += 2 )); do
-    [[ -n "$(mq_app_cid "${args[i+1]}")" ]] || MQ_PENDING+="${MQ_PENDING:+, }${args[i]} has no running container"
-  done
+  ctrs=$(mq_ctr_states "${args[@]}"); sts=$(mq_dep_statuses)
+  MQ_PENDING=$(jq -rn --argjson j "${jobs:-[]}" --argjson c "${ctrs:-[]}" --argjson s "${sts:-null}" \
+    "$MQ_JQ_PENDING" --args "${args[@]}" 2>/dev/null) || MQ_PENDING="the deployments' state could not be read"
   [[ -z "$MQ_PENDING" ]]
 }
 # mq_await_settled <secs> <label> <deployment> [...] — wait until the deployments are settled. Fails
@@ -716,10 +764,13 @@ mq_await_settled() {
     [[ -z "$MQ_SETTLE_FAILED" ]] || { mq_fail "a recovery job failed: $MQ_SETTLE_FAILED"; return 1; }
     return 0
   fi
-  # At the limit, every container of the deployments too, as mq_unprobed names them.
-  local ctrs
-  ctrs=$(mq_ctr_states "$@" | jq -r '[.[] | "\(.app) \(.name // "-") \(.status)\(if .exitCode != null and .status != "running" then " (\(.exitCode))" else "" end)"] | join("; ")' 2>/dev/null) || ctrs=""
-  mq_fail "not settled within ${secs}s: ${MQ_PENDING:-pending}${ctrs:+ (containers: $ctrs)}"
+  mq_fail "not settled within ${secs}s: ${MQ_PENDING:-pending}"
+}
+# mq_await_all_settled <secs> — mq_await_settled for every deployment the phase installed.
+mq_await_all_settled() {
+  mq_collect_all
+  (( ${#MQ_ALL[@]} > 0 )) || return 0
+  mq_await_settled "$1" "${MQ_ALL[@]}"
 }
 # mq_no_operation <before what> <label> <deployment> [...] — a case's precondition: no operation of
 # the named deployments still in progress, and each running, before the case starts its own.
@@ -727,11 +778,42 @@ mq_no_operation() {
   local what=$1; shift
   mq_await_settled "$MCP_SETTLE_SECS" "$@" || { mq_fail "precondition, before $what: $Q_REASON"; return 1; }
 }
-# mq_snapshot — {containers, gatewayNetworks, jobs} for fixture-a and fixture-b.
+# mq_server_log <label> <deployment> [...] — the last MQ_LOG_LINES lines of hola-server's log that
+# name each deployment, as a JSON array of {app, lines}, each line scrubbed as mq_jobs scrubs a
+# job's error (no address, no host name; the report scrubber removes the run's secrets). At most
+# MQ_LOG_BYTES of lines per deployment, the newest kept: the detail is passed to jq as one argument,
+# which Linux bounds at 128 KiB.
+: "${MQ_LOG_LINES:=40}" "${MQ_LOG_BYTES:=8000}"
+mq_server_log() {
+  local rows="[]" more i args=("$@")
+  for (( i = 0; i + 1 < ${#args[@]}; i += 2 )); do
+    [[ "${args[i+1]}" =~ ^[A-Za-z0-9_-]+$ ]] || continue
+    more=$({ at_ssh "docker logs --tail 5000 hola-server 2>&1 | grep -F -- '${args[i+1]}' | tail -n $MQ_LOG_LINES" 2>/dev/null || true; } \
+      | tr -d '\r' | jq -Rnc --arg app "${args[i]}" --arg dom "${DOMAIN_BASE:-}" --argjson cap "$MQ_LOG_BYTES" "$MQ_JQ_SCRUB"'
+        [inputs | select(length > 0) | scrub] | reverse
+        | reduce .[] as $l ({n: 0, full: false, out: []};
+            if .full or .n + ($l | length) > $cap then .full = true else {n: (.n + ($l | length)), full: false, out: (.out + [$l])} end)
+        | {app: $app, lines: (.out | reverse)}' 2>/dev/null) \
+      && [[ -n "$more" ]] || more=$(jq -nc --arg app "${args[i]}" '{app: $app, lines: null}')
+    rows=$(jq -c --argjson m "$more" '. + [$m]' <<<"$rows")
+  done
+  printf '%s\n' "$rows"
+}
+# mq_snapshot — {containers, deployments, gatewayNetworks, jobs, serverLog} for every deployment the
+# phase installed (mq_collect_all): each container's name, status, exit code, start time and restart
+# policy, each
+# deployment's recorded status, the gateway's network names, the recent jobs and the server's log
+# lines naming each one. Names only, never an address.
 mq_snapshot() {
-  local c n j
-  c=$(mq_ctr_states fixture-a "$MQ_A" fixture-b "$MQ_B"); n=$(mq_gw_networks); j=$(mq_jobs fixture-a "$MQ_A" fixture-b "$MQ_B")
-  jq -nc --argjson c "${c:-[]}" --argjson n "${n:-[]}" --argjson j "${j:-[]}" '{containers: $c, gatewayNetworks: $n, jobs: $j}'
+  local c n j st lg
+  mq_collect_all
+  c=$(mq_ctr_states "${MQ_ALL[@]}"); n=$(mq_gw_networks); j=$(mq_jobs "${MQ_ALL[@]}"); st=$(mq_dep_statuses)
+  lg=$(mq_server_log "${MQ_ALL[@]}")
+  jq -nc --argjson c "${c:-[]}" --argjson n "${n:-[]}" --argjson j "${j:-[]}" --argjson st "${st:-null}" --argjson lg "${lg:-[]}" \
+    --args '[$ARGS.positional | range(0; length; 2) as $i | {app: .[$i], id: .[$i + 1]}] as $deps
+    | {containers: $c,
+       deployments: [$deps[] | .id as $id | {app, id, status: (if $st == null then "not readable" else (([$st[] | select(.id == $id) | .status] | first) // "not listed") end)}],
+       gatewayNetworks: $n, jobs: $j, serverLog: $lg}' "${MQ_ALL[@]}"
 }
 # mq_unprobed <why> — mq_reach_negatives could not probe: fail with the containers and the gateway's
 # networks in the reason and the detail.
@@ -846,16 +928,20 @@ mq_isolation_roundtrip() {
   if mq_apply_env HOLA_APP_NETWORK_ISOLATION legacy; then
     mq_status_is '.provider.state == "denied"' || mq_rt_bad "MCP is not denied under legacy isolation"
     mq_served "$(mq_call "$MQ_SEC/qualify.token" "${MQ_TID_A}_search")" && mq_rt_bad "a call was served under legacy isolation"
+    # Each restart of the server queues one restart per app, and the next switch cuts short the ones
+    # still running (the rc.26 second run: Omnigraph, whose shutdown is the slowest, was left down).
+    # So every deployment the phase installed settles before the switch back, and again after it.
+    mq_await_all_settled "$MCP_SETTLE_SECS" || mq_rt_bad "recovery after the switch to legacy: $Q_REASON"
     if mq_apply_env HOLA_APP_NETWORK_ISOLATION enforce; then
       mq_until 180 mq_target_is "$MQ_A" default active || mq_rt_bad "the attachment was not restored"
       mq_until 180 mq_gateway_healthy || mq_rt_bad "the gateway did not converge"
       mq_until 120 mq_call_ok || mq_rt_bad "calls are not served again"
-      # The switch interrupts the fixtures' jobs and the server queues their recovery; the
-      # negatives probe fixture-b's container, so they wait for both fixtures to settle (the rc.26
+      # The switch interrupts the apps' jobs and the server queues their recovery; the negatives
+      # probe fixture-b's container, so they wait for every deployment to settle (the rc.26
       # real-host run probed while fixture-b's recovery start was still queued). A recovery that
       # fails, or does not settle, fails the case here, and the negatives are not run.
       Q_DETAIL=""
-      if mq_await_settled "$MCP_SETTLE_SECS" fixture-a "$MQ_A" fixture-b "$MQ_B"; then
+      if mq_await_all_settled "$MCP_SETTLE_SECS"; then
         mq_reach_negatives || mq_rt_bad "negatives after the round trip: $Q_REASON"
       else
         mq_rt_bad "recovery after the round trip: $Q_REASON"
@@ -1215,36 +1301,54 @@ mq_only_listed() {
   if mq_tools "$MQ_LISTING" | grep -qv "^${1}_"; then MQ_LISTED_BAD=1; fi
   mq_tools "$MQ_LISTING" | grep -q "^${1}_"
 }
+# The pilot checks' snapshot (mq_snapshot), taken once: at the first failing step. mq_ps_bad <why>
+# takes it and adds <why> to the caller's `bad`.
+MQ_PS_SNAP=""
+mq_ps_bad() {
+  [[ -n "$MQ_PS_SNAP" ]] || MQ_PS_SNAP=$(jq -c --arg at "$1" '{at: $at} + .' <<<"$(mq_snapshot)")
+  bad+="$1; "
+}
 mq_pilot_scope() {
   local bad="" code hs1 hs2 og a
+  MQ_PS_SNAP=""
+  # Every deployment, the pilot apps included, has settled from the restarts of the server before
+  # this case (the round trip's, the restore's and the reload failure's): the rc.26 second run found
+  # Omnigraph down here with nothing in the report to say why.
+  if ! mq_await_all_settled "$MCP_SETTLE_SECS"; then
+    mq_fail "precondition, before the pilot checks: $Q_REASON"
+    Q_DETAIL=$(jq -nc --arg at "precondition" --argjson s "$(mq_snapshot)" '{snapshot: ({at: $at} + $s)}')
+    return 1
+  fi
   # A fresh install's direct /mcp is closed even to the app's own REST key.
   for a in "$MQ_OG omnigraph /mcp" "$MQ_HS hindsight /mcp/bank1/"; do
     local dep app path
     read -r dep app path <<<"$a"
     code=$(mq_direct_code "$dep" "$path" "$MQ_SEC/$app.fresh.rest")
-    [[ "$code" =~ ^(401|403|404)$ ]] || bad+="a fresh install's direct $path answered HTTP $code, want closed; "
+    [[ "$code" =~ ^(401|403|404)$ ]] || mq_ps_bad "a fresh install's direct $path answered HTTP $code, want closed"
   done
   # Hindsight bank scope through the real route: a profile holding bank1 sees only bank1's prefix.
   mq_profile bank && at_cli mcp profile grant bank "$MQ_HS/bank1" --all-tools --accept-all-tools-risk >/dev/null 2>&1 && mq_token bank bank || { mq_fail "setup failed"; return 1; }
-  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || bad+="the gateway did not converge; "
+  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || mq_ps_bad "the gateway did not converge"
   hs1=$(mq_tid "$MQ_HS" bank1); hs2=$(mq_tid "$MQ_HS" bank2)
   MQ_LISTED_BAD=""
   mq_until "$MCP_WAIT_SECS" mq_only_listed "$hs1" || true
   a=$MQ_LISTING
-  { [[ -z "$MQ_LISTED_BAD" ]] && mq_tools "$a" | grep -q "^${hs1}_" && ! mq_tools "$a" | grep -qv "^${hs1}_"; } || bad+="a bank1 profile does not see exactly bank1; "
-  mq_refused "$(mq_call "$MQ_TOKEN_FILE" "${hs2}_list_memories")" || bad+="a bank1 profile reached bank2; "
+  { [[ -z "$MQ_LISTED_BAD" ]] && mq_tools "$a" | grep -q "^${hs1}_" && ! mq_tools "$a" | grep -qv "^${hs1}_"; } || mq_ps_bad "a bank1 profile does not see exactly bank1"
+  mq_refused "$(mq_call "$MQ_TOKEN_FILE" "${hs2}_list_memories")" || mq_ps_bad "a bank1 profile reached bank2"
   # Omnigraph actor confinement: the gateway's actor is offered no administrative tool.
   og=$(mq_tid "$MQ_OG" graphs)
   # A new token: the restore case revoked every earlier one.
   mq_token pilot-wide wide || { mq_fail "setup failed"; return 1; }
-  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || bad+="the gateway did not converge; "
+  mq_until "$MCP_WAIT_SECS" mq_gateway_healthy || mq_ps_bad "the gateway did not converge"
   mq_until "$MCP_WAIT_SECS" mq_listed "$MQ_TOKEN_FILE" apikey "^${og}_" || true
   a=$MQ_LISTING
-  mq_tools "$a" | grep -q "^${og}_" || bad+="the Omnigraph target lists no tool; "
-  if mq_tools "$a" | grep "^${og}_" | grep -qiE 'admin|policy|token|delete_graph'; then bad+="the Omnigraph target offers an administrative tool; "; fi
-  Q_DETAIL=$(jq -nc --argjson n "$(mq_tools "$a" | grep -c "^${og}_" || true)" '{omnigraphTools: $n}')
-  mq_pilot_upgraded omnigraph OMNIGRAPH_TOKEN /mcp || bad+="$Q_REASON; "
-  mq_pilot_upgraded hindsight HINDSIGHT_API_KEY /mcp/bank1/ --set "LLM_API_KEY=$MQ_LLM_PLACEHOLDER" || bad+="$Q_REASON; "
+  mq_tools "$a" | grep -q "^${og}_" || mq_ps_bad "the Omnigraph target lists no tool"
+  if mq_tools "$a" | grep "^${og}_" | grep -qiE 'admin|policy|token|delete_graph'; then mq_ps_bad "the Omnigraph target offers an administrative tool"; fi
+  local tools; tools=$(mq_tools "$a" | grep -c "^${og}_" || true)
+  mq_pilot_upgraded omnigraph OMNIGRAPH_TOKEN /mcp || mq_ps_bad "$Q_REASON"
+  mq_pilot_upgraded hindsight HINDSIGHT_API_KEY /mcp/bank1/ --set "LLM_API_KEY=$MQ_LLM_PLACEHOLDER" || mq_ps_bad "$Q_REASON"
+  # On a failure, the snapshot from the first failing step goes with it.
+  Q_DETAIL=$(jq -nc --argjson n "$tools" --argjson s "${MQ_PS_SNAP:-null}" '{omnigraphTools: $n} + (if $s == null then {} else {snapshot: $s} end)')
   [[ -z "$bad" ]] || { mq_fail "${bad%; }"; return 1; }
 }
 mq_teardown() {
@@ -1262,7 +1366,7 @@ run_mcp_phase() {
   q_reset_vm; qr_phase mcp ""
   MQ_DIR="$LOG_DIR/mcp"; mkdir -p "$MQ_DIR"
   MQ_SEC=$(mktemp -d); chmod 700 "$MQ_SEC"
-  MQ_A=""; MQ_B=""; MQ_A2=""; MQ_OG=""; MQ_HS=""; MQ_ORDINARY_URL=""
+  MQ_A=""; MQ_B=""; MQ_A2=""; MQ_OG=""; MQ_HS=""; MQ_ORDINARY_URL=""; MQ_INSTALLED=()
   if is_dry; then
     local id
     for id in "${MCP_CASES[@]}"; do
