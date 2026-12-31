@@ -59,7 +59,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     const enhancedError = this.state.error || createEnhancedError(error);
-    
+
     this.setState({
       errorInfo,
     });
@@ -98,11 +98,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       };
 
       return (
-        <FallbackComponent
-          error={this.state.error}
-          resetError={this.resetError}
-          recoveryActions={recoveryActions}
-        />
+        <FallbackComponent error={this.state.error} resetError={this.resetError} recoveryActions={recoveryActions} />
       );
     }
 
@@ -111,23 +107,15 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 }
 
 // Default Error Fallback Component
-const DefaultErrorFallback: React.FC<ErrorFallbackProps> = ({ 
-  error, 
-  recoveryActions 
-}) => {
+const DefaultErrorFallback: React.FC<ErrorFallbackProps> = ({ error, recoveryActions }) => {
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-surface-0 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
+        <div className="bg-surface-1 py-8 px-4 shadow sm:rounded-lg sm:px-10">
           <div className="text-center">
             {/* Error Icon */}
-            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100">
-              <svg
-                className="h-6 w-6 text-red-600"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
+            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-danger-weak">
+              <svg className="h-6 w-6 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -138,19 +126,11 @@ const DefaultErrorFallback: React.FC<ErrorFallbackProps> = ({
             </div>
 
             {/* Error Message */}
-            <h3 className="mt-4 text-lg font-medium text-gray-900">
-              Something went wrong
-            </h3>
-            
-            <p className="mt-2 text-sm text-gray-600">
-              {error.userMessage}
-            </p>
+            <h3 className="mt-4 text-lg font-medium text-text-strong">Something went wrong</h3>
 
-            {error.suggestion && (
-              <p className="mt-2 text-sm text-gray-500">
-                {error.suggestion}
-              </p>
-            )}
+            <p className="mt-2 text-sm text-text-muted">{error.userMessage}</p>
+
+            {error.suggestion && <p className="mt-2 text-sm text-text-muted">{error.suggestion}</p>}
 
             {/* Recovery Actions */}
             <div className="mt-6 flex flex-col space-y-3">
@@ -158,7 +138,7 @@ const DefaultErrorFallback: React.FC<ErrorFallbackProps> = ({
                 <button
                   type="button"
                   onClick={recoveryActions.retry}
-                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-brand-contrast bg-brand hover:bg-brand/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-surface-0 focus:ring-primary"
                 >
                   Try Again
                 </button>
@@ -168,7 +148,7 @@ const DefaultErrorFallback: React.FC<ErrorFallbackProps> = ({
                 <button
                   type="button"
                   onClick={recoveryActions.refresh}
-                  className="w-full flex justify-center py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  className="w-full flex justify-center py-2 px-4 border border-border rounded-md shadow-sm text-sm font-medium text-text-strong bg-surface-1 hover:bg-surface-2 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-surface-0 focus:ring-primary"
                 >
                   Refresh Page
                 </button>
@@ -178,7 +158,7 @@ const DefaultErrorFallback: React.FC<ErrorFallbackProps> = ({
                 <button
                   type="button"
                   onClick={recoveryActions.goBack}
-                  className="w-full flex justify-center py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                  className="w-full flex justify-center py-2 px-4 border border-border rounded-md shadow-sm text-sm font-medium text-text-strong bg-surface-1 hover:bg-surface-2 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-surface-0 focus:ring-primary"
                 >
                   Go Back
                 </button>
@@ -187,24 +167,14 @@ const DefaultErrorFallback: React.FC<ErrorFallbackProps> = ({
 
             {/* Technical Details (collapsible) */}
             <details className="mt-6 text-left">
-              <summary className="text-sm text-gray-500 cursor-pointer hover:text-gray-700">
+              <summary className="text-sm text-text-muted cursor-pointer hover:text-text-strong">
                 Technical Details
               </summary>
-              <div className="mt-2 p-3 bg-gray-50 rounded-md">
-                <p className="text-xs text-gray-600 font-mono break-all">
-                  {error.technicalMessage}
-                </p>
-                {error.statusCode && (
-                  <p className="text-xs text-gray-500 mt-1">
-                    Status Code: {error.statusCode}
-                  </p>
-                )}
-                <p className="text-xs text-gray-500 mt-1">
-                  Error Type: {error.type}
-                </p>
-                <p className="text-xs text-gray-500 mt-1">
-                  Timestamp: {new Date(error.timestamp).toLocaleString()}
-                </p>
+              <div className="mt-2 p-3 bg-surface-0 rounded-md">
+                <p className="text-xs text-text-muted font-mono break-all">{error.technicalMessage}</p>
+                {error.statusCode && <p className="text-xs text-text-muted mt-1">Status Code: {error.statusCode}</p>}
+                <p className="text-xs text-text-muted mt-1">Error Type: {error.type}</p>
+                <p className="text-xs text-text-muted mt-1">Timestamp: {new Date(error.timestamp).toLocaleString()}</p>
               </div>
             </details>
           </div>
@@ -236,20 +206,12 @@ export const ApiErrorBoundary: React.FC<{
 };
 
 // API Error Fallback - more compact for inline errors
-const ApiErrorFallback: React.FC<ErrorFallbackProps> = ({ 
-  error, 
-  recoveryActions 
-}) => {
+const ApiErrorFallback: React.FC<ErrorFallbackProps> = ({ error, recoveryActions }) => {
   return (
-    <div className="bg-red-50 border border-red-200 rounded-md p-4">
+    <div className="bg-danger-weak border border-danger/30 rounded-md p-4">
       <div className="flex">
         <div className="flex-shrink-0">
-          <svg
-            className="h-5 w-5 text-red-400"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
+          <svg className="h-5 w-5 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -259,20 +221,14 @@ const ApiErrorFallback: React.FC<ErrorFallbackProps> = ({
           </svg>
         </div>
         <div className="ml-3 flex-1">
-          <h3 className="text-sm font-medium text-red-800">
-            {error.userMessage}
-          </h3>
-          {error.suggestion && (
-            <p className="mt-1 text-sm text-red-700">
-              {error.suggestion}
-            </p>
-          )}
+          <h3 className="text-sm font-medium text-danger">{error.userMessage}</h3>
+          {error.suggestion && <p className="mt-1 text-sm text-danger">{error.suggestion}</p>}
           <div className="mt-3 flex space-x-3">
             {recoveryActions.retry && (
               <button
                 type="button"
                 onClick={recoveryActions.retry}
-                className="text-sm font-medium text-red-800 underline hover:text-red-900"
+                className="text-sm font-medium text-danger underline hover:brightness-90"
               >
                 Try again
               </button>
@@ -281,7 +237,7 @@ const ApiErrorFallback: React.FC<ErrorFallbackProps> = ({
               <button
                 type="button"
                 onClick={recoveryActions.refresh}
-                className="text-sm font-medium text-red-800 underline hover:text-red-900"
+                className="text-sm font-medium text-danger underline hover:brightness-90"
               >
                 Refresh
               </button>
@@ -312,21 +268,13 @@ export const PageErrorBoundary: React.FC<{
 };
 
 // Page Error Fallback - maintains navigation
-const PageErrorFallback: React.FC<ErrorFallbackProps> = ({ 
-  error, 
-  recoveryActions 
-}) => {
+const PageErrorFallback: React.FC<ErrorFallbackProps> = ({ error, recoveryActions }) => {
   return (
     <div className="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
       <div className="px-4 py-6 sm:px-0">
         <div className="text-center">
-          <div className="mx-auto flex items-center justify-center h-16 w-16 rounded-full bg-red-100">
-            <svg
-              className="h-8 w-8 text-red-600"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
+          <div className="mx-auto flex items-center justify-center h-16 w-16 rounded-full bg-danger-weak">
+            <svg className="h-8 w-8 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -336,36 +284,28 @@ const PageErrorFallback: React.FC<ErrorFallbackProps> = ({
             </svg>
           </div>
 
-          <h1 className="mt-6 text-2xl font-bold text-gray-900">
-            Unable to load this page
-          </h1>
-          
-          <p className="mt-2 text-gray-600">
-            {error.userMessage}
-          </p>
+          <h1 className="mt-6 text-2xl font-bold text-text-strong">Unable to load this page</h1>
 
-          {error.suggestion && (
-            <p className="mt-2 text-sm text-gray-500">
-              {error.suggestion}
-            </p>
-          )}
+          <p className="mt-2 text-text-muted">{error.userMessage}</p>
+
+          {error.suggestion && <p className="mt-2 text-sm text-text-muted">{error.suggestion}</p>}
 
           <div className="mt-8 flex justify-center space-x-4">
             {recoveryActions.retry && (
               <button
                 type="button"
                 onClick={recoveryActions.retry}
-                className="bg-indigo-600 text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                className="bg-brand text-brand-contrast px-4 py-2 rounded-md text-sm font-medium hover:bg-brand/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-surface-0 focus:ring-primary"
               >
                 Try Again
               </button>
             )}
-            
+
             {recoveryActions.goBack && (
               <button
                 type="button"
                 onClick={recoveryActions.goBack}
-                className="bg-white text-gray-700 px-4 py-2 rounded-md text-sm font-medium border border-gray-300 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                className="bg-surface-1 text-text-strong px-4 py-2 rounded-md text-sm font-medium border border-border hover:bg-surface-2 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-surface-0 focus:ring-primary"
               >
                 Go Back
               </button>

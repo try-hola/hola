@@ -2,12 +2,23 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { HardDriveDownload, ShieldCheck, ShieldAlert, AlertTriangle } from 'lucide-react';
 
-import type { ContractBrokerActivity, ContractCoverage, ContractParticipant, ContractRollup, RestoreCoverage } from '@hola/shared';
+import type {
+  ContractBrokerActivity,
+  ContractCoverage,
+  ContractParticipant,
+  ContractRollup,
+  RestoreCoverage,
+} from '@hola/shared';
 import { BACKUP_CONTRACT_REF as BACKUP_REF, RESTORE_CONTRACT_REF as RESTORE_REF } from '@hola/shared/contracts';
 
 import { coverageRows, unquiescedServices, COVERAGE_META } from '../utils/backup-coverage';
 import type { Coverage } from '../utils/backup-coverage';
-import { restoreCoverageFor, unrestoredServices, RESTORE_COVERAGE_META, UNDECLARED_RESTORE_COVERAGE } from '../utils/restore-coverage';
+import {
+  restoreCoverageFor,
+  unrestoredServices,
+  RESTORE_COVERAGE_META,
+  UNDECLARED_RESTORE_COVERAGE,
+} from '../utils/restore-coverage';
 import { AppIcon } from './ui/AppIcon';
 import { StatusBadge } from './ui/StatusBadge';
 
@@ -30,9 +41,10 @@ import { StatusBadge } from './ui/StatusBadge';
 
 const CoverageBadge: React.FC<{ coverage: Coverage; counts?: ContractCoverage }> = ({ coverage, counts }) => {
   const meta = COVERAGE_META[coverage];
-  const title = coverage === 'partial' && counts
-    ? `${meta.title} ${counts.targeted} of ${counts.recognised} databases quiesced.`
-    : meta.title;
+  const title =
+    coverage === 'partial' && counts
+      ? `${meta.title} ${counts.targeted} of ${counts.recognised} databases quiesced.`
+      : meta.title;
   return (
     <span
       title={title}
@@ -53,9 +65,10 @@ const CoverageBadge: React.FC<{ coverage: Coverage; counts?: ContractCoverage }>
  */
 const RestoreBadge: React.FC<{ coverage: RestoreCoverage }> = ({ coverage }) => {
   const meta = RESTORE_COVERAGE_META[coverage.state];
-  const title = coverage.state === 'incomplete'
-    ? `${meta.title} ${coverage.targeted} of ${coverage.recognised} databases have a restore hook.`
-    : meta.title;
+  const title =
+    coverage.state === 'incomplete'
+      ? `${meta.title} ${coverage.targeted} of ${coverage.recognised} databases have a restore hook.`
+      : meta.title;
   return (
     <span
       title={title}
@@ -80,9 +93,8 @@ const BrokerActivity: React.FC<{ activity?: ContractBrokerActivity }> = ({ activ
   if (!activity.lastPrepareAt) {
     return (
       <p className="mt-2 mb-0 text-[12.5px] text-warning">
-        Has never announced a backup. The coverage below describes what <em>would</em> happen
-        on a run — if this app’s backup hooks aren’t wired up, its snapshots are copying live
-        database files and nothing here will say so.
+        Has never announced a backup. The coverage below describes what <em>would</em> happen on a run — if this app’s
+        backup hooks aren’t wired up, its snapshots are copying live database files and nothing here will say so.
       </p>
     );
   }
@@ -103,8 +115,9 @@ const BrokerActivity: React.FC<{ activity?: ContractBrokerActivity }> = ({ activ
       Last announced a backup {label}.
       {activity.lastFinalizeWasExpiry && (
         <span className="text-warning">
-          {' '}That run never finished cleanly — Hola released the apps itself after the
-          timeout, so check the provider’s own logs.
+          {' '}
+          That run never finished cleanly — Hola released the apps itself after the timeout, so check the provider’s own
+          logs.
         </span>
       )}
     </p>
@@ -124,13 +137,12 @@ const ProviderPanel: React.FC<{
         </div>
         <h2 className="text-[17px] font-semibold m-0">No backup provider installed</h2>
         <p className="mt-2 mb-4 text-text-muted text-sm max-w-[520px] mx-auto">
-          Nothing is backing this machine up. Backups are performed by a catalog app that
-          provides the backup contract (Backrest is the one in the catalog today); Hola
-          quiesces every app that accepts the contract around each run.
+          Nothing is backing this machine up. Backups are performed by a catalog app that provides the backup contract
+          (Backrest is the one in the catalog today); Hola quiesces every app that accepts the contract around each run.
         </p>
         <Link
           to="/catalog"
-          className="inline-flex items-center gap-2 h-10 px-4 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition"
+          className="inline-flex items-center gap-2 h-10 px-4 bg-brand text-brand-contrast rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-95 transition"
         >
           <HardDriveDownload className="w-[18px] h-[18px]" />
           Browse the catalog
@@ -152,7 +164,7 @@ const ProviderPanel: React.FC<{
           </span>
         </div>
       )}
-      {providers.map(provider => (
+      {providers.map((provider) => (
         <div key={provider.deploymentId} className="px-[18px] py-[14px] border-b border-border-soft last:border-b-0">
           <div className="flex items-center gap-[11px] flex-wrap">
             <AppIcon name={provider.name} emoji={provider.icon} size={32} />
@@ -165,12 +177,18 @@ const ProviderPanel: React.FC<{
             <StatusBadge status={provider.status} />
             <div className="flex-1" />
             {provider.granted ? (
-              <span className="inline-flex items-center gap-[6px] text-[12.5px] text-text-muted" title="Granted at install: this app can read every installed app's data, which is what lets it back them up.">
+              <span
+                className="inline-flex items-center gap-[6px] text-[12.5px] text-text-muted"
+                title="Granted at install: this app can read every installed app's data, which is what lets it back them up."
+              >
                 <ShieldCheck className="w-4 h-4" />
                 Reads all app data
               </span>
             ) : (
-              <span className="inline-flex items-center gap-[6px] text-[12.5px] text-warning" title="The app declares the provider role but holds no consented grant, so it cannot read other apps' data. Re-install it and approve the grant.">
+              <span
+                className="inline-flex items-center gap-[6px] text-[12.5px] text-warning"
+                title="The app declares the provider role but holds no consented grant, so it cannot read other apps' data. Re-install it and approve the grant."
+              >
                 <AlertTriangle className="w-4 h-4" />
                 Access not granted
               </span>
@@ -214,8 +232,8 @@ export const BackupCoverage: React.FC<{
   // `partial` is deliberately excluded from "covered" — the whole point of the
   // state is that the page must not count a database that may be copied
   // mid-write among the apps it vouches for.
-  const covered = rows.filter(r => r.coverage === 'quiesced' || r.coverage === 'as-is').length;
-  const partialCount = rows.filter(r => r.coverage === 'partial').length;
+  const covered = rows.filter((r) => r.coverage === 'quiesced' || r.coverage === 'as-is').length;
+  const partialCount = rows.filter((r) => r.coverage === 'partial').length;
 
   return (
     <div className="flex flex-col gap-[18px]">
@@ -227,15 +245,11 @@ export const BackupCoverage: React.FC<{
 
       <div className="bg-surface-1 border border-border rounded-card overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-[18px] py-3 border-b border-border flex-wrap">
-          <span className="text-[11.5px] font-semibold text-text-faint uppercase tracking-[0.04em]">
-            App coverage
-          </span>
+          <span className="text-[11.5px] font-semibold text-text-faint uppercase tracking-[0.04em]">App coverage</span>
           {rows.length > 0 && (
             <span className="text-[12.5px] text-text-muted">
               {covered} of {rows.length} installed {rows.length === 1 ? 'app' : 'apps'} covered
-              {partialCount > 0 && (
-                <span className="text-warning"> · {partialCount} partially</span>
-              )}
+              {partialCount > 0 && <span className="text-warning"> · {partialCount} partially</span>}
             </span>
           )}
         </div>
@@ -294,9 +308,15 @@ export const AppBackupCoverage: React.FC<{
   const hooks = contracts?.hooks?.includes(BACKUP_REF) ?? false;
   const isProvider = contracts?.provides?.includes(BACKUP_REF) ?? false;
   const serverCoverage = contracts?.coverage?.[BACKUP_REF];
-  const coverage: Coverage = serverCoverage ? serverCoverage.state : accepts ? (hooks ? 'quiesced' : 'as-is') : 'uncovered';
+  const coverage: Coverage = serverCoverage
+    ? serverCoverage.state
+    : accepts
+      ? hooks
+        ? 'quiesced'
+        : 'as-is'
+      : 'uncovered';
   const meta = COVERAGE_META[coverage];
-  const runningProvider = rollup?.providers.find(p => p.status === 'running');
+  const runningProvider = rollup?.providers.find((p) => p.status === 'running');
   const missing = serverCoverage && coverage === 'partial' ? unquiescedServices(serverCoverage) : [];
 
   // Restore coverage (spec 008): an INDEPENDENT verdict, alongside the backup
@@ -337,8 +357,8 @@ export const AppBackupCoverage: React.FC<{
             combination it describes, not as a blanket restore disclaimer. */}
         {quiescedForBackup && restoreCoverage.state === 'undeclared' && (
           <p className="m-0 text-warning max-w-[620px]">
-            Quiesced but not restorable — this app declares no restore instructions, so a
-            captured copy has no guaranteed way back in.
+            Quiesced but not restorable — this app declares no restore instructions, so a captured copy has no
+            guaranteed way back in.
           </p>
         )}
 
@@ -358,15 +378,14 @@ export const AppBackupCoverage: React.FC<{
 
         {isProvider && (
           <p className="m-0 text-text-muted max-w-[620px]">
-            This app <strong className="text-text-strong font-semibold">provides</strong> backups for
-            everything installed here.
+            This app <strong className="text-text-strong font-semibold">provides</strong> backups for everything
+            installed here.
           </p>
         )}
 
         {loading ? null : rollup && rollup.providers.length === 0 ? (
           <p className="m-0 text-warning">
-            No backup provider is installed, so nothing is being backed up — whatever this app
-            declares.
+            No backup provider is installed, so nothing is being backed up — whatever this app declares.
           </p>
         ) : runningProvider ? (
           <p className="m-0 text-text-muted">

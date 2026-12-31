@@ -266,7 +266,7 @@ const RegistryCredentialsCard: React.FC<{ inputClass: string; labelClass: string
             <button
               onClick={add}
               disabled={busy}
-              className="bg-primary text-primary-contrast px-4 py-2 rounded-lg text-[13px] font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center gap-2"
+              className="bg-brand text-brand-contrast px-4 py-2 rounded-lg text-[13px] font-medium hover:bg-brand/90 transition-colors disabled:opacity-50 flex items-center gap-2"
             >
               <Save className="w-4 h-4" /> Save credential
             </button>
@@ -700,7 +700,7 @@ export const CatalogSourcesCard: React.FC<{ inputClass: string; labelClass: stri
             <button
               onClick={save}
               disabled={busy}
-              className="bg-primary text-primary-contrast px-4 py-2 rounded-lg text-[13px] font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 flex items-center gap-2"
+              className="bg-brand text-brand-contrast px-4 py-2 rounded-lg text-[13px] font-medium hover:bg-brand/90 transition-colors disabled:opacity-50 flex items-center gap-2"
             >
               <Save className="w-4 h-4" /> {editingId ? 'Save changes' : 'Add source'}
             </button>
@@ -1053,7 +1053,7 @@ export const Settings: React.FC = () => {
                 <button
                   onClick={handleSaveBackupSettings}
                   disabled={savingBackup}
-                  className="h-10 px-[14px] bg-primary-weak text-primary rounded-[9px] text-[13px] font-semibold hover:bg-primary hover:text-white disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  className="h-10 px-[14px] bg-primary-weak text-primary rounded-[9px] text-[13px] font-semibold hover:bg-brand hover:text-brand-contrast disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   {savingBackup ? <Activity className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                   <span>{savingBackup ? 'Saving…' : 'Save backup settings'}</span>
@@ -1069,7 +1069,7 @@ export const Settings: React.FC = () => {
             <div className="font-semibold text-[15px]">System environment variables</div>
             <button
               onClick={addSystemEnvVar}
-              className="h-11 sm:h-9 px-[12px] flex-none whitespace-nowrap bg-primary-weak text-primary rounded-[9px] text-[13px] font-semibold hover:bg-primary hover:text-white flex items-center gap-1.5"
+              className="h-11 sm:h-9 px-[12px] flex-none whitespace-nowrap bg-primary-weak text-primary rounded-[9px] text-[13px] font-semibold hover:bg-brand hover:text-brand-contrast flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
               <span>Add variable</span>
@@ -1131,7 +1131,7 @@ export const Settings: React.FC = () => {
             <button
               onClick={handleSaveSettings}
               disabled={saving}
-              className="h-10 px-[14px] bg-primary-weak text-primary rounded-[9px] text-[13px] font-semibold hover:bg-primary hover:text-white disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              className="h-10 px-[14px] bg-primary-weak text-primary rounded-[9px] text-[13px] font-semibold hover:bg-brand hover:text-brand-contrast disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
               {saving ? <Activity className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               <span>{saving ? 'Saving…' : 'Save system variables'}</span>

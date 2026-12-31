@@ -258,7 +258,9 @@ export const Notifications: React.FC = () => {
                 handleMarkAsRead(notification.id)
               }
               className="flex items-start gap-3 sm:gap-[14px] px-4 sm:px-[18px] py-[15px] border-b border-border-soft cursor-pointer hover:bg-surface-2 transition-colors"
-              style={notification.read ? undefined : { background: 'rgba(91,140,255,.05)' }}
+              style={
+                notification.read ? undefined : { background: 'color-mix(in srgb, var(--primary) 6%, transparent)' }
+              }
             >
               <span
                 className={`w-[34px] h-[34px] flex-none rounded-[9px] flex items-center justify-center ${getChipClasses(

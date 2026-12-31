@@ -19,10 +19,19 @@
   --color-text-muted: var(--muted);
   --color-text-faint: var(--faint);
 
-  /* Primary / accent */
+  /* Brand fill: butter yellow in both themes, with espresso ink on it. Use it
+     for primary buttons and other filled calls to action. */
+  --color-brand: var(--brand);
+  --color-brand-contrast: var(--brand-ink);
+
+  /* Accent: links, selected states, focus, switches and dots. Butter yellow in
+     dark mode; a deep golden brown in light mode, where yellow cannot carry
+     text or a state against a pale surface. */
   --color-primary: var(--primary);
   --color-primary-weak: var(--primary-weak);
-  --color-primary-contrast: #ffffff;
+  /* Text on any filled accent (primary, success, danger, info). */
+  --color-primary-contrast: var(--on-accent);
+  /* Secondary brand colour (brick red). */
   --color-violet: var(--violet);
 
   /* Status */
@@ -51,7 +60,7 @@
   --shadow-elevation-1: 0 1px 3px rgba(0, 0, 0, 0.2);
   --shadow-elevation-2: 0 4px 6px rgba(0, 0, 0, 0.1);
   --shadow-elevation-4: 0 12px 34px rgba(0, 0, 0, 0.32);
-  --shadow-primary-glow: 0 2px 12px rgba(91, 140, 255, 0.32);
+  --shadow-primary-glow: var(--primary-glow);
   --shadow-dialog: 0 24px 70px rgba(0, 0, 0, 0.5);
 
   /* Animations */
@@ -63,51 +72,63 @@
   --animate-scalein: hola-scalein 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Runtime palette (dark default) */
+/* Runtime palette (dark default).
+   Brand palette: butter yellow #ffe477 (signature), espresso ink #211b16,
+   parchment #faf5e7, brick red #b84a34 (secondary), desert turquoise #437c76,
+   golden ochre #d7954a, sandstone #c9b99d. Status colours come from the
+   supporting palette; text-bearing pairs meet WCAG AA (4.5:1) in both themes. */
 :root {
-  --bg: #0b0e14;
-  --s1: #111520;
-  --s2: #161b2a;
-  --s3: #1c2335;
-  --text: #e8ecf1;
-  --muted: #a8b3c2;
-  --faint: #6b7689;
-  --primary: #5b8cff;
-  --primary-weak: rgba(91, 140, 255, 0.13);
-  --violet: #7c6cff;
-  --success: #4cc38a;
-  --success-weak: rgba(76, 195, 138, 0.13);
-  --warn: #f5a524;
-  --warn-weak: rgba(245, 165, 36, 0.13);
-  --danger: #e5484d;
-  --danger-weak: rgba(229, 72, 77, 0.13);
-  --info: #78a9ff;
-  --info-weak: rgba(120, 169, 255, 0.13);
-  --border: #24314a;
-  --border-soft: #1a2336;
+  --brand: #ffe477;
+  --brand-ink: #211b16;
+  --bg: #211b16;
+  --s1: #2a231d;
+  --s2: #332a23;
+  --s3: #3d332b;
+  --text: #faf5e7;
+  --muted: #c9b99d;
+  --faint: #9d8e78;
+  --primary: #ffe477;
+  --primary-weak: rgba(255, 228, 119, 0.14);
+  --primary-glow: 0 2px 12px rgba(255, 228, 119, 0.22);
+  --on-accent: #211b16;
+  --violet: #e8826b;
+  --success: #7fb8ae;
+  --success-weak: rgba(127, 184, 174, 0.16);
+  --warn: #e0a35c;
+  --warn-weak: rgba(224, 163, 92, 0.16);
+  --danger: #ee8d77;
+  --danger-weak: rgba(238, 141, 119, 0.15);
+  --info: #8fb4c4;
+  --info-weak: rgba(143, 180, 196, 0.16);
+  --border: #4a3e34;
+  --border-soft: #392f27;
+  color-scheme: dark;
 }
 
 body[data-theme='light'] {
-  --bg: #f5f7fb;
+  --bg: #faf5e7;
   --s1: #ffffff;
-  --s2: #eef2f8;
-  --s3: #e5ebf3;
-  --text: #0e1320;
-  --muted: #566076;
-  --faint: #8a93a6;
-  /* Darken the accent hues that are used as foreground text/icons so they keep
-     adequate contrast on the light, pale-tinted surfaces. */
-  --primary: #3a6df0;
-  --success: #1f9d63;
-  --warn: #b87503;
-  --info: #2f6fe0;
-  --primary-weak: rgba(91, 140, 255, 0.1);
-  --success-weak: rgba(76, 195, 138, 0.12);
-  --warn-weak: rgba(245, 165, 36, 0.13);
-  --danger-weak: rgba(229, 72, 77, 0.1);
-  --info-weak: rgba(47, 111, 224, 0.1);
-  --border: #dde4ef;
-  --border-soft: #e8edf4;
+  --s2: #f3ecdb;
+  --s3: #ebe1cc;
+  --text: #211b16;
+  --muted: #5e5245;
+  --faint: #756751;
+  --primary: #7d5a00;
+  --primary-weak: rgba(255, 228, 119, 0.45);
+  --primary-glow: 0 2px 10px rgba(33, 27, 22, 0.12);
+  --on-accent: #ffffff;
+  --violet: #b84a34;
+  --success: #3b6e68;
+  --success-weak: rgba(67, 124, 118, 0.14);
+  --warn: #985516;
+  --warn-weak: rgba(215, 149, 74, 0.18);
+  --danger: #a8412d;
+  --danger-weak: rgba(184, 74, 52, 0.1);
+  --info: #3d6878;
+  --info-weak: rgba(61, 104, 120, 0.12);
+  --border: #e3d7bf;
+  --border-soft: #efe6d3;
+  color-scheme: light;
 }
 
 html,

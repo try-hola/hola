@@ -262,7 +262,7 @@ export const Deployments: React.FC = () => {
         </button>
         <Link
           to="/catalog"
-          className="flex flex-none items-center gap-2 h-11 sm:h-10 px-4 whitespace-nowrap bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition"
+          className="flex flex-none items-center gap-2 h-11 sm:h-10 px-4 whitespace-nowrap bg-brand text-brand-contrast rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-95 transition"
         >
           <Plus className="w-[18px] h-[18px]" />
           <span>Install app</span>
@@ -348,7 +348,7 @@ export const Deployments: React.FC = () => {
           <p className="mt-1">{error}</p>
           <button
             onClick={refetch}
-            className="mt-2 px-3 py-1 bg-danger text-white rounded-[7px] text-sm hover:brightness-110 transition"
+            className="mt-2 px-3 py-1 bg-danger text-primary-contrast rounded-[7px] text-sm hover:brightness-110 transition"
           >
             Retry
           </button>

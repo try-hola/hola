@@ -331,7 +331,7 @@ export const DeploymentDetail: React.FC = () => {
           <p className="text-text-muted mb-4">{error}</p>
           <button
             onClick={() => refetchDeployment()}
-            className="bg-primary text-primary-contrast px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
+            className="bg-brand text-brand-contrast px-4 py-2 rounded-lg text-sm font-medium hover:bg-brand/90 transition-colors"
           >
             Try Again
           </button>
@@ -348,7 +348,7 @@ export const DeploymentDetail: React.FC = () => {
           <p className="text-text-muted mb-4">The requested deployment could not be found.</p>
           <Link
             to="/deployments"
-            className="bg-primary text-primary-contrast px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
+            className="bg-brand text-brand-contrast px-4 py-2 rounded-lg text-sm font-medium hover:bg-brand/90 transition-colors"
           >
             Back to Deployments
           </Link>
@@ -1145,7 +1145,7 @@ export const DeploymentDetail: React.FC = () => {
                 className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center space-x-2 disabled:opacity-50 ${
                   isEditing
                     ? 'bg-success text-primary-contrast hover:bg-success/90'
-                    : 'bg-primary text-primary-contrast hover:bg-primary/90'
+                    : 'bg-brand text-brand-contrast hover:bg-brand/90'
                 }`}
               >
                 <Edit className="w-4 h-4" />
@@ -1378,7 +1378,7 @@ export const DeploymentDetail: React.FC = () => {
               <h3 className="font-semibold text-[15px]">Release &amp; job history</h3>
               <button
                 onClick={() => refetchHistory()}
-                className="px-4 py-2 bg-primary text-primary-contrast rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors flex items-center space-x-2"
+                className="px-4 py-2 bg-brand text-brand-contrast rounded-lg text-sm font-medium hover:bg-brand/90 transition-colors flex items-center space-x-2"
               >
                 <RotateCw className="w-4 h-4" />
                 <span>Refresh</span>
@@ -1774,7 +1774,7 @@ export const DeploymentDetail: React.FC = () => {
                 }}
                 disabled={operationLoading.upgrade}
                 title={`Upgrade to ${deployment.latestVersion}${upgradeChannelSuffix}`}
-                className="h-11 sm:h-[38px] px-[14px] flex items-center gap-[7px] whitespace-nowrap bg-primary text-white border border-primary rounded-[9px] text-[13.5px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-60"
+                className="h-11 sm:h-[38px] px-[14px] flex items-center gap-[7px] whitespace-nowrap bg-brand text-brand-contrast border border-brand rounded-[9px] text-[13.5px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-60"
               >
                 <ArrowUpCircle className="w-4 h-4" />
                 {operationLoading.upgrade

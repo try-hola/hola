@@ -140,7 +140,7 @@ export const Login: React.FC = () => {
             <button
               onClick={onSso}
               disabled={submitting}
-              className="w-full flex items-center justify-center gap-2 h-11 px-4 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition disabled:opacity-60"
+              className="w-full flex items-center justify-center gap-2 h-11 px-4 bg-brand text-brand-contrast rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-95 transition disabled:opacity-60"
             >
               <LogIn className="w-[18px] h-[18px]" />
               {submitting ? 'Redirecting…' : rejected ? 'Try again' : 'Sign in with SSO'}
@@ -166,7 +166,7 @@ export const Login: React.FC = () => {
               <button
                 type="submit"
                 disabled={submitting || !key}
-                className="w-full flex items-center justify-center gap-2 h-11 px-4 bg-primary text-white rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-110 transition disabled:opacity-60"
+                className="w-full flex items-center justify-center gap-2 h-11 px-4 bg-brand text-brand-contrast rounded-[10px] text-sm font-semibold shadow-primary-glow hover:brightness-95 transition disabled:opacity-60"
               >
                 {submitting ? 'Signing in…' : 'Sign in'}
               </button>
