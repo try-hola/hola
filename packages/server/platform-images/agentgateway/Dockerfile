@@ -23,4 +23,4 @@
 # CEL variable. CI does not run the real image. Run
 #   bun test ./src/__tests__/integration/mcp-gateway.it.ts
 # from packages/server against a Docker daemon, and review the release notes.
-FROM ghcr.io/agentgateway/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
+FROM ghcr.io/agentgateway/agentgateway:v1.9.0@sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673
