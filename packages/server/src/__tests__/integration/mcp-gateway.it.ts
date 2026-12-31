@@ -526,7 +526,11 @@ describe.skipIf(!dockerOk || !isRoot)('the MCP gateway on the real pinned agentg
     const norm = (t: string) => t.replace(/hola-mcp-g\d+/g, 'G').replace(/generation \d+/g, 'generation N');
     expect(norm(again)).toBe(norm(bytes));
     expect(generation).toBeGreaterThan(0);
-  });
+    // Stopping and starting the real gateway container, then waiting for it to
+    // settle, can outlast bun's 5 s default on a busy runner. Nothing here is
+    // a latency claim, and a timeout leaves the gateway down for every later
+    // test in this file.
+  }, 60_000);
 
   test('COND-EXTAUTHZ: a profile outside a target condition sees none of its tools and never reaches it', async () => {
     await resetStats();

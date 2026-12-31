@@ -328,13 +328,24 @@ describe('setting API (US1)', () => {
 
   test('GET never returns the credential, reports credentialHeld, and defaults come from the release', async () => {
     const { deploymentId } = await sys.deploy();
-    await sys.deployments.setTailscaleIngress(deploymentId, BODY);
+    // As in the enable test above: hold the queued restart's sign-in, which
+    // deletes the credential once signed in, until the read has been checked.
+    let releaseSignIn!: () => void;
+    const signInGate = new Promise<void>((resolve) => (releaseSignIn = resolve));
+    const signIn = sys.tailscale.signIn.bind(sys.tailscale);
+    (sys.tailscale as any).signIn = async (...a: any[]) => {
+      await signInGate;
+      return (signIn as any)(...a);
+    };
+    const res = await sys.deployments.setTailscaleIngress(deploymentId, BODY);
     const got = await sys.deployments.getTailscaleIngress(deploymentId);
     expect(JSON.stringify(got)).not.toContain(MARKER);
     expect(got.credentialHeld).toBe(true);
     expect(got.defaults.services).toEqual(['app', 'db']);
     expect(got.defaults.backend.service).toBe('app');
     expect(got.defaults.mode).toBe('https');
+    releaseSignIn();
+    await sys.runningJob(res.jobId!);
   });
 
   test('the normal route is unchanged by enabling (Story 1 scenario 2)', async () => {
