@@ -4766,6 +4766,13 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * once the stop has finished. Every lifecycle job of the deployment waits for it.
    */
   private readonly stopSettles = new Map<string, Promise<void>>();
+  /**
+   * Deployments whose isolation-migration restart the last server restart cut
+   * short: the platform queued it and the platform's own switch interrupted
+   * it, so it is queued again once the deployment's status is known
+   * ({@link resumeInterruptedMigration}). Filled by startup reconciliation.
+   */
+  private readonly interruptedMigrations = new Set<string>();
   /** Waits between looks at a container that is still stopping (#849); overridable in tests. */
   public stopSettleSleep = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -9654,6 +9661,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         .reverse()
         .find((j) => j.deploymentId === deployment.id && typeof j.payload.action === 'string');
       if (!transient && !pointerJob && !lifecycleJob) continue;
+      if (
+        lifecycleJob &&
+        deferrableReasonOf(String(lifecycleJob.payload.action), lifecycleJob.payload) === 'isolation-migration'
+      ) {
+        this.interruptedMigrations.add(deployment.id);
+      }
 
       // That job may have asked Docker to stop a container, and Docker finishes
       // a stop whoever asked for it: the container then still reads `running`
@@ -12854,6 +12867,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         void settling.then(() => this.recheckIsolation(deployment.id));
         continue;
       }
+      if (await this.resumeInterruptedMigration(deployment)) continue;
       if (this.isolation.mode === 'enforce') await this.moveOffHola(deployment, onNetwork);
       else await this.rejoinHola(deployment, onNetwork);
     }
@@ -12963,10 +12977,57 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     );
   }
 
+  /**
+   * Queue again an isolation-migration restart the last server restart cut
+   * short, when it left the app down. Startup reconciliation reads such an
+   * app `error` (#849: nobody stopped it), and nothing else would bring it
+   * back: the migration pass moves only an app it finds on the wrong side of
+   * the mode, and an `error` app with no container running is on neither, and
+   * boot heal restarts only apps recorded `running`. The interrupted restart
+   * was the platform's, queued to apply the mode, and so was the switch that
+   * cut it short (a round trip of the mode within seconds catches the app
+   * whose shutdown is slowest), so finishing it is the platform's job too. An
+   * operator's interrupted restart is still left to the operator. Once per
+   * interrupted job; true when a restart was queued.
+   */
+  private async resumeInterruptedMigration(deployment: EnhancedDeploymentDetail): Promise<boolean> {
+    if (!this.interruptedMigrations.delete(deployment.id)) return false;
+    // Running again (the containers came back), or stopped since: the usual pass decides.
+    if (deployment.status !== 'error' || deployment.lifecycleState === 'stopped') return false;
+    const message =
+      'The isolation migration restart the server restart interrupted left the app down; it is queued again to ' +
+      `apply the ${this.isolation.mode} isolation mode.`;
+    try {
+      await this.queueAction(deployment, 'restart', 'isolation-migration');
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      this.logger.warn('Could not queue the interrupted isolation migration restart again', {
+        deploymentId: deployment.id,
+        error: cause,
+      });
+      await this.loggingService
+        .logDeployment(
+          deployment.id,
+          'error',
+          `The isolation migration restart the server restart interrupted left the app down, and it could not be ` +
+            `queued again (${cause}). Start the app (hola start ${deployment.id}).`,
+        )
+        .catch(() => undefined);
+      return false;
+    }
+    this.logger.warn('Queued an interrupted isolation migration restart again', {
+      deploymentId: deployment.id,
+      mode: this.isolation.mode,
+    });
+    await this.loggingService.logDeployment(deployment.id, 'warn', message).catch(() => undefined);
+    return true;
+  }
+
   /** Look at `hola` again for one deployment and move it, or report it (#848, #849). */
   private async recheckIsolation(deploymentId: string): Promise<void> {
     const deployment = this.deployments.get(deploymentId);
     if (!deployment?.currentReleaseId) return;
+    if (await this.resumeInterruptedMigration(deployment)) return;
     try {
       const onNetwork = await this.dockerService.containersOnNetwork('hola');
       if (this.isolation.mode === 'enforce') await this.moveOffHola(deployment, onNetwork);
