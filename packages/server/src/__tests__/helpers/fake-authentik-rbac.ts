@@ -12,6 +12,8 @@
  *   400, as 2026.11's assign validation does for an unknown permission;
  * - a role carried by a second group answers 400, as 2025.10 does ("Roles can only
  *   be used with a single group.");
+ * - the permission list filtered by an unknown role answers 400, as both versions'
+ *   role filter (a model choice) does;
  * - creating or granting a role, or attaching one to a group, needs an admin token;
  *   adding a member needs an admin token or a token whose account holds
  *   `authentik_core.add_user_to_group` through a role.
@@ -68,6 +70,8 @@ export class FakeAuthentikRbac {
   readonly failures = new Map<string, number[]>();
   /** Page size of the user list, whatever the caller asks for. */
   userPageSize = 100;
+  /** Largest page of the permission list the fake serves, whatever the caller asks for more. */
+  permissionPageSize = 100;
   private nextRole = 1;
   private nextGroup = 1;
 
@@ -128,6 +132,29 @@ export class FakeAuthentikRbac {
 
     if (/^\/api\/v3\/rbac\/permissions\/assigned_by_users\/[^/]+\/(assign|unassign)\/$/.test(p)) {
       return json({ detail: 'Not found.' }, 404);
+    }
+    if (p === '/api/v3/rbac/permissions/' && method === 'GET') {
+      // Global permissions, filtered by role (`?role=<uuid>`) and paged like Authentik.
+      const roleId = url.searchParams.get('role');
+      let perms: string[] = [];
+      if (roleId !== null) {
+        const role = this.roles.get(roleId);
+        if (!role)
+          return json({ role: ['Select a valid choice. That choice is not one of the available choices.'] }, 400);
+        perms = [...role.permissions].sort();
+      }
+      const size = Math.min(Number(url.searchParams.get('page_size') ?? '20'), this.permissionPageSize);
+      const page = Number(url.searchParams.get('page') ?? '1');
+      const slice = perms.slice((page - 1) * size, page * size);
+      const next = page * size < perms.length ? page + 1 : 0;
+      return json({
+        pagination: { next, current: page, count: perms.length },
+        results: slice.map((x, i) => {
+          const [app_label, codename] = [x.slice(0, x.indexOf('.')), x.slice(x.indexOf('.') + 1)];
+          return { id: (page - 1) * size + i + 1, codename, app_label, model: 'model', name: x };
+        }),
+        autocomplete: {},
+      });
     }
     const assign = /^\/api\/v3\/rbac\/permissions\/assigned_by_roles\/([^/]+)\/assign\/$/.exec(p);
     if (assign && method === 'POST') {

@@ -521,6 +521,7 @@ answering yet:
 | --- | --- | --- |
 | `HOLA_AUTHENTIK_READY_TIMEOUT_MS` | `300000` (5 minutes) | How long a start, restart or deploy of an app with SSO waits for Authentik to answer before it runs. |
 | `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS` | `5000` | One attempt of one Authentik API call. |
+| `HOLA_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS` | `60000` | One attempt of a permission write: the call that assigns permissions to one of Hola's roles. |
 
 - **Waiting for Authentik.** Before it touches anything, a lifecycle job of an app
   with SSO waits for Authentik's readiness check to answer. The app's log says
@@ -546,10 +547,17 @@ answering yet:
   out or Authentik answers 429, 502, 503 or 504. A call that creates something is
   never repeated, because a create that timed out may still have been applied. An
   error after the last attempt names the call and `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS`.
+- **Permission writes.** Authentik applies a permission assignment one permission at a
+  time, so it can take several seconds; it has its own bound,
+  `HOLA_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS`. Hola reads what the role already holds and
+  writes only what is missing, so a start after the first makes no such write. A write
+  that runs past its bound is not repeated, because Authentik is likely still applying it;
+  the error names the call and the setting. A 429, 502, 503 or 504 answer is retried as
+  above.
   Several forward-auth apps starting at once no longer overwrite each other's entry
   on Authentik's embedded outpost.
 
-Set either value in `.env` and run `docker compose up -d server` to apply it.
+Set any of these in `.env` and run `docker compose up -d server` to apply it.
 
 #### Upgrade note: Hola may add permissions to its own Authentik provisioner account
 
@@ -569,8 +577,8 @@ directly: the role `hola-provisioner` holds the set, the group `hola-provisioner
 the role, and the account is a member of the group. Authentik 2025.12 removed direct
 grants to users; a role reached through a group works on 2025.10 and on later releases.
 On every start Hola, with the bootstrap token, finds or creates the role and the group,
-assigns the set to the role (it only adds what is missing), and adds the account to the
-group if it is not a member. The account itself can no longer grant any permission.
+reads the role's permissions and assigns only the ones it lacks (none, once it holds the
+set), and adds the account to the group if it is not a member. The account itself can no longer grant any permission.
 
 LDAP bind accounts search the directory the same way: the group `hola-ldap-bind`
 carries the role `hola-ldap-search`, which holds

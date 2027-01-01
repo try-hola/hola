@@ -74,6 +74,17 @@ the [releases page](https://github.com/try-hola/hola/releases).
   code 49). The provider now binds through `default-authentication-flow`. On start-up, Hola moves
   an existing provider that still has the implicit-consent flow onto it, and leaves a bind flow an
   operator chose alone (#918).
+- **An app's first start after a server restart no longer fails on a slow Authentik
+  permission write.** The first Authentik call after a restart sets up the provisioner's
+  token, and that set-up assigned the whole permission set again each time. Authentik applies
+  such a write one permission at a time, and on a real host it ran past the 5-second bound on
+  all four attempts, so the recovery start that made the call failed. Hola now reads what the
+  role already holds and assigns only what is missing, so a start after the first writes
+  nothing. A permission write has its own bound, `HOLA_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS`
+  (default 60000), and one that runs past it is not repeated. See
+  [OPERATIONS.md](docs/OPERATIONS.md#when-authentik-is-slow-or-restarting). `bin/vm-qualify
+  --phase mcp` now keeps the `authentik-server`, `authentik-worker` and `hola-server` logs
+  around a failed case, redacted, and lists them in the report (#919).
 
 ## 0.11.0-rc.28 (`cli-v0.11.0-rc.28`), 2027-01-01
 

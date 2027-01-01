@@ -160,6 +160,22 @@ async function akPost(
   return { status: res.status, body: parsed };
 }
 
+/** Run `fn` while recording `METHOD /pathname` of every request sent meanwhile (the provisioner's). */
+async function requestsDuring<T>(fn: () => Promise<T>): Promise<{ result: T; requests: string[] }> {
+  const original = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    requests.push(`${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}`);
+    return original(input, init);
+  }) as typeof globalThis.fetch;
+  try {
+    return { result: await fn(), requests };
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
 type Named = { pk: string; name: string };
 type GroupView = Named & { roles: string[]; users: number[] };
 
@@ -504,8 +520,12 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
       expect(held.body.results.some((p) => p.codename === 'add_application')).toBe(true);
     }
 
-    // A second process changes nothing: still one role, one group, one membership.
-    await new RealAuthentikProvisionerService(SCOPED_CONFIG()).healthCheck();
+    // A second process changes nothing: still one role, one group, one membership. It
+    // reads the role's permissions and, the role holding them all, makes no assign POST.
+    const second = await requestsDuring(() => new RealAuthentikProvisionerService(SCOPED_CONFIG()).healthCheck());
+    expect(second.result.healthy).toBe(true);
+    expect(second.requests).toContain('GET /api/v3/rbac/permissions/');
+    expect(second.requests.filter((r) => r.startsWith('POST ') && r.endsWith('/assign/'))).toEqual([]);
     expect(await expectProvisionerShape()).toBe(userPk);
   }, 180_000);
 

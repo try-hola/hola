@@ -18,7 +18,11 @@
 import { randomBytes, randomUUID } from 'crypto';
 import { getLogger } from '../../lib/logger';
 import { ProvisioningError } from '../../middleware/error-mapping';
-import { DEFAULT_AUTHENTIK_READY_TIMEOUT_MS, type AuthConfig } from '../../config/auth';
+import {
+  DEFAULT_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS,
+  DEFAULT_AUTHENTIK_READY_TIMEOUT_MS,
+  type AuthConfig,
+} from '../../config/auth';
 import { DEFAULT_ADMIN_GROUP } from '../../config/oidc';
 import type { AuthMode, ProvisionedAuthRef, ForwardAuthMiddleware, OidcRoleClaimShape } from '@hola/shared';
 import { APP_HOST_TOKEN } from '@hola/shared/compose-validate';
@@ -449,6 +453,9 @@ export const PROVISIONER_PERMISSIONS: readonly string[] = [
 ];
 
 const PINNED_RECONCILE_RETRY_MS = 30_000;
+
+/** Page size of the read of a role's permissions: one page holds the whole set (Authentik pages by `next`). */
+const ROLE_PERMISSION_PAGE_SIZE = 100;
 
 /** A group that carries one of Hola's roles: its pk and its members' pks. */
 interface RoleGroup {
@@ -2394,9 +2401,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   /**
    * Find or create role `roleName` holding `permissions`, and group `groupName`
    * carrying it, with the admin token. Every step is a lookup first, so a re-run
-   * (every start) changes nothing. The permission assignment is repeated each time:
-   * Authentik's assign adds what is missing and keeps what is there, so a permission
-   * added to the set in a later release reaches an existing role.
+   * (every start) writes nothing. The role's permissions are read first and only the
+   * missing ones are assigned, so a permission added to the set in a later release
+   * reaches an existing role, and a role that already holds the set gets no write:
+   * Authentik applies an assign one permission at a time, and the whole set took
+   * longer than one call's bound on a real host (the rc.28 qualification).
    */
   private async ensureRoleGroup(
     adminToken: string,
@@ -2404,10 +2413,20 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     roleName: string,
     permissions: readonly string[],
   ): Promise<RoleGroup> {
-    const roleUuid = await this.ensureRole(adminToken, roleName);
-    await this.request(adminToken, 'POST', `/api/v3/rbac/permissions/assigned_by_roles/${roleUuid}/assign/`, {
-      permissions,
-    });
+    const role = await this.ensureRole(adminToken, roleName);
+    const roleUuid = role.pk;
+    const held = role.created ? new Set<string>() : await this.rolePermissions(adminToken, roleUuid);
+    const missing = permissions.filter((p) => !held.has(p));
+    if (missing.length > 0) {
+      await this.permissionWrite(adminToken, 'POST', `/api/v3/rbac/permissions/assigned_by_roles/${roleUuid}/assign/`, {
+        permissions: missing,
+      });
+      this.logger.info('Assigned permissions to a Hola role', {
+        role: roleName,
+        assigned: missing.length,
+        alreadyHeld: permissions.length - missing.length,
+      });
+    }
     type Group = { pk: string; name: string; roles?: string[]; users?: number[] };
     const found = (
       await this.request<{ results?: Group[] }>(
@@ -2433,7 +2452,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     return { pk: found.pk, users: found.users ?? [] };
   }
 
-  private async ensureRole(adminToken: string, name: string): Promise<string> {
+  private async ensureRole(adminToken: string, name: string): Promise<{ pk: string; created: boolean }> {
     const found = (
       await this.request<{ results?: Array<{ pk: string; name: string }> }>(
         adminToken,
@@ -2441,10 +2460,49 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
         `/api/v3/rbac/roles/?name=${encodeURIComponent(name)}`,
       )
     ).results?.find((r) => r.name === name);
-    if (found) return found.pk;
+    if (found) return { pk: found.pk, created: false };
     const created = await this.request<{ pk: string }>(adminToken, 'POST', '/api/v3/rbac/roles/', { name });
     this.logger.info('Created Authentik role', { role: name });
-    return created.pk;
+    return { pk: created.pk, created: true };
+  }
+
+  /**
+   * The global permissions role `roleUuid` holds, as `app_label.codename`, read page
+   * by page (`GET /rbac/permissions/?role=`, served the same by 2025.10 and 2026.11).
+   */
+  private async rolePermissions(adminToken: string, roleUuid: string): Promise<Set<string>> {
+    const held = new Set<string>();
+    const role = encodeURIComponent(roleUuid);
+    for (let page = 1; page > 0;) {
+      const res = await this.request<{
+        results?: Array<{ app_label?: string; codename?: string }>;
+        pagination?: { next?: number };
+      }>(
+        adminToken,
+        'GET',
+        `/api/v3/rbac/permissions/?role=${role}&page_size=${ROLE_PERMISSION_PAGE_SIZE}&page=${page}`,
+      );
+      for (const perm of res.results ?? []) {
+        if (perm.app_label && perm.codename) held.add(`${perm.app_label}.${perm.codename}`);
+      }
+      const next = res.pagination?.next ?? 0;
+      page = next > page ? next : 0;
+    }
+    return held;
+  }
+
+  /**
+   * A permission write (the assign POST) with its own, longer bound
+   * (`HOLA_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS`). A write that runs past it is not
+   * repeated: Authentik is likely still applying it, and a second attempt with the
+   * same bound would redo the same work beside it and could not finish sooner.
+   */
+  private permissionWrite<T = unknown>(token: string, method: string, path: string, body: unknown): Promise<T> {
+    return this.request<T>(token, method, path, body, {
+      timeoutMs: this.config.permissionWriteTimeoutMs || DEFAULT_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS,
+      timeoutSetting: 'HOLA_AUTHENTIK_PERMISSION_WRITE_TIMEOUT_MS',
+      retryTimeouts: false,
+    });
   }
 
   private oidcEnv(
@@ -2851,26 +2909,38 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * One Authentik API call. An idempotent call ({@link isIdempotentAuthentikCall})
    * that times out, cannot connect, or is answered 429/502/503/504 is retried up
    * to {@link AUTHENTIK_MAX_ATTEMPTS} times with exponential backoff (#775); any
-   * other failure, and every failure of a creating POST, is reported at once.
+   * other failure, and every failure of a creating POST, is reported at once. Each
+   * attempt is bounded by `opts.timeoutMs` (default `fetchTimeoutMs`, named in errors
+   * as `opts.timeoutSetting`); with `retryTimeouts: false` an attempt that timed out
+   * is final, since repeating it with the same bound cannot go better.
    */
   private async request<T = unknown>(
     token: string,
     method: string,
     path: string,
     body?: unknown,
-    opts: { retry?: boolean } = {},
+    opts: { retry?: boolean; timeoutMs?: number; timeoutSetting?: string; retryTimeouts?: boolean } = {},
   ): Promise<T> {
     if (!this.config.authentikUrl) throw new ProvisioningError('HOLA_AUTHENTIK_URL is not configured');
     const retryable = opts.retry !== false && isIdempotentAuthentikCall(method, path);
+    const timeoutMs = opts.timeoutMs ?? this.config.fetchTimeoutMs;
+    const timeoutHint = `${opts.timeoutSetting ?? 'HOLA_AUTHENTIK_FETCH_TIMEOUT_MS'}=${timeoutMs} ms`;
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.requestOnce<T>(token, method, path, body);
+        return await this.requestOnce<T>(token, method, path, body, timeoutMs);
       } catch (error) {
         if (!(error instanceof ProvisioningError) || !transientFailures.has(error)) throw error;
-        const timeoutHint = `HOLA_AUTHENTIK_FETCH_TIMEOUT_MS=${this.config.fetchTimeoutMs} ms`;
         if (!retryable) {
           throw new ProvisioningError(
             `${error.message} (not retried: the call is not idempotent and may already have been applied; ` +
+              `each attempt is bounded by ${timeoutHint})`,
+            error.details,
+          );
+        }
+        if (opts.retryTimeouts === false && (error.details as { timedOut?: boolean } | undefined)?.timedOut) {
+          throw new ProvisioningError(
+            `${error.message} (not retried after ${attempt} attempt${attempt === 1 ? '' : 's'}: Authentik is ` +
+              `likely still applying it, and another attempt with the same bound cannot finish sooner; ` +
               `each attempt is bounded by ${timeoutHint})`,
             error.details,
           );
@@ -2895,9 +2965,15 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     }
   }
 
-  private async requestOnce<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
+  private async requestOnce<T>(
+    token: string,
+    method: string,
+    path: string,
+    body: unknown,
+    timeoutMs: number,
+  ): Promise<T> {
     const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), this.config.fetchTimeoutMs);
+    const tid = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(`${this.config.authentikUrl}${path}`, {
         method,
@@ -2924,7 +3000,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       if (error instanceof ProvisioningError) throw error;
       if (error instanceof Error && error.name === 'AbortError') {
         throw authentikCallError(
-          `Authentik ${method} ${path} timed out after ${this.config.fetchTimeoutMs} ms`,
+          `Authentik ${method} ${path} timed out after ${timeoutMs} ms`,
           { timedOut: true },
           true,
         );
