@@ -12,11 +12,11 @@ the [releases page](https://github.com/try-hola/hola/releases).
 - Browser sessions are read from memory (#894): the server reads `config/sessions.json` once and
   no longer reads it on every request that carries a session cookie. Each change is still written
   to the file atomically, so sessions, revocations and expiry behave as before across restarts. The
-  bundle cache can now be walked, cleaned and touched without blocking the server (this PR).
+  bundle cache can now be walked, cleaned and touched without blocking the server (#903).
 - Fewer repeated reads behind the dashboard (#895): the summary and the jobs list look deployment
   names up directly instead of building the full deployment list with update checks. A
   deployment's detail read asks Docker for its containers' state at most once every 2.5 seconds,
-  and asks again at once after any lifecycle job on it ends (this PR).
+  and asks again at once after any lifecycle job on it ends (#903).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
