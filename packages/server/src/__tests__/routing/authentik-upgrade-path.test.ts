@@ -154,3 +154,47 @@ describe('the integration suites run the pinned Authentik', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe('the upgrade walk runs once, in its own workflow', () => {
+  const SERVER_DIR = join(import.meta.dir, '../../..');
+  const REPO = join(SERVER_DIR, '../..');
+  const scripts = (
+    JSON.parse(readFileSync(join(SERVER_DIR, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+  ).scripts;
+  const itScripts = Object.entries(scripts).filter(
+    ([name]) => name.startsWith('test:integration') || name === 'test:traefik',
+  );
+
+  test('every *.it.ts is named by exactly one integration script', () => {
+    const files = readdirSync(join(import.meta.dir, '../integration')).filter((f) => f.endsWith('.it.ts'));
+    const counts = files.map((f) => ({
+      f,
+      scripts: itScripts
+        .filter(([, cmd]) => cmd.split(/\s+/).includes(`./src/__tests__/integration/${f}`))
+        .map(([n]) => n),
+    }));
+    expect(counts.filter((c) => c.scripts.length !== 1)).toEqual([]);
+  });
+
+  test('authentik-upgrade.it.ts runs only in authentik-upgrade.yml, never in the Integration job', () => {
+    expect(scripts['test:integration:authentik-upgrade']).toBe(
+      'bun test ./src/__tests__/integration/authentik-upgrade.it.ts',
+    );
+    const walk = readFileSync(join(REPO, '.github/workflows/authentik-upgrade.yml'), 'utf8');
+    const integration = readFileSync(join(REPO, '.github/workflows/integration.yml'), 'utf8');
+    expect(walk).toContain('bun run test:integration:authentik-upgrade');
+    expect(integration).not.toContain('authentik-upgrade');
+    // It starts whenever something the walk runs changes.
+    for (const path of [
+      'packages/compose/authentik-upgrade-path.json',
+      'packages/compose/scripts/authentik-upgrade.sh',
+      'packages/compose/docker-compose.yml',
+      'packages/server/src/services/core/provisioner.ts',
+      'packages/server/src/__tests__/integration/authentik-upgrade.it.ts',
+      '.github/workflows/authentik-upgrade.yml',
+    ]) {
+      expect({ path, listed: walk.split(`- ${path}\n`).length - 1 }).toEqual({ path, listed: 2 });
+    }
+    expect(walk).toMatch(/^ {2}workflow_dispatch:\s*$/m);
+  });
+});

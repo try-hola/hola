@@ -1180,7 +1180,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * Delete the user's OAuth access and refresh tokens issued to the MCP provider (FR-057).
    *
    * Authentik lets only a token's OWNER or a superuser list and delete it (its token endpoints are
-   * owner-filtered), so the scoped provisioner account sees none of them (measured against 2025.10).
+   * owner-filtered), so the scoped provisioner account sees none of them (measured against 2025.10;
+   * `integration/authentik-upgrade.it.ts` measures it on 2025.10.4 and again on 2026.11.1).
    * This one operation therefore uses the admin bootstrap token, and refuses when none is
    * configured; the caller treats that as a deferred cleanup (the projection already denies).
    */
@@ -2418,7 +2419,8 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * `?managed=` on the polymorphic endpoint is a choice filter over the values that
    * already exist: Authentik 2025.10 answers 400 (`{"managed": ["Select a valid
    * choice. …"]}`) while no mapping carries the value, i.e. exactly on first
-   * install (hola#730). That 400 therefore means "none carries it"; any other
+   * install (hola#730). 2026.11.1 keeps the same filter; `integration/authentik-upgrade.it.ts`
+   * measures the answer on both. That 400 therefore means "none carries it"; any other
    * failure propagates. Results are matched client-side, never `results[0]`, so a
    * version that ignores a filter cannot hand back an unrelated mapping. A mapping
    * with the same (unique) name but no `managed` key is adopted — creating one

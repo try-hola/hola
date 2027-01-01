@@ -85,7 +85,10 @@ lifecycle:** run `bun --cwd packages/server run test:integration` (at least
 workflow (`.github/workflows/integration.yml`) now runs `*.it.ts` on PRs and
 pushes to `main`, but it is a **non-required** check (it needs a Docker daemon and
 image pulls, and a registry outage must not block merges), so the manual gate
-before tagging still applies. The CLI release is a `cli-v*` tag
+before tagging still applies. The Authentik upgrade walk (`authentik-upgrade.it.ts`,
+`bun run test:integration:authentik-upgrade`, 30 to 50 minutes) is not in
+`test:integration`: its own non-required `Authentik upgrade` workflow runs it when
+the upgrade path, the script, the Compose file or the provisioner changes. The CLI release is a `cli-v*` tag
 (`cli-release.yml`); run the gate before tagging. Release qualification on real
 VMs (`bin/vm-qualify`), the evidence ledger and the launch baseline are described
 in [`docs/release/README.md`](docs/release/README.md).
