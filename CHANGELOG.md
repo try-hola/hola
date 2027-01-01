@@ -7,7 +7,15 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **Bundles are pulled by the digest that gets verified**: the server resolves a bundle's tag
+  once, pulls `<repository>@sha256:…`, and checks the signature and attestations of that same
+  digest. Verification records now live in a server-owned store in the bundle cache
+  (`cache/bundles/@verification/`) instead of inside each bundle directory; records an earlier
+  version left there are ignored, so cached bundles are pulled and verified again once the
+  registry is reachable. A bundle that contains one of the old record file names is refused with
+  `INVALID_BUNDLE_LAYOUT` (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 

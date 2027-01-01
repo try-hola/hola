@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'fs/promises';
-import { readFileSync, statSync, mkdirSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { suggestRegistryGlob } from '@hola/shared';
 import { RealBundleService, bundleCacheKey, type CommandRunner } from '../../services/core/bundles';
+import { BundleVerificationStore, VERIFICATION_DIR_NAME } from '../../services/core/bundle-verification-store';
 import { BundleError } from '../../middleware/error-mapping';
 
 describe('bundleCacheKey (cross-source collision guard)', () => {
@@ -89,7 +90,7 @@ describe('RealBundleService authenticated pull', () => {
 
     // Anonymous pull from a registry outside the base allowlist is blocked.
     await expect(
-      svc.ensurePulled({ appId: 'app', version: '1.0', source: 'acme', ociRef: 'registry.example.com/acme/app:1.0' })
+      svc.ensurePulled({ appId: 'app', version: '1.0', source: 'acme', ociRef: 'registry.example.com/acme/app:1.0' }),
     ).rejects.toThrow('REF_NOT_ALLOWED');
 
     // Supplying a credential for that registry is the operator's consent → allowed.
@@ -112,8 +113,15 @@ describe('RealBundleService authenticated pull', () => {
 
     let err: unknown;
     try {
-      await svc.ensurePulled({ appId: 'cms', version: '0.1.13', source: 'pofallon', ociRef: 'ghcr.io/pofallon/hola-get2know-cms:0.1.13' });
-    } catch (e) { err = e; }
+      await svc.ensurePulled({
+        appId: 'cms',
+        version: '0.1.13',
+        source: 'pofallon',
+        ociRef: 'ghcr.io/pofallon/hola-get2know-cms:0.1.13',
+      });
+    } catch (e) {
+      err = e;
+    }
 
     expect(err).toBeInstanceOf(BundleError);
     expect((err as BundleError).status).toBe(403);
@@ -137,7 +145,10 @@ describe('RealBundleService authenticated pull', () => {
     const svc = new RealBundleService(base, async () => ({ stdout: '', stderr: '' }));
     const ref = 'ghcr.io/pofallon/hola-get2know-cms:0.1.13';
     const ok = await svc.ensurePulled({
-      appId: 'cms', version: '0.1.13', source: 'pofallon', ociRef: ref,
+      appId: 'cms',
+      version: '0.1.13',
+      source: 'pofallon',
+      ociRef: ref,
       extraAllowlist: [suggestRegistryGlob(ref)],
     });
     expect(ok.localPath).toBe(join(base, 'pofallon__cms', '0.1.13'));
@@ -145,7 +156,10 @@ describe('RealBundleService authenticated pull', () => {
     // ...and does NOT unblock a different namespace on the same registry.
     await expect(
       svc.ensurePulled({
-        appId: 'other', version: '1.0', source: 'pofallon', ociRef: 'ghcr.io/someone-else/app:1.0',
+        appId: 'other',
+        version: '1.0',
+        source: 'pofallon',
+        ociRef: 'ghcr.io/someone-else/app:1.0',
         extraAllowlist: [suggestRegistryGlob(ref)],
       }),
     ).rejects.toThrow('REF_NOT_ALLOWED');
@@ -164,13 +178,15 @@ describe('RealBundleService digest-based staleness detection', () => {
     return base;
   }
 
+  const store = (base: string) => new BundleVerificationStore(join(base, VERIFICATION_DIR_NAME));
+
   /** Seeds a cache dir as if a prior `ensurePulled` already ran for this version. */
   function seedCachedBundle(base: string, appId: string, version: string, digest?: string) {
     const dest = join(base, appId, version);
     mkdirSync(dest, { recursive: true });
     writeFileSync(join(dest, 'compose.yaml'), 'services: {}');
     writeFileSync(join(dest, 'manifest.json'), '{}');
-    if (digest) writeFileSync(join(dest, '.oras-digest'), digest);
+    if (digest) store(base).writePulledDigest(appId, version, digest);
     return dest;
   }
 
@@ -207,8 +223,9 @@ describe('RealBundleService digest-based staleness detection', () => {
 
     expect(pulls).toHaveLength(1); // stale cache triggered a fresh pull
     expect(info.digest).toBe(DIGEST_B);
-    // The old mixed-content marker is gone/replaced after the re-pull.
-    expect(readFileSync(join(dest, '.oras-digest'), 'utf8').trim()).toBe(DIGEST_B);
+    // The recorded digest is replaced after the re-pull, and the pull named it.
+    expect(store(base).readPulledDigest('app', '1.0')).toBe(DIGEST_B);
+    expect(pulls[0]).toContain(`ghcr.io/try-hola/app@${DIGEST_B} -o ${dest}`);
   });
 
   test('trusts the existing cache when digest resolution fails (offline registry)', async () => {
@@ -228,15 +245,42 @@ describe('RealBundleService digest-based staleness detection', () => {
     expect(info.localPath).toBe(join(base, 'app', '1.0'));
   });
 
-  test('trusts a pre-existing cache with no marker (bundle cached before this feature shipped)', async () => {
+  test('re-pulls by digest a cache with no recorded digest (cached by an earlier version)', async () => {
     const base = await makeCache();
-    seedCachedBundle(base, 'app', '1.0'); // no .oras-digest written
+    const dest = seedCachedBundle(base, 'app', '1.0'); // no digest recorded
+    // An earlier version kept its digest marker inside the bundle directory; it is not read.
+    writeFileSync(join(dest, '.oras-digest'), DIGEST_A);
     const pulls: string[] = [];
     const svc = new RealBundleService(base, runnerResolving(DIGEST_A, pulls));
 
-    await svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: 'ghcr.io/try-hola/app:1.0' });
+    const info = await svc.ensurePulled({ appId: 'app', version: '1.0', ociRef: 'ghcr.io/try-hola/app:1.0' });
 
-    expect(pulls).toHaveLength(0); // no marker to compare against -> don't force a redundant re-pull
+    // Nothing proves what the directory holds, so it is pulled again at the resolved digest.
+    expect(pulls).toHaveLength(1);
+    expect(pulls[0]).toContain(`ghcr.io/try-hola/app@${DIGEST_A} -o`);
+    expect(info.digest).toBe(DIGEST_A);
+    expect(store(base).readPulledDigest('app', '1.0')).toBe(DIGEST_A);
+  });
+
+  test('an offline cache with no recorded digest is served without a digest', async () => {
+    const base = await makeCache();
+    const dest = seedCachedBundle(base, 'app', '1.0');
+    writeFileSync(join(dest, '.oras-digest'), DIGEST_A);
+    const pulls: string[] = [];
+    const runner: CommandRunner = async (cmd) => {
+      if (cmd.startsWith('oras resolve')) throw new Error('network unreachable');
+      if (cmd.startsWith('oras pull')) pulls.push(cmd);
+      return { stdout: '', stderr: '' };
+    };
+
+    const info = await new RealBundleService(base, runner).ensurePulled({
+      appId: 'app',
+      version: '1.0',
+      ociRef: 'ghcr.io/try-hola/app:1.0',
+    });
+
+    expect(pulls).toHaveLength(0);
+    expect(info.digest).toBeUndefined();
   });
 
   test('stamps a digest marker after a fresh (first-time) pull', async () => {
@@ -248,7 +292,10 @@ describe('RealBundleService digest-based staleness detection', () => {
 
     expect(pulls).toHaveLength(1);
     expect(info.digest).toBe(DIGEST_A);
-    expect(readFileSync(join(base, 'app', '2.0', '.oras-digest'), 'utf8').trim()).toBe(DIGEST_A);
+    expect(store(base).readPulledDigest('app', '2.0')).toBe(DIGEST_A);
+    expect(existsSync(join(base, 'app', '2.0', '.oras-digest'))).toBe(false);
+    expect(pulls[0]).toContain(`ghcr.io/try-hola/app@${DIGEST_A} -o`);
+    expect(pulls[0]).not.toContain('app:2.0');
   });
 });
 
@@ -271,7 +318,12 @@ describe('RealBundleService allowlist consent via extraAllowlist', () => {
 
     // Without consent: blocked (baseline allowlist is ghcr.io/try-hola/*).
     await expect(
-      svc.ensurePulled({ appId: 'cms', version: '0.1.2', source: 'pofallon', ociRef: 'ghcr.io/pofallon/hola-get2know-cms:0.1.2' })
+      svc.ensurePulled({
+        appId: 'cms',
+        version: '0.1.2',
+        source: 'pofallon',
+        ociRef: 'ghcr.io/pofallon/hola-get2know-cms:0.1.2',
+      }),
     ).rejects.toThrow('REF_NOT_ALLOWED');
 
     // With the source's allowRegistries threaded as extraAllowlist: unlocked.
@@ -299,7 +351,7 @@ describe('RealBundleService allowlist consent via extraAllowlist', () => {
         source: 'pofallon',
         ociRef: 'ghcr.io.evil.com/pofallon/evil:1.0',
         extraAllowlist: ['ghcr.io/*'],
-      })
+      }),
     ).rejects.toThrow('REF_NOT_ALLOWED');
   });
 });
