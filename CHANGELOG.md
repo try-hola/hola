@@ -27,7 +27,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   source stay allowed. This is a containment hardening for restarts that Docker performs on its
   own, which the server's on-disk check does not see. The `app-registry` feed is now also written
   to `${HOLA_APP_DATA}/app-registry/registry.json`, so a bundle can mount the feed without its
-  whole data root. Homepage 1.4.5 and Immich 2.1.7 in the catalog no longer nest (this PR).
+  whole data root. Homepage 1.4.5 and Immich 2.1.7 in the catalog no longer nest (#908).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
