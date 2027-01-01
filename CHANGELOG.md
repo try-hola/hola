@@ -13,22 +13,22 @@ the [releases page](https://github.com/try-hola/hola/releases).
   `http_request_duration` are labelled by the matched route pattern, with one `unmatched` bucket
   for every other path, and by a known HTTP method or `OTHER`. The metric names are unchanged.
   The process-memory sampler no longer keeps the process alive and is stopped on shutdown
-  (this PR).
+  (#906).
 - **The server caps request bodies** (#889): 16 MiB server-wide, and 1 MiB for every route
   except draft file uploads and a restore provider's index, which keep the 16 MiB cap. A larger
   body is refused with 413 before it is read. The sign-in route checks its failed-login throttle
-  before reading the request body (this PR).
+  before reading the request body (#906).
 - **Production hardening** (#890): Bun's development mode is on only with
   `NODE_ENV=development`; `/docs/migration` escapes its `from` and `to` values; the Phase 0
   `/api/phase0/features` and `/api/phase0/services` routes are removed; `/api/me` returns the
   signed-in principal, the same as `/api/auth/me`, instead of an identity read from `x-user-*`
   headers; and with `HOLA_USE_AUTH=false` CORS allows only the dashboard's own origins
-  (`HOLA_DOMAIN`, `HOLA_TRUSTED_ORIGINS` and the request's host) instead of `*` (this PR).
+  (`HOLA_DOMAIN`, `HOLA_TRUSTED_ORIGINS` and the request's host) instead of `*` (#906).
 - **System status is cheaper** (#892): the ORAS and Compose versions are read once per process,
   and disk, memory, Docker and Authentik readings are reused for 5 seconds; disk and memory are
   read without starting a process. Every subscriber to `/api/system/status/stream` shares one
   monitoring loop, which stops when the last one leaves. `GET /api/system/status` answers a caller
-  that is not signed in with `{ "ok": true }` only, and runs no probe for it (this PR).
+  that is not signed in with `{ "ok": true }` only, and runs no probe for it (#906).
 - App bundles must use published images; a Compose `build:` in an app is refused (#896). The
   compose validator reports `BUILD_NOT_ALLOWED` on any app service that sets `build`, the deploy
   refuses a resolved configuration that still has one, and every app `compose up` runs with
