@@ -1,0 +1,314 @@
+{
+  "source": "try-hola/apps@7e2d36a: the volumes of every service in every src/*/src/compose.yaml plus examples/hello-hola/src/compose.yaml, parsed with YAML merge keys resolved",
+  "recorded": "2027-01-01",
+  "apps": {
+    "actual-budget": {
+      "actual-budget": [
+        "${HOLA_APP_DATA}/data:/data"
+      ]
+    },
+    "audiobookshelf": {
+      "audiobookshelf": [
+        "${HOLA_APP_DATA}/config:/config",
+        "${HOLA_APP_DATA}/metadata:/metadata",
+        "${HOLA_APP_DATA}/audiobooks:/audiobooks",
+        "${HOLA_APP_DATA}/podcasts:/podcasts"
+      ]
+    },
+    "backrest": {
+      "backrest": [
+        "${HOLA_APP_DATA}/config:/config",
+        "${HOLA_APP_DATA}/data:/data",
+        "${HOLA_APP_DATA}/cache:/cache",
+        "${HOLA_APP_DATA}/restore-scratch:/restore-scratch"
+      ],
+      "backrest-hooks-init": [
+        "${HOLA_APP_DATA}/config:/config"
+      ],
+      "backrest-hola-autowire": [],
+      "backrest-hola-restore": [
+        "${HOLA_APP_DATA}/config:/config",
+        "${HOLA_APP_DATA}/restore-scratch:/restore-scratch"
+      ]
+    },
+    "bookstack": {
+      "bookstack": [
+        "${HOLA_APP_DATA}/config:/config"
+      ],
+      "bookstack-admin-init": [],
+      "bookstack-db": [
+        "${HOLA_APP_DATA}/mysql:/var/lib/mysql",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ]
+    },
+    "calibre-web": {
+      "calibre-web-init": [
+        "${HOLA_APP_DATA}/config:/config",
+        "${HOLA_APP_DATA}/books:/books",
+        "${HOLA_APP_DATA}/custom-cont-init.d:/custom-cont-init.d"
+      ],
+      "calibre-web": [
+        "${HOLA_APP_DATA}/config:/config",
+        "${HOLA_APP_DATA}/books:/books",
+        "${HOLA_APP_DATA}/custom-cont-init.d:/custom-cont-init.d"
+      ]
+    },
+    "code-server": {
+      "gate": [],
+      "code-server": [
+        "${HOLA_APP_DATA}/home:/home/coder"
+      ],
+      "code-server-init": [
+        "${HOLA_APP_DATA}/home:/home/coder"
+      ]
+    },
+    "craft-apps": {
+      "craft-apps": []
+    },
+    "dozzle": {
+      "dozzle": [
+        "${HOLA_APP_DATA}/data:/data"
+      ]
+    },
+    "freshrss": {
+      "freshrss": [
+        "${HOLA_APP_DATA}/data:/var/www/FreshRSS/data",
+        "${HOLA_APP_DATA}/extensions:/var/www/FreshRSS/extensions"
+      ]
+    },
+    "gitea": {
+      "gitea": [
+        "${HOLA_APP_DATA}/data:/data"
+      ],
+      "gitea-runner": [
+        "${HOLA_APP_DATA}/runner:/data",
+        "${HOLA_APP_DATA}/runner-docker:/var/lib/docker"
+      ]
+    },
+    "guacamole": {
+      "guacamole-init": [
+        "${HOLA_APP_DATA}/initdb:/init"
+      ],
+      "postgres": [
+        "${HOLA_APP_DATA}/postgres:/var/lib/postgresql/data",
+        "${HOLA_APP_DATA}/initdb:/docker-entrypoint-initdb.d:ro",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ],
+      "guacd": [
+        "${HOLA_APP_DATA}/guacd:/data"
+      ],
+      "guacamole": []
+    },
+    "hangar": {
+      "hangar": [
+        "${HOLA_APP_DATA}/data:/data"
+      ],
+      "hangar-init": [
+        "${HOLA_APP_DATA}/data:/data"
+      ]
+    },
+    "hindsight": {
+      "hindsight": [],
+      "hindsight-api": [
+        "${HOLA_APP_DATA}/llm-auth:/var/lib/hindsight/llm-auth"
+      ],
+      "hindsight-api-init": [
+        "${HOLA_APP_DATA}/llm-auth:/var/lib/hindsight/llm-auth"
+      ],
+      "hindsight-ui": [],
+      "hindsight-db": [
+        "${HOLA_APP_DATA}/postgres:/var/lib/postgresql",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ]
+    },
+    "homepage": {
+      "homepage": [
+        "${HOLA_APP_DATA}/config:/app/config"
+      ],
+      "homepage-registry": [
+        "${HOLA_APP_DATA}/app-registry:/registry:ro",
+        "${HOLA_APP_DATA}/config:/config"
+      ]
+    },
+    "immich": {
+      "immich-server": [
+        "${HOLA_APP_DATA}/library:/data",
+        "${HOLA_APP_DATA}/config:/config"
+      ],
+      "immich-oidc-init": [
+        "${HOLA_APP_DATA}/oidc:/oidc:ro",
+        "${HOLA_APP_DATA}/config:/config"
+      ],
+      "immich-machine-learning": [
+        "${HOLA_APP_DATA}/model-cache:/cache"
+      ],
+      "immich-redis": [
+        "${HOLA_APP_DATA}/redis:/data"
+      ],
+      "immich-postgres": [
+        "${HOLA_APP_DATA}/postgres:/var/lib/postgresql/data",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ]
+    },
+    "jellyfin": {
+      "jellyfin-init": [
+        "${HOLA_APP_DATA}/config:/config",
+        "${HOLA_APP_DATA}/cache:/cache",
+        "${HOLA_APP_DATA}/media:/media"
+      ],
+      "jellyfin": [
+        "${HOLA_APP_DATA}/config:/config",
+        "${HOLA_APP_DATA}/cache:/cache",
+        "${HOLA_APP_DATA}/media:/media"
+      ],
+      "jellyfin-setup": [
+        "${HOLA_APP_DATA}/config:/config"
+      ]
+    },
+    "karakeep": {
+      "karakeep": [
+        "${HOLA_APP_DATA}/data:/data"
+      ],
+      "karakeep-chrome": [],
+      "karakeep-meilisearch": [
+        "${HOLA_APP_DATA}/meilisearch:/meili_data"
+      ]
+    },
+    "mealie": {
+      "mealie": [
+        "${HOLA_APP_DATA}/data:/app/data"
+      ],
+      "mealie-postgres": [
+        "${HOLA_APP_DATA}/postgres:/var/lib/postgresql/data",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ]
+    },
+    "n8n": {
+      "n8n": [
+        "${HOLA_APP_DATA}/data:/home/node/.n8n"
+      ],
+      "n8n-init": [
+        "${HOLA_APP_DATA}/data:/home/node/.n8n"
+      ]
+    },
+    "navidrome": {
+      "navidrome-init": [
+        "${HOLA_APP_DATA}/data:/data",
+        "${HOLA_APP_DATA}/music:/music"
+      ],
+      "navidrome": [
+        "${HOLA_APP_DATA}/data:/data",
+        "${HOLA_APP_DATA}/music:/music:ro"
+      ]
+    },
+    "nextcloud": {
+      "nextcloud": [
+        "${HOLA_APP_DATA}/html:/var/www/html"
+      ],
+      "nextcloud-cron": [
+        "${HOLA_APP_DATA}/html:/var/www/html"
+      ],
+      "db": [
+        "${HOLA_APP_DATA}/postgres:/var/lib/postgresql",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ],
+      "redis": [
+        "${HOLA_APP_DATA}/redis:/data"
+      ]
+    },
+    "omnigraph": {
+      "omnigraph": [
+        "${HOLA_APP_DATA}/cluster:/var/lib/omnigraph/cluster"
+      ],
+      "omnigraph-init": [
+        "${HOLA_APP_DATA}/cluster:/var/lib/omnigraph/cluster"
+      ]
+    },
+    "open-webui": {
+      "open-webui": [
+        "${HOLA_APP_DATA}/data:/app/backend/data"
+      ],
+      "ollama": [
+        "${HOLA_APP_DATA}/ollama:/root/.ollama"
+      ]
+    },
+    "paperless-ngx": {
+      "webserver": [
+        "${HOLA_APP_DATA}/data:/usr/src/paperless/data",
+        "${HOLA_APP_DATA}/media:/usr/src/paperless/media",
+        "${HOLA_APP_DATA}/export:/usr/src/paperless/export",
+        "${HOLA_APP_DATA}/consume:/usr/src/paperless/consume"
+      ],
+      "broker": [
+        "${HOLA_APP_DATA}/redis:/data"
+      ],
+      "db": [
+        "${HOLA_APP_DATA}/pgdata:/var/lib/postgresql/data",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ]
+    },
+    "postiz": {
+      "postiz": [
+        "${HOLA_APP_DATA}/config:/config",
+        "${HOLA_APP_DATA}/uploads:/uploads"
+      ],
+      "postiz-postgres": [
+        "${HOLA_APP_DATA}/postgres:/var/lib/postgresql/data",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ],
+      "postiz-redis": [
+        "${HOLA_APP_DATA}/redis:/data"
+      ],
+      "temporal-schema": [],
+      "temporal": [],
+      "temporal-namespace-init": [],
+      "temporal-postgres": [
+        "${HOLA_APP_DATA}/temporal-postgres:/var/lib/postgresql/data",
+        "${HOLA_APP_DATA}/backups:/backups"
+      ]
+    },
+    "running-man": {
+      "running-man": [
+        "${HOLA_APP_DATA}/data:/app/data",
+        "${HOLA_APP_DATA}/dind-sock:/var/run/dind"
+      ],
+      "running-man-dind": [
+        "${HOLA_APP_DATA}/dind-sock:/var/run",
+        "${HOLA_APP_DATA}/dind-docker:/var/lib/docker"
+      ]
+    },
+    "stirling-pdf": {
+      "stirling-pdf": [
+        "${HOLA_APP_DATA}/configs:/configs",
+        "${HOLA_APP_DATA}/customFiles:/customFiles",
+        "${HOLA_APP_DATA}/pipeline:/pipeline",
+        "${HOLA_APP_DATA}/tessdata:/usr/share/tessdata"
+      ]
+    },
+    "tuxee": {
+      "tuxee": [
+        "${HOLA_APP_DATA}/state:/var/lib/tuxee",
+        "${HOLA_APP_DATA}/home:/root",
+        "${HOLA_APP_DATA}/init:/init"
+      ]
+    },
+    "uptime-kuma": {
+      "uptime-kuma": [
+        "${HOLA_APP_DATA}/data:/app/data"
+      ]
+    },
+    "vaultwarden": {
+      "vaultwarden": [
+        "${HOLA_APP_DATA}/data:/data"
+      ]
+    },
+    "webtop": {
+      "webtop": [
+        "${HOLA_APP_DATA}/config:/config"
+      ]
+    },
+    "examples/hello-hola": {
+      "whoami": []
+    }
+  }
+}

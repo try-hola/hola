@@ -1,7 +1,8 @@
 /**
  * The app registry: the generic, stable feed Hola publishes for cross-app
  * integration (ADR 0002). The server writes `registry.json` into the data root
- * of every deployment whose manifest declares `consumes: app-registry`; a
+ * of every deployment whose manifest declares `consumes: app-registry` (and
+ * into its `app-registry/` sub-directory, see {@link REGISTRY_DIR}); a
  * bundle-side bolt-on (e.g. a watcher sidecar) renders it into the app's own
  * config format. The schema below is the entire contract — the server never
  * learns what any consumer is.
@@ -12,6 +13,17 @@ export const APP_REGISTRY_CAPABILITY = 'app-registry';
 
 /** File the feed is written as, inside the consumer's data root (`${HOLA_APP_DATA}`). */
 export const REGISTRY_FILENAME = 'registry.json';
+
+/**
+ * Sub-directory of the consumer's data root that also receives the feed, as
+ * `${HOLA_APP_DATA}/app-registry/registry.json`. A bundle mounts this directory
+ * (read-only) rather than the whole data root: an app may not nest one bind
+ * source inside another (`NESTED_BIND_SOURCE`), so a sidecar that reads the
+ * feed and writes the app's config directory cannot also mount the root that
+ * holds both. The copy at the root itself stays for bundles published before
+ * the directory existed.
+ */
+export const REGISTRY_DIR = 'app-registry';
 
 /**
  * Schema version of the `registry.json` document. Consumers should read this and

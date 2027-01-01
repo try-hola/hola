@@ -292,7 +292,13 @@ import {
 } from './hola-network-names';
 import { applyPlatformDefaults } from './compose-defaults';
 import { composeDefaultsConfig } from '../../config/compose-defaults';
-import { APP_REGISTRY_CAPABILITY, REGISTRY_FILENAME, buildRegistry, type RegistryApp } from './app-registry';
+import {
+  APP_REGISTRY_CAPABILITY,
+  REGISTRY_DIR,
+  REGISTRY_FILENAME,
+  buildRegistry,
+  type RegistryApp,
+} from './app-registry';
 import {
   APPS_DATA_CAPABILITY,
   injectReadonlyMount,
@@ -10934,9 +10940,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   /**
    * Publish the app registry feed (ADR 0002): build the canonical list of
    * installed apps and write `registry.json` into the data root of every
-   * deployment that declares `consumes: app-registry`. Rendering into each app's
-   * own config format is a bundle bolt-on, not the server's concern. Never
-   * throws — a feed failure must not fail a deploy.
+   * deployment that declares `consumes: app-registry`, and into its
+   * `app-registry/` sub-directory (the one a bundle mounts). Rendering into
+   * each app's own config format is a bundle bolt-on, not the server's
+   * concern. Never throws — a feed failure must not fail a deploy.
    */
   private async reconcileAppRegistry(): Promise<void> {
     try {
@@ -10971,6 +10978,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
           const root = this.appRootFor(d.id);
           await this.storageService.ensureDir(root);
           await this.storageService.writeFile(`${root}/${REGISTRY_FILENAME}`, content);
+          // The copy a bundle mounts on its own, without the rest of the root.
+          await this.storageService.ensureDir(`${root}/${REGISTRY_DIR}`);
+          await this.storageService.writeFile(`${root}/${REGISTRY_DIR}/${REGISTRY_FILENAME}`, content);
         } catch (error) {
           this.logger.warn('Failed to write app registry feed', {
             deploymentId: d.id,

@@ -56,7 +56,11 @@ declares it wants it:
 ```
 
 On every app-set change (install / uninstall), the server writes a canonical
-`registry.json` into that app's data root (`${HOLA_APP_DATA}/registry.json`):
+`registry.json` into that app's data root (`${HOLA_APP_DATA}/registry.json`), and the
+same document into `${HOLA_APP_DATA}/app-registry/registry.json`. A bundle mounts the
+`app-registry` directory, read-only, rather than the data root: an app may not nest one
+bind source inside another (`NESTED_BIND_SOURCE`), so a sidecar that reads the feed and
+writes the app's config directory cannot also mount the root that holds both:
 
 ```jsonc
 { "version": 1, "apps": [ { "id", "app", "name", "url", "icon", "status" }, ... ] }

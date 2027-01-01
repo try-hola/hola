@@ -61,7 +61,10 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
   `userns_mode`, `sysctls`, `cgroup_parent`, `runtime`, `use_api_socket`,
   file-backed top-level `secrets`/`configs`, top-level `include`) and requires bind sources to be **literal** paths under
   `${HOLA_APP_DATA}` — containment is proved against literal segments, so an
-  interpolated suffix is unprovable and refused. `privileged` only WARNS: two
+  interpolated suffix is unprovable and refused. No bind source may sit inside
+  another, in one service or across services (`NESTED_BIND_SOURCE`; identical
+  sources are allowed), because Docker re-resolves sources on restarts it
+  performs itself, with no server check in between. `privileged` only WARNS: two
   shipped catalog apps (gitea, running-man) run dind sidecars. Then
   `materializeCompose` → `assertResolvedMountsContained` re-checks the
   configuration Compose actually resolved (`composeConfig`) against the app's
@@ -140,7 +143,8 @@ install as **Docker Compose** stacks, orchestrated by a server and routed by
 - **Cross-app integration (ADR 0002).** An app declares capabilities in its
   manifest `consumes` array and the server reconciles a generic primitive at
   deploy time — never per-app/format-specific logic. `app-registry` → the server
-  writes `registry.json` (installed apps) into the app's data root on app-set
+  writes `registry.json` (installed apps) into the app's data root, and into its
+  `app-registry/` sub-directory (the one a bundle mounts), on app-set
   change (a bundle bolt-on renders it, e.g. Homepage's dashboard). `apps-data` →
   the server injects a **read-only** identity mount of the apps root
   (`materializeCompose` → `compose-mounts.ts`), granting a trusted app (e.g. the

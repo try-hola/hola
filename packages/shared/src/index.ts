@@ -3426,6 +3426,8 @@ export type ComposeIssueCode =
   | 'VOLUME_NOT_UNDER_APP_DATA'
   | 'VOLUME_ESCAPES_APP_DATA'
   | 'VOLUME_SOURCE_INTERPOLATED'
+  // One bind source inside another, in one service or across services.
+  | 'NESTED_BIND_SOURCE'
   | 'PRIVILEGED_KEY_NOT_ALLOWED'
   | 'SECURITY_OPT_NOT_ALLOWED'
   | 'PRIVILEGED_SERVICE'

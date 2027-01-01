@@ -637,6 +637,11 @@ describe('Auth provisioning lifecycle', () => {
       const names = doc.apps.map((a) => a.name);
       expect(names).toEqual(['gitea', 'homepage']); // sorted, both present
       expect(doc.apps.find((a) => a.name === 'gitea')?.url).toBe('https://gitea.local.hola');
+
+      // The same feed in `app-registry/`, the directory a bundle mounts without
+      // the rest of its data root (NESTED_BIND_SOURCE).
+      const mountable = join(process.env.HOLA_APPS_BIND_ROOT, consumer.deploymentId, 'app-registry', 'registry.json');
+      expect(await readFile(mountable, 'utf-8')).toBe(await readFile(feed, 'utf-8'));
     } finally {
       if (prev === undefined) delete process.env.HOLA_APPS_BIND_ROOT;
       else process.env.HOLA_APPS_BIND_ROOT = prev;
