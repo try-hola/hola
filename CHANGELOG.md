@@ -40,8 +40,10 @@ the [releases page](https://github.com/try-hola/hola/releases).
   MCP client with "inactive" for every token, which would refuse every MCP access token.
   The auth adapter's `config.json` names it as `introspectionClientId`. Hola also reads every
   page of Authentik's lists where it scans them (the default page size fell from 100 to 20), so
-  the OpenID scope mappings are attached to the providers it creates again, and it no longer
-  reports the `redirect_uri_type` Authentik 2026 adds to redirect URIs as MCP provider drift.
+  the OpenID scope mappings are attached to the providers it creates again, and an existing
+  app's provider, outpost or group binding is still found on an install with more than 20 of
+  them (the OAuth2 provider lookup also used a name filter that list does not have). It also no
+  longer reports the `redirect_uri_type` Authentik 2026 adds to redirect URIs as MCP provider drift.
   Dependabot proposes the Authentik server
   and LDAP outpost together. Changing `HOLA_AUTHENTIK_DOMAIN` later also needs the Base URL
   changed in the Authentik admin interface. See

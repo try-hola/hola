@@ -106,6 +106,7 @@ export class FakeAuthentik {
         // Read when the request arrives, answer later: what network latency does to a reader.
         const snapshot = {
           pk: this.outpost.pk,
+          name: 'authentik Embedded Outpost',
           providers: [...this.outpost.providers],
           config: { ...this.outpost.config },
         };

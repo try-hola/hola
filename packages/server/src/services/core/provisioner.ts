@@ -325,6 +325,25 @@ export function sameAuthorizationRedirects(
   });
 }
 
+/**
+ * The row whose `name` equals `name` ignoring case, preferring one spelled exactly the same.
+ * Name filters are only a way to narrow the list: the match is always made here.
+ */
+function byName<T extends { name?: string }>(rows: readonly T[], name: string): T | undefined {
+  const folded = name.toLowerCase();
+  return rows.find((r) => r.name === name) ?? rows.find((r) => r.name?.toLowerCase() === folded);
+}
+
+/**
+ * The name filter each provider list declares, in Authentik 2025.10 and 2026.11 alike:
+ * the OAuth2 list has only an exact `name`; the proxy and LDAP lists have only
+ * `name__iexact`. An undeclared filter is silently ignored and returns the whole list.
+ */
+/** The outpost Authentik runs in its server process, where forward-auth providers are attached. */
+const EMBEDDED_OUTPOST_NAME = 'authentik Embedded Outpost';
+
+const PROVIDER_NAME_FILTER = { oauth2: 'name', proxy: 'name__iexact', ldap: 'name__iexact' } as const;
+
 // Scoped service account Hola self-bootstraps so provisioning runs with least
 // privilege instead of as the akadmin superuser.
 const PROVISIONER_USERNAME = 'hola-provisioner';
@@ -757,11 +776,10 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   /** Look up a provider pk by its exact name, or undefined if none/unreadable. */
   private async findProviderPkByName(kind: 'oauth2' | 'proxy', name: string): Promise<number | undefined> {
     try {
-      const list = await this.api<{ results?: Array<{ pk: number; name: string }> }>(
-        'GET',
-        `/api/v3/providers/${kind}/?name__iexact=${encodeURIComponent(name)}`,
+      const list = await this.listAll<{ pk: number; name: string }>(
+        `/api/v3/providers/${kind}/?${PROVIDER_NAME_FILTER[kind]}=${encodeURIComponent(name)}`,
       );
-      return list.results?.find((p) => p.name === name)?.pk;
+      return byName(list, name)?.pk;
     } catch (error) {
       this.logger.warn('Failed to look up provider by name; skipping', {
         kind,
@@ -792,11 +810,10 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   /** The embedded outpost's pk, or undefined if not found/unreadable. */
   private async findEmbeddedOutpostPk(): Promise<number | undefined> {
     try {
-      const list = await this.api<{ results?: Array<{ pk: number }> }>(
-        'GET',
-        `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent('authentik Embedded Outpost')}`,
+      const list = await this.listAll<{ pk: number; name?: string }>(
+        `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent(EMBEDDED_OUTPOST_NAME)}`,
       );
-      return list.results?.[0]?.pk;
+      return byName(list, EMBEDDED_OUTPOST_NAME)?.pk;
     } catch (error) {
       this.logger.warn('Failed to look up embedded outpost; skipping detach', {
         error: error instanceof Error ? error.message : String(error),
@@ -1166,12 +1183,12 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       client_type?: string;
       assigned_application_slug?: string | null;
     };
-    const found = (
-      await this.api<{ results?: Listed[] }>(
-        'GET',
-        `/api/v3/providers/oauth2/?name=${encodeURIComponent(MCP_INTROSPECTION_PROVIDER)}`,
-      )
-    ).results?.find((p) => p.name === MCP_INTROSPECTION_PROVIDER);
+    const found = byName(
+      await this.listAll<Listed>(
+        `/api/v3/providers/oauth2/?${PROVIDER_NAME_FILTER.oauth2}=${encodeURIComponent(MCP_INTROSPECTION_PROVIDER)}`,
+      ),
+      MCP_INTROSPECTION_PROVIDER,
+    );
     if (!found) {
       return this.api<AuthentikOAuth2Provider>('POST', '/api/v3/providers/oauth2/', {
         name: MCP_INTROSPECTION_PROVIDER,
@@ -1264,11 +1281,10 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   }
 
   private async ensurePolicyBinding(target: string, policy: string, order: number): Promise<void> {
-    const existing = await this.api<{ results: Array<{ policy: string | null }> }>(
-      'GET',
+    const existing = await this.listAll<{ policy: string | null }>(
       `/api/v3/policies/bindings/?target=${encodeURIComponent(target)}`,
     );
-    if (existing.results?.some((b) => b.policy === policy)) return;
+    if (existing.some((b) => b.policy === policy)) return;
     await this.api('POST', '/api/v3/policies/bindings/', {
       target,
       policy,
@@ -1491,13 +1507,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     for (const name of names) desired.add(await this.findOrCreateGroupPk(name));
 
     // Existing group-type bindings on this application (ignore policy/user bindings).
-    const bindings =
-      (
-        await this.bindingsApi<{ results: Array<{ pk: string; group: string | null }> }>(
-          'GET',
-          `/api/v3/policies/bindings/?target=${encodeURIComponent(appPk)}`,
-        )
-      ).results ?? [];
+    const bindings = await this.listAll<{ pk: string; group: string | null }>(
+      `/api/v3/policies/bindings/?target=${encodeURIComponent(appPk)}`,
+    ).catch((error: unknown) => {
+      throw this.explainBindingsError(error);
+    });
     const boundGroups = new Map<string, string>(); // groupPk -> bindingPk
     for (const b of bindings) if (b.group) boundGroups.set(b.group, b.pk);
 
@@ -1626,8 +1640,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
 
       // Seed all current superusers so platform admins are members (and thus
       // satisfy any app/dashboard admin-group mapping that points here).
-      const supers = await this.api<{ results: Array<{ pk: number }> }>('GET', '/api/v3/core/users/?is_superuser=true');
-      const superPks = (supers.results ?? []).map((u) => u.pk);
+      const superPks = (await this.listAll<{ pk: number }>('/api/v3/core/users/?is_superuser=true')).map((u) => u.pk);
       const current = group.users ?? [];
       const merged = Array.from(new Set([...current, ...superPks]));
       if (merged.length !== current.length) {
@@ -1860,13 +1873,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       await this.api<{ results: Array<{ pk: string }> }>('GET', '/api/v3/flows/instances/?slug=default-password-change')
     ).results?.[0]?.pk;
     if (!pwFlowPk) return undefined; // default blueprints not applied yet
-    const bindings =
-      (
-        await this.api<{ results: Array<{ stage: string; order: number }> }>(
-          'GET',
-          `/api/v3/flows/bindings/?target=${pwFlowPk}`,
-        )
-      ).results ?? [];
+    const bindings = await this.listAll<{ stage: string; order: number }>(`/api/v3/flows/bindings/?target=${pwFlowPk}`);
     if (!bindings.length) return undefined;
     const flow = await this.api<{ pk: string }>('POST', '/api/v3/flows/instances/', {
       name: 'Hola Recovery',
@@ -1905,12 +1912,9 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * operator unauthenticated after set-password and bounced to a login screen.
    */
   private async ensureRecoveryFlowAutoLogin(flowPk: string): Promise<void> {
-    const bindings =
-      (
-        await this.api<{
-          results: Array<{ pk: string; order: number; stage_obj?: { component?: string } }>;
-        }>('GET', `/api/v3/flows/bindings/?target=${flowPk}&ordering=order`)
-      ).results ?? [];
+    const bindings = await this.listAll<{ pk: string; order: number; stage_obj?: { component?: string } }>(
+      `/api/v3/flows/bindings/?target=${flowPk}&ordering=order`,
+    );
 
     let changed = false;
     // Drop stray credential stages (e.g. the mis-bound password stage).
@@ -1989,10 +1993,13 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   }
 
   private async addProviderToEmbeddedOutpostNow(providerPk: number): Promise<number | undefined> {
-    const list = await this.api<{
-      results: Array<{ pk: number; providers: number[]; config?: Record<string, unknown> }>;
-    }>('GET', `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent('authentik Embedded Outpost')}`);
-    const outpost = list.results?.[0];
+    const list = await this.listAll<{
+      pk: number;
+      name?: string;
+      providers: number[];
+      config?: Record<string, unknown>;
+    }>(`/api/v3/outposts/instances/?name__iexact=${encodeURIComponent(EMBEDDED_OUTPOST_NAME)}`);
+    const outpost = byName(list, EMBEDDED_OUTPOST_NAME);
     if (!outpost) {
       this.logger.warn('Embedded outpost not found; forward-auth will not enforce until bound');
       return undefined;
@@ -2131,12 +2138,14 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   }
 
   private async ensureLdapProvider(bootstrapToken: string, baseDn: string): Promise<number> {
-    const existing = await this.request<{ results: Array<{ pk: number }> }>(
-      bootstrapToken,
-      'GET',
-      `/api/v3/providers/ldap/?name__iexact=${encodeURIComponent(LDAP_PROVIDER_NAME)}`,
+    const existing = byName(
+      await this.listAll<{ pk: number; name?: string }>(
+        `/api/v3/providers/ldap/?${PROVIDER_NAME_FILTER.ldap}=${encodeURIComponent(LDAP_PROVIDER_NAME)}`,
+        bootstrapToken,
+      ),
+      LDAP_PROVIDER_NAME,
     );
-    if (existing.results?.[0]?.pk != null) return existing.results[0].pk;
+    if (existing) return existing.pk;
 
     // Both flows are resolved by slug with a designation fallback, so a version
     // whose default slugs differ still works. `invalidation_flow` is REQUIRED on
@@ -2185,13 +2194,14 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     bootstrapToken: string,
     providerPk: number,
   ): Promise<{ pk: string; tokenIdentifier: string }> {
-    type Outpost = { pk: string; token_identifier: string; providers?: number[] };
-    const existing = await this.request<{ results: Outpost[] }>(
-      bootstrapToken,
-      'GET',
-      `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent(LDAP_OUTPOST_NAME)}`,
+    type Outpost = { pk: string; name?: string; token_identifier: string; providers?: number[] };
+    const found = byName(
+      await this.listAll<Outpost>(
+        `/api/v3/outposts/instances/?name__iexact=${encodeURIComponent(LDAP_OUTPOST_NAME)}`,
+        bootstrapToken,
+      ),
+      LDAP_OUTPOST_NAME,
     );
-    const found = existing.results?.[0];
     if (found) {
       // Re-attach the provider if a previous run created the outpost but the
       // binding was later removed — otherwise the outpost serves an empty tree.
