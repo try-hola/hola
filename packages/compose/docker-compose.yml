@@ -552,7 +552,7 @@ services:
   # only then activates the profile. Operators never set either by hand; both
   # install and upgrade converge on a running outpost automatically.
   authentik-ldap:
-    image: ghcr.io/goauthentik/ldap:2025.10@sha256:c1b44f2236a6ff07f51ed1ef4813d57ca3c1491f1c4ea16434ee9e28ec1e6741
+    image: ghcr.io/goauthentik/ldap:2026.11.1@sha256:883a8de66da87649d1332c57546cfe3d9d05c6bf0e6c76d1e961f70e1c8c4b61
     container_name: authentik-ldap
     profiles: [authentik-ldap]
     restart: unless-stopped
