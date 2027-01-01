@@ -105,6 +105,14 @@ on_exit() {
     log "ERROR: no backup was taken in this run; earlier ones are under $BACKUP_ROOT (pre-authentik-*)."
   fi
   if (( STOPPED )); then
+    # A failed step leaves its containers behind, and `restart: unless-stopped`
+    # would keep restarting an intermediate Authentik against the database. Stop
+    # them so the message below is true; their logs stay readable.
+    local c
+    for c in authentik-server authentik-worker; do
+      docker inspect "$c" > /dev/null 2>&1 || continue
+      docker stop "$c" > /dev/null 2>&1 || log "ERROR: could not stop $c; stop it with 'docker stop $c'."
+    done
     log "ERROR: Authentik, its LDAP outpost and hola-server are left stopped on purpose."
     log "ERROR: Fix the cause and re-run 'hola update' (or ./scripts/install.sh) to resume from ${at:-the current version},"
   else
@@ -197,13 +205,25 @@ plan_from() {
   fi
   PLAN_IDX=()
   (( at == n - 1 )) && return 0    # already on the pinned line: up.sh does the patch move
-  [[ "$(ver_cmp "$v" "${P_VERSIONS[at]}")" == -1 ]] && PLAN_IDX+=("$at")
+  # The database's own line comes first, at its path patch, even when the database
+  # already reports that version. Authentik writes the version row BEFORE it runs
+  # the Django migrations (lifecycle/migrate.py runs the system migrations, which
+  # include version_history_update, first), so a step that failed part-way reads as
+  # finished. Starting that version again is a no-op on a database it finished and
+  # completes one it did not. A database on a newer patch than the path's is left
+  # as it is: starting an older patch would be a downgrade.
+  [[ "$(ver_cmp "$v" "${P_VERSIONS[at]}")" != 1 ]] && PLAN_IDX+=("$at")
   for ((i = at + 1; i < n; i++)); do PLAN_IDX+=("$i"); done
 }
 
+# The same rule as install.sh, which decides whether this script runs at all: the
+# FIRST HOLA_AUTH_MODE line of .env (env_file_get reads the last), quotes and
+# spaces stripped, blank meaning authentik. With two lines in .env a different
+# rule here would answer `none` while install.sh runs the authentik stack, and the
+# stack would start on a database that was never stepped.
 auth_mode() {
   local m
-  m=$(env_file_get HOLA_AUTH_MODE | tr -d "\"' ")
+  m=$( { grep -E '^HOLA_AUTH_MODE=' "$ENV_FILE" 2>/dev/null || true; } | head -1 | cut -d= -f2- | tr -d "\"' " | xargs)
   echo "${m:-authentik}"
 }
 
@@ -221,10 +241,19 @@ pg_running() {
   [[ "$(docker inspect -f '{{.State.Running}}' "$PG" 2>/dev/null || true)" == true ]]
 }
 
-wait_for_db() {
-  local deadline=$((SECONDS + DB_TIMEOUT))
-  until docker exec "$PG" pg_isready -U authentik -d authentik -q >/dev/null 2>&1; do
-    (( SECONDS < deadline )) || fail "the Authentik database did not accept connections within ${DB_TIMEOUT}s."
+# Wait until the database answers a query, then set DB_VERSION. pg_isready alone
+# is not enough on a new volume: the image's entrypoint runs a temporary server on
+# the local socket while it initialises (pg_isready says yes, the `authentik`
+# database may not exist yet) and then restarts it, so a single query straight
+# after pg_isready can fail on a fresh install. Retried until DB_TIMEOUT.
+wait_for_db_version() {
+  local deadline=$((SECONDS + DB_TIMEOUT)) v
+  while :; do
+    if docker exec "$PG" pg_isready -U authentik -d authentik -q >/dev/null 2>&1 && v=$(read_db_version 2>/dev/null); then
+      DB_VERSION=$v
+      return 0
+    fi
+    (( SECONDS < deadline )) || fail "the Authentik database did not answer within ${DB_TIMEOUT}s."
     sleep "$POLL"
   done
 }
@@ -363,7 +392,10 @@ services:
 YAML
   docker pull -q "$image" > /dev/null || fail "could not pull $image."
   log "starting Authentik $version (server and worker)"
-  dc -f "$override" up -d --no-deps authentik-server authentik-worker > /dev/null \
+  # --force-recreate: a re-run of a step whose containers already carry its image
+  # would otherwise restart the old containers, whose earlier log lines (a fatal
+  # error from the failed run) and restart count would fail the new attempt at once.
+  dc -f "$override" up -d --no-deps --force-recreate authentik-server authentik-worker > /dev/null \
     || { show_logs; fail "could not start Authentik $version."; }
 
   local deadline=$((SECONDS + STEP_TIMEOUT)) c st status restarts health healthy now recent
@@ -410,10 +442,13 @@ if [[ "$MODE" == plan ]]; then
   fi
 else
   dc up -d "$PG" > /dev/null || fail "could not start the Authentik database."
-  wait_for_db
 fi
 
-DB_VERSION=$(read_db_version) || fail "could not read the Authentik database version."
+if [[ "$MODE" == plan ]]; then
+  DB_VERSION=$(read_db_version) || fail "could not read the Authentik database version."
+else
+  wait_for_db_version
+fi
 if [[ -z "$DB_VERSION" ]]; then
   [[ "$MODE" == plan ]] && { mark AUTHENTIK_UPGRADE_STATE fresh; mark AUTHENTIK_UPGRADE_TARGET "$TARGET"; }
   log "the Authentik database is new; nothing to upgrade."

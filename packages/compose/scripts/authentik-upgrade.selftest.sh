@@ -33,8 +33,11 @@ THREE_STEPS="{
 # --- The docker stub --------------------------------------------------------------
 # State files in $S: db_version (absent = no version table; the migration sets it
 # to the step's version), pg_running, state (server/worker "status|restarts|health"),
-# and switches: fail_step / skip_log / no_migrate (a version), dump_fail, pull_fail,
-# dup_groups (query output). Every call is appended to $S/calls.
+# and switches: fail_step / skip_log / no_migrate (a version), fail_after_row (a
+# version: the step writes its version row and then fails, which is the order
+# upstream's lifecycle/migrate.py runs them in), dump_fail, pull_fail, dup_groups
+# (query output), psql_flaky (how many more queries fail, as while the image
+# initialises a new volume). Every call is appended to $S/calls.
 mkdir -p "$T/bin"
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -60,6 +63,7 @@ case "$1" in
           echo "$v" > "$S/running"
           echo "STEP $v" >> "$S/steps"
           if is fail_step "$v"; then echo "exited|1|" > "$S/state"; exit 0; fi
+          if is fail_after_row "$v"; then echo "$v" > "$S/db_version"; echo "exited|1|" > "$S/state"; exit 0; fi
           echo "running|0|healthy" > "$S/state"
           is no_migrate "$v" || echo "$v" > "$S/db_version"
         else
@@ -74,6 +78,10 @@ case "$1" in
     case "$1" in
       pg_isready) is pg_running true ;;
       psql)
+        if [[ -f "$S/psql_flaky" ]] && (( $(cat "$S/psql_flaky") > 0 )); then
+          echo $(( $(cat "$S/psql_flaky") - 1 )) > "$S/psql_flaky"
+          echo 'psql: error: FATAL:  database "authentik" does not exist' >&2; exit 2
+        fi
         sql=${*: -1}
         case "$sql" in
           *to_regclass*) if [[ -f "$S/db_version" ]]; then echo t; else echo f; fi ;;
@@ -87,6 +95,9 @@ case "$1" in
       cat) [[ "$c" == hola-server ]] && echo "ldap-token" ;;
     esac ;;
   inspect)
+    if [[ "$2" != -f ]]; then # existence check: server/worker exist once a step created them
+      case "$2" in authentik-server|authentik-worker) [[ -f "$S/state" ]]; exit ;; *) exit 0 ;; esac
+    fi
     fmt=$3; name=$4
     case "$name" in
       authentik-postgres)
@@ -144,6 +155,12 @@ run_up --plan
 [[ $rc == 0 ]] && grep -qx 'AUTHENTIK_UPGRADE_STATE=fresh' "$S/out" && ok "fresh database: plan says fresh" || bad "fresh plan: $(cat "$S/out" "$S/err")"
 run_up
 [[ $rc == 0 && "$(backups)" == 0 ]] && ! called '^stop|^pull' && ok "fresh database: nothing stepped, backed up or stopped" || bad "fresh run ($rc)"
+# A new volume: pg_isready answers while the image's entrypoint still initialises
+# it, and the first queries fail. The run waits for an answer instead of failing.
+stack - -
+echo false > "$S/pg_running"; echo 2 > "$S/psql_flaky"
+run_up
+[[ $rc == 0 && "$(cat "$S/psql_flaky")" == 0 ]] && ok "fresh database: queries that fail while it initialises are retried" || bad "initialising database ($rc): $(cat "$S/err")"
 
 stack - 2025.10.2
 run_up --plan
@@ -156,6 +173,11 @@ run_up
 stack - 2025.10.4 none
 run_up --plan
 [[ $rc == 0 ]] && grep -qx 'AUTHENTIK_UPGRADE_STATE=skip' "$S/out" && [[ ! -s "$S/calls" ]] && ok "HOLA_AUTH_MODE=none: skipped without touching docker" || bad "auth none"
+# install.sh reads the FIRST HOLA_AUTH_MODE line; the script must agree with it.
+stack - 2025.10.4
+printf 'HOLA_AUTH_MODE=authentik\nHOLA_AUTH_MODE=none\n' > "$ST/.env"
+run_up --plan
+[[ $rc == 0 ]] && grep -qx 'AUTHENTIK_UPGRADE_STATE=current' "$S/out" && ok "two HOLA_AUTH_MODE lines: the first wins, as in install.sh" || bad "duplicate auth mode: $(cat "$S/out")"
 
 stack - 2025.10.4
 echo false > "$S/pg_running"
@@ -191,12 +213,25 @@ run_up
 [[ $rc != 0 ]] && grep -q 'stopped during: stepping (step 2025.12.6)' "$S/err" && grep -q 'database is at 2025.10.4' "$S/err" \
   && grep -q 'backup taken before any change: .*/pre-authentik-2025.10.4-' "$S/err" && grep -q 'left stopped on purpose' "$S/err" \
   && ok "a failed step fails closed and names the version and the backup" || bad "failed step ($rc): $(cat "$S/err")"
-called '^compose .* up -d --no-deps authentik-server authentik-worker' && ! grep -q '^STACK-UP' "$S/steps" 2>/dev/null && ok "nothing restarted after the failure" || bad "restart after failure"
+called '^compose .* up -d --no-deps --force-recreate authentik-server authentik-worker' && ! grep -q '^STACK-UP' "$S/steps" 2>/dev/null && ok "nothing restarted after the failure" || bad "restart after failure"
+grep -qx authentik-server "$S/stopped" && grep -qx authentik-worker "$S/stopped" && ok "the failed step's containers are stopped, not left restarting" || bad "failed step containers: $(cat "$S/stopped" 2>/dev/null)"
 rm -f "$S/fail_step" "$S/steps"
 run_up
-[[ $rc == 0 && "$(grep '^STEP' "$S/steps" | paste -sd' ' -)" == "STEP 2025.12.6 STEP 2026.2.7" && "$(cat "$S/db_version")" == 2026.2.7 ]] \
+[[ $rc == 0 && "$(grep '^STEP' "$S/steps" | paste -sd' ' -)" == "STEP 2025.10.4 STEP 2025.12.6 STEP 2026.2.7" && "$(cat "$S/db_version")" == 2026.2.7 ]] \
   && ok "a re-run resumes from the database version" || bad "resume ($rc): $(cat "$S/steps" "$S/err")"
 [[ "$(backups)" == 2 ]] && ok "the re-run takes its own backup and keeps the first" || bad "backups after resume: $(backups)"
+
+# Upstream writes the version row before the Django migrations, so a step that
+# fails part-way leaves the database reporting that step's version. A re-run must
+# start that step again, not skip to the next line.
+stack "$THREE_STEPS" 2025.10.4
+echo 2025.12.6 > "$S/fail_after_row"
+run_up
+[[ $rc != 0 && "$(cat "$S/db_version")" == 2025.12.6 ]] || bad "fail after the version row ($rc)"
+rm -f "$S/fail_after_row" "$S/steps"
+run_up
+[[ $rc == 0 && "$(grep '^STEP' "$S/steps" | paste -sd' ' -)" == "STEP 2025.12.6 STEP 2026.2.7" ]] \
+  && ok "a step that failed after writing its version row is run again" || bad "half-finished step ($rc): $(cat "$S/steps" "$S/err")"
 
 stack "$THREE_STEPS" 2025.10.4
 echo 2025.12.6 > "$S/skip_log"; echo 2025.12.6 > "$S/no_migrate"
@@ -268,7 +303,7 @@ install_run() {
 }
 stack "$THREE_STEPS" 2025.10.4
 install_run
-[[ $rc == 0 ]] && [[ "$(grep -E '^(STEP|STACK-UP)' "$S/steps" | head -3 | paste -sd'|' -)" == "STEP 2025.12.6|STEP 2026.2.7|STACK-UP -d" ]] \
+[[ $rc == 0 ]] && [[ "$(grep -E '^(STEP|STACK-UP)' "$S/steps" | head -4 | paste -sd'|' -)" == "STEP 2025.10.4|STEP 2025.12.6|STEP 2026.2.7|STACK-UP -d" ]] \
   && ok "install.sh steps Authentik before up.sh starts the stack" || bad "install order ($rc): $(cat "$S/steps" 2>/dev/null; tail -5 "$S/err")"
 stack "$THREE_STEPS" 2025.10.4
 echo 2026.2.7 > "$S/fail_step"

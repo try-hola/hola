@@ -727,8 +727,9 @@ export async function runUpdate(
       authentikBackupPath = lastMarker(installRes.stdout, AUTHENTIK_BACKUP_MARKER);
       if (installRes.code !== 0) {
         spin?.fail('Upgrade failed.');
-        // A failed Authentik step leaves the database on a whole earlier step and
-        // the services stopped; the script's own lines say where and what to do.
+        // A failed Authentik step leaves the services stopped and the database on
+        // the failed step or the one before it (the script re-runs the step at the
+        // version it reports); the script's own lines say where and what to do.
         // The old bundle is NOT put back: the database may already be newer than it.
         const reasons = authentikErrors(`${installRes.stderr}\n${installRes.stdout}`);
         throw new UpdateAbort(

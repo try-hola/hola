@@ -293,9 +293,12 @@ password hashes and OIDC client secrets: treat it like the `.env`. Like the
 other pre-update snapshots, they are local rollback points, not off-host
 backups (section 2).
 
-**Resuming is usually the fix.** A step that fails leaves the database on the
-last step that finished (each migration is transactional) and leaves Authentik,
-its LDAP outpost and hola-server **stopped** on purpose. The stack's Compose
+**Resuming is usually the fix.** A step that fails leaves Authentik, its LDAP
+outpost and hola-server **stopped** on purpose. The database reports either the
+last step that finished or the failed one: Authentik records a version before it
+runs that version's migrations, so a step that failed part-way can already
+report its own version. Either way a re-run starts again with the step at the
+version the database reports, which completes a half-finished one. The stack's Compose
 file already pins the new release, and a plain `docker compose up -d` would
 start it on a database that is not ready for it. The error names the step, the
 database version and the backup. Fix the cause (disk space, a registry that

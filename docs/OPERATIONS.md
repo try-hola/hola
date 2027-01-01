@@ -1351,7 +1351,7 @@ runs `install.sh`, `update` asks the bundle's script for its plan (`--plan`,
 which changes nothing) and prints it, for example:
 
 ```
-Authentik 2025.10.4 → 2026.11.1 in 5 steps: 2025.12.6 → 2026.2.7 → 2026.5.10 → 2026.8.7 → 2026.11.1.
+Authentik 2025.10.4 → 2026.11.1 in 6 steps: 2025.10.4 → 2025.12.6 → 2026.2.7 → 2026.5.10 → 2026.8.7 → 2026.11.1.
 ```
 
 At a terminal it then asks before going on; answering no puts the previous
@@ -1385,13 +1385,18 @@ the plan step without connecting.
    throwaway Compose override, so every other setting is the real service
    definition), waits until the database records the step's version and both
    containers report healthy, then stops them. An intermediate image is removed
-   once the next step has run.
+   once the next step has run. The first step is always the database's own
+   line, at the path's patch, even when the database already reports that
+   version: Authentik records the version before it runs the migrations, so a
+   step that failed part-way reads as finished, and running it again completes
+   it (on a database it finished, it is a restart with nothing to migrate).
 6. Exits, and `install.sh` starts the stack on the new pins as usual: the
    database is already on the target line, hola-server starts and re-provisions,
    and the LDAP outpost starts last on the matching version.
 
 A failed step stops with a message that names the step, the version the
-database is on and the backup, and leaves the stopped services stopped. Fix the
+database reports and the backup, stops the failed step's server and worker, and
+leaves the stopped services stopped. Fix the
 cause and run `hola update` again to resume from where it stopped, or roll back:
 [DISASTER_RECOVERY.md § Rolling back a failed Authentik
 upgrade](DISASTER_RECOVERY.md#rolling-back-a-failed-authentik-upgrade).
