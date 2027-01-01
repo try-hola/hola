@@ -31,6 +31,11 @@
 # upgraded by this release. `unknown` means the database container is not
 # running, so the version could not be read without starting it.
 #
+# Each step runs the real server and worker service definitions with the step's
+# image through a throwaway Compose override, plus whatever an older release
+# needs that the definition (written for the pinned release) no longer carries;
+# see step_service_extras.
+#
 # Tunables (environment): HOLA_AUTHENTIK_UPGRADE_STEP_TIMEOUT (seconds per step,
 # default 1200), HOLA_AUTHENTIK_UPGRADE_DB_TIMEOUT (seconds to wait for the
 # database, default 120), HOLA_AUTHENTIK_UPGRADE_POLL_INTERVAL (seconds, default
@@ -47,7 +52,7 @@ MODE=run
 case "${1:-}" in
   "") ;;
   --plan) MODE=plan ;;
-  -h|--help) sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$SCRIPT_DIR/${BASH_SOURCE[0]##*/}"; exit 0 ;;
   *) echo "[authentik-upgrade] unknown argument: $1 (expected --plan or nothing)" >&2; exit 2 ;;
 esac
 
@@ -379,17 +384,38 @@ show_logs() {
   done
 }
 
+# step_service_extras <version>: Compose lines (indented for a service) that a
+# step on <version> needs on top of the real service definition, which is written
+# for the pinned release. Each entry undoes one change a later release made to
+# the service, for a step on a release before it:
+# - 2025.12 moved local file storage from /media to /data/media, and the Compose
+#   file mounts authentik-media at /data/media. A release before 2025.12 reads
+#   /media, so the same volume is mounted there too (Compose merges volumes by
+#   target, so the /data/media mount stays; on those releases nothing reads it).
+# Later additions need no undoing: releases before 2026.8 ignore
+# AUTHENTIK_WEB__BASE_URL (2026.8 reads it and 2026.11 requires it, so every step
+# from 2026.8 on gets it from the real definition), and a larger /dev/shm
+# (shm_size, upstream's since 2026.2) changes nothing for an older release.
+step_service_extras() {
+  if [[ "$(ver_cmp "$(line_of "$1")" 2025.12)" == -1 ]]; then
+    printf '    volumes:\n      - authentik-media:/media\n'
+  fi
+}
+
 run_step() { # run_step <version> <server image>
-  local version=$1 image=$2
+  local version=$1 image=$2 extras
   CURRENT_STEP=$version
+  extras=$(step_service_extras "$version")
   local override="$STEP_DIR/docker-compose.authentik-step.yml"
-  cat > "$override" <<YAML
-services:
-  authentik-server:
-    image: $image
-  authentik-worker:
-    image: $image
-YAML
+  {
+    echo "services:"
+    local svc
+    for svc in authentik-server authentik-worker; do
+      echo "  $svc:"
+      echo "    image: $image"
+      [[ -z "$extras" ]] || echo "$extras"
+    done
+  } > "$override"
   docker pull -q "$image" > /dev/null || fail "could not pull $image."
   log "starting Authentik $version (server and worker)"
   # --force-recreate: a re-run of a step whose containers already carry its image

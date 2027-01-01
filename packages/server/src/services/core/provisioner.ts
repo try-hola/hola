@@ -268,6 +268,27 @@ const DASHBOARD_NAME = 'Hola Dashboard';
 const AUTHZ_FLOW_SLUG = 'default-provider-authorization-implicit-consent';
 const INVALIDATION_FLOW_SLUG = 'default-provider-invalidation-flow';
 
+// The OAuth2 grant types every provider Hola creates is used with: a browser sign-in
+// (authorization code, with PKCE for public clients) and token refresh. Authentik
+// 2026.5 added a per-provider `grant_types` list and refuses an authorization request
+// whose grant type is not in it; a provider created through the API without the list
+// gets an EMPTY one (only the admin UI preselects every type), so every sign-in to it
+// would fail. Providers that existed before 2026.5 were given every type by its
+// migration. Releases before 2026.5 ignore the field.
+const OAUTH_GRANT_TYPES = ['authorization_code', 'refresh_token'];
+
+/**
+ * The `grant_types` PATCH that adds what Hola needs to an existing provider, or
+ * nothing: when the provider already allows both, or when Authentik reports no
+ * `grant_types` at all (a release before 2026.5, where every type is allowed).
+ * Types an operator or the 2026.5 migration enabled are kept.
+ */
+function missingGrantTypes(current: unknown): { grant_types?: string[] } {
+  if (!Array.isArray(current)) return {};
+  const missing = OAUTH_GRANT_TYPES.filter((g) => !current.includes(g));
+  return missing.length > 0 ? { grant_types: [...(current as string[]), ...missing] } : {};
+}
+
 // Scoped service account Hola self-bootstraps so provisioning runs with least
 // privilege instead of as the akadmin superuser.
 const PROVISIONER_USERNAME = 'hola-provisioner';
@@ -785,6 +806,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
         redirect_uris: redirectUris,
         property_mappings: [...desired],
         ...(signingKey ? { signing_key: signingKey } : {}),
+        ...missingGrantTypes(provider.grant_types),
       });
       this.logger.info('Reused existing OIDC client', {
         deploymentId: input.deploymentId,
@@ -830,6 +852,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       redirect_uris: redirectUris,
       property_mappings: allMappings,
       sub_mode: 'hashed_user_id',
+      grant_types: OAUTH_GRANT_TYPES,
       ...(signingKey ? { signing_key: signingKey } : {}),
     });
 
@@ -882,6 +905,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
         redirect_uris: [{ matching_mode: 'strict', url: redirectUri }],
         ...(propertyMappings.length ? { property_mappings: propertyMappings } : {}),
         ...(signingKey ? { signing_key: signingKey } : {}),
+        ...missingGrantTypes(provider.grant_types),
       });
       this.logger.info('Reused dashboard OIDC client', { clientId: provider.client_id });
       return { issuer, clientId: provider.client_id, redirectUri, audience: provider.client_id };
@@ -906,6 +930,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       redirect_uris: [{ matching_mode: 'strict', url: redirectUri }],
       property_mappings: propertyMappings,
       sub_mode: 'hashed_user_id',
+      grant_types: OAUTH_GRANT_TYPES,
       ...(signingKey ? { signing_key: signingKey } : {}),
     });
 
@@ -998,13 +1023,24 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       const drift = (Object.keys(desired) as Array<keyof typeof desired>).filter(
         (k) => JSON.stringify((provider as unknown as Record<string, unknown>)[k]) !== JSON.stringify(desired[k]),
       );
-      if (drift.length > 0) {
-        await this.api('PATCH', `/api/v3/providers/oauth2/${application.provider}/`, desired);
-        this.logger.warn('MCP OAuth provider drifted; corrected', { fields: drift });
+      // Exactly the two grant types (in any order), where Authentik has the setting (2026.5+).
+      const grants = provider.grant_types;
+      const grantDrift =
+        Array.isArray(grants) &&
+        (grants.length !== OAUTH_GRANT_TYPES.length || !OAUTH_GRANT_TYPES.every((g) => grants.includes(g)));
+      if (drift.length > 0 || grantDrift) {
+        await this.api('PATCH', `/api/v3/providers/oauth2/${application.provider}/`, {
+          ...desired,
+          ...(grantDrift ? { grant_types: OAUTH_GRANT_TYPES } : {}),
+        });
+        this.logger.warn('MCP OAuth provider drifted; corrected', {
+          fields: grantDrift ? [...drift, 'grant_types'] : drift,
+        });
       }
     } else {
       provider = await this.api<AuthentikOAuth2Provider>('POST', '/api/v3/providers/oauth2/', {
         ...desired,
+        grant_types: OAUTH_GRANT_TYPES,
         client_id: randomUUID(),
       });
       try {
@@ -2742,6 +2778,8 @@ interface AuthentikOAuth2Provider {
   client_id: string;
   client_secret: string;
   property_mappings?: string[];
+  /** Authentik 2026.5 and later; absent before. */
+  grant_types?: string[];
 }
 
 // ---------------------------------------------------------------------------

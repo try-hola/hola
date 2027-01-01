@@ -8,8 +8,8 @@
  * audience/issuer/ID-token refusal, FR-057 revocation by introspection (<= 10 s),
  * drift correction, and fail-closed behavior while Authentik is stopped.
  *
- * Containers: Authentik server + worker and PostgreSQL (the pinned 2025.10 image
- * needs no Redis), the adapter test image, all prefixed `s04` and removed in
+ * Containers: Authentik server + worker and PostgreSQL (the image docker-compose.yml
+ * pins; it needs no Redis), the adapter test image, all prefixed `s04` and removed in
  * `afterAll`. Gated on a reachable Docker daemon; run via `bun run test:integration:root`.
  * First boot runs migrations: `beforeAll` takes minutes.
  */
@@ -32,6 +32,7 @@ import { RealMcpFileStore } from '../../services/core/mcp/files';
 import { MCP_ADAPTER_GROUP_GID, MCP_ADAPTER_UID, mcpPaths, type McpPaths } from '../../services/core/mcp/types';
 import { RealAuthentikProvisionerService } from '../../services/core/provisioner';
 import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
+import { AUTHENTIK_SERVER_IMAGE, authentikRunFlags, freeLocalPort } from '../helpers/authentik-image';
 import { isRoot, requireRoot } from '../helpers/require-root';
 
 const execAsync = promisify(exec);
@@ -55,7 +56,7 @@ const ADAPTER = 's04-ak-adapter';
 const V_ADAPTER = 's04-ak-adapter-vol';
 const V_USAGE = 's04-ak-usage-vol';
 const ADAPTER_IMAGE = 's04-ak-mcp-auth-test:latest';
-const AK_IMAGE = 'ghcr.io/goauthentik/server:2025.10';
+const AK_IMAGE = AUTHENTIK_SERVER_IMAGE;
 const PG_IMAGE = 'postgres:16-alpine';
 const BASE_IMAGE = 'mirror.gcr.io/oven/bun:1.4.5-slim';
 const REPO = join(import.meta.dir, '../../../../..');
@@ -154,7 +155,7 @@ async function hop(jar: Jar, url: string, init: RequestInit = {}): Promise<Respo
 
 const b64 = (b: Buffer) => b.toString('base64url');
 
-/** The flow a UI redirect names: `/if/flow/<slug>/` or, since 2025.10, `/flows/-/default/<designation>/`. */
+/** The flow a UI redirect names: `/if/flow/<slug>/` or `/flows/-/default/<designation>/` (both served by 2025.10 through 2026.11). */
 function flowSlug(pathname: string): string | undefined {
   const legacy = /\/if\/flow\/([^/]+)\//.exec(pathname);
   if (legacy) return legacy[1];
@@ -349,12 +350,17 @@ async function controlRoute(method: string, path: string, body?: unknown): Promi
 requireRoot('mcp-oauth.it.ts');
 
 describe.skipIf(!dockerOk || !isRoot)('MCP OAuth (real Authentik, real adapter)', () => {
-  const akEnv =
+  const akEnv = () =>
     `-e AUTHENTIK_SECRET_KEY=${SECRET_KEY} -e AUTHENTIK_POSTGRESQL__HOST=${PG} -e AUTHENTIK_POSTGRESQL__USER=authentik ` +
     `-e AUTHENTIK_POSTGRESQL__PASSWORD=${PG_PASS} -e AUTHENTIK_POSTGRESQL__NAME=authentik ` +
-    `-e AUTHENTIK_BOOTSTRAP_TOKEN=${BOOTSTRAP_TOKEN} -e AUTHENTIK_BOOTSTRAP_PASSWORD=${PG_PASS}`;
+    `-e AUTHENTIK_BOOTSTRAP_TOKEN=${BOOTSTRAP_TOKEN} -e AUTHENTIK_BOOTSTRAP_PASSWORD=${PG_PASS} ` +
+    authentikRunFlags(AK).join(' ');
 
   beforeAll(async () => {
+    // Published on a port chosen up front, so the Base URL Authentik 2026.11 requires is
+    // the origin this suite reaches it at.
+    akPort = String(freeLocalPort());
+    AK = `http://127.0.0.1:${akPort}`;
     await sh(
       `docker rm -f ${SERVER} ${WORKER} ${PG} ${ADAPTER} 2>/dev/null; docker network rm ${NET} 2>/dev/null; docker volume rm ${V_ADAPTER} ${V_USAGE} 2>/dev/null`,
       60_000,
@@ -366,14 +372,12 @@ describe.skipIf(!dockerOk || !isRoot)('MCP OAuth (real Authentik, real adapter)'
     );
     if (!pg.ok) throw new Error(`postgres: ${pg.stderr}`);
     const server = await sh(
-      `docker run -d --name ${SERVER} --network ${NET} -p 127.0.0.1::9000 ${akEnv} ${AK_IMAGE} server`,
+      `docker run -d --name ${SERVER} --network ${NET} -p 127.0.0.1:${akPort}:9000 ${akEnv()} ${AK_IMAGE} server`,
       180_000,
     );
     if (!server.ok) throw new Error(`authentik server: ${server.stderr}`);
-    const worker = await sh(`docker run -d --name ${WORKER} --network ${NET} ${akEnv} ${AK_IMAGE} worker`, 180_000);
+    const worker = await sh(`docker run -d --name ${WORKER} --network ${NET} ${akEnv()} ${AK_IMAGE} worker`, 180_000);
     if (!worker.ok) throw new Error(`authentik worker: ${worker.stderr}`);
-    akPort = (await sh(`docker port ${SERVER} 9000/tcp`, 15_000)).stdout.trim().split('\n')[0]!.split(':').pop()!;
-    AK = `http://127.0.0.1:${akPort}`;
     akIp = (
       await sh(`docker inspect ${SERVER} --format '{{(index .NetworkSettings.Networks "${NET}").IPAddress}}'`, 15_000)
     ).stdout.trim();

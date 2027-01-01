@@ -353,6 +353,57 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     expect((patch.body as { signing_key?: string }).signing_key).toBe('signkey-pk');
   });
 
+  // Authentik 2026.5+ refuses an authorization request whose grant type the provider does not
+  // list, and a provider created through the API without the list gets an empty one.
+  test('native-oidc creates its provider with the authorization-code and refresh grants', async () => {
+    installFetch();
+    await new RealAuthentikProvisionerService(CONFIG).provision(OIDC_INPUT);
+    const created = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
+    expect((created.body as { grant_types?: string[] }).grant_types).toEqual(['authorization_code', 'refresh_token']);
+  });
+
+  test.each([
+    ['lacks them', ['implicit'], ['implicit', 'authorization_code', 'refresh_token']],
+    ['has them', ['refresh_token', 'authorization_code', 'password'], undefined],
+    ['reports no grant types (before 2026.5)', undefined, undefined],
+  ] as const)('native-oidc reuse of a provider that %s', async (_, current, patched) => {
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path === '/api/v3/providers/oauth2/42/') {
+        return json({ pk: 42, client_id: 'cid', client_secret: 'sec', property_mappings: [], grant_types: current });
+      }
+      return undefined;
+    });
+    await new RealAuthentikProvisionerService(CONFIG).provision({
+      ...OIDC_INPUT,
+      existingRef: { mode: 'native-oidc', providerPk: 42, applicationSlug: 'gitea-dep-abcd' },
+    });
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/v3/providers/oauth2/42/')!;
+    expect((patch.body as { grant_types?: string[] }).grant_types).toEqual(patched as string[] | undefined);
+  });
+
+  test('the dashboard client is created with the authorization-code and refresh grants, and healed on reuse', async () => {
+    let existing = false;
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path === '/api/v3/core/applications/hola-dashboard/') {
+        return existing ? json({ provider: 42 }) : json({ detail: 'Not found.' }, 404);
+      }
+      if (call.method === 'GET' && call.path === '/api/v3/providers/oauth2/42/') {
+        return json({ pk: 42, client_id: 'dash', client_secret: '', grant_types: ['authorization_code'] });
+      }
+      return undefined;
+    });
+    const input = { host: 'app.example.com', redirectPath: '/auth/callback', scopes: ['openid'] };
+    await new RealAuthentikProvisionerService(CONFIG).provisionPlatformOidc(input);
+    const created = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
+    expect((created.body as { grant_types?: string[] }).grant_types).toEqual(['authorization_code', 'refresh_token']);
+
+    existing = true;
+    calls = [];
+    await new RealAuthentikProvisionerService(CONFIG).provisionPlatformOidc(input);
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/v3/providers/oauth2/42/')!;
+    expect((patch.body as { grant_types?: string[] }).grant_types).toEqual(['authorization_code', 'refresh_token']);
+  });
+
   test('native-oidc resolves scope mappings by managed id when scope_name is absent', async () => {
     // The polymorphic endpoint doesn't always surface scope_name; the `managed`
     // identifier is the stable fallback (issue #144).

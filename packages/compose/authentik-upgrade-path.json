@@ -1,6 +1,11 @@
 {
   "format": 1,
   "steps": [
-    {"line": "2025.10", "version": "2025.10.4", "server": "ghcr.io/goauthentik/server:2025.10.4@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2", "ldap": "ghcr.io/goauthentik/ldap:2025.10.4@sha256:c1b44f2236a6ff07f51ed1ef4813d57ca3c1491f1c4ea16434ee9e28ec1e6741"}
+    {"line": "2025.10", "version": "2025.10.4", "server": "ghcr.io/goauthentik/server:2025.10.4@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2", "ldap": "ghcr.io/goauthentik/ldap:2025.10.4@sha256:c1b44f2236a6ff07f51ed1ef4813d57ca3c1491f1c4ea16434ee9e28ec1e6741"},
+    {"line": "2025.12", "version": "2025.12.6", "server": "ghcr.io/goauthentik/server:2025.12.6@sha256:d4c1750e26bb7faa4d09e23305d75b54957ce4b81cee8e3acf4cc4bb8635d705", "ldap": "ghcr.io/goauthentik/ldap:2025.12.6@sha256:b33896ab399bc5b2a6abed21d85a72ec0aa1f19a4002d42efe1a35d472f167cd"},
+    {"line": "2026.2", "version": "2026.2.7", "server": "ghcr.io/goauthentik/server:2026.2.7@sha256:da7024c4a7136b2f0fbbae3740c5ed54633edb393b10dc4fae2cdc056b8f70a8", "ldap": "ghcr.io/goauthentik/ldap:2026.2.7@sha256:bc2667ff30cb59405cf56cfdad310f32b7c58dd9f7045f4fbcdba9da0aa1d17b"},
+    {"line": "2026.5", "version": "2026.5.10", "server": "ghcr.io/goauthentik/server:2026.5.10@sha256:546bf46065fb95bfdc1f0b2d0f649da063399683c7feb9847c19cb2dee0c388a", "ldap": "ghcr.io/goauthentik/ldap:2026.5.10@sha256:f273e7bfd4738930c674a01cf1c8662873e27c69c7e7d93be868e0f9aa012996"},
+    {"line": "2026.8", "version": "2026.8.7", "server": "ghcr.io/goauthentik/server:2026.8.7@sha256:1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7", "ldap": "ghcr.io/goauthentik/ldap:2026.8.7@sha256:b0400c194cd8f4b7b98b2685926cd7c5d79c036d2ca2d6ec61fff3138c90096e"},
+    {"line": "2026.11", "version": "2026.11.1", "server": "ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d", "ldap": "ghcr.io/goauthentik/ldap:2026.11.1@sha256:883a8de66da87649d1332c57546cfe3d9d05c6bf0e6c76d1e961f70e1c8c4b61"}
   ]
 }
