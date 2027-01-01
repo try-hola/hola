@@ -37,7 +37,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   them to an existing Hola provider that lacks them. Dependabot proposes the Authentik server
   and LDAP outpost together. Changing `HOLA_AUTHENTIK_DOMAIN` later also needs the Base URL
   changed in the Authentik admin interface. See
-  [OPERATIONS.md](docs/OPERATIONS.md#upgrading-authentik-release-line-stepping) (this PR).
+  [OPERATIONS.md](docs/OPERATIONS.md#upgrading-authentik-release-line-stepping) (#916).
 - **Hola's Authentik provisioner account gets its permissions through a role** (#912). The
   role `hola-provisioner` holds the permission set, the group `hola-provisioner` carries the
   role, and the account is a member of the group. Hola sets this up on every start with the
