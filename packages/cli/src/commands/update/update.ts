@@ -652,11 +652,25 @@ export async function runUpdate(
     //    the previous bundle back, so the host is left as it was.
     let authentikUpgrade: AuthentikPlan | null = null;
     const putBackBundle = async (): Promise<string> => {
-      if (!bundleBackupPath) return 'The previous compose bundle could not be put back.';
+      // `--enable-sso` already switched .env to authentik above; the stack still
+      // runs without SSO, so switch it back with the bundle, or the next restart
+      // or install.sh would start Authentik on a release that was not installed.
+      let authNote = '';
+      if (ssoAction === 'enabled') {
+        const r = await runner.ssh(host, envSetCmd(composeDir, [['HOLA_AUTH_MODE', 'none']]));
+        authNote =
+          r.code === 0
+            ? ' HOLA_AUTH_MODE is back to none.'
+            : ` Setting HOLA_AUTH_MODE back to none in ${composeDir}/.env failed (exit ${r.code}); set it by hand.`;
+      }
+      if (!bundleBackupPath) return `The previous compose bundle could not be put back.${authNote}`;
       const r = await runner.ssh(host, restoreOutgoingBundleCmd(composeDir, bundleBackupPath));
-      return r.code === 0
-        ? 'The previous compose bundle was put back; nothing was restarted.'
-        : `Putting the previous compose bundle back failed (exit ${r.code}); it is saved at ${bundleBackupPath}. Nothing was restarted.`;
+      return (
+        (r.code === 0
+          ? 'The previous compose bundle was put back; nothing was restarted.'
+          : `Putting the previous compose bundle back failed (exit ${r.code}); it is saved at ${bundleBackupPath}. Nothing was restarted.`) +
+        authNote
+      );
     };
     const planRes = await ssh('Plan the Authentik upgrade', authentikPlanCmd(composeDir));
     if (!opts.dryRun) {

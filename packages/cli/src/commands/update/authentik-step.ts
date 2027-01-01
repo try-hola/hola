@@ -144,11 +144,23 @@ export function saveOutgoingBundleCmd(dir: string, fromVersion: string | null): 
   ].join('; ');
 }
 
-/** Remote command that puts the saved outgoing bundle back over the install dir. */
+/**
+ * Remote command that puts the saved outgoing bundle back over the install dir.
+ * Extracting alone would leave behind the top-level bundle files the new release
+ * added (its `authentik-upgrade-path.json`, an `IMAGES` or Compose overlay the old
+ * release did not ship), so those are removed first. Only names in BUNDLE_FILES,
+ * and only when the archive reads back; `scripts/` is left as extracted.
+ */
 export function restoreOutgoingBundleCmd(dir: string, archive: string): string {
+  const topLevelFiles = BUNDLE_FILES.filter((f) => f !== 'scripts');
   return [
+    'set -e',
     `own=--no-same-owner`,
     `tar "$own" --version >/dev/null 2>&1 || own=-o`,
+    `list=$(tar tzf ${shq(archive)})`,
+    `cd ${shq(dir)}`,
+    `for f in ${topLevelFiles.join(' ')}; do ` +
+      `if [ -f "$f" ] && ! printf '%s\n' "$list" | grep -qx -e "$f" -e "./$f"; then rm -f "$f"; fi; done`,
     `tar xzf ${shq(archive)} "$own" -C ${shq(dir)}`,
   ].join('; ');
 }

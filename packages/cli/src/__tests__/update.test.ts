@@ -1001,6 +1001,38 @@ describe('hola update Authentik stepping (#862)', () => {
     expect(ran(runner, RESTORE)).toBe(true);
   });
 
+  it('a refused plan after --enable-sso also puts HOLA_AUTH_MODE back to none', async () => {
+    const err = errors();
+    const runner = makeRunner({
+      env: ENV_NONE,
+      plan: {
+        code: 1,
+        stdout: '',
+        stderr: '[authentik-upgrade] ERROR: the Authentik database is at 2026.5.1, newer than 2025.10.4.\n',
+      },
+    });
+    const res = await runUpdate(
+      { host: 'me@vm', enableSso: true, json: true },
+      { prompter: scriptedPrompter({}), runner },
+    );
+    expect(res).toBeUndefined();
+    const cmds = runner.calls.map((c) => c.cmd);
+    const enabled = cmds.findIndex((c) => c.includes('_set HOLA_AUTH_MODE authentik'));
+    const reverted = cmds.findIndex((c) => c.includes('_set HOLA_AUTH_MODE none'));
+    expect(enabled).toBeGreaterThanOrEqual(0);
+    expect(reverted).toBeGreaterThan(enabled);
+    expect(ran(runner, 'install.sh')).toBe(false);
+    expect(err()).toContain('HOLA_AUTH_MODE is back to none.');
+  });
+
+  it('a refused plan without --enable-sso leaves HOLA_AUTH_MODE alone', async () => {
+    errors();
+    const runner = makeRunner({ plan: { code: 1, stdout: '', stderr: '' } });
+    await runUpdate({ host: 'me@vm', json: true }, { prompter: scriptedPrompter({}), runner });
+    expect(ran(runner, '_set HOLA_AUTH_MODE')).toBe(false);
+    expect(ran(runner, RESTORE)).toBe(true);
+  });
+
   it('an unreadable plan is refused, not treated as nothing to do', async () => {
     const err = errors();
     const runner = makeRunner({ plan: { code: 0, stdout: 'garbage\n', stderr: '' } });
@@ -1118,6 +1150,39 @@ describe('hola update Authentik stepping (#862)', () => {
       expect(sh(restoreOutgoingBundleCmd(work, archive)).status).toBe(0);
       expect(sh(`cat '${work}/VERSION' '${work}/docker-compose.yml'`).stdout).toBe('0.6.20\nold compose\n');
       expect(existsSync(join(work, '.env'))).toBe(true);
+    });
+
+    it('restoring removes top-level bundle files the new release added, and nothing else', () => {
+      mkdirSync(join(work, 'scripts'));
+      writeFileSync(join(work, 'docker-compose.yml'), 'old compose\n');
+      writeFileSync(join(work, 'VERSION'), '0.6.20\n');
+      writeFileSync(join(work, 'scripts', 'install.sh'), 'old install\n');
+      writeFileSync(join(work, '.env'), 'HOLA_AUTH_MODE=authentik\n');
+      writeFileSync(join(work, 'notes.txt'), 'operator file\n');
+      const archive = lastMarker(sh(saveOutgoingBundleCmd(work, '0.6.20')).stdout, BUNDLE_BACKUP_MARKER)!;
+
+      // The new bundle, extracted over the dir, adds files the old one did not ship.
+      writeFileSync(join(work, 'docker-compose.yml'), 'new compose\n');
+      writeFileSync(join(work, 'authentik-upgrade-path.json'), '{}\n');
+      writeFileSync(join(work, 'IMAGES'), 'VERSION=0.6.23\n');
+      writeFileSync(join(work, 'docker-compose.dns01.yml'), 'new overlay\n');
+
+      const r = sh(restoreOutgoingBundleCmd(work, archive));
+      expect(r.status).toBe(0);
+      expect(existsSync(join(work, 'authentik-upgrade-path.json'))).toBe(false);
+      expect(existsSync(join(work, 'IMAGES'))).toBe(false);
+      expect(existsSync(join(work, 'docker-compose.dns01.yml'))).toBe(false);
+      expect(sh(`cat '${work}/docker-compose.yml'`).stdout).toBe('old compose\n');
+      expect(existsSync(join(work, '.env'))).toBe(true);
+      expect(existsSync(join(work, 'notes.txt'))).toBe(true);
+      expect(existsSync(join(work, 'scripts', 'install.sh'))).toBe(true);
+    });
+
+    it('restoring from an unreadable archive changes nothing', () => {
+      writeFileSync(join(work, 'authentik-upgrade-path.json'), '{}\n');
+      const bogus = join(work, 'missing.tar.gz');
+      expect(sh(restoreOutgoingBundleCmd(work, bogus)).status).not.toBe(0);
+      expect(existsSync(join(work, 'authentik-upgrade-path.json'))).toBe(true);
     });
 
     it('fails when the directory holds no bundle', () => {
