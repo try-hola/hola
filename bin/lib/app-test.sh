@@ -21,7 +21,7 @@
 #   VMID            target VM id (for host-side docker/ssh assertions)
 #   DASHBOARD_URL   https://apps.<base>            (server API + dashboard front door)
 #   API_KEY         the server admin API key       (HOLA_TOKEN for the CLI)
-#   DOMAIN_BASE     <base> e.g. 192.168.1.15.sslip.io
+#   DOMAIN_BASE     <base> e.g. 192.0.2.10.sslip.io
 # Optional tunables (seconds unless noted):
 #   INSTALL_TIMEOUT(600) ACTION_TIMEOUT(240) HTTP_TIMEOUT(180) READY_TIMEOUT(180)
 #   INSTALL_ATTEMPTS(3)  INSTALL_BACKOFF(20)

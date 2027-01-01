@@ -53,7 +53,7 @@ Read-only GET of that provider on the VM confirms the trigger:
 
 ```json
 { "pk": 2, "name": "hola-uptime-kuma-uptime-k", "mode": "forward_single",
-  "external_host": "https://uptime-kuma.192.168.1.15.sslip.io", "internal_host": "" }
+  "external_host": "https://uptime-kuma.192.0.2.10.sslip.io", "internal_host": "" }
 ```
 
 Authentik's `ProxyProviderSerializer.validate()` validates against
