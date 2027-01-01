@@ -83,7 +83,7 @@ interface ServiceError extends Error {
 // Phase 0: Infrastructure imports
 import { appConfig, featureFlags } from './config/features';
 import { initializeLogger, getLogger } from './lib/logger';
-import { initializeMetrics } from './lib/metrics';
+import { initializeMetrics, stopMetrics } from './lib/metrics';
 import {
   createRequestMiddleware,
   createHealthMiddleware,
@@ -3058,19 +3058,23 @@ function stopBackgroundTasks() {
   backgroundTimers.length = 0;
 }
 
+/** Everything a signal-driven shutdown stops before the process exits. */
+function shutdown() {
+  stopBackgroundTasks();
+  stopMetrics();
+  resetServices();
+  process.exit(0);
+}
+
 // Phase 0: Handle graceful shutdown
 process.on('SIGINT', () => {
   logger.info('Received SIGINT, shutting down gracefully');
-  stopBackgroundTasks();
-  resetServices();
-  process.exit(0);
+  shutdown();
 });
 
 process.on('SIGTERM', () => {
   logger.info('Received SIGTERM, shutting down gracefully');
-  stopBackgroundTasks();
-  resetServices();
-  process.exit(0);
+  shutdown();
 });
 
 // Phase 0 auto-start

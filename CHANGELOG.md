@@ -7,7 +7,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **HTTP metrics keep a bounded number of series** (#888): `http_requests` and
+  `http_request_duration` are labelled by the matched route pattern, with one `unmatched` bucket
+  for every other path, and by a known HTTP method or `OTHER`. The metric names are unchanged.
+  The process-memory sampler no longer keeps the process alive and is stopped on shutdown
+  (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
