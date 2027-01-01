@@ -15,7 +15,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   start is refused with a clear error if any part of the path is a symbolic link or the real path
   leaves the data root. Sources that don't exist yet and the platform's granted mounts are
   unaffected. The server's own writes into an app's data root (`.hola/instance.json` and the
-  OIDC credentials file) no longer follow a symbolic link there (this PR).
+  OIDC credentials file) no longer follow a symbolic link there (#901).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
