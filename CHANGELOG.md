@@ -21,7 +21,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   Today the path holds only the current pin (2025.10.4), so nothing is stepped yet. See
   [OPERATIONS.md](docs/OPERATIONS.md#upgrading-authentik-release-line-stepping) and
   [DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md#rolling-back-a-failed-authentik-upgrade)
-  (this PR).
+  (#913).
 
 ## 0.11.0-rc.28 (`cli-v0.11.0-rc.28`), 2027-01-01
 
