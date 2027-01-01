@@ -244,14 +244,18 @@ services:
   });
 
   describe('service shape', () => {
-    test('image and build together conflict', () => {
+    test('build alongside image is refused at the build key', () => {
       const yaml = `
 services:
   web:
     image: nginx:1.27
     build: ./web
 `;
-      expect(codes(validateComposeDocument(yaml))).toContain('IMAGE_AND_BUILD_CONFLICT');
+      const errs = errors(validateComposeDocument(yaml));
+      expect(errs).toHaveLength(1);
+      expect(errs[0].code).toBe('BUILD_NOT_ALLOWED');
+      expect(errs[0].path).toBe('services.web.build');
+      expect(errs[0].message).toContain('App services must use a published image');
     });
 
     test('neither image nor build is rejected', () => {
@@ -264,13 +268,59 @@ services:
       expect(codes(validateComposeDocument(yaml))).toContain('MISSING_IMAGE_OR_BUILD');
     });
 
-    test('build-only service is valid', () => {
+    test('build-only service (context string) is refused and still needs an image', () => {
       const yaml = `
 services:
   web:
     build: ./web
 `;
-      expect(validateComposeDocument(yaml)).toEqual([]);
+      const errs = errors(validateComposeDocument(yaml));
+      expect(codes(errs).sort()).toEqual(['BUILD_NOT_ALLOWED', 'MISSING_IMAGE_OR_BUILD']);
+      expect(errs.find((i) => i.code === 'BUILD_NOT_ALLOWED')?.path).toBe('services.web.build');
+    });
+
+    test('build object form is refused, with or without an image', () => {
+      const withImage = `
+services:
+  web:
+    image: registry.example.com/web:1.2.3
+    build:
+      context: .
+      dockerfile: Dockerfile
+`;
+      const withoutImage = `
+services:
+  web:
+    build:
+      context: /
+`;
+      expect(codes(errors(validateComposeDocument(withImage)))).toEqual(['BUILD_NOT_ALLOWED']);
+      expect(codes(errors(validateComposeDocument(withoutImage)))).toContain('BUILD_NOT_ALLOWED');
+    });
+
+    test('build inherited through a YAML merge key is refused', () => {
+      const yaml = `
+x-base: &base
+  build: .
+services:
+  web:
+    <<: *base
+    image: nginx:1.27
+`;
+      expect(codes(errors(validateComposeDocument(yaml)))).toContain('BUILD_NOT_ALLOWED');
+    });
+
+    test('build on one service of several is refused for that service only', () => {
+      const yaml = `
+services:
+  web:
+    image: nginx:1.27
+  worker:
+    image: busybox:1.36
+    build: ./worker
+`;
+      const errs = errors(validateComposeDocument(yaml));
+      expect(errs.map((i) => i.path)).toEqual(['services.worker.build']);
     });
 
     test('image without tag is rejected (implicit :latest is mutable)', () => {

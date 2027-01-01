@@ -698,13 +698,29 @@ function validateImage(svc: RawService, name: string, issues: ValidationIssue[])
   const hasImage = typeof svc.image === 'string' && svc.image.trim().length > 0;
   const hasBuild = svc.build !== undefined && svc.build !== null;
 
-  if (hasImage && hasBuild) {
+  // An app runs only images pulled from a registry. `build` would have Compose
+  // build an image on the host from a context the platform never validated, so
+  // it is refused in every form (a context string or a build object), alone or
+  // alongside `image`. The platform's own Compose files are not app documents
+  // and never pass through this validator.
+  if (hasBuild) {
     issues.push(
-      issue('IMAGE_AND_BUILD_CONFLICT', 'error', `Service '${name}' sets both 'image' and 'build'`, `services.${name}`),
+      issue(
+        'BUILD_NOT_ALLOWED',
+        'error',
+        `Service '${name}' sets 'build'. App services must use a published image; 'build' is not supported. Build and push the image to a registry, then reference it with 'image'.`,
+        `services.${name}.build`,
+      ),
     );
-  } else if (!hasImage && !hasBuild) {
+  }
+  if (!hasImage) {
     issues.push(
-      issue('MISSING_IMAGE_OR_BUILD', 'error', `Service '${name}' must define 'image' or 'build'`, `services.${name}`),
+      issue(
+        'MISSING_IMAGE_OR_BUILD',
+        'error',
+        `Service '${name}' must define 'image' (a published image reference)`,
+        `services.${name}`,
+      ),
     );
   }
 

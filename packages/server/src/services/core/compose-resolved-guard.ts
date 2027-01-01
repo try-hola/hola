@@ -167,3 +167,24 @@ export function apiSocketServices(config: unknown): string[] {
 export function describeUncontained(mounts: readonly UncontainedBindMount[]): string {
   return mounts.map((m) => `${m.service}: '${m.source}'${m.target ? ` → '${m.target}'` : ''} ${m.reason}`).join('; ');
 }
+
+/**
+ * Services of a resolved configuration that carry a `build` section.
+ *
+ * App services run published images only, and the validator refuses `build` on
+ * the declared document. This is the same rule asked of the configuration
+ * Compose resolved, so nothing added between validation and `up` (a merge, an
+ * injection, an override file) can have Compose build an image on the host.
+ * Any value other than absent/null counts: an empty object is still a build.
+ */
+export function resolvedBuildServices(config: unknown): string[] {
+  const services = (config as { services?: unknown } | null)?.services;
+  if (!services || typeof services !== 'object' || Array.isArray(services)) return [];
+  const out: string[] = [];
+  for (const [service, raw] of Object.entries(services as Record<string, unknown>)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const build = (raw as { build?: unknown }).build;
+    if (build !== undefined && build !== null) out.push(service);
+  }
+  return out;
+}

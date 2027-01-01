@@ -301,7 +301,7 @@ import {
   injectContractEnvironment,
   CONTAINER_LOGS_PROXY_SERVICE,
 } from './compose-mounts';
-import { uncontainedBindMounts, describeUncontained } from './compose-resolved-guard';
+import { uncontainedBindMounts, describeUncontained, resolvedBuildServices } from './compose-resolved-guard';
 import {
   BACKUP_CONTRACT_REF,
   RESTORE_CONTRACT_REF,
@@ -6019,6 +6019,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       throw new ServiceError(
         `Could not resolve the Compose configuration for ${deployment.id}: ${resolved.output}. ` +
           `Refusing to start containers whose bind mounts cannot be checked.`,
+      );
+    }
+
+    // App services run published images only: refuse a resolved `build`, so
+    // Compose never builds an image for an app, whatever added the section.
+    const building = resolvedBuildServices(resolved.config);
+    if (building.length > 0) {
+      throw new ServiceError(
+        `Deployment ${deployment.id} resolves to services with a 'build' section (${building.join(', ')}). ` +
+          `App services must use a published image; refusing to create containers.`,
       );
     }
 
