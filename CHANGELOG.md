@@ -20,6 +20,14 @@ the [releases page](https://github.com/try-hola/hola/releases).
   compose validator reports `BUILD_NOT_ALLOWED` on any app service that sets `build`, the deploy
   refuses a resolved configuration that still has one, and every app `compose up` runs with
   `--no-build`.
+- An app's bind sources may not be nested: the compose validator reports `NESTED_BIND_SOURCE`
+  when one bind source lies inside another, in the same service or across the
+  app's services, naming both mounts. Sources are compared after normalisation, so
+  `${HOLA_APP_DATA}/data/a` and `${HOLA_APP_DATA}/data/ab` are siblings; two mounts of the same
+  source stay allowed. This is a containment hardening for restarts that Docker performs on its
+  own, which the server's on-disk check does not see. The `app-registry` feed is now also written
+  to `${HOLA_APP_DATA}/app-registry/registry.json`, so a bundle can mount the feed without its
+  whole data root. Homepage 1.4.5 and Immich 2.1.7 in the catalog no longer nest (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 

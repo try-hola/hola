@@ -755,6 +755,260 @@ services:
     });
   });
 
+  /**
+   * One bind source inside another (NESTED_BIND_SOURCE). Docker re-resolves
+   * each bind source whenever it restarts a container on its own, with no
+   * server check in between, and a service that can write the outer directory
+   * can change what the inner source path is by then. So no bind source may
+   * contain another, in one service or across the app's services.
+   */
+  describe('nested bind sources', () => {
+    const nested = (issues: ValidationIssue[]) => issues.filter((i) => i.code === 'NESTED_BIND_SOURCE');
+
+    test('nested inside the same service is refused', () => {
+      const yaml = `
+services:
+  web:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}:/data
+      - \${HOLA_APP_DATA}/config:/config
+`;
+      const found = nested(validateComposeDocument(yaml));
+      expect(found).toHaveLength(1);
+      expect(found[0].severity).toBe('error');
+      expect(found[0].path).toBe('services.web.volumes[1]');
+      // The message names both mounts.
+      expect(found[0].message).toContain("'${HOLA_APP_DATA}/config' (services.web.volumes[1])");
+      expect(found[0].message).toContain("'${HOLA_APP_DATA}' (services.web.volumes[0])");
+    });
+
+    test('nested across services is refused, whichever service is declared first', () => {
+      const outerFirst = `
+services:
+  sidecar:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}:/data
+  web:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/config:/app/config
+`;
+      const innerFirst = `
+services:
+  web:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/config:/app/config
+  sidecar:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}:/data
+`;
+      for (const yaml of [outerFirst, innerFirst]) {
+        const found = nested(validateComposeDocument(yaml));
+        expect(found).toHaveLength(1);
+        expect(found[0].path).toBe('services.web.volumes[0]');
+        expect(found[0].message).toContain('services.sidecar.volumes[0]');
+      }
+    });
+
+    test('a deeper nesting is refused, not only a direct child', () => {
+      const yaml = `
+services:
+  a:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/data:/data
+  b:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/data/x/y:/y
+`;
+      expect(nested(validateComposeDocument(yaml))).toHaveLength(1);
+    });
+
+    test('every inner mount is reported against the outer one', () => {
+      // The pre-fix immich shape: one sidecar mounting the whole data root.
+      const yaml = `
+services:
+  server:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/library:/data
+      - \${HOLA_APP_DATA}/config:/config
+  init:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}:/data
+  db:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/postgres:/var/lib/postgresql/data
+      - \${HOLA_APP_DATA}/backups:/backups
+`;
+      expect(nested(validateComposeDocument(yaml)).map((i) => i.path)).toEqual([
+        'services.server.volumes[0]',
+        'services.server.volumes[1]',
+        'services.db.volumes[0]',
+        'services.db.volumes[1]',
+      ]);
+    });
+
+    test('long syntax and read-only mounts count the same', () => {
+      const yaml = `
+services:
+  web:
+    image: nginx:1.27
+    volumes:
+      - type: bind
+        source: \${HOLA_APP_DATA}/config
+        target: /config
+  sidecar:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}:/data:ro
+`;
+      expect(nested(validateComposeDocument(yaml))).toHaveLength(1);
+    });
+
+    describe('identical sources are allowed', () => {
+      // Two mounts of one directory: neither can replace the other's source
+      // path (it is the mount point in both), and sharing the contents is the
+      // point of mounting it twice.
+      test('across services', () => {
+        const yaml = `
+services:
+  web:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/config:/app/config
+  sidecar:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/config:/config
+`;
+        expect(validateComposeDocument(yaml)).toEqual([]);
+      });
+
+      test('in one service, and when only normalisation makes them equal', () => {
+        const yaml = `
+services:
+  web:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/config:/a
+      - \${HOLA_APP_DATA}/config/:/b
+      - \${HOLA_APP_DATA}/./config:/c
+      - \${HOLA_APP_DATA}//config:/d:ro
+      - \${HOLA_APP_DATA}/other/../config:/e
+`;
+        expect(validateComposeDocument(yaml)).toEqual([]);
+      });
+
+      test('the data root itself, mounted twice', () => {
+        const yaml = `
+services:
+  a:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}:/data
+  b:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/:/data
+`;
+        expect(validateComposeDocument(yaml)).toEqual([]);
+      });
+    });
+
+    test('siblings that share a name prefix are not nested', () => {
+      const yaml = `
+services:
+  a:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/data/a:/a
+      - \${HOLA_APP_DATA}/config:/config
+  b:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}/data/ab:/ab
+      - \${HOLA_APP_DATA}/config-extra:/extra
+`;
+      expect(validateComposeDocument(yaml)).toEqual([]);
+    });
+
+    test('normalisation applies before comparing: a nesting hidden by `.`, `//` or `..` is found', () => {
+      for (const [outer, inner] of [
+        ['${HOLA_APP_DATA}/./data', '${HOLA_APP_DATA}/data/sub'],
+        ['${HOLA_APP_DATA}/data', '${HOLA_APP_DATA}//data//sub'],
+        ['${HOLA_APP_DATA}/data', '${HOLA_APP_DATA}/other/../data/sub'],
+        ['${HOLA_APP_DATA}/', '${HOLA_APP_DATA}/data'],
+      ]) {
+        const yaml = `services:\n  web:\n    image: nginx:1.27\n    volumes:\n      - ${outer}:/o\n      - ${inner}:/i\n`;
+        expect(nested(validateComposeDocument(yaml))).toHaveLength(1);
+      }
+    });
+
+    describe('`./` and `${HOLA_APP_DATA}` forms', () => {
+      const compose = (a: string, b: string) =>
+        `services:\n  web:\n    image: nginx:1.27\n    volumes:\n      - ${a}:/a\n      - ${b}:/b\n`;
+
+      test('a `./` source and a `${HOLA_APP_DATA}` source are different roots, never nested', () => {
+        // `./` resolves against the Compose project directory, not the app data
+        // root, so the pair is not a nesting. `./data` is refused on its own.
+        for (const [a, b] of [
+          ['./data', '${HOLA_APP_DATA}/data/sub'],
+          ['${HOLA_APP_DATA}', './data'],
+          ['.', '${HOLA_APP_DATA}/data'],
+        ]) {
+          const issues = validateComposeDocument(compose(a, b));
+          expect(nested(issues)).toEqual([]);
+          expect(codes(issues)).toContain('VOLUME_NOT_UNDER_APP_DATA');
+        }
+      });
+
+      test('`./` sources are normalised and compared among themselves', () => {
+        expect(nested(validateComposeDocument(compose('./data', './data/sub')))).toHaveLength(1);
+        expect(nested(validateComposeDocument(compose('.', './data')))).toHaveLength(1);
+        expect(nested(validateComposeDocument(compose('./data', './sub/../data/x')))).toHaveLength(1);
+        expect(nested(validateComposeDocument(compose('./data', './data/')))).toEqual([]);
+        expect(nested(validateComposeDocument(compose('./data', './database')))).toEqual([]);
+      });
+
+      test('sources already refused as undecidable are not compared again', () => {
+        // An interpolated or escaping source gets its own error; no nesting is
+        // claimed for a path that cannot be placed.
+        for (const inner of ['${HOLA_APP_DATA}/${SUB}', '${HOLA_APP_DATA}/../peek']) {
+          const issues = validateComposeDocument(compose('${HOLA_APP_DATA}', inner));
+          expect(nested(issues)).toEqual([]);
+          expect(errors(issues).length).toBeGreaterThan(0);
+        }
+      });
+    });
+
+    test('named volumes and tmpfs mounts are not bind sources', () => {
+      const yaml = `
+services:
+  web:
+    image: nginx:1.27
+    volumes:
+      - \${HOLA_APP_DATA}:/data
+      - appdata:/data/named
+      - type: tmpfs
+        target: /data/tmp
+      - type: volume
+        source: other
+        target: /data/other
+`;
+      const issues = validateComposeDocument(yaml);
+      expect(nested(issues)).toEqual([]);
+      expect(codes(issues)).toContain('NAMED_VOLUME_NOT_ALLOWED');
+    });
+  });
+
   test('unsupported top-level key warns', () => {
     const yaml = `
 bogus: true

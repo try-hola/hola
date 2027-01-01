@@ -478,27 +478,45 @@ function appDataContainment(source: string): AppDataContainment {
   return { kind: 'contained' };
 }
 
+/**
+ * What one `volumes:` entry mounts from the host side: a named volume, a bind
+ * source, or nothing to anchor (`tmpfs`, or an entry with no readable source).
+ * Shared by the per-entry containment rules and the cross-service nesting rule,
+ * so both read an entry the same way.
+ */
+type VolumeSource = { kind: 'named'; source: string } | { kind: 'bind'; source: string } | { kind: 'none' };
+
+function volumeSource(entry: unknown): VolumeSource {
+  if (typeof entry === 'string') {
+    const source = entry.split(':')[0];
+    // A named volume has no path separators and is not relative/absolute/interpolated.
+    // An empty source is not a name: it is judged (and refused) as a bind source.
+    const isNamed =
+      !!source &&
+      !source.includes('/') &&
+      !source.startsWith('.') &&
+      !source.startsWith('~') &&
+      !source.startsWith('$');
+    return isNamed ? { kind: 'named', source } : { kind: 'bind', source };
+  }
+  if (isPlainObject(entry)) {
+    const type = entry.type;
+    if (type === 'tmpfs') return { kind: 'none' }; // ephemeral; no host storage to anchor
+    if (typeof entry.source !== 'string') return { kind: 'none' };
+    const source = entry.source;
+    return type === 'volume' && !!source ? { kind: 'named', source } : { kind: 'bind', source };
+  }
+  return { kind: 'none' };
+}
+
 function validateVolumes(vols: unknown, basePath: string, _defined: Set<string>, issues: ValidationIssue[]): void {
   if (!Array.isArray(vols)) return;
   vols.forEach((entry, i) => {
     const path = `${basePath}[${i}]`;
-    let source: string | undefined;
-    let isNamed = false;
-    if (typeof entry === 'string') {
-      source = entry.split(':')[0];
-      // A named volume has no path separators and is not relative/absolute/interpolated.
-      isNamed =
-        !!source &&
-        !source.includes('/') &&
-        !source.startsWith('.') &&
-        !source.startsWith('~') &&
-        !source.startsWith('$');
-    } else if (isPlainObject(entry)) {
-      const type = entry.type;
-      if (type === 'tmpfs') return; // ephemeral; no host storage to anchor
-      source = typeof entry.source === 'string' ? entry.source : undefined;
-      isNamed = type === 'volume' && !!source;
-    }
+    const mounted = volumeSource(entry);
+    if (mounted.kind === 'none') return;
+    const { source } = mounted;
+    const isNamed = mounted.kind === 'named';
 
     // Contract: persistent storage is bind-mounted under a single per-app root.
     if (isNamed) {
@@ -544,6 +562,108 @@ function validateVolumes(vols: unknown, basePath: string, _defined: Set<string>,
       }
     }
   });
+}
+
+/**
+ * A bind source as a root plus normalised path segments, for comparing two
+ * sources by containment. `${HOLA_APP_DATA}`-rooted sources are keyed to the
+ * app data root; `./`-relative sources to the Compose project directory they
+ * resolve against; absolute sources to `/`. Each root is its own
+ * namespace: the server substitutes the app data root textually and the project
+ * directory is elsewhere, so nothing lexical relates a `./x` to a
+ * `${HOLA_APP_DATA}/x`. Normalisation is the same lexical walk
+ * {@link appDataContainment} uses (`.` and empty segments dropped, `..` popping
+ * one level).
+ *
+ * Undefined for a source no lexical comparison can place: one that escapes its
+ * root with `..` (a leading `../` included), interpolates a variable, or names
+ * none of the three roots (`~/…`, a bare relative path, an empty source). Each
+ * of those is already refused by {@link validateVolumes}, so leaving it out
+ * here adds no second report of the same mistake.
+ */
+function bindSourceKey(source: string): { root: string; segments: string[] } | undefined {
+  let root: string;
+  let rest: string;
+  if (source === APP_DATA_TOKEN || source.startsWith(`${APP_DATA_TOKEN}/`)) {
+    root = APP_DATA_TOKEN;
+    rest = source.slice(APP_DATA_TOKEN.length);
+  } else if (source.startsWith('/')) {
+    root = '/';
+    rest = source;
+  } else if (source === '.' || source.startsWith('./')) {
+    root = '.';
+    rest = source;
+  } else {
+    return undefined;
+  }
+  if (sourceInterpolation(rest) !== undefined) return undefined;
+
+  const segments: string[] = [];
+  for (const segment of rest.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') {
+      if (segments.length === 0) return undefined;
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  return { root, segments };
+}
+
+/**
+ * Refuse an app in which one bind source is inside another (#901 follow-up), in
+ * the same service or across services.
+ *
+ * The server checks every bind source on disk before each start it drives, but
+ * Docker also restarts containers on its own (restart policy, daemon restart,
+ * host reboot) and re-resolves each source then, with no check in between. When
+ * one mount's source holds another's, the container with the outer mount can
+ * write the directory entries that make up the inner source's path, so it can
+ * change what the inner mount binds before such a restart. Keeping every bind
+ * source a sibling of the others, never a parent, removes that: no container
+ * of the app can write any component of another mount's source path.
+ *
+ * Two mounts of the SAME source are allowed, deliberately. Neither mount can
+ * reach the other's source path any more than its own: the path is the mount
+ * point in both containers, and replacing it needs write access to its parent,
+ * which neither has. What the two share is the directory's contents, which is
+ * the point of mounting it twice (a sidecar that renders an app's config file
+ * into the app's own config directory), and the same as one service mounting
+ * it. Comparison is by path segments after normalisation, so `data/a` and
+ * `data/ab` are siblings, not nested, and `${HOLA_APP_DATA}/config/` and
+ * `${HOLA_APP_DATA}/./config` are the same source.
+ *
+ * Named volumes and `tmpfs` entries have no bind source in the document, and
+ * the mounts the platform injects after validation are not part of it either.
+ */
+function validateNestedBindSources(services: Record<string, unknown>, issues: ValidationIssue[]): void {
+  const mounts: { source: string; path: string; root: string; segments: string[] }[] = [];
+  for (const [name, svc] of Object.entries(services)) {
+    if (!isPlainObject(svc) || !Array.isArray(svc.volumes)) continue;
+    svc.volumes.forEach((entry, i) => {
+      const mounted = volumeSource(entry);
+      if (mounted.kind !== 'bind') return;
+      const key = bindSourceKey(mounted.source);
+      if (key) mounts.push({ source: mounted.source, path: `services.${name}.volumes[${i}]`, ...key });
+    });
+  }
+
+  for (const inner of mounts) {
+    for (const outer of mounts) {
+      if (outer === inner || outer.root !== inner.root) continue;
+      if (outer.segments.length >= inner.segments.length) continue; // equal or not an ancestor
+      if (!outer.segments.every((segment, i) => inner.segments[i] === segment)) continue;
+      issues.push(
+        issue(
+          'NESTED_BIND_SOURCE',
+          'error',
+          `Bind source '${inner.source}' (${inner.path}) is inside bind source '${outer.source}' (${outer.path}). A bind source may not contain another one, in the same service or across services: mount sibling sub-directories of '${APP_DATA_TOKEN}' instead (e.g. '${APP_DATA_TOKEN}/config' and '${APP_DATA_TOKEN}/data', not '${APP_DATA_TOKEN}' and '${APP_DATA_TOKEN}/config')`,
+          inner.path,
+        ),
+      );
+    }
+  }
 }
 
 /**
@@ -1148,6 +1268,9 @@ export function validateComposeObject(parsed: unknown, opts: ComposeValidationOp
     validateNetworks(svc.networks, `services.${name}.networks`, networkNames, issues);
     validateSecrets(svc.secrets, `services.${name}.secrets`, secretNames, issues);
   }
+
+  // Across services: one bind source may not contain another.
+  validateNestedBindSources(doc.services, issues);
 
   return issues;
 }
