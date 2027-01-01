@@ -1,4 +1,6 @@
-# Hola
+<h1 align="center">
+  <img src="packages/web/public/brand/hola-logo.png" alt="Hola" width="420">
+</h1>
 
 A modern home lab app deployment platform. Hola helps enthusiasts discover, install, and manage self‑hosted applications on their personal servers with a guided UX, safe customization, and lifecycle management—all from a web dashboard.
 
