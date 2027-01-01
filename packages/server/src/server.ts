@@ -7,7 +7,6 @@ import {
   type AuthLoginResponse,
   type HealthResponse,
   type HelloResponse,
-  type GetMeResponse,
   type GetSummaryResponse,
   type SummaryJob,
   type GetCatalogAppsResponse,
@@ -36,6 +35,7 @@ import {
   type PatchBackupSettingsRequest,
   type PatchBackupSettingsResponse,
   type GetSystemStatusResponse,
+  type PublicSystemStatusResponse,
   type GetDiagnosticsResponse,
   type GetUpdateCheckResponse,
   type Job,
@@ -83,7 +83,7 @@ interface ServiceError extends Error {
 // Phase 0: Infrastructure imports
 import { appConfig, featureFlags } from './config/features';
 import { initializeLogger, getLogger } from './lib/logger';
-import { initializeMetrics } from './lib/metrics';
+import { initializeMetrics, stopMetrics } from './lib/metrics';
 import {
   createRequestMiddleware,
   createHealthMiddleware,
@@ -101,6 +101,7 @@ import { readSbom, type SbomDownload } from './services/core/sbom-download';
 import { resolveUpgradeTargetFresh } from './services/core/upgrade-target';
 import { createDraftFresh } from './services/core/draft-fresh';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
+import { escapeHtml } from './utils/html';
 
 // Phase 1: Enhanced observability imports
 import {
@@ -115,7 +116,9 @@ import {
 import {
   createAuthMiddleware,
   getPrincipal,
+  isContractScoped,
   principalHasCapability,
+  resolveOptionalPrincipal,
   sessionCookieHeader,
   expiredSessionCookieHeader,
   expiredLegacySessionCookieHeader,
@@ -126,6 +129,8 @@ import { recordPeerAddress } from './services/auth/client-address';
 import { knownSecretValues, redactKnownSecrets } from './services/core/secret-redaction';
 import { ADMIN_KEY_PROVIDER } from './services/auth/installer-identity';
 import { createOriginGuardMiddleware } from './middleware/origin-guard';
+import { applyCorsHeaders } from './middleware/cors';
+import { MAX_REQUEST_BODY_BYTES, refuseOversizedBody } from './middleware/body-limit';
 import { resolveOidcConfig, setProvisionedOidc } from './config/oidc';
 import { ldapOutpostTokenPath, persistLdapOutpostToken } from './services/auth/ldap-outpost-config';
 import { authConfig } from './config/auth';
@@ -133,6 +138,7 @@ import { resolveInstalledBy, setNamedAdminIdentity } from './services/auth/insta
 
 // Import development tools
 import { initializeDevelopmentEnvironment } from './config/development';
+import { bunServeDevelopment } from './config/serve-options';
 
 // Phase 0: Initialize infrastructure with fail-fast validation
 const logger = getLogger().child({ service: 'HolaServer' });
@@ -266,11 +272,10 @@ function errorResponse(req: Request, error: unknown) {
   return json(body, { status });
 }
 
-function withCors(res: Response) {
+function withCors(req: Request, res: Response) {
   const headers = new Headers(res.headers);
-  headers.set('access-control-allow-origin', '*');
-  headers.set('access-control-allow-methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
-  headers.set('access-control-allow-headers', 'content-type,authorization,x-request-id');
+  // `*` with auth on; only the dashboard's own origins with auth off (#890).
+  applyCorsHeaders(req, headers, featureFlags.useAuth);
   // Re-copying headers via the Headers constructor can drop Set-Cookie on some
   // runtimes; restore it explicitly so the login/logout cookie survives.
   const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
@@ -283,25 +288,9 @@ function withCors(res: Response) {
 
 function handlePreflight(req: Request) {
   if (req.method === 'OPTIONS') {
-    return withCors(new Response(null, { status: 204 }));
+    return new Response(null, { status: 204 });
   }
   return null;
-}
-
-// Simple header-derived identity mock
-function getIdentity(req: Request): GetMeResponse | null {
-  const id = req.headers.get('x-user-id') || 'demo-user';
-  const email = req.headers.get('x-user-email') || 'demo@example.com';
-  const name = req.headers.get('x-user-name') || 'Demo User';
-  if (!id) return null;
-  return {
-    id,
-    email,
-    name,
-    type: 'user',
-    roles: ['user'],
-    capabilities: ['read:system', 'read:deployments'],
-  };
 }
 
 // Router
@@ -558,21 +547,6 @@ export async function route(url: URL, req: Request): Promise<Response> {
     return healthMiddleware.metricsEndpoint();
   }
 
-  // Phase 0 compatibility: features endpoint
-  if (pathname === '/api/phase0/features' && req.method === 'GET') {
-    return json({
-      phase: 'Phase 0 - Foundations',
-      featureFlags,
-      config: appConfig,
-      services: {
-        logging: true,
-        metrics: true,
-        healthChecks: true,
-        serviceFactory: true,
-      },
-    });
-  }
-
   // System: Service factory health status
   if (pathname === '/api/system/health' && req.method === 'GET') {
     const services = getServices();
@@ -591,41 +565,23 @@ export async function route(url: URL, req: Request): Promise<Response> {
     });
   }
 
-  // Phase 0 compatibility: services endpoint
-  if (pathname === '/api/phase0/services' && req.method === 'GET') {
-    const services = getServices();
-    return json({
-      status: 'healthy',
-      services: Object.keys(services).map((name) => ({
-        name,
-        status: 'healthy',
-        type: services[name as keyof typeof services].constructor.name,
-      })),
-    });
-  }
-
   // Hello
   if (pathname === API.hello && req.method === 'GET') {
     const payload: HelloResponse = { message: 'Hello from Hola server (Phase 0 - Foundations)' };
     return json(payload);
   }
 
-  // Identity
-  if (pathname === API.me && req.method === 'GET') {
-    const me = getIdentity(req);
-    if (!me) return json({ error: { code: 'UNAUTHENTICATED', message: 'No identity' } }, { status: 401 });
-    return json(me);
-  }
-
-  // Current authenticated principal (resolved by the auth middleware).
-  if (pathname === AUTH_API.me && req.method === 'GET') {
+  // Current authenticated principal (resolved by the auth middleware). `/api/me`
+  // is the older name the dashboard and SDK still call; it answers the same
+  // principal. It used to answer a mock identity built from client-supplied
+  // `x-user-*` headers (#890). With auth disabled the middleware substitutes a
+  // wildcard system principal, so both always have one to return.
+  if ((pathname === AUTH_API.me || pathname === API.me) && req.method === 'GET') {
     const principal = getPrincipal(req);
-    if (principal) {
-      return json(principal as GetAuthMeResponse);
+    if (!principal) {
+      return json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } }, { status: 401 });
     }
-    const me = getIdentity(req);
-    if (!me) return json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } }, { status: 401 });
-    return json(me);
+    return json(principal as GetAuthMeResponse);
   }
 
   // Public: tell the dashboard how to authenticate (OIDC vs admin-key vs none).
@@ -658,6 +614,20 @@ export async function route(url: URL, req: Request): Promise<Response> {
       // Nothing to log into; report success so the SPA proceeds.
       return json({ ok: true, principal: getPrincipal(req) } as AuthLoginResponse);
     }
+    const { auth, sessions, loginLimiter, clientAddresses } = getServices();
+    // Failed-login throttle (spec 012): a guessing client is told when to come back.
+    // The client is the TCP peer, or the hop Traefik appended when the peer is a
+    // platform proxy — never a client-written X-Forwarded-For entry (hola#666).
+    // Consulted BEFORE the body is read (#889): a throttled client's body is
+    // never parsed.
+    const client = await clientAddresses.of(req);
+    const wait = loginLimiter.retryAfter(client);
+    if (wait > 0) {
+      return json(
+        { error: { code: 'RATE_LIMITED', message: `Too many failed sign-in attempts; try again in ${wait}s` } },
+        { status: 429, headers: { 'retry-after': String(wait) } },
+      );
+    }
     let body: { key?: string };
     try {
       body = (await req.json()) as { key?: string };
@@ -667,18 +637,6 @@ export async function route(url: URL, req: Request): Promise<Response> {
     const key = body.key?.trim();
     if (!key) {
       return json({ error: { code: 'BAD_REQUEST', message: 'key is required' } }, { status: 400 });
-    }
-    const { auth, sessions, loginLimiter, clientAddresses } = getServices();
-    // Failed-login throttle (spec 012): a guessing client is told when to come back.
-    // The client is the TCP peer, or the hop Traefik appended when the peer is a
-    // platform proxy — never a client-written X-Forwarded-For entry (hola#666).
-    const client = await clientAddresses.of(req);
-    const wait = loginLimiter.retryAfter(client);
-    if (wait > 0) {
-      return json(
-        { error: { code: 'RATE_LIMITED', message: `Too many failed sign-in attempts; try again in ${wait}s` } },
-        { status: 429, headers: { 'retry-after': String(wait) } },
-      );
     }
     const result = await auth.authenticate(key, { path: pathname, method: req.method });
     // Only the ADMIN KEY opens a browser session (spec 012). Any other credential
@@ -773,13 +731,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (pathname === API.summary && req.method === 'GET') {
     try {
       const services = getServices();
-      const [systemStatus, deploymentsResp, jobs] = await Promise.all([
+      // Only ids, apps and statuses are needed here: the name map skips the
+      // list's update-info enrichment and signatures (#895).
+      const [systemStatus, deployments, jobs] = await Promise.all([
         services.systemMonitoring.getSystemStatus(),
-        services.deployments.listDeployments({ page: 1, limit: 1000 }),
+        services.deployments.listDeploymentNames(),
         services.jobs.listJobs(),
       ]);
 
-      const deployments = deploymentsResp.items;
       const appByDeployment = new Map(deployments.map((d) => [d.id, d.app]));
 
       const activeJobsCount = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
@@ -2196,10 +2155,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       jobs = await services.jobs.listJobs({ deploymentId: deploymentId ?? undefined, status });
       // Join each job to its owning deployment's name/app so the UI can label a
       // job by what it acts on (not just "Starting"). One in-memory list + a map
-      // lookup; fail-safe — a join error leaves jobs unenriched.
+      // lookup; fail-safe — a join error leaves jobs unenriched. The name map
+      // skips the list's update-info enrichment and signatures (#895).
       try {
-        const deps = await services.deployments.listDeployments({ page: 1, limit: 1000 });
-        const byId = new Map(deps.items.map((d) => [d.id, d]));
+        const byId = new Map((await services.deployments.listDeploymentNames()).map((d) => [d.id, d]));
         jobs = jobs.map((j) => {
           const d = j.deploymentId ? byId.get(j.deploymentId) : undefined;
           return d ? { ...j, deploymentName: d.name, app: d.app } : j;
@@ -2610,9 +2569,17 @@ export async function route(url: URL, req: Request): Promise<Response> {
     }
   }
 
-  // System status
+  // System status. A public route: the CLI's `doctor` and the qualification
+  // harness use it, signed out, as a reachability check, and read only the
+  // status code; the sign-in page does not call it. So an anonymous caller (or
+  // a contract token) gets `{ ok: true }` and runs no probe; a signed-in
+  // caller, or any caller with auth off, gets the full status (#892).
   if (pathname === API.system.status && req.method === 'GET') {
     try {
+      const principal = await resolveOptionalPrincipal(req);
+      if (!principal || isContractScoped(principal)) {
+        return json({ ok: true } satisfies PublicSystemStatusResponse);
+      }
       const services = getServices();
       const payload: GetSystemStatusResponse = await services.systemMonitoring.getSystemStatus();
       return json(payload);
@@ -2789,9 +2756,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   // Migration guide
   if (pathname === '/docs/migration' && req.method === 'GET') {
-    const fromVersion = searchParams.get('from');
-    const toVersion = searchParams.get('to');
-    const html = `<!DOCTYPE html>\n<html>\n<head><title>Migration Guide</title></head>\n<body>\n<h1>API Migration Guide</h1>\n<p>Migrating from ${fromVersion || 'unknown'} to ${toVersion || 'latest'}</p>\n<p>This API is stable and backward compatible.</p>\n</body>\n</html>`;
+    // Both values come from the query string: escape them (#890).
+    const fromVersion = escapeHtml(searchParams.get('from') || 'unknown');
+    const toVersion = escapeHtml(searchParams.get('to') || 'latest');
+    const html = `<!DOCTYPE html>\n<html>\n<head><title>Migration Guide</title></head>\n<body>\n<h1>API Migration Guide</h1>\n<p>Migrating from ${fromVersion} to ${toVersion}</p>\n<p>This API is stable and backward compatible.</p>\n</body>\n</html>`;
     return new Response(html, {
       headers: { 'content-type': 'text/html; charset=utf-8' },
     });
@@ -2898,11 +2866,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
 export async function handleRequest(req: Request): Promise<Response> {
   const pre = handlePreflight(req);
-  if (pre) return withCors(pre);
+  if (pre) return withCors(req, pre);
 
   const url = new URL(req.url);
 
   const response = await requestMiddleware(req, async () => {
+    // Refuse a declared body over the route's limit before anything reads it (#889).
+    const oversized = refuseOversizedBody(req, url.pathname);
+    if (oversized) return oversized;
     return originGuardMiddleware(req, async () => {
       return authMiddleware(req, async () => {
         return route(url, req);
@@ -2910,7 +2881,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     });
   });
 
-  return withCors(response);
+  return withCors(req, response);
 }
 
 export async function createInProcessApp(
@@ -3058,19 +3029,23 @@ function stopBackgroundTasks() {
   backgroundTimers.length = 0;
 }
 
+/** Everything a signal-driven shutdown stops before the process exits. */
+function shutdown() {
+  stopBackgroundTasks();
+  stopMetrics();
+  resetServices();
+  process.exit(0);
+}
+
 // Phase 0: Handle graceful shutdown
 process.on('SIGINT', () => {
   logger.info('Received SIGINT, shutting down gracefully');
-  stopBackgroundTasks();
-  resetServices();
-  process.exit(0);
+  shutdown();
 });
 
 process.on('SIGTERM', () => {
   logger.info('Received SIGTERM, shutting down gracefully');
-  stopBackgroundTasks();
-  resetServices();
-  process.exit(0);
+  shutdown();
 });
 
 // Phase 0 auto-start
@@ -3103,7 +3078,10 @@ if (shouldAutoStart) {
       recordPeerAddress(req, srv.requestIP(req)?.address);
       return handleRequest(req);
     },
-    development: true,
+    // Bun's development mode (detailed error pages) only in development (#890).
+    development: bunServeDevelopment(),
+    // The server-wide body cap (#889); per-route limits are in middleware/body-limit.ts.
+    maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
     // Bun's default idleTimeout is 10s — it closes any connection that sends no
     // bytes for that long. Our SSE log streams keep themselves alive with a
     // heartbeat every 15s (createSSEStream), so with the default Bun would close
@@ -3116,7 +3094,7 @@ if (shouldAutoStart) {
   });
 
   console.log(`✅ Hola Server listening on port ${server.port}`);
-  logger.info('Server started', { port: server.port, development: true });
+  logger.info('Server started', { port: server.port, development: bunServeDevelopment() });
 }
 
 export type InProcessAppOptions = {

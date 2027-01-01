@@ -1,9 +1,11 @@
 /**
  * Basic metrics collection for observability
- * 
+ *
  * Provides counters, timers, and gauges for monitoring system health
  * and performance. Extensible for OpenTelemetry integration later.
  */
+
+import { metricMethodFor, metricRouteFor } from './route-patterns';
 
 export interface MetricLabels {
   [key: string]: string | number;
@@ -47,9 +49,9 @@ class InMemoryMetrics implements Metrics {
     if (!this.counters.has(name)) {
       this.counters.set(name, new Map());
     }
-    
+
     const counterMap = this.counters.get(name)!;
-    
+
     return {
       increment: (labels?: MetricLabels) => {
         const key = this.getLabelKey(labels);
@@ -59,7 +61,7 @@ class InMemoryMetrics implements Metrics {
       get: (labels?: MetricLabels) => {
         const key = this.getLabelKey(labels);
         return counterMap.get(key) || 0;
-      }
+      },
     };
   }
 
@@ -67,9 +69,9 @@ class InMemoryMetrics implements Metrics {
     if (!this.timers.has(name)) {
       this.timers.set(name, new Map());
     }
-    
+
     const timerMap = this.timers.get(name)!;
-    
+
     return {
       start: () => {
         const startTime = Date.now();
@@ -83,7 +85,7 @@ class InMemoryMetrics implements Metrics {
         const current = timerMap.get(key) || { count: 0, sum: 0 };
         timerMap.set(key, {
           count: current.count + 1,
-          sum: current.sum + duration
+          sum: current.sum + duration,
         });
       },
       getStats: (labels?: MetricLabels) => {
@@ -91,9 +93,9 @@ class InMemoryMetrics implements Metrics {
         const stats = timerMap.get(key) || { count: 0, sum: 0 };
         return {
           ...stats,
-          avg: stats.count > 0 ? stats.sum / stats.count : 0
+          avg: stats.count > 0 ? stats.sum / stats.count : 0,
         };
-      }
+      },
     };
   }
 
@@ -101,9 +103,9 @@ class InMemoryMetrics implements Metrics {
     if (!this.gauges.has(name)) {
       this.gauges.set(name, new Map());
     }
-    
+
     const gaugeMap = this.gauges.get(name)!;
-    
+
     return {
       set: (value: number, labels?: MetricLabels) => {
         const key = this.getLabelKey(labels);
@@ -112,13 +114,13 @@ class InMemoryMetrics implements Metrics {
       get: (labels?: MetricLabels) => {
         const key = this.getLabelKey(labels);
         return gaugeMap.get(key) || 0;
-      }
+      },
     };
   }
 
   getAll(): Record<string, unknown> {
     const result: Record<string, unknown> = {};
-    
+
     // Export counters with parsed labels
     for (const [name, counterMap] of this.counters) {
       const counterData: Record<string, unknown> = {};
@@ -138,7 +140,7 @@ class InMemoryMetrics implements Metrics {
       }
       result[name] = counterData;
     }
-    
+
     // Export timers with parsed labels
     for (const [name, timerMap] of this.timers) {
       const timerData: Record<string, unknown> = {};
@@ -152,19 +154,19 @@ class InMemoryMetrics implements Metrics {
             .join(',');
           timerData[readableKey] = {
             ...value,
-            avg: value.count > 0 ? value.sum / value.count : 0
+            avg: value.count > 0 ? value.sum / value.count : 0,
           };
         } catch {
           // If not JSON, use the key as-is
           timerData[labelKey] = {
             ...value,
-            avg: value.count > 0 ? value.sum / value.count : 0
+            avg: value.count > 0 ? value.sum / value.count : 0,
           };
         }
       }
       result[name] = timerData;
     }
-    
+
     // Export gauges with parsed labels
     for (const [name, gaugeMap] of this.gauges) {
       const gaugeData: Record<string, unknown> = {};
@@ -189,7 +191,7 @@ class InMemoryMetrics implements Metrics {
       }
       result[name] = gaugeData;
     }
-    
+
     return result;
   }
 
@@ -203,23 +205,43 @@ class InMemoryMetrics implements Metrics {
 // Global metrics instance
 let globalMetrics: Metrics;
 
+// The process-memory sampler started by `initializeMetrics` (#888). Kept so it
+// can be stopped on shutdown and replaced, not duplicated, on re-initialisation.
+let processSampler: ReturnType<typeof setInterval> | undefined;
+
 /**
  * Initialize the global metrics system
  */
 export function initializeMetrics(): void {
+  stopMetrics();
   globalMetrics = new InMemoryMetrics();
-  
+
   // Initialize standard metrics
   const memoryUsage = globalMetrics.gauge('memory_usage');
-  
+
   // Track process metrics
-  setInterval(() => {
+  processSampler = setInterval(() => {
     const memStats = process.memoryUsage();
     memoryUsage.set(memStats.heapUsed, { type: 'heap_used' });
     memoryUsage.set(memStats.heapTotal, { type: 'heap_total' });
     memoryUsage.set(memStats.external, { type: 'external' });
     memoryUsage.set(memStats.rss, { type: 'rss' });
   }, 10000); // Every 10 seconds
+  // A sampler must never be the thing keeping the process alive.
+  processSampler.unref?.();
+}
+
+/** Stop the process-memory sampler. Called on shutdown; safe to call twice. */
+export function stopMetrics(): void {
+  if (processSampler !== undefined) {
+    clearInterval(processSampler);
+    processSampler = undefined;
+  }
+}
+
+/** Whether the process-memory sampler is running. Exported for tests. */
+export function isMetricsSamplerRunning(): boolean {
+  return processSampler !== undefined;
 }
 
 /**
@@ -232,50 +254,31 @@ export function getMetrics(): Metrics {
   return globalMetrics;
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DEPLOY_ID_RE = /^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/i; // slug + 8 hex (makeDeploymentId)
-const JOB_ID_RE = /^job_\d+_[a-z0-9]+$/i;
-const HEX_ID_RE = /^[0-9a-f]{12,}$/i;
-
 /**
- * Collapse per-resource identifiers (deployment/draft/job ids, UUIDs, numbers)
- * in a request path to placeholders, so the path used as a metric label has
- * BOUNDED cardinality. Without this, every distinct id mints a permanent new
- * label series in the (never-evicted) counter/timer maps — an unbounded memory
- * leak that an attacker hitting random paths could amplify.
- */
-export function templateMetricPath(path: string): string {
-  return path
-    .split('/')
-    .map((seg) => {
-      if (!seg) return seg;
-      if (/^\d+$/.test(seg)) return ':n';
-      if (UUID_RE.test(seg) || DEPLOY_ID_RE.test(seg) || JOB_ID_RE.test(seg) || HEX_ID_RE.test(seg)) {
-        return ':id';
-      }
-      return seg;
-    })
-    .join('/');
-}
-
-/**
- * Standard metrics for HTTP requests
+ * Standard metrics for HTTP requests.
+ *
+ * Both labels that come from the client are bounded (#888): `path` is the
+ * matched route pattern or `unmatched` (`metricRouteFor`), and `method` is a
+ * known verb or `OTHER`. The series maps are never evicted and requests are
+ * recorded before authentication, so an unbounded label would let any client
+ * grow them without limit.
  */
 export function recordHttpRequest(method: string, path: string, status: number, duration: number): void {
   const metrics = getMetrics();
-  const templatedPath = templateMetricPath(path);
+  const route = metricRouteFor(path);
+  const verb = metricMethodFor(method);
 
   metrics.counter('http_requests').increment({
-    method,
-    path: templatedPath,
+    method: verb,
+    path: route,
     status: status.toString(),
-    status_class: `${Math.floor(status / 100)}xx`
+    status_class: `${Math.floor(status / 100)}xx`,
   });
 
   metrics.timer('http_request_duration').record(duration, {
-    method,
-    path: templatedPath,
-    status: status.toString()
+    method: verb,
+    path: route,
+    status: status.toString(),
   });
 }
 
@@ -284,10 +287,10 @@ export function recordHttpRequest(method: string, path: string, status: number, 
  */
 export function recordHealthCheck(component: string, healthy: boolean): void {
   const metrics = getMetrics();
-  
+
   metrics.counter('health_checks').increment({
     component,
-    status: healthy ? 'healthy' : 'unhealthy'
+    status: healthy ? 'healthy' : 'unhealthy',
   });
 }
 
@@ -296,11 +299,11 @@ export function recordHealthCheck(component: string, healthy: boolean): void {
  */
 export function recordServiceActivation(service: string, mode: 'real' | 'mock', success: boolean): void {
   const metrics = getMetrics();
-  
+
   metrics.counter('service_activations').increment({
     service,
     mode,
-    result: success ? 'success' : 'fallback'
+    result: success ? 'success' : 'fallback',
   });
 }
 
@@ -309,10 +312,10 @@ export function recordServiceActivation(service: string, mode: 'real' | 'mock', 
  */
 export function recordErrorMetric(errorCode: string, statusCode: number): void {
   const metrics = getMetrics();
-  
+
   metrics.counter('errors').increment({
     code: errorCode,
     status: statusCode.toString(),
-    status_class: `${Math.floor(statusCode / 100)}xx`
+    status_class: `${Math.floor(statusCode / 100)}xx`,
   });
 }

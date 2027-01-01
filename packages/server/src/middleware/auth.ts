@@ -616,6 +616,37 @@ export function createAuthMiddleware() {
 }
 
 /**
+ * The principal behind a request to a PUBLIC route, or null (#892).
+ *
+ * Public routes skip the middleware, so they never see a principal. One that
+ * answers more to a signed-in caller than to an anonymous one
+ * (`GET /api/system/status`) asks here instead: the credential is resolved
+ * exactly as the middleware would, but a missing or invalid one is not an
+ * error, just an anonymous caller. With auth off every caller is the wildcard
+ * system principal, as the middleware would make it.
+ */
+export async function resolveOptionalPrincipal(req: Request): Promise<Principal | null> {
+  if (!featureFlags.useAuth) {
+    return { id: 'system', type: 'system', name: 'System User', roles: ['admin'], capabilities: ['*'] };
+  }
+  const credential = resolveCredential(req);
+  if (!credential) return null;
+  try {
+    const { auth, sessions } = getServices();
+    if (credential.source === 'cookie') return (await sessions.resolve(credential.token)) ?? null;
+    const url = new URL(req.url);
+    const result = await auth.authenticate(credential.token, {
+      path: url.pathname,
+      method: req.method,
+      userAgent: req.headers.get('user-agent') || undefined,
+    });
+    return result.success && result.principal ? result.principal : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Get auth service instance
  */
 function getAuthService(): AuthService {

@@ -19,7 +19,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
 import { dirname } from 'path';
 
 import type { BrowserSessionSummary } from '@hola/shared';
@@ -51,7 +51,10 @@ export interface SessionRecord {
 
 export interface SessionService {
   /** Open a session; returns the cookie value (shown once, never stored). */
-  create(principal: Principal, meta?: { userAgent?: string; ip?: string }): Promise<{ token: string; session: BrowserSessionSummary }>;
+  create(
+    principal: Principal,
+    meta?: { userAgent?: string; ip?: string },
+  ): Promise<{ token: string; session: BrowserSessionSummary }>;
   /** The principal for a cookie value, or null (unknown, expired, revoked, key rotated, store unreadable). */
   resolve(token: string): Promise<Principal | null>;
   /** The session a cookie value names, for "current session" marking. */
@@ -186,7 +189,9 @@ abstract class BaseSessionService implements SessionService {
         });
       } catch (error) {
         // The session itself is valid; only the idle clock could not advance on disk.
-        this.logger.warn('Could not persist session activity', { error: error instanceof Error ? error.message : String(error) });
+        this.logger.warn('Could not persist session activity', {
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
     return found.record.principal;
@@ -225,8 +230,31 @@ abstract class BaseSessionService implements SessionService {
   }
 }
 
-/** File-backed (`config/sessions.json`, mode 0600, atomic rename). */
+/**
+ * File-backed (`config/sessions.json`, mode 0600, atomic rename).
+ *
+ * The file is read once, on first use, and the records are then served from
+ * memory (#894): a request carrying a session cookie costs no disk read. Every
+ * change is written through — temp file, then `rename` — and the in-memory copy
+ * is replaced only once the rename has succeeded, so memory never holds a
+ * session the file does not.
+ *
+ * Memory can be authoritative because this process is the file's only writer:
+ * nothing else in Hola (CLI, install scripts, backup/restore) writes
+ * `sessions.json`; listing and revocation go through this service's API, and
+ * rotating the admin key needs a restart, which reloads the file. An operator
+ * who edits the file by hand must restart the server for the edit to count.
+ *
+ * Failing closed is unchanged: a file that cannot be read or parsed is not
+ * cached, so every call reports the store unreadable (and authenticates nobody)
+ * until the file is readable again.
+ */
 export class RealSessionService extends BaseSessionService {
+  private cached: SessionRecord[] | undefined;
+  private loading: Promise<SessionRecord[]> | undefined;
+  /** Bumped by every save, so a disk read that started before one cannot overwrite it. */
+  private generation = 0;
+
   constructor(
     private readonly path: string,
     currentKeyFingerprint: string,
@@ -236,18 +264,57 @@ export class RealSessionService extends BaseSessionService {
   }
 
   protected async load(): Promise<SessionRecord[]> {
-    if (!existsSync(this.path)) return [];
-    const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as { version?: number; sessions?: unknown };
-    if (parsed?.version !== 1 || !Array.isArray(parsed.sessions)) throw new Error(`unrecognised sessions file ${this.path}`);
+    if (this.cached) return copyRecords(this.cached);
+    if (!this.loading) {
+      const generation = this.generation;
+      this.loading = this.readFromDisk().then(
+        (records) => {
+          this.loading = undefined;
+          if (generation === this.generation && !this.cached) this.cached = records;
+          return records;
+        },
+        (error: unknown) => {
+          this.loading = undefined;
+          throw error;
+        },
+      );
+    }
+    const records = await this.loading;
+    return copyRecords(this.cached ?? records);
+  }
+
+  private async readFromDisk(): Promise<SessionRecord[]> {
+    let text: string;
+    try {
+      text = await readFile(this.path, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    const parsed = JSON.parse(text) as { version?: number; sessions?: unknown };
+    if (parsed?.version !== 1 || !Array.isArray(parsed.sessions))
+      throw new Error(`unrecognised sessions file ${this.path}`);
     return parsed.sessions as SessionRecord[];
   }
 
   protected async save(records: SessionRecord[]): Promise<void> {
-    mkdirSync(dirname(this.path), { recursive: true });
+    await mkdir(dirname(this.path), { recursive: true });
     const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ version: 1, sessions: records }), { mode: 0o600 });
-    renameSync(tmp, this.path);
+    try {
+      await writeFile(tmp, JSON.stringify({ version: 1, sessions: records }), { mode: 0o600 });
+      await rename(tmp, this.path);
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    this.generation++;
+    this.cached = copyRecords(records);
   }
+}
+
+/** Callers mutate what `load` returns before deciding to save it; the cache must not see that. */
+function copyRecords(records: SessionRecord[]): SessionRecord[] {
+  return records.map((r) => ({ ...r }));
 }
 
 /** In-memory, same semantics (tests, and the test service graph). */
