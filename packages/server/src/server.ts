@@ -731,13 +731,14 @@ export async function route(url: URL, req: Request): Promise<Response> {
   if (pathname === API.summary && req.method === 'GET') {
     try {
       const services = getServices();
-      const [systemStatus, deploymentsResp, jobs] = await Promise.all([
+      // Only ids, apps and statuses are needed here: the name map skips the
+      // list's update-info enrichment and signatures (#895).
+      const [systemStatus, deployments, jobs] = await Promise.all([
         services.systemMonitoring.getSystemStatus(),
-        services.deployments.listDeployments({ page: 1, limit: 1000 }),
+        services.deployments.listDeploymentNames(),
         services.jobs.listJobs(),
       ]);
 
-      const deployments = deploymentsResp.items;
       const appByDeployment = new Map(deployments.map((d) => [d.id, d.app]));
 
       const activeJobsCount = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
@@ -2154,10 +2155,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
       jobs = await services.jobs.listJobs({ deploymentId: deploymentId ?? undefined, status });
       // Join each job to its owning deployment's name/app so the UI can label a
       // job by what it acts on (not just "Starting"). One in-memory list + a map
-      // lookup; fail-safe — a join error leaves jobs unenriched.
+      // lookup; fail-safe — a join error leaves jobs unenriched. The name map
+      // skips the list's update-info enrichment and signatures (#895).
       try {
-        const deps = await services.deployments.listDeployments({ page: 1, limit: 1000 });
-        const byId = new Map(deps.items.map((d) => [d.id, d]));
+        const byId = new Map((await services.deployments.listDeploymentNames()).map((d) => [d.id, d]));
         jobs = jobs.map((j) => {
           const d = j.deploymentId ? byId.get(j.deploymentId) : undefined;
           return d ? { ...j, deploymentName: d.name, app: d.app } : j;
