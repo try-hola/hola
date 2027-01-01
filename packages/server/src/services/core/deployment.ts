@@ -302,6 +302,7 @@ import {
   CONTAINER_LOGS_PROXY_SERVICE,
 } from './compose-mounts';
 import { uncontainedBindMounts, describeUncontained } from './compose-resolved-guard';
+import { unsafeBindSources, describeUnsafeBindSources } from './bind-source-disk-guard';
 import {
   BACKUP_CONTRACT_REF,
   RESTORE_CONTRACT_REF,
@@ -6008,6 +6009,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     deployment: EnhancedDeploymentDetail,
     platformMounts: readonly string[],
   ): Promise<void> {
+    this.resolvedComposeConfigs.delete(deployment.id);
     const runtimeDir = this.runtimeDir(deployment.id);
     const projectName = this.projectName(deployment.id);
     const resolved = await this.dockerService.composeConfig(
@@ -6026,7 +6028,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       appRoot: this.appRootFor(deployment.id),
       allowedPaths: platformMounts,
     });
-    if (uncontained.length === 0) return;
+    if (uncontained.length === 0) {
+      this.resolvedComposeConfigs.set(deployment.id, resolved.config);
+      return;
+    }
 
     this.logger.error('Resolved compose binds host paths outside the app data root', undefined, {
       deploymentId: deployment.id,
@@ -6038,6 +6043,64 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         `${describeUncontained(uncontained)}. Every app bind source must stay under '${APP_DATA_TOKEN}'; ` +
         `refusing to create containers.`,
     );
+  }
+
+  /**
+   * The resolved Compose configuration `assertResolvedMountsContained` last
+   * accepted for each deployment, reused by `assertBindSourcesSafeOnDisk` so the
+   * pre-start check reads the same document without resolving it again. Set
+   * only on acceptance and cleared on every new resolution.
+   */
+  private readonly resolvedComposeConfigs = new Map<string, unknown>();
+
+  /**
+   * Refuse to start or restart an app's containers when a bind source inside
+   * its data root is not safe to bind ON DISK (`bind-source-disk-guard.ts`): a
+   * symbolic link in any existing component below the root, or a real path
+   * outside the root.
+   *
+   * `assertResolvedMountsContained` proves containment on the resolved paths as
+   * text, once per materialisation. Docker resolves the same paths on the
+   * filesystem at every container start, and the app's own containers can
+   * write inside its data root, so this runs immediately before each
+   * `compose up` and `compose restart` the server issues, not once per job.
+   *
+   * Fails closed: with no accepted configuration for the deployment it asks
+   * Compose, and refuses when Compose cannot answer.
+   */
+  private async assertBindSourcesSafeOnDisk(
+    deploymentId: string,
+    composeDir: string,
+    projectName: string,
+    profiles: ComposeProfiles | undefined,
+  ): Promise<void> {
+    let config = this.resolvedComposeConfigs.get(deploymentId);
+    if (config === undefined) {
+      const resolved = await this.dockerService.composeConfig(composeDir, projectName, profiles);
+      if (!resolved.success) {
+        throw new ServiceError(
+          `Could not resolve the Compose configuration for ${deploymentId}: ${resolved.output}. ` +
+            `Refusing to start containers whose bind sources cannot be checked.`,
+        );
+      }
+      config = resolved.config;
+    }
+
+    const unsafe = await unsafeBindSources(config, { appRoot: this.appRootFor(deploymentId) });
+    if (unsafe.length === 0) return;
+
+    this.logger.error('App bind sources are not safe to bind on disk', undefined, {
+      deploymentId,
+      mounts: unsafe.map((m) => ({ service: m.service, source: m.source, reason: m.reason })),
+    });
+    const err = new ServiceError(
+      `Deployment ${deploymentId} has bind sources that are not safe to bind: ${describeUnsafeBindSources(unsafe)}. ` +
+        `A bind source inside the app data root may not pass through a symbolic link; ` +
+        `refusing to start containers. Replace the link with a directory and start the app again.`,
+      { mounts: unsafe.map((m) => ({ service: m.service, source: m.source, reason: m.reason })) },
+    );
+    err.code = 'BIND_SOURCE_UNSAFE';
+    throw err;
   }
 
   /**
@@ -6551,9 +6614,12 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    * container that exited 0 is not re-run.
    *
    * A failure here is logged, not thrown: `up -d` has already succeeded, so the
-   * deployment is up either way, and failing the job would misreport that.
+   * deployment is up either way, and failing the job would misreport that. The
+   * exception is a bind source that is not safe to bind on disk
+   * (`assertBindSourcesSafeOnDisk`), which refuses the restart and fails the job.
    */
   private async restartUntouchedServices(
+    deploymentId: string,
     composeDir: string,
     projectName: string,
     before: Map<string, { id?: string; running: boolean }>,
@@ -6568,6 +6634,10 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       const now = after.get(name);
       // Gone, or recreated by `up -d` (new container id) — nothing to do.
       if (!now || (prev.id && now.id && prev.id !== now.id)) continue;
+      // A restart re-binds every source on disk, and the app's containers have
+      // been running since the `up` above: check again. Unlike a failed
+      // restart, a refusal here fails the job.
+      await this.assertBindSourcesSafeOnDisk(deploymentId, composeDir, projectName, profiles);
       const res = await this.dockerService.composeRestart(composeDir, projectName, name, profiles);
       if (res.success) {
         restarted.push(name);
@@ -10867,7 +10937,6 @@ export class RealDeploymentService extends InMemoryDeploymentService {
   ): Promise<void> {
     this.pendingIdentityConfirm.delete(deployment.id);
     try {
-      await this.storageService.ensureDir(`${appRoot}/${INSTALL_MARKERS_DIR}`);
       const manifest = await this.readActiveManifest(deployment);
       const facts = this.identityFacts(deployment, host, manifest);
       const now = new Date().toISOString();
@@ -10902,8 +10971,11 @@ export class RealDeploymentService extends InMemoryDeploymentService {
               attempt,
             };
       }
-      await this.storageService.writeFile(
-        `${appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
+      // The app's containers can write inside its data root: never follow a
+      // link there (`writeFileInside` refuses a linked `.hola` directory).
+      await this.storageService.writeFileInside(
+        appRoot,
+        `${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
         JSON.stringify(identity, null, 2),
         0o644,
       );
@@ -10929,7 +11001,6 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     this.pendingIdentityConfirm.delete(deployment.id);
     if (!pending || pending.releaseId !== (this.actingReleaseId(deployment) ?? null)) return;
     try {
-      await this.storageService.ensureDir(`${pending.appRoot}/${INSTALL_MARKERS_DIR}`);
       const manifest = await this.readActiveManifest(deployment);
       const now = new Date().toISOString();
       const identity: InstallIdentityRecord = {
@@ -10939,8 +11010,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         ...this.identityFacts(deployment, pending.host, manifest),
         startedAt: now,
       };
-      await this.storageService.writeFile(
-        `${pending.appRoot}/${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
+      await this.storageService.writeFileInside(
+        pending.appRoot,
+        `${INSTALL_MARKERS_DIR}/${INSTANCE_RECORD_FILE}`,
         JSON.stringify(identity, null, 2),
         0o644,
       );
@@ -11363,12 +11435,9 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     if (rel.split('/').includes('..')) {
       throw new Error(`Invalid auth.oidc.credentialsFile path '${cf.path}' (must stay within the app data root)`);
     }
-    const root = this.appRootFor(deployment.id);
-    const target = `${root}/${rel}`;
-    const slash = target.lastIndexOf('/');
-    if (slash > root.length) await this.storageService.ensureDir(target.slice(0, slash));
-    else await this.storageService.ensureDir(root);
-    await this.storageService.writeFile(target, content, 0o600);
+    // Written into the app's own data root, which its containers can write:
+    // never through a symbolic link there.
+    await this.storageService.writeFileInside(this.appRootFor(deployment.id), rel, content, 0o600);
     await logBoth('info', `Auth: wrote OIDC credentials file ${rel} for the bundle to render`);
   }
 
@@ -11831,17 +11900,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     );
     if (hookServices.length > 0) {
       await logBoth('info', `Restore: starting ${hookServices.join(', ')}…`);
-      const up = await this.dockerService.composeUp(
-        composeDir,
-        projectName,
-        registryAuth,
-        await this.composeProfiles(deployment.id),
-        {
-          services: hookServices,
-          wait: true,
-          timeoutMs: RESTORE_HOOK_WAIT_TIMEOUT_MS,
-        },
-      );
+      const restoreProfiles = await this.composeProfiles(deployment.id);
+      // The tree just extracted is the restored archive's: check it on disk
+      // before any container binds it.
+      await this.assertBindSourcesSafeOnDisk(deployment.id, composeDir, projectName, restoreProfiles);
+      const up = await this.dockerService.composeUp(composeDir, projectName, registryAuth, restoreProfiles, {
+        services: hookServices,
+        wait: true,
+        timeoutMs: RESTORE_HOOK_WAIT_TIMEOUT_MS,
+      });
       if (!up.success) {
         throw new ConflictError(`A restore hook service never became healthy: ${up.output}`, {
           code: 'RESTORE_HOOK_FAILED',
@@ -12263,11 +12330,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         }
         await this.prepareRenamedProjectNetworks(deploymentId, composeDir, projectName, migrating, logBoth);
         const upProfiles = await this.composeProfiles(deployment.id);
-        const composeUp = () =>
-          this.dockerService.composeUp(composeDir, projectName, registryAuth, upProfiles, {
+        // Every `up` (the second one included) first checks the bind sources
+        // on disk: Docker follows them at container start.
+        const composeUp = async () => {
+          await this.assertBindSourcesSafeOnDisk(deploymentId, composeDir, projectName, upProfiles);
+          return this.dockerService.composeUp(composeDir, projectName, registryAuth, upProfiles, {
             timeoutMs: COMPOSE_UP_TIMEOUT_MS,
             forceRecreate: migrating.migrating,
           });
+        };
         const res = await composeUp();
         output = res.output;
         if (!res.success) throw new Error(res.output);
@@ -12290,6 +12361,7 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         await this.reconcilePlatformAttachments(deploymentId, logBoth);
         await this.removeLegacyProjectNetworks(deploymentId, logBoth);
         const restarted = await this.restartUntouchedServices(
+          deploymentId,
           composeDir,
           projectName,
           before,
@@ -12448,14 +12520,26 @@ export class RealDeploymentService extends InMemoryDeploymentService {
               : `Moving this app to renamed networks (${migrating.networks.join(', ')}): recreating all of its containers once.`,
           );
         }
+        // Checked once before `reachedUp` as well, so a refusal here reverts an
+        // unstarted promote like any other failure before the first `up`.
+        await this.assertBindSourcesSafeOnDisk(
+          deploymentId,
+          composeDir,
+          projectName,
+          await this.composeProfiles(deployment.id),
+        );
         reachedUp = true;
         await this.prepareRenamedProjectNetworks(deploymentId, composeDir, projectName, migrating, logBoth);
         const upProfiles = await this.composeProfiles(deployment.id);
-        const composeUp = () =>
-          this.dockerService.composeUp(composeDir, projectName, registryAuth, upProfiles, {
+        // Every `up` (the second one included) first checks the bind sources
+        // on disk: Docker follows them at container start.
+        const composeUp = async () => {
+          await this.assertBindSourcesSafeOnDisk(deploymentId, composeDir, projectName, upProfiles);
+          return this.dockerService.composeUp(composeDir, projectName, registryAuth, upProfiles, {
             timeoutMs: COMPOSE_UP_TIMEOUT_MS,
             forceRecreate: migrating.migrating,
           });
+        };
         const res = await composeUp();
         output = res.output;
         if (!res.success) throw new Error(res.output);

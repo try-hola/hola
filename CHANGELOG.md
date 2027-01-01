@@ -7,7 +7,15 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **App bind sources are checked on disk before every start**: before the server starts or
+  restarts an app's containers (install, start, restart, boot heal, restore, update and
+  rollback), each bind source inside the app's data root is resolved on the filesystem, and the
+  start is refused with a clear error if any part of the path is a symbolic link or the real path
+  leaves the data root. Sources that don't exist yet and the platform's granted mounts are
+  unaffected. The server's own writes into an app's data root (`.hola/instance.json` and the
+  OIDC credentials file) no longer follow a symbolic link there (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
