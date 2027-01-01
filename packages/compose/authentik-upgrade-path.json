@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "steps": [
+    {"line": "2025.10", "version": "2025.10.4", "server": "ghcr.io/goauthentik/server:2025.10.4@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2", "ldap": "ghcr.io/goauthentik/ldap:2025.10.4@sha256:c1b44f2236a6ff07f51ed1ef4813d57ca3c1491f1c4ea16434ee9e28ec1e6741"}
+  ]
+}

@@ -25,6 +25,7 @@ on:
       - 'bin/**'
       - 'cli-install.sh'
       - 'packages/compose/scripts/**'
+      - 'packages/compose/authentik-upgrade-path.json'
       - 'packages/server/scripts/**'
       - 'packages/server/Dockerfile'
       - '.claude/skills/vm-e2e/**'

@@ -1325,6 +1325,14 @@ the `.env` they contain: revoking a token upstream does not remove it from an
 older snapshot, so delete snapshots you no longer need, and do not copy them
 somewhere less protected than the host.
 
+**The outgoing compose bundle is saved too.** Before downloading the new bundle,
+`update` archives the old one's Compose files, `VERSION`, `IMAGES` and `scripts/`
+to `<dir>/backups/pre-update-<version>-<timestamp>-compose.tar.gz` (`0600`, no
+secrets). It is taken on every update, `--no-backup` included, because it is
+what a rollback of the platform's own definition needs (see "Upgrading
+Authentik" below); if it cannot be written, the update halts before anything
+changes.
+
 Keep the **same install dir** (`--dir`) across upgrades. The Let's Encrypt cert
 store is a dir-relative bind mount (`traefik/acme/acme.json`), so relocating the
 dir starts with an empty store and re-issues every cert.
@@ -1349,6 +1357,109 @@ shows an "update available" banner, and the CLI appends a one-line notice to any
 command that talks to the server (both read one cached server-side check against
 the newest published release). Run `hola update --check` for the discrete report,
 or set `HOLA_NO_UPDATE_NOTICE=1` to silence the per-command notice.
+
+### Upgrading Authentik (release-line stepping)
+
+Authentik does not support skipping a release line (`2025.10` → `2025.12` →
+`2026.2` …): every line between the one its database is on and the one a Hola
+release pins has to run, in order, at its latest patch, and from 2026.8 Authentik
+refuses to migrate a database that skipped one. So `install.sh` runs
+`scripts/authentik-upgrade.sh` before it starts the stack. When a release moves
+the Authentik pin forward by more than a patch, that script walks an existing
+database through each line in between; otherwise it does nothing.
+
+**What `hola update` shows.** After it downloads the new bundle and before it
+runs `install.sh`, `update` asks the bundle's script for its plan (`--plan`,
+which changes nothing) and prints it, for example:
+
+```
+Authentik 2025.10.4 → 2026.11.1 in 6 steps: 2025.10.4 → 2025.12.6 → 2026.2.7 → 2026.5.10 → 2026.8.7 → 2026.11.1.
+```
+
+At a terminal it then asks before going on; answering no puts the previous
+compose bundle back and restarts nothing. Stepping is automatic without a
+terminal (and with `--json`), and `--yes` skips the question. A database the
+release cannot bring forward (on a line older than the path starts from, on a
+line the path does not list, or newer than the release pins) is refused at this
+point, with the reason, and the previous bundle is put back. `--dry-run` lists
+the plan step without connecting.
+
+**What the script does**, all decided from the database
+(`authentik_version_history`), never from a marker file:
+
+1. Starts only `authentik-postgres` and reads the database version. Nothing to
+   do for a new database, for one already on the pinned line (a patch move,
+   which `up.sh` does as before), and for `HOLA_AUTH_MODE=none`.
+2. Preflight, before anything stops: no two groups share a name (Authentik
+   2025.12 refuses them; rename the listed ones in the Authentik admin UI), no
+   leftover tenant schemas (2026.11), enough free disk for the backup and one
+   Authentik image, and the first step's image pulls.
+3. **Backup, always**, `--no-backup` included: a `pg_dump -Fc` of the Authentik
+   database and archives of the `authentik-media`, `authentik-templates` and
+   `authentik-certs` volumes, in `<dir>/backups/pre-authentik-<version>-<timestamp>/`
+   (`0700`, files `0600`). The dump holds password hashes and client secrets.
+4. Stops `authentik-ldap`, `authentik-server`, `authentik-worker` and
+   `hola-server`. Traefik, the web container and the apps keep running, but
+   **single sign-on and the dashboard are unavailable until the last step finishes**:
+   plan on a maintenance window of roughly 2–5 minutes per step, plus the
+   downloads (each Authentik image is about 350–420 MB compressed).
+5. For each step, starts the server and worker on that step's image (a
+   throwaway Compose override, so every other setting is the real service
+   definition), waits until the database records the step's version and both
+   containers report healthy, then stops them. An intermediate image is removed
+   once the next step has run. The first step is always the database's own
+   line, at the path's patch, even when the database already reports that
+   version: Authentik records the version before it runs the migrations, so a
+   step that failed part-way reads as finished, and running it again completes
+   it (on a database it finished, it is a restart with nothing to migrate).
+6. Exits, and `install.sh` starts the stack on the new pins as usual: the
+   database is already on the target line, hola-server starts and re-provisions,
+   and the LDAP outpost starts last on the matching version.
+
+A failed step stops with a message that names the step, the version the
+database reports and the backup, stops the failed step's server and worker, and
+leaves the stopped services stopped. Fix the
+cause and run `hola update` again to resume from where it stopped, or roll back:
+[DISASTER_RECOVERY.md § Rolling back a failed Authentik
+upgrade](DISASTER_RECOVERY.md#rolling-back-a-failed-authentik-upgrade).
+
+Tunables, set in the environment of `install.sh` (in seconds unless noted):
+`HOLA_AUTHENTIK_UPGRADE_STEP_TIMEOUT` (per step, default `1200`),
+`HOLA_AUTHENTIK_UPGRADE_DB_TIMEOUT` (default `120`),
+`HOLA_AUTHENTIK_UPGRADE_POLL_INTERVAL` (default `5`),
+`HOLA_AUTHENTIK_UPGRADE_IMAGE_SPACE_MB` (default `1536`),
+`HOLA_AUTHENTIK_UPGRADE_MIN_FREE_MB` (margin, default `512`) and
+`HOLA_AUTHENTIK_BACKUP_DIR` (default `<dir>/backups`).
+
+**The upgrade path file.** `authentik-upgrade-path.json` in the compose bundle
+lists the steps, oldest first:
+
+```json
+{
+  "format": 1,
+  "steps": [
+    {"line": "2025.10", "version": "2025.10.4", "server": "ghcr.io/goauthentik/server:2025.10.4@sha256:…", "ldap": "ghcr.io/goauthentik/ldap:2025.10.4@sha256:…"}
+  ]
+}
+```
+
+- `line` is an upstream release line (`YYYY.M`); the lines are consecutive
+  upstream lines, with none left out.
+- `version` is the latest patch of that line, the one a database on the line is
+  brought to before it moves on.
+- `server` and `ldap` are that version's images, as `tag@sha256:<index digest>`,
+  with the tag equal to `version`.
+- The **last** step is the release's own pin: `authentik-server`,
+  `authentik-worker` and `authentik-ldap` in `docker-compose.yml` name its images
+  (by digest; the Compose tag may be the patch or the line).
+- Each step sits on **one line** with its keys in this order: the script reads
+  the file without `jq` or Python on the host.
+
+A test (`packages/server/src/__tests__/routing/authentik-upgrade-path.test.ts`)
+fails when the Compose pins and the last step differ, when the server and the
+LDAP outpost name different versions, or when the file leaves this form. So a
+bump of the Authentik pin is: append one step per new line to the path, then
+move the Compose pins to the last one.
 
 ### Upgrade note: each app's Docker network is renamed (issue #622, fixed in #626)
 

@@ -75,6 +75,11 @@ prog
     'Proceed when a release is unsigned or cannot be verified (a FAILED verification is never allowed)',
     false,
   )
+  .option(
+    '--yes, -y',
+    'Step Authentik through its release lines without asking (runs without a terminal never ask)',
+    false,
+  )
   .option('--dry-run', 'Print the plan without connecting', false)
   .option('--json', 'Print the result as JSON', false)
   .action(async (opts) => {

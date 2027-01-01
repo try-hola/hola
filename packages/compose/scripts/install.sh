@@ -173,6 +173,21 @@ HOSTS_HINT
   fi
 fi
 
+# --- Authentik release-line stepping (#862) -----------------------------------
+# Authentik cannot skip a release line, so before the stack is brought up on this
+# bundle's pins, walk an existing Authentik database through every line in
+# between (authentik-upgrade-path.json). A no-op for a fresh install, for a patch
+# move, and for HOLA_AUTH_MODE=none. It backs the database and the Authentik
+# volumes up first and fails closed: on any error nothing below runs, so the
+# stack is never started on a database it could not bring forward.
+if [[ "$AUTH_MODE" == "authentik" ]]; then
+  if ! "$SCRIPT_DIR/authentik-upgrade.sh"; then
+    echo "[install] The Authentik upgrade did not finish; the stack was not started on the new release." >&2
+    echo "[install] See the messages above for the database version and the backup location." >&2
+    exit 1
+  fi
+fi
+
 # Bring up the PRODUCTION stack. By default compose pulls the version-pinned
 # images (ghcr.io/try-hola/{server,web}). HOLA_BUILD=1 builds them from source
 # instead (the from-source installer sets this) — _common.sh adds the build

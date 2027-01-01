@@ -1,6 +1,7 @@
 import { isNewerVersion } from '@hola/shared';
 
 import { clackPrompter, PromptCancelled, type Prompter } from '../../install/prompter';
+import { isInteractive } from '../../lib/confirm';
 import { parseEnv } from '../../install/render-env';
 import { systemRunner, type Runner } from '../../lib/runner';
 import { shq } from '../../lib/shell-quote';
@@ -16,6 +17,19 @@ import {
   verifyComposeArchive,
   type ReleaseVerifier,
 } from '../../lib/release-verify';
+import {
+  AUTHENTIK_BACKUP_MARKER,
+  BUNDLE_BACKUP_MARKER,
+  authentikErrors,
+  authentikPlanCmd,
+  describePlan,
+  lastMarker,
+  parseAuthentikPlan,
+  planNeedsConfirmation,
+  restoreOutgoingBundleCmd,
+  saveOutgoingBundleCmd,
+  type AuthentikPlan,
+} from './authentik-step';
 
 // Self-update touches the real filesystem/network and re-execs the process, so
 // it's suppressed by default under the test runner (the same VITEST guard the SSE
@@ -60,6 +74,12 @@ export interface UpdateOptions {
   allowUnverified?: boolean;
   dryRun?: boolean;
   json?: boolean;
+  /**
+   * Step Authentik through its release lines without asking (#862). A run without a
+   * terminal (or with `--json`) never asks either: stepping is automatic, and the
+   * prompt exists only so an operator at a terminal sees the SSO downtime coming.
+   */
+  yes?: boolean;
 }
 
 export interface UpdateResult {
@@ -77,6 +97,12 @@ export interface UpdateResult {
    * was taken (`--no-backup`, `--dry-run`, or `--check`).
    */
   backupPath?: string | null;
+  /** Path on the host of the saved outgoing compose bundle (taken on every update, #862). */
+  bundleBackupPath?: string | null;
+  /** What the bundle's Authentik stepping script planned, or null when it was not read. */
+  authentikUpgrade?: AuthentikPlan | null;
+  /** Path on the host of the Authentik backup install.sh took before stepping, if it stepped. */
+  authentikBackupPath?: string | null;
   steps: string[];
 }
 
@@ -275,6 +301,8 @@ export async function runUpdate(
     verifyRelease?: ReleaseVerifier;
     /** Injectable CLI self-update (tests); defaults to the real fs/network/re-exec impl. */
     selfUpdate?: (args: SelfUpdateArgs) => Promise<SelfUpdateOutcome>;
+    /** Whether a terminal can answer the Authentik stepping confirmation (tests). */
+    isTTY?: boolean;
   },
 ): Promise<UpdateResult | UpdateCheckReport | undefined> {
   const prompter = injected?.prompter ?? clackPrompter();
@@ -282,7 +310,9 @@ export async function runUpdate(
   const fetchLatest = injected?.fetchLatest ?? ((repo: string) => fetchLatestRelease(repo));
   const fetchNotes = injected?.fetchNotes ?? ((repo: string, v: string) => fetchReleaseNotes(repo, v));
   const selfUpdate = injected?.selfUpdate ?? realSelfUpdate;
-  const out = (msg: string) => { if (!opts.json) console.log(msg); };
+  const out = (msg: string) => {
+    if (!opts.json) console.log(msg);
+  };
 
   const host = opts.host;
   const repo = opts.repo ?? DEFAULT_REPO;
@@ -349,7 +379,9 @@ export async function runUpdate(
               (behindLatest ? ' the CLI and the server.' : ' the server.'),
           );
         } else if (report.skew) {
-          out(`\n${colors.yellow('Version skew:')} the server (${report.installed}) is older than your CLI (${report.cli}).`);
+          out(
+            `\n${colors.yellow('Version skew:')} the server (${report.installed}) is older than your CLI (${report.cli}).`,
+          );
           out(`Run ${colors.cyan(`hola update --host ${host}`)} to bring it up to the CLI's version.`);
         } else {
           out(`\n${colors.green('✔')} Up to date.`);
@@ -365,12 +397,7 @@ export async function runUpdate(
     //    child (HOLA_SELF_UPDATED). Suppressed under the test runner unless a stub
     //    is injected, so unit runs never touch the network or replace a binary.
     const selfUpdateActive = !!injected?.selfUpdate || !IS_TEST;
-    if (
-      selfUpdateActive &&
-      opts.selfUpdate !== false &&
-      !opts.ref &&
-      !process.env.HOLA_SELF_UPDATED
-    ) {
+    if (selfUpdateActive && opts.selfUpdate !== false && !opts.ref && !process.env.HOLA_SELF_UPDATED) {
       const latest = await fetchLatest(repo);
       if (latest && isNewerVersion(latest.version, CLI_VERSION)) {
         const outcome = await selfUpdate({
@@ -444,7 +471,9 @@ export async function runUpdate(
       if (problem) {
         // A missing dir is "no install", the same outcome the .env read reports below.
         throw new UpdateAbort(
-          access.dirExists ? problem : `${problem}\nInstall first with: hola bootstrap --host ${host}` + (opts.dir ? ` --dir ${opts.dir}` : ''),
+          access.dirExists
+            ? problem
+            : `${problem}\nInstall first with: hola bootstrap --host ${host}` + (opts.dir ? ` --dir ${opts.dir}` : ''),
         );
       }
     }
@@ -469,13 +498,33 @@ export async function runUpdate(
       if (!parsed.hasEnv) {
         throw new UpdateAbort(
           `No Hola install found at ${composeDir}/.env on ${host}.\n` +
-            `Install first with: hola bootstrap --host ${host}` + (opts.dir ? ` --dir ${opts.dir}` : ''),
+            `Install first with: hola bootstrap --host ${host}` +
+            (opts.dir ? ` --dir ${opts.dir}` : ''),
         );
       }
       config = parsed.config;
       fromVersion = parsed.version;
       oldExampleKeys = parsed.exampleKeys;
-      out(`  found install ${fromVersion ? colors.bold(`v${fromVersion}`) : colors.dim('(version unknown)')} at ${composeDir}`);
+      out(
+        `  found install ${fromVersion ? colors.bold(`v${fromVersion}`) : colors.dim('(version unknown)')} at ${composeDir}`,
+      );
+    }
+
+    // 2.4) Save the outgoing compose bundle (#862): its compose files, VERSION and
+    //    IMAGES are what a rollback needs, and the download below overwrites them.
+    //    Small and secret-free, so it is taken on every update, `--no-backup`
+    //    included, and a failure halts the update before anything changes.
+    let bundleBackupPath: string | null = null;
+    const saved = await ssh('Save outgoing compose bundle', saveOutgoingBundleCmd(composeDir, fromVersion));
+    if (!opts.dryRun) {
+      bundleBackupPath = lastMarker(saved.stdout, BUNDLE_BACKUP_MARKER);
+      if (saved.code !== 0 || !bundleBackupPath) {
+        throw new UpdateAbort(
+          `Saving the outgoing compose bundle failed (exit ${saved.code}); nothing was changed. ` +
+            `Fix the host (disk space, ownership of ${composeDir}/backups) and retry.`,
+        );
+      }
+      out(`  ${colors.dim(`compose bundle saved to ${bundleBackupPath}`)}`);
     }
 
     // 2.5) Pre-upgrade snapshot (#284). The platform stack has no rollback — VERSION
@@ -514,7 +563,7 @@ export async function runUpdate(
     const rawMode = (config.HOLA_AUTH_MODE ?? '').trim();
     if (rawMode === 'authentik') {
       ssoAction = 'already-on';
-    } else if (rawMode === '' ) {
+    } else if (rawMode === '') {
       // install.sh defaults blank → authentik and generates the secrets idempotently.
       if (!opts.dryRun) {
         ssoAction = 'backfilled';
@@ -535,14 +584,22 @@ export async function runUpdate(
         // generates the Authentik secrets and activates the profile this pass.
         const setEnv = await ssh(
           'Enable SSO (set auth mode + Authentik domain)',
-          envSetCmd(composeDir, [['HOLA_AUTH_MODE', 'authentik'], ['HOLA_AUTHENTIK_DOMAIN', authDomain]]),
+          envSetCmd(composeDir, [
+            ['HOLA_AUTH_MODE', 'authentik'],
+            ['HOLA_AUTHENTIK_DOMAIN', authDomain],
+          ]),
         );
-        if (!opts.dryRun && setEnv.code !== 0) throw new UpdateAbort(`Updating ${composeDir}/.env failed (exit ${setEnv.code}).`);
+        if (!opts.dryRun && setEnv.code !== 0)
+          throw new UpdateAbort(`Updating ${composeDir}/.env failed (exit ${setEnv.code}).`);
         ssoAction = 'enabled';
-        out(`  ${colors.yellow('Enabling Authentik SSO')} (login at https://${authDomain}; pulls in ~2 GB of services).`);
+        out(
+          `  ${colors.yellow('Enabling Authentik SSO')} (login at https://${authDomain}; pulls in ~2 GB of services).`,
+        );
       } else {
         ssoAction = 'kept-none';
-        out(`  ${colors.dim('Keeping HOLA_AUTH_MODE=none. SSO is now the standard — re-run with --enable-sso to turn it on.')}`);
+        out(
+          `  ${colors.dim('Keeping HOLA_AUTH_MODE=none. SSO is now the standard — re-run with --enable-sso to turn it on.')}`,
+        );
       }
     }
 
@@ -559,7 +616,12 @@ export async function runUpdate(
       }
       throw new UpdateAbort(
         fetchFailureMessage(kind === 'ok' ? 'unknown' : kind, {
-          host, dir: composeDir, ref, url: tarballUrl, code: fetchRes.code, stderr: fetchRes.stderr,
+          host,
+          dir: composeDir,
+          ref,
+          url: tarballUrl,
+          code: fetchRes.code,
+          stderr: fetchRes.stderr,
         }),
       );
     }
@@ -570,17 +632,100 @@ export async function runUpdate(
     //    Auto-managed keys (AUTHENTIK_*/COMPOSE_*, generated by install.sh) and
     //    keys that ship a default value in the example are intentionally excluded.
     if (!opts.dryRun) {
-      const ex = await ssh('Check config drift (.env.example vs .env)', `cat ${shq(composeDir)}/.env.example 2>/dev/null`);
+      const ex = await ssh(
+        'Check config drift (.env.example vs .env)',
+        `cat ${shq(composeDir)}/.env.example 2>/dev/null`,
+      );
       const concerning = newRequiredKeys(ex.stdout, oldExampleKeys, config);
       if (concerning.length) {
-        out(`  ${colors.yellow('New required config')} in this release with no default and not in your .env: ${concerning.join(', ')}`);
+        out(
+          `  ${colors.yellow('New required config')} in this release with no default and not in your .env: ${concerning.join(', ')}`,
+        );
         out(`  ${colors.dim('Set these after the upgrade if the affected service misbehaves.')}`);
+      }
+    }
+
+    // 5.5) Authentik release-line stepping (#862). The new bundle's script says
+    //    whether install.sh will step the Authentik database, without changing
+    //    anything. Stepping is automatic (owner decision D1); at a terminal the
+    //    operator confirms the SSO downtime first. A refused or declined plan puts
+    //    the previous bundle back, so the host is left as it was.
+    let authentikUpgrade: AuthentikPlan | null = null;
+    const putBackBundle = async (): Promise<string> => {
+      // `--enable-sso` already switched .env to authentik above; the stack still
+      // runs without SSO, so switch it back with the bundle, or the next restart
+      // or install.sh would start Authentik on a release that was not installed.
+      let authNote = '';
+      if (ssoAction === 'enabled') {
+        const r = await runner.ssh(host, envSetCmd(composeDir, [['HOLA_AUTH_MODE', 'none']]));
+        authNote =
+          r.code === 0
+            ? ' HOLA_AUTH_MODE is back to none.'
+            : ` Setting HOLA_AUTH_MODE back to none in ${composeDir}/.env failed (exit ${r.code}); set it by hand.`;
+      }
+      if (!bundleBackupPath) return `The previous compose bundle could not be put back.${authNote}`;
+      const r = await runner.ssh(host, restoreOutgoingBundleCmd(composeDir, bundleBackupPath));
+      return (
+        (r.code === 0
+          ? 'The previous compose bundle was put back; nothing was restarted.'
+          : `Putting the previous compose bundle back failed (exit ${r.code}); it is saved at ${bundleBackupPath}. Nothing was restarted.`) +
+        authNote
+      );
+    };
+    const planRes = await ssh('Plan the Authentik upgrade', authentikPlanCmd(composeDir));
+    if (!opts.dryRun) {
+      if (planRes.code !== 0) {
+        const reasons = authentikErrors(planRes.stderr);
+        const restored = await putBackBundle();
+        // Without the script's own ERROR lines the plan did not run to a verdict (a
+        // lost connection, docker or the bundle failing): say that, with stderr,
+        // rather than blaming the database.
+        throw new UpdateAbort(
+          (reasons.length
+            ? `This release cannot upgrade the Authentik database on ${host}:\n  ${reasons.join('\n  ')}`
+            : remoteFailureMessage(host, 'Plan the Authentik upgrade', planRes)) + `\n${restored}`,
+        );
+      }
+      authentikUpgrade = parseAuthentikPlan(planRes.stdout);
+      if (!authentikUpgrade) {
+        const restored = await putBackBundle();
+        throw new UpdateAbort(
+          `The Authentik upgrade plan could not be read from ${composeDir}/scripts/authentik-upgrade.sh.\n${restored}`,
+        );
+      }
+      // A host that turns SSO on in this run has no Authentik database yet.
+      const newlyEnabled = ssoAction === 'enabled' && authentikUpgrade.state === 'unknown';
+      if (planNeedsConfirmation(authentikUpgrade) && !newlyEnabled) {
+        for (const line of describePlan(authentikUpgrade)) out(`  ${colors.yellow(line)}`);
+        const canAsk = !opts.json && !opts.yes && (injected?.isTTY ?? isInteractive());
+        if (canAsk) {
+          let answer = 'false';
+          try {
+            answer = await prompter.prompt({
+              key: '_authentik_upgrade',
+              type: 'confirm',
+              message: 'Upgrade Authentik now?',
+              default: 'false',
+            });
+          } catch (err) {
+            if (!(err instanceof PromptCancelled)) throw err;
+          }
+          if (answer !== 'true') {
+            const restored = await putBackBundle();
+            throw new UpdateAbort(`Aborted. ${restored} Re-run \`hola update\` when SSO can be down for the upgrade.`);
+          }
+        }
+      } else if (authentikUpgrade.state === 'current' && authentikUpgrade.from) {
+        out(
+          `  ${colors.dim(`Authentik database ${authentikUpgrade.from} is on this release's line (${authentikUpgrade.target})`)}`,
+        );
       }
     }
 
     // 6) Re-run the idempotent installer: it backfills newly-required keys, pulls
     //    the new pinned images, and recreates only the changed services. State in
     //    the hola-data volume is preserved. HOLA_BOOTSTRAP=1 silences its hints.
+    let authentikBackupPath: string | null = null;
     steps.push('Run install.sh');
     const installCmd = `cd ${shq(composeDir)} && HOLA_BOOTSTRAP=1 ./scripts/install.sh`;
     if (opts.dryRun) {
@@ -589,11 +734,27 @@ export async function runUpdate(
     } else {
       const spin = opts.json ? null : createSpinner('Upgrading — pulling images, recreating services…');
       const installRes = await runner.ssh(host, installCmd, {
-        stream: spin ? (l) => { const f = formatComposeLine(l); if (f) spin.update(f); } : undefined,
+        stream: spin
+          ? (l) => {
+              const f = formatComposeLine(l);
+              if (f) spin.update(f);
+            }
+          : undefined,
       });
+      authentikBackupPath = lastMarker(installRes.stdout, AUTHENTIK_BACKUP_MARKER);
       if (installRes.code !== 0) {
         spin?.fail('Upgrade failed.');
-        throw new UpdateAbort(`install.sh failed (exit ${installRes.code}).`);
+        // A failed Authentik step leaves the services stopped and the database on
+        // the failed step or the one before it (the script re-runs the step at the
+        // version it reports); the script's own lines say where and what to do.
+        // The old bundle is NOT put back: the database may already be newer than it.
+        const reasons = authentikErrors(`${installRes.stderr}\n${installRes.stdout}`);
+        throw new UpdateAbort(
+          `install.sh failed (exit ${installRes.code}).` +
+            (reasons.length ? `\n  ${reasons.join('\n  ')}` : '') +
+            (authentikBackupPath ? `\n  Authentik backup: ${authentikBackupPath}` : '') +
+            (bundleBackupPath ? `\n  Previous compose bundle: ${bundleBackupPath}` : ''),
+        );
       }
       spin?.succeed(colors.green('Stack is up.'));
 
@@ -604,16 +765,39 @@ export async function runUpdate(
       }
     }
 
-    const result: UpdateResult = { host, dir, ref, fromVersion, toVersion: version, ssoAction, backupPath, steps };
+    const result: UpdateResult = {
+      host,
+      dir,
+      ref,
+      fromVersion,
+      toVersion: version,
+      ssoAction,
+      backupPath,
+      bundleBackupPath,
+      authentikUpgrade,
+      authentikBackupPath,
+      steps,
+    };
     if (opts.json) {
       console.log(JSON.stringify(result, null, 2));
     } else if (opts.dryRun) {
       out('\nDry run — no connection was made. Re-run without --dry-run to execute.');
     } else {
-      const span = fromVersion && fromVersion !== version ? `${colors.bold(`v${fromVersion}`)} → ${colors.bold(`v${version}`)}` : colors.bold(`v${version}`);
+      const span =
+        fromVersion && fromVersion !== version
+          ? `${colors.bold(`v${fromVersion}`)} → ${colors.bold(`v${version}`)}`
+          : colors.bold(`v${version}`);
       out(`\n${colors.green('✔ Done.')} ${colors.bold(host)} is now on ${span}.`);
       if (backupPath) out(`  ${colors.dim(`Pre-upgrade snapshot: ${backupPath}`)}`);
-      if (ssoAction === 'enabled') out(`  SSO provisioning runs on first boot; retrieve sign-in with ${colors.cyan(`hola credentials --host ${host}`)}.`);
+      if (authentikBackupPath) {
+        out(
+          `  ${colors.dim(`Authentik stepped to ${authentikUpgrade?.target ?? 'the pinned version'}; backup: ${authentikBackupPath}`)}`,
+        );
+      }
+      if (ssoAction === 'enabled')
+        out(
+          `  SSO provisioning runs on first boot; retrieve sign-in with ${colors.cyan(`hola credentials --host ${host}`)}.`,
+        );
 
       // Close with the changelog for the version just installed. Fail-safe: any
       // lookup error (offline, rate-limited, older release with no changelog) is
@@ -662,7 +846,10 @@ async function decideSso(opts: UpdateOptions, prompter: Prompter): Promise<'enab
 }
 
 /** Quote for a remote shell, keeping the historical double-quoted form for path-safe values. */
-const dq = (v: string): string => { const q = shq(v); return q === v ? `"${v}"` : q; };
+const dq = (v: string): string => {
+  const q = shq(v);
+  return q === v ? `"${v}"` : q;
+};
 
 /**
  * Remote command for the pre-upgrade snapshot: tar `.env`, the `traefik/acme` cert
@@ -683,11 +870,7 @@ const dq = (v: string): string => { const q = shq(v); return q === v ? `"${v}"` 
  * (a root-owned leftover from a `sudo` run, #599) cannot be chmod'ed by this user
  * and must not stop the snapshot, whose own file is private regardless.
  */
-function backupCmd(
-  dir: string,
-  fromVersion: string | null,
-  opts: { appData: boolean; appDataRoot: string },
-): string {
+function backupCmd(dir: string, fromVersion: string | null, opts: { appData: boolean; appDataRoot: string }): string {
   const safeFrom = (fromVersion ?? 'unknown').replace(/[^A-Za-z0-9._-]/g, '_');
   const lines = [
     'set -e',
@@ -753,16 +936,22 @@ function readStateCmd(dir: string): string {
 }
 
 /** Parse readStateCmd output into the version, the pre-upgrade .env.example keys, and the parsed .env. */
-function parseState(
-  stdout: string,
-): { version: string | null; config: Record<string, string>; exampleKeys: string[]; hasEnv: boolean } {
+function parseState(stdout: string): {
+  version: string | null;
+  config: Record<string, string>;
+  exampleKeys: string[];
+  hasEnv: boolean;
+} {
   const exIdx = stdout.indexOf(`\n${EXAMPLE_MARKER}\n`);
   const envIdx = stdout.indexOf(`\n${ENV_MARKER}\n`);
   let version: string | null = null;
   let exampleText = '';
   let envText = stdout;
   if (exIdx >= 0 && envIdx > exIdx) {
-    const vLine = stdout.slice(0, exIdx).split('\n').find((l) => l.startsWith(VERSION_MARKER));
+    const vLine = stdout
+      .slice(0, exIdx)
+      .split('\n')
+      .find((l) => l.startsWith(VERSION_MARKER));
     version = (vLine ? vLine.slice(VERSION_MARKER.length).trim() : '') || null;
     exampleText = stdout.slice(exIdx + EXAMPLE_MARKER.length + 2, envIdx);
     envText = stdout.slice(envIdx + ENV_MARKER.length + 2);
@@ -792,9 +981,7 @@ function envSetCmd(dir: string, pairs: [string, string][]): string {
 function newRequiredKeys(newExample: string, oldExampleKeys: string[], config: Record<string, string>): string[] {
   const old = new Set(oldExampleKeys);
   const newMap = parseEnv(newExample);
-  return Object.keys(newMap).filter(
-    (k) => !old.has(k) && newMap[k] === '' && !(k in config) && !isAutoManaged(k),
-  );
+  return Object.keys(newMap).filter((k) => !old.has(k) && newMap[k] === '' && !(k in config) && !isAutoManaged(k));
 }
 
 function parsePreflight(stdout: string): Record<string, string> {

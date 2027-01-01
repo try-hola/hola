@@ -7,6 +7,21 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+### Added
+
+- **`hola update` can step Authentik through each release line** (#862). Authentik cannot skip
+  a release line, so `install.sh` now runs `scripts/authentik-upgrade.sh` before it starts the
+  stack. When a release moves the Authentik pin forward by more than a patch, the script backs
+  up the Authentik database and volumes (also with `--no-backup`), stops Authentik, its LDAP
+  outpost and hola-server, and runs each release line in between until the database is on the
+  pinned one. The steps come from `authentik-upgrade-path.json` in the compose bundle, and the
+  plan is read from the database each time, so a re-run after a failed step resumes where it
+  stopped. `hola update` shows the plan and, at a terminal, asks before going on (`--yes` skips
+  the question); it also saves the outgoing compose bundle on every update, as a rollback point.
+  Today the path holds only the current pin (2025.10.4), so nothing is stepped yet. See
+  [OPERATIONS.md](docs/OPERATIONS.md#upgrading-authentik-release-line-stepping) and
+  [DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md#rolling-back-a-failed-authentik-upgrade)
+  (#913).
 ### Changed
 
 - **Hola's Authentik provisioner account gets its permissions through a role** (#912). The
