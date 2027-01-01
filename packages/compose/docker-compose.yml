@@ -484,7 +484,7 @@ services:
       retries: 5
 
   authentik-server:
-    image: ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
     container_name: authentik-server
     profiles: [authentik]
     restart: unless-stopped
@@ -512,7 +512,7 @@ services:
     # authentik-server:9000) when HOLA_AUTH_MODE=authentik — not Docker labels.
 
   authentik-worker:
-    image: ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
     container_name: authentik-worker
     profiles: [authentik]
     restart: unless-stopped
