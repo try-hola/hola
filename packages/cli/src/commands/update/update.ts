@@ -677,10 +677,13 @@ export async function runUpdate(
       if (planRes.code !== 0) {
         const reasons = authentikErrors(planRes.stderr);
         const restored = await putBackBundle();
+        // Without the script's own ERROR lines the plan did not run to a verdict (a
+        // lost connection, docker or the bundle failing): say that, with stderr,
+        // rather than blaming the database.
         throw new UpdateAbort(
-          `This release cannot upgrade the Authentik database on ${host}` +
-            (reasons.length ? `:\n  ${reasons.join('\n  ')}` : ` (exit ${planRes.code}).`) +
-            `\n${restored}`,
+          (reasons.length
+            ? `This release cannot upgrade the Authentik database on ${host}:\n  ${reasons.join('\n  ')}`
+            : remoteFailureMessage(host, 'Plan the Authentik upgrade', planRes)) + `\n${restored}`,
         );
       }
       authentikUpgrade = parseAuthentikPlan(planRes.stdout);

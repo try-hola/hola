@@ -1025,6 +1025,23 @@ describe('hola update Authentik stepping (#862)', () => {
     expect(err()).toContain('HOLA_AUTH_MODE is back to none.');
   });
 
+  it('a plan that fails without a verdict names the failure, not the database', async () => {
+    const err = errors();
+    const runner = makeRunner({
+      plan: { code: 1, stdout: '', stderr: '[compose] refusing to start with a malformed /opt/hola/IMAGES\n' },
+    });
+    await runUpdate({ host: 'me@vm', json: true }, { prompter: scriptedPrompter({}), runner });
+    const msg = err();
+    expect(msg).toContain('"Plan the Authentik upgrade" failed on me@vm (exit 1)');
+    expect(msg).toContain('malformed /opt/hola/IMAGES');
+    expect(msg).not.toContain('cannot upgrade the Authentik database');
+    expect(ran(runner, 'install.sh')).toBe(false);
+
+    const lost = makeRunner({ plan: { code: 255, stdout: '', stderr: 'Connection reset by peer\n' } });
+    await runUpdate({ host: 'me@vm', json: true }, { prompter: scriptedPrompter({}), runner: lost });
+    expect(err()).toContain('Could not connect to me@vm (ssh exit 255)');
+  });
+
   it('a refused plan without --enable-sso leaves HOLA_AUTH_MODE alone', async () => {
     errors();
     const runner = makeRunner({ plan: { code: 1, stdout: '', stderr: '' } });
