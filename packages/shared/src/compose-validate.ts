@@ -60,15 +60,7 @@ interface RawCompose {
   [key: string]: unknown;
 }
 
-const SUPPORTED_TOP_LEVEL_KEYS = new Set([
-  'version',
-  'name',
-  'services',
-  'volumes',
-  'networks',
-  'secrets',
-  'configs',
-]);
+const SUPPORTED_TOP_LEVEL_KEYS = new Set(['version', 'name', 'services', 'volumes', 'networks', 'secrets', 'configs']);
 
 // Compose service names: start alphanumeric, then alphanumerics, `_`, `.`, `-`.
 const SERVICE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
@@ -218,24 +210,36 @@ export const RESERVED_NETWORK_NAMES: ReadonlySet<string> = new Set([
   'hola',
 ]);
 // Permissive image reference: optional registry[:port]/, path, optional :tag, optional @sha256:digest.
-const IMAGE_REF_RE =
-  /^([a-z0-9.-]+(:[0-9]+)?\/)?[a-z0-9][a-z0-9._/-]*(:[\w][\w.-]*)?(@sha256:[a-f0-9]{64})?$/i;
+const IMAGE_REF_RE = /^([a-z0-9.-]+(:[0-9]+)?\/)?[a-z0-9][a-z0-9._/-]*(:[\w][\w.-]*)?(@sha256:[a-f0-9]{64})?$/i;
 // Floating tags that move over time — pinning to them defeats reproducible
 // deploys, so they are rejected unless the reference is also digest-pinned.
 const MUTABLE_IMAGE_TAGS = new Set([
-  'latest', 'stable', 'edge', 'nightly', 'rolling', 'current', 'lts',
-  'dev', 'devel', 'develop', 'main', 'master', 'mainline', 'trunk',
-  'release', 'beta', 'alpha', 'rc', 'canary', 'next', 'unstable',
+  'latest',
+  'stable',
+  'edge',
+  'nightly',
+  'rolling',
+  'current',
+  'lts',
+  'dev',
+  'devel',
+  'develop',
+  'main',
+  'master',
+  'mainline',
+  'trunk',
+  'release',
+  'beta',
+  'alpha',
+  'rc',
+  'canary',
+  'next',
+  'unstable',
 ]);
 // Env var keys: POSIX-ish (letter/underscore start).
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-function issue(
-  code: ComposeIssueCode,
-  severity: ValidationSeverity,
-  message: string,
-  path?: string,
-): ValidationIssue {
+function issue(code: ComposeIssueCode, severity: ValidationSeverity, message: string, path?: string): ValidationIssue {
   // `field` is kept in sync with `path` for back-compat with existing consumers.
   return { code, severity, message, path, field: path };
 }
@@ -283,7 +287,9 @@ function validateEnvironment(env: unknown, basePath: string, issues: ValidationI
   if (isPlainObject(env)) {
     for (const key of Object.keys(env)) {
       if (!ENV_KEY_RE.test(key)) {
-        issues.push(issue('INVALID_ENV_FORM', 'error', `Invalid environment variable name '${key}'`, `${basePath}.${key}`));
+        issues.push(
+          issue('INVALID_ENV_FORM', 'error', `Invalid environment variable name '${key}'`, `${basePath}.${key}`),
+        );
       }
     }
     return;
@@ -368,8 +374,13 @@ function validatePlatformTokens(yamlText: string, issues: ValidationIssue[]): vo
     if (match[1].startsWith(PROFILE_TOKEN_PREFIX)) continue;
     if (seen.has(token) || KNOWN_PLATFORM_TOKENS.includes(token)) continue;
     seen.add(token);
-    issues.push(issue('UNKNOWN_PLATFORM_TOKEN', 'warning',
-      `Unknown platform token '${token}'; the server won't resolve it (known: ${KNOWN_PLATFORM_TOKENS.join(', ')})`));
+    issues.push(
+      issue(
+        'UNKNOWN_PLATFORM_TOKEN',
+        'warning',
+        `Unknown platform token '${token}'; the server won't resolve it (known: ${KNOWN_PLATFORM_TOKENS.join(', ')})`,
+      ),
+    );
   }
 }
 
@@ -387,10 +398,7 @@ function validatePlatformTokens(yamlText: string, issues: ValidationIssue[]): vo
  *                  here (`${HOLA_APP_DATA}/${ESCAPE}`).
  */
 type AppDataContainment =
-  | { kind: 'contained' }
-  | { kind: 'outside' }
-  | { kind: 'escapes'; position: number }
-  | { kind: 'interpolated' };
+  { kind: 'contained' } | { kind: 'outside' } | { kind: 'escapes'; position: number } | { kind: 'interpolated' };
 
 /**
  * The Compose variable reference in a bind source, or undefined when there is
@@ -470,12 +478,7 @@ function appDataContainment(source: string): AppDataContainment {
   return { kind: 'contained' };
 }
 
-function validateVolumes(
-  vols: unknown,
-  basePath: string,
-  _defined: Set<string>,
-  issues: ValidationIssue[],
-): void {
+function validateVolumes(vols: unknown, basePath: string, _defined: Set<string>, issues: ValidationIssue[]): void {
   if (!Array.isArray(vols)) return;
   vols.forEach((entry, i) => {
     const path = `${basePath}[${i}]`;
@@ -499,21 +502,45 @@ function validateVolumes(
 
     // Contract: persistent storage is bind-mounted under a single per-app root.
     if (isNamed) {
-      issues.push(issue('NAMED_VOLUME_NOT_ALLOWED', 'error',
-        `Named volume '${source}' is not allowed; mount persistent storage under '${APP_DATA_TOKEN}' instead (e.g. '${APP_DATA_TOKEN}/data:/data')`, path));
+      issues.push(
+        issue(
+          'NAMED_VOLUME_NOT_ALLOWED',
+          'error',
+          `Named volume '${source}' is not allowed; mount persistent storage under '${APP_DATA_TOKEN}' instead (e.g. '${APP_DATA_TOKEN}/data:/data')`,
+          path,
+        ),
+      );
       return;
     }
     if (source !== undefined) {
       const containment = appDataContainment(source);
       if (containment.kind === 'outside') {
-        issues.push(issue('VOLUME_NOT_UNDER_APP_DATA', 'error',
-          `Bind source '${source}' must be under '${APP_DATA_TOKEN}' so all of an app's data lives in one root`, path));
+        issues.push(
+          issue(
+            'VOLUME_NOT_UNDER_APP_DATA',
+            'error',
+            `Bind source '${source}' must be under '${APP_DATA_TOKEN}' so all of an app's data lives in one root`,
+            path,
+          ),
+        );
       } else if (containment.kind === 'escapes') {
-        issues.push(issue('VOLUME_ESCAPES_APP_DATA', 'error',
-          `Bind source '${source}' traverses out of '${APP_DATA_TOKEN}': the '..' segment at position ${containment.position} walks above the app data root. A bind source may not traverse out of the app data root — mount a sub-directory of '${APP_DATA_TOKEN}' instead`, path));
+        issues.push(
+          issue(
+            'VOLUME_ESCAPES_APP_DATA',
+            'error',
+            `Bind source '${source}' traverses out of '${APP_DATA_TOKEN}': the '..' segment at position ${containment.position} walks above the app data root. A bind source may not traverse out of the app data root — mount a sub-directory of '${APP_DATA_TOKEN}' instead`,
+            path,
+          ),
+        );
       } else if (containment.kind === 'interpolated') {
-        issues.push(issue('VOLUME_SOURCE_INTERPOLATED', 'error',
-          `Bind source '${source}' interpolates '${sourceInterpolation(source)}'. Containment under '${APP_DATA_TOKEN}' is proved against literal path segments, and a variable's value comes from the app's own environment at deploy time — '../..' in it would relocate the mount outside the app data root. Write the sub-directory literally (e.g. '${APP_DATA_TOKEN}/data:/data'); interpolation in the container-side path is still fine`, path));
+        issues.push(
+          issue(
+            'VOLUME_SOURCE_INTERPOLATED',
+            'error',
+            `Bind source '${source}' interpolates '${sourceInterpolation(source)}'. Containment under '${APP_DATA_TOKEN}' is proved against literal path segments, and a variable's value comes from the app's own environment at deploy time — '../..' in it would relocate the mount outside the app data root. Write the sub-directory literally (e.g. '${APP_DATA_TOKEN}/data:/data'); interpolation in the container-side path is still fine`,
+            path,
+          ),
+        );
       }
     }
   });
@@ -540,22 +567,39 @@ function validateDnsNames(svc: RawService, serviceName: string, issues: Validati
     const name = String(value);
     switch (appDnsNameProblem(name)) {
       case 'reserved':
-        issues.push(issue('RESERVED_SERVICE_NAME', 'error', `${what} '${name}' is reserved for a platform component`, path));
+        issues.push(
+          issue('RESERVED_SERVICE_NAME', 'error', `${what} '${name}' is reserved for a platform component`, path),
+        );
         return;
       case 'qualified':
-        issues.push(issue('DNS_NAME_NOT_ALLOWED', 'error',
-          `${what} '${name}' contains a dot. App DNS names must be single labels: a dotted name can collide with a network-qualified or external name another container resolves.`,
-          path));
+        issues.push(
+          issue(
+            'DNS_NAME_NOT_ALLOWED',
+            'error',
+            `${what} '${name}' contains a dot. App DNS names must be single labels: a dotted name can collide with a network-qualified or external name another container resolves.`,
+            path,
+          ),
+        );
         return;
       case 'invalid':
-        issues.push(issue('DNS_NAME_NOT_ALLOWED', 'error',
-          `${what} '${name}' is not a plain DNS name. App DNS names may contain only ASCII letters, digits, '-' and '_', and are written literally: Compose resolves a '\${...}' reference after validation.`,
-          path));
+        issues.push(
+          issue(
+            'DNS_NAME_NOT_ALLOWED',
+            'error',
+            `${what} '${name}' is not a plain DNS name. App DNS names may contain only ASCII letters, digits, '-' and '_', and are written literally: Compose resolves a '\${...}' reference after validation.`,
+            path,
+          ),
+        );
         return;
       case 'routing':
-        issues.push(issue('DNS_NAME_NOT_ALLOWED', 'error',
-          `${what} '${name}' has the shape of a Hola deployment id ('<name>-<8 hex digits>'), which is reserved for routing names. Rename it.`,
-          path));
+        issues.push(
+          issue(
+            'DNS_NAME_NOT_ALLOWED',
+            'error',
+            `${what} '${name}' has the shape of a Hola deployment id ('<name>-<8 hex digits>'), which is reserved for routing names. Rename it.`,
+            path,
+          ),
+        );
         return;
       default:
         return;
@@ -566,16 +610,30 @@ function validateDnsNames(svc: RawService, serviceName: string, issues: Validati
   check(svc.container_name, `${base}.container_name`, 'container_name');
   if (svc.hostname !== undefined && svc.hostname !== null) {
     const hostname = String(svc.hostname);
-    if (normalizeDnsName(hostname) !== normalizeDnsName(serviceName) || hostname.includes('.') || !isPlainDnsName(hostname)) {
-      issues.push(issue('HOSTNAME_NOT_ALLOWED', 'error',
-        `Service '${serviceName}' sets hostname '${hostname}'. Docker registers a hostname as a DNS name on every network the container joins, so it may only equal the service name; remove it.`,
-        `${base}.hostname`));
+    if (
+      normalizeDnsName(hostname) !== normalizeDnsName(serviceName) ||
+      hostname.includes('.') ||
+      !isPlainDnsName(hostname)
+    ) {
+      issues.push(
+        issue(
+          'HOSTNAME_NOT_ALLOWED',
+          'error',
+          `Service '${serviceName}' sets hostname '${hostname}'. Docker registers a hostname as a DNS name on every network the container joins, so it may only equal the service name; remove it.`,
+          `${base}.hostname`,
+        ),
+      );
     }
   }
   if (svc.domainname !== undefined && svc.domainname !== null && String(svc.domainname).trim() !== '') {
-    issues.push(issue('DOMAINNAME_NOT_ALLOWED', 'error',
-      `Service '${serviceName}' sets domainname '${String(svc.domainname)}'. A container's DNS names are assigned by the platform; remove it.`,
-      `${base}.domainname`));
+    issues.push(
+      issue(
+        'DOMAINNAME_NOT_ALLOWED',
+        'error',
+        `Service '${serviceName}' sets domainname '${String(svc.domainname)}'. A container's DNS names are assigned by the platform; remove it.`,
+        `${base}.domainname`,
+      ),
+    );
   }
   if (isPlainObject(svc.networks)) {
     for (const [net, cfg] of Object.entries(svc.networks)) {
@@ -585,12 +643,7 @@ function validateDnsNames(svc: RawService, serviceName: string, issues: Validati
   }
 }
 
-function validateNetworks(
-  nets: unknown,
-  basePath: string,
-  defined: Set<string>,
-  issues: ValidationIssue[],
-): void {
+function validateNetworks(nets: unknown, basePath: string, defined: Set<string>, issues: ValidationIssue[]): void {
   if (nets === undefined || nets === null) return;
   const refs: string[] = Array.isArray(nets)
     ? nets.filter((n): n is string => typeof n === 'string')
@@ -600,22 +653,31 @@ function validateNetworks(
   refs.forEach((name) => {
     if (name === 'default') return; // implicit network
     if (!defined.has(name)) {
-      issues.push(issue('UNDEFINED_NETWORK', 'error', `Network '${name}' is not defined under top-level 'networks'`, basePath));
+      issues.push(
+        issue('UNDEFINED_NETWORK', 'error', `Network '${name}' is not defined under top-level 'networks'`, basePath),
+      );
     }
   });
 }
 
-function validateSecrets(
-  secs: unknown,
-  basePath: string,
-  defined: Set<string>,
-  issues: ValidationIssue[],
-): void {
+function validateSecrets(secs: unknown, basePath: string, defined: Set<string>, issues: ValidationIssue[]): void {
   if (!Array.isArray(secs)) return;
   secs.forEach((entry, i) => {
-    const name = typeof entry === 'string' ? entry : isPlainObject(entry) && typeof entry.source === 'string' ? entry.source : undefined;
+    const name =
+      typeof entry === 'string'
+        ? entry
+        : isPlainObject(entry) && typeof entry.source === 'string'
+          ? entry.source
+          : undefined;
     if (name && !defined.has(name)) {
-      issues.push(issue('UNDEFINED_SECRET', 'error', `Secret '${name}' is not defined under top-level 'secrets'`, `${basePath}[${i}]`));
+      issues.push(
+        issue(
+          'UNDEFINED_SECRET',
+          'error',
+          `Secret '${name}' is not defined under top-level 'secrets'`,
+          `${basePath}[${i}]`,
+        ),
+      );
     }
   });
 }
@@ -637,9 +699,13 @@ function validateImage(svc: RawService, name: string, issues: ValidationIssue[])
   const hasBuild = svc.build !== undefined && svc.build !== null;
 
   if (hasImage && hasBuild) {
-    issues.push(issue('IMAGE_AND_BUILD_CONFLICT', 'error', `Service '${name}' sets both 'image' and 'build'`, `services.${name}`));
+    issues.push(
+      issue('IMAGE_AND_BUILD_CONFLICT', 'error', `Service '${name}' sets both 'image' and 'build'`, `services.${name}`),
+    );
   } else if (!hasImage && !hasBuild) {
-    issues.push(issue('MISSING_IMAGE_OR_BUILD', 'error', `Service '${name}' must define 'image' or 'build'`, `services.${name}`));
+    issues.push(
+      issue('MISSING_IMAGE_OR_BUILD', 'error', `Service '${name}' must define 'image' or 'build'`, `services.${name}`),
+    );
   }
 
   if (hasImage) {
@@ -650,13 +716,23 @@ function validateImage(svc: RawService, name: string, issues: ValidationIssue[])
       // Not digest-pinned — require a specific, immutable tag.
       const tag = imageTag(ref);
       if (tag === undefined) {
-        issues.push(issue('IMAGE_MISSING_TAG', 'error',
-          `Image '${ref}' has no tag (implicitly ':latest', which is mutable); pin a specific version or an '@sha256:' digest`,
-          `services.${name}.image`));
+        issues.push(
+          issue(
+            'IMAGE_MISSING_TAG',
+            'error',
+            `Image '${ref}' has no tag (implicitly ':latest', which is mutable); pin a specific version or an '@sha256:' digest`,
+            `services.${name}.image`,
+          ),
+        );
       } else if (MUTABLE_IMAGE_TAGS.has(tag.toLowerCase())) {
-        issues.push(issue('IMAGE_MUTABLE_TAG', 'error',
-          `Image '${ref}' uses mutable tag '${tag}'; pin a specific version or an '@sha256:' digest`,
-          `services.${name}.image`));
+        issues.push(
+          issue(
+            'IMAGE_MUTABLE_TAG',
+            'error',
+            `Image '${ref}' uses mutable tag '${tag}'; pin a specific version or an '@sha256:' digest`,
+            `services.${name}.image`,
+          ),
+        );
       }
     }
   }
@@ -668,9 +744,14 @@ function validateNetworkMode(svc: RawService, name: string, issues: ValidationIs
   // `network_mode: host` shares the host network namespace and publishes every
   // listening port on the host — the same exposure `ports:` is forbidden for.
   if (mode === 'host') {
-    issues.push(issue('HOST_NETWORK_MODE_NOT_ALLOWED', 'error',
-      `Service '${name}' uses 'network_mode: host', which publishes all of its ports on the host; ingress is handled by Traefik. Remove it and use 'expose' for container-internal ports.`,
-      `services.${name}.network_mode`));
+    issues.push(
+      issue(
+        'HOST_NETWORK_MODE_NOT_ALLOWED',
+        'error',
+        `Service '${name}' uses 'network_mode: host', which publishes all of its ports on the host; ingress is handled by Traefik. Remove it and use 'expose' for container-internal ports.`,
+        `services.${name}.network_mode`,
+      ),
+    );
     return;
   }
   // `container:<id>` joins the network namespace of ANY container on the host —
@@ -678,9 +759,14 @@ function validateNetworkMode(svc: RawService, name: string, issues: ValidationIs
   // only bound to localhost inside it. The `service:<name>` form is confined to
   // this app's own compose project and stays allowed, as does `none`.
   if (mode.startsWith('container:')) {
-    issues.push(issue('FOREIGN_NETWORK_MODE_NOT_ALLOWED', 'error',
-      `Service '${name}' uses '${svc.network_mode}', joining the network namespace of a container outside this app. Use 'service:<name>' for a sibling service in this compose, or a shared network.`,
-      `services.${name}.network_mode`));
+    issues.push(
+      issue(
+        'FOREIGN_NETWORK_MODE_NOT_ALLOWED',
+        'error',
+        `Service '${name}' uses '${svc.network_mode}', joining the network namespace of a container outside this app. Use 'service:<name>' for a sibling service in this compose, or a shared network.`,
+        `services.${name}.network_mode`,
+      ),
+    );
     return;
   }
   if (mode === 'none' || mode.startsWith('service:')) return;
@@ -690,9 +776,14 @@ function validateNetworkMode(svc: RawService, name: string, issues: ValidationIs
   // network and `app-<id>` another app's — with no `networks:` entry for the
   // checks above to see. `bridge` (and `default`, its synonym) is Docker's
   // shared `docker0` network, outside this app's isolated networks.
-  issues.push(issue('NETWORK_MODE_NOT_ALLOWED', 'error',
-    `Service '${name}' uses 'network_mode: ${svc.network_mode}', which puts it on a network this app does not own (Docker's shared bridge, the platform's network, or another app's). Remove it; services join the app's own network by default, and 'service:<name>' shares a sibling's.`,
-    `services.${name}.network_mode`));
+  issues.push(
+    issue(
+      'NETWORK_MODE_NOT_ALLOWED',
+      'error',
+      `Service '${name}' uses 'network_mode: ${svc.network_mode}', which puts it on a network this app does not own (Docker's shared bridge, the platform's network, or another app's). Remove it; services join the app's own network by default, and 'service:<name>' shares a sibling's.`,
+      `services.${name}.network_mode`,
+    ),
+  );
 }
 
 /**
@@ -710,14 +801,24 @@ function validateNetworkDefinitions(block: unknown, issues: ValidationIssue[]): 
   for (const [key, def] of Object.entries(block)) {
     if (!isPlainObject(def)) continue;
     if (def.external !== undefined && def.external !== null && def.external !== false) {
-      issues.push(issue('NETWORK_EXTERNAL_NOT_ALLOWED', 'error',
-        `Network '${key}' is external, which joins this app to a network it does not own (another app's, or the platform's). Apps run on their own isolated networks; declare the network without 'external'.`,
-        `networks.${key}.external`));
+      issues.push(
+        issue(
+          'NETWORK_EXTERNAL_NOT_ALLOWED',
+          'error',
+          `Network '${key}' is external, which joins this app to a network it does not own (another app's, or the platform's). Apps run on their own isolated networks; declare the network without 'external'.`,
+          `networks.${key}.external`,
+        ),
+      );
     }
     if (typeof def.name === 'string' && def.name.trim().length > 0) {
-      issues.push(issue('NETWORK_NAME_NOT_ALLOWED', 'error',
-        `Network '${key}' sets a fixed Docker name '${def.name}', which another app or the platform could share. Hola names each app's networks itself; remove 'name'.`,
-        `networks.${key}.name`));
+      issues.push(
+        issue(
+          'NETWORK_NAME_NOT_ALLOWED',
+          'error',
+          `Network '${key}' sets a fixed Docker name '${def.name}', which another app or the platform could share. Hola names each app's networks itself; remove 'name'.`,
+          `networks.${key}.name`,
+        ),
+      );
     }
   }
 }
@@ -834,12 +935,22 @@ export interface ComposeValidationOptions {
   declaredPrivilegedServices?: readonly string[];
 }
 
-function validatePrivileges(svc: RawService, name: string, issues: ValidationIssue[], opts: ComposeValidationOptions = {}): void {
+function validatePrivileges(
+  svc: RawService,
+  name: string,
+  issues: ValidationIssue[],
+  opts: ComposeValidationOptions = {},
+): void {
   for (const { key, why } of PRIVILEGE_BEARING_KEYS) {
     if (!carriesValue(svc[key])) continue;
-    issues.push(issue('PRIVILEGED_KEY_NOT_ALLOWED', 'error',
-      `Service '${name}' sets '${key}', which ${why}. Apps run with the platform's default confinement; this key is not available.`,
-      `services.${name}.${key}`));
+    issues.push(
+      issue(
+        'PRIVILEGED_KEY_NOT_ALLOWED',
+        'error',
+        `Service '${name}' sets '${key}', which ${why}. Apps run with the platform's default confinement; this key is not available.`,
+        `services.${name}.${key}`,
+      ),
+    );
   }
 
   // `security_opt` is the one privilege key with a legitimate app-authored
@@ -857,9 +968,14 @@ function validatePrivileges(svc: RawService, name: string, issues: ValidationIss
     const suffix = Array.isArray(svc.security_opt) ? (i: number) => `[${i}]` : () => '';
     entries.forEach((entry, i) => {
       if (typeof entry === 'string' && entry.trim() === ALLOWED_SECURITY_OPT) return;
-      issues.push(issue('SECURITY_OPT_NOT_ALLOWED', 'error',
-        `Service '${name}' sets security_opt '${String(entry)}'; the only permitted entry is '${ALLOWED_SECURITY_OPT}' (the platform applies it anyway). Loosening seccomp/AppArmor/system paths is not available.`,
-        `services.${name}.security_opt${suffix(i)}`));
+      issues.push(
+        issue(
+          'SECURITY_OPT_NOT_ALLOWED',
+          'error',
+          `Service '${name}' sets security_opt '${String(entry)}'; the only permitted entry is '${ALLOWED_SECURITY_OPT}' (the platform applies it anyway). Loosening seccomp/AppArmor/system paths is not available.`,
+          `services.${name}.security_opt${suffix(i)}`,
+        ),
+      );
     });
   }
 
@@ -872,14 +988,24 @@ function validatePrivileges(svc: RawService, name: string, issues: ValidationIss
   // declared-and-consented grant has something to replace.
   if (svc.privileged !== undefined && svc.privileged !== null && svc.privileged !== false) {
     if (opts.declaredPrivilegedServices && !opts.declaredPrivilegedServices.includes(name)) {
-      issues.push(issue('PRIVILEGED_UNDECLARED', 'error',
-        `Service '${name}' runs privileged but the app's manifest does not declare it under a 'privileged' elevated permission. Declare it (with a reason) so the operator can consent, or remove 'privileged'.`,
-        `services.${name}.privileged`));
+      issues.push(
+        issue(
+          'PRIVILEGED_UNDECLARED',
+          'error',
+          `Service '${name}' runs privileged but the app's manifest does not declare it under a 'privileged' elevated permission. Declare it (with a reason) so the operator can consent, or remove 'privileged'.`,
+          `services.${name}.privileged`,
+        ),
+      );
       return;
     }
-    issues.push(issue('PRIVILEGED_SERVICE', 'warning',
-      `Service '${name}' runs privileged, which disables container confinement (all capabilities, all host devices). Only apps that genuinely cannot work otherwise (e.g. Docker-in-Docker) should do this.`,
-      `services.${name}.privileged`));
+    issues.push(
+      issue(
+        'PRIVILEGED_SERVICE',
+        'warning',
+        `Service '${name}' runs privileged, which disables container confinement (all capabilities, all host devices). Only apps that genuinely cannot work otherwise (e.g. Docker-in-Docker) should do this.`,
+        `services.${name}.privileged`,
+      ),
+    );
   }
 }
 
@@ -895,18 +1021,19 @@ function validatePrivileges(svc: RawService, name: string, issues: ValidationIss
  * resolves to nothing rather than to host content, and has always been accepted
  * here, so refusing it now would be a rule about a different problem.
  */
-function validateFileSources(
-  block: unknown,
-  kind: 'secrets' | 'configs',
-  issues: ValidationIssue[],
-): void {
+function validateFileSources(block: unknown, kind: 'secrets' | 'configs', issues: ValidationIssue[]): void {
   if (!isPlainObject(block)) return;
   for (const [name, def] of Object.entries(block)) {
     if (!isPlainObject(def)) continue;
     if (typeof def.file === 'string' && def.file.trim().length > 0) {
-      issues.push(issue('FILE_SOURCE_NOT_ALLOWED', 'error',
-        `Top-level ${kind} '${name}' reads host file '${def.file}'. A file-backed ${kind.slice(0, -1)} mounts host content into the container outside the '${APP_DATA_TOKEN}' containment rules; use an 'environment:' source instead.`,
-        `${kind}.${name}.file`));
+      issues.push(
+        issue(
+          'FILE_SOURCE_NOT_ALLOWED',
+          'error',
+          `Top-level ${kind} '${name}' reads host file '${def.file}'. A file-backed ${kind.slice(0, -1)} mounts host content into the container outside the '${APP_DATA_TOKEN}' containment rules; use an 'environment:' source instead.`,
+          `${kind}.${name}.file`,
+        ),
+      );
     }
   }
 }
@@ -930,9 +1057,14 @@ export function validateComposeObject(parsed: unknown, opts: ComposeValidationOp
   for (const key of Object.keys(doc)) {
     if (key === 'include') {
       if (carriesValue(doc.include)) {
-        issues.push(issue('INCLUDE_NOT_ALLOWED', 'error',
-          "Top-level 'include' merges services from another Compose file, which is never validated. Declare every service in this file.",
-          'include'));
+        issues.push(
+          issue(
+            'INCLUDE_NOT_ALLOWED',
+            'error',
+            "Top-level 'include' merges services from another Compose file, which is never validated. Declare every service in this file.",
+            'include',
+          ),
+        );
       }
       continue;
     }
@@ -942,7 +1074,9 @@ export function validateComposeObject(parsed: unknown, opts: ComposeValidationOp
   }
 
   if (!isPlainObject(doc.services) || Object.keys(doc.services).length === 0) {
-    issues.push(issue('NO_SERVICES', 'error', "Compose document must define at least one service under 'services'", 'services'));
+    issues.push(
+      issue('NO_SERVICES', 'error', "Compose document must define at least one service under 'services'", 'services'),
+    );
     return issues;
   }
 
@@ -959,7 +1093,14 @@ export function validateComposeObject(parsed: unknown, opts: ComposeValidationOp
   // Reserved platform network names (spec 010): declared only by the injection.
   for (const netName of networkNames) {
     if (RESERVED_NETWORK_NAMES.has(netName.toLowerCase())) {
-      issues.push(issue('RESERVED_NETWORK_NAME', 'error', `Network name '${netName}' is reserved for a platform-injected component`, `networks.${netName}`));
+      issues.push(
+        issue(
+          'RESERVED_NETWORK_NAME',
+          'error',
+          `Network name '${netName}' is reserved for a platform-injected component`,
+          `networks.${netName}`,
+        ),
+      );
     }
   }
 
@@ -1014,7 +1155,14 @@ export function validateComposeDocument(yamlText: string, opts: ComposeValidatio
     return [issue('INVALID_YAML', 'error', `Invalid Compose YAML: ${message}`)];
   }
   if (parsed === null || parsed === undefined) {
-    return [issue('NO_SERVICES', 'error', "Compose document is empty; define at least one service under 'services'", 'services')];
+    return [
+      issue(
+        'NO_SERVICES',
+        'error',
+        "Compose document is empty; define at least one service under 'services'",
+        'services',
+      ),
+    ];
   }
   const issues = validateComposeObject(parsed, opts);
   validatePlatformTokens(yamlText, issues);
