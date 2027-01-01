@@ -92,7 +92,7 @@ async function startLdapOutpost(token: string): Promise<number> {
 }
 
 /**
- * Bind as `bindDn` and search for `cn=<cn>`, retrying while the outpost starts and
+ * Bind as `bindDn` and search the users subtree for `cn=<cn>`, retrying while the outpost starts and
  * fetches its configuration. Returns the first answer whose bind succeeded; throws with
  * the outpost's log when none did in time.
  */
@@ -112,7 +112,9 @@ async function ldapBindAndFind(
         port,
         bindDn,
         password,
-        baseDn: LDAP_BASE_DN,
+        // The users subtree: Authentik also serves a same-named entry per user under
+        // ou=virtual-groups, and this asks for the account itself.
+        baseDn: `ou=users,${LDAP_BASE_DN}`,
         filter: { attribute: 'cn', value: cn },
         attributes: ['cn'],
       });
