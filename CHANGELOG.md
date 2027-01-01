@@ -7,8 +7,24 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+### Changed
+
+- App Compose validation now accepts only the service, lifecycle-hook and network keys Hola
+  supports, instead of refusing a fixed list ([#887](https://github.com/try-hola/hola/issues/887)).
+  Any other key is an error that names it, so keys added to Compose later are refused until
+  they are reviewed. Lifecycle hooks may set only `command`, `working_dir` and `environment`
+  (not `privileged` or `user`). Networks must use the `bridge` driver, with only the
+  `enable_icc`, `enable_ip_masquerade` and `mtu` driver options. Every key used by the current
+  catalog apps is still accepted (#902).
 ### Fixed
 
+- **App bind sources are checked on disk before every start**: before the server starts or
+  restarts an app's containers (install, start, restart, boot heal, restore, update and
+  rollback), each bind source inside the app's data root is resolved on the filesystem, and the
+  start is refused with a clear error if any part of the path is a symbolic link or the real path
+  leaves the data root. Sources that don't exist yet and the platform's granted mounts are
+  unaffected. The server's own writes into an app's data root (`.hola/instance.json` and the
+  OIDC credentials file) no longer follow a symbolic link there (#901).
 - **Bundles are pulled by the digest that gets verified**: the server resolves a bundle's tag
   once, pulls `<repository>@sha256:…`, and checks the signature and attestations of that same
   digest. Verification records now live in a server-owned store in the bundle cache

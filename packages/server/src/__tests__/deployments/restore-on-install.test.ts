@@ -1320,6 +1320,43 @@ describe('Restore-on-install (spec 007) — real filesystem harness', () => {
     expect(docker.composeUpCalls.slice(before)).toHaveLength(1);
   });
 
+  test('the on-disk bind-source check runs before the hook-scoped start and before the final start', async () => {
+    const system = makeSystem();
+    const source = await install(system, { name: 'source' });
+    await writeExtraData(source.deploymentId, 'note.txt', 'hello');
+
+    acceptsConfig = ['restore@1', 'backup@1'];
+    restoreConfig = [{ id: 'default', hook: { service: 'demoapp', command: ['echo', 'restored'] } }];
+
+    // Record the check and every `up` in one sequence. The check itself is
+    // exercised on real links in `bind-source-disk-gate.test.ts`; this pins
+    // its place on the restore path, where the tree being bound has just been
+    // extracted from an archive.
+    const events: string[] = [];
+    const target = system.deployments as unknown as {
+      assertBindSourcesSafeOnDisk: (...args: unknown[]) => Promise<void>;
+    };
+    const check = target.assertBindSourcesSafeOnDisk.bind(system.deployments);
+    target.assertBindSourcesSafeOnDisk = async (...args: unknown[]) => {
+      events.push('check');
+      return check(...args);
+    };
+    const up = docker.composeUp.bind(docker);
+    docker.composeUp = async (...args: Parameters<MockDockerService['composeUp']>) => {
+      events.push(`up:${args[4]?.services?.join(',') ?? 'all'}`);
+      return up(...args);
+    };
+
+    const restored = await install(system, {
+      name: 'restored',
+      restoreFrom: { candidateId: source.deploymentId, carryEnv: false, acknowledge: ['restore-env-not-carried'] },
+    });
+    expect(restored.job?.status).toBe('completed');
+    // The final start is checked twice: once before the job records that it
+    // reached `up` (so a refused promote reverts), once inside the `up` call.
+    expect(events).toEqual(['check', 'up:demoapp', 'check', 'check', 'up:all']);
+  });
+
   // ---- #493: the single-instance refusal names the restore -----------------
   test('#493: restoring from a live source of a single-instance app is refused with the restore named in details', async () => {
     const system = makeSystem();

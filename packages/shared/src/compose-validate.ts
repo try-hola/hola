@@ -22,6 +22,12 @@
  * fields pulled in via an anchor (`<<: *anchor`) are validated exactly as Docker
  * Compose sees them — otherwise a host port hidden behind a merge would slip past.
  *
+ * Service keys, lifecycle-hook keys and network definition keys are checked
+ * against allowlists (#887): {@link ALLOWED_SERVICE_KEYS},
+ * {@link ALLOWED_HOOK_KEYS} and {@link ALLOWED_NETWORK_KEYS}. A key Hola does
+ * not support is an error naming it, so a key Compose adds later is refused
+ * until it is reviewed. Only `bridge` networks are accepted.
+ *
  * Privilege-bearing keys are refused (F02b). Nothing in Hola grants an app a
  * host namespace, a host device, an extra capability, a host file read, or an
  * externally-defined service body, so there is no grant to check against and
@@ -959,6 +965,110 @@ function validateNetworkDefinitions(block: unknown, issues: ValidationIssue[]): 
   }
 }
 
+/**
+ * The keys a top-level network definition may use (#887), each judged: `driver`
+ * and `driver_opts` below, `external` and `name` by
+ * {@link validateNetworkDefinitions}. `internal` only narrows (no egress) and
+ * `labels` only describes. Everything else (`ipam`, `attachable`,
+ * `enable_ipv4`, `enable_ipv6`, and keys Compose adds later) is refused.
+ */
+export const ALLOWED_NETWORK_KEYS: ReadonlySet<string> = new Set([
+  'driver',
+  'driver_opts',
+  'internal',
+  'labels',
+  'external',
+  'name',
+]);
+
+/** The only network driver an app may use; an absent `driver` is the same. */
+const ALLOWED_NETWORK_DRIVER = 'bridge';
+
+/**
+ * Bridge driver options that only narrow the network or size its packets.
+ * The others choose host interface names, host bindings or routing modes,
+ * which reach past the app's own network.
+ */
+export const ALLOWED_BRIDGE_DRIVER_OPTS: ReadonlySet<string> = new Set([
+  'com.docker.network.bridge.enable_icc',
+  'com.docker.network.bridge.enable_ip_masquerade',
+  'com.docker.network.driver.mtu',
+]);
+
+/**
+ * Network definition keys, driver and driver options (#887). A `macvlan` or
+ * `ipvlan` network puts the app directly on the host's LAN, and an `overlay`
+ * or plugin driver on infrastructure outside this host's per-app bridges; so
+ * only a bridge network, with only harmless options, is accepted.
+ */
+function validateNetworkDefinitionKeys(block: unknown, issues: ValidationIssue[]): void {
+  if (!isPlainObject(block)) return;
+  for (const [key, def] of Object.entries(block)) {
+    if (!isPlainObject(def)) continue;
+    const base = `networks.${key}`;
+    for (const field of Object.keys(def)) {
+      if (ALLOWED_NETWORK_KEYS.has(field) || isExtensionKey(field)) continue;
+      issues.push(
+        issue(
+          'UNKNOWN_NETWORK_KEY',
+          'error',
+          `Network '${key}' sets '${field}', which is not a network key Hola supports for apps. Remove it (supported keys: ${[...ALLOWED_NETWORK_KEYS].join(', ')}).`,
+          `${base}.${field}`,
+        ),
+      );
+    }
+
+    const driverOk = def.driver === undefined || def.driver === null || def.driver === ALLOWED_NETWORK_DRIVER;
+    if (!driverOk) {
+      issues.push(
+        issue(
+          'NETWORK_DRIVER_NOT_ALLOWED',
+          'error',
+          `Network '${key}' uses driver '${String(def.driver)}'. Apps run on bridge networks the platform isolates per app; remove 'driver' or set it to '${ALLOWED_NETWORK_DRIVER}'.`,
+          `${base}.driver`,
+        ),
+      );
+    }
+
+    const opts = def.driver_opts;
+    if (opts === undefined || opts === null) continue;
+    if (!driverOk) {
+      issues.push(
+        issue(
+          'NETWORK_DRIVER_OPT_NOT_ALLOWED',
+          'error',
+          `Network '${key}' sets 'driver_opts' for a driver other than '${ALLOWED_NETWORK_DRIVER}'; remove them.`,
+          `${base}.driver_opts`,
+        ),
+      );
+      continue;
+    }
+    if (!isPlainObject(opts)) {
+      issues.push(
+        issue(
+          'NETWORK_DRIVER_OPT_NOT_ALLOWED',
+          'error',
+          `Network '${key}': 'driver_opts' must be a mapping`,
+          `${base}.driver_opts`,
+        ),
+      );
+      continue;
+    }
+    for (const [opt, value] of Object.entries(opts)) {
+      const scalar = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+      if (ALLOWED_BRIDGE_DRIVER_OPTS.has(opt) && scalar) continue;
+      issues.push(
+        issue(
+          'NETWORK_DRIVER_OPT_NOT_ALLOWED',
+          'error',
+          `Network '${key}' sets driver option '${opt}'. The only bridge options an app may set are: ${[...ALLOWED_BRIDGE_DRIVER_OPTS].join(', ')}, each with a plain value.`,
+          `${base}.driver_opts.${opt}`,
+        ),
+      );
+    }
+  }
+}
+
 function validatePorts(svc: RawService, name: string, issues: ValidationIssue[]): void {
   // Any `ports:` entry publishes to the host, which is unsupported (Traefik-only ingress).
   if (!Array.isArray(svc.ports)) return;
@@ -976,17 +1086,23 @@ function validatePorts(svc: RawService, name: string, issues: ValidationIssue[])
 
 /**
  * Service keys that hand a container authority beyond its own namespaces, its
- * own images and its own data root — refused outright, with the reason each
- * one is refused recorded next to it.
+ * own images and its own data root, with the reason each one is refused
+ * recorded next to it.
+ *
+ * None of these is in {@link ALLOWED_SERVICE_KEYS}, so the allowlist already
+ * refuses them (#887); this table only gives the refusal its reason and keeps
+ * its code (`PRIVILEGED_KEY_NOT_ALLOWED`). A key listed here that carries no
+ * value (`cap_add:` with nothing after it, `use_api_socket: false`) grants
+ * nothing and is not reported.
  *
  * None of these is grantable in Hola today: no manifest declares them, no
  * contract provisions them, and the platform's own injections (the
  * `hola-docker-proxy` sidecar, the apps-data and restore-staging mounts) are
  * added to the compose AFTER validation, so a refusal here never touches them.
  *
- * `security_opt`, `network_mode` and `privileged` are handled separately
- * below — each has a narrow permitted form, or (for `privileged`) a shipped
- * catalog dependency that makes a flat refusal a regression.
+ * `security_opt`, `network_mode` and `privileged` are allowlisted and judged
+ * separately below — each has a narrow permitted form, or (for `privileged`) a
+ * shipped catalog dependency that makes a flat refusal a regression.
  */
 const PRIVILEGE_BEARING_KEYS: ReadonlyArray<{ key: string; why: string }> = [
   // Namespace sharing. `pid: host` makes every host process visible and
@@ -1040,7 +1156,160 @@ const PRIVILEGE_BEARING_KEYS: ReadonlyArray<{ key: string; why: string }> = [
   // `volumes:` entry, so neither bind-source rule sees it, and the socket is
   // control of the host.
   { key: 'use_api_socket', why: "binds the host's Docker API socket into the container" },
+  // Unvalidated containers. `pre_start` (a newer Compose hook) runs an init
+  // container from a full container specification of its own: an image,
+  // mounts, `privileged`, every key this validator checks on a service.
+  {
+    key: 'pre_start',
+    why: 'runs an init container from a container specification this validator does not check',
+  },
 ];
+
+/**
+ * The service keys an app's Compose may use (#887). Anything else is an error
+ * (`UNKNOWN_SERVICE_KEY`, or `PRIVILEGED_KEY_NOT_ALLOWED` with a reason for the
+ * keys in {@link PRIVILEGE_BEARING_KEYS}), so a key Compose adds later is
+ * refused until someone decides Hola supports it, rather than accepted because
+ * nobody thought to deny it. Extension keys (`x-*`) are ignored by Compose and
+ * stay allowed.
+ *
+ * Built from the keys the catalog bundles use (the `catalog-compose-keys`
+ * fixture in the server's validation tests), the keys this validator already
+ * judges, and a few Compose keys that only narrow or describe the container's
+ * own process. An allowlisted key can still be refused by its own rule:
+ * `ports`, `domainname`, a widening `security_opt`, a non-service
+ * `network_mode`, an undeclared `privileged`.
+ *
+ * `build` is not listed and not refused here: {@link validateImage} decides it.
+ */
+export const ALLOWED_SERVICE_KEYS: ReadonlySet<string> = new Set([
+  // What the container runs.
+  'image',
+  'command',
+  'entrypoint',
+  'working_dir',
+  'user',
+  'init',
+  'tty',
+  'stdin_open',
+  'environment',
+  'labels',
+  'profiles',
+  // Start order, health and stopping.
+  'depends_on',
+  'healthcheck',
+  'restart',
+  'stop_grace_period',
+  'stop_signal',
+  // Lifecycle hooks, whose entries are checked by `validateHooks`.
+  'post_start',
+  'pre_stop',
+  // Storage and files: bind sources are checked by `validateVolumes`, and
+  // file-backed definitions by `validateFileSources`.
+  'volumes',
+  'tmpfs',
+  'read_only',
+  'shm_size',
+  'configs',
+  'secrets',
+  // Resource limits the platform defaults also set (app wins).
+  'mem_limit',
+  'cpus',
+  // Networking and names, each with its own rule.
+  'expose',
+  'ports',
+  'networks',
+  'network_mode',
+  'container_name',
+  'hostname',
+  'domainname',
+  // Confinement: narrowing, or judged by `validatePrivileges`.
+  'cap_drop',
+  'security_opt',
+  'privileged',
+]);
+
+/** Keys another rule owns the verdict on, skipped by the key allowlist. */
+const SERVICE_KEYS_JUDGED_ELSEWHERE: ReadonlySet<string> = new Set(['build']);
+
+const isExtensionKey = (key: string): boolean => key.startsWith('x-');
+
+/** Refuse every service key outside {@link ALLOWED_SERVICE_KEYS} (#887). */
+function validateServiceKeys(svc: RawService, name: string, issues: ValidationIssue[]): void {
+  for (const key of Object.keys(svc)) {
+    if (ALLOWED_SERVICE_KEYS.has(key) || SERVICE_KEYS_JUDGED_ELSEWHERE.has(key) || isExtensionKey(key)) continue;
+    const reasoned = PRIVILEGE_BEARING_KEYS.find((k) => k.key === key);
+    if (reasoned) {
+      if (!carriesValue(svc[key])) continue;
+      issues.push(
+        issue(
+          'PRIVILEGED_KEY_NOT_ALLOWED',
+          'error',
+          `Service '${name}' sets '${key}', which ${reasoned.why}. Apps run with the platform's default confinement; this key is not available.`,
+          `services.${name}.${key}`,
+        ),
+      );
+      continue;
+    }
+    issues.push(
+      issue(
+        'UNKNOWN_SERVICE_KEY',
+        'error',
+        `Service '${name}' sets '${key}', which is not a Compose key Hola supports for apps. Remove it (supported keys: ${[...ALLOWED_SERVICE_KEYS].join(', ')}).`,
+        `services.${name}.${key}`,
+      ),
+    );
+  }
+}
+
+/** The Compose lifecycle hooks an app may declare. */
+const HOOK_KEYS = ['post_start', 'pre_stop'] as const;
+
+/**
+ * The keys a lifecycle hook entry may set (#887). A hook runs a command inside
+ * the service's own container; `privileged` and `user` would run it with more
+ * authority than the service itself has, so they are refused with their own
+ * message, as is anything outside this list.
+ */
+export const ALLOWED_HOOK_KEYS: ReadonlySet<string> = new Set(['command', 'working_dir', 'environment']);
+
+const HOOK_KEY_REASONS: Readonly<Record<string, string>> = {
+  privileged: 'would run the hook with all capabilities and host devices, whatever the service itself is granted',
+  user: "would run the hook as a different user from the service's own",
+};
+
+/** Check each `post_start` / `pre_stop` entry against {@link ALLOWED_HOOK_KEYS}. */
+function validateHooks(svc: RawService, name: string, issues: ValidationIssue[]): void {
+  for (const hook of HOOK_KEYS) {
+    const entries = svc[hook];
+    if (entries === undefined || entries === null) continue;
+    const base = `services.${name}.${hook}`;
+    if (!Array.isArray(entries)) {
+      issues.push(issue('INVALID_HOOK', 'error', `Service '${name}': '${hook}' must be a list of hook entries`, base));
+      continue;
+    }
+    entries.forEach((entry, i) => {
+      const path = `${base}[${i}]`;
+      if (!isPlainObject(entry)) {
+        issues.push(issue('INVALID_HOOK', 'error', `Service '${name}': each '${hook}' entry must be a mapping`, path));
+        return;
+      }
+      for (const key of Object.keys(entry)) {
+        if (ALLOWED_HOOK_KEYS.has(key) || isExtensionKey(key)) continue;
+        const why = HOOK_KEY_REASONS[key] ?? 'is not a hook key Hola supports';
+        issues.push(
+          issue(
+            'HOOK_KEY_NOT_ALLOWED',
+            'error',
+            `Service '${name}' sets '${key}' in a '${hook}' hook, which ${why}. A hook may set only: ${[...ALLOWED_HOOK_KEYS].join(', ')}.`,
+            `${path}.${key}`,
+          ),
+        );
+      }
+      validateEnvironment(entry.environment, `${path}.environment`, issues);
+    });
+  }
+}
 
 /** The one `security_opt` entry an app may state: the platform's own hardening. */
 const ALLOWED_SECURITY_OPT = 'no-new-privileges:true';
@@ -1077,17 +1346,7 @@ function validatePrivileges(
   issues: ValidationIssue[],
   opts: ComposeValidationOptions = {},
 ): void {
-  for (const { key, why } of PRIVILEGE_BEARING_KEYS) {
-    if (!carriesValue(svc[key])) continue;
-    issues.push(
-      issue(
-        'PRIVILEGED_KEY_NOT_ALLOWED',
-        'error',
-        `Service '${name}' sets '${key}', which ${why}. Apps run with the platform's default confinement; this key is not available.`,
-        `services.${name}.${key}`,
-      ),
-    );
-  }
+  // The keys in `PRIVILEGE_BEARING_KEYS` are refused by `validateServiceKeys`.
 
   // `security_opt` is the one privilege key with a legitimate app-authored
   // form: an app may restate the platform's own `no-new-privileges:true`.
@@ -1241,6 +1500,7 @@ export function validateComposeObject(parsed: unknown, opts: ComposeValidationOp
   }
 
   validateNetworkDefinitions(doc.networks, issues);
+  validateNetworkDefinitionKeys(doc.networks, issues);
 
   for (const [name, rawSvc] of Object.entries(doc.services)) {
     if (!SERVICE_NAME_RE.test(name)) {
@@ -1262,6 +1522,8 @@ export function validateComposeObject(parsed: unknown, opts: ComposeValidationOp
     validateImage(svc, name, issues);
     validatePorts(svc, name, issues);
     validateNetworkMode(svc, name, issues);
+    validateServiceKeys(svc, name, issues);
+    validateHooks(svc, name, issues);
     validatePrivileges(svc, name, issues, opts);
     validateEnvironment(svc.environment, `services.${name}.environment`, issues);
     validateVolumes(svc.volumes, `services.${name}.volumes`, volumeNames, issues);
