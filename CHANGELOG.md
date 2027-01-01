@@ -7,7 +7,12 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- Browser sessions are read from memory (#894): the server reads `config/sessions.json` once and
+  no longer reads it on every request that carries a session cookie. Each change is still written
+  to the file atomically, so sessions, revocations and expiry behave as before across restarts. The
+  bundle cache can now be walked, cleaned and touched without blocking the server (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
