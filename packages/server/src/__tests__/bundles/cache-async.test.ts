@@ -9,6 +9,7 @@ import { join } from 'path';
 
 import { BundleCacheManager, type CacheEntry, type CacheStats } from '../../services/core/bundle-cache';
 import { catalogConfig } from '../../config/catalog';
+import { VERIFICATION_DIR_NAME } from '../../services/core/bundle-verification-store';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -43,6 +44,20 @@ describe('BundleCacheManager async walk (#894)', () => {
     const m = new BundleCacheManager(join(base, 'absent'));
     expect(await m.getAllEntriesAsync()).toEqual([]);
     expect((await m.getStatsAsync()).totalEntries).toBe(0);
+  });
+
+  test('the async walk and cleanup leave the verification records alone', async () => {
+    await bundle('a', '1.0.0', 100, 30);
+    const records = join(base, VERIFICATION_DIR_NAME, 'digests');
+    await mkdir(records, { recursive: true });
+    await writeFile(join(records, 'record.json'), '{}');
+    catalogConfig.retainPriorVersions = 0;
+    catalogConfig.cacheSoftCapBytes = 0;
+    const m = new BundleCacheManager(base);
+    expect((await m.getAllEntriesAsync()).map(byKey)).toEqual(['a@1.0.0']);
+    await m.cleanupAsync();
+    expect(await readdir(join(base, VERIFICATION_DIR_NAME))).toEqual(['digests']);
+    expect(await readdir(records)).toEqual(['record.json']);
   });
 
   test('the async walk reports exactly what the sync walk does', async () => {

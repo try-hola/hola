@@ -4,6 +4,7 @@ import { join } from 'path';
 import { getLogger } from '../../lib/logger';
 import { getHolaDataDir } from '../../config/paths';
 import { catalogConfig } from '../../config/catalog';
+import { VERIFICATION_DIR_NAME } from './bundle-verification-store';
 
 export interface CacheEntry {
   appId: string;
@@ -87,7 +88,8 @@ export class BundleCacheManager {
 
     try {
       const appDirs = readdirSync(this.baseCache, { withFileTypes: true })
-        .filter((dirent) => dirent.isDirectory())
+        // The verification root holds server-owned records, not a bundle.
+        .filter((dirent) => dirent.isDirectory() && dirent.name !== VERIFICATION_DIR_NAME)
         .map((dirent) => dirent.name);
 
       for (const appId of appDirs) {
@@ -143,7 +145,8 @@ export class BundleCacheManager {
     let appDirs: string[];
     try {
       appDirs = (await readdir(this.baseCache, { withFileTypes: true }))
-        .filter((dirent) => dirent.isDirectory())
+        // The verification root holds server-owned records, not a bundle.
+        .filter((dirent) => dirent.isDirectory() && dirent.name !== VERIFICATION_DIR_NAME)
         .map((dirent) => dirent.name);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
