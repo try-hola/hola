@@ -13,7 +13,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   image installs exact versions of `docker-ce-cli` (29.10.2) and `docker-compose-plugin` (5.8.1),
   the ones 0.11.0-rc.27 was built with, and the Compose stack names Traefik, Postgres and the
   Authentik server and LDAP outpost by tag and digest. A newer build under the same tag now
-  arrives only with a release that updates the digest (this PR).
+  arrives only with a release that updates the digest (#900).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
