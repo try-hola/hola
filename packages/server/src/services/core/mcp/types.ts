@@ -261,7 +261,14 @@ export interface McpAdapterConfigV1 {
     /** Built from Authentik's IP on `hola`, read by Hola (FR-059 applied to the adapter too). */
     jwksUrl: string;
     introspectionUrl: string;
+    /** The public MCP client id (what MCP clients sign in with). */
     clientId: string;
+    /**
+     * The client introspection requests authenticate as; absent → `clientId`. From Authentik
+     * 2025.12 a confidential provider the MCP provider federates with, since Authentik
+     * answers a public client's introspection with `active: false`.
+     */
+    introspectionClientId?: string;
     /** 0–2000. */
     introspectionCacheMs: number;
     /** 500–3000. */
@@ -513,10 +520,15 @@ export interface McpAccessControl extends McpAccessService {
 
 /** What the access service needs from the Authentik provisioner (slice 04, contracts/mcp-access-service.md § OAuth). */
 export interface McpOAuthProvisioner {
-  ensureMcpResource(input: {
-    resource: string;
-    redirectUris: string[];
-  }): Promise<{ issuer: string; applicationSlug: string; clientId: string; clientSecret: string }>;
+  ensureMcpResource(input: { resource: string; redirectUris: string[] }): Promise<{
+    issuer: string;
+    applicationSlug: string;
+    /** The public MCP client id MCP clients sign in with. */
+    clientId: string;
+    /** The client the adapter introspects as, and its secret (`introspection.secret`). */
+    introspectionClientId: string;
+    introspectionClientSecret: string;
+  }>;
   /** Add or remove the user from the MCP access group; returns the username when known. */
   setMcpAccess(userUuid: string, member: boolean): Promise<{ username?: string }>;
   /** Delete the user's OAuth access tokens issued to the MCP provider (FR-057). */

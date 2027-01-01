@@ -10,8 +10,14 @@ const TOKEN = 'eyFAKE.TOKEN.VALUE';
 let server: ReturnType<typeof Bun.serve>;
 let hits: { body: URLSearchParams; headers: Headers }[] = [];
 let answer: () => Response | Promise<Response> = () => Response.json({ active: true });
-const oauth = (over: Partial<typeof OAUTH> = {}) => ({ ...OAUTH, introspectionUrl: `http://127.0.0.1:${server.port}/introspect/`, ...over });
-const secret = (value = SECRET) => () => ({ ok: true as const, value });
+const oauth = (over: Partial<typeof OAUTH> = {}) => ({
+  ...OAUTH,
+  introspectionUrl: `http://127.0.0.1:${server.port}/introspect/`,
+  ...over,
+});
+const secret =
+  (value = SECRET) =>
+  () => ({ ok: true as const, value });
 
 beforeAll(() => {
   server = Bun.serve({
@@ -39,6 +45,15 @@ describe('introspection: the request', () => {
     expect(hits[0]!.headers.get('content-type')).toBe('application/x-www-form-urlencoded');
   });
 
+  test('authenticates as the introspection client when the configuration names one (Authentik 2025.12+ refuses a public client)', async () => {
+    await createIntrospector({ secret: secret() })(
+      TOKEN,
+      oauth({ introspectionClientId: 'introspection-client-fake' }),
+    );
+    expect(hits[0]!.body.get('client_id')).toBe('introspection-client-fake');
+    expect(hits[0]!.body.get('client_secret')).toBe(SECRET);
+  });
+
   test('a rotated secret is used on the next request (read through the reader every time)', async () => {
     let current = 'fake-secret-one';
     const i = createIntrospector({ secret: () => ({ ok: true, value: current }), maxCacheMs: 0 });
@@ -49,7 +64,9 @@ describe('introspection: the request', () => {
   });
 
   test('a missing secret file → unavailable, and nothing is sent', async () => {
-    expect(await createIntrospector({ secret: () => ({ ok: false, code: 'ENOENT' }) })(TOKEN, oauth())).toEqual({ ok: false });
+    expect(await createIntrospector({ secret: () => ({ ok: false, code: 'ENOENT' }) })(TOKEN, oauth())).toEqual({
+      ok: false,
+    });
     expect(hits).toHaveLength(0);
   });
 
@@ -81,7 +98,9 @@ describe('introspection: answers', () => {
     const dead = Bun.serve({ port: 0, fetch: () => new Response('x') });
     const port = dead.port;
     dead.stop(true);
-    expect(await createIntrospector({ secret: secret() })(TOKEN, oauth({ introspectionUrl: `http://127.0.0.1:${port}/i/` }))).toEqual({ ok: false });
+    expect(
+      await createIntrospector({ secret: secret() })(TOKEN, oauth({ introspectionUrl: `http://127.0.0.1:${port}/i/` })),
+    ).toEqual({ ok: false });
   });
 
   test('a slow endpoint times out at introspectionTimeoutMs (≤ 3000) → unavailable', async () => {
@@ -97,7 +116,10 @@ describe('introspection: answers', () => {
   test('the timeout is capped at 3000 ms even if a config asks for more', async () => {
     answer = () => new Promise<Response>(() => undefined);
     const started = performance.now();
-    const r = await createIntrospector({ secret: secret(), maxTimeoutMs: 600 })(TOKEN, oauth({ introspectionTimeoutMs: 3000 }));
+    const r = await createIntrospector({ secret: secret(), maxTimeoutMs: 600 })(
+      TOKEN,
+      oauth({ introspectionTimeoutMs: 3000 }),
+    );
     expect(r).toEqual({ ok: false });
     expect(performance.now() - started).toBeLessThan(1500);
   });

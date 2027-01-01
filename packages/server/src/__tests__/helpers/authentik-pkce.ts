@@ -32,14 +32,18 @@ export class Jar {
 }
 
 export async function hop(jar: Jar, url: string, init: RequestInit = {}): Promise<Response> {
-  const res = await fetch(url, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie: jar.header() } });
+  const res = await fetch(url, {
+    ...init,
+    redirect: 'manual',
+    headers: { ...(init.headers as Record<string, string>), cookie: jar.header() },
+  });
   jar.absorb(res);
   return res;
 }
 
 export const b64 = (b: Buffer): string => b.toString('base64url');
 
-/** The flow a UI redirect names: `/if/flow/<slug>/` or, since 2025.10, `/flows/-/default/<designation>/`. */
+/** The flow a UI redirect names: `/if/flow/<slug>/` or `/flows/-/default/<designation>/` (both served by 2025.10 through 2026.11). */
 export function flowSlug(pathname: string): string | undefined {
   const legacy = /\/if\/flow\/([^/]+)\//.exec(pathname);
   if (legacy) return legacy[1];
@@ -47,7 +51,13 @@ export function flowSlug(pathname: string): string | undefined {
   return modern ? `default-${modern[1]}-flow` : undefined;
 }
 
-export async function runFlow(ctx: PkceContext, jar: Jar, slug: string, query: string, username: string): Promise<{ redirect?: string; denied?: string }> {
+export async function runFlow(
+  ctx: PkceContext,
+  jar: Jar,
+  slug: string,
+  query: string,
+  username: string,
+): Promise<{ redirect?: string; denied?: string }> {
   const exec = `${ctx.base}/api/v3/flows/executor/${slug}/?query=${encodeURIComponent(query)}`;
   const json = { 'content-type': 'application/json', accept: 'application/json' };
   const post = (body: unknown) => hop(jar, exec, { method: 'POST', headers: json, body: JSON.stringify(body) });
@@ -65,7 +75,9 @@ export async function runFlow(ctx: PkceContext, jar: Jar, slug: string, query: s
       case 'xak-flow-redirect':
         return { redirect: challenge.to };
       case 'ak-stage-identification':
-        res = await post(challenge.password_fields ? { uid_field: username, password: ctx.password } : { uid_field: username });
+        res = await post(
+          challenge.password_fields ? { uid_field: username, password: ctx.password } : { uid_field: username },
+        );
         break;
       case 'ak-stage-password':
         res = await post({ password: ctx.password });
@@ -86,7 +98,13 @@ export async function runFlow(ctx: PkceContext, jar: Jar, slug: string, query: s
 export async function authorize(
   ctx: PkceContext,
   username: string,
-  opts: { challengeMethod?: string; clientId?: string; redirect?: string; scope?: string; resource?: string | null } = {},
+  opts: {
+    challengeMethod?: string;
+    clientId?: string;
+    redirect?: string;
+    scope?: string;
+    resource?: string | null;
+  } = {},
 ): Promise<{ code?: string; verifier: string; denied?: string }> {
   const clientId = opts.clientId ?? ctx.clientId;
   const redirect = opts.redirect ?? ctx.redirect;
@@ -136,17 +154,28 @@ export async function authorize(
 }
 
 /** A full login: the access token and the ID token, or why none was issued. */
-export async function tokensFor(ctx: PkceContext, username: string, opts: Parameters<typeof authorize>[2] = {}): Promise<{ access: string; id: string } | { denied: string }> {
+export async function tokensFor(
+  ctx: PkceContext,
+  username: string,
+  opts: Parameters<typeof authorize>[2] = {},
+): Promise<{ access: string; id: string } | { denied: string }> {
   const got = await authorize(ctx, username, opts);
   if (!got.code) return { denied: got.denied ?? 'no-code' };
   const res = await fetch(`${ctx.base}/application/o/token/`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'authorization_code', code: got.code, redirect_uri: opts.redirect ?? ctx.redirect, client_id: opts.clientId ?? ctx.clientId, code_verifier: got.verifier }),
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: got.code,
+      redirect_uri: opts.redirect ?? ctx.redirect,
+      client_id: opts.clientId ?? ctx.clientId,
+      code_verifier: got.verifier,
+    }),
   });
   const json = (await res.json()) as any;
   if (!json.access_token) return { denied: `token:${res.status}:${json.error ?? ''}` };
   return { access: json.access_token, id: json.id_token };
 }
 
-export const claims = (jwt: string): Record<string, unknown> => JSON.parse(Buffer.from(jwt.split('.')[1]!, 'base64url').toString());
+export const claims = (jwt: string): Record<string, unknown> =>
+  JSON.parse(Buffer.from(jwt.split('.')[1]!, 'base64url').toString());

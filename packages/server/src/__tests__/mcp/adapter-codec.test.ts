@@ -109,7 +109,10 @@ describe('adapter store codec', () => {
   });
   test('the parser rejects a malformed timestamp and a malformed bar', () => {
     reject((d) => ((d.tokens as Array<Record<string, unknown>>)[0]!.expiresAt = '2026-12-17'), /expiresAt/);
-    reject((d) => ((d.tokens as Array<Record<string, unknown>>)[0]!.expiresAt = '2026-12-17T10:00:00+01:00'), /expiresAt/);
+    reject(
+      (d) => ((d.tokens as Array<Record<string, unknown>>)[0]!.expiresAt = '2026-12-17T10:00:00+01:00'),
+      /expiresAt/,
+    );
     reject((d) => ((d.barred as Array<Record<string, unknown>>)[0]!.since = 'yesterday'), /since/);
     reject((d) => ((d.barred as Array<Record<string, unknown>>)[0]!.generation = -1), /generation/);
     reject((d) => ((d.barred as Array<Record<string, unknown>>)[0]!.generation = 1.5), /generation/);
@@ -121,10 +124,13 @@ describe('adapter store codec', () => {
     reject((d) => (d.tokens = {}), /tokens/);
   });
   test('the parser rejects duplicates (token id, subject, profile, bar)', () => {
-    reject((d) => ((d.tokens as unknown[]).push({ ...(d.tokens as Array<Record<string, unknown>>)[0] })), /duplicate/);
-    reject((d) => ((d.subjects as unknown[]).push({ ...(d.subjects as Array<Record<string, unknown>>)[0] })), /duplicate/);
-    reject((d) => ((d.profiles as unknown[]).push('dev')), /duplicate/);
-    reject((d) => ((d.barred as unknown[]).push({ ...(d.barred as Array<Record<string, unknown>>)[0] })), /duplicate/);
+    reject((d) => (d.tokens as unknown[]).push({ ...(d.tokens as Array<Record<string, unknown>>)[0] }), /duplicate/);
+    reject(
+      (d) => (d.subjects as unknown[]).push({ ...(d.subjects as Array<Record<string, unknown>>)[0] }),
+      /duplicate/,
+    );
+    reject((d) => (d.profiles as unknown[]).push('dev'), /duplicate/);
+    reject((d) => (d.barred as unknown[]).push({ ...(d.barred as Array<Record<string, unknown>>)[0] }), /duplicate/);
   });
   test('the parser rejects text that is not JSON, and a non-object', () => {
     expect(() => parseAdapterStore('{not json')).toThrow(McpCodecError);
@@ -137,7 +143,15 @@ describe('adapter store codec', () => {
     expect(() => serializeAdapterStore(bad)).toThrow(McpCodecError);
   });
   test('an empty store round-trips', () => {
-    const empty: McpAdapterStoreV1 = { version: 1, revision: 0, source: { epoch: 'f'.repeat(32), revision: 0 }, tokens: [], subjects: [], profiles: [], barred: [] };
+    const empty: McpAdapterStoreV1 = {
+      version: 1,
+      revision: 0,
+      source: { epoch: 'f'.repeat(32), revision: 0 },
+      tokens: [],
+      subjects: [],
+      profiles: [],
+      barred: [],
+    };
     const text = serializeAdapterStore(empty);
     expect(parseAdapterStore(text)).toEqual(empty);
   });
@@ -162,7 +176,16 @@ describe('adapter config codec', () => {
   test('canonical and round-trips, with and without the optional parts', () => {
     const text = serializeAdapterConfig(full);
     expect(Object.keys(JSON.parse(text))).toEqual(['version', 'resourceMetadataUrl', 'oauth']);
-    expect(Object.keys(JSON.parse(text).oauth)).toEqual(['issuer', 'audience', 'scope', 'jwksUrl', 'introspectionUrl', 'clientId', 'introspectionCacheMs', 'introspectionTimeoutMs']);
+    expect(Object.keys(JSON.parse(text).oauth)).toEqual([
+      'issuer',
+      'audience',
+      'scope',
+      'jwksUrl',
+      'introspectionUrl',
+      'clientId',
+      'introspectionCacheMs',
+      'introspectionTimeoutMs',
+    ]);
     expect(parseAdapterConfig(text)).toEqual(full);
     const bare = serializeAdapterConfig({ version: 1 });
     expect(bare).toBe('{\n  "version": 1\n}\n');
@@ -188,11 +211,37 @@ describe('adapter config codec', () => {
     bad((d) => (d.oauth.jwksUrl = 'ftp://x/y'));
     bad((d) => (d.resourceMetadataUrl = 'x'));
     bad((d) => delete d.oauth.clientId);
+    bad((d) => (d.oauth.introspectionClientId = ''));
+    bad((d) => (d.oauth.introspectionClientId = 7));
+  });
+
+  test('the introspection client id is optional: written after the client id when present, absent otherwise', () => {
+    const withClient: McpAdapterConfigV1 = {
+      ...full,
+      oauth: { ...full.oauth!, introspectionClientId: 'hola-mcp-introspection' },
+    };
+    const text = serializeAdapterConfig(withClient);
+    expect(Object.keys(JSON.parse(text).oauth)).toEqual([
+      'issuer',
+      'audience',
+      'scope',
+      'jwksUrl',
+      'introspectionUrl',
+      'clientId',
+      'introspectionClientId',
+      'introspectionCacheMs',
+      'introspectionTimeoutMs',
+    ]);
+    expect(parseAdapterConfig(text)).toEqual(withClient);
+    expect(parseAdapterConfig(serializeAdapterConfig(full)).oauth).not.toHaveProperty('introspectionClientId');
   });
 });
 
 describe('adapter usage codec', () => {
-  const usage: McpAdapterUsageV1 = { version: 1, lastUsed: { bbbbbbbbbbbb: '2026-12-17T10:01:00Z', aaaaaaaaaaaa: '2026-12-17T10:00:00Z' } };
+  const usage: McpAdapterUsageV1 = {
+    version: 1,
+    lastUsed: { bbbbbbbbbbbb: '2026-12-17T10:01:00Z', aaaaaaaaaaaa: '2026-12-17T10:00:00Z' },
+  };
   test('canonical (sorted ids) and round-trips', () => {
     const text = serializeAdapterUsage(usage);
     expect(Object.keys(JSON.parse(text).lastUsed)).toEqual(['aaaaaaaaaaaa', 'bbbbbbbbbbbb']);
@@ -200,7 +249,9 @@ describe('adapter usage codec', () => {
   });
   test('rejects a bad id, a bad timestamp, an unknown key and a wrong version', () => {
     expect(() => parseAdapterUsage(JSON.stringify({ version: 1, lastUsed: { nope: T } }))).toThrow(McpCodecError);
-    expect(() => parseAdapterUsage(JSON.stringify({ version: 1, lastUsed: { aaaaaaaaaaaa: 'x' } }))).toThrow(McpCodecError);
+    expect(() => parseAdapterUsage(JSON.stringify({ version: 1, lastUsed: { aaaaaaaaaaaa: 'x' } }))).toThrow(
+      McpCodecError,
+    );
     expect(() => parseAdapterUsage(JSON.stringify({ version: 1, lastUsed: {}, extra: 1 }))).toThrow(McpCodecError);
     expect(() => parseAdapterUsage(JSON.stringify({ version: 3, lastUsed: {} }))).toThrow(McpCodecError);
   });
