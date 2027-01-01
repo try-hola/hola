@@ -14,6 +14,12 @@ the [releases page](https://github.com/try-hola/hola/releases).
   the ones 0.11.0-rc.27 was built with, and the Compose stack names Traefik, Postgres and the
   Authentik server and LDAP outpost by tag and digest. A newer build under the same tag now
   arrives only with a release that updates the digest (#900).
+- **The dashboard loads in smaller pieces** (#893): each page's code is now fetched when you first
+  open it, and shared libraries are cached separately. The first load downloads about 449 kB of
+  JavaScript instead of 832 kB (136 kB instead of 231 kB compressed). If a page can't be loaded,
+  for example because Hola was updated while the tab was open, the page area offers a reload and
+  the navigation stays usable. The web build now fails if the JavaScript outgrows a size budget
+  (#897).
 - Browser sessions are read from memory (#894): the server reads `config/sessions.json` once and
   no longer reads it on every request that carries a session cookie. Each change is still written
   to the file atomically, so sessions, revocations and expiry behave as before across restarts. The
@@ -29,6 +35,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
   (not `privileged` or `user`). Networks must use the `bridge` driver, with only the
   `enable_icc`, `enable_ip_masquerade` and `mtu` driver options. Every key used by the current
   catalog apps is still accepted (#902).
+
 ### Fixed
 
 - **HTTP metrics keep a bounded number of series** (#888): `http_requests` and
