@@ -157,7 +157,7 @@ export function configuredTrustedHosts(env: Record<string, string | undefined> =
  * entry so that a configured bare domain matches an origin on the default port
  * and a configured `host:port` matches exactly.
  */
-function originIsTrusted(origin: string, host: string | null, trustedHosts: string[]): boolean {
+export function originIsTrusted(origin: string, host: string | null, trustedHosts: string[]): boolean {
   let parsed: URL;
   try {
     parsed = new URL(origin);
@@ -219,10 +219,7 @@ function hostOfUrl(url: string): string | null {
 }
 
 /** Read the intent off a real request. */
-export function mutationIntentOf(
-  req: Request,
-  env: Record<string, string | undefined> = process.env,
-): MutationIntent {
+export function mutationIntentOf(req: Request, env: Record<string, string | undefined> = process.env): MutationIntent {
   return {
     method: req.method,
     credentialSource: resolveCredential(req)?.source ?? null,

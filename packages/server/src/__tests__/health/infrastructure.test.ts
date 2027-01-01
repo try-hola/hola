@@ -110,21 +110,33 @@ describe('Health and Infrastructure', () => {
   });
 
   describe('CORS Support', () => {
+    // The test environment runs with auth off, where CORS names only the
+    // dashboard's own origins (#890); `cors.test.ts` covers auth-on `*`.
+    const DASHBOARD = new URL(BASE_URL).origin;
+
     it('should handle preflight requests', async () => {
       const response = await fetch(`${BASE_URL}${API.hello}`, {
         method: 'OPTIONS',
+        headers: { origin: DASHBOARD },
       });
 
       expect(response.status).toBe(204);
-      expect(response.headers.get('access-control-allow-origin')).toBe('*');
+      expect(response.headers.get('access-control-allow-origin')).toBe(DASHBOARD);
       expect(response.headers.get('access-control-allow-methods')).toContain('GET');
       expect(response.headers.get('access-control-allow-headers')).toContain('x-request-id');
     });
 
     it('should include CORS headers in responses', async () => {
-      const response = await fetch(`${BASE_URL}${API.hello}`);
+      const response = await fetch(`${BASE_URL}${API.hello}`, { headers: { origin: DASHBOARD } });
 
-      expect(response.headers.get('access-control-allow-origin')).toBe('*');
+      expect(response.headers.get('access-control-allow-origin')).toBe(DASHBOARD);
+    });
+
+    it('should not allow another origin while auth is off', async () => {
+      const response = await fetch(`${BASE_URL}${API.hello}`, { headers: { origin: 'https://elsewhere.example' } });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('access-control-allow-origin')).toBeNull();
     });
   });
 
@@ -143,36 +155,12 @@ describe('Health and Infrastructure', () => {
     });
   });
 
-  describe('Phase 0 Specific Endpoints', () => {
-    it('should provide feature flags information', async () => {
-      const response = await fetch(`${BASE_URL}/api/phase0/features`);
-
-      expect(response.status).toBe(200);
-      expect(response.headers.get('content-type')).toContain('application/json');
-
-      const data = await response.json();
-      expect(data).toHaveProperty('phase', 'Phase 0 - Foundations');
-      expect(data).toHaveProperty('featureFlags');
-      expect(data).toHaveProperty('config');
-      expect(data).toHaveProperty('services');
-
-      // Verify service infrastructure is available
-      expect(data.services).toHaveProperty('logging', true);
-      expect(data.services).toHaveProperty('metrics', true);
-      expect(data.services).toHaveProperty('healthChecks', true);
-      expect(data.services).toHaveProperty('serviceFactory', true);
-    });
-
-    it('should provide service factory status', async () => {
-      const response = await fetch(`${BASE_URL}/api/phase0/services`);
-
-      expect(response.status).toBe(200);
-      expect(response.headers.get('content-type')).toContain('application/json');
-
-      const data = await response.json();
-      expect(data).toHaveProperty('status', 'healthy');
-      expect(data).toHaveProperty('services');
-      expect(Array.isArray(data.services)).toBe(true);
+  describe('Removed scaffolding (#890)', () => {
+    it('no longer serves the Phase 0 feature-flag and service endpoints', async () => {
+      for (const path of ['/api/phase0/features', '/api/phase0/services']) {
+        const response = await fetch(`${BASE_URL}${path}`);
+        expect(response.status).toBe(404);
+      }
     });
   });
 
