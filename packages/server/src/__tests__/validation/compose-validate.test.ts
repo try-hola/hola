@@ -313,33 +313,44 @@ services:
       expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_SERVICE_NAME');
     });
 
-    test.each(['hola-server', 'hola-web', 'traefik', 'traefik-init', 'authentik-postgres', 'authentik-server', 'authentik-worker', 'authentik-ldap'])(
-      'a service named %s, an alias of a platform container on the shared network, is rejected (#622)',
-      (name) => {
-        const yaml = `
+    test.each([
+      'hola-server',
+      'hola-web',
+      'traefik',
+      'traefik-init',
+      'authentik-postgres',
+      'authentik-server',
+      'authentik-worker',
+      'authentik-ldap',
+    ])('a service named %s, an alias of a platform container on the shared network, is rejected (#622)', (name) => {
+      const yaml = `
 services:
   ${name}:
     image: nginx:1.27
 `;
-        expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_SERVICE_NAME');
-      },
-    );
+      expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_SERVICE_NAME');
+    });
 
     test('platform names are matched case-insensitively (DNS is)', () => {
-      expect(codes(validateComposeDocument('services:\n  Traefik:\n    image: nginx:1.27\n'))).toContain('RESERVED_SERVICE_NAME');
+      expect(codes(validateComposeDocument('services:\n  Traefik:\n    image: nginx:1.27\n'))).toContain(
+        'RESERVED_SERVICE_NAME',
+      );
     });
 
     test('a container_name or an alias that is a platform name is rejected, on any network (#622)', () => {
       const cn = 'services:\n  web:\n    image: nginx:1.27\n    container_name: Hola-Server\n';
       expect(codes(validateComposeDocument(cn))).toContain('RESERVED_SERVICE_NAME');
-      const alias = 'services:\n  web:\n    image: nginx:1.27\n    networks:\n      default:\n        aliases: [traefik]\n';
+      const alias =
+        'services:\n  web:\n    image: nginx:1.27\n    networks:\n      default:\n        aliases: [traefik]\n';
       expect(codes(validateComposeDocument(alias))).toContain('RESERVED_SERVICE_NAME');
-      const ok = 'services:\n  web:\n    image: nginx:1.27\n    container_name: my-web\n    networks:\n      default:\n        aliases: [front]\n';
+      const ok =
+        'services:\n  web:\n    image: nginx:1.27\n    container_name: my-web\n    networks:\n      default:\n        aliases: [front]\n';
       expect(codes(validateComposeDocument(ok))).not.toContain('RESERVED_SERVICE_NAME');
     });
 
     test('a package cannot declare the shared hola network itself (#622)', () => {
-      const yaml = 'services:\n  web:\n    image: nginx:1.27\n    networks: [hola]\nnetworks:\n  hola:\n    external: true\n';
+      const yaml =
+        'services:\n  web:\n    image: nginx:1.27\n    networks: [hola]\nnetworks:\n  hola:\n    external: true\n';
       expect(codes(validateComposeDocument(yaml))).toContain('RESERVED_NETWORK_NAME');
     });
 
@@ -453,12 +464,7 @@ services:
     });
 
     test('pinned: the docker socket, docker log dir, and their parents are rejected (spec 004 FR-025)', () => {
-      const paths = [
-        '/var/run/docker.sock',
-        '/var/lib/docker/containers',
-        '/var/lib/docker',
-        '/var/run',
-      ];
+      const paths = ['/var/run/docker.sock', '/var/lib/docker/containers', '/var/lib/docker', '/var/run'];
       for (const p of paths) {
         const yaml = `services:\n  web:\n    image: nginx:1.27\n    volumes:\n      - ${p}:${p}\n`;
         expect(codes(validateComposeDocument(yaml))).toContain('VOLUME_NOT_UNDER_APP_DATA');

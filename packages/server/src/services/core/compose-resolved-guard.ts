@@ -126,7 +126,12 @@ export function uncontainedBindMounts(
   // The platform's own socket grant (the container-logs proxy) is a `volumes:`
   // bind, so no service the platform injects uses it.
   for (const service of apiSocketServices(config)) {
-    bad.push({ service, source: 'Docker API socket', target: '', reason: 'is bound by use_api_socket, which hands the container control of the host' });
+    bad.push({
+      service,
+      source: 'Docker API socket',
+      target: '',
+      reason: 'is bound by use_api_socket, which hands the container control of the host',
+    });
   }
   for (const mount of resolvedBindMounts(config)) {
     if (!mount.source) {
@@ -160,7 +165,5 @@ export function apiSocketServices(config: unknown): string[] {
 
 /** One human-readable line per refusal, for the error the deploy fails with. */
 export function describeUncontained(mounts: readonly UncontainedBindMount[]): string {
-  return mounts
-    .map((m) => `${m.service}: '${m.source}'${m.target ? ` → '${m.target}'` : ''} ${m.reason}`)
-    .join('; ');
+  return mounts.map((m) => `${m.service}: '${m.source}'${m.target ? ` → '${m.target}'` : ''} ${m.reason}`).join('; ');
 }
