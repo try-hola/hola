@@ -459,6 +459,11 @@ services:
   # Opt-in: only started when the `authentik` compose profile is active
   # (scripts/install.sh sets COMPOSE_PROFILES=authentik when HOLA_AUTH_MODE=authentik).
   # Server + worker + Postgres. Redis is NOT required (removed in Authentik 2025.10).
+  # The Authentik pins move one upstream release line at a time: a bump appends a
+  # step to authentik-upgrade-path.json and moves these three pins to it (a test
+  # checks they agree), and scripts/authentik-upgrade.sh walks an existing
+  # database through every line in between (docs/OPERATIONS.md, "Upgrading
+  # Authentik"). The server, the worker and the LDAP outpost run one version.
   # The proxy outpost is embedded in authentik-server; the LDAP outpost (PR4) is added
   # separately. We deliberately do NOT mount the Docker socket here — Hola runs any
   # outposts as its own compose services rather than letting Authentik spawn them.
@@ -486,7 +491,7 @@ services:
       retries: 5
 
   authentik-server:
-    image: ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
     container_name: authentik-server
     profiles: [authentik]
     restart: unless-stopped
@@ -502,11 +507,24 @@ services:
       AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD:-}
       AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN:-}
       AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL:-akadmin@example.com}
+      # The external origin (scheme and host only). Authentik 2026.11 does not
+      # start without this Base URL setting; on an existing install it copies this
+      # value once into System > Settings when the setting is empty, and never
+      # overwrites it. install.sh derives it from HOLA_AUTHENTIK_DOMAIN. Releases
+      # before 2026.8 ignore it. Must match authentik-worker.
+      AUTHENTIK_WEB__BASE_URL: ${HOLA_AUTHENTIK_PUBLIC_URL:-}
+    # Upstream's own Compose file since 2026.2; the image sets TMPDIR=/dev/shm/.
+    shm_size: 512mb
     depends_on:
       authentik-postgres:
         condition: service_healthy
     volumes:
-      - authentik-media:/media
+      # Authentik 2025.12 moved local file storage under /data. The volume keeps
+      # its name and its contents (the old /media tree is exactly what belongs at
+      # /data/media); do NOT mount it at /data, which would shift every file one
+      # level up. scripts/authentik-upgrade.sh adds the old /media mount back for
+      # a step on a release before 2025.12.
+      - authentik-media:/data/media
       - authentik-templates:/templates
     # `default` (hola) for Traefik and the LDAP outpost; `identity` for its database.
     networks: [default, identity]
@@ -514,7 +532,7 @@ services:
     # authentik-server:9000) when HOLA_AUTH_MODE=authentik — not Docker labels.
 
   authentik-worker:
-    image: ghcr.io/goauthentik/server:2025.10@sha256:4b4f9ae106dbda902b836aa7a79d2f456b8302f090b862f7ad1bf268402730b2
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
     container_name: authentik-worker
     profiles: [authentik]
     restart: unless-stopped
@@ -532,11 +550,14 @@ services:
       AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD:-}
       AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN:-}
       AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL:-akadmin@example.com}
+      # See authentik-server; the two must match.
+      AUTHENTIK_WEB__BASE_URL: ${HOLA_AUTHENTIK_PUBLIC_URL:-}
+    shm_size: 512mb
     depends_on:
       authentik-postgres:
         condition: service_healthy
     volumes:
-      - authentik-media:/media
+      - authentik-media:/data/media
       - authentik-templates:/templates
       - authentik-certs:/certs
     networks: [default, identity]
@@ -554,7 +575,7 @@ services:
   # only then activates the profile. Operators never set either by hand; both
   # install and upgrade converge on a running outpost automatically.
   authentik-ldap:
-    image: ghcr.io/goauthentik/ldap:2025.10@sha256:c1b44f2236a6ff07f51ed1ef4813d57ca3c1491f1c4ea16434ee9e28ec1e6741
+    image: ghcr.io/goauthentik/ldap:2026.11.1@sha256:883a8de66da87649d1332c57546cfe3d9d05c6bf0e6c76d1e961f70e1c8c4b61
     container_name: authentik-ldap
     profiles: [authentik-ldap]
     restart: unless-stopped

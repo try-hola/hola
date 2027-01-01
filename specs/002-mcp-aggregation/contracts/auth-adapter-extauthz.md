@@ -249,7 +249,15 @@ introspection response body or `sub` in clear.
 
 `POST` to Authentik's introspection endpoint for the public MCP provider, authenticated with that
 provider's client id and its Authentik-generated client secret, read from
-`runtime/mcp/adapter/introspection.secret` (Decision 11). The PoC sourced the same credential at
+`runtime/mcp/adapter/introspection.secret` (Decision 11).
+
+From Authentik 2025.12 the endpoint answers a request authenticated as a public client with
+`active: false` for every token, and introspects a token of another provider only for a
+confidential provider that the issuing provider lists in `jwt_federation_providers`. Hola therefore
+provisions `hola-mcp-introspection`: confidential, with no application (so none of its grants
+issues a token), and the only provider the MCP provider federates with. `config.json` names it as
+`introspectionClientId` and `introspection.secret` holds its secret. On 2025.10 the MCP provider's
+own credentials stay in use, as that release introspects a token only for its issuing provider. The PoC sourced the same credential at
 `poc/auth/scripts/bootstrap-authentik.mjs:202` and `poc/auth/scripts/render-config.mjs:72-77`.
 
 *(AGREED 2026-12-17: the JWKS and introspection URLs, issuer, audience, client id and cache bound

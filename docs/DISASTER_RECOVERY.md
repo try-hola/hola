@@ -45,6 +45,14 @@ name silently creates a new, empty volume and restores into that. The five
 `name:`, so they carry no prefix. They belong to MCP aggregation, which is
 experimental, not shipped and off by default; this runbook does not cover them.
 
+**Where `authentik-media` is mounted depends on the Authentik release.** From
+this release (Authentik 2026.11) the server and worker mount it at
+`/data/media`; releases before Authentik 2025.12 mounted it at `/media`. The
+volume and its contents are the same, and every command here archives or
+restores the volume through a helper container, so none of them names either
+path. An archive taken on the old release restores onto the new one as is.
+The database dump has its own rule about release lines (section 6).
+
 **The env record location is owned by spec 012.** The path is
 `<HOLA_APPS_BIND_ROOT>/.hola/<deploymentId>/env.json` (`0600` file in a `0700`
 directory), a sibling of the app's data root rather than inside it. Re-checked

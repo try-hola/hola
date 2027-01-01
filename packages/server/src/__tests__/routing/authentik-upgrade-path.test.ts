@@ -9,9 +9,11 @@
  * order, so the file's form is checked here as well as its content.
  */
 import { describe, test, expect } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseYAML } from 'yaml';
+
+import { AUTHENTIK_LDAP_IMAGE, AUTHENTIK_SERVER_IMAGE, authentikRunFlags } from '../helpers/authentik-image';
 
 const COMPOSE_DIR = join(import.meta.dir, '../../../../compose');
 const RAW = readFileSync(join(COMPOSE_DIR, 'authentik-upgrade-path.json'), 'utf8');
@@ -29,8 +31,14 @@ interface Step {
 const path = JSON.parse(RAW) as { format: number; steps: Step[] };
 const last = path.steps[path.steps.length - 1]!;
 
+interface ComposeService {
+  image?: string;
+  environment?: Record<string, string>;
+  volumes?: string[];
+  shm_size?: string;
+}
 const compose = parseYAML(readFileSync(join(COMPOSE_DIR, 'docker-compose.yml'), 'utf8')) as {
-  services: Record<string, { image?: string }>;
+  services: Record<string, ComposeService>;
 };
 const pin = (service: string): string => {
   const image = compose.services[service]?.image;
@@ -86,22 +94,63 @@ describe('authentik-upgrade-path.json', () => {
 });
 
 describe('the Compose Authentik pins equal the last step', () => {
-  // The Compose file may still name the line (`2025.10@sha256:…`, the form before #862)
-  // or the full patch (`2025.10.4@sha256:…`); either way it is the last step's image.
+  // The full patch tag, never the floating line (`2025.10@sha256:…` let pre-0.11 installs
+  // drift across patches, and it hides a patch bump from Dependabot).
   test.each([
     ['authentik-server', 'server'],
     ['authentik-worker', 'server'],
     ['authentik-ldap', 'ldap'],
   ] as const)('%s', (service, key) => {
-    const composed = split(pin(service));
-    const step = split(last[key]);
-    expect(composed.repo).toBe(step.repo);
-    expect(composed.digest).toBe(step.digest);
-    expect([last.version, last.line]).toContain(composed.tag);
+    expect(pin(service)).toBe(last[key]);
   });
 
   test('the server, the worker and the LDAP outpost run the same Authentik version', () => {
     expect(pin('authentik-worker')).toBe(pin('authentik-server'));
     expect(split(pin('authentik-ldap')).tag).toBe(split(pin('authentik-server')).tag);
+  });
+});
+
+describe('the Compose Authentik services carry what the pinned release needs', () => {
+  const both = ['authentik-server', 'authentik-worker'] as const;
+
+  // 2025.12 moved local file storage to /data. The volume keeps its name and its
+  // contents (the old /media tree), so it goes at /data/media; at /data every stored
+  // file would move one level up.
+  test.each(both)('%s mounts authentik-media at /data/media, and nothing at /media or /data', (service) => {
+    const targets = (compose.services[service]?.volumes ?? []).map((v) => v.split(':'));
+    expect(targets.filter(([, target]) => ['/media', '/data', '/data/media'].includes(target!))).toEqual([
+      ['authentik-media', '/data/media'],
+    ]);
+  });
+
+  // 2026.11 does not start without a Base URL; install.sh always writes HOLA_AUTHENTIK_PUBLIC_URL.
+  test.each(both)('%s sets AUTHENTIK_WEB__BASE_URL from HOLA_AUTHENTIK_PUBLIC_URL', (service) => {
+    expect(compose.services[service]?.environment?.AUTHENTIK_WEB__BASE_URL).toBe('${HOLA_AUTHENTIK_PUBLIC_URL:-}');
+  });
+
+  test("the server and the worker have the same shm_size, upstream's 512mb", () => {
+    expect(both.map((s) => compose.services[s]?.shm_size)).toEqual(['512mb', '512mb']);
+  });
+});
+
+describe('the integration suites run the pinned Authentik', () => {
+  test('the shared helper reads the Compose pins', () => {
+    expect(AUTHENTIK_SERVER_IMAGE).toBe(last.server);
+    expect(AUTHENTIK_LDAP_IMAGE).toBe(last.ldap);
+    expect(authentikRunFlags('http://127.0.0.1:1')).toEqual([
+      '--shm-size',
+      '512mb',
+      '-e',
+      'AUTHENTIK_WEB__BASE_URL=http://127.0.0.1:1',
+    ]);
+  });
+
+  // A suite that named its own image drifted from the pin before (a floating `2025.10` tag).
+  test('no suite names an Authentik image itself', () => {
+    const dir = join(import.meta.dir, '../integration');
+    const offenders = readdirSync(dir)
+      .filter((f) => f.endsWith('.ts'))
+      .filter((f) => /goauthentik\/(server|ldap)/.test(readFileSync(join(dir, f), 'utf8')));
+    expect(offenders).toEqual([]);
   });
 });

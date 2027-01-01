@@ -2072,7 +2072,7 @@
       ],
       "blockers": [
         {
-          "what": "Hola-branded Authentik sign-in pages not implemented; needs a running Authentik 2025.10 to build against",
+          "what": "Hola-branded Authentik sign-in pages not implemented; needs a running Authentik 2026.11 to build against",
           "removableBy": "hola#408",
           "since": "2026-12-15",
           "open": true
@@ -4047,7 +4047,7 @@
           "open": true
         },
         {
-          "what": "The bundled Authentik (server and LDAP outpost, ghcr.io/goauthentik/*:2025.10) is out of upstream security support, which now covers only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31.",
+          "what": "The bundled Authentik (server and LDAP outpost) was on 2025.10, which is out of upstream security support; upstream now supports only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31. The Compose file on main now pins 2026.11.1, and `hola update` steps an existing database through every release line in between. That is not yet qualified on a disposable host, and no release candidate ships it yet.",
           "removableBy": "hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).",
           "since": "2026-12-31",
           "open": true

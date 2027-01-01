@@ -486,7 +486,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - Partial: SSO coverage (native-oidc, forward-auth, native-ldap, none) and access recovery documented; diagnostics report an auth-branding check when a branding status is supplied. Authentik login branding itself (ensureBrand) NOT implemented.
 - Evidence `pass` (pass 3664, fail 0, skip 6) at `3fddb4e` on 2026-12-15: `bun run test` [devcontainer (Linux, no Docker daemon, no Proxmox, no tailnet), Bun 1.3.14]
   - Hermetic re-run on main 3fddb4e: server 2549 pass, web 489 pass, cli 626 pass (6 skipped); release package run separately. Anchors re-read with gh api on 2026-12-15: hola#408 open. Hermetic only: it proves nothing about a real host.
-- Blocker (open) since 2026-12-15: Hola-branded Authentik sign-in pages not implemented; needs a running Authentik 2025.10 to build against Removable by: hola#408
+- Blocker (open) since 2026-12-15: Hola-branded Authentik sign-in pages not implemented; needs a running Authentik 2026.11 to build against Removable by: hola#408
 
 #### Task 22: Add doctor/diagnostic export with secrets removed, actionable errors.
 
@@ -919,7 +919,7 @@ Plan of record: https://app.notion.com/p/434acfdc54e8816a8922ea9da6d28a1c (revie
   - Not verified. Hermetic regression of F01-F16 passes (docs/security/september-findings.md); every real-host column is NOT RUN (hola#691).
   - docs/security/september-findings.md
 - Blocker (open) since 2026-12-15: Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656). Removable by: Owner provides the infrastructure; the findings are re-run on the candidate.
-- Blocker (open) since 2026-12-31: The bundled Authentik (server and LDAP outpost, ghcr.io/goauthentik/*:2025.10) is out of upstream security support, which now covers only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31. Removable by: hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).
+- Blocker (open) since 2026-12-31: The bundled Authentik (server and LDAP outpost) was on 2025.10, which is out of upstream security support; upstream now supports only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31. The Compose file on main now pins 2026.11.1, and `hola update` steps an existing database through every release line in between. That is not yet qualified on a disposable host, and no release candidate ships it yet. Removable by: hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).
 
 #### Gate G04
 

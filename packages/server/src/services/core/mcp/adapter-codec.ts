@@ -45,7 +45,8 @@ function fail(message: string): never {
 function object(value: unknown, what: string, keys: readonly string[], optional: readonly string[] = []): Obj {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(`${what} must be an object`);
   const o = value as Obj;
-  for (const k of Object.keys(o)) if (!keys.includes(k) && !optional.includes(k)) fail(`${what} has an unknown key: ${k}`);
+  for (const k of Object.keys(o))
+    if (!keys.includes(k) && !optional.includes(k)) fail(`${what} has an unknown key: ${k}`);
   for (const k of keys) if (!(k in o)) fail(`${what} is missing: ${k}`);
   return o;
 }
@@ -56,7 +57,8 @@ function array(value: unknown, what: string): unknown[] {
 }
 
 function int(value: unknown, what: string, min = 0, max = Number.MAX_SAFE_INTEGER): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) fail(`${what} must be an integer in ${min}..${max}`);
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
+    fail(`${what} must be an integer in ${min}..${max}`);
   return value;
 }
 
@@ -66,7 +68,8 @@ function str(value: unknown, what: string): string {
 }
 
 function timestamp(value: unknown, what: string): string {
-  if (typeof value !== 'string' || !TIMESTAMP.test(value) || Number.isNaN(Date.parse(value))) fail(`${what} must be an RFC 3339 UTC timestamp`);
+  if (typeof value !== 'string' || !TIMESTAMP.test(value) || Number.isNaN(Date.parse(value)))
+    fail(`${what} must be an RFC 3339 UTC timestamp`);
   return value;
 }
 
@@ -92,11 +95,13 @@ function httpUrl(value: unknown, what: string): string {
   return s;
 }
 
-const byString = <T>(key: (t: T) => string) => (a: T, b: T): number => {
-  const x = key(a);
-  const y = key(b);
-  return x < y ? -1 : x > y ? 1 : 0;
-};
+const byString =
+  <T>(key: (t: T) => string) =>
+  (a: T, b: T): number => {
+    const x = key(a);
+    const y = key(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  };
 
 function unique<T>(items: T[], key: (t: T) => string, what: string): void {
   const seen = new Set<string>();
@@ -115,22 +120,36 @@ function validateStore(raw: unknown): McpAdapterStoreV1 {
   const o = object(raw, 'store', ['version', 'revision', 'source', 'tokens', 'subjects', 'profiles', 'barred']);
   if (o.version !== 1) fail('store version must be 1');
   const source = object(o.source, 'store source', ['epoch', 'revision']);
-  if (typeof source.epoch !== 'string' || !EPOCH.test(source.epoch)) fail('store source epoch must be 32 lowercase hex characters');
+  if (typeof source.epoch !== 'string' || !EPOCH.test(source.epoch))
+    fail('store source epoch must be 32 lowercase hex characters');
 
   const tokens: McpStoreToken[] = array(o.tokens, 'tokens').map((t, i) => {
     const e = object(t, `tokens[${i}]`, ['id', 'verifier', 'profile', 'expiresAt', 'revoked']);
     if (typeof e.id !== 'string' || !MCP_TOKEN_ID.test(e.id)) fail(`tokens[${i}] token id is malformed`);
     if (typeof e.revoked !== 'boolean') fail(`tokens[${i}] revoked must be a boolean`);
-    return { id: e.id, verifier: sha(e.verifier, `tokens[${i}] verifier`), profile: profileId(e.profile, `tokens[${i}] profile`), expiresAt: timestamp(e.expiresAt, `tokens[${i}] expiresAt`), revoked: e.revoked };
+    return {
+      id: e.id,
+      verifier: sha(e.verifier, `tokens[${i}] verifier`),
+      profile: profileId(e.profile, `tokens[${i}] profile`),
+      expiresAt: timestamp(e.expiresAt, `tokens[${i}] expiresAt`),
+      revoked: e.revoked,
+    };
   });
   const subjects: McpStoreSubject[] = array(o.subjects, 'subjects').map((s, i) => {
     const e = object(s, `subjects[${i}]`, ['subject', 'profile']);
-    return { subject: sha(e.subject, `subjects[${i}] subject`), profile: profileId(e.profile, `subjects[${i}] profile`) };
+    return {
+      subject: sha(e.subject, `subjects[${i}] subject`),
+      profile: profileId(e.profile, `subjects[${i}] profile`),
+    };
   });
   const profiles: string[] = array(o.profiles, 'profiles').map((p, i) => profileId(p, `profiles[${i}]`));
   const barred: McpStoreBar[] = array(o.barred, 'barred').map((b, i) => {
     const e = object(b, `barred[${i}]`, ['profile', 'generation', 'since']);
-    return { profile: profileId(e.profile, `barred[${i}] profile`), generation: int(e.generation, `barred[${i}] generation`), since: timestamp(e.since, `barred[${i}] since`) };
+    return {
+      profile: profileId(e.profile, `barred[${i}] profile`),
+      generation: int(e.generation, `barred[${i}] generation`),
+      since: timestamp(e.since, `barred[${i}] since`),
+    };
   });
 
   unique(tokens, (t) => t.id, 'token id');
@@ -138,7 +157,15 @@ function validateStore(raw: unknown): McpAdapterStoreV1 {
   unique(profiles, (p) => p, 'profile');
   unique(barred, (b) => b.profile, 'bar for profile');
 
-  return { version: 1, revision: int(o.revision, 'store revision'), source: { epoch: source.epoch, revision: int(source.revision, 'store source revision') }, tokens, subjects, profiles, barred };
+  return {
+    version: 1,
+    revision: int(o.revision, 'store revision'),
+    source: { epoch: source.epoch, revision: int(source.revision, 'store source revision') },
+    tokens,
+    subjects,
+    profiles,
+    barred,
+  };
 }
 
 export function serializeAdapterStore(store: McpAdapterStoreV1): string {
@@ -147,10 +174,14 @@ export function serializeAdapterStore(store: McpAdapterStoreV1): string {
     version: 1,
     revision: v.revision,
     source: { epoch: v.source.epoch, revision: v.source.revision },
-    tokens: [...v.tokens].sort(byString((t) => t.id)).map((t) => ({ id: t.id, verifier: t.verifier, profile: t.profile, expiresAt: t.expiresAt, revoked: t.revoked })),
+    tokens: [...v.tokens]
+      .sort(byString((t) => t.id))
+      .map((t) => ({ id: t.id, verifier: t.verifier, profile: t.profile, expiresAt: t.expiresAt, revoked: t.revoked })),
     subjects: [...v.subjects].sort(byString((s) => s.subject)).map((s) => ({ subject: s.subject, profile: s.profile })),
     profiles: [...v.profiles].sort(),
-    barred: [...v.barred].sort(byString((b) => b.profile)).map((b) => ({ profile: b.profile, generation: b.generation, since: b.since })),
+    barred: [...v.barred]
+      .sort(byString((b) => b.profile))
+      .map((b) => ({ profile: b.profile, generation: b.generation, since: b.since })),
   };
   return `${JSON.stringify(canonical, null, 2)}\n`;
 }
@@ -163,15 +194,26 @@ export function parseAdapterStore(text: string): McpAdapterStoreV1 {
 // config.json
 // ---------------------------------------------------------------------------
 
-const OAUTH_KEYS = ['issuer', 'audience', 'scope', 'jwksUrl', 'introspectionUrl', 'clientId', 'introspectionCacheMs', 'introspectionTimeoutMs'] as const;
+const OAUTH_KEYS = [
+  'issuer',
+  'audience',
+  'scope',
+  'jwksUrl',
+  'introspectionUrl',
+  'clientId',
+  'introspectionCacheMs',
+  'introspectionTimeoutMs',
+] as const;
+const OAUTH_OPTIONAL_KEYS = ['introspectionClientId'] as const;
 
 function validateConfig(raw: unknown): McpAdapterConfigV1 {
   const o = object(raw, 'config', ['version'], ['resourceMetadataUrl', 'oauth']);
   if (o.version !== 1) fail('config version must be 1');
   const out: McpAdapterConfigV1 = { version: 1 };
-  if (o.resourceMetadataUrl !== undefined) out.resourceMetadataUrl = httpUrl(o.resourceMetadataUrl, 'config resourceMetadataUrl');
+  if (o.resourceMetadataUrl !== undefined)
+    out.resourceMetadataUrl = httpUrl(o.resourceMetadataUrl, 'config resourceMetadataUrl');
   if (o.oauth !== undefined) {
-    const a = object(o.oauth, 'config oauth', OAUTH_KEYS);
+    const a = object(o.oauth, 'config oauth', OAUTH_KEYS, OAUTH_OPTIONAL_KEYS);
     if (a.scope !== 'hola:mcp') fail("config oauth scope must be 'hola:mcp'");
     out.oauth = {
       issuer: str(a.issuer, 'config oauth issuer'),
@@ -180,6 +222,9 @@ function validateConfig(raw: unknown): McpAdapterConfigV1 {
       jwksUrl: httpUrl(a.jwksUrl, 'config oauth jwksUrl'),
       introspectionUrl: httpUrl(a.introspectionUrl, 'config oauth introspectionUrl'),
       clientId: str(a.clientId, 'config oauth clientId'),
+      ...(a.introspectionClientId !== undefined
+        ? { introspectionClientId: str(a.introspectionClientId, 'config oauth introspectionClientId') }
+        : {}),
       introspectionCacheMs: int(a.introspectionCacheMs, 'config oauth introspectionCacheMs', 0, 2000),
       introspectionTimeoutMs: int(a.introspectionTimeoutMs, 'config oauth introspectionTimeoutMs', 500, 3000),
     };
@@ -199,6 +244,7 @@ export function serializeAdapterConfig(config: McpAdapterConfigV1): string {
       jwksUrl: v.oauth.jwksUrl,
       introspectionUrl: v.oauth.introspectionUrl,
       clientId: v.oauth.clientId,
+      ...(v.oauth.introspectionClientId !== undefined ? { introspectionClientId: v.oauth.introspectionClientId } : {}),
       introspectionCacheMs: v.oauth.introspectionCacheMs,
       introspectionTimeoutMs: v.oauth.introspectionTimeoutMs,
     };
@@ -217,7 +263,8 @@ export function parseAdapterConfig(text: string): McpAdapterConfigV1 {
 function validateUsage(raw: unknown): McpAdapterUsageV1 {
   const o = object(raw, 'usage', ['version', 'lastUsed']);
   if (o.version !== 1) fail('usage version must be 1');
-  if (typeof o.lastUsed !== 'object' || o.lastUsed === null || Array.isArray(o.lastUsed)) fail('usage lastUsed must be an object');
+  if (typeof o.lastUsed !== 'object' || o.lastUsed === null || Array.isArray(o.lastUsed))
+    fail('usage lastUsed must be an object');
   const last = o.lastUsed as Obj;
   const lastUsed: Record<string, string> = {};
   for (const id of Object.keys(last)) {

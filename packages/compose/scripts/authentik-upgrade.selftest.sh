@@ -33,6 +33,7 @@ THREE_STEPS="{
 # --- The docker stub --------------------------------------------------------------
 # State files in $S: db_version (absent = no version table; the migration sets it
 # to the step's version), pg_running, state (server/worker "status|restarts|health"),
+# override-<version>.yml (the Compose override each step was started with),
 # and switches: fail_step / skip_log / no_migrate (a version), fail_after_row (a
 # version: the step writes its version row and then fails, which is the order
 # upstream's lifecycle/migrate.py runs them in), dump_fail, pull_fail, dup_groups
@@ -62,6 +63,7 @@ case "$1" in
           v=${img#*:}; v=${v%%@*}
           echo "$v" > "$S/running"
           echo "STEP $v" >> "$S/steps"
+          cp "$override" "$S/override-$v.yml"
           if is fail_step "$v"; then echo "exited|1|" > "$S/state"; exit 0; fi
           if is fail_after_row "$v"; then echo "$v" > "$S/db_version"; echo "exited|1|" > "$S/state"; exit 0; fi
           echo "running|0|healthy" > "$S/state"
@@ -162,11 +164,36 @@ echo false > "$S/pg_running"; echo 2 > "$S/psql_flaky"
 run_up
 [[ $rc == 0 && "$(cat "$S/psql_flaky")" == 0 ]] && ok "fresh database: queries that fail while it initialises are retried" || bad "initialising database ($rc): $(cat "$S/err")"
 
+# The shipped path: every install made before 0.11 is on a 2025.10.x database.
+SHIPPED_STEPS="2025.10.4 2025.12.6 2026.2.7 2026.5.10 2026.8.7 2026.11.1"
 stack - 2025.10.2
 run_up --plan
-[[ $rc == 0 ]] && grep -qx 'AUTHENTIK_UPGRADE_STATE=current' "$S/out" && grep -qx 'AUTHENTIK_UPGRADE_FROM=2025.10.2' "$S/out" \
-  && grep -qx 'AUTHENTIK_UPGRADE_TARGET=2025.10.4' "$S/out" && ! grep -q STEP= "$S/out" \
-  && ok "shipped path: a 2025.10.x database has no steps (the no-op today)" || bad "shipped path plan: $(cat "$S/out" "$S/err")"
+[[ $rc == 0 ]] && grep -qx 'AUTHENTIK_UPGRADE_STATE=steps' "$S/out" && grep -qx 'AUTHENTIK_UPGRADE_FROM=2025.10.2' "$S/out" \
+  && grep -qx 'AUTHENTIK_UPGRADE_TARGET=2026.11.1' "$S/out" \
+  && [[ "$(grep '^AUTHENTIK_UPGRADE_STEP=' "$S/out" | cut -d= -f2 | paste -sd' ' -)" == "$SHIPPED_STEPS" ]] \
+  && ok "shipped path: a 2025.10.x database steps through every line to 2026.11.1" || bad "shipped path plan: $(cat "$S/out" "$S/err")"
+run_up
+[[ $rc == 0 && "$(cat "$S/db_version")" == 2026.11.1 && "$(grep '^STEP' "$S/steps" | cut -d' ' -f2 | paste -sd' ' -)" == "$SHIPPED_STEPS" ]] \
+  && ok "shipped path: the run takes the database to 2026.11.1, one line at a time" || bad "shipped path run ($rc): $(cat "$S/steps" "$S/err")"
+# The Compose file is written for 2026.11 (authentik-media at /data/media). A step
+# on a release before 2025.12, which reads /media, gets the volume there too.
+media_at() { grep -c -- '- authentik-media:/media$' "$S/override-$1.yml" 2>/dev/null || true; }
+[[ "$(media_at 2025.10.4)" == 2 ]] && ok "a 2025.10 step mounts authentik-media at /media for the server and the worker" \
+  || bad "2025.10 step override: $(cat "$S/override-2025.10.4.yml" 2>&1)"
+extra=""
+for v in 2025.12.6 2026.2.7 2026.5.10 2026.8.7 2026.11.1; do
+  grep -q 'volumes:' "$S/override-$v.yml" 2>/dev/null && extra+="$v "
+  [[ -f "$S/override-$v.yml" ]] || extra+="$v(missing) "
+done
+[[ -z "$extra" ]] && ok "steps from 2025.12 on use the Compose file's own mounts" || bad "extra mounts on: $extra"
+[[ "$(grep -E '^  [a-z]' "$S/override-2025.10.4.yml" | paste -sd' ' -)" == "  authentik-server:   authentik-worker:" ]] \
+  && ok "the step override names only the server and the worker" || bad "override services: $(cat "$S/override-2025.10.4.yml")"
+
+stack - 2026.11.0
+run_up --plan
+[[ $rc == 0 ]] && grep -qx 'AUTHENTIK_UPGRADE_STATE=current' "$S/out" && grep -qx 'AUTHENTIK_UPGRADE_FROM=2026.11.0' "$S/out" \
+  && grep -qx 'AUTHENTIK_UPGRADE_TARGET=2026.11.1' "$S/out" && ! grep -q STEP= "$S/out" \
+  && ok "shipped path: a database on the pinned line has no steps" || bad "pinned-line plan: $(cat "$S/out" "$S/err")"
 run_up
 [[ $rc == 0 && "$(backups)" == 0 ]] && ! called '^stop|^pull|^exec authentik-postgres pg_dump' && ok "patch move: no backup, nothing stopped" || bad "patch run ($rc): $(cat "$S/err")"
 
@@ -174,7 +201,7 @@ stack - 2025.10.4 none
 run_up --plan
 [[ $rc == 0 ]] && grep -qx 'AUTHENTIK_UPGRADE_STATE=skip' "$S/out" && [[ ! -s "$S/calls" ]] && ok "HOLA_AUTH_MODE=none: skipped without touching docker" || bad "auth none"
 # install.sh reads the FIRST HOLA_AUTH_MODE line; the script must agree with it.
-stack - 2025.10.4
+stack - 2026.11.1
 printf 'HOLA_AUTH_MODE=authentik\nHOLA_AUTH_MODE=none\n' > "$ST/.env"
 run_up --plan
 [[ $rc == 0 ]] && grep -qx 'AUTHENTIK_UPGRADE_STATE=current' "$S/out" && ok "two HOLA_AUTH_MODE lines: the first wins, as in install.sh" || bad "duplicate auth mode: $(cat "$S/out")"
@@ -310,9 +337,15 @@ echo 2026.2.7 > "$S/fail_step"
 install_run
 [[ $rc != 0 ]] && ! grep -q '^STACK-UP' "$S/steps" && grep -q 'stack was not started on the new release' "$S/err" \
   && ok "install.sh stops when the upgrade fails" || bad "install after a failure ($rc): $(tail -5 "$S/err")"
+stack - 2026.11.1
+install_run
+[[ $rc == 0 ]] && grep -q '^STACK-UP' "$S/steps" && ! grep -q '^STEP' "$S/steps" && [[ "$(backups)" == 0 ]] \
+  && ok "install.sh with the shipped path on its pinned line: stack up, no backup" || bad "install no-op ($rc)"
 stack - 2025.10.4
 install_run
-[[ $rc == 0 ]] && grep -q '^STACK-UP' "$S/steps" && [[ "$(backups)" == 0 ]] && ok "install.sh with the shipped path: stack up, no backup" || bad "install no-op ($rc)"
+[[ $rc == 0 && "$(grep -E '^(STEP|STACK-UP)' "$S/steps" | head -7 | cut -d' ' -f1,2 | paste -sd'|' -)" == "STEP 2025.10.4|STEP 2025.12.6|STEP 2026.2.7|STEP 2026.5.10|STEP 2026.8.7|STEP 2026.11.1|STACK-UP -d" ]] \
+  && [[ "$(backups)" == 1 ]] && ok "install.sh with the shipped path from 2025.10.4: backup, every step, then the stack" \
+  || bad "install shipped path ($rc): $(cat "$S/steps" 2>/dev/null; tail -5 "$S/err")"
 
 if (( fails > 0 )); then echo "$fails failure(s)"; exit 1; fi
 echo "all authentik-upgrade checks passed"

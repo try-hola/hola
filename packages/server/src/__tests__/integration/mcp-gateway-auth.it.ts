@@ -8,7 +8,7 @@
  *  - the REAL auth adapter (`bun src/mcp-auth/main.ts`, uid 65533, group 64991, read-only root, no
  *    capabilities) fed by Hola's own `RealMcpAccessService`, `RealMcpAdapterStoreWriter` and the real
  *    file store; the gateway asks THIS adapter for every decision (no ext_authz stub);
- *  - Authentik 2025.10 (server, worker, PostgreSQL) provisioned through Hola's own provisioner, with
+ *  - Authentik (server, worker, PostgreSQL; the image docker-compose.yml pins) provisioned through Hola's own provisioner, with
  *    real authorization-code + PKCE logins;
  *  - Traefik with a throwaway `openssl` certificate, reading the route file Hola's own routing
  *    service emitted (`mcpRouteDecision` -> `emitMcpRoute`): every client call is `https://` through it;
@@ -50,6 +50,7 @@ import { RealAuthentikProvisionerService } from '../../services/core/provisioner
 import { mcpRouteDecision, RealRoutingService } from '../../services/core/routing';
 import { RealStorageService } from '../../services/core/storage';
 import { authorize, claims, tokensFor, type PkceContext } from '../helpers/authentik-pkce';
+import { AUTHENTIK_SERVER_IMAGE, authentikRunFlags, freeLocalPort } from '../helpers/authentik-image';
 import { anonymousVolumesOf, expectVolumesRemoved } from '../helpers/anonymous-volumes';
 import { isRoot, requireRoot } from '../helpers/require-root';
 import { tokenSecret } from '../mcp/token-parts';
@@ -82,7 +83,7 @@ const RUN = `sj${Date.now().toString(36)}`;
 const GATEWAY_IMAGE = DEFAULT_AGENTGATEWAY_IMAGE;
 const NODE = 'mirror.gcr.io/library/node:22-alpine';
 const BUN_BASE = 'mirror.gcr.io/oven/bun:1.4.5-slim';
-const AK_IMAGE = 'ghcr.io/goauthentik/server:2025.10';
+const AK_IMAGE = AUTHENTIK_SERVER_IMAGE;
 const PG_IMAGE = 'postgres:16-alpine';
 const TRAEFIK_IMAGE = 'traefik:v3.5.6';
 const ADAPTER_IMAGE = `${RUN}-mcp-auth-test:latest`;
@@ -370,6 +371,10 @@ function wrapDocker(real: RealDockerService): DockerService {
 }
 
 async function startAuthentik(): Promise<void> {
+  // Published on a port chosen up front, so the Base URL Authentik 2026.11 requires is
+  // the origin this suite reaches it at.
+  akPort = String(freeLocalPort());
+  AK = `http://127.0.0.1:${akPort}`;
   const akEnv = [
     '-e',
     `AUTHENTIK_SECRET_KEY=${SECRET_KEY}`,
@@ -385,6 +390,7 @@ async function startAuthentik(): Promise<void> {
     `AUTHENTIK_BOOTSTRAP_TOKEN=${BOOTSTRAP_TOKEN}`,
     '-e',
     `AUTHENTIK_BOOTSTRAP_PASSWORD=${PG_PASS}`,
+    ...authentikRunFlags(AK),
   ];
   await must(
     [
@@ -421,7 +427,7 @@ async function startAuthentik(): Promise<void> {
       '--label',
       'com.docker.compose.service=authentik-server',
       '-p',
-      '127.0.0.1::9000',
+      `127.0.0.1:${akPort}:9000`,
       ...akEnv,
       AK_IMAGE,
       'server',
@@ -432,8 +438,6 @@ async function startAuthentik(): Promise<void> {
     ['run', '-d', '--name', AKW, '--network', NET, '--label', `${RUN}=1`, ...akEnv, AK_IMAGE, 'worker'],
     'authentik worker',
   );
-  akPort = (await must(['port', AKS, '9000/tcp'], 'authentik port')).split('\n')[0]!.split(':').pop()!;
-  AK = `http://127.0.0.1:${akPort}`;
   akIp = await ipOf(AKS, NET);
 }
 

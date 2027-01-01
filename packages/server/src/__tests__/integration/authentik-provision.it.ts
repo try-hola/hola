@@ -17,6 +17,7 @@ import { randomBytes } from 'crypto';
 
 import { PROVISIONER_PERMISSIONS, RealAuthentikProvisionerService } from '../../services/core/provisioner';
 import type { AuthConfig } from '../../config/auth';
+import { AUTHENTIK_SERVER_IMAGE, authentikRunFlags } from '../helpers/authentik-image';
 
 const execAsync = promisify(exec);
 
@@ -46,7 +47,8 @@ const PG = 'hola-ak-it-pg';
 const SERVER = 'hola-ak-it-server';
 const WORKER = 'hola-ak-it-worker';
 const HOST_PORT = 9123;
-const IMAGE = 'ghcr.io/goauthentik/server:2025.10';
+// The image docker-compose.yml pins (server and worker run the same one).
+const IMAGE = AUTHENTIK_SERVER_IMAGE;
 const PG_IMAGE = 'docker.io/library/postgres:16-alpine';
 const SECRET_KEY = randomBytes(40).toString('hex');
 const PG_PASS = randomBytes(16).toString('hex');
@@ -213,7 +215,8 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     `-e AUTHENTIK_SECRET_KEY=${SECRET_KEY} ` +
     `-e AUTHENTIK_POSTGRESQL__HOST=${PG} -e AUTHENTIK_POSTGRESQL__USER=authentik ` +
     `-e AUTHENTIK_POSTGRESQL__PASSWORD=${PG_PASS} -e AUTHENTIK_POSTGRESQL__NAME=authentik ` +
-    `-e AUTHENTIK_BOOTSTRAP_TOKEN=${BOOTSTRAP_TOKEN} -e AUTHENTIK_BOOTSTRAP_PASSWORD=${PG_PASS}`;
+    `-e AUTHENTIK_BOOTSTRAP_TOKEN=${BOOTSTRAP_TOKEN} -e AUTHENTIK_BOOTSTRAP_PASSWORD=${PG_PASS} ` +
+    authentikRunFlags(BASE_URL).join(' ');
 
   beforeAll(async () => {
     // Clean any leftovers from a prior aborted run.
@@ -263,13 +266,16 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     // The provider really exists and carries the credentials Hola generated.
     const provider = (await akGet(`/api/v3/providers/oauth2/${result.ref.providerPk}/`)) as {
       status: number;
-      body: { client_id: string; redirect_uris: Array<{ url: string }> };
+      body: { client_id: string; redirect_uris: Array<{ url: string }>; grant_types: string[] };
     };
     expect(provider.status).toBe(200);
     expect(provider.body.client_id).toBe(result.env.CID);
     expect(JSON.stringify(provider.body.redirect_uris)).toContain(
       'https://gitea.example.com/user/oauth2/authentik/callback',
     );
+    // Authentik 2026.5+ refuses a grant type the provider does not list, and a provider
+    // created through the API without the list gets an empty one.
+    expect([...provider.body.grant_types].sort()).toEqual(['authorization_code', 'refresh_token']);
 
     // The application exists and points at the provider.
     const app = await akGet(`/api/v3/core/applications/${result.ref.applicationSlug}/`);
@@ -368,6 +374,14 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     await svc.deprovision({ deploymentId, ref: second.ref });
     expect((await akGet(`/api/v3/providers/proxy/${first.ref.providerPk}/`)).status).toBe(404);
   }, 120_000);
+
+  test('the Base URL system setting is the origin passed as AUTHENTIK_WEB__BASE_URL', async () => {
+    // Authentik 2026.11 does not start on an instance without one; Compose sets it from
+    // HOLA_AUTHENTIK_PUBLIC_URL, this suite from the origin it reaches Authentik at.
+    const settings = (await akGet('/api/v3/admin/settings/')) as { status: number; body: { base_url?: string } };
+    expect(settings.status).toBe(200);
+    expect(settings.body.base_url?.replace(/\/$/, '')).toBe(BASE_URL);
+  }, 60_000);
 
   test('every permission the provisioner role holds names exactly one Authentik permission', async () => {
     for (const perm of PROVISIONER_PERMISSIONS) {

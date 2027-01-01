@@ -6,7 +6,7 @@
 
 **Approval request:** Not ready for approval: 22 unmet condition(s); approval cannot be requested until they clear.
 
-Approval on record: absent. Input fingerprint: `5a3b2acd1bd6accbe9371d9bb23d801517d525c7166fbb342913d89a6abf1f55`.
+Approval on record: absent. Input fingerprint: `a41c86398ffd68d43f7bee7a1a8fb6a58967261c3e1a59d3d4901e8e607bafe8`.
 
 ## Why
 
@@ -84,7 +84,7 @@ Not frozen because:
 ### G03 open blockers
 
 - Real-host regression of the September findings F01-F16 on the candidate has not run (hola#691), and open security items remain (hola#478, hola#538, hola#552, hola#551, hola#656). Removable by: Owner provides the infrastructure; the findings are re-run on the candidate.
-- The bundled Authentik (server and LDAP outpost, ghcr.io/goauthentik/*:2025.10) is out of upstream security support, which now covers only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31. Removable by: hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).
+- The bundled Authentik (server and LDAP outpost) was on 2025.10, which is out of upstream security support; upstream now supports only 2026.8.x and 2026.11.x (hola#862). The owner set this as a 0.11.0 release blocker on 2026-12-31. The Compose file on main now pins 2026.11.1, and `hola update` steps an existing database through every release line in between. That is not yet qualified on a disposable host, and no release candidate ships it yet. Removable by: hola#862: a supported Authentik release is shipped, and it is qualified on a disposable host, covering both a fresh install and `hola update` from the current release (data, flows, files and backup/restore preserved).
 
 ### G04 open blockers
 

@@ -70,7 +70,7 @@ function installFetch(
     if (fromRbac) return fromRbac;
 
     if (method === 'GET' && url.pathname === '/api/v3/providers/ldap/') {
-      return json({ results: opts.existingProvider ? [{ pk: 99 }] : [] });
+      return json({ results: opts.existingProvider ? [{ pk: 99, name: 'hola-ldap' }] : [] });
     }
     if (method === 'GET' && url.pathname.startsWith('/api/v3/flows/instances/')) {
       // Distinct pks per slug so the assertions prove BOTH flows were resolved.
@@ -94,7 +94,14 @@ function installFetch(
     if (method === 'GET' && url.pathname === '/api/v3/outposts/instances/') {
       return json({
         results: opts.existingOutpost
-          ? [{ pk: 'outpost-uuid', token_identifier: 'ak-outpost-id', providers: opts.existingOutpost.providers }]
+          ? [
+              {
+                pk: 'outpost-uuid',
+                name: 'hola-ldap',
+                token_identifier: 'ak-outpost-id',
+                providers: opts.existingOutpost.providers,
+              },
+            ]
           : [],
       });
     }

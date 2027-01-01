@@ -38,6 +38,17 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+/** A paginated Authentik list answer: 20 rows a page unless `page_size` asks for more (at most 100). */
+function pagedRows(path: string, rows: unknown[]): Response {
+  const url = new URL(`http://x${path}`);
+  const size = Math.min(Number(url.searchParams.get('page_size') ?? 20), 100);
+  const page = Number(url.searchParams.get('page') ?? 1);
+  return json({
+    pagination: { next: page * size < rows.length ? page + 1 : 0, current: page, count: rows.length },
+    results: rows.slice((page - 1) * size, page * size),
+  });
+}
+
 /** Install a fetch that answers the Authentik endpoints the provisioner calls. */
 function installFetch(handler?: (call: RecordedCall) => Response | undefined) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -90,7 +101,7 @@ function installFetch(handler?: (call: RecordedCall) => Response | undefined) {
       return json({ pk: 55 }, 201);
     }
     if (method === 'GET' && url.pathname === '/api/v3/outposts/instances/') {
-      return json({ results: [{ pk: 1, providers: [] }] });
+      return json({ results: [{ pk: 1, name: 'authentik Embedded Outpost', providers: [] }] });
     }
     if (method === 'GET' && url.pathname.startsWith('/api/v3/outposts/instances/')) {
       return json({ pk: 1, providers: [55] });
@@ -353,11 +364,62 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     expect((patch.body as { signing_key?: string }).signing_key).toBe('signkey-pk');
   });
 
+  // Authentik 2026.5+ refuses an authorization request whose grant type the provider does not
+  // list, and a provider created through the API without the list gets an empty one.
+  test('native-oidc creates its provider with the authorization-code and refresh grants', async () => {
+    installFetch();
+    await new RealAuthentikProvisionerService(CONFIG).provision(OIDC_INPUT);
+    const created = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
+    expect((created.body as { grant_types?: string[] }).grant_types).toEqual(['authorization_code', 'refresh_token']);
+  });
+
+  test.each([
+    ['lacks them', ['implicit'], ['implicit', 'authorization_code', 'refresh_token']],
+    ['has them', ['refresh_token', 'authorization_code', 'password'], undefined],
+    ['reports no grant types (before 2026.5)', undefined, undefined],
+  ] as const)('native-oidc reuse of a provider that %s', async (_, current, patched) => {
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path === '/api/v3/providers/oauth2/42/') {
+        return json({ pk: 42, client_id: 'cid', client_secret: 'sec', property_mappings: [], grant_types: current });
+      }
+      return undefined;
+    });
+    await new RealAuthentikProvisionerService(CONFIG).provision({
+      ...OIDC_INPUT,
+      existingRef: { mode: 'native-oidc', providerPk: 42, applicationSlug: 'gitea-dep-abcd' },
+    });
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/v3/providers/oauth2/42/')!;
+    expect((patch.body as { grant_types?: string[] }).grant_types).toEqual(patched as string[] | undefined);
+  });
+
+  test('the dashboard client is created with the authorization-code and refresh grants, and healed on reuse', async () => {
+    let existing = false;
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path === '/api/v3/core/applications/hola-dashboard/') {
+        return existing ? json({ provider: 42 }) : json({ detail: 'Not found.' }, 404);
+      }
+      if (call.method === 'GET' && call.path === '/api/v3/providers/oauth2/42/') {
+        return json({ pk: 42, client_id: 'dash', client_secret: '', grant_types: ['authorization_code'] });
+      }
+      return undefined;
+    });
+    const input = { host: 'app.example.com', redirectPath: '/auth/callback', scopes: ['openid'] };
+    await new RealAuthentikProvisionerService(CONFIG).provisionPlatformOidc(input);
+    const created = calls.find((c) => c.method === 'POST' && c.path === '/api/v3/providers/oauth2/')!;
+    expect((created.body as { grant_types?: string[] }).grant_types).toEqual(['authorization_code', 'refresh_token']);
+
+    existing = true;
+    calls = [];
+    await new RealAuthentikProvisionerService(CONFIG).provisionPlatformOidc(input);
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/v3/providers/oauth2/42/')!;
+    expect((patch.body as { grant_types?: string[] }).grant_types).toEqual(['authorization_code', 'refresh_token']);
+  });
+
   test('native-oidc resolves scope mappings by managed id when scope_name is absent', async () => {
     // The polymorphic endpoint doesn't always surface scope_name; the `managed`
     // identifier is the stable fallback (issue #144).
     installFetch((call) => {
-      if (call.method === 'GET' && call.path === '/api/v3/propertymappings/all/')
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/propertymappings/all/?page_size='))
         return json({
           results: [
             { pk: 'pk-openid', managed: 'goauthentik.io/providers/oauth2/scope-openid' },
@@ -381,7 +443,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
   test('native-oidc still provisions (with no scope mappings) if listing them fails', async () => {
     // Best-effort: a 403/500 on the list must not abort the whole provision.
     installFetch((call) => {
-      if (call.method === 'GET' && call.path === '/api/v3/propertymappings/all/')
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/propertymappings/all/?page_size='))
         return new Response('denied', { status: 403 });
       return undefined;
     });
@@ -765,7 +827,16 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
       // Existing outpost still carries the broken default host + already has the
       // provider bound; the reuse re-pin must overwrite the host regardless.
       if (call.method === 'GET' && call.path === '/api/v3/outposts/instances/') {
-        return json({ results: [{ pk: 1, providers: [55], config: { authentik_host: 'http://0.0.0.0:9000' } }] });
+        return json({
+          results: [
+            {
+              pk: 1,
+              name: 'authentik Embedded Outpost',
+              providers: [55],
+              config: { authentik_host: 'http://0.0.0.0:9000' },
+            },
+          ],
+        });
       }
       return undefined;
     });
@@ -995,6 +1066,55 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     ).rejects.toThrow('authentik_policies.delete_policybinding');
   });
 
+  test('group bindings past the first page are seen: a bound group is not bound again, a stale one is removed', async () => {
+    const others = Array.from({ length: 120 }, (_, i) => ({ pk: `bind-user-${i}`, group: null }));
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'grp-finance' }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/policies/bindings/?target='))
+        return pagedRows(call.path, [
+          ...others,
+          { pk: 'bind-finance', group: 'grp-finance' },
+          { pk: 'bind-stale', group: 'grp-stale' },
+        ]);
+      if (call.method === 'DELETE' && call.path.startsWith('/api/v3/policies/bindings/'))
+        return new Response(null, { status: 204 });
+      return undefined;
+    });
+    await new RealAuthentikProvisionerService(CONFIG).provision({
+      deploymentId: 'dep-abcdef0123456789',
+      appName: 'grafana',
+      mode: 'forward-auth',
+      host: 'grafana.example.com',
+      forwardAuth: { allowedGroups: ['finance'] },
+    });
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v3/policies/bindings/')).toBe(false);
+    expect(
+      calls.filter((c) => c.method === 'DELETE' && c.path.startsWith('/api/v3/policies/bindings/')).map((c) => c.path),
+    ).toEqual(['/api/v3/policies/bindings/bind-stale/']);
+  });
+
+  test('the embedded outpost is found by its name, also past the first page and among other outposts', async () => {
+    const outposts = [
+      ...Array.from({ length: 110 }, (_, i) => ({ pk: 500 + i, name: `aaa-outpost-${i}`, providers: [] })),
+      { pk: 1, name: 'authentik Embedded Outpost', providers: [] },
+    ];
+    installFetch((call) => {
+      // As if the name filter were not honored: the provisioner must read on and match the name itself.
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/outposts/instances/?'))
+        return pagedRows(call.path, outposts);
+      return undefined;
+    });
+    await new RealAuthentikProvisionerService(CONFIG).provision({
+      deploymentId: 'dep-abcdef0123456789',
+      appName: 'grafana',
+      mode: 'forward-auth',
+      host: 'grafana.example.com',
+    });
+    const patches = calls.filter((c) => c.method === 'PATCH' && c.path.startsWith('/api/v3/outposts/instances/'));
+    expect(patches.map((c) => c.path)).toEqual(['/api/v3/outposts/instances/1/']);
+  });
+
   test('forward-auth deprovision detaches the outpost then deletes app + provider', async () => {
     installFetch();
     const svc = new RealAuthentikProvisionerService(CONFIG);
@@ -1031,7 +1151,11 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     // Located the orphan by its deterministic name, detached it from the embedded
     // outpost, then deleted the application (by slug) and the provider.
     expect(
-      calls.some((c) => c.method === 'GET' && c.path === '/api/v3/providers/proxy/?name__iexact=hola-webtop-1c3379a4'),
+      calls.some(
+        (c) =>
+          c.method === 'GET' &&
+          c.path === '/api/v3/providers/proxy/?name__iexact=hola-webtop-1c3379a4&page_size=100&page=1',
+      ),
     ).toBe(true);
     expect(calls.some((c) => c.method === 'PATCH' && c.path === '/api/v3/outposts/instances/1/')).toBe(true);
     const deletes = calls.filter((c) => c.method === 'DELETE').map((c) => c.path);
@@ -1041,7 +1165,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
 
   test('native-oidc deprovision-by-name deletes the app + provider by deterministic name (#346)', async () => {
     installFetch((call) => {
-      if (call.method === 'GET' && call.path.startsWith('/api/v3/providers/oauth2/?name__iexact=')) {
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/providers/oauth2/?name=')) {
         return json({ results: [{ pk: 42, name: 'hola-gitea-abcd0000' }] });
       }
       return undefined;
@@ -1053,6 +1177,89 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     const deletes = calls.filter((c) => c.method === 'DELETE').map((c) => c.path);
     expect(deletes).toContain('/api/v3/core/applications/hola-gitea-abcd0000/');
     expect(deletes).toContain('/api/v3/providers/oauth2/42/');
+  });
+
+  /**
+   * A provider list as Authentik answers it: name-ordered, 20 rows a page unless `page_size`
+   * asks for more (at most 100), and a filter the endpoint does not declare is IGNORED, so
+   * the whole list comes back. `declared` is the one name filter the endpoint has.
+   */
+  const providerList = (url: URL, rows: Array<{ pk: number; name: string }>, declared: string) => {
+    const value = url.searchParams.get(declared);
+    const matched =
+      value === null
+        ? rows
+        : rows.filter((r) =>
+            declared.endsWith('__iexact') ? r.name.toLowerCase() === value.toLowerCase() : r.name === value,
+          );
+    const size = Math.min(Number(url.searchParams.get('page_size') ?? 20), 100);
+    const page = Number(url.searchParams.get('page') ?? 1);
+    return json({
+      pagination: { next: page * size < matched.length ? page + 1 : 0, current: page, count: matched.length },
+      results: matched.slice((page - 1) * size, page * size),
+    });
+  };
+  const manyProviders = (target: { pk: number; name: string }, before = 130) => [
+    ...Array.from({ length: before }, (_, i) => ({
+      pk: 1000 + i,
+      name: `aaa-unrelated-${String(i).padStart(3, '0')}`,
+    })),
+    target,
+  ];
+
+  test('native-oidc deprovision-by-name finds its provider among more than 20 (the OAuth2 list declares `name`, not `name__iexact`)', async () => {
+    const rows = manyProviders({ pk: 42, name: 'hola-gitea-abcd0000' }, 25);
+    installFetch((call) => {
+      const url = new URL(`http://x${call.path}`);
+      if (call.method === 'GET' && url.pathname === '/api/v3/providers/oauth2/') return providerList(url, rows, 'name');
+      return undefined;
+    });
+    await new RealAuthentikProvisionerService(CONFIG).deprovision({
+      deploymentId: 'gitea-abcd0000',
+      appName: 'gitea',
+      mode: 'native-oidc',
+    });
+    const lists = calls.filter((c) => c.method === 'GET' && c.path.startsWith('/api/v3/providers/oauth2/?'));
+    expect(lists.map((c) => c.path)).toEqual([
+      '/api/v3/providers/oauth2/?name=hola-gitea-abcd0000&page_size=100&page=1',
+    ]);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/v3/providers/oauth2/42/')).toBe(true);
+  });
+
+  test('the old undeclared `name__iexact` on the OAuth2 list returns an unrelated first page', async () => {
+    // What the previous request met: the filter ignored, the first 20 rows, none of them the target.
+    const rows = manyProviders({ pk: 42, name: 'hola-gitea-abcd0000' }, 25);
+    const old = await providerList(
+      new URL('http://x/api/v3/providers/oauth2/?name__iexact=hola-gitea-abcd0000'),
+      rows,
+      'name',
+    ).json();
+    expect(old.results).toHaveLength(20);
+    expect(old.results.some((r: { name: string }) => r.name === 'hola-gitea-abcd0000')).toBe(false);
+  });
+
+  test('a provider is found on a later page when the list comes back unfiltered, and the name is matched ignoring case', async () => {
+    const rows = manyProviders({ pk: 55, name: 'Hola-Webtop-1C3379A4' });
+    installFetch((call) => {
+      const url = new URL(`http://x${call.path}`);
+      // An Authentik that did not honor the filter at all: every page must be read and matched here.
+      if (call.method === 'GET' && url.pathname === '/api/v3/providers/proxy/')
+        return providerList(url, rows, 'unused');
+      return undefined;
+    });
+    await new RealAuthentikProvisionerService(CONFIG).deprovision({
+      deploymentId: 'webtop-1c3379a4',
+      appName: 'webtop',
+      mode: 'forward-auth',
+    });
+    expect(
+      calls.filter((c) => c.method === 'GET' && c.path.startsWith('/api/v3/providers/proxy/?')).map((c) => c.path),
+    ).toEqual([
+      '/api/v3/providers/proxy/?name__iexact=hola-webtop-1c3379a4&page_size=100&page=1',
+      '/api/v3/providers/proxy/?name__iexact=hola-webtop-1c3379a4&page_size=100&page=2',
+    ]);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/v3/providers/proxy/55/')).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path.startsWith('/api/v3/providers/proxy/1'))).toBe(false);
   });
 
   test('native-ldap deprovision-by-name deletes the bind account by username (#346)', async () => {
@@ -1326,6 +1533,24 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     // Group was created, then PATCHed to contain both superusers.
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v3/core/groups/')).toBe(true);
     expect(patchedUsers).toEqual([7, 9]);
+  });
+
+  test('ensureAdminGroup seeds every superuser, including those past the first page', async () => {
+    let patchedUsers: number[] | undefined;
+    const supers = Array.from({ length: 130 }, (_, i) => ({ pk: 1000 + i }));
+    installFetch((call) => {
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/groups/?name='))
+        return json({ results: [{ pk: 'g1', users: [] }] });
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/core/users/?is_superuser=true'))
+        return pagedRows(call.path, supers);
+      if (call.method === 'PATCH' && call.path === '/api/v3/core/groups/g1/') {
+        patchedUsers = (call.body as { users: number[] }).users;
+        return json({ pk: 'g1' });
+      }
+      return undefined;
+    });
+    await new RealAuthentikProvisionerService(CONFIG).ensureAdminGroup('hola-admins');
+    expect(patchedUsers).toEqual(supers.map((u) => u.pk));
   });
 
   test('ensureAdminGroup is best-effort: a backend error does not throw', async () => {
@@ -1713,7 +1938,11 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
       if (method === 'GET' && url.pathname === '/api/v3/core/groups/')
         return json({ results: [{ pk: 'grp-finance' }] });
       if (method === 'GET' && url.pathname.startsWith('/api/v3/outposts/instances/'))
-        return json({ pk: 1, providers: [55], results: [{ pk: 1, providers: [55] }] });
+        return json({
+          pk: 1,
+          providers: [55],
+          results: [{ pk: 1, name: 'authentik Embedded Outpost', providers: [55] }],
+        });
       return json({ results: [] });
     }) as typeof globalThis.fetch;
   });

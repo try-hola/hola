@@ -470,8 +470,9 @@ you have seen the refusal and understand why.
 
 ### Single sign-on (SSO)
 
-SSO is the default. `HOLA_AUTH_MODE=authentik` deploys **Authentik** alongside the
-stack and has Hola auto-provision each catalog app's auth on install (OIDC today);
+SSO is the default. `HOLA_AUTH_MODE=authentik` deploys **Authentik** (2026.11.1:
+the server, its worker and the LDAP outpost, one of the two release lines upstream
+supports with security fixes) alongside the stack and has Hola auto-provision each catalog app's auth on install (OIDC today);
 `hola init` always sets it and `install.sh` generates the bootstrap secrets and
 activates the `authentik` compose profile. Authentik needs ~2 GB RAM + Postgres,
 which is why a host with SSO needs at least 3 GiB of RAM (6 GiB recommended).
@@ -1368,6 +1369,26 @@ or set `HOLA_NO_UPDATE_NOTICE=1` to silence the per-command notice.
 
 ### Upgrading Authentik (release-line stepping)
 
+This release runs **Authentik 2026.11.1**. Releases up to 0.11.0-rc.28 ran
+2025.10, which upstream no longer supports, so the first `hola update` to this
+release steps every existing install through five release lines (below). Plan for it:
+
+- **Downloads:** one server image per step, about 345 MB (2025.12) to 414 MB
+  (2026.11) compressed, about 2 GB in all, plus the LDAP outpost image. Each
+  step's image is removed once the next one has run, so the host needs room for
+  the database backup and one image (about 1.5 GB) at a time; the script checks
+  before it stops anything.
+- **Downtime:** single sign-on, the dashboard and every app behind SSO are
+  unavailable while the steps run, roughly 2–5 minutes per step on a small host
+  (10–25 minutes in all), plus the download time of each image. Apps that do not
+  use SSO keep serving.
+- **What changes in the stack:** the `authentik-media` volume is now mounted at
+  `/data/media` (Authentik 2025.12 moved local file storage under `/data`; the
+  volume keeps its name and its contents, so backups and the disaster-recovery
+  commands are unchanged), the server and worker get `shm_size: 512mb` (upstream's
+  Compose file), and `AUTHENTIK_WEB__BASE_URL` is set from
+  `HOLA_AUTHENTIK_PUBLIC_URL` (below).
+
 Authentik does not support skipping a release line (`2025.10` → `2025.12` →
 `2026.2` …): every line between the one its database is on and the one a Hola
 release pins has to run, in order, at its latest patch, and from 2026.8 Authentik
@@ -1424,6 +1445,12 @@ the plan step without connecting.
    database is already on the target line, hola-server starts and re-provisions,
    and the LDAP outpost starts last on the matching version.
 
+The Compose file describes the pinned release, so a step on an older release gets
+back what a later one changed: a step on a release before 2025.12 also mounts
+`authentik-media` at `/media`, where those releases keep their files. Nothing
+else needs undoing: releases before 2026.8 ignore `AUTHENTIK_WEB__BASE_URL`, and
+a larger `/dev/shm` changes nothing for them.
+
 A failed step stops with a message that names the step, the version the
 database reports and the backup, stops the failed step's server and worker, and
 leaves the stopped services stopped. Fix the
@@ -1446,7 +1473,10 @@ lists the steps, oldest first:
 {
   "format": 1,
   "steps": [
-    {"line": "2025.10", "version": "2025.10.4", "server": "ghcr.io/goauthentik/server:2025.10.4@sha256:…", "ldap": "ghcr.io/goauthentik/ldap:2025.10.4@sha256:…"}
+    {"line": "2025.10", "version": "2025.10.4", "server": "ghcr.io/goauthentik/server:2025.10.4@sha256:…", "ldap": "ghcr.io/goauthentik/ldap:2025.10.4@sha256:…"},
+    {"line": "2025.12", "version": "2025.12.6", "server": "ghcr.io/goauthentik/server:2025.12.6@sha256:…", "ldap": "ghcr.io/goauthentik/ldap:2025.12.6@sha256:…"},
+    …
+    {"line": "2026.11", "version": "2026.11.1", "server": "ghcr.io/goauthentik/server:2026.11.1@sha256:…", "ldap": "ghcr.io/goauthentik/ldap:2026.11.1@sha256:…"}
   ]
 }
 ```
@@ -1458,8 +1488,8 @@ lists the steps, oldest first:
 - `server` and `ldap` are that version's images, as `tag@sha256:<index digest>`,
   with the tag equal to `version`.
 - The **last** step is the release's own pin: `authentik-server`,
-  `authentik-worker` and `authentik-ldap` in `docker-compose.yml` name its images
-  (by digest; the Compose tag may be the patch or the line).
+  `authentik-worker` and `authentik-ldap` in `docker-compose.yml` name exactly its
+  images (the full patch tag and the digest).
 - Each step sits on **one line** with its keys in this order: the script reads
   the file without `jq` or Python on the host.
 
@@ -1467,7 +1497,46 @@ A test (`packages/server/src/__tests__/routing/authentik-upgrade-path.test.ts`)
 fails when the Compose pins and the last step differ, when the server and the
 LDAP outpost name different versions, or when the file leaves this form. So a
 bump of the Authentik pin is: append one step per new line to the path, then
-move the Compose pins to the last one.
+move the Compose pins to the last one. The real-Authentik integration tests read
+the pin from `docker-compose.yml`, so they run the new release; Dependabot
+proposes the server and the LDAP outpost together, in its `authentik` group.
+
+**Settings that come with 2026.11.**
+
+- **Base URL.** Authentik 2026.11 does not start until its Base URL system setting
+  (System > Settings) is set. Compose passes `AUTHENTIK_WEB__BASE_URL` from
+  `HOLA_AUTHENTIK_PUBLIC_URL`, which `install.sh` writes as
+  `https://<HOLA_AUTHENTIK_DOMAIN>`. Authentik copies it into the setting only
+  while the setting is empty and never overwrites it. So if you later change
+  `HOLA_AUTHENTIK_DOMAIN`, also change **Base URL** in the Authentik admin
+  interface.
+- **Trusted proxies.** From 2026.8 Authentik believes `X-Forwarded-Proto` and the
+  other forwarded headers only from `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS`,
+  which by default covers the RFC 1918 private ranges, loopback and link-local.
+  Docker's default address pools fall inside it, so Traefik's requests are
+  trusted. On a host whose Docker daemon hands out networks outside those ranges
+  (`default-address-pools` in `daemon.json`), Authentik sees HTTPS requests as
+  HTTP, and sign-in fails or the OIDC issuer starts with `http://`. Check with
+  `curl -s https://<HOLA_AUTHENTIK_DOMAIN>/application/o/hola-dashboard/.well-known/openid-configuration`
+  (the `issuer` must start with `https://`); if it does not, add the `hola`
+  network's subnet (`docker network inspect hola`) to
+  `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` for both services in a Compose overlay.
+- **Listen address.** From 2026.5 Authentik listens on `[::]` instead of
+  `0.0.0.0`. A host that boots with IPv6 disabled in the kernel
+  (`ipv6.disable=1`) can fail to bind; set `AUTHENTIK_LISTEN__HTTP=0.0.0.0:9000`
+  for both services in a Compose overlay there. Hola's other services reach it
+  by name on the `hola` network either way.
+- **Bootstrap values.** From 2026.5 the bootstrap blueprint runs only until the
+  instance is set up, and an upgraded instance counts as set up. Changing
+  `AUTHENTIK_BOOTSTRAP_PASSWORD` or `AUTHENTIK_BOOTSTRAP_TOKEN` in `.env` no longer
+  changes anything in Authentik; change the password in the Authentik admin
+  interface instead. Hola never rotates them.
+- **OAuth2 grant types.** From 2026.5 each OAuth2 provider lists the grant types
+  it accepts, and one created through the API without the list accepts none.
+  Hola creates its providers with the authorization-code and refresh-token
+  grants and adds them to an existing provider that lacks them. Providers that
+  existed before the upgrade keep every grant type, which is what Authentik's
+  own migration gives them.
 
 ### Upgrade note: each app's Docker network is renamed (issue #622, fixed in #626)
 

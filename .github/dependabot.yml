@@ -121,11 +121,20 @@ updates:
   # are NOT tracked: Dependabot reads FROM lines, not apt packages. They are
   # bumped by hand (see the comment beside them).
   # Every bump here is a deliberate upgrade, never merged automatically:
-  # - Authentik must be upgraded one major release at a time, and Dependabot
-  #   proposes the newest, so treat its PR as the signal to plan the next step.
-  #   Check each step against the real-Authentik integration tests
-  #   (authentik-provision, mcp-gateway-auth, mcp-oauth: they pin the same tag)
-  #   and a qualification run, including `hola update` on an existing install.
+  # - Authentik must be upgraded one release line at a time, and Dependabot
+  #   proposes the newest, so treat its PR as the signal to plan the next step:
+  #   append one step per new line to packages/compose/authentik-upgrade-path.json
+  #   and move the pins to the last one. authentik-upgrade-path.test.ts fails a
+  #   PR that moves the pins without adding the steps, so a Dependabot PR that
+  #   jumps a line cannot go green on its own. The real-Authentik integration
+  #   tests (authentik-provision, mcp-gateway-auth, mcp-oauth) read the pin from
+  #   docker-compose.yml, so they run whatever the PR pins; check it with them and
+  #   a qualification run, including `hola update` on an existing install.
+  # - The server and the LDAP outpost must run the same Authentik version, so
+  #   the `authentik` group bumps both in ONE pull request ("bump the authentik
+  #   group"). Labels and the commit prefix belong to the whole entry (Dependabot
+  #   allows one entry per ecosystem and directory), so the group name is what
+  #   marks these PRs.
   # - Postgres majors need a data migration, so only minor and patch are offered.
   # - agentgateway is tracked by its pin file above; a hermetic test keeps the
   #   Compose reference equal to it, so it is ignored here.
@@ -141,6 +150,11 @@ updates:
       default-days: 7
     commit-message:
       prefix: "chore(platform)"
+    groups:
+      authentik:
+        patterns:
+          - "ghcr.io/goauthentik/server"
+          - "ghcr.io/goauthentik/ldap"
     ignore:
       - dependency-name: "ghcr.io/agentgateway/agentgateway"
       - dependency-name: "postgres"
