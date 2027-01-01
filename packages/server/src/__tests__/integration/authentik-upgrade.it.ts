@@ -610,7 +610,9 @@ async function ldapFindsAlice(s: Pick<Seed, 'ldap'>, timeoutMs = 240_000): Promi
           port: 3389,
           bindDn: s.ldap.bindDn,
           password: s.ldap.bindPassword,
-          baseDn: BASE_DN,
+          // The users subtree: Authentik also serves a same-named entry per user under
+          // ou=virtual-groups, and this asks for the account itself.
+          baseDn: `ou=users,${BASE_DN}`,
           filter: { attribute: 'cn', value: 'upgrade-alice' },
           attributes: ['cn', 'mail'],
         });
