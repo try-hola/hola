@@ -12943,6 +12943,14 @@ export class RealDeploymentService extends InMemoryDeploymentService {
     const attempt = this.isolationAttempts.get(deployment.id) ?? 1;
     this.isolationAttempts.set(deployment.id, attempt);
     const wasError = deployment.status === 'error';
+    const why = wasError
+      ? `This app is in error and containers of ${moves.join(', ')} are still running on the shared hola network`
+      : `Containers of ${moves.join(', ')} are still on the shared hola network`;
+    const queuedMessage = `${why}; a restart that moves it to its own network is queued (attempt ${attempt} of ${ISOLATION_MIGRATION_ATTEMPTS}).`;
+    // Record the notice BEFORE queueing: the restart can finish, and clear it,
+    // before `queueAction` returns. Recording it afterwards would leave a
+    // running, re-materialized app reporting a restart that already happened.
+    await this.noteIsolationNotInForce(deployment.id, moves, queuedMessage);
     try {
       await this.queueAction(deployment, 'restart', 'isolation-migration');
     } catch (error) {
@@ -12966,15 +12974,16 @@ export class RealDeploymentService extends InMemoryDeploymentService {
       ...(wasError ? { status: 'error' } : {}),
       attempt,
     });
-    const why = wasError
-      ? `This app is in error and containers of ${moves.join(', ')} are still running on the shared hola network`
-      : `Containers of ${moves.join(', ')} are still on the shared hola network`;
-    await this.noteIsolationNotInForce(
-      deployment.id,
-      moves,
-      `${why}; a restart that moves it to its own network is queued (attempt ${attempt} of ${ISOLATION_MIGRATION_ATTEMPTS}).`,
-      { log: wasError ? 'warn' : undefined },
-    );
+    // Only log here: the notice was recorded before queueing, and the restart
+    // may already have cleared it.
+    if (wasError) {
+      this.logger.warn('Network isolation is not in force for an app', {
+        deploymentId: deployment.id,
+        services: moves,
+        message: queuedMessage,
+      });
+      await this.loggingService.logDeployment(deployment.id, 'warn', queuedMessage).catch(() => undefined);
+    }
   }
 
   /**
