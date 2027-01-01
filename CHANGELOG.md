@@ -24,6 +24,11 @@ the [releases page](https://github.com/try-hola/hola/releases).
   signed-in principal, the same as `/api/auth/me`, instead of an identity read from `x-user-*`
   headers; and with `HOLA_USE_AUTH=false` CORS allows only the dashboard's own origins
   (`HOLA_DOMAIN`, `HOLA_TRUSTED_ORIGINS` and the request's host) instead of `*` (this PR).
+- **System status is cheaper** (#892): the ORAS and Compose versions are read once per process,
+  and disk, memory, Docker and Authentik readings are reused for 5 seconds; disk and memory are
+  read without starting a process. Every subscriber to `/api/system/status/stream` shares one
+  monitoring loop, which stops when the last one leaves. `GET /api/system/status` answers a caller
+  that is not signed in with `{ "ok": true }` only, and runs no probe for it (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 

@@ -35,6 +35,7 @@ import {
   type PatchBackupSettingsRequest,
   type PatchBackupSettingsResponse,
   type GetSystemStatusResponse,
+  type PublicSystemStatusResponse,
   type GetDiagnosticsResponse,
   type GetUpdateCheckResponse,
   type Job,
@@ -115,7 +116,9 @@ import {
 import {
   createAuthMiddleware,
   getPrincipal,
+  isContractScoped,
   principalHasCapability,
+  resolveOptionalPrincipal,
   sessionCookieHeader,
   expiredSessionCookieHeader,
   expiredLegacySessionCookieHeader,
@@ -2565,9 +2568,17 @@ export async function route(url: URL, req: Request): Promise<Response> {
     }
   }
 
-  // System status
+  // System status. A public route: the CLI's `doctor` and the qualification
+  // harness use it, signed out, as a reachability check, and read only the
+  // status code; the sign-in page does not call it. So an anonymous caller (or
+  // a contract token) gets `{ ok: true }` and runs no probe; a signed-in
+  // caller, or any caller with auth off, gets the full status (#892).
   if (pathname === API.system.status && req.method === 'GET') {
     try {
+      const principal = await resolveOptionalPrincipal(req);
+      if (!principal || isContractScoped(principal)) {
+        return json({ ok: true } satisfies PublicSystemStatusResponse);
+      }
       const services = getServices();
       const payload: GetSystemStatusResponse = await services.systemMonitoring.getSystemStatus();
       return json(payload);
