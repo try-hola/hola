@@ -153,7 +153,7 @@ afterAll(async () => {
 test('the binary is the version the platform stack runs', () => {
   const out = Bun.spawnSync([TRAEFIK_BIN, 'version']).stdout.toString();
   const version = out.match(/^Version:\s+(\S+)/m)?.[1];
-  expect(`traefik:v${version}`).toBe(COMPOSE.services.traefik.image);
+  expect(`traefik:v${version}`).toBe(COMPOSE.services.traefik.image.split('@')[0]!);
   expect(COMPOSE.services.contracts.image).toBe(COMPOSE.services.traefik.image);
 });
 

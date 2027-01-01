@@ -113,6 +113,13 @@ updates:
   # The platform images in the shipped Compose file (Authentik server and LDAP
   # outpost, Traefik, Postgres). Untracked until 2026-12-31, which is how the
   # Authentik pin aged out of upstream security support unnoticed (#862).
+  # Each is `tag@sha256:<index digest>` (#891): a bump must move both, on every
+  # line that repeats the image (a hermetic test checks it). A rebuild or patch
+  # published under the same tag changes only the digest; if no PR offers it,
+  # refresh the digest by hand.
+  # The Docker CLI and Compose plugin apt versions in packages/server/Dockerfile
+  # are NOT tracked: Dependabot reads FROM lines, not apt packages. They are
+  # bumped by hand (see the comment beside them).
   # Every bump here is a deliberate upgrade, never merged automatically:
   # - Authentik must be upgraded one major release at a time, and Dependabot
   #   proposes the newest, so treat its PR as the signal to plan the next step.

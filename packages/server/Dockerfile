@@ -54,6 +54,15 @@ WORKDIR /app
 # (9DC8 5822 9FC7 DD38 854A  E2D8 8D81 803C 0EBF CD88), hola#665. The downloaded key file
 # must hold exactly that one primary key: a second key would be trusted by `signed-by`.
 ARG DOCKER_APT_KEY_FINGERPRINT=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+# The Docker CLI and Compose plugin are pinned to exact apt versions (hola#891): the Compose
+# version decides which keys exist and how they behave, so it changes only by editing these.
+# The value carries the Debian release of the base image (`~debian.13~trixie`); a base image
+# on a newer Debian fails this install until both are moved. Nothing bumps them
+# automatically (Dependabot does not read apt packages): list the available versions with
+# `apt-cache madison docker-ce-cli docker-compose-plugin` against Docker's repository, and
+# check a new Compose version against the real-Docker integration tests.
+ARG DOCKER_CE_CLI_VERSION=5:29.10.2-1~debian.13~trixie
+ARG DOCKER_COMPOSE_PLUGIN_VERSION=5.8.1-1~debian.13~trixie
 ARG ORAS_VERSION=1.3.6
 ARG ORAS_SHA256_AMD64=66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0
 ARG ORAS_SHA256_ARM64=b84269e78dfc2d5329a4aab373da3200de95e6c138338cf6c66c10c0a3f248c1
@@ -86,7 +95,8 @@ RUN set -eux; \
     codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"; \
     echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${codename} stable" > /etc/apt/sources.list.d/docker.list; \
     apt-get update; \
-    apt-get install -y --no-install-recommends docker-ce-cli docker-compose-plugin; \
+    apt-get install -y --no-install-recommends \
+      "docker-ce-cli=${DOCKER_CE_CLI_VERSION}" "docker-compose-plugin=${DOCKER_COMPOSE_PLUGIN_VERSION}"; \
     case "$arch" in \
       amd64) oras_sha="$ORAS_SHA256_AMD64"; cosign_sha="$COSIGN_SHA256_AMD64" ;; \
       arm64) oras_sha="$ORAS_SHA256_ARM64"; cosign_sha="$COSIGN_SHA256_ARM64" ;; \

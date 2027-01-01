@@ -3,7 +3,7 @@
 # against a pinned SHA-256 before it is unpacked. No Docker.
 #
 # The version is the one the platform stack runs (packages/compose/docker-compose.yml,
-# `traefik:` image tag); the check itself fails if the two ever disagree. The SHA-256s are
+# `traefik:` image tag, before its `@sha256:` digest); the check itself fails if the two ever disagree. The SHA-256s are
 # the release's own `traefik_v<version>_checksums.txt` values, and the amd64 binary they
 # unpack to is byte-identical to /usr/local/bin/traefik in the `traefik:v<version>` image.
 #
