@@ -154,6 +154,11 @@ function orasStub(log: string[], pull: 'ok' | 'fail' | 'no-manifest' = 'ok'): Co
   };
 }
 
+/** `repo:tag` → `repo@DIGEST`: what a pull of a resolved ref names. */
+function pinned(ref: string): string {
+  return `${ref.slice(0, ref.lastIndexOf(':'))}@${DIGEST}`;
+}
+
 async function bundleService(log: string[], pull?: 'ok' | 'fail' | 'no-manifest') {
   return new RealBundleService(await makeCache(), orasStub(log, pull), { policy: 'none', trust: {} });
 }
@@ -323,8 +328,9 @@ describe('OCI bundle resolution', () => {
     expect(detail.defaultEnv).toContainEqual(
       expect.objectContaining({ key: 'GREETING', value: 'hola', isSecret: false }),
     );
-    // The pull targeted the ref the catalog published, not something derived from the app id.
-    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${OCI_REF} -o `)]);
+    // The pull targeted the ref the catalog published, not something derived from the app id,
+    // pinned to the digest that ref resolved to.
+    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${pinned(OCI_REF)} -o `)]);
   });
 
   test('getVersionDetail carries a valid backupExclude list and drops malformed entries (#705)', async () => {
@@ -398,7 +404,7 @@ describe('Registry allowlist on bundle pulls', () => {
     expect(info.digest).toBe(DIGEST);
     expect(existsSync(join(info.localPath, 'compose.yaml'))).toBe(true);
     expect(existsSync(join(info.localPath, 'manifest.json'))).toBe(true);
-    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${OCI_REF} -o `)]);
+    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${pinned(OCI_REF)} -o `)]);
   });
 
   test('a ref outside the allowlist is refused before oras runs', async () => {
@@ -435,7 +441,7 @@ describe('Registry allowlist on bundle pulls', () => {
     const info = await pull(bundles, ref, ['registry.example.com/team/*']);
 
     expect(info.digest).toBe(DIGEST);
-    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${ref} -o `)]);
+    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${pinned(ref)} -o `)]);
   });
 });
 
@@ -450,7 +456,7 @@ describe('official verification of a by-reference bundle (spec 024, research R8)
     const detail = await svc.getOfficialVersionDetailByRef('oci-test', '0.9.0', ref);
 
     expect(detail.version).toBe('0.9.0');
-    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${ref} -o `)]);
+    expect(log.filter((c) => c.startsWith('oras pull'))).toEqual([expect.stringContaining(` ${pinned(ref)} -o `)]);
   });
 
   test('another repository whose name merely ends in the app id is refused before anything is pulled', async () => {

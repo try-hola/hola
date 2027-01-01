@@ -16,6 +16,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
   leaves the data root. Sources that don't exist yet and the platform's granted mounts are
   unaffected. The server's own writes into an app's data root (`.hola/instance.json` and the
   OIDC credentials file) no longer follow a symbolic link there (#901).
+- **Bundles are pulled by the digest that gets verified**: the server resolves a bundle's tag
+  once, pulls `<repository>@sha256:…`, and checks the signature and attestations of that same
+  digest. Verification records now live in a server-owned store in the bundle cache
+  (`cache/bundles/@verification/`) instead of inside each bundle directory; records an earlier
+  version left there are ignored, so cached bundles are pulled and verified again once the
+  registry is reachable. A bundle that contains one of the old record file names is refused with
+  `INVALID_BUNDLE_LAYOUT` (#898).
 - App bundles must use published images; a Compose `build:` in an app is refused (#896). The
   compose validator reports `BUILD_NOT_ALLOWED` on any app service that sets `build`, the deploy
   refuses a resolved configuration that still has one, and every app `compose up` runs with
