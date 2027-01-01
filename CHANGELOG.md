@@ -7,6 +7,10 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.11.0-rc.29 (`cli-v0.11.0-rc.29`), 2027-01-01
+
 ### Added
 
 - **`hola update` can step Authentik through each release line** (#862). Authentik cannot skip
