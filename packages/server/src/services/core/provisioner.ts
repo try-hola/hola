@@ -283,6 +283,14 @@ const DASHBOARD_NAME = 'Hola Dashboard';
 // and fall back to the first flow of the right designation (see resolveFlowPk).
 const AUTHZ_FLOW_SLUG = 'default-provider-authorization-implicit-consent';
 const INVALIDATION_FLOW_SLUG = 'default-provider-invalidation-flow';
+// The LDAP outpost answers a bind by running the provider's `authorization_flow`
+// (its "bind flow", served to the outpost as `bind_flow_slug`) with the bind DN's
+// name and password, and it starts that flow unauthenticated. So the bind flow has
+// to be an authentication flow. The authorization flows are
+// `authentication: require_authenticated`, and Authentik refuses to plan one for an
+// unauthenticated request ("Flow does not apply to current user."), so no bind
+// through them can succeed.
+const LDAP_BIND_FLOW_SLUG = 'default-authentication-flow';
 
 // The OAuth2 grant types every provider Hola creates is used with: a browser sign-in
 // (authorization code, with PKCE for public clients) and token refresh. Authentik
@@ -2146,29 +2154,52 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
 
   private async ensureLdapProvider(bootstrapToken: string, baseDn: string): Promise<number> {
     const existing = byName(
-      await this.listAll<{ pk: number; name?: string }>(
+      await this.listAll<{ pk: number; name?: string; authorization_flow?: string }>(
         `/api/v3/providers/ldap/?${PROVIDER_NAME_FILTER.ldap}=${encodeURIComponent(LDAP_PROVIDER_NAME)}`,
         bootstrapToken,
       ),
       LDAP_PROVIDER_NAME,
     );
-    if (existing) return existing.pk;
+    const bindFlow = await this.resolveFlowPkWith(bootstrapToken, LDAP_BIND_FLOW_SLUG, 'authentication');
+    if (existing) {
+      await this.repairLdapBindFlow(bootstrapToken, existing, bindFlow);
+      return existing.pk;
+    }
 
     // Both flows are resolved by slug with a designation fallback, so a version
-    // whose default slugs differ still works. `invalidation_flow` is REQUIRED on
-    // providers from Authentik 2024.10 — omitting it 400s, which is why every
-    // other provider this service creates (oauth2, proxy) passes it too.
-    const [authFlow, invalidationFlow] = await Promise.all([
-      this.resolveFlowPkWith(bootstrapToken, AUTHZ_FLOW_SLUG, 'authorization'),
-      this.resolveFlowPkWith(bootstrapToken, INVALIDATION_FLOW_SLUG, 'invalidation'),
-    ]);
+    // whose default slugs differ still works. `invalidation_flow` (the unbind flow)
+    // is REQUIRED on providers from Authentik 2024.10 — omitting it 400s, which is
+    // why every other provider this service creates (oauth2, proxy) passes it too.
+    const invalidationFlow = await this.resolveFlowPkWith(bootstrapToken, INVALIDATION_FLOW_SLUG, 'invalidation');
     const created = await this.request<{ pk: number }>(bootstrapToken, 'POST', '/api/v3/providers/ldap/', {
       name: LDAP_PROVIDER_NAME,
-      authorization_flow: authFlow,
+      authorization_flow: bindFlow,
       invalidation_flow: invalidationFlow,
       base_dn: baseDn,
     });
     return created.pk;
+  }
+
+  /**
+   * Move a provider made by an earlier release off the bind flow it was given, the
+   * implicit-consent authorization flow, which no bind can pass (see
+   * LDAP_BIND_FLOW_SLUG). A bind flow an operator chose is left alone.
+   */
+  private async repairLdapBindFlow(
+    bootstrapToken: string,
+    provider: { pk: number; authorization_flow?: string },
+    bindFlow: string,
+  ): Promise<void> {
+    if (!provider.authorization_flow || provider.authorization_flow === bindFlow) return;
+    const earlierDefault = await this.resolveFlowPkWith(bootstrapToken, AUTHZ_FLOW_SLUG, 'authorization');
+    if (provider.authorization_flow !== earlierDefault) return;
+    await this.request(bootstrapToken, 'PATCH', `/api/v3/providers/ldap/${provider.pk}/`, {
+      authorization_flow: bindFlow,
+    });
+    this.logger.info('Moved the LDAP provider to an authentication bind flow', {
+      providerPk: provider.pk,
+      bindFlow,
+    });
   }
 
   /**

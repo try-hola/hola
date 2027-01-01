@@ -67,6 +67,13 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Fixed
 
+- **Apps that sign in over LDAP can bind again** (#862). Hola gave its LDAP provider the
+  implicit-consent authorization flow as its bind flow. The LDAP outpost runs that flow for every
+  bind, without a signed-in user, and Authentik refuses an authorization flow to such a request
+  ("Flow does not apply to current user."), so every bind answered "invalid credentials" (result
+  code 49). The provider now binds through `default-authentication-flow`. On start-up, Hola moves
+  an existing provider that still has the implicit-consent flow onto it, and leaves a bind flow an
+  operator chose alone (#918).
 - **An app's first start after a server restart no longer fails on a slow Authentik
   permission write.** The first Authentik call after a restart sets up the provisioner's
   token, and that set-up assigned the whole permission set again each time. Authentik applies
