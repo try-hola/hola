@@ -103,7 +103,7 @@ export interface OpenAPISpec {
     version: string;
     contact?: {
       name: string;
-      email: string;
+      email?: string;
       url: string;
     };
     license?: {
@@ -1855,9 +1855,8 @@ API requests are rate limited to ensure system stability. See response headers f
       `,
       version: '1.0.0',
       contact: {
-        name: 'Hola Support',
-        email: 'support@try-hola.com',
-        url: 'https://try-hola.com/support',
+        name: 'Hola',
+        url: 'https://github.com/try-hola/hola/issues',
       },
       license: {
         name: 'MIT',
