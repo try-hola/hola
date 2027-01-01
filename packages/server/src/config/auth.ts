@@ -40,8 +40,10 @@ export interface AuthConfig {
   /**
    * Opt-in (`HOLA_AUTHENTIK_RECONCILE_PINNED=1`): let Hola grant its permission set
    * to the account behind a pinned `authentikApiToken` even when that account is not
-   * Hola's own `hola-provisioner` (requires `authentikBootstrapToken`). Off by default:
-   * the set includes `assign_user_permissions`, and Hola never takes a grant back.
+   * Hola's own `hola-provisioner` (requires `authentikBootstrapToken`). The grant is
+   * membership of the `hola-provisioner` group, which carries the `hola-provisioner`
+   * role that holds the set. Off by default: the set includes `change_user` and
+   * `reset_user_password`, and Hola never takes the account out of the group.
    */
   reconcilePinnedAccount?: boolean;
   /**

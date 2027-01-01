@@ -7,7 +7,24 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- **Hola's Authentik provisioner account gets its permissions through a role** (this PR). The
+  role `hola-provisioner` holds the permission set, the group `hola-provisioner` carries the
+  role, and the account is a member of the group. Hola sets this up on every start with the
+  admin bootstrap token. Authentik 2025.12 removed the direct grants earlier releases used,
+  and this works on the current Authentik 2025.10 and on later releases. The account no
+  longer holds `assign_user_permissions`, a permission Authentik 2026.2 removed, so it can no
+  longer grant any permission. With `HOLA_AUTHENTIK_RECONCILE_PINNED=1`, the account behind a
+  pinned token is added to the group instead of being granted the set directly.
+- LDAP bind accounts search the directory through the group `hola-ldap-bind`, which carries
+  the role `hola-ldap-search`. If a new LDAP app's bind account cannot be added to the group,
+  its deploy now fails with an error that names the group. Before, Hola only logged a warning
+  and the app could bind but not search. Bind accounts made by earlier releases are added to
+  the group at start.
+- Existing installs keep the permissions earlier releases assigned directly (after the
+  Authentik 2025.12 upgrade, the `ak-migrated-role--user-<pk>` roles); Hola leaves them in
+  place. See [OPERATIONS.md](docs/OPERATIONS.md#upgrade-note-hola-may-add-permissions-to-its-own-authentik-provisioner-account).
 
 ## 0.11.0-rc.28 (`cli-v0.11.0-rc.28`), 2027-01-01
 
