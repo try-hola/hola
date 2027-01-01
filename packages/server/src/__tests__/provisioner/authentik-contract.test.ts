@@ -408,7 +408,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
     // The polymorphic endpoint doesn't always surface scope_name; the `managed`
     // identifier is the stable fallback (issue #144).
     installFetch((call) => {
-      if (call.method === 'GET' && call.path === '/api/v3/propertymappings/all/')
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/propertymappings/all/?page_size='))
         return json({
           results: [
             { pk: 'pk-openid', managed: 'goauthentik.io/providers/oauth2/scope-openid' },
@@ -432,7 +432,7 @@ describe('RealAuthentikProvisionerService (REST contract)', () => {
   test('native-oidc still provisions (with no scope mappings) if listing them fails', async () => {
     // Best-effort: a 403/500 on the list must not abort the whole provision.
     installFetch((call) => {
-      if (call.method === 'GET' && call.path === '/api/v3/propertymappings/all/')
+      if (call.method === 'GET' && call.path.startsWith('/api/v3/propertymappings/all/?page_size='))
         return new Response('denied', { status: 403 });
       return undefined;
     });

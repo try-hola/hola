@@ -213,8 +213,9 @@ export interface ProvisionerService extends HealthCheckable {
    * provider/application `hola-mcp` (`sub_mode user_uuid`, per-provider issuer, 5-minute
    * access tokens, strict redirect URIs), the `hola:mcp` audience scope mapping, an S256
    * expression policy and the `hola-mcp-users` group policy. Drift is corrected and logged.
-   * Returns the issuer, client id and the provider's own client secret (the adapter's
-   * introspection credential).
+   * Returns the issuer, the public client id, and the client id and secret the adapter
+   * introspects with: from Authentik 2025.12 the confidential `hola-mcp-introspection`
+   * provider the MCP provider federates with, before it the MCP provider's own.
    */
   ensureMcpResource(input: McpResourceInput): Promise<McpResourceResult>;
   /** Add or remove a user (by Authentik user UUID) from the MCP access group. */
@@ -234,11 +235,22 @@ export interface McpResourceInput {
 export interface McpResourceResult {
   issuer: string;
   applicationSlug: string;
+  /** The public MCP client's id, the one MCP clients sign in with. */
   clientId: string;
-  clientSecret: string;
+  /** The client the adapter authenticates its introspection requests as. */
+  introspectionClientId: string;
+  introspectionClientSecret: string;
 }
 
 const MCP_APP_SLUG = 'hola-mcp';
+/**
+ * The confidential provider the auth adapter introspects MCP access tokens with.
+ * Authentik 2025.12 stopped answering introspection requests authenticated as a public
+ * client (`active: false` for every token), and lets a confidential provider introspect
+ * another provider's tokens when that provider lists it in `jwt_federation_providers`.
+ * It has no application, so none of its grants issues a token: it only introspects.
+ */
+const MCP_INTROSPECTION_PROVIDER = 'hola-mcp-introspection';
 const MCP_GROUP = 'hola-mcp-users';
 const MCP_AUDIENCE_MAPPING = 'hola-mcp-audience';
 const MCP_PKCE_POLICY = 'hola-mcp-require-pkce-s256';
@@ -287,6 +299,30 @@ function missingGrantTypes(current: unknown): { grant_types?: string[] } {
   if (!Array.isArray(current)) return {};
   const missing = OAUTH_GRANT_TYPES.filter((g) => !current.includes(g));
   return missing.length > 0 ? { grant_types: [...(current as string[]), ...missing] } : {};
+}
+
+/**
+ * Whether a provider's `redirect_uris` (as Authentik answers them) are exactly the wanted
+ * sign-in redirects, entry by entry and in order. Authentik 2026.x adds a
+ * `redirect_uri_type` to every entry, `authorization` unless it is a logout URI; an entry
+ * without the field (releases before it) is an authorization redirect. Any other
+ * difference (URL, matching mode, a logout entry, an unknown field) is drift.
+ */
+export function sameAuthorizationRedirects(
+  actual: unknown,
+  wanted: ReadonlyArray<{ matching_mode: string; url: string }>,
+): boolean {
+  if (!Array.isArray(actual) || actual.length !== wanted.length) return false;
+  return actual.every((entry: unknown, i) => {
+    if (typeof entry !== 'object' || entry === null) return false;
+    const { matching_mode, url, redirect_uri_type, ...rest } = entry as Record<string, unknown>;
+    return (
+      Object.keys(rest).length === 0 &&
+      matching_mode === wanted[i]!.matching_mode &&
+      url === wanted[i]!.url &&
+      (redirect_uri_type === undefined || redirect_uri_type === 'authorization')
+    );
+  });
 }
 
 // Scoped service account Hola self-bootstraps so provisioning runs with least
@@ -457,6 +493,9 @@ const READY_POLL_MIN_MS = 1000;
 const READY_POLL_MAX_MS = 10_000;
 /** Authentik's unauthenticated readiness endpoint: 204 once its database and cache answer. */
 const AUTHENTIK_READY_PATH = '/-/health/ready/';
+/** The largest page Authentik serves (its default `pagination_max_page_size`), and a bound on pages read. */
+const AUTHENTIK_LIST_PAGE_SIZE = 100;
+const AUTHENTIK_MAX_LIST_PAGES = 50;
 
 /**
  * POSTs that are safe to repeat: they set a state rather than create an object
@@ -987,14 +1026,16 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
 
   async ensureMcpResource(input: McpResourceInput): Promise<McpResourceResult> {
     const issuer = this.issuerUrl(MCP_APP_SLUG);
-    const [authFlow, invalidationFlow, signingKey, standard, groupPk] = await Promise.all([
+    const [authFlow, invalidationFlow, signingKey, standard, groupPk, federatedIntrospection] = await Promise.all([
       this.resolveFlowPk(AUTHZ_FLOW_SLUG, 'authorization'),
       this.resolveFlowPk(INVALIDATION_FLOW_SLUG, 'invalidation'),
       this.resolveSigningKeyPk(),
       this.resolveScopeMappingPks(['openid', 'email', 'profile']),
       this.ensureNamedGroup(MCP_GROUP),
+      this.introspectsThroughFederation(),
     ]);
     void groupPk;
+    const introspector = await this.ensureMcpIntrospectionProvider(authFlow, invalidationFlow);
     const audience = await this.ensureScopeMappingByName(
       MCP_AUDIENCE_MAPPING,
       'hola:mcp',
@@ -1011,6 +1052,9 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
       issuer_mode: 'per_provider',
       access_token_validity: 'minutes=5',
       include_claims_in_id_token: true,
+      // Exactly the introspection client: any other provider listed here could introspect
+      // MCP tokens, and its JWTs would be accepted for this provider's federated grants.
+      jwt_federation_providers: [introspector.pk],
       ...(signingKey ? { signing_key: signingKey } : {}),
     };
 
@@ -1020,8 +1064,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     let provider: AuthentikOAuth2Provider;
     if (application?.provider != null) {
       provider = await this.api<AuthentikOAuth2Provider>('GET', `/api/v3/providers/oauth2/${application.provider}/`);
-      const drift = (Object.keys(desired) as Array<keyof typeof desired>).filter(
-        (k) => JSON.stringify((provider as unknown as Record<string, unknown>)[k]) !== JSON.stringify(desired[k]),
+      const actual = provider as unknown as Record<string, unknown>;
+      const drift = (Object.keys(desired) as Array<keyof typeof desired>).filter((k) =>
+        k === 'redirect_uris'
+          ? !sameAuthorizationRedirects(actual.redirect_uris, desired.redirect_uris)
+          : JSON.stringify(actual[k]) !== JSON.stringify(desired[k]),
       );
       // Exactly the two grant types (in any order), where Authentik has the setting (2026.5+).
       const grants = provider.grant_types;
@@ -1070,13 +1117,86 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     await this.ensurePolicyBinding(application.pk, access, 0);
     await this.ensurePolicyBinding(application.pk, pkce, 1);
 
-    this.logger.info('Ensured MCP OAuth resource', { clientId: provider.client_id });
+    const introspection = federatedIntrospection ? introspector : provider;
+    if (!introspection.client_id || !introspection.client_secret) {
+      throw new ProvisioningError('Authentik did not return the MCP introspection client credentials');
+    }
+    this.logger.info('Ensured MCP OAuth resource', {
+      clientId: provider.client_id,
+      introspectionClientId: introspection.client_id,
+    });
     return {
       issuer,
       applicationSlug: MCP_APP_SLUG,
       clientId: provider.client_id,
-      clientSecret: provider.client_secret,
+      introspectionClientId: introspection.client_id,
+      introspectionClientSecret: introspection.client_secret,
     };
+  }
+
+  /**
+   * Whether Authentik answers the MCP provider's introspection only through a federated
+   * confidential provider. Authentik 2025.12 refuses introspection authenticated as a
+   * public client and added cross-provider introspection for federated providers in the
+   * same release; 2025.10 introspects a token only for the provider that issued it, so
+   * there the public MCP provider's own credentials stay the ones that work.
+   */
+  private async introspectsThroughFederation(): Promise<boolean> {
+    const version = (await this.api<{ version_current?: unknown }>('GET', '/api/v3/admin/version/')).version_current;
+    const release = typeof version === 'string' ? /^(\d{4})\.(\d{1,2})\./.exec(version) : null;
+    if (!release) {
+      throw new ProvisioningError(`Authentik reported an unrecognised version: ${JSON.stringify(version)}`);
+    }
+    const [year, minor] = [Number(release[1]), Number(release[2])];
+    return year > 2025 || (year === 2025 && minor >= 12);
+  }
+
+  /**
+   * Ensure the confidential introspection provider ({@link MCP_INTROSPECTION_PROVIDER}):
+   * no application, no redirect URIs, no scope mappings. Found by its exact name; its
+   * client type is restored if changed, and an application attached to it is a refusal,
+   * since that would let it issue tokens the MCP provider accepts through federation.
+   */
+  private async ensureMcpIntrospectionProvider(
+    authFlow: string,
+    invalidationFlow: string,
+  ): Promise<AuthentikOAuth2Provider> {
+    type Listed = AuthentikOAuth2Provider & {
+      name?: string;
+      client_type?: string;
+      assigned_application_slug?: string | null;
+    };
+    const found = (
+      await this.api<{ results?: Listed[] }>(
+        'GET',
+        `/api/v3/providers/oauth2/?name=${encodeURIComponent(MCP_INTROSPECTION_PROVIDER)}`,
+      )
+    ).results?.find((p) => p.name === MCP_INTROSPECTION_PROVIDER);
+    if (!found) {
+      return this.api<AuthentikOAuth2Provider>('POST', '/api/v3/providers/oauth2/', {
+        name: MCP_INTROSPECTION_PROVIDER,
+        authorization_flow: authFlow,
+        invalidation_flow: invalidationFlow,
+        client_type: 'confidential',
+        client_id: randomUUID(),
+        redirect_uris: [],
+        property_mappings: [],
+      });
+    }
+    if (found.assigned_application_slug) {
+      throw new ProvisioningError(
+        `The Authentik provider ${MCP_INTROSPECTION_PROVIDER} is assigned to the application ` +
+          `${found.assigned_application_slug}; it must have none`,
+      );
+    }
+    const provider = await this.api<Listed>('GET', `/api/v3/providers/oauth2/${found.pk}/`);
+    if (provider.client_type !== 'confidential') {
+      this.logger.warn('MCP introspection provider drifted; corrected', { fields: ['client_type'] });
+      return this.api<AuthentikOAuth2Provider>('PATCH', `/api/v3/providers/oauth2/${found.pk}/`, {
+        client_type: 'confidential',
+      });
+    }
+    return provider;
   }
 
   private async findMcpApplication(): Promise<{
@@ -1195,12 +1315,11 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
     if (application?.provider == null) return;
     const user = await this.findUserByUuid(userUuid);
     for (const kind of ['access_tokens', 'refresh_tokens'] as const) {
-      const list = await this.request<{ results: Array<{ pk: number }> }>(
+      const list = await this.listAll<{ pk: number }>(
+        `/api/v3/oauth2/${kind}/?user=${user.pk}&provider=${application.provider}`,
         admin,
-        'GET',
-        `/api/v3/oauth2/${kind}/?user=${user.pk}&provider=${application.provider}&page_size=100`,
       );
-      for (const t of list.results ?? []) {
+      for (const t of list) {
         try {
           await this.request(admin, 'DELETE', `/api/v3/oauth2/${kind}/${t.pk}/`);
         } catch (error) {
@@ -1844,13 +1963,7 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * and prefer the one named `default-authentication-login`.
    */
   private async resolveLoginStagePk(): Promise<string | undefined> {
-    const all =
-      (
-        await this.api<{ results: Array<{ pk: string; name?: string; component?: string }> }>(
-          'GET',
-          '/api/v3/stages/all/',
-        )
-      ).results ?? [];
+    const all = await this.listAll<{ pk: string; name?: string; component?: string }>('/api/v3/stages/all/');
     const logins = all.filter((s) => s.component === RealAuthentikProvisionerService.LOGIN_STAGE_COMPONENT);
     if (!logins.length) return undefined;
     const preferred = logins.find((s) => (s.name ?? '').toLowerCase() === 'default-authentication-login');
@@ -2361,12 +2474,16 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
    * scope mappings are `goauthentik.io/providers/oauth2/scope-<scope>`) or, when
    * the serializer exposes it, by `scope_name`. Best-effort: a list failure logs
    * and returns nothing rather than aborting the whole provision.
+   *
+   * Every page is read: the list is ordered by name, and on Authentik 2026.x (20 rows
+   * a page by default) the OpenID mappings can sort past the first page, so a
+   * one-page read missed them.
    */
   private async resolveScopeMappingPks(scopes: string[]): Promise<string[]> {
     type ScopeMapping = { pk: string; managed?: string | null; scope_name?: string };
     let mappings: ScopeMapping[];
     try {
-      mappings = (await this.api<{ results: ScopeMapping[] }>('GET', '/api/v3/propertymappings/all/')).results ?? [];
+      mappings = await this.listAll<ScopeMapping>('/api/v3/propertymappings/all/');
     } catch (error) {
       this.logger.warn('Could not list OIDC scope mappings; provider will have none', {
         error: error instanceof Error ? error.message : String(error),
@@ -2667,6 +2784,29 @@ export class RealAuthentikProvisionerService implements ProvisionerService {
   }
 
   /**
+   * Every row of a paginated Authentik list, read page by page at the largest page
+   * size Authentik serves. A single GET returns only the first page, and the default
+   * page size fell from 100 (2025.10) to 20 (2026.x, a system setting), so a lookup
+   * that scans an unfiltered list would miss whatever sorts past row 20. An answer
+   * without `pagination` (a fake, or an unpaginated endpoint) is one page.
+   */
+  private async listAll<T>(path: string, token?: string): Promise<T[]> {
+    const auth = token ?? (await this.getApiToken());
+    const sep = path.includes('?') ? '&' : '?';
+    const rows: T[] = [];
+    for (let page = 1; page <= AUTHENTIK_MAX_LIST_PAGES; page++) {
+      const res = await this.request<{ results?: T[]; pagination?: { next?: number } }>(
+        auth,
+        'GET',
+        `${path}${sep}page_size=${AUTHENTIK_LIST_PAGE_SIZE}&page=${page}`,
+      );
+      rows.push(...(res.results ?? []));
+      if (!res.pagination?.next) return rows;
+    }
+    throw new ProvisioningError(`Authentik list ${path} has more than ${AUTHENTIK_MAX_LIST_PAGES} pages`);
+  }
+
+  /**
    * One Authentik API call. An idempotent call ({@link isIdempotentAuthentikCall})
    * that times out, cannot connect, or is answered 429/502/503/504 is retried up
    * to {@link AUTHENTIK_MAX_ATTEMPTS} times with exponential backoff (#775); any
@@ -2889,7 +3029,8 @@ export class MockProvisionerService implements ProvisionerService {
       issuer: `https://auth.mock/application/o/${MCP_APP_SLUG}/`,
       applicationSlug: MCP_APP_SLUG,
       clientId: 'mock-mcp-client',
-      clientSecret: 'mock-mcp-client-secret',
+      introspectionClientId: 'mock-mcp-introspection-client',
+      introspectionClientSecret: 'mock-mcp-introspection-secret',
     };
   }
 

@@ -1,8 +1,10 @@
 /**
  * RFC 7662 token introspection against Authentik (plan D04-4).
  *
- * The request authenticates with the MCP provider's client id and the secret read
- * from `introspection.secret`. Results are cached by `sha256(token)` for at most
+ * The request authenticates as `introspectionClientId` (else the MCP provider's
+ * `clientId`) with the secret read from `introspection.secret`: from Authentik 2025.12
+ * a confidential provider the MCP provider federates with, because Authentik answers
+ * a public client's introspection with `active: false`. Results are cached by `sha256(token)` for at most
  * `introspectionCacheMs` (≤ 2000), so a revocation is seen within the cache plus
  * the timeout (≤ 3000) — well inside the 10 s bound. Identical in-flight requests
  * are coalesced. A timeout, a transport error, a non-2xx answer or an answer
@@ -54,7 +56,11 @@ export function createIntrospector(options: IntrospectorOptions): Introspector {
       const response = await doFetch(oauth.introspectionUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-        body: new URLSearchParams({ token, client_id: oauth.clientId, client_secret: secret.value }),
+        body: new URLSearchParams({
+          token,
+          client_id: oauth.introspectionClientId ?? oauth.clientId,
+          client_secret: secret.value,
+        }),
         redirect: 'manual',
         signal: AbortSignal.timeout(Math.min(oauth.introspectionTimeoutMs, maxTimeoutMs)),
       });

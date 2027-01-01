@@ -22,7 +22,9 @@ describe('access service: OAuth bindings (AUTH-SUB-UUID)', () => {
     const b = await h.svc.bind(USER_A.toUpperCase(), 'dev', 'admin');
     expect(h.prov.calls).toEqual([`group:add:${USER_A}`]);
     expect(b).toMatchObject({ userUuid: USER_A, username: 'alice', profile: 'dev' });
-    expect(h.writer.current().subjects).toEqual([{ subject: `sha256:${createHash('sha256').update(USER_A).digest('hex')}`, profile: 'dev' }]);
+    expect(h.writer.current().subjects).toEqual([
+      { subject: `sha256:${createHash('sha256').update(USER_A).digest('hex')}`, profile: 'dev' },
+    ]);
     expect(h.events).toEqual(['setAccess', 'requestApply', 'audit']);
     expect((await h.svc.listBindings())[0]).toEqual(b);
     expect((await h.svc.listProfiles())[0]!.bindingCount).toBe(1);
@@ -53,7 +55,7 @@ describe('access service: OAuth bindings (AUTH-SUB-UUID)', () => {
     expect(await codeOf(h.svc.bind(USER_A, 'ghost'))).toBe('MCP_PROFILE_NOT_FOUND');
   });
 
-  test('unbind projects and requests apply BEFORE touching Authentik, then removes the group and deletes the user\'s access tokens (FR-057)', async () => {
+  test("unbind projects and requests apply BEFORE touching Authentik, then removes the group and deletes the user's access tokens (FR-057)", async () => {
     const h = await started();
     await h.svc.createProfile({ id: 'dev', name: 'Dev' });
     await h.svc.bind(USER_A, 'dev');
@@ -112,12 +114,29 @@ describe('access service: OAuth bindings (AUTH-SUB-UUID)', () => {
         jwksUrl: 'http://172.20.0.7:9000/application/o/hola-mcp/jwks/',
         introspectionUrl: 'http://172.20.0.7:9000/application/o/introspect/',
         clientId: 'hola-mcp-client',
+        introspectionClientId: 'hola-mcp-introspection-client',
         introspectionCacheMs: 2000,
         introspectionTimeoutMs: 3000,
       },
     });
     expect(h.files.files.get(h.paths.adapterConfig)).toMatchObject({ gid: 64991, mode: 0o440 });
     expect(JSON.stringify(cfg)).not.toContain('synthetic-introspection-secret');
+  });
+
+  test('a restart adopts the introspection client id from the config on disk, and the public client id stays the one users see', async () => {
+    const h = await started();
+    await h.svc.ensureOAuth();
+    const rebuilt = h.rebuild();
+    await rebuilt.start(await h.writer.load());
+    expect(rebuilt.oauthInfo()).toEqual({
+      issuer: 'https://auth.example.test/application/o/hola-mcp/',
+      clientId: 'hola-mcp-client',
+    });
+    const cfg = JSON.parse((await h.files.read(h.paths.adapterConfig))!);
+    expect(cfg.oauth).toMatchObject({
+      clientId: 'hola-mcp-client',
+      introspectionClientId: 'hola-mcp-introspection-client',
+    });
   });
 
   test('when Authentik cannot be reached the oauth block stays absent (JWTs get 401 oauth-unavailable), startup is not failed', async () => {

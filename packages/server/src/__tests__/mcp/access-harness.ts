@@ -37,7 +37,13 @@ export class FakeProvisioner implements McpOAuthProvisioner {
   failDelete = false;
   async ensureMcpResource(input: { resource: string; redirectUris: string[] }) {
     this.calls.push(`ensure:${input.resource}`);
-    return { issuer: 'https://auth.example.test/application/o/hola-mcp/', applicationSlug: 'hola-mcp', clientId: 'hola-mcp-client', clientSecret: 'synthetic-introspection-secret' };
+    return {
+      issuer: 'https://auth.example.test/application/o/hola-mcp/',
+      applicationSlug: 'hola-mcp',
+      clientId: 'hola-mcp-client',
+      introspectionClientId: 'hola-mcp-introspection-client',
+      introspectionClientSecret: 'synthetic-introspection-secret',
+    };
   }
   async setMcpAccess(userUuid: string, member: boolean) {
     this.calls.push(`group:${member ? 'add' : 'remove'}:${userUuid}`);
@@ -50,16 +56,29 @@ export class FakeProvisioner implements McpOAuthProvisioner {
   }
 }
 
-export function harness(env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'authentik', HOLA_MCP_DOMAIN: 'mcp.example.test' }): Harness {
+export function harness(
+  env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'authentik', HOLA_MCP_DOMAIN: 'mcp.example.test' },
+): Harness {
   const files = new MockMcpFileStore();
   const paths = mcpPaths('/data');
   const writer = new RealMcpAdapterStoreWriter(files, paths);
   const docker = new MockDockerService();
-  docker.existingNetworks.set('hola', [{ id: 'f'.repeat(64), name: 'authentik-server', project: 'hola', service: 'authentik-server', state: 'running', ipv4Address: '172.20.0.7' } as never]);
+  docker.existingNetworks.set('hola', [
+    {
+      id: 'f'.repeat(64),
+      name: 'authentik-server',
+      project: 'hola',
+      service: 'authentik-server',
+      state: 'running',
+      ipv4Address: '172.20.0.7',
+    } as never,
+  ]);
   const events: string[] = [];
   const audits: McpAccessAuditEvent[] = [];
   const applies: McpApplyReason[] = [];
-  const consents = new Map<string, { endpointId: string; targetId: string }[]>([['dep1', [{ endpointId: 'api', targetId: TARGET }]]]);
+  const consents = new Map<string, { endpointId: string; targetId: string }[]>([
+    ['dep1', [{ endpointId: 'api', targetId: TARGET }]],
+  ]);
   const clock = { now: new Date('2026-06-01T12:00:00Z') };
   const prov = new FakeProvisioner();
   const providerSwitch = new MockMcpProviderSwitch({ hostGate: true });
@@ -101,7 +120,22 @@ export function harness(env: NodeJS.ProcessEnv = { HOLA_AUTH_MODE: 'authentik', 
     s.attachProvisioner(prov);
     return s;
   };
-  const h: Harness = { files, paths, writer, svc: build(), docker, events, audits, applies, consents, clock, prov, providerSwitch, env, rebuild: () => (h.svc = build()) };
+  const h: Harness = {
+    files,
+    paths,
+    writer,
+    svc: build(),
+    docker,
+    events,
+    audits,
+    applies,
+    consents,
+    clock,
+    prov,
+    providerSwitch,
+    env,
+    rebuild: () => (h.svc = build()),
+  };
   return h;
 }
 
@@ -114,4 +148,9 @@ export async function started(env?: NodeJS.ProcessEnv): Promise<Harness> {
   return h;
 }
 
-export const grantAll = { deploymentId: 'dep1', endpointId: 'api', targetId: TARGET, tools: { kind: 'tools' as const, names: ['search'] } };
+export const grantAll = {
+  deploymentId: 'dep1',
+  endpointId: 'api',
+  targetId: TARGET,
+  tools: { kind: 'tools' as const, names: ['search'] },
+};
