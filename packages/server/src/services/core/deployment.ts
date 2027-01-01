@@ -1117,6 +1117,14 @@ export interface ActiveConfig {
   operatorSet?: string[];
 }
 
+/** What `listDeploymentNames` reports per deployment (#895). */
+export interface DeploymentNameEntry {
+  id: string;
+  name: string;
+  app: string;
+  status: DeploymentListItem['status'];
+}
+
 export interface DeploymentService extends HealthCheckable {
   /**
    * Rehydrate persisted state now rather than on the first request. Startup calls
@@ -1196,6 +1204,13 @@ export interface DeploymentService extends HealthCheckable {
 
   // Deployment management
   listDeployments(request: GetDeploymentsRequest): Promise<GetDeploymentsResponse>;
+  /**
+   * Every deployment's id, name, app and recorded status (#895), for callers
+   * that only label or count deployments (`/api/summary`, `/api/jobs`). Unlike
+   * `listDeployments` it runs no update-info enrichment, attaches no
+   * signatures, and is not paginated.
+   */
+  listDeploymentNames(): Promise<DeploymentNameEntry[]>;
   getDeployment(deploymentId: string): Promise<GetDeploymentResponse>;
   /** The active release's supply-chain record (spec 023), for SBOM downloads. */
   getSupplyChainRecord(deploymentId: string): Promise<BundleSupplyChainRecord | undefined>;
@@ -3876,6 +3891,11 @@ abstract class InMemoryDeploymentService implements DeploymentService {
     return page;
   }
 
+  async listDeploymentNames(): Promise<DeploymentNameEntry[]> {
+    await this.ensureLoaded();
+    return Array.from(this.deployments.values(), (d) => ({ id: d.id, name: d.name, app: d.app, status: d.status }));
+  }
+
   /** Spec 013: each item's verdict is its ACTIVE release's recorded one. */
   private attachSignatures(items: Array<{ id: string; signature?: DeploymentSignature }>): void {
     for (const item of items) {
@@ -4673,6 +4693,21 @@ abstract class InMemoryDeploymentService implements DeploymentService {
 // Real service: in-memory store backed by storage persistence.
 // ---------------------------------------------------------------------------
 
+/**
+ * How long a detail read's container check stands for the next one (#895). A
+ * job on the deployment, or any change to its record, ends the window early.
+ */
+export const OBSERVED_STATUS_TTL_MS = 2500;
+
+/** The last detail-read container check of one deployment, and the record it left. */
+interface ObservedStatusCheck {
+  at: number;
+  status: EnhancedDeploymentDetail['status'];
+  lastUpdated: string;
+  /** Set while Docker is being asked; concurrent reads await it. */
+  pending?: Promise<void>;
+}
+
 export class RealDeploymentService extends InMemoryDeploymentService {
   constructor(
     private storageService: StorageService,
@@ -4726,8 +4761,15 @@ export class RealDeploymentService extends InMemoryDeploymentService {
         else this.mcpService?.forget(id);
       },
     );
-    // Perform real Compose lifecycle work when a deployment job runs.
-    this.jobService.setExecutor((ctx) => this.runLifecycleJob(ctx));
+    // Perform real Compose lifecycle work when a deployment job runs. Whatever
+    // the job did, the next detail read asks Docker again (#895).
+    this.jobService.setExecutor(async (ctx) => {
+      try {
+        return await this.runLifecycleJob(ctx);
+      } finally {
+        if (ctx.job.deploymentId) this.invalidateObservedStatus(ctx.job.deploymentId);
+      }
+    });
     this.jobService.setDeadlineListener?.((job) => this.onJobDeadline(job));
     this.brokerState = new BackupBrokerStateStore(storageService);
     this.restoreBroker = new RestoreBrokerStateStore(storageService);
@@ -5396,8 +5438,66 @@ export class RealDeploymentService extends InMemoryDeploymentService {
    */
   async getObservedDeployment(deploymentId: string): Promise<GetDeploymentResponse> {
     await this.ensureLoaded();
-    await this.refreshObservedStatus(deploymentId);
+    await this.refreshObservedStatusThrottled(deploymentId);
     return this.getDeployment(deploymentId);
+  }
+
+  /** Clock for the observed-status window; a field so tests can move it. */
+  protected observedStatusNow: () => number = Date.now;
+  private readonly observedStatusChecks = new Map<string, ObservedStatusCheck>();
+
+  /**
+   * `refreshObservedStatus` for the detail read, at most once per
+   * {@link OBSERVED_STATUS_TTL_MS} per deployment (#895): the dashboard polls
+   * that read, and each refresh is a `docker compose` call. Concurrent reads
+   * share one refresh. The window is dropped, so the next read asks Docker
+   * again, when a lifecycle job for the deployment ends, while one is queued
+   * or running, and when the recorded status or `lastUpdated` moved since the
+   * check — the status read never lags a job's outcome.
+   */
+  private async refreshObservedStatusThrottled(deploymentId: string): Promise<void> {
+    if (this.jobService.isDeploymentBusy(deploymentId)) {
+      // A job is moving it; `refreshObservedStatus` leaves it to the job.
+      this.invalidateObservedStatus(deploymentId);
+      return;
+    }
+    const check = this.observedStatusChecks.get(deploymentId);
+    if (check?.pending) return check.pending;
+    const deployment = this.deployments.get(deploymentId);
+    if (
+      check &&
+      deployment &&
+      this.observedStatusNow() - check.at < OBSERVED_STATUS_TTL_MS &&
+      check.status === deployment.status &&
+      check.lastUpdated === deployment.lastUpdated
+    ) {
+      return;
+    }
+    const started = this.observedStatusNow();
+    const entry: ObservedStatusCheck = {
+      at: started,
+      status: deployment?.status ?? 'stopped',
+      lastUpdated: deployment?.lastUpdated ?? '',
+    };
+    entry.pending = this.refreshObservedStatus(deploymentId).finally(() => {
+      entry.pending = undefined;
+      // Invalidated (a job ended) while Docker was asked: keep nothing.
+      if (this.observedStatusChecks.get(deploymentId) !== entry) return;
+      const after = this.deployments.get(deploymentId);
+      if (!after) {
+        this.observedStatusChecks.delete(deploymentId);
+        return;
+      }
+      entry.status = after.status;
+      entry.lastUpdated = after.lastUpdated;
+    });
+    this.observedStatusChecks.set(deploymentId, entry);
+    return entry.pending;
+  }
+
+  /** Forget the last observed-status check, so the next detail read asks Docker (#895). */
+  private invalidateObservedStatus(deploymentId: string): void {
+    this.observedStatusChecks.delete(deploymentId);
   }
 
   /** One whole reconcile on request (spec 002 slice 05): attachments, the MCP route, then a gateway pass. Never throws. */
