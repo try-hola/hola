@@ -7,7 +7,15 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- App Compose validation now accepts only the service, lifecycle-hook and network keys Hola
+  supports, instead of refusing a fixed list ([#887](https://github.com/try-hola/hola/issues/887)).
+  Any other key is an error that names it, so keys added to Compose later are refused until
+  they are reviewed. Lifecycle hooks may set only `command`, `working_dir` and `environment`
+  (not `privileged` or `user`). Networks must use the `bridge` driver, with only the
+  `enable_icc`, `enable_ip_masquerade` and `mtu` driver options. Every key used by the current
+  catalog apps is still accepted (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
