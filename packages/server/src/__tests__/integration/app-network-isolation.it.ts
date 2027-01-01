@@ -25,7 +25,7 @@
  * other `*.it.ts` files: skipped, visibly, when no daemon answers. Not part of
  * the default suite (`bun run test`); run with
  * `bun test ./src/__tests__/integration/app-network-isolation.it.ts`.
- * Needs `alpine:3.20`, `traefik:v3.5.6` and `traefik/whoami:v1.11.0` (pulled on first use).
+ * Needs `alpine:3.20`, the pinned `traefik:v3.5.6` and `traefik/whoami:v1.11.0` (pulled on first use).
  */
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { exec, execFile } from 'child_process';
@@ -38,7 +38,12 @@ import { parse as parseYAML } from 'yaml';
 
 import { RealDockerService } from '../../services/core/docker';
 import { resolvesFrom } from '../helpers/network-probes';
-import { attachRoutingAlias, defaultNetworkName, ensureServicesOnDefault, isolateProjectNetworks } from '../../services/core/compose-network';
+import {
+  attachRoutingAlias,
+  defaultNetworkName,
+  ensureServicesOnDefault,
+  isolateProjectNetworks,
+} from '../../services/core/compose-network';
 import {
   CONTRACTS_UPSTREAM_ALIAS,
   PlatformAttachmentReconciler,
@@ -81,7 +86,8 @@ const CONTAINERS: PlatformContainers = {
 };
 const WEB = `${RUN}-hola-web`;
 const PG = `${RUN}-authentik-postgres`;
-const GATEWAY_IMG = 'traefik:v3.5.6';
+/** The platform's pinned gateway image (tag and digest, #891); the compose file must match it. */
+const GATEWAY_IMG = 'traefik:v3.5.6@sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2';
 /** Answers 200 for EVERY path, echoing the request line: the API server stand-in. */
 const ECHO_IMG = 'traefik/whoami:v1.11.0';
 
@@ -127,7 +133,13 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
     projectName: a.project,
     network: a.network,
     attachments: desiredAttachments(
-      { network: a.network, traefikRoute: true, contractChannel: a.provider, ssoEnabled: true, identityPublicUrlSet: true },
+      {
+        network: a.network,
+        traefikRoute: true,
+        contractChannel: a.provider,
+        ssoEnabled: true,
+        identityPublicUrlSet: true,
+      },
       CONTAINERS,
     ),
   });
@@ -140,7 +152,9 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
     Object.fromEntries(await Promise.all(names.map(async (n) => [n, await resolves(container, n)] as const)));
   const pings = async (container: string, ip: string) => (await sh(`docker exec ${container} ping -c1 -W2 ${ip}`)).ok;
   const ipOn = async (container: string, net: string) => {
-    const ip = (await sh(`docker inspect ${container} --format '{{(index .NetworkSettings.Networks "${net}").IPAddress}}'`)).stdout.trim();
+    const ip = (
+      await sh(`docker inspect ${container} --format '{{(index .NetworkSettings.Networks "${net}").IPAddress}}'`)
+    ).stdout.trim();
     // An empty address would make a "cannot reach" ping pass without pinging anything.
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) throw new Error(`${container} has no IPv4 address on ${net}: '${ip}'`);
     return ip;
@@ -154,14 +168,28 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
   // The API server stand-in answers EVERY path, so a failure through the
   // gateway is the proxy refusing, never the server lacking the route.
   const serverStandIn = () =>
-    sh(`docker run -d --name ${CONTAINERS.server} --network ${SHARED} --network-alias ${CONTRACTS_UPSTREAM_ALIAS} ${ECHO_IMG} --port 3001`)
-      .then((r) => r.ok);
+    sh(
+      `docker run -d --name ${CONTAINERS.server} --network ${SHARED} --network-alias ${CONTRACTS_UPSTREAM_ALIAS} ${ECHO_IMG} --port 3001`,
+    ).then((r) => r.ok);
   const gatewayStandIn = async () => {
     try {
-      await execFileAsync('docker', [
-        'run', '-d', '--name', CONTAINERS.contracts, '--network', SHARED,
-        '--entrypoint', gateway.entrypoint[0], gateway.image, ...gateway.entrypoint.slice(1), ...gateway.command,
-      ], { timeout: 300_000 });
+      await execFileAsync(
+        'docker',
+        [
+          'run',
+          '-d',
+          '--name',
+          CONTAINERS.contracts,
+          '--network',
+          SHARED,
+          '--entrypoint',
+          gateway.entrypoint[0],
+          gateway.image,
+          ...gateway.entrypoint.slice(1),
+          ...gateway.command,
+        ],
+        { timeout: 300_000 },
+      );
       return true;
     } catch {
       return false;
@@ -196,7 +224,10 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
   afterAll(async () => {
     if (dir) {
       await reconciler.detachAll(apps.map((a) => a.network)).catch(() => undefined);
-      for (const a of apps) await sh(`docker compose -p ${a.project} -f ${join(dir, a.id, 'docker-compose.yml')} down -t 1 -v --remove-orphans`);
+      for (const a of apps)
+        await sh(
+          `docker compose -p ${a.project} -f ${join(dir, a.id, 'docker-compose.yml')} down -t 1 -v --remove-orphans`,
+        );
     }
     for (const name of [...Object.values(CONTAINERS), WEB, PG]) await sh(`docker rm -f ${name}`);
     for (const a of apps) await sh(`docker network rm ${a.network}`);
@@ -207,7 +238,13 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
 
   test('no app container is on the shared platform network', async () => {
     for (const a of apps) {
-      const nets = (await sh(`docker inspect ${ctr(a, 'web')} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`)).stdout.trim().split(/\s+/);
+      const nets = (
+        await sh(
+          `docker inspect ${ctr(a, 'web')} --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`,
+        )
+      ).stdout
+        .trim()
+        .split(/\s+/);
       expect(nets).toEqual([a.network]);
     }
   });
@@ -216,12 +253,19 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
     const from = ctr(A, 'web');
     const others = [B.id, `${B.project}-web-1`, CONTAINERS.server, WEB, CONTAINERS.identity, PG, CONTAINERS.ldap];
     // None of them resolves; its own sibling still does.
-    expect(await resolution(from, [...others, 'db'])).toEqual({ ...Object.fromEntries(others.map((n) => [n, false])), db: true });
+    expect(await resolution(from, [...others, 'db'])).toEqual({
+      ...Object.fromEntries(others.map((n) => [n, false])),
+      db: true,
+    });
   }, 30_000);
 
   test('an ordinary app cannot reach another app or a platform service by IP either', async () => {
     const from = ctr(A, 'web');
-    const ips = await Promise.all([ipOn(ctr(B, 'web'), B.network), ipOn(CONTAINERS.server, SHARED), ipOn(PG, IDENTITY)]);
+    const ips = await Promise.all([
+      ipOn(ctr(B, 'web'), B.network),
+      ipOn(CONTAINERS.server, SHARED),
+      ipOn(PG, IDENTITY),
+    ]);
     // Each ping waits its full 2 s for a reply that never comes, so they run at once.
     expect(await Promise.all(ips.map((ip) => pings(from, ip)))).toEqual([false, false, false]);
   }, 30_000);
@@ -237,7 +281,9 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
     const api = `http://${CONTAINERS.contractsAlias}:3001`;
     for (const service of ['web', 'worker']) {
       expect(await resolves(ctr(C, service), CONTAINERS.contractsAlias)).toBe(true);
-      expect(await httpGet(ctr(C, service), `${api}/api/contracts/backup/status/probe`)).toContain('GET /api/contracts/backup/status/probe');
+      expect(await httpGet(ctr(C, service), `${api}/api/contracts/backup/status/probe`)).toContain(
+        'GET /api/contracts/backup/status/probe',
+      );
     }
     expect(await resolves(ctr(A, 'web'), CONTAINERS.contractsAlias)).toBe(false);
     expect(await resolves(ctr(A, 'web'), CONTAINERS.contracts)).toBe(false);
@@ -249,11 +295,18 @@ describe.skipIf(!dockerOk)('app network isolation against real Docker (spec 012)
     const from = ctr(C, 'web');
     const api = `http://${CONTAINERS.contractsAlias}:3001`;
     expect(await httpGet(WEB, `http://${CONTAINERS.server}:3001/api/deployments`)).toContain('GET /api/deployments');
-    for (const path of ['/api/deployments', '/api/contracts', '/api/contracts/../deployments', '/api/contracts/%2e%2e/deployments']) {
+    for (const path of [
+      '/api/deployments',
+      '/api/contracts',
+      '/api/contracts/../deployments',
+      '/api/contracts/%2e%2e/deployments',
+    ]) {
       expect(await httpGet(from, `${api}${path}`)).toBeNull();
     }
     // The API host the provider is given resolves to the gateway, never to the server.
-    const answered = (await sh(`docker exec ${from} getent hosts ${CONTAINERS.contractsAlias}`)).stdout.trim().split(/\s+/)[0];
+    const answered = (await sh(`docker exec ${from} getent hosts ${CONTAINERS.contractsAlias}`)).stdout
+      .trim()
+      .split(/\s+/)[0];
     expect(answered).toBe(await ipOn(CONTAINERS.contracts, C.network));
     expect(answered).not.toBe(await ipOn(CONTAINERS.server, SHARED));
     expect(await resolves(from, CONTRACTS_UPSTREAM_ALIAS)).toBe(false);

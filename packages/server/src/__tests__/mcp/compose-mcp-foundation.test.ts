@@ -82,7 +82,7 @@ describe('compose: mcp-init', () => {
     const { services } = composeDoc();
     const init = services['mcp-init']!;
     expect(init.profiles).toEqual(['mcp']);
-    expect(init.image).toBe('traefik:v3.5.6');
+    expect(init.image).toMatch(/^traefik:v3\.5\.6@sha256:[0-9a-f]{64}$/);
     expect(init.image).toBe(services['traefik-init']!.image);
     expect(init.restart).toBe('no');
     expect(init.ports).toBeUndefined();

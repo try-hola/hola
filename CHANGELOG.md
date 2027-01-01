@@ -9,6 +9,11 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Changed
 
+- **The Docker CLI, the Compose plugin and the platform images are pinned** (#891): the server
+  image installs exact versions of `docker-ce-cli` (29.10.2) and `docker-compose-plugin` (5.8.1),
+  the ones 0.11.0-rc.27 was built with, and the Compose stack names Traefik, Postgres and the
+  Authentik server and LDAP outpost by tag and digest. A newer build under the same tag now
+  arrives only with a release that updates the digest (#900).
 - **The dashboard loads in smaller pieces** (#893): each page's code is now fetched when you first
   open it, and shared libraries are cached separately. The first load downloads about 449 kB of
   JavaScript instead of 832 kB (136 kB instead of 231 kB compressed). If a page can't be loaded,
