@@ -146,6 +146,7 @@ CI stages and what each one reports:
 | `manifest-agreement.yml` | weekly + PRs touching the server's manifest coercers: the fields the server reads against try-hola/apps' `schemas/manifest.schema.json` at `main` ([`docs/MANIFEST_AGREEMENT.md`](../MANIFEST_AGREEMENT.md)) | no | fails on a mismatch; the hermetic copy runs in `bun run test` |
 | `sigstore-trusted-root.yml` | weekly: the CLI's embedded Sigstore trusted root against `sigstore/root-signing` (`bun run --cwd packages/release trusted-root`) | no | report-only: opens or updates one tracking issue on drift, never commits |
 | `integration.yml` | `bun run test:integration` (Docker-gated `*.it.ts`) | **no** | fails if there is no Docker daemon; never reports a skip as a pass. Make it required after 10 consecutive green runs on `main` (try-hola/hola#635) |
+| `authentik-upgrade.yml` | `bun run test:integration:authentik-upgrade`: a seeded Authentik 2025.10.4 stepped by `scripts/authentik-upgrade.sh` to the pinned release, then the DR rollback and an interrupted walk resumed; on PRs touching the path file, the script, the Compose file, the provisioner or the test, and on demand | no | fails if there is no Docker daemon, and on any skipped case |
 | `qualify.yml` | `bin/vm-qualify` on a self-hosted runner, manual dispatch only | no | the qualification report as an artifact; its `preflight` job fails with `blocked: missing <names>` when the infrastructure below is absent |
 
 Locally:

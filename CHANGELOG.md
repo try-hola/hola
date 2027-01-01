@@ -21,6 +21,16 @@ the [releases page](https://github.com/try-hola/hola/releases).
   See [OPERATIONS.md](docs/OPERATIONS.md#upgrading-authentik-release-line-stepping) and
   [DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md#rolling-back-a-failed-authentik-upgrade)
   (#913).
+- **A CI job walks a seeded Authentik through every upgrade step** (#862). The new, non-required
+  `Authentik upgrade` workflow starts Authentik 2025.10.4 from the Compose file, seeds users, a
+  group, an OAuth2, a forward-auth and an LDAP application, the recovery flow, the provisioner's
+  role and group and an uploaded file, and runs `scripts/authentik-upgrade.sh` to 2026.11.1. It
+  then checks that everything keeps its identifiers, that a user still signs in to the
+  pre-existing OAuth2 provider with an authorization code and PKCE, that the provisioner's token
+  and the LDAP outpost still work, and that the file is under `/data/media`. It also restores the
+  pre-upgrade backup with the commands in
+  [DISASTER_RECOVERY.md](docs/DISASTER_RECOVERY.md#rolling-back-a-failed-authentik-upgrade), and
+  resumes a walk whose step was killed mid-migration (#917).
 
 ### Changed
 

@@ -22,6 +22,7 @@
     "test:server:watch": "bun --cwd packages/server test --watch",
     "test:integration": "bun --cwd packages/server test:integration",
     "test:integration:root": "bun --cwd packages/server test:integration:root",
+    "test:integration:authentik-upgrade": "bun --cwd packages/server test:integration:authentik-upgrade",
     "test:env:setup": "docker-compose -f packages/server/test-docker-compose.yml up -d",
     "test:env:teardown": "docker-compose -f packages/server/test-docker-compose.yml down -v",
     "test:env:integration": "bun run test:env:setup && sh -c 'bun run test:integration; rc=$?; bun run test:env:teardown; exit $rc'",

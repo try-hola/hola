@@ -345,6 +345,13 @@ If `pg_restore` stops with an error, the database is incomplete: repeat the
 drop, create and restore, and do not start Authentik on it. After a rollback,
 the next `hola update` steps the database again.
 
+The `Authentik upgrade` workflow (`.github/workflows/authentik-upgrade.yml`)
+runs the block above as written, with its placeholders filled in, on a test
+stack it has stepped from Authentik 2025.10.4, and checks that the seeded data
+is back. It changes only the last line, to start just the Authentik services,
+because that stack runs nothing else. A change to the block has to keep that
+run passing.
+
 Do not roll back with `hola update --ref <older release>` instead. A release that
 ships `scripts/authentik-upgrade.sh` refuses a database on a newer line than it
 pins, but releases before it do not check, and Authentik would start an
