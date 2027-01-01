@@ -3294,6 +3294,13 @@ export type PatchBackupSettingsResponse = GetBackupSettingsResponse;
 export type GetSystemStatusResponse = SystemStatus;
 
 /**
+ * What `GET /api/system/status` answers a caller that is not signed in: that
+ * the server is reachable, and nothing else. A signed-in caller, or any caller
+ * when auth is off, gets {@link GetSystemStatusResponse}.
+ */
+export type PublicSystemStatusResponse = { ok: true };
+
+/**
  * Result of the update-available check shared by the web dashboard and the CLI.
  * The server computes this from its own pinned version vs. the newest published
  * `cli-v*` release, caching the outbound GitHub call so many clients share one

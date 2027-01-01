@@ -9,6 +9,14 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Changed
 
+- Browser sessions are read from memory (#894): the server reads `config/sessions.json` once and
+  no longer reads it on every request that carries a session cookie. Each change is still written
+  to the file atomically, so sessions, revocations and expiry behave as before across restarts. The
+  bundle cache can now be walked, cleaned and touched without blocking the server (#903).
+- Fewer repeated reads behind the dashboard (#895): the summary and the jobs list look deployment
+  names up directly instead of building the full deployment list with update checks. A
+  deployment's detail read asks Docker for its containers' state at most once every 2.5 seconds,
+  and asks again at once after any lifecycle job on it ends (#903).
 - App Compose validation now accepts only the service, lifecycle-hook and network keys Hola
   supports, instead of refusing a fixed list ([#887](https://github.com/try-hola/hola/issues/887)).
   Any other key is an error that names it, so keys added to Compose later are refused until
@@ -18,6 +26,26 @@ the [releases page](https://github.com/try-hola/hola/releases).
   catalog apps is still accepted (#902).
 ### Fixed
 
+- **HTTP metrics keep a bounded number of series** (#888): `http_requests` and
+  `http_request_duration` are labelled by the matched route pattern, with one `unmatched` bucket
+  for every other path, and by a known HTTP method or `OTHER`. The metric names are unchanged.
+  The process-memory sampler no longer keeps the process alive and is stopped on shutdown
+  (#906).
+- **The server caps request bodies** (#889): 16 MiB server-wide, and 1 MiB for every route
+  except draft file uploads and a restore provider's index, which keep the 16 MiB cap. A larger
+  body is refused with 413 before it is read. The sign-in route checks its failed-login throttle
+  before reading the request body (#906).
+- **Production hardening** (#890): Bun's development mode is on only with
+  `NODE_ENV=development`; `/docs/migration` escapes its `from` and `to` values; the Phase 0
+  `/api/phase0/features` and `/api/phase0/services` routes are removed; `/api/me` returns the
+  signed-in principal, the same as `/api/auth/me`, instead of an identity read from `x-user-*`
+  headers; and with `HOLA_USE_AUTH=false` CORS allows only the dashboard's own origins
+  (`HOLA_DOMAIN`, `HOLA_TRUSTED_ORIGINS` and the request's host) instead of `*` (#906).
+- **System status is cheaper** (#892): the ORAS and Compose versions are read once per process,
+  and disk, memory, Docker and Authentik readings are reused for 5 seconds; disk and memory are
+  read without starting a process. Every subscriber to `/api/system/status/stream` shares one
+  monitoring loop, which stops when the last one leaves. `GET /api/system/status` answers a caller
+  that is not signed in with `{ "ok": true }` only, and runs no probe for it (#906).
 - **App bind sources are checked on disk before every start**: before the server starts or
   restarts an app's containers (install, start, restart, boot heal, restore, update and
   rollback), each bind source inside the app's data root is resolved on the filesystem, and the
