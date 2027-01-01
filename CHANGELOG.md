@@ -16,6 +16,12 @@ the [releases page](https://github.com/try-hola/hola/releases).
   (not `privileged` or `user`). Networks must use the `bridge` driver, with only the
   `enable_icc`, `enable_ip_masquerade` and `mtu` driver options. Every key used by the current
   catalog apps is still accepted (#902).
+### Fixed
+
+- App bundles must use published images; a Compose `build:` in an app is refused (#896). The
+  compose validator reports `BUILD_NOT_ALLOWED` on any app service that sets `build`, the deploy
+  refuses a resolved configuration that still has one, and every app `compose up` runs with
+  `--no-build`.
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
