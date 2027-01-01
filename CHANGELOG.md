@@ -65,6 +65,16 @@ the [releases page](https://github.com/try-hola/hola/releases).
   Authentik 2025.12 upgrade, the `ak-migrated-role--user-<pk>` roles); Hola leaves them in
   place. See [OPERATIONS.md](docs/OPERATIONS.md#upgrade-note-hola-may-add-permissions-to-its-own-authentik-provisioner-account).
 
+### Fixed
+
+- **Apps that sign in over LDAP can bind again** (#862). Hola gave its LDAP provider the
+  implicit-consent authorization flow as its bind flow. The LDAP outpost runs that flow for every
+  bind, without a signed-in user, and Authentik refuses an authorization flow to such a request
+  ("Flow does not apply to current user."), so every bind answered "invalid credentials" (result
+  code 49). The provider now binds through `default-authentication-flow`. On start-up, Hola moves
+  an existing provider that still has the implicit-consent flow onto it, and leaves a bind flow an
+  operator chose alone (this PR).
+
 ## 0.11.0-rc.28 (`cli-v0.11.0-rc.28`), 2027-01-01
 
 ### Changed

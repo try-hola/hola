@@ -17,7 +17,13 @@ import { randomBytes } from 'crypto';
 
 import { PROVISIONER_PERMISSIONS, RealAuthentikProvisionerService } from '../../services/core/provisioner';
 import type { AuthConfig } from '../../config/auth';
-import { AUTHENTIK_SERVER_IMAGE, authentikRunFlags } from '../helpers/authentik-image';
+import {
+  AUTHENTIK_LDAP_IMAGE,
+  AUTHENTIK_SERVER_IMAGE,
+  authentikRunFlags,
+  freeLocalPort,
+} from '../helpers/authentik-image';
+import { ldapBindAndSearch, type LdapProbeResult } from '../helpers/ldap-probe';
 
 const execAsync = promisify(exec);
 
@@ -46,6 +52,7 @@ const NET = 'hola-ak-it';
 const PG = 'hola-ak-it-pg';
 const SERVER = 'hola-ak-it-server';
 const WORKER = 'hola-ak-it-worker';
+const LDAP = 'hola-ak-it-ldap';
 const HOST_PORT = 9123;
 // The image docker-compose.yml pins (server and worker run the same one).
 const IMAGE = AUTHENTIK_SERVER_IMAGE;
@@ -54,6 +61,7 @@ const SECRET_KEY = randomBytes(40).toString('hex');
 const PG_PASS = randomBytes(16).toString('hex');
 const BOOTSTRAP_TOKEN = randomBytes(32).toString('hex');
 const BASE_URL = `http://localhost:${HOST_PORT}`;
+const LDAP_BASE_DN = 'dc=hola,dc=internal';
 
 const config: AuthConfig = {
   mode: 'authentik',
@@ -63,8 +71,64 @@ const config: AuthConfig = {
   fetchTimeoutMs: 15_000,
   ldapHost: 'authentik-ldap',
   ldapPort: '3389',
-  ldapBaseDn: 'dc=hola,dc=internal',
+  ldapBaseDn: LDAP_BASE_DN,
 };
+
+/**
+ * Start the LDAP outpost (the image docker-compose.yml pins) with `token`, published on
+ * a local port, and return that port. The outpost reaches the server by container name,
+ * as `authentik-ldap` does in Compose.
+ */
+async function startLdapOutpost(token: string): Promise<number> {
+  const port = freeLocalPort();
+  const run = await sh(
+    `docker run -d --name ${LDAP} --network ${NET} -p 127.0.0.1:${port}:3389 ` +
+      `-e AUTHENTIK_HOST=http://${SERVER}:9000 -e AUTHENTIK_INSECURE=true -e AUTHENTIK_TOKEN=${token} ` +
+      AUTHENTIK_LDAP_IMAGE,
+    180_000,
+  );
+  if (!run.ok) throw new Error(`failed to start the LDAP outpost: ${run.stderr}`);
+  return port;
+}
+
+/**
+ * Bind as `bindDn` and search for `cn=<cn>`, retrying while the outpost starts and
+ * fetches its configuration. Returns the first answer whose bind succeeded; throws with
+ * the outpost's log when none did in time.
+ */
+async function ldapBindAndFind(
+  port: number,
+  bindDn: string,
+  password: string,
+  cn: string,
+  timeoutMs = 180_000,
+): Promise<LdapProbeResult> {
+  const start = Date.now();
+  let last: LdapProbeResult | string;
+  for (;;) {
+    try {
+      last = await ldapBindAndSearch({
+        host: '127.0.0.1',
+        port,
+        bindDn,
+        password,
+        baseDn: LDAP_BASE_DN,
+        filter: { attribute: 'cn', value: cn },
+        attributes: ['cn'],
+      });
+      if (last.bindResultCode === 0) return last;
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+    if (Date.now() - start > timeoutMs) {
+      const logs = await sh(`docker logs --tail 30 ${LDAP}`, 15_000);
+      throw new Error(
+        `the LDAP outpost did not accept the bind of ${bindDn} in ${timeoutMs} ms: ${JSON.stringify(last)}\n${logs.stdout}${logs.stderr}`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 3_000));
+  }
+}
 
 /** Authenticated GET against Authentik; returns { status, body }. */
 async function akGet(path: string): Promise<{ status: number; body: unknown }> {
@@ -204,7 +268,10 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
 
   beforeAll(async () => {
     // Clean any leftovers from a prior aborted run.
-    await sh(`docker rm -f ${SERVER} ${WORKER} ${PG} 2>/dev/null; docker network rm ${NET} 2>/dev/null`, 30_000);
+    await sh(
+      `docker rm -f ${LDAP} ${SERVER} ${WORKER} ${PG} 2>/dev/null; docker network rm ${NET} 2>/dev/null`,
+      30_000,
+    );
     await sh(`docker network create ${NET}`, 30_000);
 
     const pg = await sh(
@@ -229,7 +296,10 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
   }, 600_000);
 
   afterAll(async () => {
-    await sh(`docker rm -f ${SERVER} ${WORKER} ${PG} 2>/dev/null; docker network rm ${NET} 2>/dev/null`, 60_000);
+    await sh(
+      `docker rm -f ${LDAP} ${SERVER} ${WORKER} ${PG} 2>/dev/null; docker network rm ${NET} 2>/dev/null`,
+      60_000,
+    );
   });
 
   test('native-oidc: provisions a real OAuth2 provider + application, then tears them down', async () => {
@@ -582,6 +652,41 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
     expect(group.roles).toContain(role.uuid);
     expect(group.users).toContain(result.ref.bindAccountPk!);
 
+    // ...and the app can really use it: the outpost accepts the bind with the DN and
+    // password Hola hands the app, and the search finds the directory's users. The
+    // outpost runs the provider's bind flow for every bind, so a bind flow that
+    // refuses an unauthenticated request ("Flow does not apply to current user.")
+    // fails here with result code 49.
+    const outpost = await svc.ensureLdapOutpost();
+    const provider = (await akGet('/api/v3/providers/ldap/?name__iexact=hola-ldap')) as {
+      body: { results: Array<{ authorization_flow: string }> };
+    };
+    const bindFlow = (await akGet(
+      `/api/v3/flows/instances/?flow_uuid=${provider.body.results[0]!.authorization_flow}`,
+    )) as {
+      body: { results: Array<{ slug: string; designation: string; authentication: string }> };
+    };
+    expect(bindFlow.body.results.map((f) => [f.slug, f.designation, f.authentication])).toEqual([
+      ['default-authentication-flow', 'authentication', 'none'],
+    ]);
+    const port = await startLdapOutpost(outpost.token);
+    const found = await ldapBindAndFind(port, result.env.BIND_DN!, result.env.BIND_PW!, 'akadmin');
+    expect({ search: found.searchResultCode, dns: found.entries.map((e) => e.dn) }).toEqual({
+      search: 0,
+      dns: [`cn=akadmin,ou=users,${LDAP_BASE_DN}`],
+    });
+    // A wrong password is refused: the bind really checks the credentials.
+    const refused = await ldapBindAndSearch({
+      host: '127.0.0.1',
+      port,
+      bindDn: result.env.BIND_DN!,
+      password: `${result.env.BIND_PW!}-wrong`,
+      baseDn: LDAP_BASE_DN,
+      filter: { attribute: 'cn', value: 'akadmin' },
+      attributes: ['cn'],
+    });
+    expect({ bind: refused.bindResultCode, entries: refused.entries.length }).toEqual({ bind: 49, entries: 0 });
+
     // A redeploy keeps it there, without a second role or group.
     await svc.provision({
       deploymentId: 'dep-ldap-0003abcd',
@@ -596,7 +701,8 @@ describe.skipIf(!dockerOk)('Authentik provisioner (real daemon)', () => {
 
     await svc.deprovision({ deploymentId: 'dep-ldap-0003abcd', ref: result.ref });
     expect((await akGet(`/api/v3/core/users/${result.ref.bindAccountPk}/`)).status).toBe(404);
-  }, 120_000);
+    await sh(`docker rm -f ${LDAP}`, 60_000);
+  }, 600_000);
 
   test('scoped-token bootstrap admin: creates the missing recovery flow and mints a link', async () => {
     // Authentik 2025.x ships NO recovery flow, so the provisioner must create one.
