@@ -1228,10 +1228,8 @@ describe('RealAuthentikProvisionerService — scoped-token bootstrap', () => {
     await new RealAuthentikProvisionerService(BOOTSTRAP_CONFIG).provision({ ...OIDC_INPUT, deploymentId: 'dep-2' });
 
     const again = rbac.writes().slice(before);
-    // Only the grant is repeated (Authentik adds what is missing); no role, group or membership write.
-    expect(again.map((c) => `${c.method} ${c.path}`)).toEqual([
-      'POST /api/v3/rbac/permissions/assigned_by_roles/role-1/assign/',
-    ]);
+    // Nothing is written: the role already holds the set, and the group and membership exist.
+    expect(again.map((c) => `${c.method} ${c.path}`)).toEqual([]);
     expect(rbac.roles.size).toBe(1);
     expect(rbac.groups.size).toBe(1);
     expect(rbac.groupByName('hola-provisioner')!.users).toEqual([9]);
@@ -1724,7 +1722,8 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
     globalThis.fetch = originalFetch;
   });
 
-  const assignCalls = () => seen.filter((c) => c.path.includes('/rbac/permissions/'));
+  /** The grant's permission writes (the assign POSTs), not its reads of the role's permissions. */
+  const assignCalls = () => seen.filter((c) => c.method === 'POST' && c.path.includes('/rbac/permissions/'));
   /** Every call the grant made: roles, the role's permissions, the group, membership. */
   const grantCalls = () => seen.filter((c) => c.auth === 'Bearer admin-tok');
 
@@ -1773,13 +1772,15 @@ describe('RealAuthentikProvisionerService — pinned API token permission reconc
     ).toBe(true);
   });
 
-  test('a pinned account already in the group is not added again on a later start', async () => {
+  test('a pinned account already in the group, whose role holds the set, gets no write on a later start', async () => {
     const role = rbac.addRole('hola-provisioner', [...PROVISIONER_PERMISSIONS]);
     rbac.addGroup('hola-provisioner', [role.uuid], [31]);
     await new RealAuthentikProvisionerService(PINNED_CONFIG).ensureAdminGroup('hola-admins');
-    expect(rbac.writes().map((c) => `${c.method} ${c.path}`)).toEqual([
-      `POST /api/v3/rbac/permissions/assigned_by_roles/${role.uuid}/assign/`,
-    ]);
+    expect(rbac.writes().map((c) => `${c.method} ${c.path}`)).toEqual([]);
+    // It read the role's permissions to know that.
+    expect(
+      rbac.calls.some((c) => c.method === 'GET' && c.path.startsWith(`/api/v3/rbac/permissions/?role=${role.uuid}`)),
+    ).toBe(true);
   });
 
   test('two concurrent first calls share one grant', async () => {

@@ -20,7 +20,8 @@
 #   qr_verdict <report>                         pure: print QUALIFIED | NOT QUALIFIED
 #   qr_scrub <file>...                          in-place redaction of known secret values
 # Additions: qr_blocked <reason> (report for a run that could not start, exit 3),
-#            qr_add_secret <NAME> <value> (extend what qr_scrub redacts).
+#            qr_add_secret <NAME> <value> (extend what qr_scrub redacts),
+#            qr_case_evidence <id> <json-array> (files kept for a case, on its row).
 #
 # Optional context the caller sets before qr_finish (all have safe defaults):
 #   QR_TRUSTED_TLS=1|0  QR_TEMPLATE_ID  QR_HOST_IMAGE  QR_MEMORY_MB  QR_CANDIDATE_SHA
@@ -68,6 +69,19 @@ qr_case() {
   local f; f=$(_qr_phase_file)
   jq --arg id "$id" --argjson crit "$crit" --arg result "$result" --arg reason "$reason" --argjson secs "$secs" --argjson detail "$detail" \
     '.cases += [{id: $id, critical: $crit, result: $result, reason: $reason, seconds: $secs} + (if ($detail | length) > 0 then {detail: $detail} else {} end)]' "$f" > "$f.tmp" \
+    && mv "$f.tmp" "$f"
+}
+
+# qr_case_evidence <id> <json-array> — list the files kept for a recorded case (for example the
+# container logs saved when it failed) on its row in the current phase, as `evidence`. The last
+# row with that id gets it; with no such row the report is unchanged.
+qr_case_evidence() {
+  local id=$1 evidence=$2 f
+  (( QR_PHASE_N > 0 )) || { echo "qr_case_evidence: no phase started" >&2; return 1; }
+  jq -e 'type == "array"' <<<"$evidence" >/dev/null 2>&1 || { echo "qr_case_evidence: evidence must be a JSON array" >&2; return 1; }
+  f=$(_qr_phase_file)
+  jq --arg id "$id" --argjson ev "$evidence" \
+    '([.cases[].id == $id] | rindex(true)) as $i | if $i == null then . else .cases[$i].evidence = $ev end' "$f" > "$f.tmp" \
     && mv "$f.tmp" "$f"
 }
 

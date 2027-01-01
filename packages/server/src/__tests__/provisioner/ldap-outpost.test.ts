@@ -261,7 +261,7 @@ describe('ensureLdapOutpost', () => {
     expect(calls.some((c) => c.path.includes('/assigned_by_users/'))).toBe(false);
   });
 
-  test('a second start changes nothing but the repeated grant', async () => {
+  test('a second start writes nothing', async () => {
     installFetch({
       existingProvider: true,
       existingOutpost: { providers: [99] },
@@ -277,7 +277,7 @@ describe('ensureLdapOutpost', () => {
         .writes()
         .slice(before)
         .map((c) => `${c.method} ${c.path}`),
-    ).toEqual(['POST /api/v3/rbac/permissions/assigned_by_roles/role-1/assign/']);
+    ).toEqual([]);
     expect(rbac.roles.size).toBe(1);
     expect(rbac.groups.size).toBe(1);
   });
