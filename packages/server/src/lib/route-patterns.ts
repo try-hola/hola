@@ -35,12 +35,8 @@ export const HTTP_ROUTE_PATTERNS: readonly string[] = [
   '/docs/migration',
   '/redoc',
 
-  // Legacy scaffolding
-  '/api/phase0/features',
-  '/api/phase0/services',
-  '/api/me',
-
   // Auth
+  '/api/me',
   '/api/auth/me',
   '/api/auth/config',
   '/api/auth/login',

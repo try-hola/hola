@@ -7,7 +7,6 @@ import {
   type AuthLoginResponse,
   type HealthResponse,
   type HelloResponse,
-  type GetMeResponse,
   type GetSummaryResponse,
   type SummaryJob,
   type GetCatalogAppsResponse,
@@ -101,6 +100,7 @@ import { readSbom, type SbomDownload } from './services/core/sbom-download';
 import { resolveUpgradeTargetFresh } from './services/core/upgrade-target';
 import { createDraftFresh } from './services/core/draft-fresh';
 import { createSSEStream, createSSEHeaders } from './utils/sse';
+import { escapeHtml } from './utils/html';
 
 // Phase 1: Enhanced observability imports
 import {
@@ -126,6 +126,7 @@ import { recordPeerAddress } from './services/auth/client-address';
 import { knownSecretValues, redactKnownSecrets } from './services/core/secret-redaction';
 import { ADMIN_KEY_PROVIDER } from './services/auth/installer-identity';
 import { createOriginGuardMiddleware } from './middleware/origin-guard';
+import { applyCorsHeaders } from './middleware/cors';
 import { MAX_REQUEST_BODY_BYTES, refuseOversizedBody } from './middleware/body-limit';
 import { resolveOidcConfig, setProvisionedOidc } from './config/oidc';
 import { ldapOutpostTokenPath, persistLdapOutpostToken } from './services/auth/ldap-outpost-config';
@@ -134,6 +135,7 @@ import { resolveInstalledBy, setNamedAdminIdentity } from './services/auth/insta
 
 // Import development tools
 import { initializeDevelopmentEnvironment } from './config/development';
+import { bunServeDevelopment } from './config/serve-options';
 
 // Phase 0: Initialize infrastructure with fail-fast validation
 const logger = getLogger().child({ service: 'HolaServer' });
@@ -267,11 +269,10 @@ function errorResponse(req: Request, error: unknown) {
   return json(body, { status });
 }
 
-function withCors(res: Response) {
+function withCors(req: Request, res: Response) {
   const headers = new Headers(res.headers);
-  headers.set('access-control-allow-origin', '*');
-  headers.set('access-control-allow-methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
-  headers.set('access-control-allow-headers', 'content-type,authorization,x-request-id');
+  // `*` with auth on; only the dashboard's own origins with auth off (#890).
+  applyCorsHeaders(req, headers, featureFlags.useAuth);
   // Re-copying headers via the Headers constructor can drop Set-Cookie on some
   // runtimes; restore it explicitly so the login/logout cookie survives.
   const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
@@ -284,25 +285,9 @@ function withCors(res: Response) {
 
 function handlePreflight(req: Request) {
   if (req.method === 'OPTIONS') {
-    return withCors(new Response(null, { status: 204 }));
+    return new Response(null, { status: 204 });
   }
   return null;
-}
-
-// Simple header-derived identity mock
-function getIdentity(req: Request): GetMeResponse | null {
-  const id = req.headers.get('x-user-id') || 'demo-user';
-  const email = req.headers.get('x-user-email') || 'demo@example.com';
-  const name = req.headers.get('x-user-name') || 'Demo User';
-  if (!id) return null;
-  return {
-    id,
-    email,
-    name,
-    type: 'user',
-    roles: ['user'],
-    capabilities: ['read:system', 'read:deployments'],
-  };
 }
 
 // Router
@@ -559,21 +544,6 @@ export async function route(url: URL, req: Request): Promise<Response> {
     return healthMiddleware.metricsEndpoint();
   }
 
-  // Phase 0 compatibility: features endpoint
-  if (pathname === '/api/phase0/features' && req.method === 'GET') {
-    return json({
-      phase: 'Phase 0 - Foundations',
-      featureFlags,
-      config: appConfig,
-      services: {
-        logging: true,
-        metrics: true,
-        healthChecks: true,
-        serviceFactory: true,
-      },
-    });
-  }
-
   // System: Service factory health status
   if (pathname === '/api/system/health' && req.method === 'GET') {
     const services = getServices();
@@ -592,41 +562,23 @@ export async function route(url: URL, req: Request): Promise<Response> {
     });
   }
 
-  // Phase 0 compatibility: services endpoint
-  if (pathname === '/api/phase0/services' && req.method === 'GET') {
-    const services = getServices();
-    return json({
-      status: 'healthy',
-      services: Object.keys(services).map((name) => ({
-        name,
-        status: 'healthy',
-        type: services[name as keyof typeof services].constructor.name,
-      })),
-    });
-  }
-
   // Hello
   if (pathname === API.hello && req.method === 'GET') {
     const payload: HelloResponse = { message: 'Hello from Hola server (Phase 0 - Foundations)' };
     return json(payload);
   }
 
-  // Identity
-  if (pathname === API.me && req.method === 'GET') {
-    const me = getIdentity(req);
-    if (!me) return json({ error: { code: 'UNAUTHENTICATED', message: 'No identity' } }, { status: 401 });
-    return json(me);
-  }
-
-  // Current authenticated principal (resolved by the auth middleware).
-  if (pathname === AUTH_API.me && req.method === 'GET') {
+  // Current authenticated principal (resolved by the auth middleware). `/api/me`
+  // is the older name the dashboard and SDK still call; it answers the same
+  // principal. It used to answer a mock identity built from client-supplied
+  // `x-user-*` headers (#890). With auth disabled the middleware substitutes a
+  // wildcard system principal, so both always have one to return.
+  if ((pathname === AUTH_API.me || pathname === API.me) && req.method === 'GET') {
     const principal = getPrincipal(req);
-    if (principal) {
-      return json(principal as GetAuthMeResponse);
+    if (!principal) {
+      return json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } }, { status: 401 });
     }
-    const me = getIdentity(req);
-    if (!me) return json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } }, { status: 401 });
-    return json(me);
+    return json(principal as GetAuthMeResponse);
   }
 
   // Public: tell the dashboard how to authenticate (OIDC vs admin-key vs none).
@@ -2792,9 +2744,10 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
   // Migration guide
   if (pathname === '/docs/migration' && req.method === 'GET') {
-    const fromVersion = searchParams.get('from');
-    const toVersion = searchParams.get('to');
-    const html = `<!DOCTYPE html>\n<html>\n<head><title>Migration Guide</title></head>\n<body>\n<h1>API Migration Guide</h1>\n<p>Migrating from ${fromVersion || 'unknown'} to ${toVersion || 'latest'}</p>\n<p>This API is stable and backward compatible.</p>\n</body>\n</html>`;
+    // Both values come from the query string: escape them (#890).
+    const fromVersion = escapeHtml(searchParams.get('from') || 'unknown');
+    const toVersion = escapeHtml(searchParams.get('to') || 'latest');
+    const html = `<!DOCTYPE html>\n<html>\n<head><title>Migration Guide</title></head>\n<body>\n<h1>API Migration Guide</h1>\n<p>Migrating from ${fromVersion} to ${toVersion}</p>\n<p>This API is stable and backward compatible.</p>\n</body>\n</html>`;
     return new Response(html, {
       headers: { 'content-type': 'text/html; charset=utf-8' },
     });
@@ -2901,7 +2854,7 @@ export async function route(url: URL, req: Request): Promise<Response> {
 
 export async function handleRequest(req: Request): Promise<Response> {
   const pre = handlePreflight(req);
-  if (pre) return withCors(pre);
+  if (pre) return withCors(req, pre);
 
   const url = new URL(req.url);
 
@@ -2916,7 +2869,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     });
   });
 
-  return withCors(response);
+  return withCors(req, response);
 }
 
 export async function createInProcessApp(
@@ -3113,7 +3066,8 @@ if (shouldAutoStart) {
       recordPeerAddress(req, srv.requestIP(req)?.address);
       return handleRequest(req);
     },
-    development: true,
+    // Bun's development mode (detailed error pages) only in development (#890).
+    development: bunServeDevelopment(),
     // The server-wide body cap (#889); per-route limits are in middleware/body-limit.ts.
     maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
     // Bun's default idleTimeout is 10s — it closes any connection that sends no
@@ -3128,7 +3082,7 @@ if (shouldAutoStart) {
   });
 
   console.log(`✅ Hola Server listening on port ${server.port}`);
-  logger.info('Server started', { port: server.port, development: true });
+  logger.info('Server started', { port: server.port, development: bunServeDevelopment() });
 }
 
 export type InProcessAppOptions = {

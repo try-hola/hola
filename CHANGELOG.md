@@ -18,6 +18,12 @@ the [releases page](https://github.com/try-hola/hola/releases).
   except draft file uploads and a restore provider's index, which keep the 16 MiB cap. A larger
   body is refused with 413 before it is read. The sign-in route checks its failed-login throttle
   before reading the request body (this PR).
+- **Production hardening** (#890): Bun's development mode is on only with
+  `NODE_ENV=development`; `/docs/migration` escapes its `from` and `to` values; the Phase 0
+  `/api/phase0/features` and `/api/phase0/services` routes are removed; `/api/me` returns the
+  signed-in principal, the same as `/api/auth/me`, instead of an identity read from `x-user-*`
+  headers; and with `HOLA_USE_AUTH=false` CORS allows only the dashboard's own origins
+  (`HOLA_DOMAIN`, `HOLA_TRUSTED_ORIGINS` and the request's host) instead of `*` (this PR).
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
