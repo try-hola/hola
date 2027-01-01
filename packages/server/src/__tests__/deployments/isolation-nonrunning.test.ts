@@ -184,6 +184,29 @@ describe('isolation of apps that are not running (#848)', () => {
     expect(raw).not.toContain('external: true'); // re-materialized off hola
   });
 
+  test('a migration restart that finishes before its queueing returns leaves no stale notice', async () => {
+    const first = makeSystem();
+    const id = await install(first);
+    await setStatus(first, id, 'error', 'releasing');
+
+    const second = makeSystem({ docker: onHola(id) });
+    // The worst case of the race: the queued restart runs to its end before
+    // `queueAction` returns to the code that queued it.
+    type Queue = (...a: unknown[]) => Promise<{ jobId?: string }>;
+    const svc = second.deployments as unknown as { queueAction: Queue };
+    const queue = svc.queueAction.bind(svc);
+    svc.queueAction = async (...a: unknown[]) => {
+      const res = await queue(...a);
+      if (res?.jobId) await waitForJob(second.jobs, res.jobId);
+      return res;
+    };
+    await boot(second);
+    await settle(second, id);
+    const detail = await second.deployments.getDeployment(id);
+    expect(detail.status).toBe('running');
+    expect(detail.networkIsolation).toEqual({ mode: 'enforce' });
+  });
+
   test('a failed isolation restart (SSO provisioning times out) is retried with a bound, then reported', async () => {
     const first = makeSystem();
     const id = await install(first);

@@ -3403,6 +3403,8 @@ export type ComposeIssueCode =
   | 'INVALID_SERVICE_NAME'
   | 'IMAGE_AND_BUILD_CONFLICT'
   | 'MISSING_IMAGE_OR_BUILD'
+  // App services run published images only; Compose `build` is refused.
+  | 'BUILD_NOT_ALLOWED'
   | 'INVALID_IMAGE_REF'
   | 'IMAGE_MISSING_TAG'
   | 'IMAGE_MUTABLE_TAG'

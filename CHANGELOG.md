@@ -29,6 +29,10 @@ the [releases page](https://github.com/try-hola/hola/releases).
   read without starting a process. Every subscriber to `/api/system/status/stream` shares one
   monitoring loop, which stops when the last one leaves. `GET /api/system/status` answers a caller
   that is not signed in with `{ "ok": true }` only, and runs no probe for it (this PR).
+- App bundles must use published images; a Compose `build:` in an app is refused (#896). The
+  compose validator reports `BUILD_NOT_ALLOWED` on any app service that sets `build`, the deploy
+  refuses a resolved configuration that still has one, and every app `compose up` runs with
+  `--no-build`.
 
 ## 0.11.0-rc.27 (`cli-v0.11.0-rc.27`), 2026-12-31
 
