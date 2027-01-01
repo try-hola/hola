@@ -9,7 +9,7 @@ the [releases page](https://github.com/try-hola/hola/releases).
 
 ### Changed
 
-- **Hola's Authentik provisioner account gets its permissions through a role** (this PR). The
+- **Hola's Authentik provisioner account gets its permissions through a role** (#912). The
   role `hola-provisioner` holds the permission set, the group `hola-provisioner` carries the
   role, and the account is a member of the group. Hola sets this up on every start with the
   admin bootstrap token. Authentik 2025.12 removed the direct grants earlier releases used,
