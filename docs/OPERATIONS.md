@@ -340,13 +340,21 @@ root produced it, whether it came from the cached verdict, and is marked **trust
 since recorded** when the trust root in force now differs from the one that produced it.
 Releases installed before this version read `not-recorded` (**Signature not recorded**).
 
-Verification provenance is stamped beside the bundle in the cache
-(`.signature-verdict.json`, alongside the existing `.oras-digest` marker). Only
-a `verified` decision is ever persisted, and it is reused only while **both** the
-bundle's digest and the trust material's fingerprint are unchanged — so
-re-pointing `HOLA_SIGNATURE_TRUST_*`, rotating the key file in place, or a
-same-tag republish all force re-evaluation. A negative verdict is never
-persisted, so it can never go stale into a false refusal.
+A bundle is pulled by digest: the server resolves the catalog's tag once, pulls
+`<repository>@sha256:…`, and verifies that same digest. Verification provenance is
+kept in a server-owned store in the bundle cache (`cache/bundles/@verification/`),
+outside every bundle directory: the digest each cached bundle was pulled at, and
+the verified signature and attestation results keyed by digest and trust
+fingerprint. Only a `verified` decision is ever persisted, and it is reused only
+while **both** the bundle's digest and the trust material's fingerprint are
+unchanged — so re-pointing `HOLA_SIGNATURE_TRUST_*`, rotating the key file in
+place, or a same-tag republish all force re-evaluation. A negative verdict is
+never persisted, so it can never go stale into a false refusal. Earlier versions
+kept these records as dot-files inside each bundle directory; they are ignored
+and removed, so a cached bundle from an earlier version is pulled and verified
+again the first time the registry answers. A bundle that itself contains one of
+those file names (`.oras-digest`, `.signature-verdict.json`,
+`.supply-chain-verdict.json`) is refused with `INVALID_BUNDLE_LAYOUT`.
 
 **SBOM and scan attestations.** The same policy covers the attestations official bundles
 carry about their images: under `required`, an official bundle published after attestations

@@ -1,0 +1,437 @@
+{
+  "source": "try-hola/apps@5cc3f7641da7619966c29efab9d4bf1218636235: every src/*/src/compose.yaml plus examples/hello-hola/src/compose.yaml, parsed with YAML merge keys resolved",
+  "recorded": "2027-01-01",
+  "serviceKeys": [
+    "command",
+    "configs",
+    "depends_on",
+    "entrypoint",
+    "environment",
+    "expose",
+    "healthcheck",
+    "image",
+    "init",
+    "labels",
+    "privileged",
+    "profiles",
+    "read_only",
+    "restart",
+    "shm_size",
+    "stop_grace_period",
+    "tmpfs",
+    "user",
+    "volumes"
+  ],
+  "hookKeys": [],
+  "networkKeys": [],
+  "apps": {
+    "actual-budget": {
+      "services": [
+        "environment",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "audiobookshelf": {
+      "services": [
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "backrest": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "image",
+        "restart",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "bookstack": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "restart",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "calibre-web": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "image",
+        "labels",
+        "restart",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "code-server": {
+      "services": [
+        "command",
+        "configs",
+        "depends_on",
+        "entrypoint",
+        "expose",
+        "healthcheck",
+        "image",
+        "restart",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "craft-apps": {
+      "services": [
+        "expose",
+        "healthcheck",
+        "image",
+        "read_only",
+        "tmpfs"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "dozzle": {
+      "services": [
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "freshrss": {
+      "services": [
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "gitea": {
+      "services": [
+        "depends_on",
+        "environment",
+        "healthcheck",
+        "image",
+        "privileged",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "guacamole": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "restart",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "hangar": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "healthcheck",
+        "image",
+        "restart",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "hello-hola": {
+      "services": [
+        "image"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "hindsight": {
+      "services": [
+        "command",
+        "configs",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "restart",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "homepage": {
+      "services": [
+        "command",
+        "entrypoint",
+        "environment",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "immich": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "healthcheck",
+        "image",
+        "restart",
+        "shm_size",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "jellyfin": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "image",
+        "restart",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "karakeep": {
+      "services": [
+        "command",
+        "depends_on",
+        "environment",
+        "expose",
+        "image",
+        "init",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "mealie": {
+      "services": [
+        "depends_on",
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "n8n": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "image",
+        "restart",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "navidrome": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "image",
+        "restart",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "nextcloud": {
+      "services": [
+        "configs",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "omnigraph": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "restart",
+        "stop_grace_period",
+        "user",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "open-webui": {
+      "services": [
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "profiles",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "paperless-ngx": {
+      "services": [
+        "depends_on",
+        "environment",
+        "expose",
+        "healthcheck",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "postiz": {
+      "services": [
+        "command",
+        "depends_on",
+        "entrypoint",
+        "environment",
+        "healthcheck",
+        "image",
+        "restart",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "running-man": {
+      "services": [
+        "depends_on",
+        "environment",
+        "healthcheck",
+        "image",
+        "privileged",
+        "restart",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "stirling-pdf": {
+      "services": [
+        "environment",
+        "expose",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "tuxee": {
+      "services": [
+        "environment",
+        "expose",
+        "image",
+        "stop_grace_period",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "uptime-kuma": {
+      "services": [
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "vaultwarden": {
+      "services": [
+        "environment",
+        "image",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    },
+    "webtop": {
+      "services": [
+        "environment",
+        "expose",
+        "image",
+        "shm_size",
+        "volumes"
+      ],
+      "hooks": [],
+      "networks": []
+    }
+  }
+}
