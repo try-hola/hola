@@ -7,6 +7,13 @@ import { join } from 'node:path';
 import { runUpdate, fetchReleaseNotes, type UpdateResult, type UpdateCheckReport } from '../commands/update/update';
 import { scriptedPrompter } from '../install/prompter';
 import type { Runner } from '../lib/runner';
+import {
+  BUNDLE_BACKUP_MARKER,
+  lastMarker,
+  parseAuthentikPlan,
+  restoreOutgoingBundleCmd,
+  saveOutgoingBundleCmd,
+} from '../commands/update/authentik-step';
 
 const OK_PREFLIGHT = 'docker=ok\ncurl=ok\ntar=ok\ncompose=ok\ndockerperm=ok\n';
 
@@ -19,6 +26,20 @@ const ENV_NONE = 'HOLA_DOMAIN=apps.example.com\nHOLA_BASE_DOMAIN=hola.example.co
 
 const EXAMPLE_BASE = 'HOLA_DOMAIN=\nHOLA_BASE_DOMAIN=\nHOLA_AUTH_MODE=authentik\n';
 
+const BUNDLE_ARCHIVE = '/opt/hola/backups/pre-update-0.6.20-20260101T000000Z-compose.tar.gz';
+const PLAN_CURRENT = {
+  code: 0,
+  stdout: 'AUTHENTIK_UPGRADE_STATE=current\nAUTHENTIK_UPGRADE_FROM=2025.10.2\nAUTHENTIK_UPGRADE_TARGET=2025.10.4\n',
+  stderr: '',
+};
+const PLAN_STEPS = {
+  code: 0,
+  stdout:
+    'AUTHENTIK_UPGRADE_STATE=steps\nAUTHENTIK_UPGRADE_FROM=2025.10.4\nAUTHENTIK_UPGRADE_TARGET=2026.2.7\n' +
+    'AUTHENTIK_UPGRADE_STEP=2025.12.6\nAUTHENTIK_UPGRADE_STEP=2026.2.7\n',
+  stderr: '',
+};
+
 function makeRunner(opts?: {
   preflight?: string;
   env?: string;
@@ -29,6 +50,10 @@ function makeRunner(opts?: {
   newExample?: string;
   /** Canned output for the install-dir access probe (defaults to a healthy, owned dir). */
   access?: string;
+  /** Result of the new bundle's `authentik-upgrade.sh --plan` (defaults to "on the pinned line"). */
+  plan?: { code: number; stdout: string; stderr: string };
+  /** Result of `install.sh` (defaults to success with no output). */
+  install?: { code: number; stdout: string; stderr: string };
 }): Runner & { calls: { cmd: string; input?: string }[] } {
   const preflight = opts?.preflight ?? OK_PREFLIGHT;
   const env = opts?.env ?? ENV_AUTHENTIK;
@@ -42,13 +67,26 @@ function makeRunner(opts?: {
       calls.push({ cmd, input: o?.input });
       if (cmd.includes('__HOLA_ACCESS__')) return { code: 0, stdout: opts?.access ?? OK_ACCESS, stderr: '' };
       if (cmd.includes('command -v')) return { code: 0, stdout: preflight, stderr: '' };
+      if (cmd.includes('HOLA_BUNDLE_BACKUP_PATH=')) {
+        return { code: 0, stdout: `HOLA_BUNDLE_BACKUP_PATH=${BUNDLE_ARCHIVE}\n`, stderr: '' };
+      }
+      if (cmd.includes('authentik-upgrade.sh --plan')) return opts?.plan ?? PLAN_CURRENT;
+      if (cmd.includes('install.sh')) return opts?.install ?? { code: 0, stdout: '', stderr: '' };
       // Pre-upgrade snapshot: echo back the archive path behind its marker.
       if (cmd.includes('HOLA_BACKUP_PATH=')) {
-        return { code: 0, stdout: 'HOLA_BACKUP_PATH=/opt/hola/backups/pre-update-0.6.20-20260101T000000Z.tar.gz\n', stderr: '' };
+        return {
+          code: 0,
+          stdout: 'HOLA_BACKUP_PATH=/opt/hola/backups/pre-update-0.6.20-20260101T000000Z.tar.gz\n',
+          stderr: '',
+        };
       }
       // The combined state read (version + old .env.example + .env) is matched first.
       if (cmd.includes('__HOLA_ENV__')) {
-        return { code: 0, stdout: `__HOLA_VERSION__=${version}\n__HOLA_EXAMPLE__\n${oldExample}\n__HOLA_ENV__\n${env}`, stderr: '' };
+        return {
+          code: 0,
+          stdout: `__HOLA_VERSION__=${version}\n__HOLA_EXAMPLE__\n${oldExample}\n__HOLA_ENV__\n${env}`,
+          stderr: '',
+        };
       }
       if (cmd.includes('.env.example')) return { code: 0, stdout: newExample, stderr: '' };
       if (cmd.includes('cat') && cmd.includes('/VERSION')) return { code: 0, stdout: version, stderr: '' };
@@ -60,8 +98,12 @@ function makeRunner(opts?: {
 }
 
 describe('hola update', () => {
-  beforeEach(() => { process.exitCode = 0; });
-  afterEach(() => { process.exitCode = 0; });
+  beforeEach(() => {
+    process.exitCode = 0;
+  });
+  afterEach(() => {
+    process.exitCode = 0;
+  });
 
   it('runs the upgrade steps in order without writing the .env', async () => {
     const runner = makeRunner();
@@ -74,9 +116,11 @@ describe('hola update', () => {
       'Preflight host',
       'Check install dir access',
       'Read current install',
+      'Save outgoing compose bundle',
       'Snapshot current install (.env, traefik/acme, hola-data)',
       'Download Hola 0.6.23 stack into /opt/hola',
       'Check config drift (.env.example vs .env)',
+      'Plan the Authentik upgrade',
       'Run install.sh',
     ]);
     // No `.env` is ever rewritten — it's preserved in place.
@@ -95,7 +139,9 @@ describe('hola update', () => {
       { prompter: scriptedPrompter({}), runner },
     );
     const fetch = runner.calls.find((c) => c.cmd.includes('"$own" -C "$d"'))!;
-    expect(fetch.cmd).toMatch(/curl -fsSL -o "\$tmp" \S*releases\/download\/cli-v0\.6\.23\/hola-compose-0\.6\.23\.tar\.gz/);
+    expect(fetch.cmd).toMatch(
+      /curl -fsSL -o "\$tmp" \S*releases\/download\/cli-v0\.6\.23\/hola-compose-0\.6\.23\.tar\.gz/,
+    );
     // Update never creates the dir (it must already exist) — no mkdir/sudo dance.
     expect(fetch.cmd).not.toContain('mkdir -p');
     expect(fetch.cmd).toContain('d=/opt/hola');
@@ -107,15 +153,14 @@ describe('hola update', () => {
       { host: 'me@vm', tarballUrl: 'https://example.com/custom.tar.gz', json: true },
       { prompter: scriptedPrompter({}), runner },
     );
-    expect(runner.calls.some((c) => c.cmd.includes('curl -fsSL -o "$tmp" https://example.com/custom.tar.gz'))).toBe(true);
+    expect(runner.calls.some((c) => c.cmd.includes('curl -fsSL -o "$tmp" https://example.com/custom.tar.gz'))).toBe(
+      true,
+    );
   });
 
   it('aborts when no install (.env) is found on the host', async () => {
     const runner = makeRunner({ env: '' });
-    const res = await runUpdate(
-      { host: 'me@vm', json: true },
-      { prompter: scriptedPrompter({}), runner },
-    );
+    const res = await runUpdate({ host: 'me@vm', json: true }, { prompter: scriptedPrompter({}), runner });
     expect(res).toBeUndefined();
     expect(process.exitCode).toBe(1);
     expect(runner.calls.some((c) => c.cmd.includes('install.sh'))).toBe(false);
@@ -219,8 +264,12 @@ describe('hola update', () => {
 
   describe('snapshot permissions (#609)', () => {
     let work: string;
-    beforeEach(() => { work = mkdtempSync(join(tmpdir(), 'hola-snap-')); });
-    afterEach(() => { rmSync(work, { recursive: true, force: true }); });
+    beforeEach(() => {
+      work = mkdtempSync(join(tmpdir(), 'hola-snap-'));
+    });
+    afterEach(() => {
+      rmSync(work, { recursive: true, force: true });
+    });
 
     const mode = (p: string): number => statSync(p).mode & 0o777;
 
@@ -266,9 +315,11 @@ describe('hola update', () => {
       mkdirSync(bdir);
       chmodSync(bdir, 0o755);
       const old = join(bdir, 'pre-update-0.9.1-20260816T114459Z.tar.gz');
-      writeFileSync(old, 'x'); chmodSync(old, 0o644);
+      writeFileSync(old, 'x');
+      chmodSync(old, 0o644);
       const other = join(bdir, 'operator-notes.txt');
-      writeFileSync(other, 'mine'); chmodSync(other, 0o644);
+      writeFileSync(other, 'mine');
+      chmodSync(other, 0o644);
 
       const r = run(await snapshotCmd());
       expect(r.status).toBe(0);
@@ -313,10 +364,7 @@ describe('hola update', () => {
 
   it('--backup-app-data also tars the app-data bind root', async () => {
     const runner = makeRunner();
-    await runUpdate(
-      { host: 'me@vm', backupAppData: true, json: true },
-      { prompter: scriptedPrompter({}), runner },
-    );
+    await runUpdate({ host: 'me@vm', backupAppData: true, json: true }, { prompter: scriptedPrompter({}), runner });
     const backup = runner.calls.find((c) => c.cmd.includes('HOLA_BACKUP_PATH='))!;
     expect(backup.cmd).toContain('/srv/hola/apps');
     expect(backup.cmd).toContain('-C "/srv/hola" "apps"');
@@ -324,10 +372,7 @@ describe('hola update', () => {
 
   it('honors HOLA_APPS_BIND_ROOT from the host .env for --backup-app-data', async () => {
     const runner = makeRunner({ env: `${ENV_AUTHENTIK}HOLA_APPS_BIND_ROOT=/data/hola/apps\n` });
-    await runUpdate(
-      { host: 'me@vm', backupAppData: true, json: true },
-      { prompter: scriptedPrompter({}), runner },
-    );
+    await runUpdate({ host: 'me@vm', backupAppData: true, json: true }, { prompter: scriptedPrompter({}), runner });
     const backup = runner.calls.find((c) => c.cmd.includes('HOLA_BACKUP_PATH='))!;
     expect(backup.cmd).toContain('-C "/data/hola" "apps"');
   });
@@ -438,7 +483,11 @@ describe('hola update', () => {
     const runner = makeRunner({ version: '0.6.20' });
     const res = (await runUpdate(
       { host: 'me@vm', check: true, json: true },
-      { prompter: scriptedPrompter({}), runner, fetchLatest: async () => ({ version: '0.6.25', url: 'https://example.com/r' }) },
+      {
+        prompter: scriptedPrompter({}),
+        runner,
+        fetchLatest: async () => ({ version: '0.6.25', url: 'https://example.com/r' }),
+      },
     )) as UpdateCheckReport;
     expect(res.installed).toBe('0.6.20');
     expect(res.latest).toBe('0.6.25');
@@ -451,10 +500,7 @@ describe('hola update', () => {
   // --- #599: ownership preflight + accurate errors -------------------------
 
   /** Run an update and return what it wrote to stderr (the abort message). */
-  async function failure(
-    runner: Runner,
-    extra: Partial<Parameters<typeof runUpdate>[0]> = {},
-  ): Promise<string> {
+  async function failure(runner: Runner, extra: Partial<Parameters<typeof runUpdate>[0]> = {}): Promise<string> {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const res = await runUpdate(
@@ -470,7 +516,10 @@ describe('hola update', () => {
   }
 
   /** Wrap a runner so `fn` can answer a command; returning undefined falls through to the original. */
-  function override(runner: Runner, fn: (cmd: string) => { code: number; stdout: string; stderr: string } | undefined): void {
+  function override(
+    runner: Runner,
+    fn: (cmd: string) => { code: number; stdout: string; stderr: string } | undefined,
+  ): void {
     const orig = runner.ssh.bind(runner);
     runner.ssh = async (h, cmd, o) => fn(cmd) ?? orig(h, cmd, o);
   }
@@ -479,7 +528,9 @@ describe('hola update', () => {
 
   it('stops before changing anything when the dir is owned by another user, naming the real fix', async () => {
     const runner = makeRunner({
-      access: accessOut('dirowned=fail\ndirwritable=fail\nenv=ok\nforeign=/opt/hola/VERSION\nforeign=/opt/hola/scripts\n'),
+      access: accessOut(
+        'dirowned=fail\ndirwritable=fail\nenv=ok\nforeign=/opt/hola/VERSION\nforeign=/opt/hola/scripts\n',
+      ),
     });
     const msg = await failure(runner);
     expect(msg).toContain('/opt/hola is owned by root, not me');
@@ -487,7 +538,11 @@ describe('hola update', () => {
     expect(msg).toContain('/opt/hola/VERSION');
     // Primary group comes from `id -gn` on the host, not an assumed same-as-user group.
     expect(msg).toContain('sudo chown -R me:staff /opt/hola');
-    expect(runner.calls.some((c) => c.cmd.includes('curl -fsSL') || c.cmd.includes('HOLA_BACKUP_PATH') || c.cmd.includes('install.sh'))).toBe(false);
+    expect(
+      runner.calls.some(
+        (c) => c.cmd.includes('curl -fsSL') || c.cmd.includes('HOLA_BACKUP_PATH') || c.cmd.includes('install.sh'),
+      ),
+    ).toBe(false);
   });
 
   it('reports an unreadable .env from the preflight, naming the file and user', async () => {
@@ -497,13 +552,16 @@ describe('hola update', () => {
   });
 
   it('reports a blocked subdirectory', async () => {
-    const msg = await failure(makeRunner({ access: accessOut('dirowned=ok\ndirwritable=ok\nenv=ok\nblocked=scripts\n') }));
+    const msg = await failure(
+      makeRunner({ access: accessOut('dirowned=ok\ndirwritable=ok\nenv=ok\nblocked=scripts\n') }),
+    );
     expect(msg).toContain('/opt/hola/scripts is not owned or writable by me');
   });
 
   it('passes for root (uid 0 reports owned + writable) and does not nag about foreign files', async () => {
     const runner = makeRunner({
-      access: '__HOLA_ACCESS__\nuser=root\ngroup=root\nuid=0\ndir=ok\nowner=1001\ndirowned=ok\ndirwritable=ok\nenv=ok\nforeign=/opt/hola/VERSION\n',
+      access:
+        '__HOLA_ACCESS__\nuser=root\ngroup=root\nuid=0\ndir=ok\nowner=1001\ndirowned=ok\ndirwritable=ok\nenv=ok\nforeign=/opt/hola/VERSION\n',
     });
     const res = await runUpdate(
       { host: 'root@vm', ref: 'cli-v0.6.23', json: true },
@@ -534,7 +592,11 @@ describe('hola update', () => {
 
   it('ssh exit 255 on a step is a connection failure', async () => {
     const runner = makeRunner();
-    (runner.ssh as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({ code: 255, stdout: '', stderr: 'ssh: connect to host vm port 22: Connection refused' }));
+    (runner.ssh as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      code: 255,
+      stdout: '',
+      stderr: 'ssh: connect to host vm port 22: Connection refused',
+    }));
     const msg = await failure(runner);
     expect(msg).toContain('Could not connect to me@vm (ssh exit 255)');
     expect(msg).toContain('Connection refused');
@@ -542,7 +604,11 @@ describe('hola update', () => {
 
   it('a non-255 exit on a step names the step, not the connection', async () => {
     const runner = makeRunner();
-    (runner.ssh as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({ code: 1, stdout: '', stderr: 'cat: /opt/hola/VERSION: Permission denied' }));
+    (runner.ssh as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      code: 1,
+      stdout: '',
+      stderr: 'cat: /opt/hola/VERSION: Permission denied',
+    }));
     const msg = await failure(runner);
     expect(msg).not.toContain('Could not connect');
     expect(msg).toContain('"Preflight host" failed on me@vm (exit 1)');
@@ -553,7 +619,11 @@ describe('hola update', () => {
     const runner = makeRunner();
     override(runner, (cmd) =>
       cmd.includes('__HOLA_ENV__')
-        ? { code: 0, stdout: '__HOLA_VERSION__=0.6.20\n__HOLA_EXAMPLE__\n\n__HOLA_ENV__\n__HOLA_ENV_UNREADABLE__\n', stderr: '' }
+        ? {
+            code: 0,
+            stdout: '__HOLA_VERSION__=0.6.20\n__HOLA_EXAMPLE__\n\n__HOLA_ENV__\n__HOLA_ENV_UNREADABLE__\n',
+            stderr: '',
+          }
         : undefined,
     );
     const msg = await failure(runner);
@@ -610,26 +680,42 @@ describe('hola update', () => {
 
   it('--check labels the latest as stable when running a prerelease', async () => {
     const logs: string[] = [];
-    const log = vi.spyOn(console, 'log').mockImplementation((m) => { logs.push(String(m)); });
+    const log = vi.spyOn(console, 'log').mockImplementation((m) => {
+      logs.push(String(m));
+    });
     try {
       const res = (await runUpdate(
         { host: 'me@vm', check: true },
-        { prompter: scriptedPrompter({}), runner: makeRunner({ version: '0.11.0-rc.14' }), fetchLatest: async () => ({ version: '0.10.0', url: 'u' }) },
+        {
+          prompter: scriptedPrompter({}),
+          runner: makeRunner({ version: '0.11.0-rc.14' }),
+          fetchLatest: async () => ({ version: '0.10.0', url: 'u' }),
+        },
       )) as UpdateCheckReport;
       expect(res.latest).toBe('0.10.0'); // JSON field names/values unchanged
-    } finally { log.mockRestore(); }
+    } finally {
+      log.mockRestore();
+    }
     expect(logs.join('\n')).toContain('Latest stable release:');
   });
 
   it('--check keeps the plain label for stable installs', async () => {
     const logs: string[] = [];
-    const log = vi.spyOn(console, 'log').mockImplementation((m) => { logs.push(String(m)); });
+    const log = vi.spyOn(console, 'log').mockImplementation((m) => {
+      logs.push(String(m));
+    });
     try {
       await runUpdate(
         { host: 'me@vm', check: true },
-        { prompter: scriptedPrompter({}), runner: makeRunner({ version: '0.6.20' }), fetchLatest: async () => ({ version: '0.6.25', url: 'u' }) },
+        {
+          prompter: scriptedPrompter({}),
+          runner: makeRunner({ version: '0.6.20' }),
+          fetchLatest: async () => ({ version: '0.6.25', url: 'u' }),
+        },
       );
-    } finally { log.mockRestore(); }
+    } finally {
+      log.mockRestore();
+    }
     const out = logs.join('\n');
     expect(out).toContain('Latest release:');
     expect(out).not.toContain('stable');
@@ -648,21 +734,27 @@ describe('hola update', () => {
   });
 
   it('fetchReleaseNotes returns null for a release with no sentinel (older release)', async () => {
-    const fetchImpl = (async () => notesResponse('Standalone `hola` CLI binaries. Install with: ...')) as unknown as typeof fetch;
+    const fetchImpl = (async () =>
+      notesResponse('Standalone `hola` CLI binaries. Install with: ...')) as unknown as typeof fetch;
     expect(await fetchReleaseNotes('https://github.com/try-hola/hola.git', '0.6.1', fetchImpl)).toBeNull();
   });
 
   it('prints the "What\'s new" changelog at the end of a successful update', async () => {
     const runner = makeRunner();
     const logs: string[] = [];
-    const spy = vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { logs.push(String(m)); });
+    const spy = vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+      logs.push(String(m));
+    });
     try {
       await runUpdate(
         { host: 'me@vm', ref: 'cli-v0.6.23' },
         {
           prompter: scriptedPrompter({}),
           runner,
-          fetchNotes: async (_repo, version) => ({ notes: `- feat: shiny (#7)\n- fix: bug (#8)`, url: `https://example.com/cli-v${version}` }),
+          fetchNotes: async (_repo, version) => ({
+            notes: `- feat: shiny (#7)\n- fix: bug (#8)`,
+            url: `https://example.com/cli-v${version}`,
+          }),
         },
       );
     } finally {
@@ -676,8 +768,12 @@ describe('hola update', () => {
 });
 
 describe('hola update release verification (spec 013)', () => {
-  beforeEach(() => { process.exitCode = 0; });
-  afterEach(() => { process.exitCode = 0; });
+  beforeEach(() => {
+    process.exitCode = 0;
+  });
+  afterEach(() => {
+    process.exitCode = 0;
+  });
 
   const SHA = 'b'.repeat(64);
   const verified = (sums: Record<string, string>) =>
@@ -705,7 +801,9 @@ describe('hola update release verification (spec 013)', () => {
   it('a failed verification aborts before any ssh call, even with --allow-unverified', async () => {
     const runner = makeRunner();
     const verifyRelease = vi.fn(async ({ version }: { version: string }) => ({
-      status: 'failed' as const, version, reason: 'wrong identity',
+      status: 'failed' as const,
+      version,
+      reason: 'wrong identity',
     }));
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const res = await runUpdate(
@@ -733,11 +831,16 @@ describe('hola update release verification (spec 013)', () => {
 
   it('an unsigned (legacy) release needs --allow-unverified, then fetches without a hash', async () => {
     const unsigned = vi.fn(async ({ version }: { version: string }) => ({
-      status: 'unsigned' as const, version, reason: 'no SHA256SUMS',
+      status: 'unsigned' as const,
+      version,
+      reason: 'no SHA256SUMS',
     }));
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const refused = makeRunner();
-    await runUpdate({ host: 'me@vm', ref: 'cli-v0.6.23', json: true }, { prompter: scriptedPrompter({}), runner: refused, verifyRelease: unsigned });
+    await runUpdate(
+      { host: 'me@vm', ref: 'cli-v0.6.23', json: true },
+      { prompter: scriptedPrompter({}), runner: refused, verifyRelease: unsigned },
+    );
     expect(process.exitCode).toBe(1);
     expect(refused.calls).toHaveLength(0);
     expect(spy.mock.calls.flat().join('\n')).toMatch(/--allow-unverified/);
@@ -751,5 +854,295 @@ describe('hola update release verification (spec 013)', () => {
     )) as UpdateResult;
     expect(res.toVersion).toBe('0.6.23');
     expect(allowed.calls.find((c) => c.cmd.includes('curl -fsSL'))?.cmd).not.toContain('sha256sum');
+  });
+});
+
+// --- Authentik release-line stepping (#862) -----------------------------------
+
+describe('hola update Authentik stepping (#862)', () => {
+  beforeEach(() => {
+    process.exitCode = 0;
+  });
+  afterEach(() => {
+    process.exitCode = 0;
+    vi.restoreAllMocks();
+  });
+
+  const errors = () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    return () => spy.mock.calls.flat().join('\n');
+  };
+  const ran = (runner: ReturnType<typeof makeRunner>, needle: string) =>
+    runner.calls.some((c) => c.cmd.includes(needle));
+  const RESTORE = `tar xzf ${BUNDLE_ARCHIVE}`;
+
+  it('saves the outgoing compose bundle before the download, also with --no-backup', async () => {
+    const runner = makeRunner();
+    const res = (await runUpdate(
+      { host: 'me@vm', backup: false, json: true },
+      { prompter: scriptedPrompter({}), runner },
+    )) as UpdateResult;
+    const order = runner.calls.map((c) => c.cmd);
+    const save = order.findIndex((c) => c.includes('HOLA_BUNDLE_BACKUP_PATH='));
+    expect(save).toBeGreaterThanOrEqual(0);
+    expect(save).toBeLessThan(order.findIndex((c) => c.includes('curl -fsSL')));
+    expect(res.bundleBackupPath).toBe(BUNDLE_ARCHIVE);
+    expect(res.backupPath).toBeNull();
+  });
+
+  it('halts before the download when the outgoing bundle cannot be saved', async () => {
+    const base = makeRunner();
+    const runner = {
+      ...base,
+      ssh: vi.fn(async (host: string, cmd: string, o?: { input?: string }) =>
+        cmd.includes('HOLA_BUNDLE_BACKUP_PATH=')
+          ? { code: 1, stdout: '', stderr: 'No space left' }
+          : base.ssh(host, cmd, o),
+      ),
+    };
+    const err = errors();
+    const res = await runUpdate({ host: 'me@vm', json: true }, { prompter: scriptedPrompter({}), runner });
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+    expect(err()).toContain('Saving the outgoing compose bundle failed');
+    expect(ran(base, 'curl -fsSL')).toBe(false);
+    expect(ran(base, 'install.sh')).toBe(false);
+  });
+
+  it('reads the plan from the new bundle after the download and before install.sh', async () => {
+    const runner = makeRunner();
+    const res = (await runUpdate(
+      { host: 'me@vm', json: true },
+      { prompter: scriptedPrompter({}), runner },
+    )) as UpdateResult;
+    const order = runner.calls.map((c) => c.cmd);
+    const plan = order.findIndex((c) => c.includes('authentik-upgrade.sh --plan'));
+    expect(plan).toBeGreaterThan(order.findIndex((c) => c.includes('curl -fsSL')));
+    expect(plan).toBeLessThan(order.findIndex((c) => c.includes('install.sh')));
+    expect(res.authentikUpgrade).toEqual({ state: 'current', from: '2025.10.2', target: '2025.10.4', steps: [] });
+  });
+
+  it('steps automatically without a terminal (and under --json), without asking', async () => {
+    const runner = makeRunner({ plan: PLAN_STEPS });
+    const prompt = vi.fn(async () => 'false');
+    const res = (await runUpdate(
+      { host: 'me@vm', json: true },
+      { prompter: { prompt, note: () => {} }, runner, isTTY: true },
+    )) as UpdateResult;
+    expect(prompt).not.toHaveBeenCalled();
+    expect(res.authentikUpgrade?.steps).toEqual(['2025.12.6', '2026.2.7']);
+    expect(ran(runner, 'install.sh')).toBe(true);
+
+    const quiet = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const noTty = makeRunner({ plan: PLAN_STEPS });
+    await runUpdate({ host: 'me@vm' }, { prompter: { prompt, note: () => {} }, runner: noTty, isTTY: false });
+    quiet.mockRestore();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(ran(noTty, 'install.sh')).toBe(true);
+  });
+
+  it('shows the plan and asks at a terminal; yes proceeds', async () => {
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((m) => {
+      logs.push(String(m));
+    });
+    const runner = makeRunner({ plan: PLAN_STEPS });
+    const prompt = vi.fn(async () => 'true');
+    const res = (await runUpdate(
+      { host: 'me@vm' },
+      { prompter: { prompt, note: () => {} }, runner, isTTY: true },
+    )) as UpdateResult;
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ key: '_authentik_upgrade', type: 'confirm' }));
+    expect(logs.join('\n')).toContain('Authentik 2025.10.4 → 2026.2.7 in 2 steps: 2025.12.6 → 2026.2.7.');
+    expect(logs.join('\n')).toContain('also with --no-backup');
+    expect(res.toVersion).toBeDefined();
+    expect(ran(runner, 'install.sh')).toBe(true);
+  });
+
+  it('--yes skips the question at a terminal', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const runner = makeRunner({ plan: PLAN_STEPS });
+    const prompt = vi.fn(async () => 'false');
+    await runUpdate({ host: 'me@vm', yes: true }, { prompter: { prompt, note: () => {} }, runner, isTTY: true });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(ran(runner, 'install.sh')).toBe(true);
+  });
+
+  it('a declined plan puts the previous bundle back and runs nothing', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = errors();
+    const runner = makeRunner({ plan: PLAN_STEPS });
+    const res = await runUpdate(
+      { host: 'me@vm' },
+      { prompter: { prompt: async () => 'false', note: () => {} }, runner, isTTY: true },
+    );
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+    expect(ran(runner, 'install.sh')).toBe(false);
+    expect(ran(runner, RESTORE)).toBe(true);
+    expect(err()).toContain('The previous compose bundle was put back; nothing was restarted.');
+  });
+
+  it('a database the release cannot upgrade is refused before install.sh, with the reason', async () => {
+    const err = errors();
+    const runner = makeRunner({
+      plan: {
+        code: 1,
+        stdout: '',
+        stderr:
+          '[authentik-upgrade] ERROR: the Authentik database is at 2026.5.1, newer than 2025.10.4, which this Hola release runs.\n',
+      },
+    });
+    const res = await runUpdate({ host: 'me@vm', json: true }, { prompter: scriptedPrompter({}), runner });
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+    expect(err()).toContain('the Authentik database is at 2026.5.1, newer than 2025.10.4');
+    expect(ran(runner, 'install.sh')).toBe(false);
+    expect(ran(runner, RESTORE)).toBe(true);
+  });
+
+  it('an unreadable plan is refused, not treated as nothing to do', async () => {
+    const err = errors();
+    const runner = makeRunner({ plan: { code: 0, stdout: 'garbage\n', stderr: '' } });
+    const res = await runUpdate({ host: 'me@vm', json: true }, { prompter: scriptedPrompter({}), runner });
+    expect(res).toBeUndefined();
+    expect(err()).toContain('plan could not be read');
+    expect(ran(runner, 'install.sh')).toBe(false);
+  });
+
+  it('an unread database version is confirmed at a terminal too, except when SSO is turned on now', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const unknown = {
+      code: 0,
+      stdout: 'AUTHENTIK_UPGRADE_STATE=unknown\nAUTHENTIK_UPGRADE_TARGET=2025.10.4\n',
+      stderr: '',
+    };
+    const asked = vi.fn(async () => 'true');
+    await runUpdate(
+      { host: 'me@vm' },
+      { prompter: { prompt: asked, note: () => {} }, runner: makeRunner({ plan: unknown }), isTTY: true },
+    );
+    expect(asked).toHaveBeenCalledTimes(1);
+
+    const notAsked = vi.fn(async () => 'false');
+    const runner = makeRunner({ env: ENV_NONE, plan: unknown });
+    await runUpdate(
+      { host: 'me@vm', enableSso: true },
+      { prompter: { prompt: notAsked, note: () => {} }, runner, isTTY: true },
+    );
+    expect(notAsked).not.toHaveBeenCalled();
+    expect(ran(runner, 'install.sh')).toBe(true);
+  });
+
+  it('reports the Authentik backup install.sh took', async () => {
+    const runner = makeRunner({
+      plan: PLAN_STEPS,
+      install: {
+        code: 0,
+        stdout: 'HOLA_AUTHENTIK_BACKUP_PATH=/opt/hola/backups/pre-authentik-2025.10.4-X\n',
+        stderr: '',
+      },
+    });
+    const res = (await runUpdate(
+      { host: 'me@vm', json: true },
+      { prompter: scriptedPrompter({}), runner },
+    )) as UpdateResult;
+    expect(res.authentikBackupPath).toBe('/opt/hola/backups/pre-authentik-2025.10.4-X');
+  });
+
+  it('a failed step reports where the database is and the backups, and keeps the new bundle', async () => {
+    const err = errors();
+    const runner = makeRunner({
+      plan: PLAN_STEPS,
+      install: {
+        code: 1,
+        stdout: 'HOLA_AUTHENTIK_BACKUP_PATH=/opt/hola/backups/pre-authentik-2025.10.4-X\n',
+        stderr:
+          '[authentik-upgrade] ERROR: the Authentik upgrade stopped during: stepping (step 2026.2.7).\n' +
+          '[authentik-upgrade] ERROR: the Authentik database is at 2025.12.6.\n',
+      },
+    });
+    const res = await runUpdate({ host: 'me@vm', json: true }, { prompter: scriptedPrompter({}), runner });
+    expect(res).toBeUndefined();
+    expect(process.exitCode).toBe(1);
+    const msg = err();
+    expect(msg).toContain('stopped during: stepping (step 2026.2.7)');
+    expect(msg).toContain('the Authentik database is at 2025.12.6');
+    expect(msg).toContain('Authentik backup: /opt/hola/backups/pre-authentik-2025.10.4-X');
+    expect(msg).toContain(`Previous compose bundle: ${BUNDLE_ARCHIVE}`);
+    // The database may already be newer than the old bundle: never put it back here.
+    expect(ran(runner, RESTORE)).toBe(false);
+  });
+
+  it('--dry-run lists the new steps without connecting', async () => {
+    const runner = makeRunner();
+    const res = (await runUpdate(
+      { host: 'me@vm', dryRun: true, json: true },
+      { prompter: scriptedPrompter({}), runner },
+    )) as UpdateResult;
+    expect(runner.calls).toHaveLength(0);
+    expect(res.steps).toContain('Save outgoing compose bundle');
+    expect(res.steps).toContain('Plan the Authentik upgrade');
+  });
+
+  describe('the outgoing-bundle archive, in a real shell', () => {
+    let work: string;
+    beforeEach(() => {
+      work = mkdtempSync(join(tmpdir(), 'hola-bundle-'));
+    });
+    afterEach(() => {
+      rmSync(work, { recursive: true, force: true });
+    });
+    const sh = (cmd: string) =>
+      spawnSync('/bin/sh', ['-c', cmd], { env: { PATH: '/usr/bin:/bin:/usr/local/bin' }, encoding: 'utf8' });
+
+    it('holds the bundle files but not .env, is owner-only, and restores', () => {
+      mkdirSync(join(work, 'scripts'));
+      writeFileSync(join(work, 'docker-compose.yml'), 'old compose\n');
+      writeFileSync(join(work, 'VERSION'), '0.6.20\n');
+      writeFileSync(join(work, 'IMAGES'), 'VERSION=0.6.20\n');
+      writeFileSync(join(work, 'scripts', 'install.sh'), 'old install\n');
+      writeFileSync(join(work, '.env'), 'AUTHENTIK_PG_PASS=secret\n');
+
+      const saved = sh(saveOutgoingBundleCmd(work, '0.6.20'));
+      expect(saved.status).toBe(0);
+      const archive = lastMarker(saved.stdout, BUNDLE_BACKUP_MARKER)!;
+      expect(archive).toMatch(new RegExp(`^${work}/backups/pre-update-0\\.6\\.20-\\d{8}T\\d{6}Z-compose\\.tar\\.gz$`));
+      expect(statSync(archive).mode & 0o777).toBe(0o600);
+      const list = sh(`tar tzf '${archive}'`).stdout.split('\n');
+      expect(list).toEqual(expect.arrayContaining(['docker-compose.yml', 'VERSION', 'IMAGES', 'scripts/install.sh']));
+      expect(list.some((f) => f.includes('.env'))).toBe(false);
+
+      writeFileSync(join(work, 'docker-compose.yml'), 'new compose\n');
+      writeFileSync(join(work, 'VERSION'), '0.6.23\n');
+      expect(sh(restoreOutgoingBundleCmd(work, archive)).status).toBe(0);
+      expect(sh(`cat '${work}/VERSION' '${work}/docker-compose.yml'`).stdout).toBe('0.6.20\nold compose\n');
+      expect(existsSync(join(work, '.env'))).toBe(true);
+    });
+
+    it('fails when the directory holds no bundle', () => {
+      expect(sh(saveOutgoingBundleCmd(work, '0.6.20')).status).not.toBe(0);
+    });
+  });
+});
+
+describe('parseAuthentikPlan', () => {
+  it('reads each state and the steps in order', () => {
+    expect(parseAuthentikPlan(PLAN_STEPS.stdout)).toEqual({
+      state: 'steps',
+      from: '2025.10.4',
+      target: '2026.2.7',
+      steps: ['2025.12.6', '2026.2.7'],
+    });
+    expect(parseAuthentikPlan('AUTHENTIK_UPGRADE_STATE=fresh\nAUTHENTIK_UPGRADE_TARGET=2025.10.4\n')?.state).toBe(
+      'fresh',
+    );
+    expect(parseAuthentikPlan('AUTHENTIK_UPGRADE_STATE=absent\n')?.state).toBe('absent');
+  });
+
+  it('refuses an unknown state and a "steps" plan without steps', () => {
+    expect(parseAuthentikPlan('AUTHENTIK_UPGRADE_STATE=maybe\n')).toBeNull();
+    expect(parseAuthentikPlan('')).toBeNull();
+    expect(parseAuthentikPlan('AUTHENTIK_UPGRADE_STATE=steps\nAUTHENTIK_UPGRADE_FROM=2025.10.4\n')).toBeNull();
   });
 });

@@ -44,6 +44,11 @@ pre-upgrade snapshot of `.env`, the certificate store and the `hola-data` volume
 is **not** in that snapshot unless you pass `--backup-app-data`. Details:
 [OPERATIONS.md → Upgrade](OPERATIONS.md#upgrade).
 
+When a release moves Authentik to a newer release line, `hola update` shows the steps it will
+run and, at a terminal, asks first (`--yes` skips the question). It backs up the Authentik
+database and volumes even with `--no-backup`, and single sign-on is down until the last step
+finishes ([OPERATIONS.md → Upgrading Authentik](OPERATIONS.md#upgrading-authentik-release-line-stepping)).
+
 To turn an app's optional services on or off after install, use
 `hola profiles <deploymentId> --enable <key>` or `--disable <key>` (or the "Optional services"
 card on the app's page). Turning one off stops and removes its containers and keeps its data

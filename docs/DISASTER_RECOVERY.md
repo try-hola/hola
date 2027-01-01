@@ -250,6 +250,23 @@ in place of the volume removal in step 4 there. It carries the old database
 password, which matches the restored `.env`. Never archive the volume while
 the database is running; that copy may not be consistent.
 
+**A dump comes back onto the Authentik release line it was taken on, or an
+older one.** Authentik cannot be downgraded, and it cannot skip a release line
+either. Section 5 installs the Hola version the backup came from, so the dump
+and the stack normally agree. If the stack pins a newer Authentik line than the
+dump (for example, a dump kept from before an update), load it as above and then
+walk it forward before the last `./scripts/up.sh`:
+
+```bash
+./scripts/authentik-upgrade.sh   # backs up, then steps the database line by line
+./scripts/up.sh
+```
+
+The script refuses a database on a line newer than the stack pins; install the
+matching Hola release instead. [Rolling back a failed Authentik
+upgrade](#rolling-back-a-failed-authentik-upgrade) covers the backups that
+`hola update` takes before stepping.
+
 **Re-provision (when the Authentik backup is missing or unusable):** start with
 a fresh Authentik, then let Hola re-create what it owns. Hola provisions each
 SSO-enabled app's OIDC provider and application on deploy, so redeploying each
@@ -257,6 +274,70 @@ app (section 7) re-creates its client. **What does not come back:** user
 accounts, passwords, MFA enrolments and group memberships. Users must be
 re-invited, and every app session is invalidated. Record this as data loss in
 the drill report.
+
+### Rolling back a failed Authentik upgrade
+
+When a release moves Authentik to a newer release line, `hola update` (through
+`install.sh` and `scripts/authentik-upgrade.sh`) steps the Authentik database
+through each line in between. See [OPERATIONS.md § Upgrading
+Authentik](OPERATIONS.md#upgrading-authentik-release-line-stepping). Before it
+changes anything, it keeps two rollback points on the host:
+
+| File or directory under `<stack>/backups/` | What it holds | Taken |
+|--------------------------------------------|---------------|-------|
+| `pre-update-<old version>-<timestamp>-compose.tar.gz` | the outgoing bundle: Compose files, `VERSION`, `IMAGES`, `scripts/` | on every `hola update`, `--no-backup` included |
+| `pre-authentik-<database version>-<timestamp>/` | `authentik.dump` (`pg_dump -Fc`) and `authentik-{media,templates,certs}.tar.gz` | before the first step, and again before a resumed run, `--no-backup` included |
+
+Both are owner-only (`0700` directory, `0600` files). The dump holds user
+password hashes and OIDC client secrets: treat it like the `.env`. Like the
+other pre-update snapshots, they are local rollback points, not off-host
+backups (section 2).
+
+**Resuming is usually the fix.** A step that fails leaves the database on the
+last step that finished (each migration is transactional) and leaves Authentik,
+its LDAP outpost and hola-server **stopped** on purpose. The stack's Compose
+file already pins the new release, and a plain `docker compose up -d` would
+start it on a database that is not ready for it. The error names the step, the
+database version and the backup. Fix the cause (disk space, a registry that
+could not be reached, duplicate group names), then run `hola update` again, or
+`HOLA_BOOTSTRAP=1 ./scripts/install.sh` on the host. The plan is always read
+from the database, so the new run resumes where the last one stopped.
+
+**Rolling back** returns the host to the release it ran before the update, with
+the Authentik data as it was before the first step. Anything changed in
+Authentik since then is lost. Use the earliest `pre-authentik-*` directory of
+this update, the one named after the version the database had before it:
+
+```bash
+cd "$STACK"
+B="$STACK/backups/pre-authentik-<database version>-<timestamp>"
+docker stop authentik-ldap authentik-server authentik-worker hola-server 2>/dev/null || true
+# 1. The previous release's Compose files, VERSION and IMAGES.
+tar xzf "$STACK/backups/pre-update-<old version>-<timestamp>-compose.tar.gz" -C "$STACK"
+# 2. The database, into a new, empty one (a dump over existing tables fails).
+./scripts/up.sh authentik-postgres
+until docker exec authentik-postgres pg_isready -U authentik -q; do sleep 1; done
+docker exec authentik-postgres psql -U authentik -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE authentik WITH (FORCE)' -c 'CREATE DATABASE authentik OWNER authentik'
+docker exec -i authentik-postgres pg_restore -U authentik -d authentik --exit-on-error \
+  < "$B/authentik.dump"
+# 3. The Authentik volumes (note the hola_ prefix).
+for v in authentik-media authentik-templates authentik-certs; do
+  docker run --rm -v hola_$v:/v -v "$B":/b alpine \
+    sh -c "find /v -mindepth 1 -delete && tar xzf /b/$v.tar.gz -C /v"
+done
+# 4. Start the previous release.
+./scripts/up.sh
+```
+
+If `pg_restore` stops with an error, the database is incomplete: repeat the
+drop, create and restore, and do not start Authentik on it. After a rollback,
+the next `hola update` steps the database again.
+
+Do not roll back with `hola update --ref <older release>` instead. A release that
+ships `scripts/authentik-upgrade.sh` refuses a database on a newer line than it
+pins, but releases before it do not check, and Authentik would start an
+unsupported downgrade. Restore the dump as above.
 
 ## 7. Restoring the apps
 

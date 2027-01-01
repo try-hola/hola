@@ -43,31 +43,54 @@ function recorder(respond: (cmd: string) => Partial<RunResult> = () => ({})) {
 }
 
 const BOOT_ANSWERS: Record<string, string> = {
-  HOLA_BASE_DOMAIN: 'hola.example.com', HOLA_DOMAIN: 'app.hola.example.com',
-  TRAEFIK_DASHBOARD_DOMAIN: 'traefik.hola.example.com', LETSENCRYPT_EMAIL: 'a@example.com',
-  ACME_DNS_PROVIDER: 'route53', AWS_ACCESS_KEY_ID: 'AKIA1', AWS_SECRET_ACCESS_KEY: 's3cret',
-  AWS_REGION: 'us-east-1', HOLA_CATALOG_URL: 'https://example.com/catalog.json',
-  HOLA_AUTH_MODE: 'none', HOLA_USE_AUTH: 'true', HOLA_API_KEY: '',
+  HOLA_BASE_DOMAIN: 'hola.example.com',
+  HOLA_DOMAIN: 'app.hola.example.com',
+  TRAEFIK_DASHBOARD_DOMAIN: 'traefik.hola.example.com',
+  LETSENCRYPT_EMAIL: 'a@example.com',
+  ACME_DNS_PROVIDER: 'route53',
+  AWS_ACCESS_KEY_ID: 'AKIA1',
+  AWS_SECRET_ACCESS_KEY: 's3cret',
+  AWS_REGION: 'us-east-1',
+  HOLA_CATALOG_URL: 'https://example.com/catalog.json',
+  HOLA_AUTH_MODE: 'none',
+  HOLA_USE_AUTH: 'true',
+  HOLA_API_KEY: '',
 };
-const OK_PREFLIGHT = 'docker=ok\ncurl=ok\ntar=ok\ncompose=ok\ndockerperm=ok\nexisting_env=absent\nexisting_vol=absent\n';
-const OK_ACCESS = '__HOLA_ACCESS__\nuser=me\ngroup=me\nuid=1000\ndir=ok\nowner=me\ndirowned=ok\ndirwritable=ok\nenv=ok\n';
+const OK_PREFLIGHT =
+  'docker=ok\ncurl=ok\ntar=ok\ncompose=ok\ndockerperm=ok\nexisting_env=absent\nexisting_vol=absent\n';
+const OK_ACCESS =
+  '__HOLA_ACCESS__\nuser=me\ngroup=me\nuid=1000\ndir=ok\nowner=me\ndirowned=ok\ndirwritable=ok\nenv=ok\n';
 
 function updateRunner(env: string) {
   return recorder((c) => {
     if (c.includes('__HOLA_ACCESS__')) return { stdout: OK_ACCESS };
     if (c.includes('command -v')) return { stdout: OK_PREFLIGHT };
-    if (c.includes('__HOLA_ENV__')) return { stdout: `__HOLA_VERSION__=0.6.20\n__HOLA_EXAMPLE__\nHOLA_DOMAIN=\n__HOLA_ENV__\n${env}` };
+    if (c.includes('__HOLA_ENV__'))
+      return { stdout: `__HOLA_VERSION__=0.6.20\n__HOLA_EXAMPLE__\nHOLA_DOMAIN=\n__HOLA_ENV__\n${env}` };
     if (c.includes('HOLA_BACKUP_PATH=')) return { stdout: 'HOLA_BACKUP_PATH=/x/b.tar.gz\n' };
+    if (c.includes('HOLA_BUNDLE_BACKUP_PATH=')) return { stdout: 'HOLA_BUNDLE_BACKUP_PATH=/x/c.tar.gz\n' };
+    if (c.includes('authentik-upgrade.sh --plan')) {
+      return {
+        stdout:
+          'AUTHENTIK_UPGRADE_STATE=steps\nAUTHENTIK_UPGRADE_FROM=2025.10.4\nAUTHENTIK_UPGRADE_TARGET=2025.12.6\nAUTHENTIK_UPGRADE_STEP=2025.12.6\n',
+      };
+    }
     return {};
   });
 }
 
-beforeEach(() => { process.exitCode = 0; });
-afterEach(() => { process.exitCode = 0; });
+beforeEach(() => {
+  process.exitCode = 0;
+});
+afterEach(() => {
+  process.exitCode = 0;
+});
 
 describe.each(HOSTILE)('install dir %s is one quoted word in every remote command', (dir) => {
   it('bootstrap', async () => {
-    const runner = recorder((c) => (c.includes('command -v') ? { stdout: OK_PREFLIGHT } : c.includes('curl -s') ? { stdout: 'verified 200' } : {}));
+    const runner = recorder((c) =>
+      c.includes('command -v') ? { stdout: OK_PREFLIGHT } : c.includes('curl -s') ? { stdout: 'verified 200' } : {},
+    );
     await runBootstrap(
       { host: 'me@vm', ref: 'cli-v0.2.0', dir, skipChecks: true, json: true },
       { prompter: scriptedPrompter(BOOT_ANSWERS), runner },
@@ -78,12 +101,17 @@ describe.each(HOSTILE)('install dir %s is one quoted word in every remote comman
   });
 
   it('bootstrap --reinstall reset', async () => {
-    const runner = recorder((c) => (c.includes('command -v') ? { stdout: OK_PREFLIGHT.replace('existing_env=absent', 'existing_env=present') } : {}));
+    const runner = recorder((c) =>
+      c.includes('command -v') ? { stdout: OK_PREFLIGHT.replace('existing_env=absent', 'existing_env=present') } : {},
+    );
     await runBootstrap(
       { host: 'me@vm', ref: 'cli-v0.2.0', dir, skipChecks: true, json: true, reinstall: true },
       { prompter: scriptedPrompter(BOOT_ANSWERS), runner },
     );
-    expectOnlyQuoted(runner.calls.filter((c) => c.includes('down -v')), dir);
+    expectOnlyQuoted(
+      runner.calls.filter((c) => c.includes('down -v')),
+      dir,
+    );
   });
 
   it('teardown (default and --include-certs)', async () => {
@@ -96,7 +124,8 @@ describe.each(HOSTILE)('install dir %s is one quoted word in every remote comman
   });
 
   it('credentials', async () => {
-    const env = 'HOLA_DOMAIN=apps.example.com\nHOLA_USE_AUTH=true\nHOLA_API_KEY=\nHOLA_AUTH_MODE=authentik\nHOLA_ADMIN_EMAIL=me@example.com\nHOLA_AUTHENTIK_DOMAIN=auth.example.com\n';
+    const env =
+      'HOLA_DOMAIN=apps.example.com\nHOLA_USE_AUTH=true\nHOLA_API_KEY=\nHOLA_AUTH_MODE=authentik\nHOLA_ADMIN_EMAIL=me@example.com\nHOLA_AUTHENTIK_DOMAIN=auth.example.com\n';
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'hola-q-'));
     try {
       for (const showPassword of [false, true]) {
@@ -114,16 +143,24 @@ describe.each(HOSTILE)('install dir %s is one quoted word in every remote comman
         expect(runner.calls.some((c) => c.startsWith(`cd ${shq(dir)} && for i`))).toBe(true);
         expect(runner.calls.some((c) => c.startsWith(`cd ${shq(dir)} && logs=`))).toBe(true);
       }
-    } finally { rmSync(tmp, { recursive: true, force: true }); }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it('update (snapshot, enable-sso, install, ps)', async () => {
-    const runner = updateRunner('HOLA_DOMAIN=apps.example.com\nHOLA_BASE_DOMAIN=hola.example.com\nHOLA_AUTH_MODE=none\n');
+    const runner = updateRunner(
+      'HOLA_DOMAIN=apps.example.com\nHOLA_BASE_DOMAIN=hola.example.com\nHOLA_AUTH_MODE=none\n',
+    );
     await runUpdate(
       { host: 'me@vm', dir, ref: 'cli-v0.6.23', json: true, enableSso: true, backupAppData: true },
       { prompter: scriptedPrompter({}), runner },
     );
     expectOnlyQuoted(runner.calls, dir);
+    // The bundle save and the Authentik plan (#862) are among the commands checked.
+    expect(runner.calls.some((c) => c.includes('HOLA_BUNDLE_BACKUP_PATH='))).toBe(true);
+    expect(runner.calls.some((c) => c.includes('authentik-upgrade.sh --plan'))).toBe(true);
+    expect(runner.calls.some((c) => c.includes('install.sh'))).toBe(true);
   });
 });
 
@@ -134,7 +171,10 @@ describe('other operator-derived values in remote commands', () => {
     const runner = updateRunner(
       `HOLA_DOMAIN=apps.example.com\nHOLA_BASE_DOMAIN=hola.example.com\nHOLA_AUTH_MODE=authentik\nHOLA_APPS_BIND_ROOT=${root}\n`,
     );
-    await runUpdate({ host: 'me@vm', ref: 'cli-v0.6.23', json: true, backupAppData: true }, { prompter: scriptedPrompter({}), runner });
+    await runUpdate(
+      { host: 'me@vm', ref: 'cli-v0.6.23', json: true, backupAppData: true },
+      { prompter: scriptedPrompter({}), runner },
+    );
     const snap = runner.calls.find((c) => c.includes('HOLA_BACKUP_PATH='))!;
     expect(snap).toContain(`-C ${shq(parent)} "apps"`);
     expect(snap.split(shq(root)).join('').split(shq(parent)).join('')).not.toContain('touch pwned');
@@ -155,8 +195,12 @@ describe('other operator-derived values in remote commands', () => {
 
 describe('credentials commands under a real shell', () => {
   let tmp: string;
-  beforeEach(() => { tmp = mkdtempSync(path.join(os.tmpdir(), 'hola-credsh-')); });
-  afterEach(() => { rmSync(tmp, { recursive: true, force: true }); });
+  beforeEach(() => {
+    tmp = mkdtempSync(path.join(os.tmpdir(), 'hola-credsh-'));
+  });
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true });
+  });
 
   const ENV =
     'HOLA_DOMAIN=apps.example.com\nHOLA_USE_AUTH=true\nHOLA_API_KEY=\nHOLA_AUTH_MODE=authentik\nHOLA_ADMIN_EMAIL=@@EMAIL@@\nHOLA_AUTHENTIK_DOMAIN=auth.example.com\nAUTHENTIK_BOOTSTRAP_PASSWORD=pw-from-env\n';
@@ -167,7 +211,11 @@ describe('credentials commands under a real shell', () => {
       ssh: async (_h: string, cmd: string) => {
         // The link poll never gives up on its own; a regression must fail, not hang.
         if (++n > 25) throw new Error('too many remote commands (poll did not converge)');
-        const r = spawnSync('sh', ['-c', cmd], { cwd, env: { PATH: `${bin}:/usr/bin:/bin`, REC: rec }, encoding: 'utf8' });
+        const r = spawnSync('sh', ['-c', cmd], {
+          cwd,
+          env: { PATH: `${bin}:/usr/bin:/bin`, REC: rec },
+          encoding: 'utf8',
+        });
         return { code: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
       },
       local: async () => ({ code: 0, stdout: '', stderr: '' }),
@@ -189,17 +237,24 @@ describe('credentials commands under a real shell', () => {
     chmodSync(path.join(bin, 'docker'), 0o755);
 
     let revealed = false;
-    for (const [email, showPassword] of [['me@example.com', false], ['', true]] as const) {
+    for (const [email, showPassword] of [
+      ['me@example.com', false],
+      ['', true],
+    ] as const) {
       writeFileSync(path.join(dir, '.env'), ENV.replace('@@EMAIL@@', email));
       const logs: string[] = [];
-      const spy = vi.spyOn(console, 'log').mockImplementation((m?: unknown) => { logs.push(String(m)); });
+      const spy = vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+        logs.push(String(m));
+      });
       let res;
       try {
         res = await runCredentials(
           { host: 'paul@vm', dir, json: true, showPassword },
           { prompter: scriptedPrompter({}), runner: localRunner(cwd, bin, rec), credsDir: tmp, sleep: async () => {} },
         );
-      } finally { spy.mockRestore(); }
+      } finally {
+        spy.mockRestore();
+      }
       expect(res?.apiUrl).toBe('https://apps.example.com');
       if (email) expect(res?.recoveryLink).toBe('https://auth.example.com/x?flow_token=t');
       expect(readFileSync(path.join(tmp, 'hola-paul-vm.env'), 'utf8')).toContain('HOLA_TOKEN=key-abc');
