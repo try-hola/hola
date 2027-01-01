@@ -32,9 +32,22 @@ export default defineConfig({
     exclude: ['lucide-react'],
   },
   build: {
-    // Ensure Rollup can resolve the local workspace package path
-    rollupOptions: {
-      // nothing externalized; resolve via alias
+    rolldownOptions: {
+      output: {
+        // Vendors the app shell needs on every page load, split out so they stay
+        // cached across releases. Everything else follows the page that imports
+        // it. (`codeSplitting` replaces the deprecated `manualChunks`.)
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom)[\\/]/,
+            },
+            { name: 'auth-vendor', test: /node_modules[\\/]oidc-client-ts[\\/]/ },
+            { name: 'query-vendor', test: /node_modules[\\/]@tanstack[\\/]/ },
+          ],
+        },
+      },
     },
     commonjsOptions: {
       include: [/shared/, /node_modules/],
