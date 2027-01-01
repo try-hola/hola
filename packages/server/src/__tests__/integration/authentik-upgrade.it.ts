@@ -965,11 +965,12 @@ describe.skipIf(!ready)(`Authentik upgrade walk ${FIRST.version} → ${TARGET.ve
     );
     expect(mode(walkBackup)).toBe(0o700);
     const files = [
+      // In code-unit order, as Array#sort leaves readdirSync's list: '-' sorts before '.'.
       'MANIFEST',
-      'authentik.dump',
       'authentik-certs.tar.gz',
       'authentik-media.tar.gz',
       'authentik-templates.tar.gz',
+      'authentik.dump',
     ];
     expect(readdirSync(walkBackup).sort()).toEqual(files);
     for (const f of files) expect({ f, mode: mode(join(walkBackup, f)) }).toEqual({ f, mode: 0o600 });
